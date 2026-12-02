@@ -1,0 +1,617 @@
+"""Central DataUpdateCoordinator and orchestration hub for GridIQ."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import datetime
+import logging
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_change,
+    async_track_time_interval,
+)
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    CONF_ENABLE_HEAT_PUMP,
+    CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_FREE_ENERGY_CALENDAR,
+    CONF_GRID_POWER,
+    CONF_HOME_POWER,
+    CONF_INTELLIGENT_DISPATCHING,
+    CONF_OFFPEAK_SCHEDULE,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+    CONF_PHASE_MODE,
+    CONF_PV_DAILY,
+    DEFAULT_ARBITRAGE_MARGIN_PCT,
+    DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_CONFIDENCE_BIAS,
+    DEFAULT_DAMPING_DELTA_SCALE,
+    DEFAULT_DAMPING_HISTORY_DAYS,
+    DEFAULT_DESIGN_HTC,
+    DEFAULT_DHW_SETPOINT,
+    DEFAULT_DHW_VOLUME_L,
+    DEFAULT_FLAT_EXPORT_GBP,
+    DEFAULT_HEATING_CURVE,
+    DEFAULT_HP_MAX_OUTPUT_KW,
+    DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_MAX_CHARGE_RATE_KW,
+    DEFAULT_MIN_TARGET_SOC,
+    DEFAULT_OFFPEAK_BUY_GBP,
+    DEFAULT_OPT_WEIGHT_EXPORT,
+    DEFAULT_OPT_WEIGHT_SOC,
+    DEFAULT_PEAK_BUY_GBP,
+    DEFAULT_ROUND_TRIP_EFF,
+    DEFAULT_SOLAR_DERATE_PCT,
+    DEFAULT_STANDING_CHARGE_GBP,
+    DEFAULT_SUMMER_CUTOFF,
+    DEFAULT_TARGET_TEMP_COOLING,
+    DEFAULT_TARGET_TEMP_DAY,
+    DEFAULT_TARGET_TEMP_OFFPEAK,
+    DOMAIN,
+    PHASE_THREE,
+    ROOM_MOD_MODES,
+    STRATEGIES,
+    VERSION,
+)
+from .storage import GridIQStorage
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
+    """Coordinates telemetry, forecasting engines, and inverter/heat-pump dispatch."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: ConfigEntry,
+        storage: GridIQStorage,
+    ) -> None:
+        super().__init__(
+            hass,
+            _LOGGER,
+            name=f"{DOMAIN}_{entry.entry_id}",
+            update_interval=datetime.timedelta(minutes=5),
+        )
+        self.entry = entry
+        self.storage = storage
+        self._unsubs: list[Callable[[], None]] = []
+
+        # Live values of native switch, number, and select controls
+        self.controls: dict[str, Any] = {
+            "dispatcher_enable": True,
+            "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+            "hp_quarantine": True,
+            "mpc_master_switch": False,
+            "dhw_auto_schedule": True,
+            "eddi_watchdog": False,
+            "solar_cal_armed": True,
+            "decay_cal_armed": False,
+            "cal_test_active": False,
+            "damping_write_enable": False,
+            "tariff_strategy": STRATEGIES[0],
+            "victron_mode": "3 - On",
+            "hp_room_mod": ROOM_MOD_MODES[0],
+            "eddi_boost_target": "Heater 1",
+            "battery_capacity": DEFAULT_BATTERY_SIZE_KWH,
+            "min_target_soc": DEFAULT_MIN_TARGET_SOC,
+            "max_charge_rate": DEFAULT_MAX_CHARGE_RATE_KW,
+            "free_energy_cap": 0.0,
+            "idle_export_buffer": DEFAULT_IDLE_EXPORT_BUFFER_W,
+            "solar_derate": DEFAULT_SOLAR_DERATE_PCT,
+            "peak_buy_price": DEFAULT_PEAK_BUY_GBP,
+            "offpeak_buy_price": DEFAULT_OFFPEAK_BUY_GBP,
+            "flat_export_price": DEFAULT_FLAT_EXPORT_GBP,
+            "standing_charge": DEFAULT_STANDING_CHARGE_GBP,
+            "arbitrage_margin": DEFAULT_ARBITRAGE_MARGIN_PCT,
+            "round_trip_efficiency": DEFAULT_ROUND_TRIP_EFF,
+            "confidence_bias": DEFAULT_CONFIDENCE_BIAS,
+            "opt_weight_export": DEFAULT_OPT_WEIGHT_EXPORT,
+            "opt_weight_soc": DEFAULT_OPT_WEIGHT_SOC,
+            "damping_history": float(DEFAULT_DAMPING_HISTORY_DAYS),
+            "damping_delta_scale": DEFAULT_DAMPING_DELTA_SCALE,
+            "target_temp_offpeak": DEFAULT_TARGET_TEMP_OFFPEAK,
+            "target_temp_day": DEFAULT_TARGET_TEMP_DAY,
+            "target_temp_cooling": DEFAULT_TARGET_TEMP_COOLING,
+            "target_flow_cooling": 15.0,
+            "hp_heating_curve": DEFAULT_HEATING_CURVE,
+            "hp_summer_cutoff": DEFAULT_SUMMER_CUTOFF,
+            "hp_max_output": DEFAULT_HP_MAX_OUTPUT_KW,
+            "hp_min_elec": 350.0,
+            "hp_standby_power": 30.0,
+            "solar_cal_alpha": 0.50,
+            "dhw_setpoint": DEFAULT_DHW_SETPOINT,
+            "dhw_volume": DEFAULT_DHW_VOLUME_L,
+            "design_htc": DEFAULT_DESIGN_HTC,
+            "design_heat_loss": 8.0,
+        }
+
+        # State tracking for hourly usage & solar incremental integration
+        self._last_usage_hour: int = -1
+        self._usage_hour_accum_kwh: float = 0.0
+        self._last_usage_sample_ts: datetime.datetime | None = None
+
+        # Calculated outputs exposed to sensor.py
+        self.data: dict[str, Any] = {
+            "target_export_kw": 0.0,
+            "target_export_attrs": {"debug_status": "Initializing"},
+            "modbus_export_register": "0",
+            "modbus_register_attrs": {},
+            "grid_switch_debug": "On-Grid (Connected)",
+            "grid_switch_debug_attrs": {},
+            "overnight_target_soc": 95.0,
+            "overnight_target_attrs": {},
+            "is_arbitrage_profitable": False,
+            "simulator_state": "Pending",
+            "simulator_attrs": {},
+            "optimizer_best_kernel": "Default",
+            "optimizer_attrs": {},
+            "soc_forecast_pct": 50.0,
+            "soc_forecast_attrs": {},
+            "solar_spreading_kw": 0.0,
+            "solar_spreading_attrs": {},
+            "adaptivedamping_status": "Ready",
+            "adaptivedamping_attrs": {},
+            "daily_usage_today_kwh": 0.0,
+            "daily_usage_attrs": {
+                "hourly_values": list(self.storage.data.get("today_hourly_usage", [0.0] * 24)),
+                "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
+            },
+            # Thermal outputs
+            "active_target_temp": DEFAULT_TARGET_TEMP_DAY,
+            "active_target_attrs": {"active_mode": "Standard Rate"},
+            "predicted_hp_kwh": 0.0,
+            "predicted_hp_attrs": {"hourly_data": []},
+            "predicted_hp_offpeak_kwh": 0.0,
+            "predicted_hp_peak_kwh": 0.0,
+            "home_htc": float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC)),
+            "home_thermal_mass": round(
+                float(self.storage.data.get("home_tau", 94.0))
+                * float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
+                / 1000.0,
+                2,
+            ),
+            "solar_gain_coeff": float(self.storage.data.get("solar_gain_gamma", 330.0)),
+            "solar_calibrator_status": "Idle",
+            "solar_calibrator_attrs": {},
+            "dhw_result": "£0.00",
+            "dhw_result_attrs": {},
+        }
+
+    @property
+    def config(self) -> dict[str, Any]:
+        """Return merged data and options from the config entry."""
+        return {**self.entry.data, **self.entry.options}
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return unified DeviceInfo for all GridIQ entities."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.entry.entry_id)},
+            name="GridIQ Energy Controller",
+            manufacturer="CTRDevelopments",
+            model="GridIQ Hub",
+            sw_version=VERSION,
+        )
+
+    @property
+    def is_three_phase(self) -> bool:
+        """Return True if configured for three-phase supply."""
+        return self.config.get(CONF_PHASE_MODE) == PHASE_THREE
+
+    @property
+    def heat_pump_enabled(self) -> bool:
+        """Return True if heat pump & thermal modeling module is enabled."""
+        return bool(self.config.get(CONF_ENABLE_HEAT_PUMP, False))
+
+    # -------------------------------------------------------------------------
+    # SAFE ENTITY TELEMETRY READERS
+    # -------------------------------------------------------------------------
+    def get_entity_id(self, conf_key: str) -> str | None:
+        """Return mapped entity_id for a config key."""
+        val = self.config.get(conf_key)
+        return str(val) if val else None
+
+    def get_float(self, conf_key: str, default: float = 0.0) -> float:
+        """Safely parse a mapped entity's state as float."""
+        eid = self.get_entity_id(conf_key)
+        if not eid:
+            return default
+        state_obj = self.hass.states.get(eid)
+        if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
+            return default
+        try:
+            clean = str(state_obj.state).replace("£", "").replace("$", "").replace("€", "").strip()
+            return float(clean)
+        except (ValueError, TypeError):
+            return default
+
+    def get_power_kw(self, conf_key: str, default: float = 0.0) -> float:
+        """Read a mapped power sensor and normalize to kW regardless of W/kW unit."""
+        eid = self.get_entity_id(conf_key)
+        if not eid:
+            return default
+        state_obj = self.hass.states.get(eid)
+        if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
+            return default
+        try:
+            raw = float(str(state_obj.state).strip())
+        except (ValueError, TypeError):
+            return default
+        unit = str(state_obj.attributes.get("unit_of_measurement", "")).strip().lower()
+        if unit == "kw":
+            return raw
+        if unit == "w":
+            return raw / 1000.0
+        return raw / 1000.0 if abs(raw) > 50.0 else raw
+
+    def get_str(self, conf_key: str, default: str = "") -> str:
+        """Safely read a mapped entity's state string."""
+        eid = self.get_entity_id(conf_key)
+        if not eid:
+            return default
+        state_obj = self.hass.states.get(eid)
+        if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
+            return default
+        return str(state_obj.state)
+
+    def is_on(self, conf_key: str) -> bool:
+        """Return True if mapped entity state is 'on'."""
+        return self.get_str(conf_key, "off").lower() == "on"
+
+    def get_attr(self, conf_key: str, attr_name: str, default: Any = None) -> Any:
+        """Safely read an attribute from a mapped entity."""
+        eid = self.get_entity_id(conf_key)
+        if not eid:
+            return default
+        state_obj = self.hass.states.get(eid)
+        if state_obj is None:
+            return default
+        return state_obj.attributes.get(attr_name, default)
+
+    def get_max_phase_kw(self) -> tuple[float, dict[str, float]]:
+        """Return peak single-phase load (kW) for both 1-phase and 3-phase homes."""
+        if self.is_three_phase:
+            l1 = abs(self.get_power_kw(CONF_PHASE_L1, 0.0))
+            l2 = abs(self.get_power_kw(CONF_PHASE_L2, 0.0))
+            l3 = abs(self.get_power_kw(CONF_PHASE_L3, 0.0))
+            return max(l1, l2, l3), {"L1": round(l1, 2), "L2": round(l2, 2), "L3": round(l3, 2)}
+
+        # Single-phase household: evaluate total home/grid load on L1
+        total_kw = max(
+            abs(self.get_power_kw(CONF_HOME_POWER, 0.0)),
+            abs(self.get_power_kw(CONF_GRID_POWER, 0.0)),
+        )
+        return total_kw, {"L1": round(total_kw, 2)}
+
+    # -------------------------------------------------------------------------
+    # LISTENERS & SCHEDULED LOOPS
+    # -------------------------------------------------------------------------
+    def async_setup_listeners(self) -> None:
+        """Register state triggers and cron intervals."""
+        self.async_unload_listeners()
+
+        # 1. Instant dispatch triggers on tariff slot or overload events
+        trigger_eids = [
+            self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
+            self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
+            self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
+        ]
+        if self.is_three_phase:
+            trigger_eids.extend(
+                [
+                    self.get_entity_id(CONF_PHASE_L1),
+                    self.get_entity_id(CONF_PHASE_L2),
+                    self.get_entity_id(CONF_PHASE_L3),
+                ]
+            )
+        else:
+            trigger_eids.append(self.get_entity_id(CONF_HOME_POWER))
+
+        valid_eids = [eid for eid in trigger_eids if eid]
+        if valid_eids:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, valid_eids, self._handle_state_trigger
+                )
+            )
+
+        # 2. Periodic 5-minute usage integration & dispatch loop
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._handle_five_min_tick, datetime.timedelta(minutes=5)
+            )
+        )
+
+        # 3. Daily 00:01 Tariff Simulation & Solar Damping update
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_midnight_jobs, hour=0, minute=1, second=0
+            )
+        )
+
+        # 4. Daily 18:00 Overnight Target & DHW Optimization
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_evening_jobs, hour=18, minute=0, second=0
+            )
+        )
+
+        # 5. Optional Heat Pump & Thermal Loops
+        if self.heat_pump_enabled:
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._handle_mpc_tick, datetime.timedelta(minutes=15)
+                )
+            )
+            self._unsubs.append(
+                async_track_time_change(
+                    self.hass, self._handle_hourly_thermal, minute=5, second=0
+                )
+            )
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, ["sun.sun"], self._handle_sun_trigger
+                )
+            )
+
+    def async_unload_listeners(self) -> None:
+        """Clean up all active event and timer subscriptions."""
+        while self._unsubs:
+            unsub = self._unsubs.pop()
+            unsub()
+
+    @callback
+    def _handle_state_trigger(self, event: Event) -> None:
+        self.hass.async_create_task(self.async_run_dispatcher())
+
+    @callback
+    def _handle_five_min_tick(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_five_min_cycle())
+
+    @callback
+    def _handle_midnight_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_midnight_cycle())
+
+    @callback
+    def _handle_evening_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_evening_cycle())
+
+    @callback
+    def _handle_mpc_tick(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_run_mpc_loop())
+
+    @callback
+    def _handle_hourly_thermal(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_predict_heatpump_load())
+
+    @callback
+    def _handle_sun_trigger(self, event: Event) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        if new_state.state == "below_horizon" and self.controls.get("decay_cal_armed"):
+            self.hass.async_create_task(self.async_start_decay_test(immediate=True))
+        elif new_state.state == "above_horizon" and self.controls.get("cal_test_active"):
+            self.hass.async_create_task(self.async_finish_decay_test())
+
+    async def _async_five_min_cycle(self) -> None:
+        await self.async_record_hourly_usage()
+        await self.async_run_dispatcher()
+        self.async_set_updated_data(self.data)
+
+    async def _async_midnight_cycle(self) -> None:
+        await self.async_update_solar_damping()
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        self.async_set_updated_data(self.data)
+
+    async def _async_evening_cycle(self) -> None:
+        if self.heat_pump_enabled:
+            await self.async_optimize_dhw()
+            await self.async_predict_heatpump_load()
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        self.async_set_updated_data(self.data)
+
+    async def _async_update_data(self) -> dict[str, Any]:
+        """Initial and periodic refresh entry point."""
+        await self.async_record_hourly_usage()
+        if self.heat_pump_enabled:
+            await self.async_predict_heatpump_load()
+            await self.async_optimize_dhw()
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        await self.async_run_dispatcher()
+        return self.data
+
+    # -------------------------------------------------------------------------
+    # BUILT-IN HOUSEHOLD LOAD PROFILER (REPLACES CSV LOGGER)
+    # -------------------------------------------------------------------------
+    async def async_record_hourly_usage(self) -> None:
+        """Integrate live home_power (kW) into hourly kWh buckets in persistent storage."""
+        now = dt_util.now().replace(tzinfo=None)
+        home_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
+
+        if self._last_usage_sample_ts is None:
+            self._last_usage_sample_ts = now
+            self._last_usage_hour = now.hour
+            today_arr = self.storage.data.get("today_hourly_usage", [0.0] * 24)
+            self._usage_hour_accum_kwh = float(today_arr[now.hour]) if len(today_arr) == 24 else 0.0
+            return
+
+        if now.hour != self._last_usage_hour:
+            self._usage_hour_accum_kwh = 0.0
+            self._last_usage_hour = now.hour
+
+        elapsed_hrs = max(0.0, min(0.5, (now - self._last_usage_sample_ts).total_seconds() / 3600.0))
+        self._last_usage_sample_ts = now
+        self._usage_hour_accum_kwh += home_kw * elapsed_hrs
+
+        date_str = now.strftime("%Y-%m-%d")
+        hist_days = int(self.controls.get("damping_history", DEFAULT_DAMPING_HISTORY_DAYS))
+        self.storage.update_hourly_usage(date_str, now.hour, self._usage_hour_accum_kwh, hist_days)
+        await self.storage.async_save()
+
+        today_vals = self.storage.data.get("today_hourly_usage", [0.0] * 24)
+        self.data["daily_usage_today_kwh"] = round(sum(today_vals), 3)
+        self.data["daily_usage_attrs"] = {
+            "hourly_values": list(today_vals),
+            "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
+            "last_updated": now.isoformat(),
+        }
+
+    # -------------------------------------------------------------------------
+    # ENGINE HOOKS (DELEGATE TO engines/*.py IN BATCH 3)
+    # -------------------------------------------------------------------------
+    async def async_run_dispatcher(self) -> None:
+        """Execute real-time battery export & VE.Bus switching engine."""
+        try:
+            from .engines.dispatcher import async_execute_dispatch
+
+            await async_execute_dispatch(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ dispatcher engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_calculate_overnight_target(self) -> None:
+        """Execute overnight target SoC calculation engine."""
+        try:
+            from .engines.overnight_planner import async_calculate_target
+
+            await async_calculate_target(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ overnight planner engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_run_tariff_simulation(self) -> None:
+        """Execute 48-hour 3-track dynamic programming tariff simulator."""
+        try:
+            from .engines.simulator import async_run_simulation
+
+            await async_run_simulation(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ tariff simulator engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_find_best_kernel(self) -> None:
+        """Execute flat-export solar spreading kernel optimizer."""
+        try:
+            from .engines.spread_optimizer import async_optimize_kernel
+
+            await async_optimize_kernel(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ spread optimizer engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_update_solar_damping(self) -> None:
+        """Recalculate hourly Solcast damping multipliers."""
+        try:
+            from .engines.solar_damping import async_recalculate_damping
+
+            await async_recalculate_damping(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ solar damping engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_predict_heatpump_load(self) -> None:
+        """Execute 24-hour thermal envelope & weather heat pump prediction."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_predict_hp
+
+            await async_predict_hp(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ thermal engine module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_run_mpc_loop(self) -> None:
+        """Execute 15-minute Vaillant weather-compensation flow controller."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_run_mpc
+
+            await async_run_mpc(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ MPC controller module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_optimize_dhw(self) -> None:
+        """Execute daily DHW cost & schedule optimizer."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.dhw_engine import async_run_dhw_optimizer
+
+            await async_run_dhw_optimizer(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ DHW optimizer module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_trigger_dhw_boost(self) -> None:
+        """Trigger immediate DHW cylinder heating boost."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.dhw_engine import async_boost_dhw
+
+            await async_boost_dhw(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ DHW boost module not yet installed")
+
+    async def async_start_decay_test(self, immediate: bool = False) -> None:
+        """Arm or start overnight thermal decay calibration test."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_begin_decay_test
+
+            await async_begin_decay_test(self, immediate=immediate)
+        except ImportError:
+            _LOGGER.debug("GridIQ thermal calibration module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_finish_decay_test(self) -> None:
+        """Complete overnight thermal decay test and update rolling Tau."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_complete_decay_test
+
+            await async_complete_decay_test(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ thermal calibration module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_run_step_test(self) -> None:
+        """Start thermal mass step-response calibration test."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_step_response_test
+
+            await async_step_response_test(self)
+        except ImportError:
+            pass
+
+    async def async_run_emitter_test(self) -> None:
+        """Start radiator/UFH emitter output calibration test."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_emitter_test
+
+            await async_emitter_test(self)
+        except ImportError:
+            pass
