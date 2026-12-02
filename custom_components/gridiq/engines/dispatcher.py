@@ -1,0 +1,566 @@
+"""Real-time battery export dispatcher and Victron ESS Modbus controller."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import TYPE_CHECKING
+
+from homeassistant.util import dt as dt_util
+
+from ..const import (
+    CONF_AGILE_EXPORT_RATES,
+    CONF_BATTERY_SOC,
+    CONF_GRID_SWITCH_POSITION,
+    CONF_GX_SLAVE_ID,
+    CONF_INTELLIGENT_DISPATCHING,
+    CONF_MODBUS_HUB,
+    CONF_OFFPEAK_SCHEDULE,
+    CONF_VEBUS_SLAVE_ID,
+    DEFAULT_HARDWARE_MIN_SOC,
+    DEFAULT_MAX_EXPORT_RATE_KW,
+    DEFAULT_PHASE_OVERLOAD_KW,
+    REG_GRID_SETPOINT,
+    REG_MIN_SOC,
+    REG_VEBUS_SWITCH,
+    VEBUS_OFF_GRID,
+    VEBUS_ON_GRID,
+)
+from .helpers import (
+    extract_free_energy_sessions,
+    extract_rates_lookup,
+    extract_solcast_hourly,
+    parse_local_naive,
+)
+
+if TYPE_CHECKING:
+    from ..coordinator import GridIQCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+MAX_CAPPED_IMPORT_KW = 30.0
+FREE_ENERGY_SAFETY_MARGIN = 0.97
+SOFT_STOP_DELAY_SEC = 5
+REPLAN_DRIFT_THRESHOLD_PCT = 7.0
+
+
+async def _write_modbus_register(
+    coordinator: GridIQCoordinator, slave: int, address: int, value: int
+) -> bool:
+    """Safely write a single holding register via Home Assistant's modbus service."""
+    if not coordinator.hass.services.has_service("modbus", "write_register"):
+        _LOGGER.debug("Modbus service unavailable; skipping register %s write", address)
+        return False
+
+    hub = str(coordinator.config.get(CONF_MODBUS_HUB, "victron"))
+    try:
+        await coordinator.hass.services.async_call(
+            "modbus",
+            "write_register",
+            {
+                "hub": hub,
+                "address": int(address),
+                "value": int(value),
+                "slave": int(slave),
+            },
+            blocking=True,
+        )
+        return True
+    except Exception as err:
+        _LOGGER.error(
+            "GridIQ Modbus write failed (hub=%s, slave=%s, reg=%s, val=%s): %s",
+            hub,
+            slave,
+            address,
+            value,
+            err,
+        )
+        return False
+
+
+async def _set_victron_modbus(
+    coordinator: GridIQCoordinator, target_export_kw: float, target_min_soc_pct: float
+) -> None:
+    """Encode and write ESS Grid Setpoint (Reg 2700) and Min SoC (Reg 2901)."""
+    gx_slave = int(coordinator.config.get(CONF_GX_SLAVE_ID, 100))
+    target_export_w = int(round(target_export_kw * 1000.0))
+    modbus_export_val = (0 - target_export_w) % 65536
+    modbus_soc_val = int(round(target_min_soc_pct * 10.0))
+
+    coordinator.data["modbus_export_register"] = str(modbus_export_val)
+    coordinator.data["modbus_register_attrs"] = {
+        "target_export_kw": target_export_kw,
+        "target_min_soc_pct": target_min_soc_pct,
+    }
+
+    await _write_modbus_register(coordinator, gx_slave, REG_GRID_SETPOINT, modbus_export_val)
+    await _write_modbus_register(coordinator, gx_slave, REG_MIN_SOC, modbus_soc_val)
+
+
+async def _set_vebus_grid_mode(
+    coordinator: GridIQCoordinator, desired_mode: int, reason: str = ""
+) -> None:
+    """Switch VE.Bus between Off-Grid (2) and On-Grid (3) with 5s soft-stop."""
+    vebus_slave = int(coordinator.config.get(CONF_VEBUS_SLAVE_ID, 227))
+    raw_pos = coordinator.get_str(CONF_GRID_SWITCH_POSITION, "")
+    try:
+        current_mode = int(float(raw_pos)) if raw_pos else None
+    except ValueError:
+        current_mode = None
+
+    mode_label = (
+        "Off-Grid (Inverter Only)" if desired_mode == VEBUS_OFF_GRID else "On-Grid (Connected)"
+    )
+    prev_attrs = coordinator.data.get("grid_switch_debug_attrs", {})
+    prev_transition = prev_attrs.get("last_transition", "None")
+    prev_time = prev_attrs.get("last_transition_time", "Never")
+    prev_reason = prev_attrs.get("last_transition_reason", "None")
+
+    if current_mode != desired_mode:
+        if desired_mode == VEBUS_OFF_GRID:
+            _LOGGER.info(
+                "GridIQ Soft-Stop: Zeroing export for %ss before opening AC-in relay",
+                SOFT_STOP_DELAY_SEC,
+            )
+            await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            await asyncio.sleep(SOFT_STOP_DELAY_SEC)
+
+        ok = await _write_modbus_register(
+            coordinator, vebus_slave, REG_VEBUS_SWITCH, desired_mode
+        )
+        if ok:
+            prev_transition = f"{current_mode} -> {desired_mode} ({mode_label})"
+            prev_time = str(dt_util.now().replace(microsecond=0))
+            prev_reason = reason
+
+    coordinator.data["grid_switch_debug"] = mode_label
+    coordinator.data["grid_switch_debug_attrs"] = {
+        "read_sensor_raw": raw_pos,
+        "read_sensor_int": current_mode,
+        "desired_mode": desired_mode,
+        "current_reason": reason,
+        "last_transition": prev_transition,
+        "last_transition_time": prev_time,
+        "last_transition_reason": prev_reason,
+    }
+
+
+async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
+    """Evaluate tariffs, battery state, and phase loads to dispatch ESS commands."""
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now_ms = int(now.timestamp() * 1000)
+    current_hour = now.hour
+    current_minute = now.minute
+    today_date = now.date()
+
+    controls = coordinator.controls
+    battery_size_kwh = float(controls.get("battery_capacity", 77.0))
+    current_soc_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
+    current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
+    terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
+    terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
+    battery_efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
+    enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
+        controls.get("hp_quarantine", True)
+    )
+
+    max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
+    is_phase_overloaded = max_phase_kw > DEFAULT_PHASE_OVERLOAD_KW
+    off_grid_idle_enabled = bool(controls.get("off_grid_idle_enable", False))
+
+    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
+    use_agile_export = (
+        "Agile Output" in active_strategy
+        or "Agile Export" in active_strategy
+        or "Pure Agile" in active_strategy
+    )
+
+    buy_price = float(controls.get("offpeak_buy_price", 0.066))
+    sell_price = float(controls.get("flat_export_price", 0.12))
+    buy_price_p = buy_price * 100.0 if buy_price < 1.0 else buy_price
+    sell_price_p = sell_price * 100.0 if sell_price < 1.0 else sell_price
+
+    idle_buffer_w = float(controls.get("idle_export_buffer", 100.0))
+    idle_buffer_kw = idle_buffer_w / 1000.0
+
+    # -------------------------------------------------------------------------
+    # BRANCH 1: FORCE CHARGE GUARDRAILS (ALWAYS ON-GRID)
+    # -------------------------------------------------------------------------
+    sessions = extract_free_energy_sessions(coordinator)
+    is_in_free_window = False
+    is_pre_free_window = False
+    free_start_dt = None
+    free_end_dt = None
+
+    for st_dt, et_dt in sessions:
+        if st_dt.date() == today_date and et_dt > now:
+            if st_dt <= now < et_dt:
+                is_in_free_window = True
+                free_start_dt = st_dt
+                free_end_dt = et_dt
+                break
+            if now < st_dt and (free_start_dt is None or st_dt < free_start_dt):
+                is_pre_free_window = True
+                free_start_dt = st_dt
+                free_end_dt = et_dt
+
+    # Check mapped off-peak schedule OR default 23:30-05:30 window
+    if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
+        is_scheduled_offpeak = coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
+    else:
+        is_scheduled_offpeak = (
+            (current_hour == 23 and current_minute >= 30)
+            or (0 <= current_hour < 5)
+            or (current_hour == 5 and current_minute < 30)
+        )
+
+    octopus_is_offpeak = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+    margin_pct = float(controls.get("arbitrage_margin", 10.0))
+    margin_multiplier = 1.0 + (margin_pct / 100.0)
+    is_arbitrage_active = (
+        (not is_scheduled_offpeak)
+        and octopus_is_offpeak
+        and (sell_price_p > (buy_price_p * margin_multiplier))
+    )
+
+    # 1A: Calendar Free Energy Window
+    if is_in_free_window and free_start_dt and free_end_dt:
+        free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
+        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Force Charge: Free Energy Window")
+
+        if free_cap_kwh > 0.0:
+            window_hrs = max(0.0833, (free_end_dt - free_start_dt).total_seconds() / 3600.0)
+            target_import_kw = round(
+                min(MAX_CAPPED_IMPORT_KW, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / window_hrs),
+                2,
+            )
+            coordinator.data["target_export_kw"] = 0.0
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "debug_status": f"Free Energy Capped Import ({target_import_kw:.2f}kW / {free_cap_kwh:.1f}kWh Cap)",
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Capped Free Energy Charge",
+                "grid_connection_mode": "On-Grid",
+                "free_energy_import_cap_kwh": free_cap_kwh,
+                "target_import_kw": target_import_kw,
+            }
+            await _set_victron_modbus(coordinator, -target_import_kw, DEFAULT_HARDWARE_MIN_SOC)
+        else:
+            coordinator.data["target_export_kw"] = 0.0
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "debug_status": "Forced Charge (Free Energy Window - Uncapped 100%)",
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Force Charge",
+                "grid_connection_mode": "On-Grid",
+            }
+            await _set_victron_modbus(coordinator, 0.0, 100.0)
+        return
+
+    # 1B: Scheduled Overnight Off-Peak
+    if is_scheduled_offpeak:
+        target_soc = max(
+            DEFAULT_HARDWARE_MIN_SOC,
+            min(float(coordinator.data.get("overnight_target_soc", 95.0)), 100.0),
+        )
+        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging")
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = {
+            "last_calculated": str(now),
+            "debug_status": f"Scheduled Off-Peak Charge ({target_soc:.1f}%)",
+            "active_strategy_mode": active_strategy,
+            "export_mode": "Scheduled Charge",
+            "grid_connection_mode": "On-Grid",
+        }
+        await _set_victron_modbus(coordinator, 0.0, target_soc)
+        return
+
+    # 1C: Dynamic Intelligent Dispatching Slot
+    if is_arbitrage_active:
+        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Dynamic Smart Charge Slot")
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = {
+            "last_calculated": str(now),
+            "debug_status": "Forced Charge (Dynamic Smart Slot - 100%)",
+            "active_strategy_mode": active_strategy,
+            "export_mode": "Dynamic Smart Charge",
+            "grid_connection_mode": "On-Grid",
+        }
+        await _set_victron_modbus(coordinator, 0.0, 100.0)
+        return
+
+    # -------------------------------------------------------------------------
+    # BRANCH 2: MASTER KILL SWITCH GUARD
+    # -------------------------------------------------------------------------
+    if not controls.get("dispatcher_enable", True):
+        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Master Kill Switch OFF")
+        coordinator.data["target_export_kw"] = round(idle_buffer_kw, 2)
+        coordinator.data["target_export_attrs"] = {
+            "last_calculated": str(now),
+            "active_strategy_mode": active_strategy,
+            "export_mode": "Disabled (Kill Switch)",
+            "grid_connection_mode": "On-Grid",
+            "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "debug_status": f"Disabled (Dispatcher OFF - On-Grid {int(idle_buffer_w)}W Buffer)",
+        }
+        await _set_victron_modbus(coordinator, idle_buffer_kw, DEFAULT_HARDWARE_MIN_SOC)
+        return
+
+    # -------------------------------------------------------------------------
+    # BRANCH 3: DYNAMIC RESERVE RUNWAY ENGINE
+    # -------------------------------------------------------------------------
+    default_offpeak_dt = now.replace(hour=23, minute=30, second=0)
+    sched_next = parse_local_naive(coordinator.get_attr(CONF_OFFPEAK_SCHEDULE, "next_event"))
+
+    candidates = []
+    if is_pre_free_window and free_start_dt and free_start_dt > now:
+        candidates.append((free_start_dt, "Free Energy Session"))
+    if sched_next and sched_next.date() == today_date and sched_next > now:
+        candidates.append((sched_next, "Scheduled Off-Peak"))
+    if default_offpeak_dt > now:
+        candidates.append((default_offpeak_dt, "Night Off-Peak (23:30)"))
+
+    if candidates:
+        candidates.sort(key=lambda x: x[0])
+        horizon_dt, recharge_label = candidates[0]
+    else:
+        horizon_dt = now.replace(hour=23, minute=59, second=0)
+        recharge_label = "Midnight Horizon"
+
+    house_load_forecast = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
+    raw_pv = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+
+    hp_hourly_load: dict[int, float] = {}
+    if enable_hp_quarantine:
+        hp_rows = coordinator.data.get("predicted_hp_attrs", {}).get("hourly_data", [])
+        for row in hp_rows:
+            dt_obj = parse_local_naive(row.get("datetime"))
+            if dt_obj and dt_obj.date() == today_date:
+                hp_hourly_load[dt_obj.hour] = float(row.get("elec_demand_kwh", 0.0))
+
+    solar_derate_pct = float(controls.get("solar_derate", 80.0)) / 100.0
+    total_remaining_demand_kwh = 0.0
+    total_remaining_pv_kwh = 0.0
+    total_remaining_hp_load = 0.0
+    hours_to_recharge = max(0.1, (horizon_dt - now).total_seconds() / 3600.0)
+
+    end_hour = horizon_dt.hour
+    end_minute = horizon_dt.minute
+
+    for h in range(current_hour, end_hour + 1):
+        is_start = h == current_hour
+        is_end = h == end_hour
+        fraction = 1.0
+        if is_start and is_end:
+            fraction = max(0.0, end_minute - current_minute) / 60.0
+        elif is_start:
+            fraction = (60.0 - current_minute) / 60.0
+        elif is_end:
+            fraction = end_minute / 60.0
+
+        if fraction <= 0.001:
+            continue
+
+        hp_kwh = hp_hourly_load.get(h, 0.0) if enable_hp_quarantine else 0.0
+        total_remaining_hp_load += hp_kwh * fraction
+        total_remaining_demand_kwh += (float(house_load_forecast[h]) + hp_kwh) * fraction
+        total_remaining_pv_kwh += raw_pv[h] * fraction
+
+    credited_solar_kwh = total_remaining_pv_kwh * solar_derate_pct
+    unserved_demand_kwh = max(0.0, total_remaining_demand_kwh - credited_solar_kwh)
+    battery_energy_required_kwh = unserved_demand_kwh / battery_efficiency
+
+    dynamic_floor_kwh = terminal_floor_kwh + battery_energy_required_kwh
+    dynamic_floor_pct = min(
+        95.0, max(terminal_floor_pct, (dynamic_floor_kwh / battery_size_kwh) * 100.0)
+    )
+
+    # -------------------------------------------------------------------------
+    # BRANCH 4: EXPORT ENGINE (AGILE TRAJECTORY VS FLAT SPREAD)
+    # -------------------------------------------------------------------------
+    target_export_kw = 0.0
+    debug_status = "Preserving Battery"
+    current_slot_export_p = 0.0
+    surplus_kwh = 0.0
+    planned_target_soc_pct: float | None = None
+    is_idle_anti_import_state = False
+
+    sim_attrs = coordinator.data.get("simulator_attrs", {})
+
+    if use_agile_export:
+        is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
+        sched_key = "t2_export_sched" if is_pure_agile else "t3_export_sched"
+        soc_key = "t2_soc" if is_pure_agile else "t3_soc"
+
+        export_schedule = sim_attrs.get(sched_key, [])
+        planned_soc_trajectory = sim_attrs.get(soc_key, [])
+
+        planned_export_kw = 0.0
+        slot_end_ms = now_ms + 1800000
+
+        for idx, point in enumerate(export_schedule):
+            st_ms = point[0]
+            et_ms = st_ms + 1800000
+            if st_ms <= now_ms < et_ms:
+                raw_kw = float(point[1])
+                planned_export_kw = abs(raw_kw) if raw_kw < 0.0 else 0.0
+                slot_end_ms = et_ms
+                if planned_soc_trajectory and idx < len(planned_soc_trajectory):
+                    s0 = float(planned_soc_trajectory[idx][1])
+                    s1 = (
+                        float(planned_soc_trajectory[idx + 1][1])
+                        if (idx + 1) < len(planned_soc_trajectory)
+                        else s0
+                    )
+                    prog = max(0.0, min(1.0, (now_ms - st_ms) / 1800000.0))
+                    planned_target_soc_pct = s0 + (prog * (s1 - s0))
+                break
+
+        exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        slot_dt_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+        current_slot_export_p = exp_lookup.get(slot_dt_floor, sell_price_p)
+
+        if planned_target_soc_pct is not None:
+            soc_drift = abs(current_soc_pct - planned_target_soc_pct)
+            if soc_drift >= REPLAN_DRIFT_THRESHOLD_PCT:
+                _LOGGER.warning(
+                    "GridIQ SoC drift %.1f%% (live %.1f%% vs plan %.1f%%); triggering re-simulation",
+                    soc_drift,
+                    current_soc_pct,
+                    planned_target_soc_pct,
+                )
+                coordinator.hass.async_create_task(coordinator.async_run_tariff_simulation())
+
+        target_export_kw = planned_export_kw
+        debug_status = "Optimal Schedule"
+
+        if planned_target_soc_pct is not None and planned_export_kw > 0.0:
+            rem_hours = max(1.0, (slot_end_ms - now_ms) / 60000.0) / 60.0
+            avail_headroom_kwh = max(
+                0.0, current_soc_kwh - ((dynamic_floor_pct / 100.0) * battery_size_kwh)
+            )
+            sustainable_kw = avail_headroom_kwh / rem_hours
+            hp_kw_now = hp_hourly_load.get(current_hour, 0.0) if enable_hp_quarantine else 0.0
+            total_house_kw = float(house_load_forecast[current_hour]) + hp_kw_now
+            max_allowable_kw = max(0.0, sustainable_kw - total_house_kw)
+
+            if max_allowable_kw < planned_export_kw:
+                target_export_kw = max_allowable_kw
+                debug_status = f"Throttled (Runway Floor: {target_export_kw:.1f}kW)"
+            else:
+                target_export_kw = planned_export_kw
+                debug_status = "Optimal Schedule (Discharging)"
+
+        if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
+            target_export_kw = idle_buffer_kw
+            is_idle_anti_import_state = True
+            debug_status = f"Idle Anti-Import ({int(idle_buffer_w)}W)"
+    else:
+        current_slot_export_p = sell_price_p
+        if now >= horizon_dt:
+            await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Past Horizon")
+            coordinator.data["target_export_kw"] = 0.0
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "debug_status": "Past Horizon (0kW Export)",
+                "grid_connection_mode": "On-Grid",
+            }
+            await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            return
+
+        surplus_kwh = max(
+            0.0, current_soc_kwh - ((dynamic_floor_pct / 100.0) * battery_size_kwh)
+        )
+        background_rate_kw = (surplus_kwh / hours_to_recharge) if surplus_kwh > 0 else 0.0
+        spread_hourly = coordinator.data.get("solar_spreading_attrs", {}).get(
+            "hourly_rates", [0.0] * 24
+        )
+        spread_kw = float(spread_hourly[current_hour]) if len(spread_hourly) == 24 else 0.0
+        target_export_kw = background_rate_kw + spread_kw
+
+        if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
+            target_export_kw = idle_buffer_kw
+            is_idle_anti_import_state = True
+            debug_status = f"Flat Idle Anti-Import ({int(idle_buffer_w)}W)"
+        else:
+            debug_status = f"Flat Export ({target_export_kw:.1f}kW)"
+
+    # -------------------------------------------------------------------------
+    # BRANCH 5: PHYSICAL GUARDRAILS & OFF-GRID IDLE SWITCHING
+    # -------------------------------------------------------------------------
+    pv_now_kw = raw_pv[current_hour]
+    load_now_kw = float(house_load_forecast[current_hour])
+
+    if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw:
+        solar_excess_kw = pv_now_kw - load_now_kw
+        if solar_excess_kw > idle_buffer_kw:
+            target_export_kw = max(target_export_kw, solar_excess_kw)
+            is_idle_anti_import_state = False
+            debug_status = "Spill Guard (Exporting PV Surplus)"
+
+    if current_soc_pct <= DEFAULT_HARDWARE_MIN_SOC:
+        target_export_kw = 0.0
+        is_idle_anti_import_state = False
+        debug_status = "Hardware Min SoC Protection (On-Grid)"
+    elif current_soc_pct <= dynamic_floor_pct:
+        target_export_kw = idle_buffer_kw
+        is_idle_anti_import_state = True
+        debug_status = f"Runway Anti-Import ({int(idle_buffer_w)}W)"
+
+    desired_vebus_mode = VEBUS_ON_GRID
+    grid_mode_reason = "Active Grid Export / On-Grid Mode"
+
+    if is_idle_anti_import_state and off_grid_idle_enabled:
+        if is_phase_overloaded:
+            desired_vebus_mode = VEBUS_ON_GRID
+            grid_mode_reason = (
+                f"Phase Overload Fallback ({max_phase_kw:.2f}kW > {DEFAULT_PHASE_OVERLOAD_KW}kW)"
+            )
+            target_export_kw = idle_buffer_kw
+            debug_status = f"On-Grid Overload Guard ({max_phase_kw:.1f}kW > 7kW)"
+        else:
+            desired_vebus_mode = VEBUS_OFF_GRID
+            grid_mode_reason = "Off-Grid Idle Mode Active (Zero Grid Import)"
+            target_export_kw = 0.0
+            debug_status = "Off-Grid Islanded (Zero Import)"
+    elif is_idle_anti_import_state and not off_grid_idle_enabled:
+        grid_mode_reason = f"Off-Grid Switch OFF (Holding {int(idle_buffer_w)}W Buffer)"
+
+    await _set_vebus_grid_mode(coordinator, desired_vebus_mode, grid_mode_reason)
+
+    final_export_kw = round(max(0.0, min(target_export_kw, DEFAULT_MAX_EXPORT_RATE_KW)), 2)
+    planned_soc_val = (
+        round(planned_target_soc_pct, 1) if planned_target_soc_pct is not None else None
+    )
+    drift_val = round(current_soc_pct - planned_soc_val, 1) if planned_soc_val is not None else None
+
+    coordinator.data["target_export_kw"] = final_export_kw
+    coordinator.data["target_export_attrs"] = {
+        "last_calculated": str(now),
+        "active_strategy_mode": active_strategy,
+        "export_mode": (
+            "Off-Grid Islanded"
+            if desired_vebus_mode == VEBUS_OFF_GRID
+            else ("Dynamic Agile Prioritized" if use_agile_export else "Flat Spread")
+        ),
+        "grid_connection_mode": (
+            "Off-Grid (Inverter Only)" if desired_vebus_mode == VEBUS_OFF_GRID else "On-Grid"
+        ),
+        "max_phase_load_kw": round(max_phase_kw, 2),
+        "phase_loads_kw": phase_loads,
+        "current_agile_export_rate_p": round(current_slot_export_p, 2),
+        "planned_soc": planned_soc_val,
+        "trajectory_drift": drift_val,
+        "dynamic_reserve_floor_pct": round(dynamic_floor_pct, 1),
+        "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+        "runway_hours_remaining": round(hours_to_recharge, 1),
+        "runway_horizon_target": recharge_label,
+        "remaining_house_demand_kwh": round(total_remaining_demand_kwh, 2),
+        "credited_solar_kwh": round(credited_solar_kwh, 2),
+        "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
+        "debug_hp_quarantine_active": enable_hp_quarantine,
+        "debug_status": debug_status,
+    }
+
+    await _set_victron_modbus(coordinator, final_export_kw, DEFAULT_HARDWARE_MIN_SOC)
