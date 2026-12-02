@@ -1,0 +1,14 @@
+{
+  "domain": "gridiq",
+  "name": "GridIQ Energy Controller",
+  "codeowners": ["@CTRDevelopments"],
+  "config_flow": true,
+  "dependencies": ["http", "frontend"],
+  "after_dependencies": ["modbus", "mqtt", "solcast_solar", "octopus_energy"],
+  "documentation": "https://github.com/CTRDevelopments/gridiq",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
