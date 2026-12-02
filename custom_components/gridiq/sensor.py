@@ -1,0 +1,226 @@
+"""Native sensor entities for GridIQ Energy Controller."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import GridIQCoordinator
+
+
+@dataclass(frozen=True, kw_only=True)
+class GridIQSensorDescription(SensorEntityDescription):
+    """Describes a GridIQ sensor entity."""
+
+    value_key: str
+    attrs_key: str | None = None
+    requires_hp: bool = False
+
+
+SENSORS: tuple[GridIQSensorDescription, ...] = (
+    GridIQSensorDescription(
+        key="target_export_kw",
+        name="Target Export Power",
+        icon="mdi:transmission-tower-export",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_key="target_export_kw",
+        attrs_key="target_export_attrs",
+    ),
+    GridIQSensorDescription(
+        key="modbus_export_register",
+        name="Victron Modbus Export Register",
+        icon="mdi:numeric",
+        value_key="modbus_export_register",
+        attrs_key="modbus_register_attrs",
+    ),
+    GridIQSensorDescription(
+        key="grid_switch_debug",
+        name="Grid Connection Status",
+        icon="mdi:transmission-tower",
+        value_key="grid_switch_debug",
+        attrs_key="grid_switch_debug_attrs",
+    ),
+    GridIQSensorDescription(
+        key="overnight_target_soc",
+        name="Overnight Charge Target",
+        icon="mdi:battery-charging-high",
+        native_unit_of_measurement=PERCENTAGE,
+        value_key="overnight_target_soc",
+        attrs_key="overnight_target_attrs",
+    ),
+    GridIQSensorDescription(
+        key="tariff_comparison_simulator",
+        name="Tariff Strategy Simulator",
+        icon="mdi:calculator-variant",
+        value_key="simulator_state",
+        attrs_key="simulator_attrs",
+    ),
+    GridIQSensorDescription(
+        key="optimizer_results",
+        name="Solar Spread Optimizer",
+        icon="mdi:chart-gantt",
+        value_key="optimizer_best_kernel",
+        attrs_key="optimizer_attrs",
+    ),
+    GridIQSensorDescription(
+        key="soc_forecast",
+        name="SoC Trajectory Forecast",
+        icon="mdi:battery-clock",
+        native_unit_of_measurement=PERCENTAGE,
+        value_key="soc_forecast_pct",
+        attrs_key="soc_forecast_attrs",
+    ),
+    GridIQSensorDescription(
+        key="daily_energy_hourly_usage",
+        name="Daily Energy Hourly Usage",
+        icon="mdi:chart-bar",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        value_key="daily_usage_today_kwh",
+        attrs_key="daily_usage_attrs",
+    ),
+    GridIQSensorDescription(
+        key="solar_damping_status",
+        name="Solar Damping Status",
+        icon="mdi:weather-sunny-alert",
+        value_key="adaptivedamping_status",
+        attrs_key="adaptivedamping_attrs",
+    ),
+    # Conditional Heat Pump & Thermal Sensors
+    GridIQSensorDescription(
+        key="active_target_temperature",
+        name="Active Target Temperature",
+        icon="mdi:home-thermometer",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        value_key="active_target_temp",
+        attrs_key="active_target_attrs",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="predicted_heatpump_load",
+        name="Predicted Heat Pump Load",
+        icon="mdi:heat-pump-outline",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_key="predicted_hp_kwh",
+        attrs_key="predicted_hp_attrs",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="predicted_hp_off_peak_usage",
+        name="Predicted HP Off-Peak Usage",
+        icon="mdi:piggy-bank",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_key="predicted_hp_offpeak_kwh",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="predicted_hp_on_peak_usage",
+        name="Predicted HP On-Peak Usage",
+        icon="mdi:fire-alert",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        value_key="predicted_hp_peak_kwh",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="home_htc",
+        name="Envelope Heat Transfer Coefficient",
+        icon="mdi:home-thermometer-outline",
+        native_unit_of_measurement="W/K",
+        value_key="home_htc",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="home_thermal_mass",
+        name="Envelope Thermal Mass",
+        icon="mdi:weight-kilogram",
+        native_unit_of_measurement="kWh/K",
+        value_key="home_thermal_mass",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="solar_gain_coefficient",
+        name="Passive Solar Gain Factor",
+        icon="mdi:sun-thermometer",
+        native_unit_of_measurement="W/kW",
+        value_key="solar_gain_coeff",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="solar_calibrator_status",
+        name="Solar Gain Calibrator Status",
+        icon="mdi:solar-power",
+        value_key="solar_calibrator_status",
+        attrs_key="solar_calibrator_attrs",
+        requires_hp=True,
+    ),
+    GridIQSensorDescription(
+        key="dhw_optimization_result",
+        name="DHW Optimization Result",
+        icon="mdi:water-boiler-auto",
+        value_key="dhw_result",
+        attrs_key="dhw_result_attrs",
+        requires_hp=True,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up GridIQ sensors."""
+    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        GridIQSensor(coordinator, desc)
+        for desc in SENSORS
+        if not desc.requires_hp or coordinator.heat_pump_enabled
+    ]
+    async_add_entities(entities)
+
+
+class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
+    """Representation of a GridIQ sensor."""
+
+    entity_description: GridIQSensorDescription
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GridIQCoordinator,
+        description: GridIQSensorDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self._attr_device_info = coordinator.device_info
+
+    @property
+    def native_value(self) -> Any:
+        return self.coordinator.data.get(self.entity_description.value_key)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if not self.entity_description.attrs_key:
+            return None
+        return self.coordinator.data.get(self.entity_description.attrs_key)
