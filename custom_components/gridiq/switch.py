@@ -1,0 +1,154 @@
+"""Persistent switch entities for GridIQ Energy Controller."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import STATE_ON
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN
+from .coordinator import GridIQCoordinator
+
+
+@dataclass(frozen=True, kw_only=True)
+class GridIQSwitchDescription(SwitchEntityDescription):
+    """Describes a GridIQ persistent switch entity."""
+
+    control_key: str
+    default_on: bool = False
+    requires_hp: bool = False
+    trigger_dispatch: bool = False
+
+
+SWITCHES: tuple[GridIQSwitchDescription, ...] = (
+    GridIQSwitchDescription(
+        key="dispatcher",
+        name="Dispatcher Enable",
+        icon="mdi:engine",
+        control_key="dispatcher_enable",
+        default_on=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="off_grid_idle",
+        name="Off-Grid Idle Mode",
+        icon="mdi:transmission-tower-off",
+        control_key="off_grid_idle_enable",
+        default_on=False,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="solcast_api_write",
+        name="Solcast API Write Enable",
+        icon="mdi:cloud-upload",
+        control_key="damping_write_enable",
+        default_on=False,
+    ),
+    GridIQSwitchDescription(
+        key="hp_battery_quarantine",
+        name="HP Battery Quarantine",
+        icon="mdi:shield-home",
+        control_key="hp_quarantine",
+        default_on=True,
+        requires_hp=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="mpc_master_switch",
+        name="MPC AI Flow Control",
+        icon="mdi:brain",
+        control_key="mpc_master_switch",
+        default_on=False,
+        requires_hp=True,
+    ),
+    GridIQSwitchDescription(
+        key="dhw_auto_schedule",
+        name="DHW Auto-Schedule",
+        icon="mdi:water-boiler-auto",
+        control_key="dhw_auto_schedule",
+        default_on=True,
+        requires_hp=True,
+    ),
+    GridIQSwitchDescription(
+        key="solar_calibration_armed",
+        name="Solar Gain Calibrator Armed",
+        icon="mdi:shield-check",
+        control_key="solar_cal_armed",
+        default_on=True,
+        requires_hp=True,
+    ),
+    GridIQSwitchDescription(
+        key="thermal_decay_armed",
+        name="Thermal Decay Test Armed",
+        icon="mdi:weather-sunset-down",
+        control_key="decay_cal_armed",
+        default_on=False,
+        requires_hp=True,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up GridIQ switches."""
+    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        GridIQSwitch(coordinator, desc)
+        for desc in SWITCHES
+        if not desc.requires_hp or coordinator.heat_pump_enabled
+    ]
+    async_add_entities(entities)
+
+
+class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEntity):
+    """Persistent switch entity backed by RestoreEntity."""
+
+    entity_description: GridIQSwitchDescription
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GridIQCoordinator,
+        description: GridIQSwitchDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self._attr_device_info = coordinator.device_info
+        self._attr_is_on = bool(
+            coordinator.controls.get(description.control_key, description.default_on)
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous switch state on Home Assistant restart."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None:
+            self._attr_is_on = last_state.state == STATE_ON
+        self.coordinator.controls[self.entity_description.control_key] = self._attr_is_on
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        """Turn the switch on."""
+        self._attr_is_on = True
+        self.coordinator.controls[self.entity_description.control_key] = True
+        self.async_write_ha_state()
+        if self.entity_description.trigger_dispatch:
+            await self.coordinator.async_run_dispatcher()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        """Turn the switch off."""
+        self._attr_is_on = False
+        self.coordinator.controls[self.entity_description.control_key] = False
+        self.async_write_ha_state()
+        if self.entity_description.trigger_dispatch:
+            await self.coordinator.async_run_dispatcher()
