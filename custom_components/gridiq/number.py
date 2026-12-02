@@ -1,0 +1,442 @@
+"""Persistent number/slider entities for GridIQ Energy Controller."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import (
+    DEFAULT_ARBITRAGE_MARGIN_PCT,
+    DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_CONFIDENCE_BIAS,
+    DEFAULT_DAMPING_DELTA_SCALE,
+    DEFAULT_DAMPING_HISTORY_DAYS,
+    DEFAULT_DESIGN_HTC,
+    DEFAULT_DHW_SETPOINT,
+    DEFAULT_DHW_VOLUME_L,
+    DEFAULT_FLAT_EXPORT_GBP,
+    DEFAULT_HEATING_CURVE,
+    DEFAULT_HP_MAX_OUTPUT_KW,
+    DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_MAX_CHARGE_RATE_KW,
+    DEFAULT_MIN_TARGET_SOC,
+    DEFAULT_OFFPEAK_BUY_GBP,
+    DEFAULT_OPT_WEIGHT_EXPORT,
+    DEFAULT_OPT_WEIGHT_SOC,
+    DEFAULT_PEAK_BUY_GBP,
+    DEFAULT_ROUND_TRIP_EFF,
+    DEFAULT_SOLAR_DERATE_PCT,
+    DEFAULT_STANDING_CHARGE_GBP,
+    DEFAULT_SUMMER_CUTOFF,
+    DEFAULT_TARGET_TEMP_COOLING,
+    DEFAULT_TARGET_TEMP_DAY,
+    DEFAULT_TARGET_TEMP_OFFPEAK,
+    DOMAIN,
+)
+from .coordinator import GridIQCoordinator
+
+
+@dataclass(frozen=True, kw_only=True)
+class GridIQNumberDescription(NumberEntityDescription):
+    """Describes a GridIQ persistent number entity."""
+
+    control_key: str
+    default_value: float
+    requires_hp: bool = False
+    trigger_dispatch: bool = False
+
+
+NUMBERS: tuple[GridIQNumberDescription, ...] = (
+    GridIQNumberDescription(
+        key="battery_size",
+        name="Battery Capacity",
+        icon="mdi:battery-high",
+        native_min_value=5.0,
+        native_max_value=200.0,
+        native_step=1.0,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        mode=NumberMode.SLIDER,
+        control_key="battery_capacity",
+        default_value=DEFAULT_BATTERY_SIZE_KWH,
+    ),
+    GridIQNumberDescription(
+        key="end_of_day_min_soc",
+        name="End-of-Day Min SoC",
+        icon="mdi:battery-arrow-down",
+        native_min_value=10.0,
+        native_max_value=50.0,
+        native_step=1.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="min_target_soc",
+        default_value=DEFAULT_MIN_TARGET_SOC,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
+        key="max_charge_rate",
+        name="Max Battery Charge Rate",
+        icon="mdi:flash-auto",
+        native_min_value=1.0,
+        native_max_value=30.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        mode=NumberMode.SLIDER,
+        control_key="max_charge_rate",
+        default_value=DEFAULT_MAX_CHARGE_RATE_KW,
+    ),
+    GridIQNumberDescription(
+        key="free_energy_import_cap",
+        name="Free Energy Import Cap",
+        icon="mdi:meter-electric",
+        native_min_value=0.0,
+        native_max_value=50.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        mode=NumberMode.SLIDER,
+        control_key="free_energy_cap",
+        default_value=0.0,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
+        key="idle_export_buffer",
+        name="Idle Export Buffer",
+        icon="mdi:transmission-tower-export",
+        native_min_value=0.0,
+        native_max_value=500.0,
+        native_step=10.0,
+        native_unit_of_measurement=UnitOfPower.WATT,
+        mode=NumberMode.SLIDER,
+        control_key="idle_export_buffer",
+        default_value=DEFAULT_IDLE_EXPORT_BUFFER_W,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
+        key="solar_forecast_derate",
+        name="Solar Forecast Confidence",
+        icon="mdi:weather-sunny",
+        native_min_value=50.0,
+        native_max_value=100.0,
+        native_step=5.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="solar_derate",
+        default_value=DEFAULT_SOLAR_DERATE_PCT,
+    ),
+    GridIQNumberDescription(
+        key="peak_buy_price",
+        name="Peak Buy Price",
+        icon="mdi:flash-alert",
+        native_min_value=0.0,
+        native_max_value=1.50,
+        native_step=0.001,
+        native_unit_of_measurement="GBP/kWh",
+        mode=NumberMode.BOX,
+        control_key="peak_buy_price",
+        default_value=DEFAULT_PEAK_BUY_GBP,
+    ),
+    GridIQNumberDescription(
+        key="offpeak_buy_price",
+        name="Off-Peak Buy Price",
+        icon="mdi:flash",
+        native_min_value=0.0,
+        native_max_value=0.50,
+        native_step=0.001,
+        native_unit_of_measurement="GBP/kWh",
+        mode=NumberMode.BOX,
+        control_key="offpeak_buy_price",
+        default_value=DEFAULT_OFFPEAK_BUY_GBP,
+    ),
+    GridIQNumberDescription(
+        key="flat_export_rebate",
+        name="Flat Export Rebate",
+        icon="mdi:transmission-tower-export",
+        native_min_value=0.0,
+        native_max_value=1.00,
+        native_step=0.005,
+        native_unit_of_measurement="GBP/kWh",
+        mode=NumberMode.BOX,
+        control_key="flat_export_price",
+        default_value=DEFAULT_FLAT_EXPORT_GBP,
+    ),
+    GridIQNumberDescription(
+        key="standing_charge",
+        name="Daily Standing Charge",
+        icon="mdi:cash-clock",
+        native_min_value=0.0,
+        native_max_value=2.00,
+        native_step=0.005,
+        native_unit_of_measurement="GBP/d",
+        mode=NumberMode.BOX,
+        control_key="standing_charge",
+        default_value=DEFAULT_STANDING_CHARGE_GBP,
+    ),
+    GridIQNumberDescription(
+        key="minimum_profit_margin",
+        name="Minimum Profit Margin",
+        icon="mdi:percent-circle-outline",
+        native_min_value=0.0,
+        native_max_value=50.0,
+        native_step=1.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="arbitrage_margin",
+        default_value=DEFAULT_ARBITRAGE_MARGIN_PCT,
+    ),
+    GridIQNumberDescription(
+        key="round_trip_efficiency",
+        name="Battery Round-Trip Efficiency",
+        icon="mdi:battery-sync",
+        native_min_value=0.50,
+        native_max_value=1.00,
+        native_step=0.01,
+        mode=NumberMode.SLIDER,
+        control_key="round_trip_efficiency",
+        default_value=DEFAULT_ROUND_TRIP_EFF,
+    ),
+    GridIQNumberDescription(
+        key="charge_confidence_bias",
+        name="Charge Confidence Bias",
+        icon="mdi:brain",
+        native_min_value=0.0,
+        native_max_value=100.0,
+        native_step=5.0,
+        mode=NumberMode.SLIDER,
+        control_key="confidence_bias",
+        default_value=DEFAULT_CONFIDENCE_BIAS,
+    ),
+    GridIQNumberDescription(
+        key="optimizer_export_penalty",
+        name="Optimizer Export Penalty",
+        icon="mdi:sine-wave",
+        native_min_value=0.0,
+        native_max_value=20.0,
+        native_step=0.5,
+        mode=NumberMode.SLIDER,
+        control_key="opt_weight_export",
+        default_value=DEFAULT_OPT_WEIGHT_EXPORT,
+    ),
+    GridIQNumberDescription(
+        key="optimizer_min_soc_priority",
+        name="Optimizer Min SoC Priority",
+        icon="mdi:battery-heart-variant",
+        native_min_value=0.0,
+        native_max_value=20.0,
+        native_step=0.5,
+        mode=NumberMode.SLIDER,
+        control_key="opt_weight_soc",
+        default_value=DEFAULT_OPT_WEIGHT_SOC,
+    ),
+    GridIQNumberDescription(
+        key="damping_history_days",
+        name="Damping History Window",
+        icon="mdi:calendar-range",
+        native_min_value=1.0,
+        native_max_value=30.0,
+        native_step=1.0,
+        native_unit_of_measurement="d",
+        mode=NumberMode.SLIDER,
+        control_key="damping_history",
+        default_value=float(DEFAULT_DAMPING_HISTORY_DAYS),
+    ),
+    GridIQNumberDescription(
+        key="damping_delta_scale",
+        name="Damping Delta Scale",
+        icon="mdi:tune-vertical",
+        native_min_value=0.0,
+        native_max_value=1.0,
+        native_step=0.01,
+        mode=NumberMode.SLIDER,
+        control_key="damping_delta_scale",
+        default_value=DEFAULT_DAMPING_DELTA_SCALE,
+    ),
+    # Conditional Heat Pump & Thermal Parameters
+    GridIQNumberDescription(
+        key="target_temp_offpeak",
+        name="Off-Peak Boost Temperature",
+        icon="mdi:thermometer-plus",
+        native_min_value=18.0,
+        native_max_value=24.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="target_temp_offpeak",
+        default_value=DEFAULT_TARGET_TEMP_OFFPEAK,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="target_temp_day",
+        name="Standard Day Temperature",
+        icon="mdi:thermometer",
+        native_min_value=17.0,
+        native_max_value=23.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="target_temp_day",
+        default_value=DEFAULT_TARGET_TEMP_DAY,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="target_temp_cooling",
+        name="Cooling Target Temperature",
+        icon="mdi:snowflake-thermometer",
+        native_min_value=20.0,
+        native_max_value=27.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="target_temp_cooling",
+        default_value=DEFAULT_TARGET_TEMP_COOLING,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="hp_heating_curve",
+        name="Heat Pump Heating Curve",
+        icon="mdi:chart-bell-curve",
+        native_min_value=0.1,
+        native_max_value=1.2,
+        native_step=0.05,
+        mode=NumberMode.SLIDER,
+        control_key="hp_heating_curve",
+        default_value=DEFAULT_HEATING_CURVE,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="hp_summer_cutoff",
+        name="Summer Cutoff Temperature",
+        icon="mdi:sun-thermometer",
+        native_min_value=12.0,
+        native_max_value=22.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="hp_summer_cutoff",
+        default_value=DEFAULT_SUMMER_CUTOFF,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="hp_max_output",
+        name="Heat Pump Thermal Capacity",
+        icon="mdi:heat-pump-outline",
+        native_min_value=3.0,
+        native_max_value=16.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        mode=NumberMode.SLIDER,
+        control_key="hp_max_output",
+        default_value=DEFAULT_HP_MAX_OUTPUT_KW,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="dhw_setpoint",
+        name="DHW Cylinder Setpoint",
+        icon="mdi:water-thermometer",
+        native_min_value=40.0,
+        native_max_value=60.0,
+        native_step=1.0,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="dhw_setpoint",
+        default_value=DEFAULT_DHW_SETPOINT,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="dhw_volume",
+        name="DHW Cylinder Volume",
+        icon="mdi:water-boiler",
+        native_min_value=150.0,
+        native_max_value=500.0,
+        native_step=10.0,
+        native_unit_of_measurement="L",
+        mode=NumberMode.SLIDER,
+        control_key="dhw_volume",
+        default_value=DEFAULT_DHW_VOLUME_L,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="solar_cal_alpha",
+        name="Solar Gain Filter Alpha",
+        icon="mdi:sine-wave",
+        native_min_value=0.05,
+        native_max_value=1.0,
+        native_step=0.05,
+        mode=NumberMode.SLIDER,
+        control_key="solar_cal_alpha",
+        default_value=0.50,
+        requires_hp=True,
+    ),
+    GridIQNumberDescription(
+        key="design_htc",
+        name="Design Heat Loss Coefficient",
+        icon="mdi:calculator",
+        native_min_value=50.0,
+        native_max_value=1000.0,
+        native_step=5.0,
+        native_unit_of_measurement="W/K",
+        mode=NumberMode.BOX,
+        control_key="design_htc",
+        default_value=DEFAULT_DESIGN_HTC,
+        requires_hp=True,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up GridIQ number entities."""
+    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        GridIQNumber(coordinator, desc)
+        for desc in NUMBERS
+        if not desc.requires_hp or coordinator.heat_pump_enabled
+    ]
+    async_add_entities(entities)
+
+
+class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEntity):
+    """Persistent number entity backed by RestoreEntity."""
+
+    entity_description: GridIQNumberDescription
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GridIQCoordinator,
+        description: GridIQNumberDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self._attr_device_info = coordinator.device_info
+        self._attr_native_value = float(
+            coordinator.controls.get(description.control_key, description.default_value)
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous numeric value on Home Assistant restart."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if last_state is not None and last_state.state not in ("unknown", "unavailable"):
+            try:
+                self._attr_native_value = float(last_state.state)
+            except (ValueError, TypeError):
+                pass
+        self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
+
+    async def async_set_native_value(self, value: float) -> None:
+        """Update numeric value and notify coordinator."""
+        self._attr_native_value = float(value)
+        self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
+        self.async_write_ha_state()
+        if self.entity_description.trigger_dispatch:
+            await self.coordinator.async_run_dispatcher()
