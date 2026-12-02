@@ -1,0 +1,120 @@
+"""Persistent select entities for GridIQ Energy Controller."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from homeassistant.components.select import SelectEntity, SelectEntityDescription
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+from .const import DOMAIN, ROOM_MOD_MODES, STRATEGIES
+from .coordinator import GridIQCoordinator
+
+
+@dataclass(frozen=True, kw_only=True)
+class GridIQSelectDescription(SelectEntityDescription):
+    """Describes a GridIQ persistent select entity."""
+
+    control_key: str
+    default_option: str
+    requires_hp: bool = False
+    trigger_dispatch: bool = False
+
+
+SELECTS: tuple[GridIQSelectDescription, ...] = (
+    GridIQSelectDescription(
+        key="tariff_strategy",
+        name="Active Tariff Strategy",
+        icon="mdi:strategy",
+        options=STRATEGIES,
+        control_key="tariff_strategy",
+        default_option=STRATEGIES[0],
+        trigger_dispatch=True,
+    ),
+    GridIQSelectDescription(
+        key="victron_mode",
+        name="Victron Inverter Mode",
+        icon="mdi:power-plug",
+        options=["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"],
+        control_key="victron_mode",
+        default_option="3 - On",
+    ),
+    GridIQSelectDescription(
+        key="hp_room_temp_mod",
+        name="Room Temperature Modulation",
+        icon="mdi:thermostat-auto",
+        options=ROOM_MOD_MODES,
+        control_key="hp_room_mod",
+        default_option=ROOM_MOD_MODES[0],
+        requires_hp=True,
+    ),
+    GridIQSelectDescription(
+        key="eddi_boost_target",
+        name="Eddi Boost Heater Element",
+        icon="mdi:water-boiler",
+        options=["Heater 1", "Heater 2"],
+        control_key="eddi_boost_target",
+        default_option="Heater 1",
+        requires_hp=True,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up GridIQ select entities."""
+    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        GridIQSelect(coordinator, desc)
+        for desc in SELECTS
+        if not desc.requires_hp or coordinator.heat_pump_enabled
+    ]
+    async_add_entities(entities)
+
+
+class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEntity):
+    """Persistent select entity backed by RestoreEntity."""
+
+    entity_description: GridIQSelectDescription
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        coordinator: GridIQCoordinator,
+        description: GridIQSelectDescription,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        self._attr_device_info = coordinator.device_info
+        self._attr_current_option = str(
+            coordinator.controls.get(description.control_key, description.default_option)
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Restore previous selected option on Home Assistant restart."""
+        await super().async_added_to_hass()
+        last_state = await self.async_get_last_state()
+        if (
+            last_state is not None
+            and last_state.state in (self.entity_description.options or [])
+        ):
+            self._attr_current_option = last_state.state
+        self.coordinator.controls[self.entity_description.control_key] = (
+            self._attr_current_option
+        )
+
+    async def async_select_option(self, option: str) -> None:
+        """Change the selected option."""
+        self._attr_current_option = option
+        self.coordinator.controls[self.entity_description.control_key] = option
+        self.async_write_ha_state()
+        if self.entity_description.trigger_dispatch:
+            await self.coordinator.async_run_dispatcher()
