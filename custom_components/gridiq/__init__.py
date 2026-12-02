@@ -249,11 +249,15 @@ def _ws_get_config(
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve frontend/gridiq-card.js and register it as a Lovelace resource."""
+    """Serve frontend/gridiq-card.js and load it into the HA frontend."""
+    if hass.data[DOMAIN].get("_frontend_registered"):
+        return
+
     frontend_file = Path(__file__).parent / "frontend" / "gridiq-card.js"
-    if not frontend_file.exists():
-        _LOGGER.debug(
-            "GridIQ frontend bundle not found at %s; skipping auto-registration",
+    exists = await hass.async_add_executor_job(frontend_file.exists)
+    if not exists:
+        _LOGGER.warning(
+            "GridIQ frontend bundle not found at %s; cards will not be registered",
             frontend_file,
         )
         return
@@ -263,31 +267,13 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
             [StaticPathConfig(FRONTEND_SCRIPT_URL, str(frontend_file), cache_headers=False)]
         )
     except RuntimeError:
+        # Static path already registered on reload
         pass
 
-    lovelace = hass.data.get("lovelace")
-    if lovelace is None or getattr(lovelace, "mode", None) != "storage":
-        return
-
-    resources = getattr(lovelace, "resources", None)
-    if resources is None:
-        return
-
-    await resources.async_load()
     versioned_url = f"{FRONTEND_SCRIPT_URL}?v={VERSION}"
-
-    for item in resources.async_items():
-        url = item.get("url", "")
-        if url.startswith(FRONTEND_SCRIPT_URL):
-            if url != versioned_url:
-                await resources.async_update_item(
-                    item["id"], {"res_type": "module", "url": versioned_url}
-                )
-                _LOGGER.info("Updated GridIQ Lovelace resource to %s", versioned_url)
-            return
-
-    await resources.async_create_item({"res_type": "module", "url": versioned_url})
-    _LOGGER.info("Registered GridIQ Lovelace resource: %s", versioned_url)
+    add_extra_js_url(hass, versioned_url)
+    hass.data[DOMAIN]["_frontend_registered"] = True
+    _LOGGER.info("Registered GridIQ frontend module: %s", versioned_url)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
