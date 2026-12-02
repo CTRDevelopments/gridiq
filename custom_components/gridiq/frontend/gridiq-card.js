@@ -2315,4 +2315,244 @@ class GridIQThermalCard extends GridIQBaseElement {
 
             <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts per kW of PV generation).">
               <div class="stat-label">PASSIVE SOLAR GAIN</div>
-              <div class="stat-val green">${solarGain.to
+              <div class="stat-val green">${solarGain.toFixed(0)} W/kW</div>
+              <div class="stat-sub">Calibrator: <strong>${calStatus}</strong></div>
+            </div>
+          </div>
+
+          ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
+        </div>
+
+        <div class="live-right">
+          ${this._buildThermalChartsSvg()}
+        </div>
+      </div>
+    `;
+  }
+
+  _renderTuningTab() {
+    const mpcOn = this._isOn('mpc_master_switch');
+    const quarantineOn = this._isOn('hp_quarantine');
+    const dhwAutoOn = this._isOn('dhw_auto_schedule');
+    const solarCalArmed = this._isOn('solar_cal_armed');
+
+    const roomMod = this._str('hp_room_mod', 'Active');
+    const modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
+    const eddiTarget = this._str('eddi_boost_target', 'Heater 1');
+    const eddiOpts = (this._st('eddi_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
+
+    const tOffpeak = this._num('target_temp_offpeak', 21.5);
+    const tDay = this._num('target_temp_day', 21.0);
+    const tCool = this._num('target_temp_cooling', 23.0);
+    const curve = this._num('hp_heating_curve', 0.4);
+    const cutoff = this._num('hp_summer_cutoff', 17.0);
+    const maxOut = this._num('hp_max_output', 7.0);
+    const dhwSet = this._num('dhw_setpoint', 50.0);
+    const dhwVol = this._num('dhw_volume', 300);
+    const calAlpha = this._num('solar_cal_alpha', 0.5);
+
+    const tauRuns = (
+      this._attr('tau_history', 'runs', null) ||
+      (this._wsMeta && this._wsMeta.tau_runs) ||
+      []
+    ).slice(-4).reverse();
+    const solarRuns = (
+      this._attr('solar_gain_history', 'runs', null) ||
+      (this._wsMeta && this._wsMeta.solar_gain_runs) ||
+      []
+    ).slice(-4).reverse();
+
+    const thermalActions = [
+      { btnKey: 'btn_predict_hp', svc: 'pyscript.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 24-hour thermal envelope & weather forecast heat pump demand model.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
+      { btnKey: 'btn_optimize_dhw', svc: 'pyscript.run_dhw_cost_simulation', label: 'Optimize DHW', color: '#29B6F6', tip: 'Calculates the cheapest time and source (Heat Pump vs Eddi) to heat the hot water cylinder.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
+      { btnKey: 'btn_boost_dhw', svc: 'pyscript.trigger_hot_water_boost', label: 'Boost DHW', color: '#FF5252', tip: 'Forces the heat pump to divert immediately to heat the DHW cylinder to setpoint.', svg: '<svg viewBox="0 0 24 24"><path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7"/></svg>' },
+      { btnKey: 'btn_start_decay_test', svc: 'pyscript.start_decay_test', label: 'Decay Test', color: '#42A5F5', tip: 'Arms an overnight passive cooling test at sunset to measure building Time Constant (Tau).', svg: '<svg viewBox="0 0 24 24"><path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/></svg>' },
+      { btnKey: 'btn_run_step_test', svc: 'pyscript.run_step_response_test', label: 'Step Test', color: '#CE93D8', tip: 'Forces heating boost to measure house thermal mass response.', svg: '<svg viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></svg>' },
+      { btnKey: 'btn_run_emitter_test', svc: 'pyscript.run_emitter_calibration_test', label: 'Emitter Test', color: '#00E676', tip: 'Holds 35°C flow temperature to calibrate radiator/UFH emitter output (k_emit).', svg: '<svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 14H9V7h2v10zm4 0h-2V7h2v10z"/></svg>' },
+    ];
+
+    return `
+      <div class="sec-head">Thermal & DHW Master Switches</div>
+      <div class="ctrl-grid-3">
+        <div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch">
+          <div><div class="ctrl-title">MPC AI Flow Control</div><div class="ctrl-sub">${mpcOn ? 'Active (Modulating Flow)' : 'Disabled (Auto)'}</div></div>
+          <div class="switch ${mpcOn ? 'checked' : ''}"></div>
+        </div>
+        <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine">
+          <div><div class="ctrl-title">Battery HP Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div>
+          <div class="switch ${quarantineOn ? 'checked' : ''}"></div>
+        </div>
+        <div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule">
+          <div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div>
+          <div class="switch ${dhwAutoOn ? 'checked' : ''}"></div>
+        </div>
+      </div>
+
+      <div class="sec-head">Target Temperatures & Weather Compensation</div>
+      <div class="sliders-grid-3">
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Off-Peak Boost Temp</span><span class="slider-val amber" data-fmt="temp">${tOffpeak.toFixed(1)}°C</span></div>
+          <input type="range" min="18" max="24" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Standard Day Temp</span><span class="slider-val green" data-fmt="temp">${tDay.toFixed(1)}°C</span></div>
+          <input type="range" min="17" max="23" step="0.5" value="${tDay}" data-slider="target_temp_day" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="temp">${tCool.toFixed(1)}°C</span></div>
+          <input type="range" min="20" max="27" step="0.5" value="${tCool}" data-slider="target_temp_cooling" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Heating Curve</span><span class="slider-val purple" data-fmt="eff2">${curve.toFixed(2)}</span></div>
+          <input type="range" min="0.1" max="1.2" step="0.05" value="${curve}" data-slider="hp_heating_curve" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)</span><span class="slider-val amber" data-fmt="temp">${cutoff.toFixed(1)}°C</span></div>
+          <input type="range" min="12" max="22" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" />
+        </div>
+        <div class="ctrl-box">
+          <label class="ctrl-label">Room Temp Modulation</label>
+          <select class="ctrl-select" data-select="hp_room_mod">
+            ${modOpts.map((o) => `<option value="${o}" ${o === roomMod ? 'selected' : ''}>${o}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <div class="sec-head">DHW Cylinder & Solar Gain Calibration</div>
+      <div class="sliders-grid-3">
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="temp">${dhwSet.toFixed(0)}°C</span></div>
+          <input type="range" min="40" max="60" step="1" value="${dhwSet}" data-slider="dhw_setpoint" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="liters">${dhwVol.toFixed(0)} L</span></div>
+          <input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" />
+        </div>
+        <div class="ctrl-box">
+          <label class="ctrl-label">Eddi Boost Element</label>
+          <select class="ctrl-select" data-select="eddi_boost_target">
+            ${eddiOpts.map((o) => `<option value="${o}" ${o === eddiTarget ? 'selected' : ''}>${o}</option>`).join('')}
+          </select>
+        </div>
+        <div class="toggle-card ${solarCalArmed ? 'on-green' : ''}" data-toggle="solar_cal_armed">
+          <div><div class="ctrl-title">Solar Gain Calibrator</div><div class="ctrl-sub">${solarCalArmed ? 'Armed (Hourly)' : 'Disarmed'}</div></div>
+          <div class="switch ${solarCalArmed ? 'checked' : ''}"></div>
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">Solar Lag Filter (Alpha)</span><span class="slider-val teal" data-fmt="eff2">${calAlpha.toFixed(2)}</span></div>
+          <input type="range" min="0.05" max="1.0" step="0.05" value="${calAlpha}" data-slider="solar_cal_alpha" />
+        </div>
+        <div class="ctrl-box">
+          <div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div>
+          <input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" />
+        </div>
+      </div>
+
+      <div class="sec-head">Thermal & Calibration Actions</div>
+      <div class="actions-row-5">
+        ${thermalActions
+          .map(
+            (a) => `
+          <button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}">
+            <span class="act-icon" style="color:${a.color}">${a.svg}</span>
+            <span class="act-lbl">${a.label}</span>
+          </button>
+        `
+          )
+          .join('')}
+      </div>
+
+      ${
+        tauRuns.length || solarRuns.length
+          ? `
+        <div class="sec-head">Recent Calibration Runs</div>
+        <div class="ctrl-grid-3">
+          ${
+            tauRuns.length
+              ? `<div class="table-wrap">
+                  <table class="agenda-table">
+                    <thead><tr><th>Decay Date</th><th>Dur</th><th>In ΔT</th><th>Out</th><th>Tau</th></tr></thead>
+                    <tbody>
+                      ${tauRuns.map((r) => `<tr><td class="mono">${r.date || '—'}</td><td>${r.duration_hrs}h</td><td>${r.start_in}→${r.end_in}°</td><td>${r.avg_out}°</td><td><strong>${r.tau}h</strong></td></tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>`
+              : ''
+          }
+          ${
+            solarRuns.length
+              ? `<div class="table-wrap">
+                  <table class="agenda-table">
+                    <thead><tr><th>Solar Date</th><th>PV</th><th>Gain</th><th>Gamma</th></tr></thead>
+                    <tbody>
+                      ${solarRuns.map((r) => `<tr><td class="mono">${r.date || ''} ${r.time || ''}</td><td>${r.actual_pv_kw}kW</td><td>${r.calculated_solar_gain_w}W</td><td><strong>${r.measured_gamma}</strong></td></tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>`
+              : ''
+          }
+        </div>
+      `
+          : ''
+      }
+    `;
+  }
+
+  _render() {
+    if (!this.shadowRoot) return;
+    const title = this._config.title || 'GridIQ Thermal';
+
+    const bodyHtml = this._thermalSubTab === 'overview' ? this._renderOverviewTab() : this._renderTuningTab();
+
+    this.shadowRoot.innerHTML = `
+      <style>${this._sharedStyles()}</style>
+      <div class="card">
+        <div class="header">
+          <div class="brand">
+            <div class="brand-badge brand-badge-thermal">IQ</div>
+            <span>${title}</span>
+          </div>
+          <div class="tabs">
+            <button class="tab-btn ${this._thermalSubTab === 'overview' ? 'active' : ''}" data-thermal-sub="overview">Overview</button>
+            <button class="tab-btn ${this._thermalSubTab === 'tuning' ? 'active' : ''}" data-thermal-sub="tuning">Tuning & Calibration</button>
+          </div>
+        </div>
+        ${bodyHtml}
+      </div>
+    `;
+
+    this.shadowRoot.querySelectorAll('[data-thermal-sub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._thermalSubTab = btn.dataset.thermalSub;
+        this._render();
+      });
+    });
+
+    this._bindCommonEvents();
+  }
+}
+
+if (!customElements.get('gridiq-card')) {
+  customElements.define('gridiq-card', GridIQCard);
+}
+if (!customElements.get('gridiq-thermal-card')) {
+  customElements.define('gridiq-thermal-card', GridIQThermalCard);
+}
+
+window.customCards = window.customCards || [];
+if (!window.customCards.some((c) => c.type === 'gridiq-card')) {
+  window.customCards.push(
+    {
+      type: 'gridiq-card',
+      name: 'GridIQ Energy Controller',
+      description: 'Whole-home battery, solar, grid, and dynamic tariff controller.',
+      preview: true,
+    },
+    {
+      type: 'gridiq-thermal-card',
+      name: 'GridIQ Thermal & Heat Pump',
+      description: 'Standalone thermal envelope, heat pump MPC, and DHW optimization card.',
+      preview: true,
+    }
+  );
+}
