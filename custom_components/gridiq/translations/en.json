@@ -1,0 +1,126 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "GridIQ Core Telemetry & Supply Topology",
+        "description": "Select your primary battery, solar, grid, and home demand sensors, and choose whether your property uses single-phase or three-phase power.",
+        "data": {
+          "battery_soc": "Battery State of Charge (%)",
+          "battery_power": "Battery Charge/Discharge Power",
+          "pv_power": "Live Solar PV Power",
+          "pv_daily": "Daily Solar PV Energy (kWh)",
+          "grid_power": "Live Grid Power (Import/Export)",
+          "grid_export_daily": "Daily Grid Export Energy (kWh)",
+          "home_power": "Total Home Demand Power",
+          "phase_mode": "Electrical Supply Topology",
+          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
+          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods"
+        }
+      },
+      "three_phase": {
+        "title": "Three-Phase Load Monitoring",
+        "description": "Select individual phase power sensors to enforce per-phase overload protection (7.0 kW limit).",
+        "data": {
+          "phase_l1": "Phase L1 Power",
+          "phase_l2": "Phase L2 Power",
+          "phase_l3": "Phase L3 Power"
+        }
+      },
+      "tariffs": {
+        "title": "Tariffs, Forecasts & Inverter Interface",
+        "description": "Map your solar forecast, dynamic tariff rate sensors, and Victron Modbus hub parameters.",
+        "data": {
+          "solcast_today": "Solcast PV Forecast Today",
+          "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
+          "agile_import_rates": "Dynamic / Agile Import Rates Sensor (Optional)",
+          "agile_export_rates": "Dynamic / Agile Export Rates Sensor (Optional)",
+          "offpeak_schedule": "Overnight Off-Peak Schedule or Binary Sensor (Optional)",
+          "intelligent_dispatching": "Intelligent Dispatching Binary Sensor (Optional)",
+          "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
+          "actual_spend_today": "Metered Electricity Spend Today (Optional)",
+          "actual_rebate_today": "Metered Export Rebate Today (Optional)",
+          "net_cost_today": "Net Electricity Cost Today (Optional)",
+          "ev_power": "EV Charger Power (Optional)",
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
+          "modbus_hub": "Victron Modbus Hub Name",
+          "gx_slave_id": "GX System Modbus Slave ID (Default: 100)",
+          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID (Default: 227)",
+          "grid_switch_position": "VE.Bus Grid Switch Position Sensor (Optional)"
+        }
+      },
+      "thermal": {
+        "title": "Heat Pump & Thermal Envelope Modeling",
+        "description": "Select your weather forecast provider (e.g. Open-Meteo) and indoor/outdoor temperature sensors for thermal load prediction.",
+        "data": {
+          "weather_entity": "Hourly Weather Forecast Entity (e.g. Open-Meteo)",
+          "indoor_temp": "Average Indoor Temperature Sensor",
+          "outdoor_temp": "Outdoor Temperature Sensor",
+          "heat_pump_power": "Heat Pump Electrical Power Sensor (Optional)",
+          "dhw_cylinder_temp": "Hot Water Cylinder Temperature Sensor (Optional)",
+          "ebusd_prefix": "eBUSd MQTT Topic Prefix (Optional)",
+          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Reconfigure GridIQ Core Telemetry",
+        "data": {
+          "battery_soc": "Battery State of Charge (%)",
+          "battery_power": "Battery Charge/Discharge Power",
+          "pv_power": "Live Solar PV Power",
+          "pv_daily": "Daily Solar PV Energy (kWh)",
+          "grid_power": "Live Grid Power (Import/Export)",
+          "grid_export_daily": "Daily Grid Export Energy (kWh)",
+          "home_power": "Total Home Demand Power",
+          "phase_mode": "Electrical Supply Topology",
+          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
+          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods"
+        }
+      },
+      "three_phase": {
+        "title": "Reconfigure Three-Phase Sensors",
+        "data": {
+          "phase_l1": "Phase L1 Power",
+          "phase_l2": "Phase L2 Power",
+          "phase_l3": "Phase L3 Power"
+        }
+      },
+      "tariffs": {
+        "title": "Reconfigure Tariffs & Inverter Interface",
+        "data": {
+          "solcast_today": "Solcast PV Forecast Today",
+          "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
+          "agile_import_rates": "Dynamic / Agile Import Rates Sensor (Optional)",
+          "agile_export_rates": "Dynamic / Agile Export Rates Sensor (Optional)",
+          "offpeak_schedule": "Overnight Off-Peak Schedule or Binary Sensor (Optional)",
+          "intelligent_dispatching": "Intelligent Dispatching Binary Sensor (Optional)",
+          "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
+          "actual_spend_today": "Metered Electricity Spend Today (Optional)",
+          "actual_rebate_today": "Metered Export Rebate Today (Optional)",
+          "net_cost_today": "Net Electricity Cost Today (Optional)",
+          "ev_power": "EV Charger Power (Optional)",
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
+          "modbus_hub": "Victron Modbus Hub Name",
+          "gx_slave_id": "GX System Modbus Slave ID",
+          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID",
+          "grid_switch_position": "VE.Bus Grid Switch Position Sensor (Optional)"
+        }
+      },
+      "thermal": {
+        "title": "Reconfigure Heat Pump & Thermal Sensors",
+        "data": {
+          "weather_entity": "Hourly Weather Forecast Entity",
+          "indoor_temp": "Average Indoor Temperature Sensor",
+          "outdoor_temp": "Outdoor Temperature Sensor",
+          "heat_pump_power": "Heat Pump Electrical Power Sensor (Optional)",
+          "dhw_cylinder_temp": "Hot Water Cylinder Temperature Sensor (Optional)",
+          "ebusd_prefix": "eBUSd MQTT Topic Prefix (Optional)",
+          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
+        }
+      }
+    }
+  }
+}
