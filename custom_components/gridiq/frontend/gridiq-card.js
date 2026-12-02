@@ -1,5 +1,8 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.1.0)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.0)
+ * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
+ * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
+ *
  * Registers two self-contained Lovelace Web Components:
  *   1. custom:gridiq-card          (Electrical orchestration: Battery, Solar, Grid & Tariffs)
  *   2. custom:gridiq-thermal-card  (Standalone Thermal Envelope, Heat Pump & DHW sister card)
@@ -122,7 +125,7 @@ const HOUR_NAMES = [
 ];
 
 // =============================================================================
-// SHARED BASE CLASS
+// SHARED BASE CLASS (AUTO-DISCOVERY + DOMAIN-AWARE SERVICE ROUTING)
 // =============================================================================
 class GridIQBaseElement extends HTMLElement {
   constructor() {
@@ -133,8 +136,46 @@ class GridIQBaseElement extends HTMLElement {
       entities: { ...GRIDIQ_DEFAULTS.entities },
       rooms: [...GRIDIQ_DEFAULTS.rooms],
     };
+    this._userYamlEntities = {};
+    this._userYamlRooms = null;
     this._hass = null;
     this._isSliding = false;
+    this._wsLoaded = false;
+    this._wsLoading = false;
+    this._nativeMode = false;
+    this._wsMeta = {};
+  }
+
+  async _fetchIntegrationConfig() {
+    if (!this._hass || this._wsLoaded || this._wsLoading) return;
+    this._wsLoading = true;
+
+    try {
+      const payload = { type: 'gridiq/get_config' };
+      if (this._config.entry_id) payload.entry_id = this._config.entry_id;
+
+      const res = await this._hass.callWS(payload);
+      if (res && res.entities) {
+        this._nativeMode = true;
+        this._wsMeta = res;
+        // Native mode uses config_flow + Entity Registry mappings, with explicit YAML overrides winning
+        this._config = {
+          ...this._config,
+          entities: {
+            ...res.entities,
+            ...this._userYamlEntities,
+          },
+          rooms: this._userYamlRooms !== null ? this._userYamlRooms : (res.rooms || []),
+        };
+      }
+      this._wsLoaded = true;
+      this._wsLoading = false;
+      this._render();
+    } catch (err) {
+      // Integration not configured yet -> gracefully stay in legacy/YAML fallback mode
+      this._wsLoaded = true;
+      this._wsLoading = false;
+    }
   }
 
   _st(key) {
@@ -185,16 +226,6 @@ class GridIQBaseElement extends HTMLElement {
     return s.attributes[attrName] !== undefined ? s.attributes[attrName] : fallback;
   }
 
-  _numMeta(key, defMin, defMax, defStep) {
-    const s = this._st(key);
-    const a = (s && s.attributes) || {};
-    return {
-      min: a.min !== undefined ? Number(a.min) : defMin,
-      max: a.max !== undefined ? Number(a.max) : defMax,
-      step: a.step !== undefined ? Number(a.step) : defStep,
-    };
-  }
-
   _callService(domain, service, data = {}) {
     if (!this._hass) return;
     this._hass.callService(domain, service, data);
@@ -209,13 +240,29 @@ class GridIQBaseElement extends HTMLElement {
   _setNumber(key, value) {
     const eid = this._config.entities[key];
     if (!eid) return;
-    this._callService('input_number', 'set_value', { entity_id: eid, value: Number(value) });
+    const domain = eid.split('.')[0];
+    const targetDomain = domain === 'number' ? 'number' : 'input_number';
+    this._callService(targetDomain, 'set_value', { entity_id: eid, value: Number(value) });
   }
 
   _setSelect(key, option) {
     const eid = this._config.entities[key];
     if (!eid) return;
-    this._callService('input_select', 'select_option', { entity_id: eid, option });
+    const domain = eid.split('.')[0];
+    const targetDomain = domain === 'select' ? 'select' : 'input_select';
+    this._callService(targetDomain, 'select_option', { entity_id: eid, option });
+  }
+
+  _triggerAction(btnKey, fallbackSvc) {
+    const btnEid = btnKey ? this._config.entities[btnKey] : null;
+    if (btnEid && btnEid.startsWith('button.')) {
+      this._callService('button', 'press', { entity_id: btnEid });
+      return;
+    }
+    if (fallbackSvc && fallbackSvc.includes('.')) {
+      const [domain, service] = fallbackSvc.split('.');
+      this._callService(domain, service, {});
+    }
   }
 
   _bindCommonEvents() {
@@ -261,8 +308,7 @@ class GridIQBaseElement extends HTMLElement {
 
     root.querySelectorAll('[data-svc]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const [domain, service] = btn.dataset.svc.split('.');
-        this._callService(domain, service, {});
+        this._triggerAction(btn.dataset.btnKey, btn.dataset.svc);
         const lbl = btn.querySelector('.act-lbl');
         const orig = btn.dataset.label || (lbl ? lbl.textContent : '');
         if (lbl) lbl.textContent = 'Sent ✓';
@@ -499,17 +545,8 @@ class GridIQBaseElement extends HTMLElement {
         flex-wrap: wrap;
         gap: 8px;
       }
-      .tick-legend {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-      }
-      .tick-swatch {
-        display: inline-block;
-        width: 3px;
-        height: 11px;
-        border-radius: 2px;
-      }
+      .tick-legend { display: inline-flex; align-items: center; gap: 5px; }
+      .tick-swatch { display: inline-block; width: 3px; height: 11px; border-radius: 2px; }
 
       /* 2x2 Stat Tiles */
       .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
@@ -803,16 +840,20 @@ class GridIQCard extends GridIQBaseElement {
   }
 
   setConfig(config) {
+    this._userYamlEntities = config.entities || {};
+    this._userYamlRooms = Array.isArray(config.rooms) ? config.rooms : null;
     this._config = {
       ...GRIDIQ_DEFAULTS,
       ...config,
-      entities: { ...GRIDIQ_DEFAULTS.entities, ...(config.entities || {}) },
+      entities: { ...GRIDIQ_DEFAULTS.entities, ...this._userYamlEntities },
     };
+    this._wsLoaded = false;
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
+    this._fetchIntegrationConfig();
     this._fetchHourlySolar();
     this._fetchTodayHistory();
     const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
@@ -947,11 +988,11 @@ class GridIQCard extends GridIQBaseElement {
     return `${Math.round(val)} W`;
   }
 
-  _formatGridFlow(gridW) {
-    const abs = Math.abs(gridW);
-    if (abs < 25) return { text: '0 W', colorClass: 'teal' };
-    const mag = abs >= 1000 ? `${(abs / 1000).toFixed(2)} kW` : `${Math.round(abs)} W`;
-    if (gridW < 0) return { text: `${mag} Out`, colorClass: 'green' };
+  _formatGridFlow(gridKw) {
+    const absW = Math.abs(gridKw * 1000);
+    if (absW < 25) return { text: '0 W', colorClass: 'teal' };
+    const mag = absW >= 1000 ? `${Math.abs(gridKw).toFixed(2)} kW` : `${Math.round(absW)} W`;
+    if (gridKw < 0) return { text: `${mag} Out`, colorClass: 'green' };
     return { text: `${mag} In`, colorClass: 'red' };
   }
 
@@ -1194,7 +1235,12 @@ class GridIQCard extends GridIQBaseElement {
     const actUsageArr = Array.isArray(rawUsage) ? rawUsage.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
 
     const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
-    const predUsageArr = HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
+
+    // Prefer native integration rolling_profile attribute; fall back to legacy input_number.*_soc
+    const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+    const predUsageArr = Array.isArray(storedProfile) && storedProfile.length === 24
+      ? storedProfile.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+      : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
 
     const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
     const predSolarArr = Array.from({ length: 24 }, (_, h) =>
@@ -1347,14 +1393,17 @@ class GridIQCard extends GridIQBaseElement {
     const intDispatchActive = this._isOn('intelligent_dispatching');
     const freeCap = this._num('free_energy_cap', 0);
 
-    const l1 = this._num('phase_l1', 0);
-    const l2 = this._num('phase_l2', 0);
-    const l3 = this._num('phase_l3', 0);
-    const maxPhaseW = Math.max(l1, l2, l3);
-    const highPhase = maxPhaseW > 5500;
+    // Phase load guard (supports both 3-phase and 1-phase)
+    const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
+    const l1Kw = Math.abs(this._readKw('phase_l1'));
+    const l2Kw = Math.abs(this._readKw('phase_l2'));
+    const l3Kw = Math.abs(this._readKw('phase_l3'));
+    const homeKw = this._readKw('home_power');
+    const maxPhaseKw = isThreePhase ? Math.max(l1Kw, l2Kw, l3Kw) : Math.abs(homeKw);
+    const highPhase = maxPhaseKw > 5.5;
 
     const alerts = [];
-    if (!dispatcherLive) {
+    if (this._st('dispatcher_enable') && !dispatcherLive) {
       alerts.push(`
         <div class="alert alert-red" data-action="toggle-dispatcher">
           <div class="alert-dot"></div>
@@ -1388,28 +1437,36 @@ class GridIQCard extends GridIQBaseElement {
       `);
     }
     if (highPhase) {
+      const phaseDetail = isThreePhase
+        ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)`
+        : `Total demand ${homeKw.toFixed(1)}kW approaching 7.0 kW On-Grid guard`;
       alerts.push(`
         <div class="alert alert-amber">
           <div class="alert-dot"></div>
           <div class="alert-body">
-            <div class="alert-title">High Single-Phase Load (${(maxPhaseW / 1000).toFixed(1)} kW)</div>
-            <div class="alert-sub">L1: ${(l1 / 1000).toFixed(1)}kW · L2: ${(l2 / 1000).toFixed(1)}kW · L3: ${(l3 / 1000).toFixed(1)}kW (7.0 kW On-Grid guard)</div>
+            <div class="alert-title">High Phase Load (${maxPhaseKw.toFixed(1)} kW)</div>
+            <div class="alert-sub">${phaseDetail}</div>
           </div>
         </div>
       `);
     }
 
-    const pvW = this._num('pv_power', 0);
+    const pvKw = this._readKw('pv_power');
     const pvDaily = this._num('pv_daily', 0);
-    const homeKw = this._num('home_power', 0);
     const hpKw = this._readKw('heat_pump_power');
     const evKw = this._readKw('ev_power');
     const eddiKw = this._readKw('eddi_power');
-    const gridW = this._num('grid_power', 0);
-    const gridFlow = this._formatGridFlow(gridW);
+    const gridKw = this._readKw('grid_power');
+    const gridFlow = this._formatGridFlow(gridKw);
     const exportDaily = this._num('grid_export_daily', 0);
     const netCost = this._num('net_cost_today', 0);
-    const rawRate = this._num('active_export_rate', 0);
+
+    let rawRate = 0;
+    if (this._st('active_export_rate')) {
+      rawRate = this._num('active_export_rate', 0);
+    } else {
+      rawRate = Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
+    }
     const exportRateP = rawRate > 0 && rawRate < 1 ? rawRate * 100 : rawRate;
 
     const activeStrat = this._str('tariff_strategy', '');
@@ -1442,7 +1499,10 @@ class GridIQCard extends GridIQBaseElement {
     if (hpState && hpState.state !== 'unavailable') {
       demandSubParts.push(`Heatpump <strong>${hpKw.toFixed(1)} kW</strong>`);
     }
-    demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
+    const evState = this._st('ev_power');
+    if (evState && evState.state !== 'unavailable') {
+      demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
+    }
     if (eddiKw > 0.05) demandSubParts.push(`Eddi <strong>${eddiKw.toFixed(1)} kW</strong>`);
 
     return `
@@ -1481,14 +1541,14 @@ class GridIQCard extends GridIQBaseElement {
           <div class="stats-grid">
             <div class="stat-tile">
               <div class="stat-label">SOLAR</div>
-              <div class="stat-val amber">${this._formatPower(pvW, 'W')}</div>
+              <div class="stat-val amber">${this._formatPower(pvKw, 'kW')}</div>
               <div class="stat-sub">${pvDaily.toFixed(1)} kWh generated today</div>
             </div>
 
             <div class="stat-tile">
               <div class="stat-label">HOME DEMAND</div>
               <div class="stat-val blue">${homeKw.toFixed(2)} kW</div>
-              <div class="stat-sub">${demandSubParts.join(' · ')}</div>
+              <div class="stat-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div>
             </div>
 
             <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
@@ -1640,11 +1700,11 @@ class GridIQCard extends GridIQBaseElement {
     ];
 
     const systemActions = [
-      { svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated Modbus commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
-      { svc: 'pyscript.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
-      { svc: 'pyscript.find_best_kernel', label: 'Find Kernel', color: '#CE93D8', tip: 'Runs the flat-export solar spreading optimizer.', svg: '<svg viewBox="0 0 24 24"><path d="M3 17h2c2.5 0 3.5-8 7-8s4.5 8 7 8h2v2h-2c-3.8 0-4.8-8-7-8s-3.2 8-7 8H3v-2z"/></svg>' },
-      { svc: 'pyscript.adaptivedamping_update', label: 'Tune Solcast', color: '#FFC107', tip: 'Recalculates hourly Solcast PV damping factors.', svg: '<svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg>' },
-      { svc: 'pyscript.run_comprehensive_tariff_simulation', label: 'Run Tariff Sim', color: '#00E676', tip: 'Re-runs the 48-hour dynamic programming simulation across all 3 tariff tracks.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
+      { btnKey: 'btn_dispatch_now', svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated Modbus commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
+      { btnKey: 'btn_calc_target', svc: 'pyscript.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
+      { btnKey: 'btn_find_kernel', svc: 'pyscript.find_best_kernel', label: 'Find Kernel', color: '#CE93D8', tip: 'Runs the flat-export solar spreading optimizer.', svg: '<svg viewBox="0 0 24 24"><path d="M3 17h2c2.5 0 3.5-8 7-8s4.5 8 7 8h2v2h-2c-3.8 0-4.8-8-7-8s-3.2 8-7 8H3v-2z"/></svg>' },
+      { btnKey: 'btn_tune_solcast', svc: 'pyscript.adaptivedamping_update', label: 'Tune Solcast', color: '#FFC107', tip: 'Recalculates hourly Solcast PV damping factors.', svg: '<svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg>' },
+      { btnKey: 'btn_run_tariff_sim', svc: 'pyscript.run_comprehensive_tariff_simulation', label: 'Run Tariff Sim', color: '#00E676', tip: 'Re-runs the 48-hour dynamic programming simulation across all 3 tariff tracks.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
     ];
 
     const battCap = this._num('battery_capacity', 77);
@@ -1819,7 +1879,7 @@ class GridIQCard extends GridIQBaseElement {
         ${systemActions
           .map(
             (a) => `
-          <button class="act-btn" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}">
+          <button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}">
             <span class="act-icon" style="color:${a.color}">${a.svg}</span>
             <span class="act-lbl">${a.label}</span>
           </button>
@@ -1916,18 +1976,22 @@ class GridIQThermalCard extends GridIQBaseElement {
   }
 
   setConfig(config) {
+    this._userYamlEntities = config.entities || {};
+    this._userYamlRooms = Array.isArray(config.rooms) ? config.rooms : null;
     this._config = {
       ...GRIDIQ_DEFAULTS,
       title: 'GridIQ Thermal',
       ...config,
-      entities: { ...GRIDIQ_DEFAULTS.entities, ...(config.entities || {}) },
-      rooms: config.rooms || [...GRIDIQ_DEFAULTS.rooms],
+      entities: { ...GRIDIQ_DEFAULTS.entities, ...this._userYamlEntities },
+      rooms: this._userYamlRooms !== null ? this._userYamlRooms : [...GRIDIQ_DEFAULTS.rooms],
     };
+    this._wsLoaded = false;
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
+    this._fetchIntegrationConfig();
     const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
     const isEditingInput = activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName);
     if (!this._isSliding && !isEditingInput) {
@@ -1957,7 +2021,7 @@ class GridIQThermalCard extends GridIQBaseElement {
       .slice(0, 24);
 
     if (!futureRows.length) {
-      return `<div class="chart-card"><div class="empty-row">Awaiting heat pump forecast data from sensor.predicted_heatpump_load...</div></div>`;
+      return `<div class="chart-card"><div class="empty-row">Awaiting heat pump forecast data...</div></div>`;
     }
 
     const startTs = futureRows[0].ts;
@@ -2131,7 +2195,9 @@ class GridIQThermalCard extends GridIQBaseElement {
 
     const htc = this._num('home_htc', 352);
     const designHtc = this._num('design_htc', 350);
-    const tau = this._num('home_tau', 94);
+    const tau = this._st('home_tau')
+      ? this._num('home_tau', 94)
+      : Number((this._wsMeta && this._wsMeta.home_tau) || 94);
     const solarGain = this._num('solar_gain_coeff', 330);
     const calStatus = this._str('solar_calibrator_status', 'Idle');
 
@@ -2146,7 +2212,9 @@ class GridIQThermalCard extends GridIQBaseElement {
 
     const mpcOn = this._isOn('mpc_master_switch');
     const decayArmed = this._isOn('decay_cal_armed');
-    const testActive = this._isOn('cal_test_active');
+    const testActive = this._st('cal_test_active')
+      ? this._isOn('cal_test_active')
+      : Boolean(this._wsMeta && this._wsMeta.cal_test_active);
 
     const tAlerts = [];
     if (testActive) {
@@ -2170,13 +2238,13 @@ class GridIQThermalCard extends GridIQBaseElement {
         </div>
       `);
     }
-    if (!mpcOn) {
+    if (this._st('mpc_master_switch') && !mpcOn) {
       tAlerts.push(`
         <div class="alert alert-red" data-toggle="mpc_master_switch">
           <div class="alert-dot"></div>
           <div class="alert-body">
             <div class="alert-title">MPC AI Flow Control Disabled</div>
-            <div class="alert-sub">Vaillant weather compensation override is in auto mode. Click to enable MPC.</div>
+            <div class="alert-sub">Heat pump weather compensation override is in auto mode. Click to enable MPC.</div>
           </div>
         </div>
       `);
@@ -2233,10 +2301,10 @@ class GridIQThermalCard extends GridIQBaseElement {
               <div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div>
             </div>
 
-            <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by dhw_optimizer.py.">
+            <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by GridIQ DHW Optimizer.">
               <div class="stat-label">DHW OPTIMIZER</div>
               <div class="stat-val blue">${dhwCost}</div>
-              <div class="stat-sub">${dhwStrat.replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''} (${dhwCylTemp.toFixed(0)}°C)</div>
+              <div class="stat-sub">${dhwStrat.replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''}${dhwCylTemp > 0 ? ` (${dhwCylTemp.toFixed(0)}°C)` : ''}</div>
             </div>
 
             <div class="stat-tile" data-tip="Measured Heat Transfer Coefficient (W/K) and building Time Constant (Tau).">
@@ -2247,230 +2315,4 @@ class GridIQThermalCard extends GridIQBaseElement {
 
             <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts per kW of PV generation).">
               <div class="stat-label">PASSIVE SOLAR GAIN</div>
-              <div class="stat-val green">${solarGain.toFixed(0)} W/kW</div>
-              <div class="stat-sub">Calibrator: <strong>${calStatus}</strong></div>
-            </div>
-          </div>
-
-          ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
-        </div>
-
-        <div class="live-right">
-          ${this._buildThermalChartsSvg()}
-        </div>
-      </div>
-    `;
-  }
-
-  _renderTuningTab() {
-    const mpcOn = this._isOn('mpc_master_switch');
-    const quarantineOn = this._isOn('hp_quarantine');
-    const dhwAutoOn = this._isOn('dhw_auto_schedule');
-    const solarCalArmed = this._isOn('solar_cal_armed');
-
-    const roomMod = this._str('hp_room_mod', 'Active');
-    const modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
-    const eddiTarget = this._str('eddi_boost_target', 'Heater 1');
-    const eddiOpts = (this._st('eddi_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
-
-    const tOffpeak = this._num('target_temp_offpeak', 21.5);
-    const tDay = this._num('target_temp_day', 21.0);
-    const tCool = this._num('target_temp_cooling', 23.0);
-    const curve = this._num('hp_heating_curve', 0.4);
-    const cutoff = this._num('hp_summer_cutoff', 17.0);
-    const maxOut = this._num('hp_max_output', 7.0);
-    const dhwSet = this._num('dhw_setpoint', 50.0);
-    const dhwVol = this._num('dhw_volume', 300);
-    const calAlpha = this._num('solar_cal_alpha', 0.5);
-
-    const tauRuns = (this._attr('tau_history', 'runs', []) || []).slice(-4).reverse();
-    const solarRuns = (this._attr('solar_gain_history', 'runs', []) || []).slice(-4).reverse();
-
-    const thermalActions = [
-      { svc: 'pyscript.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 24-hour thermal envelope & weather forecast heat pump demand model.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
-      { svc: 'pyscript.run_dhw_cost_simulation', label: 'Optimize DHW', color: '#29B6F6', tip: 'Calculates the cheapest time and source (Heat Pump vs Eddi) to heat the hot water cylinder.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
-      { svc: 'pyscript.trigger_hot_water_boost', label: 'Boost DHW', color: '#FF5252', tip: 'Forces the Vaillant heat pump to divert immediately to heat the DHW cylinder to setpoint.', svg: '<svg viewBox="0 0 24 24"><path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7"/></svg>' },
-      { svc: 'pyscript.start_decay_test', label: 'Decay Test', color: '#42A5F5', tip: 'Arms an overnight passive cooling test at sunset to measure building Time Constant (Tau).', svg: '<svg viewBox="0 0 24 24"><path d="M22 11h-4.17l3.24-3.24-1.41-1.42L15 11h-2V9l4.66-4.66-1.42-1.41L13 6.17V2h-2v4.17L7.76 2.93 6.34 4.34 11 9v2H9L4.34 6.34 2.93 7.76 6.17 11H2v2h4.17l-3.24 3.24 1.41 1.42L9 13h2v2l-4.66 4.66 1.42 1.41L11 17.83V22h2v-4.17l3.24 3.24 1.42-1.41L13 15v-2h2l4.66 4.66 1.41-1.42L17.83 13H22z"/></svg>' },
-      { svc: 'pyscript.run_step_response_test', label: 'Step Test', color: '#CE93D8', tip: 'Forces heating boost to measure house thermal mass response.', svg: '<svg viewBox="0 0 24 24"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z"/></svg>' },
-      { svc: 'pyscript.run_emitter_calibration_test', label: 'Emitter Test', color: '#00E676', tip: 'Holds 35°C flow temperature to calibrate radiator/UFH emitter output (k_emit).', svg: '<svg viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-8 14H9V7h2v10zm4 0h-2V7h2v10z"/></svg>' },
-    ];
-
-    return `
-      <div class="sec-head">Thermal & DHW Master Switches</div>
-      <div class="ctrl-grid-3">
-        <div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch">
-          <div><div class="ctrl-title">MPC AI Flow Control</div><div class="ctrl-sub">${mpcOn ? 'Active (Modulating Flow)' : 'Disabled (Vaillant Auto)'}</div></div>
-          <div class="switch ${mpcOn ? 'checked' : ''}"></div>
-        </div>
-        <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine">
-          <div><div class="ctrl-title">Battery HP Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div>
-          <div class="switch ${quarantineOn ? 'checked' : ''}"></div>
-        </div>
-        <div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule">
-          <div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div>
-          <div class="switch ${dhwAutoOn ? 'checked' : ''}"></div>
-        </div>
-      </div>
-
-      <div class="sec-head">Target Temperatures & Weather Compensation</div>
-      <div class="sliders-grid-3">
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Off-Peak Boost Temp</span><span class="slider-val amber" data-fmt="temp">${tOffpeak.toFixed(1)}°C</span></div>
-          <input type="range" min="18" max="24" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Standard Day Temp</span><span class="slider-val green" data-fmt="temp">${tDay.toFixed(1)}°C</span></div>
-          <input type="range" min="17" max="23" step="0.5" value="${tDay}" data-slider="target_temp_day" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="temp">${tCool.toFixed(1)}°C</span></div>
-          <input type="range" min="20" max="27" step="0.5" value="${tCool}" data-slider="target_cooling_temperature" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Heating Curve</span><span class="slider-val purple" data-fmt="eff2">${curve.toFixed(2)}</span></div>
-          <input type="range" min="0.1" max="1.2" step="0.05" value="${curve}" data-slider="hp_heating_curve" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)</span><span class="slider-val amber" data-fmt="temp">${cutoff.toFixed(1)}°C</span></div>
-          <input type="range" min="12" max="22" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" />
-        </div>
-        <div class="ctrl-box">
-          <label class="ctrl-label">Room Temp Modulation</label>
-          <select class="ctrl-select" data-select="hp_room_mod">
-            ${modOpts.map((o) => `<option value="${o}" ${o === roomMod ? 'selected' : ''}>${o}</option>`).join('')}
-          </select>
-        </div>
-      </div>
-
-      <div class="sec-head">DHW Cylinder & Solar Gain Calibration</div>
-      <div class="sliders-grid-3">
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="temp">${dhwSet.toFixed(0)}°C</span></div>
-          <input type="range" min="40" max="60" step="1" value="${dhwSet}" data-slider="dhw_setpoint" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="liters">${dhwVol.toFixed(0)} L</span></div>
-          <input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" />
-        </div>
-        <div class="ctrl-box">
-          <label class="ctrl-label">Eddi Boost Element</label>
-          <select class="ctrl-select" data-select="eddi_boost_target">
-            ${eddiOpts.map((o) => `<option value="${o}" ${o === eddiTarget ? 'selected' : ''}>${o}</option>`).join('')}
-          </select>
-        </div>
-        <div class="toggle-card ${solarCalArmed ? 'on-green' : ''}" data-toggle="solar_cal_armed">
-          <div><div class="ctrl-title">Solar Gain Calibrator</div><div class="ctrl-sub">${solarCalArmed ? 'Armed (Hourly)' : 'Disarmed'}</div></div>
-          <div class="switch ${solarCalArmed ? 'checked' : ''}"></div>
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Solar Lag Filter (Alpha)</span><span class="slider-val teal" data-fmt="eff2">${calAlpha.toFixed(2)}</span></div>
-          <input type="range" min="0.05" max="1.0" step="0.05" value="${calAlpha}" data-slider="solar_cal_alpha" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div>
-          <input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" />
-        </div>
-      </div>
-
-      <div class="sec-head">Thermal & Calibration Actions</div>
-      <div class="actions-row-5">
-        ${thermalActions
-          .map(
-            (a) => `
-          <button class="act-btn" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}">
-            <span class="act-icon" style="color:${a.color}">${a.svg}</span>
-            <span class="act-lbl">${a.label}</span>
-          </button>
-        `
-          )
-          .join('')}
-      </div>
-
-      ${
-        tauRuns.length || solarRuns.length
-          ? `
-        <div class="sec-head">Recent Calibration Runs</div>
-        <div class="ctrl-grid-3">
-          ${
-            tauRuns.length
-              ? `<div class="table-wrap">
-                  <table class="agenda-table">
-                    <thead><tr><th>Decay Date</th><th>Dur</th><th>In ΔT</th><th>Out</th><th>Tau</th></tr></thead>
-                    <tbody>
-                      ${tauRuns.map((r) => `<tr><td class="mono">${r.date || '—'}</td><td>${r.duration_hrs}h</td><td>${r.start_in}→${r.end_in}°</td><td>${r.avg_out}°</td><td><strong>${r.tau}h</strong></td></tr>`).join('')}
-                    </tbody>
-                  </table>
-                </div>`
-              : ''
-          }
-          ${
-            solarRuns.length
-              ? `<div class="table-wrap">
-                  <table class="agenda-table">
-                    <thead><tr><th>Solar Date</th><th>PV</th><th>Gain</th><th>Gamma</th></tr></thead>
-                    <tbody>
-                      ${solarRuns.map((r) => `<tr><td class="mono">${r.date || ''} ${r.time || ''}</td><td>${r.actual_pv_kw}kW</td><td>${r.calculated_solar_gain_w}W</td><td><strong>${r.measured_gamma}</strong></td></tr>`).join('')}
-                    </tbody>
-                  </table>
-                </div>`
-              : ''
-          }
-        </div>
-      `
-          : ''
-      }
-    `;
-  }
-
-  _render() {
-    if (!this.shadowRoot) return;
-    const title = this._config.title || 'GridIQ Thermal';
-
-    const bodyHtml = this._thermalSubTab === 'overview' ? this._renderOverviewTab() : this._renderTuningTab();
-
-    this.shadowRoot.innerHTML = `
-      <style>${this._sharedStyles()}</style>
-      <div class="card">
-        <div class="header">
-          <div class="brand">
-            <div class="brand-badge brand-badge-thermal">IQ</div>
-            <span>${title}</span>
-          </div>
-          <div class="tabs">
-            <button class="tab-btn ${this._thermalSubTab === 'overview' ? 'active' : ''}" data-thermal-sub="overview">Overview</button>
-            <button class="tab-btn ${this._thermalSubTab === 'tuning' ? 'active' : ''}" data-thermal-sub="tuning">Tuning & Calibration</button>
-          </div>
-        </div>
-        ${bodyHtml}
-      </div>
-    `;
-
-    this.shadowRoot.querySelectorAll('[data-thermal-sub]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this._thermalSubTab = btn.dataset.thermalSub;
-        this._render();
-      });
-    });
-
-    this._bindCommonEvents();
-  }
-}
-
-customElements.define('gridiq-card', GridIQCard);
-customElements.define('gridiq-thermal-card', GridIQThermalCard);
-
-window.customCards = window.customCards || [];
-window.customCards.push(
-  {
-    type: 'gridiq-card',
-    name: 'GridIQ Energy Controller',
-    description: 'Whole-home battery, solar, grid, and dynamic tariff controller.',
-    preview: true,
-  },
-  {
-    type: 'gridiq-thermal-card',
-    name: 'GridIQ Thermal & Heat Pump',
-    description: 'Standalone thermal envelope, Vaillant MPC, and DHW optimization card.',
-    preview: true,
-  }
-);
+              <div class="stat-val green">${solarGain.to
