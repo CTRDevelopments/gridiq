@@ -204,6 +204,32 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
 
     entity_description: GridIQSensorDescription
     _attr_has_entity_name = True
+    _unrecorded_attributes = frozenset(
+        {
+            "t1_soc",
+            "t1_power",
+            "t1_cost_running",
+            "t1_plan",
+            "t1_plan_tomorrow",
+            "t2_soc",
+            "t2_power",
+            "t2_cost_running",
+            "t2_plan",
+            "t2_plan_tomorrow",
+            "t3_soc",
+            "t3_power",
+            "t3_cost_running",
+            "t3_plan",
+            "t3_plan_tomorrow",
+            "t2_charge_sched",
+            "t2_export_sched",
+            "t3_charge_sched",
+            "t3_export_sched",
+            "hourly_data",
+            "forecast",
+            "hourly_forecast",
+        }
+    )
 
     def __init__(
         self,
