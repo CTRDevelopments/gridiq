@@ -30,6 +30,7 @@ from .const import (
     CONF_EV_POWER,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_GRID_SWITCH_POSITION,
     CONF_HEAT_PUMP_POWER,
@@ -71,6 +72,7 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_PV_POWER: "pv_power",
     CONF_PV_DAILY: "pv_daily",
     CONF_GRID_POWER: "grid_power",
+    CONF_GRID_IMPORT_DAILY: "grid_import_daily",
     CONF_GRID_EXPORT_DAILY: "grid_export_daily",
     CONF_GRID_SWITCH_POSITION: "grid_switch_position",
     CONF_HOME_POWER: "home_power",
@@ -103,6 +105,11 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "overnight_target_soc": "overnight_target",
     "tariff_comparison_simulator": "simulator_sensor",
     "daily_energy_hourly_usage": "daily_usage_hourly",
+    "active_import_rate": "active_import_rate",
+    "active_export_rate": "active_export_rate",
+    "daily_electricity_spend": "actual_spend_today",
+    "daily_electricity_rebate": "actual_rebate_today",
+    "daily_net_electricity_cost": "net_cost_today",
     "active_target_temperature": "active_target_temp",
     "predicted_heatpump_load": "predicted_hp",
     "predicted_hp_off_peak_usage": "hp_offpeak_usage",
@@ -198,14 +205,8 @@ def _ws_get_config(
 
     entities: dict[str, str] = {}
 
-    # 1. User-selected entities from Config Flow / Options Flow
-    cfg = coordinator.config
-    for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
-        val = cfg.get(conf_key)
-        if val:
-            entities[card_key] = str(val)
-
-    # 2. Native integration entities resolved live from Home Assistant Entity Registry
+    # 1. Native integration entities resolved live from Home Assistant Entity Registry
+    #    (Populated first so explicit external billing overrides in Options Flow take precedence)
     ent_reg = er.async_get(hass)
     prefix = f"{coordinator.entry.entry_id}_"
     for reg_entry in er.async_entries_for_config_entry(ent_reg, coordinator.entry.entry_id):
@@ -215,6 +216,13 @@ def _ws_get_config(
             card_key = _NATIVE_KEY_TO_CARD_KEY.get(suffix)
             if card_key:
                 entities[card_key] = reg_entry.entity_id
+
+    # 2. User-selected entities & explicit external overrides from Config Flow / Options Flow
+    cfg = coordinator.config
+    for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
+        val = cfg.get(conf_key)
+        if val:
+            entities[card_key] = str(val)
 
     # 3. Room temperature sensors configured in Thermal step
     rooms: list[dict[str, str]] = []
