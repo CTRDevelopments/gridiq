@@ -93,6 +93,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.storage = storage
         self._unsubs: list[Callable[[], None]] = []
         self._dispatch_lock = asyncio.Lock()
+        self._billing_lock = asyncio.Lock()
         self._overload_guard_active: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
         self._kill_switch_parked: bool = False
@@ -146,10 +147,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "design_heat_loss": 8.0,
         }
 
-        # State tracking for hourly usage & solar incremental integration
+        # State tracking for hourly usage, solar & billing integration
         self._last_usage_hour: int = -1
         self._usage_hour_accum_kwh: float = 0.0
         self._last_usage_sample_ts: datetime.datetime | None = None
+        self._last_billing_ts: datetime.datetime | None = None
 
         # Calculated outputs exposed to sensor.py
         self.data: dict[str, Any] = {
@@ -177,6 +179,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "hourly_values": list(self.storage.data.get("today_hourly_usage", [0.0] * 24)),
                 "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
             },
+            # Native daily billing outputs
+            "active_import_rate_gbp": DEFAULT_PEAK_BUY_GBP,
+            "active_import_rate_attrs": {"tariff_mode": "Initializing"},
+            "active_export_rate_gbp": DEFAULT_FLAT_EXPORT_GBP,
+            "active_export_rate_attrs": {"export_mode": "Initializing"},
+            "daily_electricity_spend_gbp": round(DEFAULT_STANDING_CHARGE_GBP, 2),
+            "daily_electricity_spend_attrs": {},
+            "daily_electricity_rebate_gbp": 0.0,
+            "daily_electricity_rebate_attrs": {},
+            "daily_net_electricity_cost_gbp": round(DEFAULT_STANDING_CHARGE_GBP, 2),
+            "daily_net_electricity_cost_attrs": {},
             # Thermal outputs
             "active_target_temp": DEFAULT_TARGET_TEMP_DAY,
             "active_target_attrs": {"active_mode": "Standard Rate"},
@@ -311,7 +324,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Register state triggers and cron intervals."""
         self.async_unload_listeners()
 
-        # 1a. Instant dispatch triggers on discrete tariff/slot state changes
+        # 1a. Instant dispatch & billing rate triggers on discrete tariff/slot changes
         tariff_eids = [
             eid
             for eid in (
@@ -346,14 +359,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 2. Periodic 5-minute usage integration, PV snapshot & dispatch loop
+        # 2. Periodic 5-minute usage integration, PV snapshot, billing & dispatch loop
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_five_min_tick, datetime.timedelta(minutes=5)
             )
         )
 
-        # 3. Daily 00:01 Tariff Simulation & Solar Damping update
+        # 3. Daily 00:01 Billing Rollover, Tariff Simulation & Solar Damping update
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_midnight_jobs, hour=0, minute=1, second=0
@@ -413,7 +426,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if old_state is not None and old_state.state == new_state.state:
             return
-        self.hass.async_create_task(self.async_run_dispatcher())
+        self.hass.async_create_task(self._async_tariff_change_cycle())
 
     @callback
     def _handle_phase_state_trigger(self, event: Event) -> None:
@@ -473,12 +486,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         elif new_state.state == "above_horizon" and self.controls.get("cal_test_active"):
             self.hass.async_create_task(self.async_finish_decay_test())
 
+    async def _async_tariff_change_cycle(self) -> None:
+        await self.async_update_billing()
+        await self.async_run_dispatcher()
+
     async def _async_five_min_cycle(self) -> None:
         await self.async_record_hourly_usage()
+        await self.async_update_billing()
         await self.async_run_dispatcher()
         self.async_set_updated_data(self.data)
 
     async def _async_midnight_cycle(self) -> None:
+        await self.async_update_billing()
         await self.async_update_solar_damping()
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
@@ -507,6 +526,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Initial startup refresh entry point."""
         await self.async_record_hourly_usage()
+        await self.async_update_billing()
         if self.heat_pump_enabled:
             await self.async_predict_heatpump_load()
             await self.async_optimize_dhw()
@@ -573,6 +593,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -------------------------------------------------------------------------
     # ENGINE HOOKS (DELEGATE TO engines/*.py)
     # -------------------------------------------------------------------------
+    async def async_update_billing(self) -> None:
+        """Update live import/export rates and integrate daily spend, rebate, and net cost."""
+        async with self._billing_lock:
+            try:
+                from .engines.billing import async_update_daily_billing
+
+                await async_update_daily_billing(self)
+            except ImportError:
+                _LOGGER.debug("GridIQ billing engine module not yet installed")
+            self.async_set_updated_data(self.data)
+
     async def async_run_dispatcher(self) -> None:
         """Execute real-time battery export & VE.Bus switching engine."""
         async with self._dispatch_lock:
