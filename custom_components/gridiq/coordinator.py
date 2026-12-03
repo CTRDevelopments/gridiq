@@ -20,10 +20,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_EDDI_POWER,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_EV_POWER,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_POWER,
+    CONF_HEAT_PUMP_POWER,
     CONF_HOME_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
@@ -482,9 +485,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # BUILT-IN HOUSEHOLD LOAD PROFILER (REPLACES CSV LOGGER)
     # -------------------------------------------------------------------------
     async def async_record_hourly_usage(self) -> None:
-        """Integrate live home_power (kW) into hourly kWh buckets in persistent storage."""
+        """Integrate net household load (excluding EV, HP & Eddi) into hourly kWh buckets."""
         now = dt_util.now().replace(tzinfo=None)
-        home_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
+        gross_home_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
+        ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
+        hp_kw = (
+            max(0.0, self.get_power_kw(CONF_HEAT_PUMP_POWER, 0.0))
+            if self.heat_pump_enabled
+            else 0.0
+        )
+        eddi_kw = max(0.0, self.get_power_kw(CONF_EDDI_POWER, 0.0))
+        home_kw = max(0.0, gross_home_kw - ev_kw - hp_kw - eddi_kw)
 
         if self._last_usage_sample_ts is None:
             self._last_usage_sample_ts = now
@@ -515,7 +526,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         }
 
     # -------------------------------------------------------------------------
-    # ENGINE HOOKS (DELEGATE TO engines/*.py IN BATCH 3)
+    # ENGINE HOOKS (DELEGATE TO engines/*.py)
     # -------------------------------------------------------------------------
     async def async_run_dispatcher(self) -> None:
         """Execute real-time battery export & VE.Bus switching engine."""
