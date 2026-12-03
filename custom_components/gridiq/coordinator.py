@@ -360,14 +360,21 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # 4. Daily 18:00 Overnight Target & DHW Optimization
+        # 4. Daily 05:36 Post-Off-Peak Kernel Optimization & Simulation refresh
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_morning_jobs, hour=5, minute=36, second=0
+            )
+        )
+
+        # 5. Daily 18:00 Overnight Target & DHW Optimization
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_evening_jobs, hour=18, minute=0, second=0
             )
         )
 
-        # 5. Optional Heat Pump & Thermal Loops
+        # 6. Optional Heat Pump & Thermal Loops
         if self.heat_pump_enabled:
             self._unsubs.append(
                 async_track_time_interval(
@@ -430,6 +437,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_midnight_cycle())
 
     @callback
+    def _handle_morning_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_morning_cycle())
+
+    @callback
     def _handle_evening_jobs(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_evening_cycle())
 
@@ -462,6 +473,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_run_tariff_simulation()
         self.async_set_updated_data(self.data)
 
+    async def _async_morning_cycle(self) -> None:
+        await self.async_find_best_kernel()
+        await self.async_run_tariff_simulation()
+        self.async_set_updated_data(self.data)
+
     async def _async_evening_cycle(self) -> None:
         if self.heat_pump_enabled:
             await self.async_optimize_dhw()
@@ -477,6 +493,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_predict_heatpump_load()
             await self.async_optimize_dhw()
         await self.async_calculate_overnight_target()
+        await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
         await self.async_run_dispatcher()
         return self.data
