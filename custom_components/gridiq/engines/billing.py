@@ -1,15 +1,18 @@
-"""Native daily electricity billing, rate resolution, and cost accumulator."""
+"""Native daily electricity billing with exact meter deltas and trapezoidal power fallback."""
 
 from __future__ import annotations
 
+import datetime
 import logging
 from typing import TYPE_CHECKING
 
 from homeassistant.util import dt as dt_util
 
-from .. import const
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
+    CONF_AGILE_IMPORT_RATES,
+    CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
@@ -21,6 +24,10 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+_MAX_SINGLE_METER_STEP_KWH = 15.0
+_MAX_RESET_FIRST_STEP_KWH = 1.0
+_MAX_TRAPEZOID_GAP_HRS = 0.5
+
 
 def _to_gbp_rate(raw_value: float, pence_threshold: float = 1.0) -> float:
     """Normalize a tariff rate to GBP/kWh (handles either GBP or pence inputs)."""
@@ -28,7 +35,7 @@ def _to_gbp_rate(raw_value: float, pence_threshold: float = 1.0) -> float:
 
 
 def _resolve_active_rates(
-    coordinator: GridIQCoordinator, now_naive
+    coordinator: GridIQCoordinator, now_naive: datetime.datetime
 ) -> tuple[float, str, float, str]:
     """Return (import_rate_gbp, import_mode, export_rate_gbp, export_mode)."""
     controls = coordinator.controls
@@ -36,7 +43,7 @@ def _resolve_active_rates(
     slot_dt_floor = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
     today_date = now_naive.date()
 
-    # --- 1. Active Export Rate (mirrors legacy sensor.active_export_rate) ---
+    # --- 1. Active Export Rate ---
     flat_export_raw = float(controls.get("flat_export_price", 0.12))
     flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
     use_agile_export = (
@@ -61,14 +68,12 @@ def _resolve_active_rates(
     peak_gbp = _to_gbp_rate(float(controls.get("peak_buy_price", 0.24)), pence_threshold=1.0)
     offpeak_gbp = _to_gbp_rate(float(controls.get("offpeak_buy_price", 0.066)), pence_threshold=1.0)
 
-    # Check active Free Energy session first
     is_in_free_window = False
     for st_dt, et_dt in extract_free_energy_sessions(coordinator):
         if st_dt.date() == today_date and st_dt <= now_naive < et_dt:
             is_in_free_window = True
             break
 
-    # Check scheduled off-peak (mapped schedule entity or 23:30-05:30 fallback)
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
         is_scheduled_offpeak = coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
     else:
@@ -82,10 +87,7 @@ def _resolve_active_rates(
         import_rate_gbp = 0.0
         import_mode = "Free Energy"
     elif is_pure_agile:
-        agile_import_key = getattr(const, "CONF_AGILE_IMPORT_RATES", None)
-        imp_lookup = (
-            extract_rates_lookup(coordinator, agile_import_key) if agile_import_key else {}
-        )
+        imp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
         if slot_dt_floor in imp_lookup:
             import_rate_gbp = float(imp_lookup[slot_dt_floor]) / 100.0
             import_mode = "Agile Import"
@@ -113,108 +115,216 @@ def _resolve_active_rates(
     )
 
 
-async def async_update_daily_billing(coordinator: GridIQCoordinator) -> None:
-    """Integrate live grid import/export power against active rates into daily GBP totals."""
-    now = dt_util.now().replace(tzinfo=None)
+def _trapezoid_split_kwh(p0_kw: float, p1_kw: float, dt_hrs: float) -> tuple[float, float]:
+    """Return (import_kwh, export_kwh) over dt_hrs using trapezoidal integration (+ import, - export)."""
+    if dt_hrs <= 0.0:
+        return 0.0, 0.0
+
+    if p0_kw >= 0.0 and p1_kw >= 0.0:
+        return ((p0_kw + p1_kw) * 0.5) * dt_hrs, 0.0
+
+    if p0_kw <= 0.0 and p1_kw <= 0.0:
+        return 0.0, (abs(p0_kw + p1_kw) * 0.5) * dt_hrs
+
+    # Zero-crossing within interval: split cleanly into two triangles
+    denom = abs(p0_kw) + abs(p1_kw)
+    if denom <= 1e-9:
+        return 0.0, 0.0
+
+    t0_hrs = dt_hrs * (abs(p0_kw) / denom)
+    t1_hrs = dt_hrs - t0_hrs
+    area0 = 0.5 * abs(p0_kw) * t0_hrs
+    area1 = 0.5 * abs(p1_kw) * t1_hrs
+
+    if p0_kw > 0.0:
+        return area0, area1
+    return area1, area0
+
+
+def _consume_meter_delta(billing: dict, wm_key: str, curr_kwh: float | None) -> float:
+    """Compute positive kWh delta from a daily energy meter, safe across midnight resets."""
+    if curr_kwh is None or curr_kwh < 0.0:
+        return 0.0
+
+    prev_raw = billing.get(wm_key)
+    if prev_raw is None:
+        # First sample ever: establish watermark without charging retroactive lump sums
+        billing[wm_key] = round(curr_kwh, 5)
+        return 0.0
+
+    prev_kwh = float(prev_raw)
+    billing[wm_key] = round(curr_kwh, 5)
+
+    if curr_kwh > prev_kwh:
+        delta = curr_kwh - prev_kwh
+        return delta if delta < _MAX_SINGLE_METER_STEP_KWH else 0.0
+
+    if curr_kwh < prev_kwh:
+        # Daily meter reset detected (e.g. midnight rollover from 12.4 -> 0.00 or 0.02)
+        return curr_kwh if 0.0 < curr_kwh <= _MAX_RESET_FIRST_STEP_KWH else 0.0
+
+    return 0.0
+
+
+def _ensure_today_bucket(
+    coordinator: GridIQCoordinator, billing: dict, date_str: str, standing_gbp: float
+) -> None:
+    """Initialize or roll over the daily billing bucket while retaining meter watermarks."""
+    if billing.get("date") == date_str:
+        billing["standing_charge_gbp"] = round(standing_gbp, 4)
+        return
+
+    if billing.get("date"):
+        prev_import_cost = float(billing.get("import_cost_gbp", 0.0))
+        prev_standing = float(billing.get("standing_charge_gbp", standing_gbp))
+        prev_spend = round(prev_import_cost + prev_standing, 4)
+        prev_rebate = round(float(billing.get("rebate_gbp", 0.0)), 4)
+        billing["yesterday"] = {
+            "date": billing.get("date"),
+            "spend_gbp": round(prev_spend, 2),
+            "rebate_gbp": round(prev_rebate, 2),
+            "net_cost_gbp": round(prev_spend - prev_rebate, 2),
+            "import_kwh": round(float(billing.get("import_kwh", 0.0)), 3),
+            "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
+        }
+
+    # Intentionally preserve last_import_meter_kwh & last_export_meter_kwh across midnight
+    # so a meter that resets a few seconds after 00:00 cannot trigger a false step spike.
+    billing["date"] = date_str
+    billing["standing_charge_gbp"] = round(standing_gbp, 4)
+    billing["import_cost_gbp"] = 0.0
+    billing["rebate_gbp"] = 0.0
+    billing["import_kwh"] = 0.0
+    billing["export_kwh"] = 0.0
+    billing["peak_import_kwh"] = 0.0
+    billing["offpeak_import_kwh"] = 0.0
+    billing["free_import_kwh"] = 0.0
+
+
+def update_billing_in_memory(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+    settle_previous_rates: bool = False,
+) -> None:
+    """Update live rates and accumulate import/export kWh & GBP in RAM (no disk I/O)."""
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None)
+
     date_str = now.strftime("%Y-%m-%d")
     controls = coordinator.controls
 
-    standing_raw = float(controls.get("standing_charge", 0.60))
+    standing_raw = float(controls.get("standing_charge", 0.5075))
     standing_gbp = _to_gbp_rate(standing_raw, pence_threshold=5.0)
 
-    import_rate_gbp, import_mode, export_rate_gbp, export_mode = _resolve_active_rates(
+    new_import_rate, new_import_mode, new_export_rate, new_export_mode = _resolve_active_rates(
         coordinator, now
     )
 
-    billing: dict = coordinator.storage.data.setdefault("daily_billing", {})
-
-    # Initialize or roll over cleanly at midnight
-    if billing.get("date") != date_str:
-        if billing.get("date"):
-            prev_import_cost = float(billing.get("import_cost_gbp", 0.0))
-            prev_standing = float(billing.get("standing_charge_gbp", standing_gbp))
-            prev_spend = round(prev_import_cost + prev_standing, 4)
-            prev_rebate = round(float(billing.get("rebate_gbp", 0.0)), 4)
-            billing["yesterday"] = {
-                "date": billing.get("date"),
-                "spend_gbp": round(prev_spend, 2),
-                "rebate_gbp": round(prev_rebate, 2),
-                "net_cost_gbp": round(prev_spend - prev_rebate, 2),
-                "import_kwh": round(float(billing.get("import_kwh", 0.0)), 3),
-                "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
-            }
-
-        billing["date"] = date_str
-        billing["standing_charge_gbp"] = round(standing_gbp, 4)
-        billing["import_cost_gbp"] = 0.0
-        billing["rebate_gbp"] = 0.0
-        billing["import_kwh"] = 0.0
-        billing["export_kwh"] = 0.0
-        billing["peak_import_kwh"] = 0.0
-        billing["offpeak_import_kwh"] = 0.0
-        billing["free_import_kwh"] = 0.0
-        coordinator._last_billing_ts = now
-
-    billing["standing_charge_gbp"] = round(standing_gbp, 4)
-
-    # Integrate energy delta since previous sample (+kW = grid import, -kW = grid export)
-    last_ts = getattr(coordinator, "_last_billing_ts", None)
-    if last_ts is None:
-        coordinator._last_billing_ts = now
+    # When called right on a tariff flip, settle the trailing window using the outgoing rate
+    if settle_previous_rates and getattr(coordinator, "_last_billing_import_rate", None) is not None:
+        eff_import_rate = float(coordinator._last_billing_import_rate)
+        eff_import_mode = str(getattr(coordinator, "_last_billing_import_mode", new_import_mode))
+        eff_export_rate = float(
+            getattr(coordinator, "_last_billing_export_rate", new_export_rate)
+        )
     else:
-        elapsed_hrs = max(0.0, min(0.5, (now - last_ts).total_seconds() / 3600.0))
-        coordinator._last_billing_ts = now
+        eff_import_rate = new_import_rate
+        eff_import_mode = new_import_mode
+        eff_export_rate = new_export_rate
 
-        if elapsed_hrs > 0.0:
-            grid_kw = coordinator.get_power_kw(CONF_GRID_POWER, 0.0)
-            if grid_kw > 0.0:
-                delta_kwh = grid_kw * elapsed_hrs
-                billing["import_kwh"] = round(float(billing.get("import_kwh", 0.0)) + delta_kwh, 5)
-                billing["import_cost_gbp"] = round(
-                    float(billing.get("import_cost_gbp", 0.0)) + (delta_kwh * import_rate_gbp), 6
+    coordinator._last_billing_import_rate = new_import_rate
+    coordinator._last_billing_import_mode = new_import_mode
+    coordinator._last_billing_export_rate = new_export_rate
+
+    billing: dict = coordinator.storage.data.setdefault("daily_billing", {})
+    _ensure_today_bucket(coordinator, billing, date_str, standing_gbp)
+
+    has_import_meter = bool(coordinator.get_entity_id(CONF_GRID_IMPORT_DAILY))
+    has_export_meter = bool(coordinator.get_entity_id(CONF_GRID_EXPORT_DAILY))
+
+    delta_import_kwh = 0.0
+    delta_export_kwh = 0.0
+
+    # --- Path A: Exact Meter Deltas (when configured) ---
+    if has_import_meter:
+        curr_imp = coordinator.get_energy_kwh(CONF_GRID_IMPORT_DAILY)
+        delta_import_kwh = _consume_meter_delta(billing, "last_import_meter_kwh", curr_imp)
+
+    if has_export_meter:
+        curr_exp = coordinator.get_energy_kwh(CONF_GRID_EXPORT_DAILY)
+        delta_export_kwh = _consume_meter_delta(billing, "last_export_meter_kwh", curr_exp)
+
+    # --- Path B: Event-Driven Trapezoidal Integration Fallback ---
+    if not has_import_meter or not has_export_meter:
+        curr_grid_kw = coordinator.get_power_kw(CONF_GRID_POWER, 0.0)
+        last_ts = getattr(coordinator, "_last_billing_power_ts", None)
+        last_kw = getattr(coordinator, "_last_billing_power_kw", None)
+
+        if last_ts is not None and last_kw is not None:
+            dt_hrs = (now - last_ts).total_seconds() / 3600.0
+            if 0.0 < dt_hrs <= _MAX_TRAPEZOID_GAP_HRS:
+                trap_imp_kwh, trap_exp_kwh = _trapezoid_split_kwh(
+                    float(last_kw), curr_grid_kw, dt_hrs
                 )
-                if import_mode == "Free Energy":
-                    billing["free_import_kwh"] = round(
-                        float(billing.get("free_import_kwh", 0.0)) + delta_kwh, 5
-                    )
-                elif "Off-Peak" in import_mode or "Intelligent" in import_mode:
-                    billing["offpeak_import_kwh"] = round(
-                        float(billing.get("offpeak_import_kwh", 0.0)) + delta_kwh, 5
-                    )
-                else:
-                    billing["peak_import_kwh"] = round(
-                        float(billing.get("peak_import_kwh", 0.0)) + delta_kwh, 5
-                    )
-            elif grid_kw < 0.0:
-                delta_kwh = abs(grid_kw) * elapsed_hrs
-                billing["export_kwh"] = round(float(billing.get("export_kwh", 0.0)) + delta_kwh, 5)
-                billing["rebate_gbp"] = round(
-                    float(billing.get("rebate_gbp", 0.0)) + (delta_kwh * export_rate_gbp), 6
-                )
+                if not has_import_meter:
+                    delta_import_kwh = trap_imp_kwh
+                if not has_export_meter:
+                    delta_export_kwh = trap_exp_kwh
 
-    await coordinator.storage.async_save()
+        coordinator._last_billing_power_ts = now
+        coordinator._last_billing_power_kw = curr_grid_kw
 
+    # --- Apply Energy & Cost Deltas ---
+    if delta_import_kwh > 0.0:
+        billing["import_kwh"] = round(float(billing.get("import_kwh", 0.0)) + delta_import_kwh, 5)
+        billing["import_cost_gbp"] = round(
+            float(billing.get("import_cost_gbp", 0.0)) + (delta_import_kwh * eff_import_rate), 6
+        )
+        if eff_import_mode == "Free Energy":
+            billing["free_import_kwh"] = round(
+                float(billing.get("free_import_kwh", 0.0)) + delta_import_kwh, 5
+            )
+        elif "Off-Peak" in eff_import_mode or "Intelligent" in eff_import_mode:
+            billing["offpeak_import_kwh"] = round(
+                float(billing.get("offpeak_import_kwh", 0.0)) + delta_import_kwh, 5
+            )
+        else:
+            billing["peak_import_kwh"] = round(
+                float(billing.get("peak_import_kwh", 0.0)) + delta_import_kwh, 5
+            )
+
+    if delta_export_kwh > 0.0:
+        billing["export_kwh"] = round(float(billing.get("export_kwh", 0.0)) + delta_export_kwh, 5)
+        billing["rebate_gbp"] = round(
+            float(billing.get("rebate_gbp", 0.0)) + (delta_export_kwh * eff_export_rate), 6
+        )
+
+    # --- Publish Live Sensor Values & Attributes ---
     total_spend_gbp = float(billing.get("import_cost_gbp", 0.0)) + standing_gbp
     total_rebate_gbp = float(billing.get("rebate_gbp", 0.0))
     net_cost_gbp = total_spend_gbp - total_rebate_gbp
     yesterday = billing.get("yesterday", {})
 
-    coordinator.data["active_import_rate_gbp"] = import_rate_gbp
+    import_source = "meter_delta" if has_import_meter else "trapezoidal_power"
+    export_source = "meter_delta" if has_export_meter else "trapezoidal_power"
+
+    coordinator.data["active_import_rate_gbp"] = new_import_rate
     coordinator.data["active_import_rate_attrs"] = {
-        "rate_p_kwh": round(import_rate_gbp * 100.0, 2),
-        "tariff_mode": import_mode,
+        "rate_p_kwh": round(new_import_rate * 100.0, 2),
+        "tariff_mode": new_import_mode,
         "last_updated": now.isoformat(),
     }
 
-    coordinator.data["active_export_rate_gbp"] = export_rate_gbp
+    coordinator.data["active_export_rate_gbp"] = new_export_rate
     coordinator.data["active_export_rate_attrs"] = {
-        "rate_p_kwh": round(export_rate_gbp * 100.0, 2),
-        "export_mode": export_mode,
+        "rate_p_kwh": round(new_export_rate * 100.0, 2),
+        "export_mode": new_export_mode,
         "last_updated": now.isoformat(),
     }
 
     coordinator.data["daily_electricity_spend_gbp"] = round(total_spend_gbp, 2)
     coordinator.data["daily_electricity_spend_attrs"] = {
+        "import_source": import_source,
         "import_cost_gbp": round(float(billing.get("import_cost_gbp", 0.0)), 4),
         "standing_charge_gbp": round(standing_gbp, 4),
         "import_kwh": round(float(billing.get("import_kwh", 0.0)), 3),
@@ -227,8 +337,9 @@ async def async_update_daily_billing(coordinator: GridIQCoordinator) -> None:
 
     coordinator.data["daily_electricity_rebate_gbp"] = round(total_rebate_gbp, 2)
     coordinator.data["daily_electricity_rebate_attrs"] = {
+        "export_source": export_source,
         "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
-        "active_export_rate_gbp": export_rate_gbp,
+        "active_export_rate_gbp": new_export_rate,
         "yesterday_rebate_gbp": yesterday.get("rebate_gbp"),
         "last_updated": now.isoformat(),
     }
@@ -237,6 +348,16 @@ async def async_update_daily_billing(coordinator: GridIQCoordinator) -> None:
     coordinator.data["daily_net_electricity_cost_attrs"] = {
         "daily_spend_gbp": round(total_spend_gbp, 2),
         "daily_rebate_gbp": round(total_rebate_gbp, 2),
+        "import_source": import_source,
+        "export_source": export_source,
         "yesterday_net_cost_gbp": yesterday.get("net_cost_gbp"),
         "last_updated": now.isoformat(),
     }
+
+
+async def async_update_daily_billing(
+    coordinator: GridIQCoordinator, settle_previous_rates: bool = False
+) -> None:
+    """Update daily billing totals and persist to Home Assistant storage."""
+    update_billing_in_memory(coordinator, settle_previous_rates=settle_previous_rates)
+    await coordinator.storage.async_save()
