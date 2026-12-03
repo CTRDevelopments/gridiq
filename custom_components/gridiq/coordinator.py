@@ -96,6 +96,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._dispatch_lock = asyncio.Lock()
         self._overload_guard_active: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
+        self._kill_switch_parked: bool = False
 
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
@@ -374,7 +375,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # 6. Optional Heat Pump & Thermal Loops
+        # 6. Daily 23:15 Pre-Off-Peak Overnight Target & Simulation refresh
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_pre_offpeak_jobs, hour=23, minute=15, second=0
+            )
+        )
+
+        # 7. Optional Heat Pump & Thermal Loops
         if self.heat_pump_enabled:
             self._unsubs.append(
                 async_track_time_interval(
@@ -445,6 +453,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_evening_cycle())
 
     @callback
+    def _handle_pre_offpeak_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_pre_offpeak_cycle())
+
+    @callback
     def _handle_mpc_tick(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self.async_run_mpc_loop())
 
@@ -481,6 +493,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_evening_cycle(self) -> None:
         if self.heat_pump_enabled:
             await self.async_optimize_dhw()
+            await self.async_predict_heatpump_load()
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        self.async_set_updated_data(self.data)
+
+    async def _async_pre_offpeak_cycle(self) -> None:
+        if self.heat_pump_enabled:
             await self.async_predict_heatpump_load()
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
