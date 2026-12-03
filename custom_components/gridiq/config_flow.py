@@ -25,6 +25,7 @@ from .const import (
     CONF_EV_POWER,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_SLAVE_ID,
@@ -66,6 +67,14 @@ def _entity_sel(
     return selector.EntitySelector(cfg)
 
 
+def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """Return suggested_value dict for optional fields so empty fields can be cleared cleanly."""
+    val = defaults.get(key)
+    if val in (None, ""):
+        return None
+    return {"suggested_value": val}
+
+
 def _core_schema(defaults: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
@@ -84,8 +93,13 @@ def _core_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Required(
                 CONF_GRID_POWER, default=defaults.get(CONF_GRID_POWER, vol.UNDEFINED)
             ): _entity_sel("sensor", "power"),
-            vol.Required(
-                CONF_GRID_EXPORT_DAILY, default=defaults.get(CONF_GRID_EXPORT_DAILY, vol.UNDEFINED)
+            vol.Optional(
+                CONF_GRID_IMPORT_DAILY,
+                description=_opt_suggested(defaults, CONF_GRID_IMPORT_DAILY),
+            ): _entity_sel("sensor", "energy"),
+            vol.Optional(
+                CONF_GRID_EXPORT_DAILY,
+                description=_opt_suggested(defaults, CONF_GRID_EXPORT_DAILY),
             ): _entity_sel("sensor", "energy"),
             vol.Required(
                 CONF_HOME_POWER, default=defaults.get(CONF_HOME_POWER, vol.UNDEFINED)
@@ -133,39 +147,48 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
             CONF_SOLCAST_TODAY, default=defaults.get(CONF_SOLCAST_TODAY, vol.UNDEFINED)
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_SOLCAST_TOMORROW, default=defaults.get(CONF_SOLCAST_TOMORROW, vol.UNDEFINED)
+            CONF_SOLCAST_TOMORROW,
+            description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_AGILE_IMPORT_RATES, default=defaults.get(CONF_AGILE_IMPORT_RATES, vol.UNDEFINED)
+            CONF_AGILE_IMPORT_RATES,
+            description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_AGILE_EXPORT_RATES, default=defaults.get(CONF_AGILE_EXPORT_RATES, vol.UNDEFINED)
+            CONF_AGILE_EXPORT_RATES,
+            description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_OFFPEAK_SCHEDULE, default=defaults.get(CONF_OFFPEAK_SCHEDULE, vol.UNDEFINED)
+            CONF_OFFPEAK_SCHEDULE,
+            description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
         ): _entity_sel(["schedule", "binary_sensor"]),
         vol.Optional(
             CONF_INTELLIGENT_DISPATCHING,
-            default=defaults.get(CONF_INTELLIGENT_DISPATCHING, vol.UNDEFINED),
+            description=_opt_suggested(defaults, CONF_INTELLIGENT_DISPATCHING),
         ): _entity_sel("binary_sensor"),
         vol.Optional(
             CONF_FREE_ENERGY_CALENDAR,
-            default=defaults.get(CONF_FREE_ENERGY_CALENDAR, vol.UNDEFINED),
+            description=_opt_suggested(defaults, CONF_FREE_ENERGY_CALENDAR),
         ): _entity_sel("calendar"),
         vol.Optional(
-            CONF_ACTUAL_SPEND_TODAY, default=defaults.get(CONF_ACTUAL_SPEND_TODAY, vol.UNDEFINED)
+            CONF_ACTUAL_SPEND_TODAY,
+            description=_opt_suggested(defaults, CONF_ACTUAL_SPEND_TODAY),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_ACTUAL_REBATE_TODAY, default=defaults.get(CONF_ACTUAL_REBATE_TODAY, vol.UNDEFINED)
+            CONF_ACTUAL_REBATE_TODAY,
+            description=_opt_suggested(defaults, CONF_ACTUAL_REBATE_TODAY),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_NET_COST_TODAY, default=defaults.get(CONF_NET_COST_TODAY, vol.UNDEFINED)
+            CONF_NET_COST_TODAY,
+            description=_opt_suggested(defaults, CONF_NET_COST_TODAY),
         ): _entity_sel("sensor"),
         vol.Optional(
-            CONF_EV_POWER, default=defaults.get(CONF_EV_POWER, vol.UNDEFINED)
+            CONF_EV_POWER,
+            description=_opt_suggested(defaults, CONF_EV_POWER),
         ): _entity_sel("sensor", "power"),
         vol.Optional(
-            CONF_EDDI_POWER, default=defaults.get(CONF_EDDI_POWER, vol.UNDEFINED)
+            CONF_EDDI_POWER,
+            description=_opt_suggested(defaults, CONF_EDDI_POWER),
         ): _entity_sel("sensor", "power"),
         vol.Required(
             CONF_MODBUS_HUB, default=defaults.get(CONF_MODBUS_HUB, "victron")
@@ -182,7 +205,7 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
         ),
         vol.Optional(
             CONF_GRID_SWITCH_POSITION,
-            default=defaults.get(CONF_GRID_SWITCH_POSITION, vol.UNDEFINED),
+            description=_opt_suggested(defaults, CONF_GRID_SWITCH_POSITION),
         ): _entity_sel("sensor"),
     }
     return vol.Schema(schema)
@@ -201,10 +224,12 @@ def _thermal_schema(defaults: dict[str, Any]) -> vol.Schema:
                 CONF_OUTDOOR_TEMP, default=defaults.get(CONF_OUTDOOR_TEMP, vol.UNDEFINED)
             ): _entity_sel("sensor", "temperature"),
             vol.Optional(
-                CONF_HEAT_PUMP_POWER, default=defaults.get(CONF_HEAT_PUMP_POWER, vol.UNDEFINED)
+                CONF_HEAT_PUMP_POWER,
+                description=_opt_suggested(defaults, CONF_HEAT_PUMP_POWER),
             ): _entity_sel("sensor", "power"),
             vol.Optional(
-                CONF_DHW_CYLINDER_TEMP, default=defaults.get(CONF_DHW_CYLINDER_TEMP, vol.UNDEFINED)
+                CONF_DHW_CYLINDER_TEMP,
+                description=_opt_suggested(defaults, CONF_DHW_CYLINDER_TEMP),
             ): _entity_sel("sensor", "temperature"),
             vol.Optional(
                 CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
@@ -292,10 +317,20 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     def _current_config(self) -> dict[str, Any]:
         return {**self.config_entry.data, **self.config_entry.options}
 
+    def _store_step(self, user_input: dict[str, Any], optional_keys: tuple[str, ...]) -> None:
+        """Merge submitted values and explicitly clear removed optional entities."""
+        self._updated.update(user_input)
+        for key in optional_keys:
+            if key not in user_input:
+                self._updated[key] = None
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         current = self._current_config()
         if user_input is not None:
-            self._updated.update(user_input)
+            self._store_step(
+                user_input,
+                (CONF_GRID_IMPORT_DAILY, CONF_GRID_EXPORT_DAILY),
+            )
             if self._updated.get(CONF_PHASE_MODE) == PHASE_THREE:
                 return await self.async_step_three_phase()
             return await self.async_step_tariffs()
@@ -319,7 +354,23 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_tariffs(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         current = {**self._current_config(), **self._updated}
         if user_input is not None:
-            self._updated.update(user_input)
+            self._store_step(
+                user_input,
+                (
+                    CONF_SOLCAST_TOMORROW,
+                    CONF_AGILE_IMPORT_RATES,
+                    CONF_AGILE_EXPORT_RATES,
+                    CONF_OFFPEAK_SCHEDULE,
+                    CONF_INTELLIGENT_DISPATCHING,
+                    CONF_FREE_ENERGY_CALENDAR,
+                    CONF_ACTUAL_SPEND_TODAY,
+                    CONF_ACTUAL_REBATE_TODAY,
+                    CONF_NET_COST_TODAY,
+                    CONF_EV_POWER,
+                    CONF_EDDI_POWER,
+                    CONF_GRID_SWITCH_POSITION,
+                ),
+            )
             if self._updated.get(CONF_ENABLE_HEAT_PUMP):
                 return await self.async_step_thermal()
             return self.async_create_entry(title="", data=self._updated)
@@ -332,7 +383,10 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_thermal(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         current = {**self._current_config(), **self._updated}
         if user_input is not None:
-            self._updated.update(user_input)
+            self._store_step(
+                user_input,
+                (CONF_HEAT_PUMP_POWER, CONF_DHW_CYLINDER_TEMP, CONF_EBUSD_PREFIX),
+            )
             return self.async_create_entry(title="", data=self._updated)
 
         return self.async_show_form(
