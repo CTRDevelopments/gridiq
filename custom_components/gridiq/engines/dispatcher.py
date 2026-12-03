@@ -155,10 +155,44 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     today_date = now.date()
 
     controls = coordinator.controls
+    terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
+    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
+
+    # -------------------------------------------------------------------------
+    # BRANCH 0: MASTER KILL SWITCH (ONE-SHOT SAFE PARK, THEN HALT MODBUS)
+    # -------------------------------------------------------------------------
+    if not controls.get("dispatcher_enable", True):
+        if not getattr(coordinator, "_kill_switch_parked", False):
+            _LOGGER.info(
+                "GridIQ Kill Switch OFF: Parking On-Grid (0W export, %.0f%% Min SoC) and halting Modbus writes",
+                DEFAULT_HARDWARE_MIN_SOC,
+            )
+            await _set_vebus_grid_mode(
+                coordinator, VEBUS_ON_GRID, "Master Kill Switch OFF (Safe Park)"
+            )
+            await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            coordinator._kill_switch_parked = True
+
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = {
+            "last_calculated": str(now),
+            "active_strategy_mode": active_strategy,
+            "export_mode": "Disabled (Kill Switch)",
+            "grid_connection_mode": "On-Grid (Modbus Halted)",
+            "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "debug_status": (
+                f"Disabled (Parked On-Grid @ {int(DEFAULT_HARDWARE_MIN_SOC)}% — Modbus Halted)"
+            ),
+        }
+        return
+
+    # Dispatcher is active — re-arm one-shot safe park for next kill-switch toggle
+    coordinator._kill_switch_parked = False
+
     battery_size_kwh = float(controls.get("battery_capacity", 77.0))
     current_soc_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
-    terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
     battery_efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
@@ -169,7 +203,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     is_phase_overloaded = max_phase_kw > DEFAULT_PHASE_OVERLOAD_KW
     off_grid_idle_enabled = bool(controls.get("off_grid_idle_enable", False))
 
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
     use_agile_export = (
         "Agile Output" in active_strategy
         or "Agile Export" in active_strategy
@@ -291,25 +324,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         return
 
     # -------------------------------------------------------------------------
-    # BRANCH 2: MASTER KILL SWITCH GUARD
-    # -------------------------------------------------------------------------
-    if not controls.get("dispatcher_enable", True):
-        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Master Kill Switch OFF")
-        coordinator.data["target_export_kw"] = round(idle_buffer_kw, 2)
-        coordinator.data["target_export_attrs"] = {
-            "last_calculated": str(now),
-            "active_strategy_mode": active_strategy,
-            "export_mode": "Disabled (Kill Switch)",
-            "grid_connection_mode": "On-Grid",
-            "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
-            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-            "debug_status": f"Disabled (Dispatcher OFF - On-Grid {int(idle_buffer_w)}W Buffer)",
-        }
-        await _set_victron_modbus(coordinator, idle_buffer_kw, DEFAULT_HARDWARE_MIN_SOC)
-        return
-
-    # -------------------------------------------------------------------------
-    # BRANCH 3: DYNAMIC RESERVE RUNWAY ENGINE
+    # BRANCH 2: DYNAMIC RESERVE RUNWAY ENGINE
     # -------------------------------------------------------------------------
     default_offpeak_dt = now.replace(hour=23, minute=30, second=0)
     sched_next = parse_local_naive(coordinator.get_attr(CONF_OFFPEAK_SCHEDULE, "next_event"))
@@ -378,7 +393,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
 
     # -------------------------------------------------------------------------
-    # BRANCH 4: EXPORT ENGINE (AGILE TRAJECTORY VS FLAT SPREAD)
+    # BRANCH 3: EXPORT ENGINE (AGILE TRAJECTORY VS FLAT SPREAD)
     # -------------------------------------------------------------------------
     target_export_kw = 0.0
     debug_status = "Preserving Battery"
@@ -488,7 +503,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             debug_status = f"Flat Export ({target_export_kw:.1f}kW)"
 
     # -------------------------------------------------------------------------
-    # BRANCH 5: PHYSICAL GUARDRAILS & OFF-GRID IDLE SWITCHING
+    # BRANCH 4: PHYSICAL GUARDRAILS & OFF-GRID IDLE SWITCHING
     # -------------------------------------------------------------------------
     pv_now_kw = raw_pv[current_hour]
     load_now_kw = float(house_load_forecast[current_hour])
