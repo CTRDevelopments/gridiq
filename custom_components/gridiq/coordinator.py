@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 import datetime
 import logging
@@ -66,6 +67,10 @@ from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
 
+_PHASE_OVERLOAD_TRIGGER_KW = 7.0
+_PHASE_OVERLOAD_CLEAR_KW = 5.5
+_PHASE_DISPATCH_THROTTLE_S = 30.0
+
 
 class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinates telemetry, forecasting engines, and inverter/heat-pump dispatch."""
@@ -80,11 +85,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             hass,
             _LOGGER,
             name=f"{DOMAIN}_{entry.entry_id}",
-            update_interval=datetime.timedelta(minutes=5),
+            update_interval=None,
         )
         self.entry = entry
         self.storage = storage
         self._unsubs: list[Callable[[], None]] = []
+        self._dispatch_lock = asyncio.Lock()
+        self._overload_guard_active: bool = False
+        self._last_phase_dispatch_ts: datetime.datetime | None = None
 
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
@@ -300,28 +308,38 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Register state triggers and cron intervals."""
         self.async_unload_listeners()
 
-        # 1. Instant dispatch triggers on tariff slot or overload events
-        trigger_eids = [
-            self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
-            self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
-            self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
-        ]
-        if self.is_three_phase:
-            trigger_eids.extend(
-                [
-                    self.get_entity_id(CONF_PHASE_L1),
-                    self.get_entity_id(CONF_PHASE_L2),
-                    self.get_entity_id(CONF_PHASE_L3),
-                ]
+        # 1a. Instant dispatch triggers on discrete tariff/slot state changes
+        tariff_eids = [
+            eid
+            for eid in (
+                self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
+                self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
+                self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
             )
-        else:
-            trigger_eids.append(self.get_entity_id(CONF_HOME_POWER))
-
-        valid_eids = [eid for eid in trigger_eids if eid]
-        if valid_eids:
+            if eid
+        ]
+        if tariff_eids:
             self._unsubs.append(
                 async_track_state_change_event(
-                    self.hass, valid_eids, self._handle_state_trigger
+                    self.hass, tariff_eids, self._handle_tariff_state_trigger
+                )
+            )
+
+        # 1b. Overload guard listener (only dispatches when crossing high-load thresholds)
+        phase_eids = (
+            [
+                self.get_entity_id(CONF_PHASE_L1),
+                self.get_entity_id(CONF_PHASE_L2),
+                self.get_entity_id(CONF_PHASE_L3),
+            ]
+            if self.is_three_phase
+            else [self.get_entity_id(CONF_HOME_POWER)]
+        )
+        valid_phase_eids = [eid for eid in phase_eids if eid]
+        if valid_phase_eids:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, valid_phase_eids, self._handle_phase_state_trigger
                 )
             )
 
@@ -371,8 +389,34 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             unsub()
 
     @callback
-    def _handle_state_trigger(self, event: Event) -> None:
+    def _handle_tariff_state_trigger(self, event: Event) -> None:
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        if old_state is not None and old_state.state == new_state.state:
+            return
         self.hass.async_create_task(self.async_run_dispatcher())
+
+    @callback
+    def _handle_phase_state_trigger(self, event: Event) -> None:
+        max_phase_kw, _ = self.get_max_phase_kw()
+        now = dt_util.utcnow()
+
+        if max_phase_kw >= _PHASE_OVERLOAD_TRIGGER_KW:
+            should_fire = (
+                not self._overload_guard_active
+                or self._last_phase_dispatch_ts is None
+                or (now - self._last_phase_dispatch_ts).total_seconds() >= _PHASE_DISPATCH_THROTTLE_S
+            )
+            if should_fire:
+                self._overload_guard_active = True
+                self._last_phase_dispatch_ts = now
+                self.hass.async_create_task(self.async_run_dispatcher())
+        elif self._overload_guard_active and max_phase_kw < _PHASE_OVERLOAD_CLEAR_KW:
+            self._overload_guard_active = False
+            self._last_phase_dispatch_ts = now
+            self.hass.async_create_task(self.async_run_dispatcher())
 
     @callback
     def _handle_five_min_tick(self, now: datetime.datetime) -> None:
@@ -424,7 +468,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self.data)
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Initial and periodic refresh entry point."""
+        """Initial startup refresh entry point."""
         await self.async_record_hourly_usage()
         if self.heat_pump_enabled:
             await self.async_predict_heatpump_load()
@@ -475,13 +519,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -------------------------------------------------------------------------
     async def async_run_dispatcher(self) -> None:
         """Execute real-time battery export & VE.Bus switching engine."""
-        try:
-            from .engines.dispatcher import async_execute_dispatch
+        async with self._dispatch_lock:
+            try:
+                from .engines.dispatcher import async_execute_dispatch
 
-            await async_execute_dispatch(self)
-        except ImportError:
-            _LOGGER.debug("GridIQ dispatcher engine module not yet installed")
-        self.async_set_updated_data(self.data)
+                await async_execute_dispatch(self)
+            except ImportError:
+                _LOGGER.debug("GridIQ dispatcher engine module not yet installed")
+            self.async_set_updated_data(self.data)
 
     async def async_calculate_overnight_target(self) -> None:
         """Execute overnight target SoC calculation engine."""
