@@ -34,7 +34,6 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PHASE_MODE,
-    CONF_PV_DAILY,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     DEFAULT_BATTERY_SIZE_KWH,
     DEFAULT_CONFIDENCE_BIAS,
@@ -347,7 +346,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 2. Periodic 5-minute usage integration & dispatch loop
+        # 2. Periodic 5-minute usage integration, PV snapshot & dispatch loop
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_five_min_tick, datetime.timedelta(minutes=5)
@@ -518,11 +517,20 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.data
 
     # -------------------------------------------------------------------------
-    # BUILT-IN HOUSEHOLD LOAD PROFILER (REPLACES CSV LOGGER)
+    # BUILT-IN HOUSEHOLD LOAD & PV PROFILER (REPLACES CSV LOGGERS)
     # -------------------------------------------------------------------------
     async def async_record_hourly_usage(self) -> None:
-        """Integrate net household load (excluding EV, HP & Eddi) into hourly kWh buckets."""
+        """Integrate net household load and snapshot PV/Solcast history."""
         now = dt_util.now().replace(tzinfo=None)
+
+        # Snapshot live PV cumulative total and matching Solcast forecast
+        try:
+            from .engines.solar_damping import record_hourly_pv_snapshot
+
+            record_hourly_pv_snapshot(self, now)
+        except ImportError:
+            _LOGGER.debug("GridIQ solar damping engine module not yet installed")
+
         gross_home_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
         ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
         hp_kw = (
@@ -538,6 +546,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_usage_hour = now.hour
             today_arr = self.storage.data.get("today_hourly_usage", [0.0] * 24)
             self._usage_hour_accum_kwh = float(today_arr[now.hour]) if len(today_arr) == 24 else 0.0
+            await self.storage.async_save()
             return
 
         if now.hour != self._last_usage_hour:
