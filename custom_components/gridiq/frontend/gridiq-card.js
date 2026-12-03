@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.0)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.1 / Integration v0.2.3)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -18,6 +18,7 @@ const GRIDIQ_DEFAULTS = {
     pv_power: 'sensor.pv_power_victron',
     pv_daily: 'sensor.daily_pv_power_victron',
     grid_power: 'sensor.grid_power_victron',
+    grid_import_daily: '',
     grid_export_daily: 'sensor.daily_energy_to_grid',
     grid_switch_position: 'sensor.grid_switch_position',
     home_power: 'sensor.home_power_consumption_kw',
@@ -29,7 +30,10 @@ const GRIDIQ_DEFAULTS = {
     heat_pump_power: 'sensor.shelly_pro_em50_02_heat_pump_power',
     ev_power: 'sensor.ev_charge_station_total_power',
     eddi_power: 'sensor.myenergi_eddi_21450158_internal_load_ct1',
+    actual_spend_today: 'sensor.electricity_spend',
+    actual_rebate_today: 'sensor.electricity_rebate',
     net_cost_today: 'sensor.total_electricity_cost',
+    active_import_rate: '',
     active_export_rate: 'sensor.active_export_rate',
 
     // Dispatch & Tariff Engines
@@ -1458,7 +1462,9 @@ class GridIQCard extends GridIQBaseElement {
     const eddiKw = this._readKw('eddi_power');
     const gridKw = this._readKw('grid_power');
     const gridFlow = this._formatGridFlow(gridKw);
-    const exportDaily = this._num('grid_export_daily', 0);
+    const exportDaily = this._st('grid_export_daily')
+      ? this._num('grid_export_daily', 0)
+      : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
     const netCost = this._num('net_cost_today', 0);
 
     let rawRate = 0;
@@ -1467,7 +1473,23 @@ class GridIQCard extends GridIQBaseElement {
     } else {
       rawRate = Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
     }
-    const exportRateP = rawRate > 0 && rawRate < 1 ? rawRate * 100 : rawRate;
+    const exportRateP = Math.abs(rawRate) > 0 && Math.abs(rawRate) < 1 ? rawRate * 100 : rawRate;
+
+    const ledgerTipParts = [];
+    if (this._st('actual_spend_today')) {
+      ledgerTipParts.push(`Spend: £${this._num('actual_spend_today', 0).toFixed(2)}`);
+    }
+    if (this._st('actual_rebate_today')) {
+      ledgerTipParts.push(`Rebate: £${this._num('actual_rebate_today', 0).toFixed(2)}`);
+    }
+    if (this._st('active_import_rate')) {
+      const impRaw = this._num('active_import_rate', 0);
+      const impP = Math.abs(impRaw) > 0 && Math.abs(impRaw) < 1 ? impRaw * 100 : impRaw;
+      ledgerTipParts.push(`Import: ${impP.toFixed(1)}p/kWh`);
+    }
+    const ledgerTipAttr = ledgerTipParts.length
+      ? ` data-tip="${ledgerTipParts.join(' · ')}"`
+      : '';
 
     const activeStrat = this._str('tariff_strategy', '');
     let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
@@ -1557,7 +1579,7 @@ class GridIQCard extends GridIQBaseElement {
               <div class="stat-sub">${exportDaily.toFixed(1)} kWh exported today</div>
             </div>
 
-            <div class="stat-tile">
+            <div class="stat-tile"${ledgerTipAttr}>
               <div class="stat-label">NET LEDGER TODAY</div>
               <div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}">${this._formatSignedGBP(netCost)}</div>
               <div class="stat-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div>
