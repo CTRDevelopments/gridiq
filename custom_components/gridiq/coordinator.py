@@ -25,6 +25,8 @@ from .const import (
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_POWER,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HOME_POWER,
@@ -72,6 +74,8 @@ _LOGGER = logging.getLogger(__name__)
 _PHASE_OVERLOAD_TRIGGER_KW = 7.0
 _PHASE_OVERLOAD_CLEAR_KW = 5.5
 _PHASE_DISPATCH_THROTTLE_S = 30.0
+_BILLING_METER_PUSH_THROTTLE_S = 15.0
+_BILLING_POWER_PUSH_THROTTLE_S = 60.0
 
 
 class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -147,11 +151,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "design_heat_loss": 8.0,
         }
 
-        # State tracking for hourly usage, solar & billing integration
+        # State tracking for hourly usage & event-driven billing integration
         self._last_usage_hour: int = -1
         self._usage_hour_accum_kwh: float = 0.0
         self._last_usage_sample_ts: datetime.datetime | None = None
-        self._last_billing_ts: datetime.datetime | None = None
+        self._last_billing_power_ts: datetime.datetime | None = None
+        self._last_billing_power_kw: float | None = None
+        self._last_billing_push_ts: datetime.datetime | None = None
+        self._last_billing_import_rate: float | None = None
+        self._last_billing_import_mode: str = "Peak"
+        self._last_billing_export_rate: float | None = None
 
         # Calculated outputs exposed to sensor.py
         self.data: dict[str, Any] = {
@@ -278,6 +287,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return raw / 1000.0
         return raw / 1000.0 if abs(raw) > 50.0 else raw
 
+    def get_energy_kwh(self, conf_key: str) -> float | None:
+        """Read a mapped energy sensor and normalize to kWh; returns None if unavailable."""
+        eid = self.get_entity_id(conf_key)
+        if not eid:
+            return None
+        state_obj = self.hass.states.get(eid)
+        if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
+            return None
+        try:
+            raw = float(str(state_obj.state).strip())
+        except (ValueError, TypeError):
+            return None
+        unit = str(state_obj.attributes.get("unit_of_measurement", "")).strip().lower()
+        if unit == "wh":
+            return raw / 1000.0
+        if unit == "mwh":
+            return raw * 1000.0
+        return raw
+
     def get_str(self, conf_key: str, default: str = "") -> str:
         """Safely read a mapped entity's state string."""
         eid = self.get_entity_id(conf_key)
@@ -359,7 +387,28 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 2. Periodic 5-minute usage integration, PV snapshot, billing & dispatch loop
+        # 1c. Native billing listeners (exact daily meters + live grid power fallback)
+        import_meter_eid = self.get_entity_id(CONF_GRID_IMPORT_DAILY)
+        export_meter_eid = self.get_entity_id(CONF_GRID_EXPORT_DAILY)
+        meter_eids = [eid for eid in (import_meter_eid, export_meter_eid) if eid]
+        if meter_eids:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, meter_eids, self._handle_billing_meter_trigger
+                )
+            )
+
+        # Subscribe to live grid power for trapezoidal fallback only when a daily meter is missing
+        if not import_meter_eid or not export_meter_eid:
+            grid_power_eid = self.get_entity_id(CONF_GRID_POWER)
+            if grid_power_eid:
+                self._unsubs.append(
+                    async_track_state_change_event(
+                        self.hass, [grid_power_eid], self._handle_billing_power_trigger
+                    )
+                )
+
+        # 2. Periodic 5-minute usage integration, PV snapshot, billing save & dispatch loop
         self._unsubs.append(
             async_track_time_interval(
                 self.hass, self._handle_five_min_tick, datetime.timedelta(minutes=5)
@@ -429,6 +478,48 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_tariff_change_cycle())
 
     @callback
+    def _handle_billing_meter_trigger(self, event: Event) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in ("unknown", "unavailable"):
+            return
+        try:
+            from .engines.billing import update_billing_in_memory
+
+            update_billing_in_memory(self)
+        except ImportError:
+            return
+
+        now_utc = dt_util.utcnow()
+        if (
+            self._last_billing_push_ts is None
+            or (now_utc - self._last_billing_push_ts).total_seconds()
+            >= _BILLING_METER_PUSH_THROTTLE_S
+        ):
+            self._last_billing_push_ts = now_utc
+            self.async_set_updated_data(self.data)
+
+    @callback
+    def _handle_billing_power_trigger(self, event: Event) -> None:
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in ("unknown", "unavailable"):
+            return
+        try:
+            from .engines.billing import update_billing_in_memory
+
+            update_billing_in_memory(self)
+        except ImportError:
+            return
+
+        now_utc = dt_util.utcnow()
+        if (
+            self._last_billing_push_ts is None
+            or (now_utc - self._last_billing_push_ts).total_seconds()
+            >= _BILLING_POWER_PUSH_THROTTLE_S
+        ):
+            self._last_billing_push_ts = now_utc
+            self.async_set_updated_data(self.data)
+
+    @callback
     def _handle_phase_state_trigger(self, event: Event) -> None:
         max_phase_kw, _ = self.get_max_phase_kw()
         now = dt_util.utcnow()
@@ -487,7 +578,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.async_create_task(self.async_finish_decay_test())
 
     async def _async_tariff_change_cycle(self) -> None:
-        await self.async_update_billing()
+        await self.async_update_billing(settle_previous_rates=True)
         await self.async_run_dispatcher()
 
     async def _async_five_min_cycle(self) -> None:
@@ -593,15 +684,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -------------------------------------------------------------------------
     # ENGINE HOOKS (DELEGATE TO engines/*.py)
     # -------------------------------------------------------------------------
-    async def async_update_billing(self) -> None:
+    async def async_update_billing(self, settle_previous_rates: bool = False) -> None:
         """Update live import/export rates and integrate daily spend, rebate, and net cost."""
         async with self._billing_lock:
             try:
                 from .engines.billing import async_update_daily_billing
 
-                await async_update_daily_billing(self)
+                await async_update_daily_billing(
+                    self, settle_previous_rates=settle_previous_rates
+                )
             except ImportError:
                 _LOGGER.debug("GridIQ billing engine module not yet installed")
+            self._last_billing_push_ts = dt_util.utcnow()
             self.async_set_updated_data(self.data)
 
     async def async_run_dispatcher(self) -> None:
