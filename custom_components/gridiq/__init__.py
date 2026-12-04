@@ -255,14 +255,14 @@ def _ws_get_config(
 
     storage_data = coordinator.storage.data
     raw_factors = (
-        storage_data.get("damping_factors")
-        if storage_data.get("damping_factors") is not None
-        else storage_data.get("solcast_damping_factors")
+        storage_data.get("solar_damping_factors")
+        if storage_data.get("solar_damping_factors") is not None
+        else storage_data.get("damping_factors")
     )
     raw_deltas = (
-        storage_data.get("damping_deltas")
-        if storage_data.get("damping_deltas") is not None
-        else storage_data.get("solcast_damping_deltas")
+        storage_data.get("solar_damping_deltas")
+        if storage_data.get("solar_damping_deltas") is not None
+        else storage_data.get("damping_deltas")
     )
 
     connection.send_result(
