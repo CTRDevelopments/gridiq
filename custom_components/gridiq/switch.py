@@ -44,6 +44,13 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         default_on=False,
         trigger_dispatch=True,
     ),
+    GridIQSwitchEntityDescription(
+        key="peak_arbitrage_charge",
+        name="Peak Arbitrage Top-Up",
+        icon="mdi:battery-charging-high",
+        control_key="peak_arbitrage_charge",
+        triggers_simulation=True,
+    ),
     GridIQSwitchDescription(
         key="solcast_api_write",
         name="Solcast API Write Enable",
