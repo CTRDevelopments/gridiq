@@ -28,6 +28,7 @@ class GridIQSensorDescription(SensorEntityDescription):
     value_key: str
     attrs_key: str | None = None
     requires_hp: bool = False
+    requires_solcast: bool = False
 
 
 SENSORS: tuple[GridIQSensorDescription, ...] = (
@@ -101,6 +102,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         icon="mdi:weather-sunny-alert",
         value_key="adaptivedamping_status",
         attrs_key="adaptivedamping_attrs",
+        requires_solcast=True,
     ),
     # Native Daily Billing & Tariff Rate Sensors
     GridIQSensorDescription(
@@ -248,7 +250,8 @@ async def async_setup_entry(
     entities = [
         GridIQSensor(coordinator, desc)
         for desc in SENSORS
-        if not desc.requires_hp or coordinator.heat_pump_enabled
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_solcast or coordinator.solcast_enabled)
     ]
     async_add_entities(entities)
 
