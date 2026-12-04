@@ -247,6 +247,7 @@ def _ws_get_config(
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
                 "off_grid_idle": bool(cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+                "solcast": coordinator.solcast_enabled,
             },
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
