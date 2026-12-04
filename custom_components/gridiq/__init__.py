@@ -489,6 +489,9 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
             ]
             if gammas:
                 avg_gamma = round(sum(gammas) / len(gammas), 1)
+                storage_data["solar_gain_gamma"] = avg_gamma
+                storage_data["solar_gain_coeff"] = avg_gamma
+                coordinator.data["solar_gain_coeff"] = avg_gamma
                 for key in ("solar_gain_coeff", "solar_gain_coefficient"):
                     if key in storage_data or key == "solar_gain_coeff":
                         storage_data[key] = avg_gamma
