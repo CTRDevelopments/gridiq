@@ -1,7 +1,7 @@
 """Constants and configuration keys for the GridIQ integration."""
 
 DOMAIN = "gridiq"
-VERSION = "0.2.4"
+VERSION = "0.2.3"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = f"{DOMAIN}.storage"
@@ -35,6 +35,7 @@ CONF_PHASE_L3 = "phase_l3"
 # Tariffs, Metering & Forecasts
 CONF_SOLCAST_TODAY = "solcast_today"
 CONF_SOLCAST_TOMORROW = "solcast_tomorrow"
+CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"
 CONF_AGILE_IMPORT_RATES = "agile_import_rates"
 CONF_AGILE_EXPORT_RATES = "agile_export_rates"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
@@ -43,6 +44,14 @@ CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
 CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
 CONF_NET_COST_TODAY = "net_cost_today"
+
+# Solcast Forecast Polling Schedules
+SOLCAST_POLL_DISABLED = "disabled"
+SOLCAST_POLL_30M = "30m"
+SOLCAST_POLL_HOURLY_30 = "60m_at_30"
+SOLCAST_POLL_HOURLY_DAYLIGHT = "60m_daylight"
+SOLCAST_POLL_2H_DAYLIGHT = "120m_daylight"
+SOLCAST_POLL_4H_DAYLIGHT = "240m_daylight"
 
 # Inverter / Modbus Control Interface
 CONF_MODBUS_HUB = "modbus_hub"
