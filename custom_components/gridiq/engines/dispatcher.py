@@ -45,6 +45,7 @@ FREE_ENERGY_SAFETY_MARGIN = 0.97
 SOFT_STOP_DELAY_SEC = 5
 REPLAN_DRIFT_THRESHOLD_PCT = 7.0
 POST_CONNECT_REASSERT_SEC = 45.0
+PRECONNECT_LOOKAHEAD_SEC = 90
 
 _VEBUS_MODE_LABELS: dict[int, str] = {
     1: "Charger Only",
@@ -73,6 +74,69 @@ def _read_current_vebus_mode(coordinator: GridIQCoordinator) -> int | None:
         return int(float(raw_pos)) if raw_pos else None
     except ValueError:
         return None
+
+
+def _get_upcoming_on_grid_reason(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    lookahead_sec: int = PRECONNECT_LOOKAHEAD_SEC,
+) -> str:
+    """Return a non-empty reason if an On-Grid charge/export slot starts within lookahead_sec."""
+    next_slot_dt = now + datetime.timedelta(seconds=lookahead_sec)
+
+    # 1. Upcoming Free Energy session starting within lookahead window
+    for st_dt, et_dt in extract_free_energy_sessions(coordinator):
+        if now < st_dt <= next_slot_dt and next_slot_dt < et_dt:
+            return "Pre-Connect: Free Energy Slot Starting"
+
+    # Only check half-hour slot transitions when approaching the next :00 or :30 boundary
+    current_slot_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+    next_slot_floor = next_slot_dt.replace(
+        minute=(next_slot_dt.minute // 30) * 30, second=0, microsecond=0
+    )
+    if next_slot_floor <= current_slot_floor:
+        return ""
+
+    # 2. Upcoming 23:30 overnight off-peak window
+    if next_slot_floor.hour == 23 and next_slot_floor.minute == 30:
+        return "Pre-Connect: Off-Peak Window Starting"
+
+    # 3. Upcoming Agile export or daytime peak charge slot (skip during replay tests)
+    sim_attrs = coordinator.data.get("simulator_attrs", {})
+    if sim_attrs.get("test_override_active", False):
+        return ""
+
+    controls = coordinator.controls
+    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
+    use_agile = (
+        "Agile Output" in active_strategy
+        or "Agile Export" in active_strategy
+        or "Pure Agile" in active_strategy
+    )
+    if not use_agile:
+        return ""
+
+    is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
+    exp_key = "t2_export_sched" if is_pure_agile else "t3_export_sched"
+    chg_key = "t2_charge_sched" if is_pure_agile else "t3_charge_sched"
+    next_slot_ms = int(next_slot_dt.timestamp() * 1000)
+
+    for pt in sim_attrs.get(exp_key, []):
+        if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) <= -0.5:
+            return (
+                f"Pre-Connect: Scheduled {abs(float(pt[1])):.1f}kW Export "
+                f"at {next_slot_floor.strftime('%H:%M')}"
+            )
+
+    if is_pure_agile or bool(controls.get("peak_arbitrage_topup", False)):
+        for pt in sim_attrs.get(chg_key, []):
+            if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) >= 0.5:
+                return (
+                    f"Pre-Connect: Scheduled {float(pt[1]):.1f}kW Charge "
+                    f"at {next_slot_floor.strftime('%H:%M')}"
+                )
+
+    return ""
 
 
 async def _write_modbus_register(
@@ -114,7 +178,7 @@ async def _set_victron_modbus(
 ) -> None:
     """Encode and write ESS Grid Setpoint (Reg 2700) and 5%-stepped Min SoC (Reg 2901)."""
     gx_slave = int(coordinator.config.get(CONF_GX_SLAVE_ID, 100))
-    target_export_w = int(round(target_export_kw * 1000.0))
+    target_export_w = max(-32000, min(32000, int(round(target_export_kw * 1000.0))))
     modbus_export_val = (0 - target_export_w) % 65536
     snapped_soc_pct = _snap_soc_5pct(target_min_soc_pct)
     modbus_soc_val = snapped_soc_pct * 10
@@ -197,7 +261,11 @@ async def async_write_manual_vebus_mode(
 
     async with coordinator._dispatch_lock:
         mode_label = _VEBUS_MODE_LABELS[mode_int]
-        _LOGGER.info("GridIQ Manual Override: Setting VE.Bus Register 33 -> %s (%s)", mode_int, mode_label)
+        _LOGGER.info(
+            "GridIQ Manual Override: Setting VE.Bus Register 33 -> %s (%s)",
+            mode_int,
+            mode_label,
+        )
         ok, _ = await _set_vebus_grid_mode(
             coordinator, mode_int, f"Manual Override ({mode_label})"
         )
@@ -254,48 +322,11 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
         return
 
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
-    next_slot_dt = now + datetime.timedelta(seconds=90)
-    next_slot_ms = int(next_slot_dt.timestamp() * 1000)
-
-    reason = ""
-
-    # 1. Upcoming Free Energy session
-    for st_dt, et_dt in extract_free_energy_sessions(coordinator):
-        if st_dt <= next_slot_dt < et_dt:
-            reason = "Pre-Connect: Free Energy Slot Starting"
-            break
-
-    # 2. Upcoming 23:30 overnight off-peak window
-    if not reason and next_slot_dt.hour == 23 and next_slot_dt.minute >= 30:
-        reason = "Pre-Connect: Off-Peak Window Starting"
-
-    # 3. Upcoming Agile export or daytime peak charge slot
-    if not reason:
-        active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
-        use_agile = (
-            "Agile Output" in active_strategy
-            or "Agile Export" in active_strategy
-            or "Pure Agile" in active_strategy
-        )
-        if use_agile:
-            is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-            exp_key = "t2_export_sched" if is_pure_agile else "t3_export_sched"
-            chg_key = "t2_charge_sched" if is_pure_agile else "t3_charge_sched"
-            sim_attrs = coordinator.data.get("simulator_attrs", {})
-
-            for pt in sim_attrs.get(exp_key, []):
-                if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) <= -0.5:
-                    reason = f"Pre-Connect: Scheduled {abs(float(pt[1])):.1f}kW Export at {next_slot_dt.strftime('%H:%M')}"
-                    break
-
-            if not reason and (is_pure_agile or controls.get("peak_arbitrage_charge", True)):
-                for pt in sim_attrs.get(chg_key, []):
-                    if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) >= 0.5:
-                        reason = f"Pre-Connect: Scheduled {float(pt[1]):.1f}kW Charge at {next_slot_dt.strftime('%H:%M')}"
-                        break
-
+    reason = _get_upcoming_on_grid_reason(coordinator, now, PRECONNECT_LOOKAHEAD_SEC)
     if reason:
-        _LOGGER.info("GridIQ %s — switching VE.Bus On-Grid 60s early for AC-In sync", reason)
+        _LOGGER.info(
+            "GridIQ %s — switching VE.Bus On-Grid early for AC-In sync", reason
+        )
         await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
         await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
 
@@ -311,6 +342,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     controls = coordinator.controls
     terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
     active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
+    prev_floor_pct = float(
+        coordinator.data.get("target_export_attrs", {}).get(
+            "dynamic_reserve_floor_pct", terminal_floor_pct
+        )
+    )
 
     # -------------------------------------------------------------------------
     # BRANCH 0: MASTER KILL SWITCH (ONE-SHOT SAFE PARK, THEN HALT MODBUS)
@@ -435,6 +471,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Capped Free Energy Charge",
                 "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "free_energy_import_cap_kwh": free_cap_kwh,
                 "target_import_kw": target_import_kw,
             }
@@ -447,6 +485,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Force Charge",
                 "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             }
             await _set_victron_modbus(coordinator, 0.0, 100.0)
         if from_offgrid:
@@ -470,6 +510,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "active_strategy_mode": active_strategy,
             "export_mode": "Scheduled Charge",
             "grid_connection_mode": "On-Grid",
+            "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
         }
         await _set_victron_modbus(coordinator, 0.0, snapped_target_soc)
         if from_offgrid:
@@ -488,6 +530,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "active_strategy_mode": active_strategy,
             "export_mode": "Dynamic Smart Charge",
             "grid_connection_mode": "On-Grid",
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
         }
         await _set_victron_modbus(coordinator, 0.0, 100.0)
         if from_offgrid:
@@ -498,12 +542,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     sim_attrs = coordinator.data.get("simulator_attrs", {})
     if use_agile_export:
         is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-        allow_daytime_chg = is_pure_agile or bool(controls.get("peak_arbitrage_charge", True))
+        allow_daytime_chg = is_pure_agile or bool(controls.get("peak_arbitrage_topup", False))
         if allow_daytime_chg and not sim_attrs.get("test_override_active", False):
             chg_key = "t2_charge_sched" if is_pure_agile else "t3_charge_sched"
             plan_key = "t2_plan" if is_pure_agile else "t3_plan"
+            plan_tom_key = f"{plan_key}_tomorrow"
             chg_sched = sim_attrs.get(chg_key, [])
             plan_today = sim_attrs.get(plan_key, [])
+            plan_tomorrow = sim_attrs.get(plan_tom_key, [])
 
             sched_chg_kw = 0.0
             slot_limit_soc = 100.0 if is_pure_agile else 95.0
@@ -511,8 +557,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 st_ms = pt[0]
                 if st_ms <= now_ms < st_ms + 1800000:
                     sched_chg_kw = max(0.0, float(pt[1]))
+                    slot_row = None
                     if idx < len(plan_today):
-                        raw_lim = plan_today[idx].get("limit")
+                        slot_row = plan_today[idx]
+                    elif (idx - len(plan_today)) < len(plan_tomorrow):
+                        slot_row = plan_tomorrow[idx - len(plan_today)]
+                    if isinstance(slot_row, dict):
+                        raw_lim = slot_row.get("limit")
                         if raw_lim not in ("", None):
                             try:
                                 slot_limit_soc = float(raw_lim)
@@ -535,6 +586,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Charge Paused",
                         "grid_connection_mode": "On-Grid",
+                        "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                        "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                     }
                     await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
                 elif sched_chg_kw >= max_charge_rate_kw * 0.8:
@@ -544,17 +597,23 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
                         "grid_connection_mode": "On-Grid",
+                        "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                        "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                         "scheduled_charge_kw": round(sched_chg_kw, 1),
                     }
                     await _set_victron_modbus(coordinator, 0.0, snapped_limit_soc)
                 else:
-                    target_imp_kw = round(min(max_charge_rate_kw, sched_chg_kw), 2)
+                    target_imp_kw = round(
+                        min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, sched_chg_kw), 2
+                    )
                     coordinator.data["target_export_attrs"] = {
                         "last_calculated": str(now),
                         "debug_status": f"Peak Arbitrage Top-Up ({target_imp_kw:.1f}kW -> {snapped_limit_soc}%)",
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
                         "grid_connection_mode": "On-Grid",
+                        "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                        "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                         "target_import_kw": target_imp_kw,
                     }
                     await _set_victron_modbus(coordinator, -target_imp_kw, DEFAULT_HARDWARE_MIN_SOC)
@@ -719,6 +778,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "debug_status": "Past Horizon (0kW Export)",
                 "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(dynamic_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             }
             await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
             return
@@ -766,6 +827,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     grid_mode_reason = "Active Grid Export / On-Grid Mode"
 
     if is_idle_anti_import_state and off_grid_idle_enabled:
+        upcoming_on_grid = _get_upcoming_on_grid_reason(
+            coordinator, now, PRECONNECT_LOOKAHEAD_SEC
+        )
         if is_phase_overloaded:
             desired_vebus_mode = VEBUS_ON_GRID
             grid_mode_reason = (
@@ -773,6 +837,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             )
             target_export_kw = idle_buffer_kw
             debug_status = f"On-Grid Overload Guard ({max_phase_kw:.1f}kW > 7kW)"
+        elif upcoming_on_grid:
+            desired_vebus_mode = VEBUS_ON_GRID
+            grid_mode_reason = upcoming_on_grid
+            target_export_kw = 0.0
+            debug_status = upcoming_on_grid
         else:
             desired_vebus_mode = VEBUS_OFF_GRID
             grid_mode_reason = "Off-Grid Idle Mode Active (Zero Grid Import)"
