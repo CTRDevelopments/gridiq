@@ -12,6 +12,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_change,
     async_track_time_interval,
@@ -104,6 +105,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self.storage = storage
         self._unsubs: list[Callable[[], None]] = []
+        self._post_connect_unsub: Callable[[], None] | None = None
         self._dispatch_lock = asyncio.Lock()
         self._billing_lock = asyncio.Lock()
         self._overload_guard_active: bool = False
@@ -114,6 +116,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
             "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+            "peak_arbitrage_charge": True,
             "hp_quarantine": True,
             "mpc_master_switch": False,
             "dhw_auto_schedule": True,
@@ -124,6 +127,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "damping_write_enable": False,
             "tariff_strategy": STRATEGIES[0],
             "victron_mode": "3 - On",
+            "ess_min_soc": "10%",
             "hp_room_mod": ROOM_MOD_MODES[0],
             "eddi_boost_target": "Heater 1",
             "battery_capacity": DEFAULT_BATTERY_SIZE_KWH,
@@ -362,11 +366,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return total_kw, {"L1": round(total_kw, 2)}
 
+    def schedule_post_connect_dispatch(self, delay_sec: float = 45.0) -> None:
+        """Schedule a one-shot follow-up dispatch after Off-Grid -> On-Grid sync."""
+        if self._post_connect_unsub is not None:
+            self._post_connect_unsub()
+            self._post_connect_unsub = None
+
+        @callback
+        def _fire_followup(_now: datetime.datetime) -> None:
+            self._post_connect_unsub = None
+            if self.controls.get("dispatcher_enable", True):
+                self.hass.async_create_task(self.async_run_dispatcher())
+
+        self._post_connect_unsub = async_call_later(self.hass, delay_sec, _fire_followup)
+
     # -------------------------------------------------------------------------
     # LISTENERS & SCHEDULED LOOPS
     # -------------------------------------------------------------------------
     def async_setup_listeners(self) -> None:
-        """Register state triggers and cron intervals."""
+        """Register state triggers and clock-aligned cron intervals."""
         self.async_unload_listeners()
 
         # 1a. Instant dispatch & billing rate triggers on discrete tariff/slot changes
@@ -460,10 +478,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
 
-        # 2. Periodic 5-minute usage integration, PV snapshot, billing save & dispatch loop
+        # 2a. Clock-aligned 5-minute usage integration, PV snapshot, billing & dispatch loop
+        #     Fires at :00:05, :05:05, ..., :30:05 so half-hour slots start on time.
         self._unsubs.append(
-            async_track_time_interval(
-                self.hass, self._handle_five_min_tick, datetime.timedelta(minutes=5)
+            async_track_time_change(
+                self.hass,
+                self._handle_five_min_tick,
+                minute=list(range(0, 60, 5)),
+                second=5,
+            )
+        )
+
+        # 2b. 1-minute pre-connect lookahead (:29:00 and :59:00) so Off-Grid -> On-Grid
+        #     sync completes before a scheduled :30 or :00 export/charge slot begins.
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass,
+                self._handle_preconnect_tick,
+                minute=[29, 59],
+                second=0,
             )
         )
 
@@ -518,6 +551,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         while self._unsubs:
             unsub = self._unsubs.pop()
             unsub()
+        if self._post_connect_unsub is not None:
+            self._post_connect_unsub()
+            self._post_connect_unsub = None
 
     @callback
     def _handle_tariff_state_trigger(self, event: Event) -> None:
@@ -598,6 +634,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_five_min_tick(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_five_min_cycle())
+
+    @callback
+    def _handle_preconnect_tick(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_preconnect_if_needed())
 
     @callback
     def _handle_midnight_jobs(self, now: datetime.datetime) -> None:
@@ -691,7 +731,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Integrate net household load and snapshot PV/Solcast history."""
         now = dt_util.now().replace(tzinfo=None)
 
-        # Snapshot live PV cumulative total and matching Solcast forecast only when Solcast is active
         if self.solcast_enabled:
             try:
                 from .engines.solar_damping import record_hourly_pv_snapshot
@@ -793,6 +832,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("GridIQ dispatcher engine module not yet installed")
             self.async_set_updated_data(self.data)
 
+    async def async_preconnect_if_needed(self) -> None:
+        """Pre-connect VE.Bus On-Grid 60s before a scheduled charge/export half-hour slot."""
+        async with self._dispatch_lock:
+            try:
+                from .engines.dispatcher import async_preconnect_grid
+
+                await async_preconnect_grid(self)
+            except ImportError:
+                _LOGGER.debug("GridIQ dispatcher engine module not yet installed")
+            self.async_set_updated_data(self.data)
+
     async def async_calculate_overnight_target(self) -> None:
         """Execute overnight target SoC calculation engine."""
         try:
@@ -803,12 +853,20 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("GridIQ overnight planner engine module not yet installed")
         self.async_set_updated_data(self.data)
 
-    async def async_run_tariff_simulation(self) -> None:
+    async def async_run_tariff_simulation(
+        self,
+        override_export_rates: dict[str, float] | list[float] | None = None,
+        test_spike_preset: bool = False,
+    ) -> None:
         """Execute 48-hour 3-track dynamic programming tariff simulator."""
         try:
             from .engines.simulator import async_run_simulation
 
-            await async_run_simulation(self)
+            await async_run_simulation(
+                self,
+                override_export_rates=override_export_rates,
+                test_spike_preset=test_spike_preset,
+            )
         except ImportError:
             _LOGGER.debug("GridIQ tariff simulator engine module not yet installed")
         self.async_set_updated_data(self.data)
