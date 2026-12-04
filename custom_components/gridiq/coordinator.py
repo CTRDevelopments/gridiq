@@ -116,7 +116,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
             "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
-            "peak_arbitrage_charge": True,
+            "peak_arbitrage_topup": False,
             "hp_quarantine": True,
             "mpc_master_switch": False,
             "dhw_auto_schedule": True,
@@ -174,6 +174,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_billing_import_mode: str = "Peak"
         self._last_billing_export_rate: float | None = None
 
+        stored_tau = float(self.storage.data.get("home_tau", 94.0))
+        stored_htc = float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
+        stored_gamma = float(
+            self.storage.data.get(
+                "solar_gain_gamma",
+                self.storage.data.get("solar_gain_coeff", 330.0),
+            )
+        )
+
         # Calculated outputs exposed to sensor.py
         self.data: dict[str, Any] = {
             "target_export_kw": 0.0,
@@ -218,14 +227,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "predicted_hp_attrs": {"hourly_data": []},
             "predicted_hp_offpeak_kwh": 0.0,
             "predicted_hp_peak_kwh": 0.0,
-            "home_htc": float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC)),
-            "home_thermal_mass": round(
-                float(self.storage.data.get("home_tau", 94.0))
-                * float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
-                / 1000.0,
-                2,
-            ),
-            "solar_gain_coeff": float(self.storage.data.get("solar_gain_gamma", 330.0)),
+            "home_htc": stored_htc,
+            "home_thermal_mass": round((stored_tau * stored_htc) / 1000.0, 2),
+            "solar_gain_coeff": stored_gamma,
             "solar_calibrator_status": "Idle",
             "solar_calibrator_attrs": {},
             "dhw_result": "£0.00",
@@ -939,6 +943,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await async_boost_dhw(self)
         except ImportError:
             _LOGGER.debug("GridIQ DHW boost module not yet installed")
+        self.async_set_updated_data(self.data)
 
     async def async_start_decay_test(self, immediate: bool = False) -> None:
         """Arm or start overnight thermal decay calibration test."""
