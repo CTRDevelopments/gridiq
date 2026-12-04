@@ -32,6 +32,19 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 FREE_ENERGY_SAFETY_MARGIN = 0.97
 
+# Replay preset matching your captured winter Agile Outgoing spike (pence/kWh)
+SPIKE_REPLAY_EXPORT_PRESET: dict[str, float] = {
+    "06:30": 31.97, "07:00": 23.35, "07:30": 35.28, "08:00": 31.99,
+    "08:30": 33.98, "09:00": 34.22, "09:30": 33.16, "10:00": 33.04,
+    "10:30": 32.92, "11:00": 31.91, "11:30": 32.86, "12:00": 33.67,
+    "12:30": 35.28, "13:00": 41.83, "13:30": 42.53, "14:00": 42.78,
+    "14:30": 42.10, "15:00": 41.39, "15:30": 50.79, "16:00": 58.75,
+    "16:30": 66.64, "17:00": 67.59, "17:30": 66.83, "18:00": 66.32,
+    "18:30": 60.25, "19:00": 43.93, "19:30": 37.03, "20:00": 32.85,
+    "20:30": 27.85, "21:00": 30.60, "21:30": 25.03, "22:00": 23.62,
+    "22:30": 22.12,
+}
+
 
 def _execute_simulation_worker(
     start_sim_dt_ts: float,
@@ -46,6 +59,8 @@ def _execute_simulation_worker(
     go_peak_p: float,
     go_offpeak_p: float,
     outgoing_flat_export_p: float,
+    arbitrage_margin_pct: float,
+    peak_arbitrage_enabled: bool,
     load_horizon: list[float],
     solar_horizon: list[float],
     agile_imp_horizon: list[float],
@@ -310,10 +325,10 @@ def _execute_simulation_worker(
         )
         t2_power.append([epoch_ms, round((grid_exp * 2.0) - (grid_imp * 2.0), 2)])
         t2_charge_sched.append([epoch_ms, round(chg_kw, 1)])
-        t2_export_sched.append([epoch_ms, round(-exp_kw, 1)])
+        t2_export_sched.append([epoch_ms, round(-exp_kw if act_dis > 0.05 else 0.0, 1)])
 
     # -------------------------------------------------------------------------
-    # TRACK 3: DYNAMIC PROGRAMMING HYBRID (GO IMPORT + AGILE EXPORT)
+    # TRACK 3: DYNAMIC PROGRAMMING HYBRID (GO IMPORT + AGILE EXPORT + PEAK TOP-UP)
     # -------------------------------------------------------------------------
     def simulate_free_slot_step(
         soc_in: float, pv_kwh: float, ld_kwh: float, ov_hrs: float, cap_imp_kwh: float
@@ -368,10 +383,34 @@ def _execute_simulation_worker(
 
         return new_soc, grid_imp, grid_exp, actual_chg
 
+    def _is_offpeak_slot(idx_slot: int) -> bool:
+        st = start_sim_dt + datetime.timedelta(minutes=30 * idx_slot)
+        return (
+            (st.hour == 23 and st.minute >= 30)
+            or (0 <= st.hour < 5)
+            or (st.hour == 5 and st.minute < 30)
+        )
+
     state_step = 2.0
     num_states = int(battery_capacity_kwh / state_step) + 1
-    actions = [0.0, 5.0, 10.0]
+    export_actions = [0.0, 5.0, 10.0]
+    peak_charge_actions = sorted(
+        {round(-max_charge_rate_kw, 1), round(-max_charge_rate_kw / 2.0, 1)}
+    )
+    peak_cap_kwh = min(battery_capacity_kwh, max(target_charge_kwh, 0.95 * battery_capacity_kwh))
+
+    margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
     break_even_export_p = (go_offpeak_p / efficiency_loss) * 1.05
+    peak_charge_trigger_p = (go_peak_p / efficiency_loss) * margin_mult
+    effective_peak_chg_p = go_peak_p * margin_mult
+
+    # Precompute next cheap (off-peak or free) slot boundary for each slot t
+    next_cheap_slot = [96] * 96
+    for t in range(95, -1, -1):
+        if t + 1 < 96 and (_is_offpeak_slot(t + 1) or free_session_horizon[t + 1]):
+            next_cheap_slot[t] = t + 1
+        elif t + 1 < 96:
+            next_cheap_slot[t] = next_cheap_slot[t + 1]
 
     v_curr = [0.0] * num_states
     for s in range(num_states):
@@ -384,12 +423,7 @@ def _execute_simulation_worker(
         v_next = v_curr
         v_curr = [1e9] * num_states
 
-        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * t)
-        is_offpeak = (
-            (slot_time.hour == 23 and slot_time.minute >= 30)
-            or (0 <= slot_time.hour < 5)
-            or (slot_time.hour == 5 and slot_time.minute < 30)
-        )
+        is_offpeak = _is_offpeak_slot(t)
         is_free = free_session_horizon[t]
 
         pv = solar_horizon[t]
@@ -399,15 +433,29 @@ def _execute_simulation_worker(
 
         horizon_limit = 48 if t < 48 else 96
         has_subsequent_free = any(free_session_horizon[t + 1 : horizon_limit])
+        cheap_bound = min(horizon_limit, next_cheap_slot[t])
+        has_profitable_spike_ahead = (
+            peak_arbitrage_enabled
+            and (not is_offpeak)
+            and (not is_free)
+            and any(agile_exp_horizon[k] >= peak_charge_trigger_p for k in range(t + 1, cheap_bound))
+        )
 
         if is_offpeak or is_free:
             current_actions = [0.0]
-        elif has_subsequent_free:
-            current_actions = actions if p_exp > 0.5 else [0.0]
-        elif p_exp >= break_even_export_p:
-            current_actions = actions
         else:
-            current_actions = [0.0]
+            cand: list[float] = [0.0]
+            if has_subsequent_free:
+                if p_exp > 0.5:
+                    cand.extend([5.0, 10.0])
+            elif p_exp >= break_even_export_p:
+                cand.extend([5.0, 10.0])
+            if has_profitable_spike_ahead and p_exp < peak_charge_trigger_p:
+                cand.extend(peak_charge_actions)
+            current_actions = cand
+
+        # Tiny JIT tie-breaker (<= 0.05p/kWh) prefers charging closest to the spike
+        jit_delay_p = 0.05 * max(0, cheap_bound - t) / 48.0
 
         min_s_idx = int(floor_kwh / state_step)
         for s_idx in range(min_s_idx, num_states):
@@ -419,6 +467,7 @@ def _execute_simulation_worker(
                 new_soc = soc
                 grid_imp = 0.0
                 grid_exp = 0.0
+                voluntary_peak_grid_kwh = 0.0
 
                 if is_free:
                     new_soc, grid_imp, grid_exp, _ = simulate_free_slot_step(
@@ -427,11 +476,22 @@ def _execute_simulation_worker(
                 else:
                     if is_offpeak:
                         chg_req = min(
-                            max_charge_rate_kw * 0.5, max(0.0, target_charge_kwh - new_soc)
+                            max_charge_rate_kw * 0.5,
+                            max(0.0, (target_charge_kwh - new_soc) / efficiency_loss),
                         )
                         act_chg = chg_req * efficiency_loss
                         new_soc += act_chg
                         grid_imp += chg_req
+                    elif act < 0.0:
+                        chg_kw_cand = abs(act)
+                        chg_req = min(
+                            chg_kw_cand * 0.5,
+                            max(0.0, (peak_cap_kwh - new_soc) / efficiency_loss),
+                        )
+                        act_chg = chg_req * efficiency_loss
+                        new_soc += act_chg
+                        grid_imp += chg_req
+                        voluntary_peak_grid_kwh = chg_req
 
                     if act > 0.0:
                         act_dis = min(act * 0.5, max(0.0, new_soc - runway_floor_kwh[t]))
@@ -448,7 +508,16 @@ def _execute_simulation_worker(
                         new_soc -= bat_house
                         grid_imp += -net - bat_house
 
-                slot_cost = (grid_imp * p_imp) - (grid_exp * p_exp)
+                if voluntary_peak_grid_kwh > 0.0:
+                    involuntary_imp = max(0.0, grid_imp - voluntary_peak_grid_kwh)
+                    slot_cost = (
+                        (involuntary_imp * p_imp)
+                        + (voluntary_peak_grid_kwh * (effective_peak_chg_p + jit_delay_p))
+                        - (grid_exp * p_exp)
+                    )
+                else:
+                    slot_cost = (grid_imp * p_imp) - (grid_exp * p_exp)
+
                 s_norm = max(0.0, min(float(num_states - 1), new_soc / state_step))
                 s_low = int(s_norm)
                 s_high = min(num_states - 1, s_low + 1)
@@ -468,12 +537,7 @@ def _execute_simulation_worker(
     soc_sim = target_charge_kwh if is_midday_replan else live_start_kwh
 
     for t in range(96):
-        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * t)
-        is_offpeak = (
-            (slot_time.hour == 23 and slot_time.minute >= 30)
-            or (0 <= slot_time.hour < 5)
-            or (slot_time.hour == 5 and slot_time.minute < 30)
-        )
+        is_offpeak = _is_offpeak_slot(t)
         is_free = free_session_horizon[t]
         if is_midday_replan and t == t_now:
             soc_sim = live_start_kwh
@@ -491,20 +555,34 @@ def _execute_simulation_worker(
         else:
             if is_offpeak:
                 track3_charge_kw[t] = max_charge_rate_kw
-                opt_export = 0.0
+                track3_export_kw[t] = 0.0
             else:
                 s_norm = max(0.0, min(float(num_states - 1), soc_sim / state_step))
                 s_low = int(s_norm)
                 s_high = min(num_states - 1, s_low + 1)
                 w = s_norm - float(s_low)
-                opt_export = (1.0 - w) * policy[t][s_low] + w * policy[t][s_high]
+                p_low = policy[t][s_low]
+                p_high = policy[t][s_high]
+                if (p_low < 0.0 and p_high > 0.0) or (p_low > 0.0 and p_high < 0.0):
+                    opt_action = p_low if w < 0.5 else p_high
+                else:
+                    opt_action = (1.0 - w) * p_low + w * p_high
 
-            track3_export_kw[t] = round(opt_export, 1)
+                if opt_action < -0.5:
+                    track3_charge_kw[t] = round(abs(opt_action), 1)
+                    track3_export_kw[t] = 0.0
+                elif opt_action > 0.5:
+                    track3_export_kw[t] = round(opt_action, 1)
+                    track3_charge_kw[t] = 0.0
+                else:
+                    track3_charge_kw[t] = 0.0
+                    track3_export_kw[t] = 0.0
 
             if track3_charge_kw[t] > 0:
+                cap_target = target_charge_kwh if is_offpeak else peak_cap_kwh
                 soc_sim += min(
                     track3_charge_kw[t] * 0.5 * efficiency_loss,
-                    max(0.0, target_charge_kwh - soc_sim),
+                    max(0.0, cap_target - soc_sim),
                 )
             if track3_export_kw[t] > 0:
                 soc_sim -= min(
@@ -528,11 +606,7 @@ def _execute_simulation_worker(
     for idx in range(96):
         slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
         epoch_ms = int(slot_time.timestamp() * 1000)
-        is_offpeak = (
-            (slot_time.hour == 23 and slot_time.minute >= 30)
-            or (0 <= slot_time.hour < 5)
-            or (slot_time.hour == 5 and slot_time.minute < 30)
-        )
+        is_offpeak = _is_offpeak_slot(idx)
         is_free = free_session_horizon[idx]
         if is_midday_replan and idx == t_now:
             soc_track3 = live_start_kwh
@@ -560,8 +634,9 @@ def _execute_simulation_worker(
             )
         else:
             if h_chg_kw > 0:
+                cap_target = target_charge_kwh if is_offpeak else peak_cap_kwh
                 act_chg = min(
-                    h_chg_kw * 0.5 * efficiency_loss, max(0.0, target_charge_kwh - soc_track3)
+                    h_chg_kw * 0.5 * efficiency_loss, max(0.0, cap_target - soc_track3)
                 )
                 soc_track3 += act_chg
                 grid_imp += act_chg / efficiency_loss
@@ -584,14 +659,25 @@ def _execute_simulation_worker(
         price_rate = 0.0 if is_free else (go_offpeak_p if is_offpeak else go_peak_p)
         t3_raw_costs[idx] = (grid_imp * price_rate) - (grid_exp * agile_exp_horizon[idx])
 
+        is_peak_charge = (not is_free) and (not is_offpeak) and (act_chg > 0.05)
         state_lbl = (
             "📥" if act_chg > 0.05 else ("📤" if (act_dis * 2.0) >= 1.0 else "─")
         )
-        active_kw = (
-            round(act_dis * 2.0, 1)
-            if act_dis > 0.05
-            else (round(act_chg * 2.0, 1) if act_chg > 0.05 else 0.0)
-        )
+        export_kw_actual = round(act_dis * 2.0, 1) if act_dis > 0.05 else 0.0
+        charge_kw_actual = round((act_chg / efficiency_loss) * 2.0, 1) if act_chg > 0.05 else 0.0
+        active_kw = export_kw_actual if export_kw_actual > 0.0 else charge_kw_actual
+
+        end_soc_pct = round((soc_track3 / battery_capacity_kwh) * 100.0, 1)
+        snapped_peak_lim = min(95, max(20, int(((end_soc_pct + 4.9) // 5) * 5)))
+
+        if is_free:
+            limit_val: int | str = 100
+        elif is_offpeak and act_chg > 0.05:
+            limit_val = int(target_charge_soc)
+        elif is_peak_charge:
+            limit_val = snapped_peak_lim
+        else:
+            limit_val = ""
 
         t3_rows.append(
             {
@@ -600,11 +686,8 @@ def _execute_simulation_worker(
                 "export_p": round(agile_exp_horizon[idx], 2),
                 "state": state_lbl,
                 "kw": active_kw,
-                "limit": (
-                    100
-                    if is_free
-                    else (int(target_charge_soc) if (is_offpeak and act_chg > 0.05) else "")
-                ),
+                "limit": limit_val,
+                "peak_charge": is_peak_charge,
                 "pv": round(solar, 2),
                 "load": round(load, 2),
                 "soc": slot_start_pct,
@@ -613,8 +696,9 @@ def _execute_simulation_worker(
             }
         )
         t3_power.append([epoch_ms, round((grid_exp * 2.0) - (grid_imp * 2.0), 2)])
-        t3_charge_sched.append([epoch_ms, round(h_chg_kw, 1)])
-        t3_export_sched.append([epoch_ms, round(-active_kw, 1)])
+        t3_charge_sched.append([epoch_ms, charge_kw_actual if act_chg > 0.05 else 0.0])
+        # BUGFIX: Only record actual discharge/export kW here (never charge kW)
+        t3_export_sched.append([epoch_ms, round(-export_kw_actual, 1) if export_kw_actual >= 1.0 else 0.0])
 
     # Ground-Truth Anchoring & Cumulative Ledgers
     def compile_ledgers(
@@ -666,6 +750,7 @@ def _execute_simulation_worker(
         "balance_track1_pence": bal1,
         "balance_track2_pence": bal2,
         "balance_track3_pence": bal3,
+        "peak_charge_trigger_p": round(peak_charge_trigger_p, 2),
         "t1_soc": t1_soc,
         "t1_power": t1_power,
         "t1_cost_running": t1_run,
@@ -688,12 +773,24 @@ def _execute_simulation_worker(
     }
 
 
-async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
+async def async_run_simulation(
+    coordinator: GridIQCoordinator,
+    override_export_rates: dict[str, float] | list[float] | None = None,
+    test_spike_preset: bool = False,
+) -> None:
     """Gather inputs on the event loop and offload 48h DP simulation to executor."""
     bench_start = time.time()
     now = dt_util.now().replace(tzinfo=None)
     start_sim_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
     controls = coordinator.controls
+
+    test_override_active = bool(test_spike_preset or override_export_rates)
+    if test_override_active and controls.get("dispatcher_enable", True):
+        _LOGGER.warning(
+            "Refusing to run test rate override while GridIQ Dispatcher is ON. "
+            "Pause GridIQ Dispatcher first to prevent accidental peak grid imports."
+        )
+        return
 
     go_peak = float(controls.get("peak_buy_price", 0.3426))
     go_offpeak = float(controls.get("offpeak_buy_price", 0.066))
@@ -706,6 +803,8 @@ async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
     battery_cap_kwh = float(controls.get("battery_capacity", 77.0))
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
     efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
+    arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
+    peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_charge", True))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
 
     floor_pct = float(controls.get("min_target_soc", 20.0))
@@ -796,6 +895,29 @@ async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
         raw_imp[idx] = imp_lookup.get(slot_time)
         raw_exp[idx] = exp_lookup.get(slot_time)
 
+    # Apply optional replay preset / custom export rates for safe offline testing
+    if test_override_active:
+        preset_map = dict(SPIKE_REPLAY_EXPORT_PRESET) if test_spike_preset else {}
+        if isinstance(override_export_rates, dict):
+            for k, v in override_export_rates.items():
+                preset_map[str(k).strip()] = float(v)
+        for idx in range(48):
+            slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+            if isinstance(override_export_rates, list) and idx < len(override_export_rates):
+                raw_exp[idx] = float(override_export_rates[idx])
+            else:
+                hhmm = slot_time.strftime("%H:%M")
+                if hhmm in preset_map:
+                    raw_exp[idx] = preset_map[hhmm]
+                elif test_spike_preset:
+                    raw_exp[idx] = 20.0
+        # Mirror onto tomorrow for clean 48h test inspection
+        for idx in range(48, 96):
+            raw_exp[idx] = raw_exp[idx - 48]
+
+    has_tomorrow_imp = any(raw_imp[i] is not None for i in range(48, 96))
+    has_tomorrow_exp = any(raw_exp[i] is not None for i in range(48, 96))
+
     for idx in range(96):
         imp_v = raw_imp[idx]
         if imp_v is None:
@@ -824,7 +946,8 @@ async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
     ]
     cheap_or_free_slots.sort()
 
-    t_now = min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
+    # For preset replay tests, simulate from 00:00 so the entire day's pre-spike top-up is visible
+    t_now = 0 if test_override_active else min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
 
     sim = await coordinator.hass.async_add_executor_job(
         _execute_simulation_worker,
@@ -840,6 +963,8 @@ async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
         go_peak_p,
         go_offpeak_p,
         outgoing_flat_p,
+        arbitrage_margin_pct,
+        peak_arbitrage_enabled,
         load_horizon,
         solar_horizon,
         agile_imp_horizon,
@@ -855,10 +980,15 @@ async def async_run_simulation(coordinator: GridIQCoordinator) -> None:
     )
 
     duration_ms = round((time.time() - bench_start) * 1000.0, 1)
-    coordinator.data["simulator_state"] = "Calculated"
+    coordinator.data["simulator_state"] = (
+        "Test Replay" if test_override_active else "Calculated"
+    )
     coordinator.data["simulator_attrs"] = {
         "last_recalculated": now.strftime("%H:%M"),
         "execution_time_ms": duration_ms,
+        "test_override_active": test_override_active,
+        "has_tomorrow_export_rates": has_tomorrow_exp,
+        "has_tomorrow_import_rates": has_tomorrow_imp,
         "free_energy_sessions_count": len(free_sessions),
         "free_energy_import_cap_kwh": free_cap_kwh,
         "igo_outgoing_octopus_net_pounds": round(sim["balance_track1_pence"] / 100.0, 2),
