@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import logging
 from pathlib import Path
 from typing import Any
@@ -15,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ACTUAL_REBATE_TODAY,
@@ -25,7 +27,6 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_DHW_CYLINDER_TEMP,
     CONF_EDDI_POWER,
-    CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_POWER,
     CONF_FREE_ENERGY_CALENDAR,
@@ -48,6 +49,7 @@ from .const import (
     CONF_ROOM_TEMP_SENSORS,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    DEFAULT_DAMPING_HISTORY_DAYS,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
     VERSION,
@@ -64,6 +66,11 @@ PLATFORMS: list[Platform] = [
     Platform.SELECT,
     Platform.BUTTON,
 ]
+
+_LEGACY_HOUR_HELPER_NAMES: tuple[str, ...] = (
+    "12am", "1am", "2am", "3am", "4am", "5am", "6am", "7am", "8am", "9am", "10am", "11am",
+    "12pm", "1pm", "2pm", "3pm", "4pm", "5pm", "6pm", "7pm", "8pm", "9pm", "10pm", "11pm",
+)
 
 # Maps config_flow keys directly to gridiq-card.js entity keys
 _CONFIG_TO_CARD_KEYS: dict[str, str] = {
@@ -191,11 +198,19 @@ def _ws_get_config(
 ) -> None:
     """Return dynamic entity mappings and storage telemetry to GridIQ cards."""
     domain_data = hass.data.get(DOMAIN, {})
-    coordinators: dict[str, GridIQCoordinator] = {
-        k: v for k, v in domain_data.items() if isinstance(v, GridIQCoordinator)
+    coordinators: dict[str, Any] = {
+        k: v
+        for k, v in domain_data.items()
+        if isinstance(v, GridIQCoordinator)
+        or (hasattr(v, "entry") and hasattr(v, "storage") and hasattr(v, "config"))
     }
     if not coordinators:
-        connection.send_error(msg["id"], "not_found", "No active GridIQ entry found")
+        debug_types = {k: type(v).__name__ for k, v in domain_data.items()}
+        connection.send_error(
+            msg["id"],
+            "not_found",
+            f"No active GridIQ entry found (keys={debug_types})",
+        )
         return
 
     req_id = msg.get("entry_id")
@@ -290,10 +305,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up GridIQ Energy Controller from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
-    if not hass.data[DOMAIN].get("_ws_registered"):
-        websocket_api.async_register_command(hass, _ws_get_config)
-        hass.data[DOMAIN]["_ws_registered"] = True
-
     await _async_register_frontend(hass)
 
     storage = GridIQStorage(hass)
@@ -301,6 +312,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = GridIQCoordinator(hass, entry, storage)
     hass.data[DOMAIN][entry.entry_id] = coordinator
+
+    if not hass.data[DOMAIN].get("_ws_registered"):
+        websocket_api.async_register_command(hass, _ws_get_config)
+        hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_config_entry_first_refresh()
@@ -338,6 +353,77 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
     async def handle_dhw_boost(call: ServiceCall) -> None:
         await coordinator.async_trigger_dhw_boost()
 
+    async def handle_seed_load_profile(call: ServiceCall) -> None:
+        """One-off migration: seed 24h baseline load profile from legacy helpers or YAML list."""
+        raw_vals = call.data.get("hourly_values")
+        seed_days = max(1, min(30, int(call.data.get("seed_days", 7))))
+
+        profile: list[float] = []
+        if isinstance(raw_vals, list) and len(raw_vals) == 24:
+            try:
+                profile = [max(0.0, round(float(v), 3)) for v in raw_vals]
+            except (ValueError, TypeError) as err:
+                _LOGGER.error("gridiq.seed_load_profile invalid hourly_values: %s", err)
+                return
+        else:
+            found = 0
+            for hr_name in _LEGACY_HOUR_HELPER_NAMES:
+                st = hass.states.get(f"input_number.{hr_name}_soc")
+                val = 1.0
+                if st is not None and st.state not in ("unknown", "unavailable", None):
+                    try:
+                        val = max(0.0, round(float(st.state), 3))
+                        found += 1
+                    except (ValueError, TypeError):
+                        pass
+                profile.append(val)
+
+            if found == 0:
+                _LOGGER.warning(
+                    "gridiq.seed_load_profile found no legacy input_number.*_soc helpers and no hourly_values list"
+                )
+                return
+
+        storage_data = coordinator.storage.data
+        saved_today_usage = list(storage_data.get("today_hourly_usage", [0.0] * 24))
+        had_today_date = "today_date" in storage_data
+        saved_today_date = storage_data.get("today_date")
+
+        today_date = dt_util.now().date()
+        hist_days = max(
+            seed_days,
+            int(coordinator.controls.get("damping_history", DEFAULT_DAMPING_HISTORY_DAYS)),
+        )
+
+        # Seed past dates chronologically so storage history builds a stable rolling baseline
+        for days_ago in range(seed_days, 0, -1):
+            past_str = (today_date - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%d")
+            for hr, kwh in enumerate(profile):
+                coordinator.storage.update_hourly_usage(past_str, hr, kwh, hist_days)
+
+        # Restore today's live partial counters and apply the exact seeded 24h profile immediately
+        storage_data["today_hourly_usage"] = saved_today_usage
+        if had_today_date:
+            storage_data["today_date"] = saved_today_date
+        storage_data["hourly_load_profile"] = list(profile)
+        await coordinator.storage.async_save()
+
+        daily_attrs = dict(coordinator.data.get("daily_usage_attrs", {}))
+        daily_attrs["hourly_values"] = list(saved_today_usage)
+        daily_attrs["rolling_profile"] = list(profile)
+        coordinator.data["daily_usage_attrs"] = daily_attrs
+
+        _LOGGER.info(
+            "Seeded GridIQ 24h load profile across %d historical days (total=%.1f kWh/day)",
+            seed_days,
+            sum(profile),
+        )
+
+        await coordinator.async_calculate_overnight_target()
+        await coordinator.async_run_tariff_simulation()
+        await coordinator.async_run_dispatcher()
+        coordinator.async_set_updated_data(coordinator.data)
+
     services = {
         "dispatch_now": handle_dispatch,
         "calculate_overnight_target": handle_overnight,
@@ -347,10 +433,10 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
         "predict_heatpump_load": handle_hp_predict,
         "optimize_dhw": handle_dhw_sim,
         "boost_dhw": handle_dhw_boost,
+        "seed_load_profile": handle_seed_load_profile,
     }
     for srv_name, handler in services.items():
-        if not hass.services.has_service(DOMAIN, srv_name):
-            hass.services.async_register(DOMAIN, srv_name, handler)
+        hass.services.async_register(DOMAIN, srv_name, handler)
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
