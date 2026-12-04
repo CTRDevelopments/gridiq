@@ -159,6 +159,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Selects
     "tariff_strategy": "tariff_strategy",
     "victron_mode": "victron_mode",
+    "ess_min_soc": "ess_min_soc",
     "hp_room_temp_mod": "hp_room_mod",
     "eddi_boost_target": "eddi_boost_target",
     # Buttons
