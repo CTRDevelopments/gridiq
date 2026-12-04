@@ -130,6 +130,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Switches
     "dispatcher": "dispatcher_enable",
     "off_grid_idle": "off_grid_idle_enable",
+    "peak_arbitrage_topup": "peak_arbitrage_topup",
     "solcast_api_write": "damping_write_enable",
     "hp_battery_quarantine": "hp_quarantine",
     "mpc_master_switch": "mpc_master_switch",
