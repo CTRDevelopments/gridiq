@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.4 / Integration v0.2.8)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.5 / Integration v0.2.8)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -191,8 +191,10 @@ class GridIQBaseElement extends HTMLElement {
         // Re-query history and hourly solar using the newly discovered native entity IDs
         if (typeof this._histLastFetchMs !== 'undefined') this._histLastFetchMs = 0;
         if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
+        if (typeof this._thermalHistLastFetchMs !== 'undefined') this._thermalHistLastFetchMs = 0;
         if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar();
         if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory();
+        if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory();
 
         this._render();
         return;
@@ -662,6 +664,13 @@ class GridIQBaseElement extends HTMLElement {
       .chart-legend { display: flex; gap: 9px; font-size: 10px; opacity: 0.78; flex-wrap: wrap; }
       .leg { display: inline-flex; align-items: center; gap: 4px; }
       .leg i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+      .leg i.leg-dash {
+        width: 11px;
+        height: 0;
+        border-radius: 0;
+        background: transparent !important;
+        border-top: 2px dashed currentColor;
+      }
       .traj-svg, .pace-svg { width: 100%; height: auto; display: block; }
 
       /* Agenda & Tables */
@@ -2526,6 +2535,9 @@ class GridIQThermalCard extends GridIQBaseElement {
   constructor() {
     super();
     this._thermalSubTab = 'overview';
+    this._actualOutdoorPts = [];
+    this._thermalHistLastFetchMs = 0;
+    this._thermalHistFetching = false;
   }
 
   static getStubConfig() {
@@ -2545,12 +2557,14 @@ class GridIQThermalCard extends GridIQBaseElement {
     this._wsLoaded = false;
     this._wsRetries = 0;
     this._wsError = null;
+    this._thermalHistLastFetchMs = 0;
     this._render();
   }
 
   set hass(hass) {
     this._hass = hass;
     this._fetchIntegrationConfig();
+    this._fetchThermalHistory();
     const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
     const isEditingInput = activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName);
     if (!this._isSliding && !isEditingInput) {
@@ -2566,48 +2580,115 @@ class GridIQThermalCard extends GridIQBaseElement {
     return { columns: 12, min_columns: 6 };
   }
 
+  async _fetchThermalHistory() {
+    if (!this._hass || this._thermalHistFetching) return;
+    const outEid = this._config.entities.outdoor_temp;
+    if (!outEid) return;
+
+    const now = new Date();
+    const nowMs = now.getTime();
+    if (this._thermalHistLastFetchMs && nowMs - this._thermalHistLastFetchMs < 60000) return;
+
+    this._thermalHistFetching = true;
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+    const startMs = startOfDay.getTime();
+
+    try {
+      const res = await this._hass.callWS({
+        type: 'history/history_during_period',
+        start_time: startOfDay.toISOString(),
+        end_time: now.toISOString(),
+        entity_ids: [outEid],
+        minimal_response: true,
+        no_attributes: true,
+      });
+
+      if (res && Array.isArray(res[outEid])) {
+        const pts = [];
+        res[outEid].forEach((item) => {
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const val = parseFloat(item.s !== undefined ? item.s : item.state);
+          if (Number.isFinite(rawTs) && Number.isFinite(val) && rawTs <= nowMs) {
+            pts.push([Math.max(startMs, rawTs), val]);
+          }
+        });
+        this._actualOutdoorPts = pts;
+      }
+
+      this._thermalHistLastFetchMs = Date.now();
+      this._thermalHistFetching = false;
+      if (!this._isSliding) this._render();
+    } catch (e) {
+      this._thermalHistFetching = false;
+    }
+  }
+
   _buildThermalChartsSvg() {
     const hourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
-    const nowMs = Date.now();
+    const now = new Date();
+    const nowMs = now.getTime();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+    const endOfDay = startOfDay + 24 * 3600 * 1000;
+
     const liveIndoor = this._num('indoor_temp', 21.0);
+    const hasLiveOutdoor = Boolean(
+      this._st('outdoor_temp') &&
+      this._st('outdoor_temp').state !== 'unknown' &&
+      this._st('outdoor_temp').state !== 'unavailable'
+    );
+    const liveOutdoor = this._num('outdoor_temp', 10.0);
 
-    const startOfCurHr = new Date();
-    startOfCurHr.setMinutes(0, 0, 0);
-    const minTs = startOfCurHr.getTime();
-    const futureRows = hourlyData
-      .map((r) => ({ ...r, ts: new Date(r.datetime).getTime() }))
-      .filter((r) => Number.isFinite(r.ts) && r.ts >= minTs)
-      .slice(0, 24);
+    // Map today's calendar day forecast rows (00:00 -> 23:59) into their exact hour slots
+    const rowsByHour = new Array(24).fill(null);
+    hourlyData.forEach((r) => {
+      if (!r || !r.datetime) return;
+      const ts = new Date(r.datetime).getTime();
+      if (!Number.isFinite(ts) || ts < startOfDay || ts >= endOfDay) return;
+      const hr = new Date(ts).getHours();
+      rowsByHour[hr] = { ...r, ts };
+    });
 
-    if (!futureRows.length) {
+    const todayRows = rowsByHour.filter(Boolean);
+    const actualOutSeries = [...this._actualOutdoorPts];
+    if (hasLiveOutdoor) {
+      actualOutSeries.push([nowMs, liveOutdoor]);
+    }
+
+    if (!todayRows.length && !actualOutSeries.length) {
       return `<div class="chart-card"><div class="empty-row">Awaiting heat pump forecast data...</div></div>`;
     }
 
-    const startTs = futureRows[0].ts;
-    const endTs = futureRows[futureRows.length - 1].ts + 3600000;
-
-    let minTemp = 0;
-    let maxTemp = 45;
-    futureRows.forEach((r) => {
-      minTemp = Math.min(minTemp, Number(r.temp_out || 0), Number(r.simulated_t_in || 20));
-      maxTemp = Math.max(maxTemp, Number(r.target_flow || 35), Number(r.simulated_t_in || 22));
+    let minTemp = Math.min(0, liveIndoor, hasLiveOutdoor ? liveOutdoor : 0);
+    let maxTemp = Math.max(40, liveIndoor + 2);
+    todayRows.forEach((r) => {
+      if (Number.isFinite(Number(r.temp_out))) minTemp = Math.min(minTemp, Number(r.temp_out));
+      if (Number.isFinite(Number(r.simulated_t_in))) {
+        minTemp = Math.min(minTemp, Number(r.simulated_t_in));
+        maxTemp = Math.max(maxTemp, Number(r.simulated_t_in));
+      }
+      if (Number.isFinite(Number(r.target_flow))) maxTemp = Math.max(maxTemp, Number(r.target_flow));
+    });
+    actualOutSeries.forEach((pt) => {
+      minTemp = Math.min(minTemp, pt[1]);
+      maxTemp = Math.max(maxTemp, pt[1]);
     });
     minTemp = Math.floor(minTemp / 5) * 5;
     maxTemp = Math.ceil(maxTemp / 5) * 5;
 
     const W = 500;
-    const H1 = 185;
+    const H1 = 190;
     const padL = 34;
     const padR = 16;
     const padT = 14;
-    const padB = 22;
+    const padB = 24;
     const plotW = W - padL - padR;
     const plotH1 = H1 - padT - padB;
 
-    const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startTs) / (endTs - startTs))) * plotW;
+    const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endOfDay - startOfDay))) * plotW;
     const yForTemp = (t) => padT + (1 - (t - minTemp) / Math.max(1, maxTemp - minTemp)) * plotH1;
 
-    const tempGridSvg = [minTemp, (minTemp + maxTemp) / 2, maxTemp]
+    const tempTicks = [0, 1, 2, 3].map((i) => minTemp + ((maxTemp - minTemp) * i) / 3);
+    const tempGridSvg = tempTicks
       .map((t) => {
         const y = yForTemp(t).toFixed(1);
         return `
@@ -2617,52 +2698,89 @@ class GridIQThermalCard extends GridIQBaseElement {
       })
       .join('');
 
-    const simInCoords = futureRows.map((r) => `${xForTs(r.ts).toFixed(1)},${yForTemp(Number(r.simulated_t_in)).toFixed(1)}`);
-    const outCoords = futureRows.map((r) => `${xForTs(r.ts).toFixed(1)},${yForTemp(Number(r.temp_out)).toFixed(1)}`);
-    const flowCoords = futureRows.map((r) => `${xForTs(r.ts).toFixed(1)},${yForTemp(Number(r.target_flow)).toFixed(1)}`);
-
-    const timeLabels = futureRows
-      .filter((_, idx) => idx % 4 === 0)
-      .map((r) => {
-        const d = new Date(r.ts);
-        const lbl = `${String(d.getHours()).padStart(2, '0')}:00`;
-        return `<text x="${xForTs(r.ts).toFixed(1)}" y="${H1 - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${lbl}</text>`;
+    const dayTicksA = [0, 4, 8, 12, 16, 20, 24]
+      .map((hr) => {
+        const ts = startOfDay + hr * 3600 * 1000;
+        const x = xForTs(ts).toFixed(1);
+        const lbl = hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`;
+        return `<text x="${x}" y="${H1 - 6}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${lbl}</text>`;
       })
       .join('');
 
-    const liveInX = xForTs(nowMs).toFixed(1);
+    const buildContiguousPolylines = (extractor, stroke, width, dash = '', opacity = '1') => {
+      const segs = [];
+      let cur = [];
+      for (let h = 0; h < 24; h++) {
+        const r = rowsByHour[h];
+        const val = r ? extractor(r) : null;
+        if (val !== null && Number.isFinite(val)) {
+          cur.push(`${xForTs(r.ts).toFixed(1)},${yForTemp(val).toFixed(1)}`);
+        } else if (cur.length) {
+          segs.push(cur);
+          cur = [];
+        }
+      }
+      if (cur.length) segs.push(cur);
+      return segs
+        .map((seg) => {
+          if (seg.length === 1) {
+            const [cx, cy] = seg[0].split(',');
+            return `<circle cx="${cx}" cy="${cy}" r="2.2" fill="${stroke}" opacity="${opacity}" />`;
+          }
+          const dashAttr = dash ? ` stroke-dasharray="${dash}"` : '';
+          return `<polyline points="${seg.join(' ')}" fill="none" stroke="${stroke}" stroke-width="${width}"${dashAttr} opacity="${opacity}" stroke-linejoin="round" />`;
+        })
+        .join('');
+    };
+
+    const flowLineSvg = buildContiguousPolylines((r) => Number(r.target_flow), '#E91E63', '1.6', '3 2', '0.85');
+    const predOutLineSvg = buildContiguousPolylines((r) => Number(r.temp_out), '#42A5F5', '1.8', '4 3', '0.92');
+    const simInLineSvg = buildContiguousPolylines((r) => Number(r.simulated_t_in), '#FFC107', '2.4');
+
+    let actualOutLineSvg = '';
+    if (actualOutSeries.length > 1) {
+      const coords = actualOutSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForTemp(pt[1]).toFixed(1)}`);
+      actualOutLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#00E5FF" stroke-width="2.2" stroke-linejoin="round" />`;
+    }
+
+    const nowX = xForTs(nowMs).toFixed(1);
     const liveInY = yForTemp(liveIndoor).toFixed(1);
+    const liveOutY = yForTemp(liveOutdoor).toFixed(1);
 
     const chartASvg = `
       <div class="chart-card">
         <div class="chart-header">
-          <span class="chart-title">24-Hour Thermal Stability & Flow Curve</span>
+          <span class="chart-title">Daily Thermal Stability & Flow Curve</span>
           <div class="chart-legend">
-            <span class="leg"><i style="background:#00E676"></i>Live (${liveIndoor.toFixed(1)}°C)</span>
-            <span class="leg"><i style="background:#FFC107"></i>Sim Indoor</span>
+            <span class="leg"><i style="background:#00E676"></i>Live In (${liveIndoor.toFixed(1)}°)</span>
+            <span class="leg"><i style="background:#FFC107"></i>Sim In</span>
             <span class="leg"><i style="background:#E91E63"></i>Flow Target</span>
-            <span class="leg"><i style="background:#29B6F6"></i>Outdoor</span>
+            <span class="leg" style="color:#42A5F5"><i class="leg-dash"></i>Pred Out</span>
+            <span class="leg"><i style="background:#00E5FF"></i>Actual Out${hasLiveOutdoor ? ` (${liveOutdoor.toFixed(1)}°)` : ''}</span>
           </div>
         </div>
         <svg viewBox="0 0 ${W} ${H1}" class="traj-svg">
           ${tempGridSvg}
-          <polyline points="${flowCoords.join(' ')}" fill="none" stroke="#E91E63" stroke-width="1.6" stroke-dasharray="3 2" opacity="0.85" />
-          <polyline points="${outCoords.join(' ')}" fill="none" stroke="#29B6F6" stroke-width="1.8" />
-          <polyline points="${simInCoords.join(' ')}" fill="none" stroke="#FFC107" stroke-width="2.4" stroke-linejoin="round" />
-          <circle cx="${liveInX}" cy="${liveInY}" r="4.5" fill="#00E676" stroke="#111318" stroke-width="1.6" />
-          ${timeLabels}
+          <line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH1}" stroke="rgba(255, 214, 0, 0.45)" stroke-width="1.2" stroke-dasharray="2 2" />
+          ${flowLineSvg}
+          ${predOutLineSvg}
+          ${actualOutLineSvg}
+          ${simInLineSvg}
+          ${hasLiveOutdoor ? `<circle cx="${nowX}" cy="${liveOutY}" r="3.6" fill="#00E5FF" stroke="#111318" stroke-width="1.5" />` : ''}
+          <circle cx="${nowX}" cy="${liveInY}" r="4.5" fill="#00E676" stroke="#111318" stroke-width="1.6" />
+          ${dayTicksA}
         </svg>
       </div>
     `;
 
-    const H2 = 160;
+    const H2 = 165;
     const padR2 = 34;
     const plotW2 = W - padL - padR2;
     const plotH2 = H2 - padT - padB;
-    const slotW = plotW2 / futureRows.length;
+    const slotW = plotW2 / 24;
 
     let maxKwh = 1.0;
-    futureRows.forEach((r) => {
+    todayRows.forEach((r) => {
       maxKwh = Math.max(maxKwh, Number(r.elec_demand_kwh || 0));
     });
     maxKwh = Math.ceil(maxKwh * 10) / 10;
@@ -2689,38 +2807,66 @@ class GridIQThermalCard extends GridIQBaseElement {
       .join('');
 
     const barsSvg = [];
-    const copCoords = [];
-    const xLabels2 = [];
+    const copSegs = [];
+    let curCopSeg = [];
 
-    futureRows.forEach((r, idx) => {
-      const cx = padL + (idx + 0.5) * slotW;
+    for (let h = 0; h < 24; h++) {
+      const r = rowsByHour[h];
+      const cx = padL + (h + 0.5) * slotW;
       const bw = Math.max(5, slotW * 0.62);
       const bx = cx - bw / 2;
-      const kwh = Number(r.elec_demand_kwh || 0);
-      const eff = Number(r.efficiency || 0);
-      const mode = String(r.operating_mode || 'standby');
 
-      if (kwh > 0.005) {
-        const y = yForKwh(kwh);
-        const bh = padT + plotH2 - y;
-        const fill =
-          mode === 'heating'
-            ? 'rgba(255, 112, 67, 0.72)'
-            : mode === 'cooling'
-              ? 'rgba(41, 182, 246, 0.72)'
-              : 'rgba(255, 255, 255, 0.18)';
-        barsSvg.push(`<rect x="${bx.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}" />`);
-      }
+      if (r) {
+        const kwh = Number(r.elec_demand_kwh || 0);
+        const eff = Number(r.efficiency || 0);
+        const mode = String(r.operating_mode || 'standby');
 
-      if (eff > 0.5) {
-        copCoords.push(`${cx.toFixed(1)},${yForCop(eff).toFixed(1)}`);
-      }
+        if (kwh > 0.005) {
+          const y = yForKwh(kwh);
+          const bh = padT + plotH2 - y;
+          const fill =
+            mode === 'heating'
+              ? 'rgba(255, 112, 67, 0.72)'
+              : mode === 'cooling'
+                ? 'rgba(41, 182, 246, 0.72)'
+                : 'rgba(255, 255, 255, 0.18)';
+          barsSvg.push(
+            `<rect x="${bx.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}"><title>${String(h).padStart(2, '0')}:00 — ${kwh.toFixed(2)} kWh${eff > 0.5 ? ` (COP ${eff.toFixed(1)})` : ''}</title></rect>`
+          );
+        }
 
-      if (idx % 4 === 0) {
-        const d = new Date(r.ts);
-        xLabels2.push(`<text x="${cx.toFixed(1)}" y="${H2 - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${String(d.getHours()).padStart(2, '0')}:00</text>`);
+        if (eff > 0.5) {
+          curCopSeg.push(`${cx.toFixed(1)},${yForCop(eff).toFixed(1)}`);
+        } else if (curCopSeg.length) {
+          copSegs.push(curCopSeg);
+          curCopSeg = [];
+        }
+      } else if (curCopSeg.length) {
+        copSegs.push(curCopSeg);
+        curCopSeg = [];
       }
-    });
+    }
+    if (curCopSeg.length) copSegs.push(curCopSeg);
+
+    const copLineSvg = copSegs
+      .map((seg) => {
+        if (seg.length === 1) {
+          const [px, py] = seg[0].split(',');
+          return `<circle cx="${px}" cy="${py}" r="2.2" fill="#8BC34A" />`;
+        }
+        return `<polyline points="${seg.join(' ')}" fill="none" stroke="#8BC34A" stroke-width="2" stroke-linejoin="round" />`;
+      })
+      .join('');
+
+    const dayTicksB = [0, 4, 8, 12, 16, 20, 24]
+      .map((hr) => {
+        const x = (padL + (hr / 24) * plotW2).toFixed(1);
+        const lbl = hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`;
+        return `<text x="${x}" y="${H2 - 6}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${lbl}</text>`;
+      })
+      .join('');
+
+    const nowX2 = (padL + Math.max(0, Math.min(1, (nowMs - startOfDay) / (endOfDay - startOfDay))) * plotW2).toFixed(1);
 
     const chartBSvg = `
       <div class="chart-card">
@@ -2735,9 +2881,10 @@ class GridIQThermalCard extends GridIQBaseElement {
         <svg viewBox="0 0 ${W} ${H2}" class="pace-svg">
           ${loadGridSvg}
           ${copAxisSvg}
+          <line x1="${nowX2}" y1="${padT}" x2="${nowX2}" y2="${padT + plotH2}" stroke="rgba(255, 214, 0, 0.45)" stroke-width="1.2" stroke-dasharray="2 2" />
           ${barsSvg.join('')}
-          ${copCoords.length > 1 ? `<polyline points="${copCoords.join(' ')}" fill="none" stroke="#8BC34A" stroke-width="2" stroke-linejoin="round" />` : ''}
-          ${xLabels2.join('')}
+          ${copLineSvg}
+          ${dayTicksB}
         </svg>
       </div>
     `;
