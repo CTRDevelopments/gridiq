@@ -44,6 +44,26 @@ FREE_ENERGY_SAFETY_MARGIN = 0.97
 SOFT_STOP_DELAY_SEC = 5
 REPLAN_DRIFT_THRESHOLD_PCT = 7.0
 
+_VEBUS_MODE_LABELS: dict[int, str] = {
+    1: "Charger Only",
+    2: "Off-Grid (Inverter Only)",
+    3: "On-Grid (Connected)",
+    4: "Off",
+}
+
+_VEBUS_MODE_OPTIONS: dict[int, str] = {
+    1: "1 - Charger Only",
+    2: "2 - Inverter Only",
+    3: "3 - On",
+    4: "4 - Off",
+}
+
+
+def _snap_soc_5pct(soc_pct: float) -> int:
+    """Clamp SoC to 0-100% and round to the nearest 5% step accepted by Victron ESS."""
+    clamped = max(0.0, min(100.0, float(soc_pct)))
+    return int(round(clamped / 5.0) * 5)
+
 
 async def _write_modbus_register(
     coordinator: GridIQCoordinator, slave: int, address: int, value: int
@@ -82,17 +102,21 @@ async def _write_modbus_register(
 async def _set_victron_modbus(
     coordinator: GridIQCoordinator, target_export_kw: float, target_min_soc_pct: float
 ) -> None:
-    """Encode and write ESS Grid Setpoint (Reg 2700) and Min SoC (Reg 2901)."""
+    """Encode and write ESS Grid Setpoint (Reg 2700) and 5%-stepped Min SoC (Reg 2901)."""
     gx_slave = int(coordinator.config.get(CONF_GX_SLAVE_ID, 100))
     target_export_w = int(round(target_export_kw * 1000.0))
     modbus_export_val = (0 - target_export_w) % 65536
-    modbus_soc_val = int(round(target_min_soc_pct * 10.0))
+    snapped_soc_pct = _snap_soc_5pct(target_min_soc_pct)
+    modbus_soc_val = snapped_soc_pct * 10
 
     coordinator.data["modbus_export_register"] = str(modbus_export_val)
     coordinator.data["modbus_register_attrs"] = {
         "target_export_kw": target_export_kw,
-        "target_min_soc_pct": target_min_soc_pct,
+        "target_min_soc_pct": snapped_soc_pct,
+        "modbus_min_soc_register": modbus_soc_val,
     }
+    if 10 <= snapped_soc_pct <= 100:
+        coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
 
     await _write_modbus_register(coordinator, gx_slave, REG_GRID_SETPOINT, modbus_export_val)
     await _write_modbus_register(coordinator, gx_slave, REG_MIN_SOC, modbus_soc_val)
@@ -100,8 +124,8 @@ async def _set_victron_modbus(
 
 async def _set_vebus_grid_mode(
     coordinator: GridIQCoordinator, desired_mode: int, reason: str = ""
-) -> None:
-    """Switch VE.Bus between Off-Grid (2) and On-Grid (3) with 5s soft-stop."""
+) -> bool:
+    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop."""
     vebus_slave = int(coordinator.config.get(CONF_VEBUS_SLAVE_ID, 227))
     raw_pos = coordinator.get_str(CONF_GRID_SWITCH_POSITION, "")
     try:
@@ -109,19 +133,19 @@ async def _set_vebus_grid_mode(
     except ValueError:
         current_mode = None
 
-    mode_label = (
-        "Off-Grid (Inverter Only)" if desired_mode == VEBUS_OFF_GRID else "On-Grid (Connected)"
-    )
+    mode_label = _VEBUS_MODE_LABELS.get(desired_mode, f"Mode {desired_mode}")
     prev_attrs = coordinator.data.get("grid_switch_debug_attrs", {})
     prev_transition = prev_attrs.get("last_transition", "None")
     prev_time = prev_attrs.get("last_transition_time", "Never")
     prev_reason = prev_attrs.get("last_transition_reason", "None")
+    ok = True
 
     if current_mode != desired_mode:
-        if desired_mode == VEBUS_OFF_GRID:
+        if desired_mode in (VEBUS_OFF_GRID, 4) and current_mode not in (VEBUS_OFF_GRID, 4):
             _LOGGER.info(
-                "GridIQ Soft-Stop: Zeroing export for %ss before opening AC-in relay",
+                "GridIQ Soft-Stop: Zeroing export for %ss before switching VE.Bus to %s",
                 SOFT_STOP_DELAY_SEC,
+                mode_label,
             )
             await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
             await asyncio.sleep(SOFT_STOP_DELAY_SEC)
@@ -134,6 +158,9 @@ async def _set_vebus_grid_mode(
             prev_time = str(dt_util.now().replace(microsecond=0))
             prev_reason = reason
 
+    if desired_mode in _VEBUS_MODE_OPTIONS:
+        coordinator.controls["victron_mode"] = _VEBUS_MODE_OPTIONS[desired_mode]
+
     coordinator.data["grid_switch_debug"] = mode_label
     coordinator.data["grid_switch_debug_attrs"] = {
         "read_sensor_raw": raw_pos,
@@ -144,6 +171,59 @@ async def _set_vebus_grid_mode(
         "last_transition_time": prev_time,
         "last_transition_reason": prev_reason,
     }
+    return ok
+
+
+async def async_write_manual_vebus_mode(
+    coordinator: GridIQCoordinator, mode_int: int
+) -> bool:
+    """Directly write VE.Bus Register 33 from the native Victron Inverter Mode select."""
+    if mode_int not in _VEBUS_MODE_LABELS:
+        _LOGGER.warning("Ignoring invalid manual VE.Bus mode: %s", mode_int)
+        return False
+
+    async with coordinator._dispatch_lock:
+        mode_label = _VEBUS_MODE_LABELS[mode_int]
+        _LOGGER.info("GridIQ Manual Override: Setting VE.Bus Register 33 -> %s (%s)", mode_int, mode_label)
+        ok = await _set_vebus_grid_mode(
+            coordinator, mode_int, f"Manual Override ({mode_label})"
+        )
+        coordinator.async_set_updated_data(coordinator.data)
+        return ok
+
+
+async def async_write_manual_min_soc(
+    coordinator: GridIQCoordinator, soc_pct: float
+) -> bool:
+    """Directly write 5%-stepped ESS Minimum SoC (Reg 2901) from the native select."""
+    snapped_soc_pct = _snap_soc_5pct(soc_pct)
+    modbus_soc_val = snapped_soc_pct * 10
+    gx_slave = int(coordinator.config.get(CONF_GX_SLAVE_ID, 100))
+
+    async with coordinator._dispatch_lock:
+        _LOGGER.info(
+            "GridIQ Manual Override: Setting ESS Min SoC Register 2901 -> %d%% (raw %d)",
+            snapped_soc_pct,
+            modbus_soc_val,
+        )
+        ok = await _write_modbus_register(coordinator, gx_slave, REG_MIN_SOC, modbus_soc_val)
+        if 10 <= snapped_soc_pct <= 100:
+            coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
+
+        reg_attrs = dict(coordinator.data.get("modbus_register_attrs", {}))
+        reg_attrs["target_min_soc_pct"] = snapped_soc_pct
+        reg_attrs["modbus_min_soc_register"] = modbus_soc_val
+        coordinator.data["modbus_register_attrs"] = reg_attrs
+
+        if not coordinator.controls.get("dispatcher_enable", True):
+            target_attrs = dict(coordinator.data.get("target_export_attrs", {}))
+            target_attrs["debug_status"] = (
+                f"Disabled (Manual Override: ESS Min SoC @ {snapped_soc_pct}% — Modbus Halted)"
+            )
+            coordinator.data["target_export_attrs"] = target_attrs
+
+        coordinator.async_set_updated_data(coordinator.data)
+        return ok
 
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
@@ -173,16 +253,19 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             await _set_victron_modbus(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
             coordinator._kill_switch_parked = True
 
+        active_manual_soc = str(controls.get("ess_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = {
             "last_calculated": str(now),
             "active_strategy_mode": active_strategy,
             "export_mode": "Disabled (Kill Switch)",
-            "grid_connection_mode": "On-Grid (Modbus Halted)",
+            "grid_connection_mode": coordinator.data.get(
+                "grid_switch_debug", "On-Grid (Modbus Halted)"
+            ),
             "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
             "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             "debug_status": (
-                f"Disabled (Parked On-Grid @ {int(DEFAULT_HARDWARE_MIN_SOC)}% — Modbus Halted)"
+                f"Disabled (Manual Park: ESS Min SoC @ {active_manual_soc} — Auto Dispatch Halted)"
             ),
         }
         return
@@ -293,20 +376,21 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     # 1B: Scheduled Overnight Off-Peak
     if is_scheduled_offpeak:
-        target_soc = max(
+        raw_target_soc = max(
             DEFAULT_HARDWARE_MIN_SOC,
             min(float(coordinator.data.get("overnight_target_soc", 95.0)), 100.0),
         )
+        snapped_target_soc = _snap_soc_5pct(raw_target_soc)
         await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging")
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = {
             "last_calculated": str(now),
-            "debug_status": f"Scheduled Off-Peak Charge ({target_soc:.1f}%)",
+            "debug_status": f"Scheduled Off-Peak Charge ({snapped_target_soc}%)",
             "active_strategy_mode": active_strategy,
             "export_mode": "Scheduled Charge",
             "grid_connection_mode": "On-Grid",
         }
-        await _set_victron_modbus(coordinator, 0.0, target_soc)
+        await _set_victron_modbus(coordinator, 0.0, snapped_target_soc)
         return
 
     # 1C: Dynamic Intelligent Dispatching Slot
