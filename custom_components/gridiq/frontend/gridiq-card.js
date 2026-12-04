@@ -3262,3 +3262,37 @@ if (!window.customCards.some((c) => c.type === 'gridiq-card')) {
     }
   );
 }
+
+// =============================================================================
+// 3. CUSTOM SIDEBAR & DASHBOARD ICONS (gridiq:logo, gridiq:bolt, gridiq:thermal)
+// =============================================================================
+const GRIDIQ_CUSTOM_ICONS = {
+  // Solid rounded badge with geometric "IQ" monogram cutout (matches card header badge)
+  logo:
+    'M 6 2 H 18 A 4 4 0 0 1 22 6 V 18 A 4 4 0 0 1 18 22 H 6 A 4 4 0 0 1 2 18 V 6 A 4 4 0 0 1 6 2 Z ' +
+    'M 5.4 7 V 17 H 7.5 V 7 Z ' +
+    'M 12.5 7 A 3 3 0 0 0 9.5 10 V 14 A 3 3 0 0 0 12.5 17 H 15.5 A 3 3 0 0 0 16.1 16.94 ' +
+    'L 17.6 18.44 L 18.9 17.14 L 17.9 15.8 A 3 3 0 0 0 18.5 14 V 10 A 3 3 0 0 0 15.5 7 H 12.5 Z ' +
+    'M 13 9 H 15 A 1.5 1.5 0 0 1 16.5 10.5 V 13.5 A 1.5 1.5 0 0 1 15 15 H 13 A 1.5 1.5 0 0 1 11.5 13.5 V 10.5 A 1.5 1.5 0 0 1 13 9 Z',
+  // Solid rounded badge with lightning bolt cutout
+  bolt:
+    'M 6 2 H 18 A 4 4 0 0 1 22 6 V 18 A 4 4 0 0 1 18 22 H 6 A 4 4 0 0 1 2 18 V 6 A 4 4 0 0 1 6 2 Z ' +
+    'M 13.2 5.2 L 7.8 12.8 H 11.8 L 10.6 18.8 L 16.2 11.2 H 12.2 Z',
+  // Solid rounded badge with thermal flame cutout (optional for a Thermal dashboard)
+  thermal:
+    'M 6 2 H 18 A 4 4 0 0 1 22 6 V 18 A 4 4 0 0 1 18 22 H 6 A 4 4 0 0 1 2 18 V 6 A 4 4 0 0 1 6 2 Z ' +
+    'M 12 5.5 C 9.5 8.5 7.5 11.5 7.5 14 A 4.5 4.5 0 0 0 12 18.5 A 4.5 4.5 0 0 0 16.5 14 C 16.5 11.5 14.5 8.5 12 5.5 Z',
+};
+
+window.customIcons = window.customIcons || {};
+window.customIcons.gridiq = {
+  getIcon: async (name) => {
+    const path = GRIDIQ_CUSTOM_ICONS[name];
+    return path ? { path, viewBox: '0 0 24 24' } : null;
+  },
+  getIconList: async () => [
+    { name: 'logo', keywords: ['gridiq', 'iq', 'energy', 'controller'] },
+    { name: 'bolt', keywords: ['gridiq', 'power', 'battery', 'grid'] },
+    { name: 'thermal', keywords: ['gridiq', 'heat', 'heatpump', 'thermal'] },
+  ],
+};
