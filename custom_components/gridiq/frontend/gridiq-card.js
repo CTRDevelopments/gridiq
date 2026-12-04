@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.1 / Integration v0.2.3)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.2 / Integration v0.2.3)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -51,6 +51,7 @@ const GRIDIQ_DEFAULTS = {
     hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
     tariff_strategy: 'input_select.active_tariff_strategy',
     victron_mode: 'input_select.victron_mode',
+    ess_min_soc: 'input_select.victron_ess_min_soc',
 
     // Hardware & Tariff Limits
     free_energy_cap: 'input_number.free_energy_import_cap_kwh',
@@ -748,14 +749,14 @@ class GridIQBaseElement extends HTMLElement {
         font-size: 12.5px;
       }
 
-      /* Victron Mode Selector */
+      /* Victron Mode & ESS Min SoC Selector */
       .vm-card {
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 13px;
         padding: 12px 14px;
       }
-      .vm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+      .vm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
       .vm-title { font-size: 13px; font-weight: 600; }
       .vm-sub { font-size: 11.5px; opacity: 0.7; margin-top: 2px; }
       .vm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
@@ -781,6 +782,30 @@ class GridIQBaseElement extends HTMLElement {
       .vm-active.vm-amber { color: #FFB300; background: rgba(255, 179, 0, 0.14); border-color: rgba(255, 179, 0, 0.75); box-shadow: 0 0 12px rgba(255, 179, 0, 0.25); }
       .vm-active.vm-green { color: #00E676; background: rgba(0, 230, 118, 0.14); border-color: rgba(0, 230, 118, 0.75); box-shadow: 0 0 12px rgba(0, 230, 118, 0.25); }
       .vm-active.vm-red { color: #FF5252; background: rgba(255, 82, 82, 0.14); border-color: rgba(255, 82, 82, 0.75); box-shadow: 0 0 12px rgba(255, 82, 82, 0.25); }
+      .vm-soc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .vm-soc-row.vm-soc-manual {
+        padding: 10px 12px;
+        border-top: none;
+        border-radius: 10px;
+        background: rgba(255, 179, 0, 0.08);
+        border: 1px solid rgba(255, 179, 0, 0.42);
+      }
+      .vm-soc-info { flex: 1; min-width: 190px; }
+      .vm-soc-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; flex-wrap: wrap; }
+      .vm-soc-sub { font-size: 11px; opacity: 0.72; margin-top: 2px; }
+      .vm-soc-pill { font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px; padding: 2px 7px; border-radius: 999px; }
+      .vm-soc-pill-auto { background: rgba(0, 200, 83, 0.14); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
+      .vm-soc-pill-manual { background: rgba(255, 179, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.55); }
+      .vm-soc-ctrl { min-width: 115px; }
 
       .slider-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
       .slider-top .ctrl-label { margin-bottom: 0; }
@@ -1713,6 +1738,22 @@ class GridIQCard extends GridIQBaseElement {
 
     const victronMode = this._str('victron_mode', '3 - On');
     const gridPos = Math.round(this._num('grid_switch_position', 3));
+    const vebusLabels = {
+      1: '1 - Charger Only',
+      2: '2 - Inverter Only',
+      3: '3 - On',
+      4: '4 - Off',
+    };
+    const liveVebusText = vebusLabels[gridPos] || `${gridPos}`;
+
+    const essMinSocState = this._st('ess_min_soc');
+    const essMinSoc =
+      essMinSocState && essMinSocState.state !== 'unknown' && essMinSocState.state !== 'unavailable'
+        ? String(essMinSocState.state)
+        : '10%';
+    const essMinSocOptions =
+      (essMinSocState && essMinSocState.attributes && essMinSocState.attributes.options) ||
+      Array.from({ length: 19 }, (_, i) => `${10 + i * 5}%`);
 
     const victronModes = [
       { opt: '1 - Charger Only', label: 'Charger', cls: 'vm-blue', svg: '<svg viewBox="0 0 24 24"><path d="M16 7h-1V5h-2v2h-2V5H9v2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-3 11v-4h-2l3-6v4h2l-3 6z"/></svg>' },
@@ -1792,8 +1833,8 @@ class GridIQCard extends GridIQBaseElement {
       <div class="vm-card">
         <div class="vm-header">
           <div>
-            <div class="vm-title">Victron Inverter Mode</div>
-            <div class="vm-sub">Current State: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${gridPos === 2 ? '2 - Inverter Only' : '3 - On'}</strong></div>
+            <div class="vm-title">Victron Inverter & ESS Hardware Override</div>
+            <div class="vm-sub">Inverter Mode: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${liveVebusText}</strong> · ESS Min SoC: <strong>${essMinSoc}</strong></div>
           </div>
         </div>
         <div class="vm-grid">
@@ -1809,6 +1850,29 @@ class GridIQCard extends GridIQBaseElement {
               `;
             })
             .join('')}
+        </div>
+
+        <div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Pause GridIQ Dispatcher to hold a manual storm-prep reserve.">
+          <div class="vm-soc-info">
+            <div class="vm-soc-title">
+              <span>Victron ESS Minimum SoC (Reg 2901)</span>
+              <span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">
+                ${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}
+              </span>
+            </div>
+            <div class="vm-soc-sub">
+              ${
+                !dispatcherOn
+                  ? 'Dispatcher paused — chosen 5% hardware floor is held until resumed (e.g. storm prep).'
+                  : 'Managed automatically every 5 min. Pause Dispatcher to lock a manual 5% floor.'
+              }
+            </div>
+          </div>
+          <div class="vm-soc-ctrl">
+            <select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">
+              ${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}
+            </select>
+          </div>
         </div>
       </div>
 
