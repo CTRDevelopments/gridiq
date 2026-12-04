@@ -17,12 +17,49 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+def hydrate_damping_state(coordinator: GridIQCoordinator) -> None:
+    """Populate Solar Damping Status attributes from persistent storage on startup."""
+    storage = coordinator.storage.data
+    factors = list(storage.get("solar_damping_factors", [1.0] * 24))
+    if len(factors) != 24:
+        factors = [1.0] * 24
+
+    deltas = list(storage.get("solar_damping_deltas", [0.0] * 24))
+    if len(deltas) != 24:
+        deltas = [0.0] * 24
+
+    pv_hist = storage.get("pv_daily_history", {})
+    fc_hist = storage.get("solcast_daily_history", {})
+    today_str = dt_util.now().strftime("%Y-%m-%d")
+    stored_days = storage.get("solar_damping_completed_days")
+    if stored_days is None:
+        stored_days = sum(
+            1 for d in pv_hist.keys() if d < today_str and d in fc_hist
+        )
+
+    history_days = max(1, int(coordinator.controls.get("damping_history", 10)))
+    last_status = storage.get("solar_damping_last_status")
+    if last_status and coordinator.data.get("adaptivedamping_status") == "Ready":
+        coordinator.data["adaptivedamping_status"] = str(last_status)
+
+    coordinator.data["adaptivedamping_attrs"] = {
+        "factors": factors,
+        "deltas": deltas,
+        "completed_days": int(stored_days),
+        "history_days_target": history_days,
+        "last_updated": storage.get("solar_damping_last_updated"),
+    }
+
+
 def record_hourly_pv_snapshot(
     coordinator: GridIQCoordinator, now: datetime.datetime | None = None
 ) -> None:
     """Snapshot live cumulative PV and matching undampened Solcast forecast for today."""
     if now is None:
         now = dt_util.now().replace(tzinfo=None)
+
+    if "factors" not in coordinator.data.get("adaptivedamping_attrs", {}):
+        hydrate_damping_state(coordinator)
 
     date_str = now.strftime("%Y-%m-%d")
     hour = now.hour
@@ -172,6 +209,14 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
             )
             changed = True
 
+    if changed:
+        deltas = [round(new_factors[h] - float(last_factors[h]), 3) for h in range(24)]
+        coordinator.storage.data["solar_damping_deltas"] = deltas
+    else:
+        deltas = list(coordinator.storage.data.get("solar_damping_deltas", [0.0] * 24))
+        if len(deltas) != 24:
+            deltas = [0.0] * 24
+
     coordinator.storage.data["solar_damping_factors"] = new_factors
 
     status = "Updated" if changed else "Insufficient History"
@@ -191,12 +236,17 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
             _LOGGER.warning("Failed to push damping to Solcast API: %s", err)
             status = "Local Updated (API Error)"
 
+    last_updated_str = now.strftime("%Y-%m-%d %H:%M")
+    coordinator.storage.data["solar_damping_completed_days"] = paired_days_used
+    coordinator.storage.data["solar_damping_last_updated"] = last_updated_str
+    coordinator.storage.data["solar_damping_last_status"] = status
     await coordinator.storage.async_save()
 
     coordinator.data["adaptivedamping_status"] = status
     coordinator.data["adaptivedamping_attrs"] = {
         "factors": new_factors,
+        "deltas": deltas,
         "completed_days": paired_days_used,
         "history_days_target": history_days,
-        "last_updated": now.isoformat(),
+        "last_updated": last_updated_str,
     }
