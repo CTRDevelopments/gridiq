@@ -352,7 +352,10 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
         await coordinator.async_calculate_overnight_target()
 
     async def handle_tariff_sim(call: ServiceCall) -> None:
-        await coordinator.async_run_tariff_simulation()
+        await coordinator.async_run_tariff_simulation(
+            override_export_rates=call.data.get("override_export_rates"),
+            test_spike_preset=bool(call.data.get("test_spike_preset", False)),
+        )
 
     async def handle_kernel(call: ServiceCall) -> None:
         await coordinator.async_find_best_kernel()
