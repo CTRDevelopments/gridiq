@@ -1,10 +1,10 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.3 / Integration v0.2.7)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.4 / Integration v0.2.8)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
  * Registers two self-contained Lovelace Web Components:
- *   1. custom:gridiq-card          (Electrical orchestration: Battery, Solar, Grid & Tariffs)
+ *   1. custom:gridiq-card          (Electrical orchestration: Live, Agenda, Solar Damping & Controls)
  *   2. custom:gridiq-thermal-card  (Standalone Thermal Envelope, Heat Pump & DHW sister card)
  */
 
@@ -24,6 +24,7 @@ const GRIDIQ_DEFAULTS = {
     home_power: 'sensor.home_power_consumption_kw',
     daily_usage_hourly: 'sensor.daily_energy_hourly_usage',
     solcast_today: 'sensor.solcast_pv_forecast_forecast_today',
+    solar_damping_status: 'sensor.adaptivedamping',
     phase_l1: 'sensor.home_power_consumption_l1',
     phase_l2: 'sensor.home_power_consumption_l2',
     phase_l3: 'sensor.home_power_consumption_l3',
@@ -128,6 +129,15 @@ const HOUR_NAMES = [
   '12am', '1am', '2am', '3am', '4am', '5am', '6am', '7am', '8am', '9am', '10am', '11am',
   '12pm', '1pm', '2pm', '3pm', '4pm', '5pm', '6pm', '7pm', '8pm', '9pm', '10pm', '11pm',
 ];
+
+const SOLCAST_POLL_LABELS = {
+  disabled: 'Disabled (Solcast Auto)',
+  '30m': 'Every 30 min',
+  '60m_at_30': 'Hourly at :30',
+  '60m_daylight': 'Hourly :30 (Daylight)',
+  '120m_daylight': 'Every 2h (Daylight)',
+  '240m_daylight': 'Every 4h (Daylight)',
+};
 
 // =============================================================================
 // SHARED BASE CLASS (AUTO-DISCOVERY + DOMAIN-AWARE SERVICE ROUTING)
@@ -408,6 +418,7 @@ class GridIQBaseElement extends HTMLElement {
         padding: 3px;
         border-radius: 10px;
         gap: 2px;
+        flex-wrap: wrap;
       }
       .tab-btn {
         background: transparent;
@@ -486,6 +497,9 @@ class GridIQBaseElement extends HTMLElement {
         .live-layout { grid-template-columns: 1fr 1.18fr; align-items: stretch; }
       }
 
+      /* Solar Damping Tab Stack */
+      .solar-controls-stack { display: flex; flex-direction: column; gap: 10px; }
+
       /* Alerts */
       .alerts-stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
       .alert {
@@ -537,6 +551,7 @@ class GridIQBaseElement extends HTMLElement {
       .pill-purple { background: rgba(171, 71, 188, 0.2); color: #E1BEE7; border: 1px solid rgba(171, 71, 188, 0.5); }
       .pill-green { background: rgba(0, 200, 83, 0.15); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
       .pill-amber { background: rgba(255, 152, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
+      .pill-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.4); }
       .pill-pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
       .bar-track {
         position: relative;
@@ -869,7 +884,7 @@ class GridIQBaseElement extends HTMLElement {
 }
 
 // =============================================================================
-// 1. MAIN CARD: custom:gridiq-card (PURE ELECTRICAL: LIVE | AGENDA | CONTROLS)
+// 1. MAIN CARD: custom:gridiq-card (LIVE | AGENDA | [SOLAR] | CONTROLS)
 // =============================================================================
 class GridIQCard extends GridIQBaseElement {
   constructor() {
@@ -926,6 +941,53 @@ class GridIQCard extends GridIQBaseElement {
 
   getGridOptions() {
     return { columns: 12, min_columns: 6 };
+  }
+
+  _isSolcastEnabled() {
+    if (this._wsMeta && this._wsMeta.features && this._wsMeta.features.solcast !== undefined) {
+      return Boolean(this._wsMeta.features.solcast);
+    }
+    return Boolean(this._st('solcast_today') || this._st('solar_damping_status'));
+  }
+
+  _parseHourlySeries(raw, fallbackVal = 0) {
+    const out = new Array(24).fill(fallbackVal);
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < Math.min(24, raw.length); i++) {
+        const v = Number(raw[i]);
+        if (Number.isFinite(v)) out[i] = v;
+      }
+      return out;
+    }
+    if (raw && typeof raw === 'object') {
+      Object.entries(raw).forEach(([k, val]) => {
+        const hr = parseInt(k, 10);
+        const v = Number(val);
+        if (hr >= 0 && hr < 24 && Number.isFinite(v)) out[hr] = v;
+      });
+    }
+    return out;
+  }
+
+  _getDampingTelemetry() {
+    const rawFactors =
+      this._attr('solar_damping_status', 'factors', null) ||
+      this._attr('solar_damping_status', 'data', null) ||
+      (this._wsMeta && this._wsMeta.damping_factors) ||
+      null;
+
+    const rawDeltas =
+      this._attr('solar_damping_status', 'deltas', null) ||
+      this._attr('solar_damping_status', 'changes', null) ||
+      this._attr('solar_damping_status', 'factor_deltas', null) ||
+      this._attr('solar_damping_status', 'damping_changes', null) ||
+      (this._wsMeta && this._wsMeta.damping_deltas) ||
+      null;
+
+    const factors = this._parseHourlySeries(rawFactors, 1.0).map((v) => Math.max(0, Math.min(1, v)));
+    const deltas = this._parseHourlySeries(rawDeltas, 0.0);
+
+    return { factors, deltas };
   }
 
   async _fetchTodayHistory() {
@@ -1550,6 +1612,273 @@ class GridIQCard extends GridIQBaseElement {
     `;
   }
 
+  _buildDampingFactorsSvg(factors) {
+    const W = 500;
+    const H = 195;
+    const padL = 44;
+    const padR = 12;
+    const padT = 14;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const slotW = plotW / 24;
+    const barW = slotW * 0.70;
+
+    const yForVal = (v) => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+
+    const gridSvg = [0, 0.2, 0.4, 0.6, 0.8, 1.0]
+      .map((lvl) => {
+        const y = yForVal(lvl).toFixed(1);
+        const dash = lvl === 0 ? '' : 'stroke-dasharray="3 3"';
+        const stroke = lvl === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)';
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${stroke}" stroke-width="1" ${dash} />
+          <text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${lvl.toFixed(3)}</text>
+        `;
+      })
+      .join('');
+
+    const barsSvg = [];
+    const xLabels = [];
+    for (let h = 0; h < 24; h++) {
+      const val = Number.isFinite(factors[h]) ? factors[h] : 1.0;
+      const cx = padL + (h + 0.5) * slotW;
+      const bx = cx - barW / 2;
+      const y = yForVal(val);
+      const bh = Math.max(0, padT + plotH - y);
+
+      if (bh > 0.5) {
+        barsSvg.push(`
+          <rect x="${bx.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#gridiqDampGrad)">
+            <title>${String(h).padStart(2, '0')}:00 — Factor: ${val.toFixed(3)}</title>
+          </rect>
+        `);
+      }
+
+      if (h % 3 === 0) {
+        xLabels.push(`
+          <line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" />
+          <text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>
+        `);
+      }
+    }
+
+    const dampedHrs = factors.filter((v) => v < 0.995).length;
+
+    return `
+      <div class="chart-card">
+        <div class="chart-header">
+          <span class="chart-title">Damping Factors</span>
+          <span class="var-pill var-neutral">${dampedHrs > 0 ? `${dampedHrs} shaded hrs active` : 'All 1.000 (Baseline)'}</span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+          <defs>
+            <linearGradient id="gridiqDampGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#00E5FF" stop-opacity="1" />
+              <stop offset="100%" stop-color="#005C97" stop-opacity="0.8" />
+            </linearGradient>
+          </defs>
+          ${gridSvg}
+          ${barsSvg.join('')}
+          ${xLabels.join('')}
+        </svg>
+      </div>
+    `;
+  }
+
+  _buildDampingChangesSvg(deltas) {
+    const W = 500;
+    const H = 190;
+    const padL = 48;
+    const padR = 12;
+    const padT = 14;
+    const padB = 26;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+    const slotW = plotW / 24;
+    const barW = slotW * 0.66;
+
+    const rawMin = Math.min(0, ...deltas);
+    const rawMax = Math.max(0, ...deltas);
+    const hasChanges = Math.max(Math.abs(rawMin), Math.abs(rawMax)) >= 0.0005;
+
+    let minY = rawMin;
+    let maxY = rawMax;
+    if (!hasChanges) {
+      minY = -0.01;
+      maxY = 0.05;
+    } else {
+      const span = Math.max(0.005, maxY - minY);
+      if (maxY > 0) maxY += span * 0.08;
+      else maxY = span * 0.15;
+      if (minY < 0) minY -= span * 0.08;
+      else minY = -span * 0.12;
+    }
+
+    const yForVal = (v) => padT + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * plotH;
+    const zeroY = yForVal(0);
+
+    const tickCount = 6;
+    const gridSvg = Array.from({ length: tickCount }, (_, i) => {
+      const val = minY + ((maxY - minY) * i) / (tickCount - 1);
+      const y = yForVal(val).toFixed(1);
+      return `
+        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.11)" stroke-width="1" stroke-dasharray="3 3" />
+        <text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${val.toFixed(3)}</text>
+      `;
+    }).join('');
+
+    const zeroLineSvg = `<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="rgba(255,255,255,0.32)" stroke-width="1" stroke-dasharray="3 3" />`;
+
+    const barsSvg = [];
+    const xLabels = [];
+    for (let h = 0; h < 24; h++) {
+      const val = Number.isFinite(deltas[h]) ? deltas[h] : 0;
+      const cx = padL + (h + 0.5) * slotW;
+      const bx = cx - barW / 2;
+
+      if (Math.abs(val) >= 0.0005) {
+        const yVal = yForVal(val);
+        const isPos = val > 0;
+        const rectY = isPos ? Math.min(yVal, zeroY - 2) : zeroY;
+        const rectH = Math.max(2, Math.abs(zeroY - yVal));
+        const fill = isPos ? '#4CAF50' : '#EF5350';
+        const sign = isPos ? '+' : '';
+        barsSvg.push(`
+          <rect x="${bx.toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="3" fill="${fill}">
+            <title>${String(h).padStart(2, '0')}:00 — Change: ${sign}${val.toFixed(3)}</title>
+          </rect>
+        `);
+      }
+
+      if (h % 3 === 0) {
+        xLabels.push(`
+          <line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" />
+          <text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>
+        `);
+      }
+    }
+
+    const posCnt = deltas.filter((v) => v >= 0.0005).length;
+    const negCnt = deltas.filter((v) => v <= -0.0005).length;
+    const summaryText = hasChanges ? `+${posCnt} / -${negCnt} hrs adjusted` : 'No recent adjustments';
+
+    return `
+      <div class="chart-card">
+        <div class="chart-header">
+          <span class="chart-title">Damping Changes</span>
+          <div class="chart-legend">
+            <span class="leg"><i style="background:#4CAF50"></i>Increase</span>
+            <span class="leg"><i style="background:#EF5350"></i>Decrease</span>
+            <span class="var-pill var-neutral">${summaryText}</span>
+          </div>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+          ${gridSvg}
+          ${zeroLineSvg}
+          ${barsSvg.join('')}
+          ${xLabels.join('')}
+        </svg>
+      </div>
+    `;
+  }
+
+  _renderSolarTab() {
+    const { factors, deltas } = this._getDampingTelemetry();
+    const dampingStatus = this._str('solar_damping_status', 'Ready');
+    const completedDays = this._attr('solar_damping_status', 'completed_days', null);
+    const lastUpdated = this._attr('solar_damping_status', 'last_updated', null);
+
+    const dampingWriteOn = this._isOn('damping_write_enable');
+    const dampHist = this._num('damping_history', 10);
+    const dampScale = this._num('damping_delta_scale', 0.33);
+
+    const pollKey = (this._wsMeta && this._wsMeta.solcast_poll_interval) || 'disabled';
+    const pollLabel = SOLCAST_POLL_LABELS[pollKey] || pollKey;
+
+    const pvDaily = this._num('pv_daily', 0);
+    const solcastToday = this._num('solcast_today', 0);
+    const minFactor = Math.min(...factors);
+    const minFactorHr = factors.indexOf(minFactor);
+
+    return `
+      <div class="live-layout">
+        <div class="live-left">
+          <div class="hero-card">
+            <div class="hero-top">
+              <div>
+                <div class="hero-eyebrow">SOLCAST ADAPTIVE DAMPING</div>
+                <div class="hero-soc" style="font-size:24px;">${dampingStatus}</div>
+              </div>
+              <div class="hero-pills">
+                <div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}">
+                  <span class="pill-pulse"></span>
+                  ${dampingWriteOn ? 'API Write ON' : 'Local Only'}
+                </div>
+              </div>
+            </div>
+
+            <div class="hero-footer" style="margin-top:12px;">
+              <span>Forecast Poll: <strong>${pollLabel}</strong></span>
+              ${completedDays !== null ? `<span>History: <strong>${completedDays}d</strong></span>` : ''}
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-tile">
+              <div class="stat-label">TODAY SOLAR VS FORECAST</div>
+              <div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div>
+              <div class="stat-sub">Solcast Today: <strong>${solcastToday.toFixed(1)} kWh</strong></div>
+            </div>
+
+            <div class="stat-tile">
+              <div class="stat-label">PEAK SHADING FACTOR</div>
+              <div class="stat-val cyan">${minFactor.toFixed(3)}</div>
+              <div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'}</div>
+            </div>
+          </div>
+
+          <div class="sec-head">Solcast Damping Controls</div>
+          <div class="solar-controls-stack">
+            <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable"
+                 data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
+              <div>
+                <div class="ctrl-title">Solcast API Write</div>
+                <div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div>
+              </div>
+              <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
+            </div>
+
+            <div class="ctrl-box">
+              <div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div>
+              <input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" />
+            </div>
+
+            <div class="ctrl-box">
+              <div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div>
+              <input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" />
+            </div>
+
+            <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="pyscript.adaptivedamping_update" data-label="Tune Solcast"
+                    data-tip="Recalculates 24-hour Solcast damping factors from completed PV history immediately.">
+              <span class="act-icon" style="color:#FFC107">
+                <svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg>
+              </span>
+              <span class="act-lbl">Tune Solcast</span>
+            </button>
+          </div>
+
+          ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${String(lastUpdated)}</strong></span></div>` : ''}
+        </div>
+
+        <div class="live-right">
+          ${this._buildDampingFactorsSvg(factors)}
+          ${this._buildDampingChangesSvg(deltas)}
+        </div>
+      </div>
+    `;
+  }
+
   _renderLiveTab() {
     const variance = this._getBatteryVariance();
     const soc = variance.actualSoc;
@@ -1870,7 +2199,6 @@ class GridIQCard extends GridIQBaseElement {
   _renderControlsTab() {
     const dispatcherOn = this._isOn('dispatcher_enable');
     const offGridOn = this._isOn('off_grid_idle_enable');
-    const dampingWriteOn = this._isOn('damping_write_enable');
     const hpState = this._st('hp_quarantine');
     const hasHpQuarantine = Boolean(hpState && hpState.state !== 'unavailable');
     const quarantineOn = this._isOn('hp_quarantine');
@@ -1913,7 +2241,6 @@ class GridIQCard extends GridIQBaseElement {
       { btnKey: 'btn_dispatch_now', svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated Modbus commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
       { btnKey: 'btn_calc_target', svc: 'pyscript.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
       { btnKey: 'btn_find_kernel', svc: 'pyscript.find_best_kernel', label: 'Find Kernel', color: '#CE93D8', tip: 'Runs the flat-export solar spreading optimizer.', svg: '<svg viewBox="0 0 24 24"><path d="M3 17h2c2.5 0 3.5-8 7-8s4.5 8 7 8h2v2h-2c-3.8 0-4.8-8-7-8s-3.2 8-7 8H3v-2z"/></svg>' },
-      { btnKey: 'btn_tune_solcast', svc: 'pyscript.adaptivedamping_update', label: 'Tune Solcast', color: '#FFC107', tip: 'Recalculates hourly Solcast PV damping factors.', svg: '<svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg>' },
       { btnKey: 'btn_run_tariff_sim', svc: 'pyscript.run_comprehensive_tariff_simulation', label: 'Run Tariff Sim', color: '#00E676', tip: 'Re-runs the 48-hour dynamic programming simulation across all 3 tariff tracks.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
     ];
 
@@ -1934,8 +2261,6 @@ class GridIQCard extends GridIQBaseElement {
     const confBias = this._num('confidence_bias', 50);
     const optExp = this._num('opt_weight_export', 4.0);
     const optSoc = this._num('opt_weight_soc', 1.0);
-    const dampHist = this._num('damping_history', 10);
-    const dampScale = this._num('damping_delta_scale', 0.33);
 
     return `
       <div class="sec-head">Master Control</div>
@@ -2079,7 +2404,7 @@ class GridIQCard extends GridIQBaseElement {
         </div>
       </div>
 
-      <div class="sec-head">Planner Tuning, Spread Optimizer & Solcast Damping</div>
+      <div class="sec-head">Planner Tuning & Spread Optimizer</div>
       <div class="sliders-grid-3">
         <div class="ctrl-box">
           <div class="slider-top"><span class="ctrl-label">Charge Confidence Bias</span><span class="slider-val teal" data-fmt="raw">${confBias.toFixed(0)}</span></div>
@@ -2092,18 +2417,6 @@ class GridIQCard extends GridIQBaseElement {
         <div class="ctrl-box">
           <div class="slider-top"><span class="ctrl-label">Optimizer Min SoC Priority</span><span class="slider-val green" data-fmt="dec">${optSoc.toFixed(1)}</span></div>
           <input type="range" min="0" max="20" step="0.5" value="${optSoc}" data-slider="opt_weight_soc" />
-        </div>
-        <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable">
-          <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing to Solcast' : 'Read-only test mode'}</div></div>
-          <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div>
-          <input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" />
-        </div>
-        <div class="ctrl-box">
-          <div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div>
-          <input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" />
         </div>
       </div>
 
@@ -2126,10 +2439,16 @@ class GridIQCard extends GridIQBaseElement {
   _render() {
     if (!this.shadowRoot) return;
     const title = this._config.title || 'GridIQ';
+    const solcastEnabled = this._isSolcastEnabled();
+
+    if (!solcastEnabled && this._activeTab === 'solar') {
+      this._activeTab = 'live';
+    }
 
     let bodyHtml = '';
     if (this._activeTab === 'live') bodyHtml = this._renderLiveTab();
     else if (this._activeTab === 'agenda') bodyHtml = this._renderAgendaTab();
+    else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
     else bodyHtml = this._renderControlsTab();
 
     this.shadowRoot.innerHTML = `
@@ -2143,6 +2462,11 @@ class GridIQCard extends GridIQBaseElement {
           <div class="tabs">
             <button class="tab-btn ${this._activeTab === 'live' ? 'active' : ''}" data-tab="live">Live</button>
             <button class="tab-btn ${this._activeTab === 'agenda' ? 'active' : ''}" data-tab="agenda">Agenda</button>
+            ${
+              solcastEnabled
+                ? `<button class="tab-btn ${this._activeTab === 'solar' ? 'active' : ''}" data-tab="solar">Solar</button>`
+                : ''
+            }
             <button class="tab-btn ${this._activeTab === 'controls' ? 'active' : ''}" data-tab="controls">Controls</button>
           </div>
         </div>
