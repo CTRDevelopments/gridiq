@@ -112,6 +112,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "overnight_target_soc": "overnight_target",
     "tariff_comparison_simulator": "simulator_sensor",
     "daily_energy_hourly_usage": "daily_usage_hourly",
+    "solar_damping_status": "solar_damping_status",
     "active_import_rate": "active_import_rate",
     "active_export_rate": "active_export_rate",
     "daily_electricity_spend": "actual_spend_today",
@@ -253,6 +254,17 @@ def _ws_get_config(
         rooms.append({"name": short_name, "entity": str(room_eid)})
 
     storage_data = coordinator.storage.data
+    raw_factors = (
+        storage_data.get("damping_factors")
+        if storage_data.get("damping_factors") is not None
+        else storage_data.get("solcast_damping_factors")
+    )
+    raw_deltas = (
+        storage_data.get("damping_deltas")
+        if storage_data.get("damping_deltas") is not None
+        else storage_data.get("solcast_damping_deltas")
+    )
+
     connection.send_result(
         msg["id"],
         {
@@ -269,6 +281,9 @@ def _ws_get_config(
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
             "cal_test_active": bool(coordinator.controls.get("cal_test_active", False)),
+            "solcast_poll_interval": coordinator.solcast_poll_interval,
+            "damping_factors": list(raw_factors) if raw_factors else [1.0] * 24,
+            "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
     )
 
