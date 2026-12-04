@@ -393,11 +393,17 @@ def _execute_simulation_worker(
 
     state_step = 2.0
     num_states = int(battery_capacity_kwh / state_step) + 1
-    export_actions = [0.0, 5.0, 10.0]
     peak_charge_actions = sorted(
-        {round(-max_charge_rate_kw, 1), round(-max_charge_rate_kw / 2.0, 1)}
+        {
+            round(-max_charge_rate_kw, 1),
+            round(-max_charge_rate_kw / 2.0, 1),
+            round(-max(1.0, max_charge_rate_kw / 4.0), 1),
+        }
     )
     peak_cap_kwh = min(battery_capacity_kwh, max(target_charge_kwh, 0.95 * battery_capacity_kwh))
+    max_peak_lim_pct = min(
+        100, max(95, int(round((peak_cap_kwh / battery_capacity_kwh) * 100.0)))
+    )
 
     margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
     break_even_export_p = (go_offpeak_p / efficiency_loss) * 1.05
@@ -668,7 +674,7 @@ def _execute_simulation_worker(
         active_kw = export_kw_actual if export_kw_actual > 0.0 else charge_kw_actual
 
         end_soc_pct = round((soc_track3 / battery_capacity_kwh) * 100.0, 1)
-        snapped_peak_lim = min(95, max(20, int(((end_soc_pct + 4.9) // 5) * 5)))
+        snapped_peak_lim = min(max_peak_lim_pct, max(20, int(((end_soc_pct + 4.9) // 5) * 5)))
 
         if is_free:
             limit_val: int | str = 100
@@ -697,8 +703,9 @@ def _execute_simulation_worker(
         )
         t3_power.append([epoch_ms, round((grid_exp * 2.0) - (grid_imp * 2.0), 2)])
         t3_charge_sched.append([epoch_ms, charge_kw_actual if act_chg > 0.05 else 0.0])
-        # BUGFIX: Only record actual discharge/export kW here (never charge kW)
-        t3_export_sched.append([epoch_ms, round(-export_kw_actual, 1) if export_kw_actual >= 1.0 else 0.0])
+        t3_export_sched.append(
+            [epoch_ms, round(-export_kw_actual, 1) if export_kw_actual >= 1.0 else 0.0]
+        )
 
     # Ground-Truth Anchoring & Cumulative Ledgers
     def compile_ledgers(
@@ -804,7 +811,7 @@ async def async_run_simulation(
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
     efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
-    peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_charge", True))
+    peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
 
     floor_pct = float(controls.get("min_target_soc", 20.0))
@@ -816,8 +823,10 @@ async def async_run_simulation(
     live_start_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
 
-    actual_spend_gbp = coordinator.get_float(CONF_ACTUAL_SPEND_TODAY, 0.0)
-    actual_rebate_gbp = coordinator.get_float(CONF_ACTUAL_REBATE_TODAY, 0.0)
+    native_spend = float(coordinator.data.get("daily_electricity_spend", 0.0) or 0.0)
+    native_rebate = float(coordinator.data.get("daily_electricity_rebate", 0.0) or 0.0)
+    actual_spend_gbp = coordinator.get_float(CONF_ACTUAL_SPEND_TODAY, native_spend)
+    actual_rebate_gbp = coordinator.get_float(CONF_ACTUAL_REBATE_TODAY, native_rebate)
 
     # Free Energy sessions
     free_sessions = extract_free_energy_sessions(coordinator)
@@ -987,6 +996,7 @@ async def async_run_simulation(
         "last_recalculated": now.strftime("%H:%M"),
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,
+        "peak_arbitrage_enabled": peak_arbitrage_enabled,
         "has_tomorrow_export_rates": has_tomorrow_exp,
         "has_tomorrow_import_rates": has_tomorrow_imp,
         "free_energy_sessions_count": len(free_sessions),
