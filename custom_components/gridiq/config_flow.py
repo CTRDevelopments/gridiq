@@ -44,6 +44,7 @@ from .const import (
     CONF_PV_DAILY,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
+    CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     CONF_VEBUS_SLAVE_ID,
@@ -51,6 +52,12 @@ from .const import (
     DOMAIN,
     PHASE_SINGLE,
     PHASE_THREE,
+    SOLCAST_POLL_2H_DAYLIGHT,
+    SOLCAST_POLL_30M,
+    SOLCAST_POLL_4H_DAYLIGHT,
+    SOLCAST_POLL_DISABLED,
+    SOLCAST_POLL_HOURLY_30,
+    SOLCAST_POLL_HOURLY_DAYLIGHT,
 )
 
 
@@ -143,13 +150,48 @@ def _three_phase_schema(defaults: dict[str, Any]) -> vol.Schema:
 
 def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
     schema: dict[Any, Any] = {
-        vol.Required(
-            CONF_SOLCAST_TODAY, default=defaults.get(CONF_SOLCAST_TODAY, vol.UNDEFINED)
+        vol.Optional(
+            CONF_SOLCAST_TODAY,
+            description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
         ): _entity_sel("sensor"),
         vol.Optional(
             CONF_SOLCAST_TOMORROW,
             description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
         ): _entity_sel("sensor"),
+        vol.Optional(
+            CONF_SOLCAST_POLL_INTERVAL,
+            default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    {
+                        "value": SOLCAST_POLL_DISABLED,
+                        "label": "Disabled (Use Solcast Auto-Update)",
+                    },
+                    {
+                        "value": SOLCAST_POLL_30M,
+                        "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
+                    },
+                    {
+                        "value": SOLCAST_POLL_HOURLY_30,
+                        "label": "Hourly at :30 (24 calls/day)",
+                    },
+                    {
+                        "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
+                        "label": "Hourly at :30 (Daylight Only)",
+                    },
+                    {
+                        "value": SOLCAST_POLL_2H_DAYLIGHT,
+                        "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
+                    },
+                    {
+                        "value": SOLCAST_POLL_4H_DAYLIGHT,
+                        "label": "Every 4 Hours at :30 (Daylight Only)",
+                    },
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
         vol.Optional(
             CONF_AGILE_IMPORT_RATES,
             description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
@@ -357,6 +399,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._store_step(
                 user_input,
                 (
+                    CONF_SOLCAST_TODAY,
                     CONF_SOLCAST_TOMORROW,
                     CONF_AGILE_IMPORT_RATES,
                     CONF_AGILE_EXPORT_RATES,
