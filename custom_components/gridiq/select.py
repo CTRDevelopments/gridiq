@@ -14,6 +14,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, ROOM_MOD_MODES, STRATEGIES
 from .coordinator import GridIQCoordinator
 
+ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+
 
 @dataclass(frozen=True, kw_only=True)
 class GridIQSelectDescription(SelectEntityDescription):
@@ -42,6 +44,14 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         options=["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"],
         control_key="victron_mode",
         default_option="3 - On",
+    ),
+    GridIQSelectDescription(
+        key="ess_min_soc",
+        name="Victron ESS Minimum SoC",
+        icon="mdi:battery-lock",
+        options=ESS_MIN_SOC_OPTIONS,
+        control_key="ess_min_soc",
+        default_option="10%",
     ),
     GridIQSelectDescription(
         key="hp_room_temp_mod",
@@ -94,9 +104,21 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
-        self._attr_current_option = str(
+        self._fallback_option = str(
             coordinator.controls.get(description.control_key, description.default_option)
         )
+
+    @property
+    def current_option(self) -> str | None:
+        """Reflect live coordinator control value so automated & manual changes stay synced."""
+        val = str(
+            self.coordinator.controls.get(
+                self.entity_description.control_key, self._fallback_option
+            )
+        )
+        if val in (self.entity_description.options or []):
+            return val
+        return self._fallback_option
 
     async def async_added_to_hass(self) -> None:
         """Restore previous selected option on Home Assistant restart."""
@@ -106,15 +128,36 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             last_state is not None
             and last_state.state in (self.entity_description.options or [])
         ):
-            self._attr_current_option = last_state.state
+            self._fallback_option = last_state.state
         self.coordinator.controls[self.entity_description.control_key] = (
-            self._attr_current_option
+            self._fallback_option
         )
 
     async def async_select_option(self, option: str) -> None:
-        """Change the selected option."""
-        self._attr_current_option = option
+        """Change the selected option and dispatch direct Modbus overrides when applicable."""
+        self._fallback_option = option
         self.coordinator.controls[self.entity_description.control_key] = option
         self.async_write_ha_state()
+
+        if self.entity_description.key == "victron_mode":
+            try:
+                mode_int = int(option.split("-", 1)[0].strip())
+            except (ValueError, IndexError):
+                return
+            from .engines.dispatcher import async_write_manual_vebus_mode
+
+            await async_write_manual_vebus_mode(self.coordinator, mode_int)
+            return
+
+        if self.entity_description.key == "ess_min_soc":
+            try:
+                soc_pct = float(option.replace("%", "").strip())
+            except ValueError:
+                return
+            from .engines.dispatcher import async_write_manual_min_soc
+
+            await async_write_manual_min_soc(self.coordinator, soc_pct)
+            return
+
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
