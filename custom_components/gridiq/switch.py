@@ -25,6 +25,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     default_on: bool = False
     requires_hp: bool = False
     trigger_dispatch: bool = False
+    trigger_simulation: bool = False
 
 
 SWITCHES: tuple[GridIQSwitchDescription, ...] = (
@@ -44,12 +45,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         default_on=False,
         trigger_dispatch=True,
     ),
-    GridIQSwitchEntityDescription(
-        key="peak_arbitrage_charge",
+    GridIQSwitchDescription(
+        key="peak_arbitrage_topup",
         name="Peak Arbitrage Top-Up",
         icon="mdi:battery-charging-high",
-        control_key="peak_arbitrage_charge",
-        triggers_simulation=True,
+        control_key="peak_arbitrage_topup",
+        default_on=False,
+        trigger_simulation=True,
+        trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
         key="solcast_api_write",
@@ -149,6 +152,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self._attr_is_on = True
         self.coordinator.controls[self.entity_description.control_key] = True
         self.async_write_ha_state()
+        if self.entity_description.trigger_simulation:
+            await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
 
@@ -157,5 +162,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self._attr_is_on = False
         self.coordinator.controls[self.entity_description.control_key] = False
         self.async_write_ha_state()
+        if self.entity_description.trigger_simulation:
+            await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
