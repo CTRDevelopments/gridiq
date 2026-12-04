@@ -36,6 +36,8 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PHASE_MODE,
+    CONF_SOLCAST_POLL_INTERVAL,
+    CONF_SOLCAST_TODAY,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     DEFAULT_BATTERY_SIZE_KWH,
     DEFAULT_CONFIDENCE_BIAS,
@@ -64,6 +66,12 @@ from .const import (
     DOMAIN,
     PHASE_THREE,
     ROOM_MOD_MODES,
+    SOLCAST_POLL_2H_DAYLIGHT,
+    SOLCAST_POLL_30M,
+    SOLCAST_POLL_4H_DAYLIGHT,
+    SOLCAST_POLL_DISABLED,
+    SOLCAST_POLL_HOURLY_30,
+    SOLCAST_POLL_HOURLY_DAYLIGHT,
     STRATEGIES,
     VERSION,
 )
@@ -181,7 +189,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "soc_forecast_attrs": {},
             "solar_spreading_kw": 0.0,
             "solar_spreading_attrs": {},
-            "adaptivedamping_status": "Ready",
+            "adaptivedamping_status": "Ready" if self.solcast_enabled else "Disabled",
             "adaptivedamping_attrs": {},
             "daily_usage_today_kwh": 0.0,
             "daily_usage_attrs": {
@@ -245,6 +253,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def heat_pump_enabled(self) -> bool:
         """Return True if heat pump & thermal modeling module is enabled."""
         return bool(self.config.get(CONF_ENABLE_HEAT_PUMP, False))
+
+    @property
+    def solcast_enabled(self) -> bool:
+        """Return True when a Solcast Today forecast sensor is configured."""
+        return bool(self.get_entity_id(CONF_SOLCAST_TODAY))
+
+    @property
+    def solcast_poll_interval(self) -> str:
+        """Return configured Solcast forecast polling schedule."""
+        return str(self.config.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED))
 
     # -------------------------------------------------------------------------
     # SAFE ENTITY TELEMETRY READERS
@@ -338,7 +356,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             l3 = abs(self.get_power_kw(CONF_PHASE_L3, 0.0))
             return max(l1, l2, l3), {"L1": round(l1, 2), "L2": round(l2, 2), "L3": round(l3, 2)}
 
-        # Single-phase household: evaluate total home/grid load on L1
         total_kw = max(
             abs(self.get_power_kw(CONF_HOME_POWER, 0.0)),
             abs(self.get_power_kw(CONF_GRID_POWER, 0.0)),
@@ -398,13 +415,48 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # Subscribe to live grid power for trapezoidal fallback only when a daily meter is missing
         if not import_meter_eid or not export_meter_eid:
             grid_power_eid = self.get_entity_id(CONF_GRID_POWER)
             if grid_power_eid:
                 self._unsubs.append(
                     async_track_state_change_event(
                         self.hass, [grid_power_eid], self._handle_billing_power_trigger
+                    )
+                )
+
+        # 1d. Optional native Solcast forecast polling schedule
+        if self.solcast_enabled:
+            poll_mode = self.solcast_poll_interval
+            if poll_mode == SOLCAST_POLL_30M:
+                self._unsubs.append(
+                    async_track_time_change(
+                        self.hass, self._handle_solcast_poll, minute=[0, 30], second=0
+                    )
+                )
+            elif poll_mode in (SOLCAST_POLL_HOURLY_30, SOLCAST_POLL_HOURLY_DAYLIGHT):
+                self._unsubs.append(
+                    async_track_time_change(
+                        self.hass, self._handle_solcast_poll, minute=30, second=0
+                    )
+                )
+            elif poll_mode == SOLCAST_POLL_2H_DAYLIGHT:
+                self._unsubs.append(
+                    async_track_time_change(
+                        self.hass,
+                        self._handle_solcast_poll,
+                        hour=list(range(0, 24, 2)),
+                        minute=30,
+                        second=0,
+                    )
+                )
+            elif poll_mode == SOLCAST_POLL_4H_DAYLIGHT:
+                self._unsubs.append(
+                    async_track_time_change(
+                        self.hass,
+                        self._handle_solcast_poll,
+                        hour=list(range(0, 24, 4)),
+                        minute=30,
+                        second=0,
                     )
                 )
 
@@ -520,6 +572,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data(self.data)
 
     @callback
+    def _handle_solcast_poll(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_poll_solcast_forecasts())
+
+    @callback
     def _handle_phase_state_trigger(self, event: Event) -> None:
         max_phase_kw, _ = self.get_max_phase_kw()
         now = dt_util.utcnow()
@@ -589,7 +645,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_midnight_cycle(self) -> None:
         await self.async_update_billing()
-        await self.async_update_solar_damping()
+        if self.solcast_enabled:
+            await self.async_update_solar_damping()
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
         self.async_set_updated_data(self.data)
@@ -634,13 +691,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Integrate net household load and snapshot PV/Solcast history."""
         now = dt_util.now().replace(tzinfo=None)
 
-        # Snapshot live PV cumulative total and matching Solcast forecast
-        try:
-            from .engines.solar_damping import record_hourly_pv_snapshot
+        # Snapshot live PV cumulative total and matching Solcast forecast only when Solcast is active
+        if self.solcast_enabled:
+            try:
+                from .engines.solar_damping import record_hourly_pv_snapshot
 
-            record_hourly_pv_snapshot(self, now)
-        except ImportError:
-            _LOGGER.debug("GridIQ solar damping engine module not yet installed")
+                record_hourly_pv_snapshot(self, now)
+            except ImportError:
+                _LOGGER.debug("GridIQ solar damping engine module not yet installed")
 
         gross_home_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
         ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
@@ -684,6 +742,32 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -------------------------------------------------------------------------
     # ENGINE HOOKS (DELEGATE TO engines/*.py)
     # -------------------------------------------------------------------------
+    async def async_poll_solcast_forecasts(self, force: bool = False) -> None:
+        """Poll fresh forecasts from the Solcast integration when scheduled."""
+        if not self.solcast_enabled:
+            return
+
+        poll_mode = self.solcast_poll_interval
+        if not force and poll_mode == SOLCAST_POLL_DISABLED:
+            return
+
+        if not force and poll_mode.endswith("_daylight"):
+            sun_state = self.hass.states.get("sun.sun")
+            if sun_state is not None and sun_state.state != "above_horizon":
+                return
+
+        if not self.hass.services.has_service("solcast_solar", "update_forecasts"):
+            _LOGGER.debug("solcast_solar.update_forecasts service not available; skipping poll")
+            return
+
+        try:
+            await self.hass.services.async_call(
+                "solcast_solar", "update_forecasts", {}, blocking=True
+            )
+            _LOGGER.debug("GridIQ polled solcast_solar.update_forecasts (%s)", poll_mode)
+        except Exception as err:
+            _LOGGER.warning("Failed to poll Solcast forecasts: %s", err)
+
     async def async_update_billing(self, settle_previous_rates: bool = False) -> None:
         """Update live import/export rates and integrate daily spend, rebate, and net cost."""
         async with self._billing_lock:
@@ -741,6 +825,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_update_solar_damping(self) -> None:
         """Recalculate hourly Solcast damping multipliers."""
+        if not self.solcast_enabled:
+            return
         try:
             from .engines.solar_damping import async_recalculate_damping
 
