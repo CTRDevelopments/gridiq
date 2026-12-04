@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.2 / Integration v0.2.3)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.3 / Integration v0.2.7)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -72,7 +72,7 @@ const GRIDIQ_DEFAULTS = {
     damping_history: 'input_number.adaptivedamping_history',
     damping_delta_scale: 'input_number.adaptivedamping_delta_scale',
 
-    // Thermal & Heat Pump Telemetry (Used by gridiq-thermal-card)
+    // Thermal & Heat Pump Telemetry (Used by both cards)
     indoor_temp: 'sensor.average_indoor_temperature',
     outdoor_temp: 'sensor.outdoor_temperature_temperature',
     active_target_temp: 'sensor.active_target_temperature',
@@ -149,6 +149,8 @@ class GridIQBaseElement extends HTMLElement {
     this._wsLoading = false;
     this._nativeMode = false;
     this._wsMeta = {};
+    this._wsError = null;
+    this._wsRetries = 0;
   }
 
   async _fetchIntegrationConfig() {
@@ -162,6 +164,7 @@ class GridIQBaseElement extends HTMLElement {
       const res = await this._hass.callWS(payload);
       if (res && res.entities) {
         this._nativeMode = true;
+        this._wsError = null;
         this._wsMeta = res;
         // Native mode uses config_flow + Entity Registry mappings, with explicit YAML overrides winning
         this._config = {
@@ -172,15 +175,36 @@ class GridIQBaseElement extends HTMLElement {
           },
           rooms: this._userYamlRooms !== null ? this._userYamlRooms : (res.rooms || []),
         };
+        this._wsLoaded = true;
+        this._wsLoading = false;
+
+        // Re-query history and hourly solar using the newly discovered native entity IDs
+        if (typeof this._histLastFetchMs !== 'undefined') this._histLastFetchMs = 0;
+        if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
+        if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar();
+        if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory();
+
+        this._render();
+        return;
       }
-      this._wsLoaded = true;
-      this._wsLoading = false;
-      this._render();
+      this._wsError = 'empty_response';
     } catch (err) {
-      // Integration not configured yet -> gracefully stay in legacy/YAML fallback mode
-      this._wsLoaded = true;
-      this._wsLoading = false;
+      const code = err && err.code ? String(err.code) : '';
+      const msg = err && err.message ? String(err.message) : '';
+      this._wsError = [code, msg].filter(Boolean).join(': ') || String(err || 'ws_error');
+      console.warn('[GridIQ] gridiq/get_config failed; falling back to legacy defaults:', err);
     }
+
+    this._wsLoading = false;
+    if (this._wsRetries < 3) {
+      this._wsRetries += 1;
+      setTimeout(() => {
+        if (!this._nativeMode && this._hass) this._fetchIntegrationConfig();
+      }, 2500);
+    } else {
+      this._wsLoaded = true;
+    }
+    this._render();
   }
 
   _st(key) {
@@ -452,6 +476,7 @@ class GridIQBaseElement extends HTMLElement {
       }
       .var-ahead { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.45); }
       .var-behind { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
+      .var-hp { background: rgba(255, 112, 67, 0.16); color: #FFAB91; border: 1px solid rgba(255, 112, 67, 0.45); }
       .var-neutral { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); }
 
       /* Responsive Wide Layout */
@@ -858,6 +883,7 @@ class GridIQCard extends GridIQBaseElement {
     this._solarFetchedHour = -1;
     this._solarFetching = false;
 
+    this._hpHourlyArr = new Array(24).fill(0);
     this._actualSocPts = [];
     this._actualExportPts = [];
     this._histLastFetchMs = 0;
@@ -877,6 +903,8 @@ class GridIQCard extends GridIQBaseElement {
       entities: { ...GRIDIQ_DEFAULTS.entities, ...this._userYamlEntities },
     };
     this._wsLoaded = false;
+    this._wsRetries = 0;
+    this._wsError = null;
     this._render();
   }
 
@@ -904,7 +932,9 @@ class GridIQCard extends GridIQBaseElement {
     if (!this._hass || this._histFetching) return;
     const socEid = this._config.entities.battery_soc;
     const expEid = this._config.entities.dispatcher_sensor;
-    if (!socEid && !expEid) return;
+    const hpEid = this._config.entities.heat_pump_power;
+    const eids = [socEid, expEid, hpEid].filter(Boolean);
+    if (!eids.length) return;
 
     const now = new Date();
     const nowMs = now.getTime();
@@ -912,7 +942,6 @@ class GridIQCard extends GridIQBaseElement {
 
     this._histFetching = true;
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-    const eids = [socEid, expEid].filter(Boolean);
 
     try {
       const res = await this._hass.callWS({
@@ -943,6 +972,41 @@ class GridIQCard extends GridIQBaseElement {
           if (Number.isFinite(ts) && Number.isFinite(val) && ts >= startMs && ts <= nowMs) pts.push([ts, Math.max(0, val)]);
         });
         this._actualExportPts = pts;
+      }
+
+      if (hpEid && res && Array.isArray(res[hpEid])) {
+        const hpState = this._hass.states[hpEid];
+        const unit = String((hpState && hpState.attributes && hpState.attributes.unit_of_measurement) || '').trim().toLowerCase();
+        const toKw = (v) => {
+          if (unit === 'kw') return v;
+          if (unit === 'w') return v / 1000;
+          return Math.abs(v) > 50 ? v / 1000 : v;
+        };
+        const hpPts = [];
+        res[hpEid].forEach((item) => {
+          const ts = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const raw = parseFloat(item.s !== undefined ? item.s : item.state);
+          if (Number.isFinite(ts) && Number.isFinite(raw)) {
+            hpPts.push([ts, Math.max(0, toKw(raw))]);
+          }
+        });
+        const hpArr = new Array(24).fill(0);
+        for (let i = 0; i < hpPts.length; i++) {
+          let cur = Math.max(startMs, hpPts[i][0]);
+          const segEndAll = Math.min(nowMs, i + 1 < hpPts.length ? hpPts[i + 1][0] : nowMs);
+          const kw = hpPts[i][1];
+          if (kw <= 0 || cur >= segEndAll) continue;
+          while (cur < segEndAll) {
+            const d = new Date(cur);
+            const hr = d.getHours();
+            const nextHr = new Date(d.getFullYear(), d.getMonth(), d.getDate(), hr + 1, 0, 0, 0).getTime();
+            const chunkEnd = Math.min(segEndAll, nextHr);
+            if (chunkEnd <= cur) break;
+            hpArr[hr] += kw * ((chunkEnd - cur) / 3600000);
+            cur = chunkEnd;
+          }
+        }
+        this._hpHourlyArr = hpArr;
       }
 
       this._histLastFetchMs = Date.now();
@@ -1256,6 +1320,9 @@ class GridIQCard extends GridIQBaseElement {
     const now = new Date();
     const curHr = now.getHours();
     const hrFrac = now.getMinutes() / 60;
+    const todayY = now.getFullYear();
+    const todayM = now.getMonth();
+    const todayD = now.getDate();
 
     let rawUsage = this._attr('daily_usage_hourly', 'hourly_values', []);
     if (typeof rawUsage === 'string') {
@@ -1264,6 +1331,7 @@ class GridIQCard extends GridIQBaseElement {
     const actUsageArr = Array.isArray(rawUsage) ? rawUsage.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
 
     const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
+    const actHpArr = this._hpHourlyArr || new Array(24).fill(0);
 
     // Prefer native integration rolling_profile attribute; fall back to legacy input_number.*_soc
     const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
@@ -1276,20 +1344,46 @@ class GridIQCard extends GridIQBaseElement {
       solcastHourly[h] && solcastHourly[h].pv_estimate !== undefined ? Number(solcastHourly[h].pv_estimate) : 0
     );
 
+    // Predicted Heat Pump hourly electrical demand (kWh) from GridIQ thermal engine
+    const hpHourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
+    const predHpArr = new Array(24).fill(null);
+    hpHourlyData.forEach((row) => {
+      if (!row || !row.datetime) return;
+      const dt = new Date(row.datetime);
+      if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD) {
+        const hr = dt.getHours();
+        const val = Number(row.elec_demand_kwh);
+        if (Number.isFinite(val)) predHpArr[hr] = Math.max(0, val);
+      }
+    });
+
+    const hasHpFeature = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.heat_pump) : true;
+    const hasHpData =
+      hasHpFeature &&
+      (Boolean(this._st('heat_pump_power')) ||
+        predHpArr.some((v) => v !== null) ||
+        actHpArr.some((v) => v > 0.005));
+
     let actUsageToNow = 0;
     let predUsageToNow = 0;
     let predSolarToNow = 0;
+    let actHpToNow = 0;
 
     for (let h = 0; h <= curHr; h++) {
       const isCur = h === curHr;
       actUsageToNow += actUsageArr[h] || 0;
       predUsageToNow += (predUsageArr[h] || 0) * (isCur ? hrFrac : 1);
       predSolarToNow += (predSolarArr[h] || 0) * (isCur ? hrFrac : 1);
+      actHpToNow += actHpArr[h] || 0;
     }
 
     const actSolarToNow = this._num('pv_daily', 0);
     const usageDelta = actUsageToNow - predUsageToNow;
     const solarDelta = actSolarToNow - predSolarToNow;
+
+    const predHpAttrTotal = this._num('predicted_hp', 0);
+    const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
+    const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
 
     const usageAhead = usageDelta <= 0.15;
     const solarAhead = solarDelta >= -0.15;
@@ -1300,12 +1394,20 @@ class GridIQCard extends GridIQBaseElement {
 
     let maxVal = 1.5;
     for (let h = startHr; h <= endHr; h++) {
-      maxVal = Math.max(maxVal, actUsageArr[h] || 0, actSolarArr[h] || 0, predUsageArr[h] || 0, predSolarArr[h] || 0);
+      maxVal = Math.max(
+        maxVal,
+        actUsageArr[h] || 0,
+        actSolarArr[h] || 0,
+        predUsageArr[h] || 0,
+        predSolarArr[h] || 0,
+        hasHpData ? (actHpArr[h] || 0) : 0,
+        hasHpData && predHpArr[h] !== null ? predHpArr[h] : 0
+      );
     }
     maxVal = Math.ceil(maxVal * 10) / 10;
 
     const W = 500;
-    const H = 155;
+    const H = 160;
     const padL = 34;
     const padR = 14;
     const padT = 12;
@@ -1329,17 +1431,22 @@ class GridIQCard extends GridIQBaseElement {
     const barsSvg = [];
     const predUsageCoords = [];
     const predSolarCoords = [];
+    const predHpSegments = [];
+    let curHpSeg = [];
     const xLabels = [];
 
     for (let i = 0; i < numHrs; i++) {
       const h = startHr + i;
       const cx = padL + (i + 0.5) * slotW;
-      const singleBarW = Math.max(4, slotW * 0.34);
-      const loadX = cx - singleBarW - 1;
-      const solarX = cx + 1;
+      const singleBarW = hasHpData ? Math.max(3.5, slotW * 0.25) : Math.max(4, slotW * 0.34);
+      const barGap = 1.2;
+      const loadX = hasHpData ? cx - singleBarW * 1.5 - barGap : cx - singleBarW - 1;
+      const solarX = hasHpData ? cx - singleBarW * 0.5 : cx + 1;
+      const hpX = cx + singleBarW * 0.5 + barGap;
 
       const actU = actUsageArr[h] || 0;
       const actS = actSolarArr[h] || 0;
+      const actH = actHpArr[h] || 0;
       const predU = predUsageArr[h] || 0;
       const predS = predSolarArr[h] || 0;
       const prog = h < curHr ? 1.0 : Math.max(0.15, hrFrac);
@@ -1349,7 +1456,7 @@ class GridIQCard extends GridIQBaseElement {
         const bh = padT + plotH - y;
         const isOverLoad = actU > predU * prog * 1.05;
         const loadFill = isOverLoad ? 'rgba(255, 82, 82, 0.68)' : 'rgba(0, 230, 118, 0.50)';
-        barsSvg.push(`<rect x="${loadX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${loadFill}" />`);
+        barsSvg.push(`<rect x="${loadX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="${loadFill}" />`);
       }
 
       if (h <= curHr && actS > 0.005) {
@@ -1358,19 +1465,45 @@ class GridIQCard extends GridIQBaseElement {
         const isUnderSolar = actS < predS * prog * 0.90;
         const solarFill = isUnderSolar ? 'rgba(121, 134, 203, 0.78)' : 'rgba(255, 213, 79, 0.85)';
         const capColor = isUnderSolar ? '#9FA8DA' : '#00E676';
-        barsSvg.push(`<rect x="${solarX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${solarFill}" />`);
+        barsSvg.push(`<rect x="${solarX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="${solarFill}" />`);
         if (bh >= 3) {
           barsSvg.push(`<line x1="${solarX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(solarX + singleBarW).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${capColor}" stroke-width="2" />`);
         }
       }
 
+      if (hasHpData && h <= curHr && actH > 0.005) {
+        const y = yForVal(actH);
+        const bh = padT + plotH - y;
+        barsSvg.push(`<rect x="${hpX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="rgba(255, 112, 67, 0.85)" />`);
+      }
+
       predUsageCoords.push(`${cx.toFixed(1)},${yForVal(predU).toFixed(1)}`);
       predSolarCoords.push(`${cx.toFixed(1)},${yForVal(predS).toFixed(1)}`);
+
+      if (hasHpData) {
+        if (predHpArr[h] !== null) {
+          curHpSeg.push(`${cx.toFixed(1)},${yForVal(predHpArr[h]).toFixed(1)}`);
+        } else if (curHpSeg.length) {
+          predHpSegments.push(curHpSeg);
+          curHpSeg = [];
+        }
+      }
 
       if (h % 3 === 2 || h === 23) {
         xLabels.push(`<text x="${cx.toFixed(1)}" y="${H - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
       }
     }
+    if (curHpSeg.length) predHpSegments.push(curHpSeg);
+
+    const predHpLinesSvg = predHpSegments
+      .map((seg) => {
+        if (seg.length === 1) {
+          const [px, py] = seg[0].split(',');
+          return `<circle cx="${px}" cy="${py}" r="2.2" fill="#FF7043" />`;
+        }
+        return `<polyline points="${seg.join(' ')}" fill="none" stroke="#FF7043" stroke-width="2" stroke-linejoin="round" />`;
+      })
+      .join('');
 
     const usageSign = usageDelta > 0 ? '+' : '';
     const solarSign = solarDelta > 0 ? '+' : '';
@@ -1386,6 +1519,13 @@ class GridIQCard extends GridIQBaseElement {
             <span class="var-pill ${solarAhead ? 'var-ahead' : 'var-behind'}">
               PV: ${actSolarToNow.toFixed(1)}/${predSolarToNow.toFixed(1)} kWh (${solarSign}${solarDelta.toFixed(1)})
             </span>
+            ${
+              hasHpData
+                ? `<span class="var-pill var-hp" data-tip="Actual heat pump electricity used so far today vs. predicted full-day heat pump demand.">
+                    HP: ${actHpToNow.toFixed(1)}/${predHpTotal.toFixed(1)} kWh
+                  </span>`
+                : ''
+            }
           </div>
         </div>
         <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
@@ -1393,6 +1533,7 @@ class GridIQCard extends GridIQBaseElement {
           ${barsSvg.join('')}
           <polyline points="${predSolarCoords.join(' ')}" fill="none" stroke="#FFC107" stroke-width="1.8" stroke-dasharray="3 3" />
           <polyline points="${predUsageCoords.join(' ')}" fill="none" stroke="#42A5F5" stroke-width="2" />
+          ${predHpLinesSvg}
           ${xLabels.join('')}
         </svg>
         <div class="chart-legend" style="margin-top:5px;">
@@ -1400,8 +1541,10 @@ class GridIQCard extends GridIQBaseElement {
           <span class="leg"><i style="background:rgba(255,82,82,0.75)"></i>Load (Over)</span>
           <span class="leg"><i style="background:rgba(255,213,79,0.9);border-top:2px solid #00E676"></i>PV (Above)</span>
           <span class="leg"><i style="background:rgba(121,134,203,0.85);border-top:2px solid #9FA8DA"></i>PV (Below)</span>
+          ${hasHpData ? '<span class="leg"><i style="background:rgba(255,112,67,0.85)"></i>Actual HP</span>' : ''}
           <span class="leg"><i style="background:#42A5F5"></i>Pred Load</span>
           <span class="leg"><i style="background:#FFC107"></i>Pred PV</span>
+          ${hasHpData ? '<span class="leg"><i style="background:#FF7043"></i>Pred HP</span>' : ''}
         </div>
       </div>
     `;
@@ -1643,6 +1786,9 @@ class GridIQCard extends GridIQBaseElement {
     const gridPos = Math.round(this._num('grid_switch_position', 3));
     const modbusReg = this._str('modbus_register', '—');
     const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
+    const sourceDiag = this._nativeMode
+      ? '<span class="green">Native</span>'
+      : `<span class="red">Legacy Fallback${this._wsError ? ` (${this._wsError})` : ''}</span>`;
 
     return `
       <div class="ledger-strip">
@@ -1716,6 +1862,7 @@ class GridIQCard extends GridIQBaseElement {
         <span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span>
         <span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>
         <span>Sim Run: <strong>${lastCalc}</strong></span>
+        <span>Source: <strong>${sourceDiag}</strong></span>
       </div>
     `;
   }
@@ -2072,6 +2219,8 @@ class GridIQThermalCard extends GridIQBaseElement {
       rooms: this._userYamlRooms !== null ? this._userYamlRooms : [...GRIDIQ_DEFAULTS.rooms],
     };
     this._wsLoaded = false;
+    this._wsRetries = 0;
+    this._wsError = null;
     this._render();
   }
 
