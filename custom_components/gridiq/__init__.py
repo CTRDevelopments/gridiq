@@ -439,6 +439,75 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
         await coordinator.async_run_dispatcher()
         coordinator.async_set_updated_data(coordinator.data)
 
+    async def handle_seed_calibration_history(call: ServiceCall) -> None:
+        """One-off migration: import legacy Tau and Solar Gain runs into GridIQ storage."""
+        storage_data = coordinator.storage.data
+
+        tau_runs = call.data.get("tau_runs")
+        if not isinstance(tau_runs, list):
+            st_tau = hass.states.get("sensor.home_tau_history")
+            if st_tau is not None:
+                raw_tau = st_tau.attributes.get("runs")
+                if isinstance(raw_tau, list):
+                    tau_runs = raw_tau
+
+        solar_runs = call.data.get("solar_gain_runs")
+        if not isinstance(solar_runs, list):
+            st_sol = hass.states.get("sensor.home_solar_gain_history")
+            if st_sol is not None:
+                raw_sol = st_sol.attributes.get("runs")
+                if isinstance(raw_sol, list):
+                    solar_runs = raw_sol
+
+        imported_tau = 0
+        if isinstance(tau_runs, list) and tau_runs:
+            storage_data["tau_runs"] = list(tau_runs)
+            imported_tau = len(tau_runs)
+            taus = [
+                float(r["tau"])
+                for r in tau_runs
+                if isinstance(r, dict) and r.get("tau") is not None
+            ]
+            if taus:
+                avg_tau = round(sum(taus) / len(taus), 1)
+                storage_data["home_tau"] = avg_tau
+                if "home_tau" in coordinator.controls:
+                    coordinator.controls["home_tau"] = avg_tau
+
+        imported_solar = 0
+        if isinstance(solar_runs, list) and solar_runs:
+            storage_data["solar_gain_runs"] = list(solar_runs)
+            imported_solar = len(solar_runs)
+            gammas = [
+                float(r["measured_gamma"])
+                for r in solar_runs
+                if isinstance(r, dict) and r.get("measured_gamma") is not None
+            ]
+            if gammas:
+                avg_gamma = round(sum(gammas) / len(gammas), 1)
+                for key in ("solar_gain_coeff", "solar_gain_coefficient"):
+                    if key in storage_data or key == "solar_gain_coeff":
+                        storage_data[key] = avg_gamma
+                    if key in coordinator.data:
+                        coordinator.data[key] = avg_gamma
+
+        if imported_tau == 0 and imported_solar == 0:
+            _LOGGER.warning(
+                "gridiq.seed_calibration_history found no runs in legacy sensors or action data"
+            )
+            return
+
+        await coordinator.storage.async_save()
+        _LOGGER.info(
+            "Seeded GridIQ calibration history (%d Tau runs, %d Solar Gain runs)",
+            imported_tau,
+            imported_solar,
+        )
+
+        if coordinator.heat_pump_enabled:
+            await coordinator.async_predict_heatpump_load()
+        coordinator.async_set_updated_data(coordinator.data)
+
     services = {
         "dispatch_now": handle_dispatch,
         "calculate_overnight_target": handle_overnight,
@@ -449,6 +518,7 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
         "optimize_dhw": handle_dhw_sim,
         "boost_dhw": handle_dhw_boost,
         "seed_load_profile": handle_seed_load_profile,
+        "seed_calibration_history": handle_seed_calibration_history,
     }
     for srv_name, handler in services.items():
         hass.services.async_register(DOMAIN, srv_name, handler)
