@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.11 / Integration v0.2.14)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.12 / Integration v0.3.1)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -1016,6 +1016,40 @@ class GridIQBaseElement extends HTMLElement {
       .agenda-table td { padding: 6px 4px; border-top: 1px solid rgba(255,255,255,0.05); }
       .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 8px; }
       .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
+      .agenda-table tr.row-actual td {
+        background: rgba(0, 229, 255, 0.025);
+        opacity: 0.82;
+      }
+      .agenda-table tr.row-actual td:first-child {
+        border-left: 2px solid rgba(0, 229, 255, 0.65);
+        padding-left: 6px;
+      }
+      .agenda-table tr.row-divider-banner td {
+        padding: 4px 8px;
+        background: rgba(255, 214, 0, 0.07);
+        border-top: 1px solid rgba(255, 214, 0, 0.45);
+        border-bottom: 1px solid rgba(255, 214, 0, 0.22);
+        color: #FFE082;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.45px;
+        text-transform: uppercase;
+        text-align: center;
+      }
+      .act-tag {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 1px 3.5px;
+        border-radius: 4px;
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        text-transform: uppercase;
+        vertical-align: middle;
+        background: rgba(0, 229, 255, 0.14);
+        color: #84FFFF;
+        border: 1px solid rgba(0, 229, 255, 0.38);
+      }
       .mono { font-variant-numeric: tabular-nums; }
       .empty-row { text-align: center; padding: 18px; opacity: 0.6; }
       .badge { padding: 2px 5px; border-radius: 5px; font-size: 9.5px; font-weight: 600; }
@@ -3080,8 +3114,11 @@ class GridIQCard extends GridIQBaseElement {
     const t2Net = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
     const t3Net = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
     const testReplay = Boolean(this._attr('simulator_sensor', 'test_override_active', false));
+    const activeTrack = String(this._attr('simulator_sensor', 'active_track', 't3'));
+    const actualSlotsUsed = Number(this._attr('simulator_sensor', 'active_track_actual_slots_used', 0)) || 0;
 
     const isTomorrow = this._agendaHorizon === 'Tomorrow';
+    const isViewingActiveToday = !isTomorrow && !testReplay && this._agendaTrack === activeTrack;
     const plan = this._attr('simulator_sensor', `${this._agendaTrack}_plan${isTomorrow ? '_tomorrow' : ''}`, []) || [];
     const activeRows = plan.filter((r) => r && (r.state === '📥' || r.state === '📤'));
 
@@ -3090,6 +3127,37 @@ class GridIQCard extends GridIQBaseElement {
     const modbusReg = this._str('modbus_register', '—');
     const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
     const sourceDiag = this._nativeMode ? '<span class="green">Native</span>' : `<span class="red">Legacy Fallback${this._wsError ? ` (${this._wsError})` : ''}</span>`;
+
+    let dividerInserted = false;
+    const bodyRowsHtml = activeRows.length
+      ? activeRows.map((r) => {
+          const isActual = Boolean(r.actual);
+          let prefixDivider = '';
+          if (isViewingActiveToday && !dividerInserted && !isActual && actualSlotsUsed > 0) {
+            dividerInserted = true;
+            prefixDivider = `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live Forecast from ${lastCalc} ▼</td></tr>`;
+          }
+
+          const isFree = Number(r.import_p) === 0;
+          const isCharge = r.state === '📥';
+          const isPeakTopup = Boolean(r.peak_charge) && isCharge;
+          const winLabel = isFree ? 'Free' : isPeakTopup ? 'Peak Top-Up' : isCharge ? 'Off-Peak' : 'Peak';
+          const winClass = isFree ? 'badge-cyan' : isPeakTopup ? 'badge-amber' : isCharge ? 'badge-blue' : 'badge-purple';
+          const actLabel = isPeakTopup
+            ? `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`
+            : isCharge
+              ? 'Charge'
+              : `${Number(r.kw || 10).toFixed(1)}kW`;
+          const actCls = isPeakTopup ? 'amber' : isCharge ? 'green' : 'purple';
+          const costVal = Number(r.cost || 0);
+          const timeStr = String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
+          const actTitle = isActual
+            ? ` title="Metered Actual — Import: ${Number(r.actual_import_kwh || 0).toFixed(2)} kWh · Export: ${Number(r.actual_export_kwh || 0).toFixed(2)} kWh"`
+            : '';
+
+          return `${prefixDivider}<tr${isActual ? ' class="row-actual"' : ''}${actTitle}><td class="mono">${timeStr}${isActual ? '<span class="act-tag">ACT</span>' : ''}</td><td><span class="badge ${winClass}">${winLabel}</span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>`;
+        }).join('')
+      : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
 
     return `
       ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live Victron peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
@@ -3115,23 +3183,7 @@ class GridIQCard extends GridIQBaseElement {
       <div class="table-wrap">
         <table class="agenda-table">
           <thead><tr><th>Time</th><th>Window</th><th>Imp</th><th>Exp</th><th>Action</th><th>SoC</th><th>Slot</th><th>Total</th></tr></thead>
-          <tbody>
-            ${
-              activeRows.length
-                ? activeRows.map((r) => {
-                    const isFree = Number(r.import_p) === 0;
-                    const isCharge = r.state === '📥';
-                    const isPeakTopup = Boolean(r.peak_charge) && isCharge;
-                    const winLabel = isFree ? 'Free' : isPeakTopup ? 'Peak Top-Up' : isCharge ? 'Off-Peak' : 'Peak';
-                    const winClass = isFree ? 'badge-cyan' : isPeakTopup ? 'badge-amber' : isCharge ? 'badge-blue' : 'badge-purple';
-                    const actLabel = isPeakTopup ? `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}` : isCharge ? 'Charge' : `${Number(r.kw || 10).toFixed(1)}kW`;
-                    const actCls = isPeakTopup ? 'amber' : isCharge ? 'green' : 'purple';
-                    const costVal = Number(r.cost || 0);
-                    return `<tr><td class="mono">${String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '')}</td><td><span class="badge ${winClass}">${winLabel}</span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>`;
-                  }).join('')
-                : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`
-            }
-          </tbody>
+          <tbody>${bodyRowsHtml}</tbody>
         </table>
       </div>
 
@@ -3139,6 +3191,7 @@ class GridIQCard extends GridIQBaseElement {
         <span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span>
         <span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>
         <span>Sim Run: <strong>${lastCalc}</strong></span>
+        ${isViewingActiveToday && actualSlotsUsed > 0 ? `<span>Metered: <strong class="cyan">${actualSlotsUsed} slots</strong></span>` : ''}
         <span>Source: <strong>${sourceDiag}</strong></span>
       </div>
     `;
