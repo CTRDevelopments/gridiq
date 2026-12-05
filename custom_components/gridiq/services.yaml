@@ -16,7 +16,7 @@ seed_models:
       name: Solar Damping Factors (24h)
       description: >-
         24 hourly attenuation multipliers (0.0–1.0) for 00:00–23:00 as a YAML list,
-        comma-separated string, or hour map (e.g. {7: 0.65, 8: 0.80}).
+        comma-separated string, or {hour: factor} map (e.g. {7: 0.65, 8: 0.80}).
       required: false
       example: "[1, 1, 1, 1, 1, 1, 0.75, 0.82, 0.90, 1, 1, 1, 1, 1, 1, 1, 0.88, 0.70, 1, 1, 1, 1, 1, 1]"
       selector:
@@ -25,15 +25,27 @@ seed_models:
       name: Hourly Energy Usage Profile (24h, kWh/hr)
       description: >-
         24 hourly base household consumption values in kWh/hr (00:00–23:00) as a
-        YAML list, comma-separated string, or hour map.
+        YAML list, comma-separated string, or {hour: kWh} map.
       required: false
       example: "[0.4, 0.35, 0.35, 0.35, 0.35, 0.4, 0.8, 1.3, 1.1, 0.7, 0.6, 0.6, 0.8, 0.7, 0.6, 0.8, 1.4, 1.8, 1.9, 1.5, 1.2, 0.9, 0.6, 0.45]"
       selector:
         object:
+    seed_days:
+      name: Load Profile History Weight (Days)
+      description: Number of historical days to backfill when seeding hourly_load_profile.
+      required: false
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          unit_of_measurement: days
+          mode: box
     thermal_tau_hours:
       name: Thermal Time Constant (Tau)
       description: >-
-        Building cooling time constant in hours (typical range: 25–45h timber
+        Building passive cooling time constant in hours (typical: 25–45h timber
         frame, 50–80h cavity wall, 80–120h insulated masonry/UFH).
       required: false
       example: 85
@@ -46,9 +58,7 @@ seed_models:
           mode: box
     solar_gain_coeff:
       name: Passive Solar Gain Coefficient
-      description: >-
-        Free passive solar heat gain in Watts per kW of PV generation
-        (typical range: 150–600 W/kW).
+      description: Free passive solar heat gain in Watts per kW of PV generation (typical: 150–600 W/kW).
       required: false
       example: 330
       selector:
@@ -60,8 +70,7 @@ seed_models:
           mode: box
     design_htc:
       name: Design HTC (Heat Transfer Coefficient)
-      description: >-
-        Optional building heat-loss rate in W/K (Design Heat Loss W ÷ Design ΔT K).
+      description: Building heat-loss rate in W/K (Design Heat Loss W ÷ Design ΔT K).
       required: false
       example: 350
       selector:
@@ -73,19 +82,40 @@ seed_models:
           mode: box
     recalculate_now:
       name: Recalculate Plans Immediately
-      description: Re-run the tariff simulator and heat pump forecast after seeding.
+      description: Re-run forecasts, overnight target, tariff simulator, and dispatcher after seeding.
       required: false
       default: true
       selector:
         boolean:
 
-run_tariff_simulation:
-  name: Run Tariff Simulation
-  description: Run the 48-hour 3-track dynamic programming tariff simulator (with optional offline test spike replay when Dispatcher is paused).
+dispatch_now:
+  name: Dispatch Now
+  description: Evaluate battery SoC, tariffs, and phase loads and write updated inverter commands immediately.
   fields:
     entry_id:
       name: GridIQ Hub
-      description: Optional target GridIQ config entry.
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+calculate_overnight_target:
+  name: Calculate Overnight Target
+  description: Recalculate tonight's off-peak battery charge target SoC (%).
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+run_tariff_simulation:
+  name: Run Tariff Simulation
+  description: Run the 48-hour 3-track dynamic programming tariff simulator.
+  fields:
+    entry_id:
+      name: GridIQ Hub
       required: false
       selector:
         config_entry:
@@ -99,7 +129,113 @@ run_tariff_simulation:
         boolean:
     override_export_rates:
       name: Override Export Rates
-      description: Optional custom export rates in p/kWh (dict of HH:MM -> pence, or 48-slot list).
+      description: Custom export rates in p/kWh (dict of HH:MM -> pence, or 48-slot list).
+      required: false
+      selector:
+        object:
+
+find_best_kernel:
+  name: Find Best Spread Kernel
+  description: Run the flat-export solar spreading optimizer.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+tune_solcast:
+  name: Tune Solcast Damping
+  description: Recalculate 24-hour Solcast damping factors from recorded PV history.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+predict_heatpump_load:
+  name: Predict Heat Pump Load
+  description: Run the 24-hour thermal envelope and weather forecast heat pump demand model.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+optimize_dhw:
+  name: Optimize DHW Schedule
+  description: Calculate the lowest-cost window and source (Heat Pump vs Eddi) for domestic hot water.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+boost_dhw:
+  name: Boost DHW Now
+  description: Trigger an immediate domestic hot water cylinder heating boost.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+seed_load_profile:
+  name: Seed Load Profile (Migration Helper)
+  description: Seed the 24-hour household load profile from legacy input_number.*_soc helpers or a 24-value list.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    hourly_values:
+      name: Hourly Values (24h, kWh/hr)
+      description: Optional 24-element list of hourly kWh values; if omitted, reads legacy input_number.*_soc helpers.
+      required: false
+      selector:
+        object:
+    seed_days:
+      name: Seed Days
+      required: false
+      default: 7
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          unit_of_measurement: days
+          mode: box
+
+seed_calibration_history:
+  name: Seed Calibration History (Migration Helper)
+  description: Import legacy Tau and Solar Gain calibration run logs into GridIQ storage.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    tau_runs:
+      name: Tau Runs
+      description: Optional list of historical decay test runs; if omitted, reads sensor.home_tau_history.
+      required: false
+      selector:
+        object:
+    solar_gain_runs:
+      name: Solar Gain Runs
+      description: Optional list of historical solar gain runs; if omitted, reads sensor.home_solar_gain_history.
       required: false
       selector:
         object:
