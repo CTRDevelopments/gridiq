@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.10 / Integration v0.2.13)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.11 / Integration v0.2.14)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -150,7 +150,7 @@ const RATE_BADGE_SVGS = {
 };
 
 // =============================================================================
-// SHARED BASE CLASS (AUTO-DISCOVERY + DOMAIN-AWARE SERVICE ROUTING)
+// SHARED BASE CLASS (AUTO-DISCOVERY, PER-TAB FILTERING & PERSISTENT SHELL)
 // =============================================================================
 class GridIQBaseElement extends HTMLElement {
   constructor() {
@@ -165,12 +165,71 @@ class GridIQBaseElement extends HTMLElement {
     this._userYamlRooms = null;
     this._hass = null;
     this._isSliding = false;
+    this._isPointerDown = false;
+    this._pendingHassRender = false;
+    this._lastWatchedSig = '';
+    this._shellKey = '';
     this._wsLoaded = false;
     this._wsLoading = false;
     this._nativeMode = false;
     this._wsMeta = {};
     this._wsError = null;
     this._wsRetries = 0;
+
+    this._onPointerRelease = () => {
+      if (!this._isPointerDown) return;
+      this._isPointerDown = false;
+      if (this._pendingHassRender) {
+        this._pendingHassRender = false;
+        this._handleHassRender();
+      }
+    };
+  }
+
+  connectedCallback() {
+    window.addEventListener('pointerup', this._onPointerRelease, true);
+    window.addEventListener('pointercancel', this._onPointerRelease, true);
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('pointerup', this._onPointerRelease, true);
+    window.removeEventListener('pointercancel', this._onPointerRelease, true);
+  }
+
+  _bindShellPointerGuard() {
+    if (this._shellPointerBound) return;
+    this._shellPointerBound = true;
+    this.shadowRoot.addEventListener('pointerdown', () => {
+      this._isPointerDown = true;
+    });
+  }
+
+  _computeWatchedSignature(keys = [], rawEntityIds = []) {
+    if (!this._hass) return '';
+    const states = this._hass.states;
+    const parts = [];
+    for (let i = 0; i < keys.length; i++) {
+      const eid = this._config.entities[keys[i]];
+      if (!eid) continue;
+      const st = states[eid];
+      parts.push(st ? `${eid}=${st.state}@${st.last_updated}` : `${eid}=_`);
+    }
+    for (let i = 0; i < rawEntityIds.length; i++) {
+      const eid = rawEntityIds[i];
+      if (!eid) continue;
+      const st = states[eid];
+      parts.push(st ? `${eid}=${st.state}@${st.last_updated}` : `${eid}=_`);
+    }
+    return parts.join('|');
+  }
+
+  _isEditingInput() {
+    const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
+    return Boolean(activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName));
+  }
+
+  _handleHassRender() {
+    if (typeof this._render === 'function') this._render();
   }
 
   async _fetchIntegrationConfig() {
@@ -196,6 +255,7 @@ class GridIQBaseElement extends HTMLElement {
         };
         this._wsLoaded = true;
         this._wsLoading = false;
+        this._lastWatchedSig = '';
 
         if (typeof this._histLastFetchMs !== 'undefined') this._histLastFetchMs = 0;
         if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
@@ -206,7 +266,7 @@ class GridIQBaseElement extends HTMLElement {
         if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents();
         if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory();
 
-        this._render();
+        this._render(true);
         return;
       }
       this._wsError = 'empty_response';
@@ -226,7 +286,8 @@ class GridIQBaseElement extends HTMLElement {
     } else {
       this._wsLoaded = true;
     }
-    this._render();
+    this._lastWatchedSig = '';
+    this._render(true);
   }
 
   _st(key) {
@@ -321,8 +382,8 @@ class GridIQBaseElement extends HTMLElement {
     }
   }
 
-  _bindCommonEvents() {
-    const root = this.shadowRoot;
+  _bindCommonEvents(scopeEl) {
+    const root = scopeEl || this.shadowRoot;
     root.querySelectorAll('[data-toggle]').forEach((el) => {
       el.addEventListener('click', () => this._toggleEntity(el.dataset.toggle));
     });
@@ -412,8 +473,8 @@ class GridIQBaseElement extends HTMLElement {
         if (lbl) lbl.textContent = 'Sent ✓';
         btn.classList.add('sent');
         setTimeout(() => {
-          if (lbl) lbl.textContent = orig;
-          btn.classList.remove('sent');
+          if (lbl && lbl.isConnected) lbl.textContent = orig;
+          if (btn.isConnected) btn.classList.remove('sent');
         }, 1800);
       });
     });
@@ -655,13 +716,17 @@ class GridIQBaseElement extends HTMLElement {
         padding: 2px;
         overflow: hidden;
         pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.35s ease;
         -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
         -webkit-mask-composite: xor;
         mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
         mask-composite: exclude;
       }
-      .shimmer-ring::before {
-        content: '';
+      .stat-tile.has-shimmer .shimmer-ring {
+        opacity: 1;
+      }
+      .shimmer-spinner {
         position: absolute;
         top: 50%;
         left: 50%;
@@ -669,14 +734,15 @@ class GridIQBaseElement extends HTMLElement {
         aspect-ratio: 1 / 1;
         background: conic-gradient(
           from 0deg,
-          var(--shim-base) 0deg,
-          var(--shim-base) 235deg,
-          var(--shim-glow) 305deg,
-          var(--shim-bright) 340deg,
-          var(--shim-base) 360deg
+          var(--shim-base, rgba(255,255,255,0.1)) 0deg,
+          var(--shim-base, rgba(255,255,255,0.1)) 235deg,
+          var(--shim-glow, rgba(255,255,255,0.5)) 305deg,
+          var(--shim-bright, #fff) 340deg,
+          var(--shim-base, rgba(255,255,255,0.1)) 360deg
         );
         transform: translate(-50%, -50%) rotate(0deg);
-        animation: gridiqBorderSpin var(--shim-dur, 4.2s) linear infinite;
+        animation: gridiqBorderSpin 4s linear infinite;
+        animation-delay: var(--shim-delay, 0s);
         will-change: transform;
       }
       @keyframes gridiqBorderSpin {
@@ -684,7 +750,7 @@ class GridIQBaseElement extends HTMLElement {
         to { transform: translate(-50%, -50%) rotate(360deg); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .shimmer-ring::before {
+        .shimmer-spinner {
           animation: none;
           background: var(--shim-glow);
         }
@@ -1195,6 +1261,12 @@ class GridIQCard extends GridIQBaseElement {
     this._actualExportPts = [];
     this._histLastFetchMs = 0;
     this._histFetching = false;
+
+    this._lastLiveFastSig = '';
+    this._shimmerState = {
+      solar: { angle: 0, lastTs: performance.now(), rate: 1 },
+      demand: { angle: 0, lastTs: performance.now(), rate: 1 },
+    };
   }
 
   static getStubConfig() {
@@ -1212,7 +1284,10 @@ class GridIQCard extends GridIQBaseElement {
     this._wsLoaded = false;
     this._wsRetries = 0;
     this._wsError = null;
-    this._render();
+    this._lastWatchedSig = '';
+    this._lastLiveFastSig = '';
+    this._shellKey = '';
+    this._render(true);
   }
 
   set hass(hass) {
@@ -1221,10 +1296,113 @@ class GridIQCard extends GridIQBaseElement {
     this._fetchHourlySolar();
     this._fetchTodayHistory();
     this._fetchCalendarEvents();
-    const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
-    const isEditingInput = activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName);
-    if (!this._isSliding && !isEditingInput) {
+    this._handleHassRender();
+  }
+
+  _getTabWatchedConfig(tab) {
+    if (tab === 'live') {
+      const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
+      const maxPhaseKw = isThreePhase
+        ? Math.max(Math.abs(this._readKw('phase_l1')), Math.abs(this._readKw('phase_l2')), Math.abs(this._readKw('phase_l3')))
+        : Math.abs(this._readKw('home_power'));
+      const highPhaseFlag = maxPhaseKw > 5.5 ? '1' : '0';
+      const minuteBucket = Math.floor(Date.now() / 60000);
+      return {
+        structuralKeys: [
+          'dispatcher_enable', 'free_energy_calendar', 'intelligent_dispatching', 'free_energy_cap',
+          'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
+          'predicted_hp', 'tariff_strategy', 'dispatcher_sensor', 'overnight_target', 'battery_capacity',
+        ],
+        fastKeys: [
+          'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'home_power',
+          'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
+          'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
+          'active_export_rate', 'active_import_rate', 'phase_l1', 'phase_l2', 'phase_l3',
+        ],
+        rawIds: [],
+        extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}`,
+      };
+    }
+
+    if (tab === 'agenda') {
+      return {
+        structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy'],
+        fastKeys: [],
+        rawIds: [],
+        extra: `${this._agendaHorizon}|${this._agendaTrack}`,
+      };
+    }
+
+    if (tab === 'rates') {
+      const slotBucket = Math.floor(Date.now() / 1800000);
+      return {
+        structuralKeys: [
+          'simulator_sensor', 'agile_export_rates', 'agile_import_rates',
+          'tariff_strategy', 'peak_buy_price', 'round_trip_efficiency', 'arbitrage_margin',
+        ],
+        fastKeys: [],
+        rawIds: [],
+        extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|s:${slotBucket}`,
+      };
+    }
+
+    if (tab === 'solar') {
+      const baseEid = this._config.entities.solcast_today || 'sensor.solcast_pv_forecast_forecast_today';
+      const prefix = baseEid.endsWith('_today') ? baseEid.slice(0, -6) : 'sensor.solcast_pv_forecast_forecast';
+      return {
+        structuralKeys: [
+          'solcast_today', 'solcast_tomorrow', 'solar_damping_status',
+          'damping_write_enable', 'damping_history', 'damping_delta_scale', 'pv_daily',
+        ],
+        fastKeys: [],
+        rawIds: [
+          `${prefix}_remaining_today`,
+          `${prefix}_day_3`, `${prefix}_day_4`, `${prefix}_day_5`, `${prefix}_day_6`, `${prefix}_day_7`,
+        ],
+        extra: '',
+      };
+    }
+
+    return {
+      structuralKeys: [
+        'dispatcher_enable', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'hp_quarantine',
+        'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
+        'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
+        'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
+        'flat_export_price', 'standing_charge', 'arbitrage_margin', 'round_trip_efficiency',
+        'confidence_bias', 'opt_weight_export', 'opt_weight_soc', 'simulator_sensor',
+      ],
+      fastKeys: [],
+      rawIds: [],
+      extra: '',
+    };
+  }
+
+  _handleHassRender() {
+    if (!this._hass) return;
+    if (this._isSliding || this._isEditingInput() || this._isPointerDown) {
+      this._pendingHassRender = true;
+      return;
+    }
+
+    const cfg = this._getTabWatchedConfig(this._activeTab);
+    const structSig = `${this._activeTab}||${cfg.extra}||${this._computeWatchedSignature(cfg.structuralKeys, cfg.rawIds)}`;
+
+    if (structSig !== this._lastWatchedSig) {
+      this._lastWatchedSig = structSig;
+      if (this._activeTab === 'live') {
+        this._lastLiveFastSig = this._computeWatchedSignature(cfg.fastKeys);
+      }
       this._render();
+      return;
+    }
+
+    if (this._activeTab === 'live') {
+      const fastSig = this._computeWatchedSignature(cfg.fastKeys);
+      if (fastSig !== this._lastLiveFastSig) {
+        this._lastLiveFastSig = fastSig;
+        this._updateLiveInPlace();
+      }
     }
   }
 
@@ -1322,7 +1500,10 @@ class GridIQCard extends GridIQBaseElement {
       this._calEvents = calObj && Array.isArray(calObj.events) ? calObj.events : [];
       this._calLastFetchMs = Date.now();
       this._calFetching = false;
-      if (!this._isSliding) this._render();
+      if (this._activeTab === 'live' && !this._isSliding && !this._isPointerDown) {
+        this._lastWatchedSig = '';
+        this._handleHassRender();
+      }
     } catch (e) {
       this._calLastFetchMs = Date.now();
       this._calFetching = false;
@@ -1498,7 +1679,10 @@ class GridIQCard extends GridIQBaseElement {
 
       this._histLastFetchMs = Date.now();
       this._histFetching = false;
-      if (!this._isSliding) this._render();
+      if (this._activeTab === 'live' && !this._isSliding && !this._isPointerDown) {
+        this._lastWatchedSig = '';
+        this._handleHassRender();
+      }
     } catch (e) {
       this._histFetching = false;
     }
@@ -1555,7 +1739,10 @@ class GridIQCard extends GridIQBaseElement {
       this._solarLastFetchMs = Date.now();
       this._solarFetchedHour = curHr;
       this._solarFetching = false;
-      if (!this._isSliding) this._render();
+      if (this._activeTab === 'live' && !this._isSliding && !this._isPointerDown) {
+        this._lastWatchedSig = '';
+        this._handleHassRender();
+      }
     } catch (e) {
       this._solarFetching = false;
     }
@@ -1628,8 +1815,31 @@ class GridIQCard extends GridIQBaseElement {
   }
 
   // ---------------------------------------------------------------------------
-  // LIVE TAB: GRADUATED FULL-PERIMETER PERFORMANCE SHIMMER (SOLAR & DEMAND)
+  // LIVE TAB: GRADUATED 360° SHIMMER & IN-PLACE FLICKER-FREE TILE UPDATER
   // ---------------------------------------------------------------------------
+  _advanceShimmerAngle(slotKey, newRate) {
+    const now = performance.now();
+    const st = this._shimmerState[slotKey];
+    if (!st) return 0;
+    const elapsedSec = Math.max(0, (now - st.lastTs) / 1000);
+    st.angle = (st.angle + elapsedSec * 90 * st.rate) % 360;
+    st.lastTs = now;
+    if (Number.isFinite(newRate) && newRate > 0) st.rate = newRate;
+    return st.angle;
+  }
+
+  _syncSpinnerRate(spinnerEl, rate) {
+    if (!spinnerEl || typeof spinnerEl.getAnimations !== 'function') return;
+    const anims = spinnerEl.getAnimations();
+    for (let i = 0; i < anims.length; i++) {
+      try {
+        anims[i].playbackRate = rate;
+      } catch (e) {
+        // Ignore unsupported browser states
+      }
+    }
+  }
+
   _getPredictedSolarSlotKw() {
     const now = new Date();
     const nowMs = now.getTime();
@@ -1651,7 +1861,6 @@ class GridIQCard extends GridIQBaseElement {
       });
 
       if (matchedVal !== null) {
-        // Normalize automatically whether Solcast reports 30-min kWh (sum ~= todayTotal) or kW (sum ~= 2 * todayTotal)
         const isHalfHourKwh = todayTotal > 0.2 && sumEst > 0 && Math.abs(sumEst - todayTotal) < Math.abs(sumEst / 2 - todayTotal);
         return isHalfHourKwh ? matchedVal * 2.0 : matchedVal;
       }
@@ -1698,17 +1907,18 @@ class GridIQCard extends GridIQBaseElement {
     return baseKw + hpKwPred;
   }
 
-  _buildPerformanceShimmer(actualKw, expectedKw, higherIsBetter, label) {
+  _buildPerformanceShimmer(slotKey, actualKw, expectedKw, higherIsBetter, label) {
     if (expectedKw === null || !Number.isFinite(expectedKw)) {
-      return { active: false, ringHtml: '', styleAttr: '', tipAttr: '' };
+      return { active: false, vars: null, rate: 1, delaySec: 0, tip: '' };
     }
 
     if (higherIsBetter && actualKw < 0.03 && expectedKw < 0.03) {
       return {
         active: false,
-        ringHtml: '',
-        styleAttr: '',
-        tipAttr: ` data-tip="${label}: 0.00 kW vs 0.00 kW 30m Solcast (night / zero forecast)"`,
+        vars: null,
+        rate: 1,
+        delaySec: 0,
+        tip: `${label}: 0.00 kW vs 0.00 kW 30m Solcast (night / zero forecast)`,
       };
     }
 
@@ -1719,19 +1929,174 @@ class GridIQCard extends GridIQBaseElement {
 
     // Continuous hue graduation: -1 (Red 0°) -> 0 (Amber 44°) -> +1 (Emerald Green 142°)
     const hue = Math.round(clamped < 0 ? 44 * (1 + clamped) : 44 + 98 * clamped);
-    const dur = (5.0 - Math.abs(clamped) * 2.4).toFixed(2);
+    const dur = 5.0 - Math.abs(clamped) * 2.4;
+    const rate = 4.0 / dur;
+    const angle = this._advanceShimmerAngle(slotKey, rate);
+    const delaySec = -((angle / 360) * 4.0);
     const pctNum = Math.round(diffRatio * 100);
     const pctStr = `${pctNum > 0 ? '+' : ''}${pctNum}%`;
 
-    const styleAttr = ` style="--shim-base:hsla(${hue},88%,55%,0.22);--shim-glow:hsla(${hue},95%,58%,0.82);--shim-bright:hsla(${hue},100%,74%,1);--shim-tint:hsla(${hue},90%,55%,0.08);--shim-dur:${dur}s;"`;
-    const tipAttr = ` data-tip="${label}: ${actualKw.toFixed(2)} kW vs ${expectedKw.toFixed(2)} kW predicted (${pctStr})"`;
-
     return {
       active: true,
-      ringHtml: '<div class="shimmer-ring"></div>',
-      styleAttr,
-      tipAttr,
+      vars: {
+        base: `hsla(${hue},88%,55%,0.22)`,
+        glow: `hsla(${hue},95%,58%,0.82)`,
+        bright: `hsla(${hue},100%,74%,1)`,
+        tint: `hsla(${hue},90%,55%,0.08)`,
+      },
+      rate,
+      delaySec,
+      tip: `${label}: ${actualKw.toFixed(2)} kW vs ${expectedKw.toFixed(2)} kW predicted (${pctStr})`,
     };
+  }
+
+  _applyShimmerInPlace(tileEl, spinnerEl, shim) {
+    if (!tileEl) return;
+    tileEl.classList.toggle('has-shimmer', shim.active);
+    if (shim.tip) tileEl.setAttribute('data-tip', shim.tip);
+    else tileEl.removeAttribute('data-tip');
+
+    if (shim.active && shim.vars) {
+      tileEl.style.setProperty('--shim-base', shim.vars.base);
+      tileEl.style.setProperty('--shim-glow', shim.vars.glow);
+      tileEl.style.setProperty('--shim-bright', shim.vars.bright);
+      tileEl.style.setProperty('--shim-tint', shim.vars.tint);
+      this._syncSpinnerRate(spinnerEl, shim.rate);
+    }
+  }
+
+  _updateLiveInPlace() {
+    const body = this.shadowRoot && this.shadowRoot.querySelector('.card-body');
+    if (!body) return;
+    const q = (key) => body.querySelector(`[data-live="${key}"]`);
+    if (!q('solar-tile')) return;
+
+    const variance = this._getBatteryVariance();
+    const soc = variance.actualSoc;
+    const capKwh = this._num('battery_capacity', 77);
+    const storedKwh = (soc / 100) * capKwh;
+    const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
+    const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
+
+    const gridPos = Math.round(this._num('grid_switch_position', 3));
+    const isOffGrid = gridPos === 2;
+    const pvKw = Math.max(0, this._readKw('pv_power'));
+    const pvDaily = this._num('pv_daily', 0);
+    const battKw = this._readKw('battery_power');
+    const homeKw = this._readKw('home_power');
+    const hpKw = Math.max(0, this._readKw('heat_pump_power'));
+    const evKw = Math.max(0, this._readKw('ev_power'));
+    const eddiKw = Math.max(0, this._readKw('eddi_power'));
+    const gridKw = this._readKw('grid_power');
+    const gridFlow = this._formatGridFlow(gridKw);
+    const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
+    const netCost = this._num('net_cost_today', 0);
+
+    const rawRate = this._st('active_export_rate') ? this._num('active_export_rate', 0) : Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
+    const exportRateP = Math.abs(rawRate) > 0 && Math.abs(rawRate) < 1 ? rawRate * 100 : rawRate;
+
+    const activeStrat = this._str('tariff_strategy', '');
+    let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
+    if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
+    else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
+
+    // Hero Battery
+    const battFlowLabel = battKw > 0.03
+      ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
+      : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
+    const eyebrowEl = q('batt-eyebrow');
+    if (eyebrowEl) eyebrowEl.innerHTML = `HOME BATTERY${battFlowLabel}`;
+
+    const socEl = q('batt-soc');
+    if (socEl) socEl.innerHTML = `${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span>`;
+
+    const fillEl = q('batt-bar-fill');
+    if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, soc))}%`;
+
+    const floorMarkerEl = q('batt-floor-marker');
+    if (floorMarkerEl) floorMarkerEl.style.left = `${Math.min(98, Math.max(2, floorPct))}%`;
+
+    const floorFooterEl = q('batt-floor-footer');
+    if (floorFooterEl) floorFooterEl.innerHTML = `<i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)`;
+
+    const varWrapEl = q('batt-var-wrap');
+    const planMarkerEl = q('batt-plan-marker');
+    const planFooterEl = q('batt-plan-footer');
+    if (variance.planSocNow !== null) {
+      const sign = variance.deltaPct > 0 ? '+' : '';
+      const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+      const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
+      if (varWrapEl) {
+        varWrapEl.style.display = '';
+        varWrapEl.className = `var-pill ${cls}`;
+        varWrapEl.setAttribute('data-tip', `Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%).`);
+        varWrapEl.textContent = `${lbl} ${sign}${variance.deltaPct.toFixed(1)}%`;
+      }
+      if (planMarkerEl) {
+        planMarkerEl.style.display = '';
+        planMarkerEl.style.left = `${Math.min(98, Math.max(2, variance.planSocNow))}%`;
+      }
+      if (planFooterEl) {
+        planFooterEl.style.display = '';
+        planFooterEl.innerHTML = `<i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${variance.planSocNow.toFixed(1)}%</strong>`;
+      }
+    } else {
+      if (varWrapEl) varWrapEl.style.display = 'none';
+      if (planMarkerEl) planMarkerEl.style.display = 'none';
+      if (planFooterEl) planFooterEl.style.display = 'none';
+    }
+
+    // Solar Tile + Shimmer
+    const solarShimmer = this._buildPerformanceShimmer('solar', pvKw, this._getPredictedSolarSlotKw(), true, 'Solar');
+    this._applyShimmerInPlace(q('solar-tile'), q('solar-spinner'), solarShimmer);
+    const solarValEl = q('solar-val');
+    if (solarValEl) solarValEl.textContent = this._formatPower(pvKw, 'kW');
+    const solarSubEl = q('solar-sub');
+    if (solarSubEl) solarSubEl.textContent = `${pvDaily.toFixed(1)} kWh generated today`;
+
+    // Home Demand Tile + Shimmer
+    const demandSubParts = [];
+    if (this._st('heat_pump_power') && this._st('heat_pump_power').state !== 'unavailable') demandSubParts.push(`Heatpump <strong>${hpKw.toFixed(1)} kW</strong>`);
+    if (this._st('ev_power') && this._st('ev_power').state !== 'unavailable') demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
+    if (eddiKw > 0.05) demandSubParts.push(`Eddi <strong>${eddiKw.toFixed(1)} kW</strong>`);
+    const demandShimmer = this._buildPerformanceShimmer('demand', homeKw, this._getPredictedHomeDemandKw(), false, 'Home Demand');
+    this._applyShimmerInPlace(q('demand-tile'), q('demand-spinner'), demandShimmer);
+    const demandValEl = q('demand-val');
+    if (demandValEl) demandValEl.textContent = `${homeKw.toFixed(2)} kW`;
+    const demandSubEl = q('demand-sub');
+    if (demandSubEl) demandSubEl.innerHTML = demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load';
+
+    // Grid Tile
+    const gridValEl = q('grid-val');
+    if (gridValEl) {
+      gridValEl.className = `stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}`;
+      gridValEl.textContent = isOffGrid ? '0 W' : gridFlow.text;
+    }
+    const gridSubEl = q('grid-sub');
+    if (gridSubEl) gridSubEl.textContent = `${exportDaily.toFixed(1)} kWh exported today`;
+
+    // Net Ledger Tile
+    const ledgerTileEl = q('ledger-tile');
+    if (ledgerTileEl) {
+      const ledgerTipParts = [];
+      if (this._st('actual_spend_today')) ledgerTipParts.push(`Spend: £${this._num('actual_spend_today', 0).toFixed(2)}`);
+      if (this._st('actual_rebate_today')) ledgerTipParts.push(`Rebate: £${this._num('actual_rebate_today', 0).toFixed(2)}`);
+      if (this._st('active_import_rate')) {
+        const impRaw = this._num('active_import_rate', 0);
+        ledgerTipParts.push(`Import: ${(Math.abs(impRaw) > 0 && Math.abs(impRaw) < 1 ? impRaw * 100 : impRaw).toFixed(1)}p/kWh`);
+      }
+      if (ledgerTipParts.length) ledgerTileEl.setAttribute('data-tip', ledgerTipParts.join(' · '));
+      else ledgerTileEl.removeAttribute('data-tip');
+    }
+    const ledgerValEl = q('ledger-val');
+    if (ledgerValEl) {
+      ledgerValEl.className = `stat-val ${netCost <= 0 ? 'green' : 'teal'}`;
+      ledgerValEl.textContent = this._formatSignedGBP(netCost);
+    }
+    const ledgerSubEl = q('ledger-sub');
+    if (ledgerSubEl) {
+      ledgerSubEl.innerHTML = `Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh`;
+    }
   }
 
   _renderFreeEnergyStrip() {
@@ -2551,6 +2916,11 @@ class GridIQCard extends GridIQBaseElement {
     `;
   }
 
+  _formatShimmerStyleAttr(shim) {
+    if (!shim || !shim.active || !shim.vars) return '';
+    return ` style="--shim-base:${shim.vars.base};--shim-glow:${shim.vars.glow};--shim-bright:${shim.vars.bright};--shim-tint:${shim.vars.tint};"`;
+  }
+
   _renderLiveTab() {
     const variance = this._getBatteryVariance();
     const soc = variance.actualSoc;
@@ -2622,15 +2992,10 @@ class GridIQCard extends GridIQBaseElement {
     const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
     const tonightSoc = this._num('overnight_target', 0);
 
-    let heroVarHtml = '', planMarkerHtml = '', planFooterHtml = '';
-    if (variance.planSocNow !== null) {
-      const sign = variance.deltaPct > 0 ? '+' : '';
-      const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
-      const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
-      heroVarHtml = `<span class="var-pill ${cls}" data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%).">${lbl} ${sign}${variance.deltaPct.toFixed(1)}%</span>`;
-      planMarkerHtml = `<div class="bar-plan-marker" style="left:${Math.min(98, Math.max(2, variance.planSocNow))}%"></div>`;
-      planFooterHtml = `<span class="tick-legend" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${variance.planSocNow.toFixed(1)}%</strong></span>`;
-    }
+    const hasPlan = variance.planSocNow !== null;
+    const varSign = variance.deltaPct > 0 ? '+' : '';
+    const varCls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+    const varLbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
 
     const demandSubParts = [];
     if (this._st('heat_pump_power') && this._st('heat_pump_power').state !== 'unavailable') demandSubParts.push(`Heatpump <strong>${hpKw.toFixed(1)} kW</strong>`);
@@ -2641,10 +3006,9 @@ class GridIQCard extends GridIQBaseElement {
       ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
       : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
 
-    const predSolarKw = this._getPredictedSolarSlotKw();
-    const predDemandKw = this._getPredictedHomeDemandKw();
-    const solarShimmer = this._buildPerformanceShimmer(pvKw, predSolarKw, true, 'Solar');
-    const demandShimmer = this._buildPerformanceShimmer(homeKw, predDemandKw, false, 'Home Demand');
+    const solarShimmer = this._buildPerformanceShimmer('solar', pvKw, this._getPredictedSolarSlotKw(), true, 'Solar');
+    const demandShimmer = this._buildPerformanceShimmer('demand', homeKw, this._getPredictedHomeDemandKw(), false, 'Home Demand');
+    this._pendingShimmerRates = { solar: solarShimmer.rate, demand: demandShimmer.rate };
 
     return `
       ${alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : ''}
@@ -2652,26 +3016,50 @@ class GridIQCard extends GridIQBaseElement {
         <div class="live-left">
           <div class="hero-card ${isOffGrid ? 'hero-offgrid' : ''}">
             <div class="hero-top">
-              <div><div class="hero-eyebrow">HOME BATTERY${battFlowLabel}</div><div class="hero-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div></div>
-              <div class="hero-pills">${heroVarHtml}<div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div></div>
+              <div>
+                <div class="hero-eyebrow" data-live="batt-eyebrow">HOME BATTERY${battFlowLabel}</div>
+                <div class="hero-soc" data-live="batt-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div>
+              </div>
+              <div class="hero-pills">
+                <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasPlan ? '' : 'display:none;'}"${hasPlan ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasPlan ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
+                <div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div>
+              </div>
             </div>
             <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC.">
-              <div class="bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
-              <div class="bar-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
-              ${planMarkerHtml}
+              <div class="bar-fill" data-live="batt-bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
+              <div class="bar-marker" data-live="batt-floor-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
+              <div class="bar-plan-marker" data-live="batt-plan-marker" style="${hasPlan ? `left:${Math.min(98, Math.max(2, variance.planSocNow))}%` : 'display:none;'}"></div>
             </div>
             <div class="hero-footer">
-              <span class="tick-legend"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
-              ${planFooterHtml}
+              <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
+              <span class="tick-legend" data-live="batt-plan-footer" style="${hasPlan ? '' : 'display:none;'}" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${hasPlan ? variance.planSocNow.toFixed(1) : '0.0'}%</strong></span>
               <span>Tonight: <strong>${tonightSoc.toFixed(0)}%</strong></span>
             </div>
           </div>
 
           <div class="stats-grid">
-            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}"${solarShimmer.styleAttr}${solarShimmer.tipAttr}>${solarShimmer.ringHtml}<div class="stat-label">SOLAR</div><div class="stat-val amber">${this._formatPower(pvKw, 'kW')}</div><div class="stat-sub">${pvDaily.toFixed(1)} kWh generated today</div></div>
-            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}"${demandShimmer.styleAttr}${demandShimmer.tipAttr}>${demandShimmer.ringHtml}<div class="stat-label">HOME DEMAND</div><div class="stat-val blue">${homeKw.toFixed(2)} kW</div><div class="stat-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div></div>
-            <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}"><div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div><div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}">${isOffGrid ? '0 W' : gridFlow.text}</div><div class="stat-sub">${exportDaily.toFixed(1)} kWh exported today</div></div>
-            <div class="stat-tile"${ledgerTipAttr}><div class="stat-label">NET LEDGER TODAY</div><div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}">${this._formatSignedGBP(netCost)}</div><div class="stat-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div></div>
+            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${solarShimmer.tip}"` : ''}>
+              <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
+              <div class="stat-label">SOLAR</div>
+              <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
+              <div class="stat-sub" data-live="solar-sub">${pvDaily.toFixed(1)} kWh generated today</div>
+            </div>
+            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
+              <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
+              <div class="stat-label">HOME DEMAND</div>
+              <div class="stat-val blue" data-live="demand-val">${homeKw.toFixed(2)} kW</div>
+              <div class="stat-sub" data-live="demand-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div>
+            </div>
+            <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
+              <div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div>
+              <div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}" data-live="grid-val">${isOffGrid ? '0 W' : gridFlow.text}</div>
+              <div class="stat-sub" data-live="grid-sub">${exportDaily.toFixed(1)} kWh exported today</div>
+            </div>
+            <div class="stat-tile" data-live="ledger-tile"${ledgerTipAttr}>
+              <div class="stat-label">NET LEDGER TODAY</div>
+              <div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}" data-live="ledger-val">${this._formatSignedGBP(netCost)}</div>
+              <div class="stat-sub" data-live="ledger-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div>
+            </div>
           </div>
 
           ${this._renderFreeEnergyStrip()}
@@ -2907,11 +3295,53 @@ class GridIQCard extends GridIQBaseElement {
     `;
   }
 
-  _render() {
-    if (!this.shadowRoot) return;
+  _ensureShell(forceShell = false) {
     const title = this._config.title || 'GridIQ';
     const solcastEnabled = this._isSolcastEnabled();
     if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
+
+    const nextKey = `${title}|${solcastEnabled ? 1 : 0}`;
+    if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
+      this._shellKey = nextKey;
+      this.shadowRoot.innerHTML = `
+        <style>${this._sharedStyles()}</style>
+        <div class="card">
+          <div class="header">
+            <div class="brand"><div class="brand-badge">IQ</div><span>${title}</span></div>
+            <div class="tabs">
+              <button class="tab-btn" data-tab="live">Live</button>
+              <button class="tab-btn" data-tab="agenda">Agenda</button>
+              <button class="tab-btn" data-tab="rates">Rates</button>
+              ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
+              <button class="tab-btn" data-tab="controls">Controls</button>
+            </div>
+          </div>
+          <div class="card-body"></div>
+        </div>
+      `;
+      this._bindShellPointerGuard();
+      this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (this._activeTab === btn.dataset.tab) return;
+          this._activeTab = btn.dataset.tab;
+          this._lastWatchedSig = '';
+          this._lastLiveFastSig = '';
+          this._render();
+        });
+      });
+    }
+
+    this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
+    });
+  }
+
+  _render(forceShell = false) {
+    if (!this.shadowRoot) return;
+    this._ensureShell(forceShell);
+
+    const bodyEl = this.shadowRoot.querySelector('.card-body');
+    if (!bodyEl) return;
 
     let bodyHtml = '';
     if (this._activeTab === 'live') bodyHtml = this._renderLiveTab();
@@ -2920,38 +3350,31 @@ class GridIQCard extends GridIQBaseElement {
     else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
     else bodyHtml = this._renderControlsTab();
 
-    this.shadowRoot.innerHTML = `
-      <style>${this._sharedStyles()}</style>
-      <div class="card">
-        <div class="header">
-          <div class="brand"><div class="brand-badge">IQ</div><span>${title}</span></div>
-          <div class="tabs">
-            <button class="tab-btn ${this._activeTab === 'live' ? 'active' : ''}" data-tab="live">Live</button>
-            <button class="tab-btn ${this._activeTab === 'agenda' ? 'active' : ''}" data-tab="agenda">Agenda</button>
-            <button class="tab-btn ${this._activeTab === 'rates' ? 'active' : ''}" data-tab="rates">Rates</button>
-            ${solcastEnabled ? `<button class="tab-btn ${this._activeTab === 'solar' ? 'active' : ''}" data-tab="solar">Solar</button>` : ''}
-            <button class="tab-btn ${this._activeTab === 'controls' ? 'active' : ''}" data-tab="controls">Controls</button>
-          </div>
-        </div>
-        ${bodyHtml}
-      </div>
-    `;
+    bodyEl.innerHTML = bodyHtml;
 
-    this._bindEvents();
+    if (this._activeTab === 'live' && this._pendingShimmerRates) {
+      this._syncSpinnerRate(bodyEl.querySelector('[data-live="solar-spinner"]'), this._pendingShimmerRates.solar);
+      this._syncSpinnerRate(bodyEl.querySelector('[data-live="demand-spinner"]'), this._pendingShimmerRates.demand);
+    }
+
+    this._bindBodyEvents(bodyEl);
   }
 
-  _bindEvents() {
-    const root = this.shadowRoot;
-    root.querySelectorAll('[data-tab]').forEach((btn) => btn.addEventListener('click', () => { this._activeTab = btn.dataset.tab; this._render(); }));
-    root.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => { this._activeTab = el.dataset.nav; this._render(); }));
-    root.querySelectorAll('[data-action="toggle-dispatcher"]').forEach((el) => el.addEventListener('click', () => this._toggleEntity('dispatcher_enable')));
-    root.querySelectorAll('[data-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._agendaHorizon = btn.dataset.horizon; this._render(); }));
-    root.querySelectorAll('[data-track]').forEach((btn) => btn.addEventListener('click', () => { this._agendaTrack = btn.dataset.track; this._render(); }));
-    root.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._render(); }));
-    root.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._render(); }));
-    root.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._render(); }));
-    root.querySelectorAll('[data-victron-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('victron_mode', btn.dataset.victronMode)));
-    this._bindCommonEvents();
+  _bindBodyEvents(bodyEl) {
+    bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
+      this._activeTab = el.dataset.nav;
+      this._lastWatchedSig = '';
+      this._lastLiveFastSig = '';
+      this._render();
+    }));
+    bodyEl.querySelectorAll('[data-action="toggle-dispatcher"]').forEach((el) => el.addEventListener('click', () => this._toggleEntity('dispatcher_enable')));
+    bodyEl.querySelectorAll('[data-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._agendaHorizon = btn.dataset.horizon; this._lastWatchedSig = ''; this._render(); }));
+    bodyEl.querySelectorAll('[data-track]').forEach((btn) => btn.addEventListener('click', () => { this._agendaTrack = btn.dataset.track; this._lastWatchedSig = ''; this._render(); }));
+    bodyEl.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._lastWatchedSig = ''; this._render(); }));
+    bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
+    bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
+    bodyEl.querySelectorAll('[data-victron-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('victron_mode', btn.dataset.victronMode)));
+    this._bindCommonEvents(bodyEl);
   }
 }
 
@@ -2985,16 +3408,46 @@ class GridIQThermalCard extends GridIQBaseElement {
     this._wsRetries = 0;
     this._wsError = null;
     this._thermalHistLastFetchMs = 0;
-    this._render();
+    this._lastWatchedSig = '';
+    this._shellKey = '';
+    this._render(true);
   }
 
   set hass(hass) {
     this._hass = hass;
     this._fetchIntegrationConfig();
     this._fetchThermalHistory();
-    const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
-    const isEditingInput = activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName);
-    if (!this._isSliding && !isEditingInput) this._render();
+    this._handleHassRender();
+  }
+
+  _handleHassRender() {
+    if (!this._hass) return;
+    if (this._isSliding || this._isEditingInput() || this._isPointerDown) {
+      this._pendingHassRender = true;
+      return;
+    }
+
+    const keys = this._thermalSubTab === 'overview'
+      ? [
+          'indoor_temp', 'outdoor_temp', 'active_target_temp', 'heat_pump_power',
+          'home_htc', 'design_htc', 'home_tau', 'solar_gain_coeff', 'solar_calibrator_status',
+          'predicted_hp', 'hp_offpeak_usage', 'hp_peak_usage', 'dhw_result', 'dhw_cylinder_temp',
+          'mpc_master_switch', 'decay_cal_armed', 'cal_test_active',
+        ]
+      : [
+          'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule', 'solar_cal_armed',
+          'hp_room_mod', 'eddi_boost_target', 'target_temp_offpeak', 'target_temp_day',
+          'target_temp_cooling', 'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output',
+          'dhw_setpoint', 'dhw_volume', 'solar_cal_alpha', 'tau_history', 'solar_gain_history',
+        ];
+    const roomIds = this._thermalSubTab === 'overview' ? (this._config.rooms || []).map((r) => r.entity) : [];
+    const minuteBucket = this._thermalSubTab === 'overview' ? Math.floor(Date.now() / 60000) : 0;
+    const sig = `${this._thermalSubTab}||m:${minuteBucket}||${this._computeWatchedSignature(keys, roomIds)}`;
+
+    if (sig !== this._lastWatchedSig) {
+      this._lastWatchedSig = sig;
+      this._render();
+    }
   }
 
   getCardSize() { return 7; }
@@ -3035,7 +3488,10 @@ class GridIQThermalCard extends GridIQBaseElement {
 
       this._thermalHistLastFetchMs = Date.now();
       this._thermalHistFetching = false;
-      if (!this._isSliding) this._render();
+      if (this._thermalSubTab === 'overview' && !this._isSliding && !this._isPointerDown) {
+        this._lastWatchedSig = '';
+        this._handleHassRender();
+      }
     } catch (e) {
       this._thermalHistFetching = false;
     }
@@ -3300,27 +3756,48 @@ class GridIQThermalCard extends GridIQBaseElement {
     `;
   }
 
-  _render() {
-    if (!this.shadowRoot) return;
+  _ensureShell(forceShell = false) {
     const title = this._config.title || 'GridIQ Thermal';
-    const bodyHtml = this._thermalSubTab === 'overview' ? this._renderOverviewTab() : this._renderTuningTab();
-
-    this.shadowRoot.innerHTML = `
-      <style>${this._sharedStyles()}</style>
-      <div class="card">
-        <div class="header">
-          <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${title}</span></div>
-          <div class="tabs">
-            <button class="tab-btn ${this._thermalSubTab === 'overview' ? 'active' : ''}" data-thermal-sub="overview">Overview</button>
-            <button class="tab-btn ${this._thermalSubTab === 'tuning' ? 'active' : ''}" data-thermal-sub="tuning">Tuning & Calibration</button>
+    if (forceShell || this._shellKey !== title || !this.shadowRoot.querySelector('.card-body')) {
+      this._shellKey = title;
+      this.shadowRoot.innerHTML = `
+        <style>${this._sharedStyles()}</style>
+        <div class="card">
+          <div class="header">
+            <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${title}</span></div>
+            <div class="tabs">
+              <button class="tab-btn" data-thermal-sub="overview">Overview</button>
+              <button class="tab-btn" data-thermal-sub="tuning">Tuning & Calibration</button>
+            </div>
           </div>
+          <div class="card-body"></div>
         </div>
-        ${bodyHtml}
-      </div>
-    `;
+      `;
+      this._bindShellPointerGuard();
+      this.shadowRoot.querySelectorAll('[data-thermal-sub]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (this._thermalSubTab === btn.dataset.thermalSub) return;
+          this._thermalSubTab = btn.dataset.thermalSub;
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
+    }
 
-    this.shadowRoot.querySelectorAll('[data-thermal-sub]').forEach((btn) => btn.addEventListener('click', () => { this._thermalSubTab = btn.dataset.thermalSub; this._render(); }));
-    this._bindCommonEvents();
+    this.shadowRoot.querySelectorAll('[data-thermal-sub]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.thermalSub === this._thermalSubTab);
+    });
+  }
+
+  _render(forceShell = false) {
+    if (!this.shadowRoot) return;
+    this._ensureShell(forceShell);
+
+    const bodyEl = this.shadowRoot.querySelector('.card-body');
+    if (!bodyEl) return;
+
+    bodyEl.innerHTML = this._thermalSubTab === 'overview' ? this._renderOverviewTab() : this._renderTuningTab();
+    this._bindCommonEvents(bodyEl);
   }
 }
 
