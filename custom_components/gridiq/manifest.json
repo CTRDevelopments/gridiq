@@ -1,13 +1,17 @@
 {
   "domain": "gridiq",
   "name": "GridIQ Energy Controller",
-  "after_dependencies": ["recorder"],
+  "after_dependencies": [
+    "modbus",
+    "mqtt",
+    "octopus_energy",
+    "recorder",
+    "solcast_solar"
+  ],
   "categories": ["energy", "climate"],
   "codeowners": ["@CTRDevelopments"],
   "config_flow": true,
-  "dependencies": ["http", "frontend"],
-  "documentation": "https://github.com/YOUR_GITHUB_USER/YOUR_REPO/blob/main/docs/USER_GUIDE.md",
-  "after_dependencies": ["modbus", "mqtt", "solcast_solar", "octopus_energy"],
+  "dependencies": ["frontend", "http"],
   "documentation": "https://github.com/CTRDevelopments/gridiq",
   "integration_type": "hub",
   "iot_class": "local_polling",
