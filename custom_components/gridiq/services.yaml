@@ -1,0 +1,105 @@
+seed_models:
+  name: Seed Adaptive Models
+  description: >-
+    Seed starting values for GridIQ's adaptive models (Solar Damping, 24-hour
+    Household Load Profile, Thermal Time Constant, Passive Solar Gain, and
+    Design HTC) without waiting for multi-day auto-calibration.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry (leave blank if you only have one hub).
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    solar_damping_factors:
+      name: Solar Damping Factors (24h)
+      description: >-
+        24 hourly attenuation multipliers (0.0–1.0) for 00:00–23:00 as a YAML list,
+        comma-separated string, or hour map (e.g. {7: 0.65, 8: 0.80}).
+      required: false
+      example: "[1, 1, 1, 1, 1, 1, 0.75, 0.82, 0.90, 1, 1, 1, 1, 1, 1, 1, 0.88, 0.70, 1, 1, 1, 1, 1, 1]"
+      selector:
+        object:
+    hourly_load_profile:
+      name: Hourly Energy Usage Profile (24h, kWh/hr)
+      description: >-
+        24 hourly base household consumption values in kWh/hr (00:00–23:00) as a
+        YAML list, comma-separated string, or hour map.
+      required: false
+      example: "[0.4, 0.35, 0.35, 0.35, 0.35, 0.4, 0.8, 1.3, 1.1, 0.7, 0.6, 0.6, 0.8, 0.7, 0.6, 0.8, 1.4, 1.8, 1.9, 1.5, 1.2, 0.9, 0.6, 0.45]"
+      selector:
+        object:
+    thermal_tau_hours:
+      name: Thermal Time Constant (Tau)
+      description: >-
+        Building cooling time constant in hours (typical range: 25–45h timber
+        frame, 50–80h cavity wall, 80–120h insulated masonry/UFH).
+      required: false
+      example: 85
+      selector:
+        number:
+          min: 5
+          max: 250
+          step: 0.5
+          unit_of_measurement: h
+          mode: box
+    solar_gain_coeff:
+      name: Passive Solar Gain Coefficient
+      description: >-
+        Free passive solar heat gain in Watts per kW of PV generation
+        (typical range: 150–600 W/kW).
+      required: false
+      example: 330
+      selector:
+        number:
+          min: 0
+          max: 2000
+          step: 5
+          unit_of_measurement: W/kW
+          mode: box
+    design_htc:
+      name: Design HTC (Heat Transfer Coefficient)
+      description: >-
+        Optional building heat-loss rate in W/K (Design Heat Loss W ÷ Design ΔT K).
+      required: false
+      example: 350
+      selector:
+        number:
+          min: 20
+          max: 1500
+          step: 1
+          unit_of_measurement: W/K
+          mode: box
+    recalculate_now:
+      name: Recalculate Plans Immediately
+      description: Re-run the tariff simulator and heat pump forecast after seeding.
+      required: false
+      default: true
+      selector:
+        boolean:
+
+run_tariff_simulation:
+  name: Run Tariff Simulation
+  description: Run the 48-hour 3-track dynamic programming tariff simulator (with optional offline test spike replay when Dispatcher is paused).
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry.
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    test_spike_preset:
+      name: Use Test Spike Preset
+      description: Replay the built-in winter Agile Outgoing spike curve (requires GridIQ Dispatcher OFF).
+      required: false
+      default: false
+      selector:
+        boolean:
+    override_export_rates:
+      name: Override Export Rates
+      description: Optional custom export rates in p/kWh (dict of HH:MM -> pence, or 48-slot list).
+      required: false
+      selector:
+        object:
