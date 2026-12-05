@@ -737,13 +737,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         if planned_target_soc_pct is not None and not sim_attrs.get("test_override_active", False):
             soc_drift = abs(current_soc_pct - planned_target_soc_pct)
             if soc_drift >= REPLAN_DRIFT_THRESHOLD_PCT:
-                _LOGGER.warning(
-                    "GridIQ SoC drift %.1f%% (live %.1f%% vs plan %.1f%%); triggering re-simulation",
-                    soc_drift,
-                    current_soc_pct,
-                    planned_target_soc_pct,
+                coordinator.request_drift_replan(
+                    soc_drift, current_soc_pct, planned_target_soc_pct
                 )
-                coordinator.hass.async_create_task(coordinator.async_run_tariff_simulation())
 
         target_export_kw = planned_export_kw
         debug_status = "Optimal Schedule"
