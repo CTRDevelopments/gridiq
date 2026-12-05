@@ -34,6 +34,7 @@ def _default_data() -> dict[str, Any]:
         "solar_gain_gamma": DEFAULT_SOLAR_GAIN_GAMMA,
         "tau_runs": [],
         "solar_gain_runs": [],
+        "daily_billing": {},
     }
 
 
