@@ -81,6 +81,20 @@ Passive solar gain estimates how many Watts of free space heating enter your win
 
 ---
 
+### E. Seeding Values Directly (`gridiq.seed_models`)
+
+You do not need to wait 1–2 weeks for GridIQ to self-calibrate or edit `.storage` files manually. Open **Developer Tools → Actions**, choose **GridIQ: Seed Adaptive Models** (`gridiq.seed_models`), and supply only the values you want to seed — any omitted fields are left untouched.
+
+#### Example 1: Seed a Single Parameter (e.g., Passive Solar Gain)
+
+```yaml
+action: gridiq.seed_models
+data:
+  solar_gain_coeff: 478.4
+  recalculate_now: true
+
+---
+
 ## 3. Reading the Live Dashboard
 
 * **Battery Bar Ticks:** The **amber tick** marks the Dynamic Reserve Floor (energy reserved to reach the next cheap/free window); the **purple tick** marks the simulated plan SoC right now.
