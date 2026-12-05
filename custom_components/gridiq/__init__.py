@@ -15,7 +15,8 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
-from homeassistant.helpers import entity_registry as er
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -50,6 +51,7 @@ from .const import (
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     DEFAULT_DAMPING_HISTORY_DAYS,
+    DEFAULT_DESIGN_HTC,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
     VERSION,
@@ -185,6 +187,67 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "run_emitter_test": "btn_run_emitter_test",
 }
 
+_SERVICE_NAMES: tuple[str, ...] = (
+    "dispatch_now",
+    "calculate_overnight_target",
+    "run_tariff_simulation",
+    "find_best_kernel",
+    "tune_solcast",
+    "predict_heatpump_load",
+    "optimize_dhw",
+    "boost_dhw",
+    "seed_models",
+    "seed_load_profile",
+    "seed_calibration_history",
+)
+
+SEED_MODELS_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("solar_damping_factors"): object,
+        vol.Optional("hourly_load_profile"): object,
+        vol.Optional("seed_days", default=7): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=30)
+        ),
+        vol.Optional("thermal_tau_hours"): vol.All(
+            vol.Coerce(float), vol.Range(min=5.0, max=250.0)
+        ),
+        vol.Optional("solar_gain_coeff"): vol.All(
+            vol.Coerce(float), vol.Range(min=0.0, max=2000.0)
+        ),
+        vol.Optional("design_htc"): vol.All(
+            vol.Coerce(float), vol.Range(min=20.0, max=1500.0)
+        ),
+        vol.Optional("recalculate_now", default=True): cv.boolean,
+    }
+)
+
+
+def _get_active_coordinators(hass: HomeAssistant) -> dict[str, GridIQCoordinator]:
+    """Return all loaded GridIQ coordinators keyed by entry_id."""
+    domain_data = hass.data.get(DOMAIN, {})
+    return {
+        k: v
+        for k, v in domain_data.items()
+        if isinstance(v, GridIQCoordinator)
+        or (hasattr(v, "entry") and hasattr(v, "storage") and hasattr(v, "config"))
+    }
+
+
+def _resolve_target_coordinators(
+    hass: HomeAssistant, entry_id: str | None = None
+) -> list[GridIQCoordinator]:
+    """Resolve one or all active GridIQ coordinators for a service call."""
+    coordinators = _get_active_coordinators(hass)
+    if entry_id:
+        coord = coordinators.get(entry_id)
+        if coord is None:
+            raise HomeAssistantError(f"GridIQ config entry '{entry_id}' not found.")
+        return [coord]
+    if not coordinators:
+        raise HomeAssistantError("No active GridIQ hub found.")
+    return list(coordinators.values())
+
 
 @websocket_api.websocket_command(
     {
@@ -200,12 +263,7 @@ def _ws_get_config(
 ) -> None:
     """Return dynamic entity mappings and storage telemetry to GridIQ cards."""
     domain_data = hass.data.get(DOMAIN, {})
-    coordinators: dict[str, Any] = {
-        k: v
-        for k, v in domain_data.items()
-        if isinstance(v, GridIQCoordinator)
-        or (hasattr(v, "entry") and hasattr(v, "storage") and hasattr(v, "config"))
-    }
+    coordinators = _get_active_coordinators(hass)
     if not coordinators:
         debug_types = {k: type(v).__name__ for k, v in domain_data.items()}
         connection.send_error(
@@ -337,40 +395,72 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await coordinator.async_config_entry_first_refresh()
     coordinator.async_setup_listeners()
 
-    _async_register_services(hass, coordinator)
+    _async_register_services(hass)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
 
-def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator) -> None:
-    """Register GridIQ domain services for automations and dashboard buttons."""
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register GridIQ domain services for automations, Developer Tools, and dashboard buttons."""
+    if hass.data[DOMAIN].get("_services_registered"):
+        return
 
     async def handle_dispatch(call: ServiceCall) -> None:
-        await coordinator.async_run_dispatcher()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_run_dispatcher()
 
     async def handle_overnight(call: ServiceCall) -> None:
-        await coordinator.async_calculate_overnight_target()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_calculate_overnight_target()
 
     async def handle_tariff_sim(call: ServiceCall) -> None:
-        await coordinator.async_run_tariff_simulation(
-            override_export_rates=call.data.get("override_export_rates"),
-            test_spike_preset=bool(call.data.get("test_spike_preset", False)),
-        )
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_run_tariff_simulation(
+                override_export_rates=call.data.get("override_export_rates"),
+                test_spike_preset=bool(call.data.get("test_spike_preset", False)),
+            )
 
     async def handle_kernel(call: ServiceCall) -> None:
-        await coordinator.async_find_best_kernel()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_find_best_kernel()
 
     async def handle_damping(call: ServiceCall) -> None:
-        await coordinator.async_update_solar_damping()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_update_solar_damping()
 
     async def handle_hp_predict(call: ServiceCall) -> None:
-        await coordinator.async_predict_heatpump_load()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_predict_heatpump_load()
 
     async def handle_dhw_sim(call: ServiceCall) -> None:
-        await coordinator.async_optimize_dhw()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_optimize_dhw()
 
     async def handle_dhw_boost(call: ServiceCall) -> None:
-        await coordinator.async_trigger_dhw_boost()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_trigger_dhw_boost()
+
+    async def handle_seed_models(call: ServiceCall) -> None:
+        """Seed solar damping, hourly usage profile, thermal Tau, solar gain, and/or HTC."""
+        targets = _resolve_target_coordinators(hass, call.data.get("entry_id"))
+        for coordinator in targets:
+            try:
+                seeded = await coordinator.async_seed_models(
+                    solar_damping_factors=call.data.get("solar_damping_factors"),
+                    hourly_load_profile=call.data.get("hourly_load_profile"),
+                    seed_days=int(call.data.get("seed_days", 7)),
+                    thermal_tau_hours=call.data.get("thermal_tau_hours"),
+                    solar_gain_coeff=call.data.get("solar_gain_coeff"),
+                    design_htc=call.data.get("design_htc"),
+                    recalculate_now=bool(call.data.get("recalculate_now", True)),
+                )
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
+            if not seeded:
+                raise HomeAssistantError(
+                    "Provide at least one model value to seed (solar_damping_factors, "
+                    "hourly_load_profile, thermal_tau_hours, solar_gain_coeff, or design_htc)."
+                )
 
     async def handle_seed_load_profile(call: ServiceCall) -> None:
         """One-off migration: seed 24h baseline load profile from legacy helpers or YAML list."""
@@ -382,8 +472,9 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
             try:
                 profile = [max(0.0, round(float(v), 3)) for v in raw_vals]
             except (ValueError, TypeError) as err:
-                _LOGGER.error("gridiq.seed_load_profile invalid hourly_values: %s", err)
-                return
+                raise HomeAssistantError(
+                    f"gridiq.seed_load_profile invalid hourly_values: {err}"
+                ) from err
         else:
             found = 0
             for hr_name in _LEGACY_HOUR_HELPER_NAMES:
@@ -403,50 +494,20 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
                 )
                 return
 
-        storage_data = coordinator.storage.data
-        saved_today_usage = list(storage_data.get("today_hourly_usage", [0.0] * 24))
-        had_today_date = "today_date" in storage_data
-        saved_today_date = storage_data.get("today_date")
-
-        today_date = dt_util.now().date()
-        hist_days = max(
-            seed_days,
-            int(coordinator.controls.get("damping_history", DEFAULT_DAMPING_HISTORY_DAYS)),
-        )
-
-        # Seed past dates chronologically so storage history builds a stable rolling baseline
-        for days_ago in range(seed_days, 0, -1):
-            past_str = (today_date - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%d")
-            for hr, kwh in enumerate(profile):
-                coordinator.storage.update_hourly_usage(past_str, hr, kwh, hist_days)
-
-        # Restore today's live partial counters and apply the exact seeded 24h profile immediately
-        storage_data["today_hourly_usage"] = saved_today_usage
-        if had_today_date:
-            storage_data["today_date"] = saved_today_date
-        storage_data["hourly_load_profile"] = list(profile)
-        await coordinator.storage.async_save()
-
-        daily_attrs = dict(coordinator.data.get("daily_usage_attrs", {}))
-        daily_attrs["hourly_values"] = list(saved_today_usage)
-        daily_attrs["rolling_profile"] = list(profile)
-        coordinator.data["daily_usage_attrs"] = daily_attrs
-
-        _LOGGER.info(
-            "Seeded GridIQ 24h load profile across %d historical days (total=%.1f kWh/day)",
-            seed_days,
-            sum(profile),
-        )
-
-        await coordinator.async_calculate_overnight_target()
-        await coordinator.async_run_tariff_simulation()
-        await coordinator.async_run_dispatcher()
-        coordinator.async_set_updated_data(coordinator.data)
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_seed_models(
+                hourly_load_profile=profile,
+                seed_days=seed_days,
+                recalculate_now=True,
+            )
+            _LOGGER.info(
+                "Seeded GridIQ 24h load profile across %d historical days (total=%.1f kWh/day)",
+                seed_days,
+                sum(profile),
+            )
 
     async def handle_seed_calibration_history(call: ServiceCall) -> None:
         """One-off migration: import legacy Tau and Solar Gain runs into GridIQ storage."""
-        storage_data = coordinator.storage.data
-
         tau_runs = call.data.get("tau_runs")
         if not isinstance(tau_runs, list):
             st_tau = hass.states.get("sensor.home_tau_history")
@@ -463,72 +524,83 @@ def _async_register_services(hass: HomeAssistant, coordinator: GridIQCoordinator
                 if isinstance(raw_sol, list):
                     solar_runs = raw_sol
 
-        imported_tau = 0
-        if isinstance(tau_runs, list) and tau_runs:
-            storage_data["tau_runs"] = list(tau_runs)
-            imported_tau = len(tau_runs)
-            taus = [
-                float(r["tau"])
-                for r in tau_runs
-                if isinstance(r, dict) and r.get("tau") is not None
-            ]
-            if taus:
-                avg_tau = round(sum(taus) / len(taus), 1)
-                storage_data["home_tau"] = avg_tau
-                if "home_tau" in coordinator.controls:
-                    coordinator.controls["home_tau"] = avg_tau
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            storage_data = coordinator.storage.data
+            imported_tau = 0
+            if isinstance(tau_runs, list) and tau_runs:
+                storage_data["tau_runs"] = list(tau_runs)
+                imported_tau = len(tau_runs)
+                taus = [
+                    float(r["tau"])
+                    for r in tau_runs
+                    if isinstance(r, dict) and r.get("tau") is not None
+                ]
+                if taus:
+                    avg_tau = round(sum(taus) / len(taus), 1)
+                    storage_data["home_tau"] = avg_tau
+                    cur_htc = float(
+                        coordinator.data.get(
+                            "home_htc", storage_data.get("home_htc", DEFAULT_DESIGN_HTC)
+                        )
+                    )
+                    coordinator.data["home_thermal_mass"] = round(
+                        (avg_tau * cur_htc) / 1000.0, 2
+                    )
 
-        imported_solar = 0
-        if isinstance(solar_runs, list) and solar_runs:
-            storage_data["solar_gain_runs"] = list(solar_runs)
-            imported_solar = len(solar_runs)
-            gammas = [
-                float(r["measured_gamma"])
-                for r in solar_runs
-                if isinstance(r, dict) and r.get("measured_gamma") is not None
-            ]
-            if gammas:
-                avg_gamma = round(sum(gammas) / len(gammas), 1)
-                storage_data["solar_gain_gamma"] = avg_gamma
-                storage_data["solar_gain_coeff"] = avg_gamma
-                coordinator.data["solar_gain_coeff"] = avg_gamma
-                for key in ("solar_gain_coeff", "solar_gain_coefficient"):
-                    if key in storage_data or key == "solar_gain_coeff":
-                        storage_data[key] = avg_gamma
-                    if key in coordinator.data:
-                        coordinator.data[key] = avg_gamma
+            imported_solar = 0
+            if isinstance(solar_runs, list) and solar_runs:
+                storage_data["solar_gain_runs"] = list(solar_runs)
+                imported_solar = len(solar_runs)
+                gammas = [
+                    float(r["measured_gamma"])
+                    for r in solar_runs
+                    if isinstance(r, dict) and r.get("measured_gamma") is not None
+                ]
+                if gammas:
+                    avg_gamma = round(sum(gammas) / len(gammas), 1)
+                    storage_data["solar_gain_gamma"] = avg_gamma
+                    storage_data["solar_gain_coeff"] = avg_gamma
+                    coordinator.data["solar_gain_coeff"] = avg_gamma
+                    for key in ("solar_gain_coeff", "solar_gain_coefficient"):
+                        if key in storage_data or key == "solar_gain_coeff":
+                            storage_data[key] = avg_gamma
+                        if key in coordinator.data:
+                            coordinator.data[key] = avg_gamma
 
-        if imported_tau == 0 and imported_solar == 0:
-            _LOGGER.warning(
-                "gridiq.seed_calibration_history found no runs in legacy sensors or action data"
+            if imported_tau == 0 and imported_solar == 0:
+                _LOGGER.warning(
+                    "gridiq.seed_calibration_history found no runs in legacy sensors or action data"
+                )
+                return
+
+            await coordinator.storage.async_save()
+            _LOGGER.info(
+                "Seeded GridIQ calibration history (%d Tau runs, %d Solar Gain runs)",
+                imported_tau,
+                imported_solar,
             )
-            return
 
-        await coordinator.storage.async_save()
-        _LOGGER.info(
-            "Seeded GridIQ calibration history (%d Tau runs, %d Solar Gain runs)",
-            imported_tau,
-            imported_solar,
-        )
+            if coordinator.heat_pump_enabled:
+                await coordinator.async_predict_heatpump_load()
+            coordinator.async_set_updated_data(coordinator.data)
 
-        if coordinator.heat_pump_enabled:
-            await coordinator.async_predict_heatpump_load()
-        coordinator.async_set_updated_data(coordinator.data)
-
-    services = {
-        "dispatch_now": handle_dispatch,
-        "calculate_overnight_target": handle_overnight,
-        "run_tariff_simulation": handle_tariff_sim,
-        "find_best_kernel": handle_kernel,
-        "tune_solcast": handle_damping,
-        "predict_heatpump_load": handle_hp_predict,
-        "optimize_dhw": handle_dhw_sim,
-        "boost_dhw": handle_dhw_boost,
-        "seed_load_profile": handle_seed_load_profile,
-        "seed_calibration_history": handle_seed_calibration_history,
+    services: dict[str, tuple[Any, vol.Schema | None]] = {
+        "dispatch_now": (handle_dispatch, None),
+        "calculate_overnight_target": (handle_overnight, None),
+        "run_tariff_simulation": (handle_tariff_sim, None),
+        "find_best_kernel": (handle_kernel, None),
+        "tune_solcast": (handle_damping, None),
+        "predict_heatpump_load": (handle_hp_predict, None),
+        "optimize_dhw": (handle_dhw_sim, None),
+        "boost_dhw": (handle_dhw_boost, None),
+        "seed_models": (handle_seed_models, SEED_MODELS_SCHEMA),
+        "seed_load_profile": (handle_seed_load_profile, None),
+        "seed_calibration_history": (handle_seed_calibration_history, None),
     }
-    for srv_name, handler in services.items():
-        hass.services.async_register(DOMAIN, srv_name, handler)
+    for srv_name, (handler, schema) in services.items():
+        hass.services.async_register(DOMAIN, srv_name, handler, schema=schema)
+
+    hass.data[DOMAIN]["_services_registered"] = True
 
 
 async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -543,5 +615,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        if not _get_active_coordinators(hass) and hass.data[DOMAIN].get("_services_registered"):
+            for srv_name in _SERVICE_NAMES:
+                hass.services.async_remove(DOMAIN, srv_name)
+            hass.data[DOMAIN]["_services_registered"] = False
     return unload_ok
