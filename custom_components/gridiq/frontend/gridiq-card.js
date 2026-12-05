@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.7 / Integration v0.2.9)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.8 / Integration v0.2.10)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -24,6 +24,7 @@ const GRIDIQ_DEFAULTS = {
     home_power: 'sensor.home_power_consumption_kw',
     daily_usage_hourly: 'sensor.daily_energy_hourly_usage',
     solcast_today: 'sensor.solcast_pv_forecast_forecast_today',
+    solcast_tomorrow: 'sensor.solcast_pv_forecast_forecast_tomorrow',
     solar_damping_status: 'sensor.adaptivedamping',
     agile_import_rates: '',
     agile_export_rates: '',
@@ -187,7 +188,10 @@ class GridIQBaseElement extends HTMLElement {
         this._wsMeta = res;
         this._config = {
           ...this._config,
-          entities: { ...res.entities, ...this._userYamlEntities },
+          entities: {
+            ...res.entities,
+            ...this._userYamlEntities,
+          },
           rooms: this._userYamlRooms !== null ? this._userYamlRooms : (res.rooms || []),
         };
         this._wsLoaded = true;
@@ -195,9 +199,11 @@ class GridIQBaseElement extends HTMLElement {
 
         if (typeof this._histLastFetchMs !== 'undefined') this._histLastFetchMs = 0;
         if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
+        if (typeof this._calLastFetchMs !== 'undefined') this._calLastFetchMs = 0;
         if (typeof this._thermalHistLastFetchMs !== 'undefined') this._thermalHistLastFetchMs = 0;
         if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar();
         if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory();
+        if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents();
         if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory();
 
         this._render();
@@ -276,6 +282,11 @@ class GridIQBaseElement extends HTMLElement {
     this._hass.callService(domain, service, data);
   }
 
+  _navigatePath(path) {
+    window.history.pushState(null, '', path);
+    window.dispatchEvent(new Event('location-changed'));
+  }
+
   _toggleEntity(key) {
     const eid = this._config.entities[key];
     if (!eid) return;
@@ -336,6 +347,9 @@ class GridIQBaseElement extends HTMLElement {
 
     root.querySelectorAll('[data-pence-num]').forEach((inp) => {
       inp.addEventListener('input', () => syncPenceHeader(inp));
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') inp.blur();
+      });
       inp.addEventListener('change', () => {
         const minV = Number(inp.min || 0);
         const maxV = Number(inp.max || 200);
@@ -403,38 +417,149 @@ class GridIQBaseElement extends HTMLElement {
         }, 1800);
       });
     });
+
+    root.querySelectorAll('[data-open-path]').forEach((el) => {
+      el.addEventListener('click', () => this._navigatePath(el.dataset.openPath));
+    });
   }
 
   _sharedStyles() {
     return `
-      :host { display: block; width: 100%; height: auto; margin-bottom: 16px; container-type: inline-size; font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif); color: var(--primary-text-color, #f1f3f5); }
+      :host {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin-bottom: 16px;
+        container-type: inline-size;
+        font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+        color: var(--primary-text-color, #f1f3f5);
+      }
       * { box-sizing: border-box; }
-      .card { background: var(--ha-card-background, var(--card-background-color, #16181d)); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; padding: 18px 20px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); width: 100%; height: auto; }
-      .header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
-      .brand { display: flex; align-items: center; gap: 10px; font-size: 19px; font-weight: 700; letter-spacing: -0.3px; }
-      .brand-badge { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, #7B1FA2, #29B6F6); display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 800; color: #fff; }
-      .brand-badge-thermal { background: linear-gradient(135deg, #FF7043, #FFB300); }
-      .tabs { display: flex; background: rgba(255, 255, 255, 0.05); padding: 3px; border-radius: 10px; gap: 2px; flex-wrap: wrap; }
-      .tab-btn { background: transparent; border: none; color: rgba(255, 255, 255, 0.65); padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; transition: all 0.2s ease; }
-      .tab-btn.active { background: rgba(255, 255, 255, 0.14); color: #fff; }
+      .card {
+        background: var(--ha-card-background, var(--card-background-color, #16181d));
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 18px;
+        padding: 18px 20px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        width: 100%;
+        height: auto;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+      }
+      .brand-badge {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #7B1FA2, #29B6F6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 800;
+        color: #fff;
+      }
+      .brand-badge-thermal {
+        background: linear-gradient(135deg, #FF7043, #FFB300);
+      }
+      .tabs {
+        display: flex;
+        background: rgba(255, 255, 255, 0.05);
+        padding: 3px;
+        border-radius: 10px;
+        gap: 2px;
+        flex-wrap: wrap;
+      }
+      .tab-btn {
+        background: transparent;
+        border: none;
+        color: rgba(255, 255, 255, 0.65);
+        padding: 7px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+      .tab-btn.active {
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+      }
 
+      /* Tooltips */
       [data-tip] { position: relative; }
-      [data-tip]:hover::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: #1f232d; color: #f8f9fa; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 8px; padding: 7px 10px; font-size: 11.5px; font-weight: 400; line-height: 1.35; width: max-content; max-width: 240px; white-space: normal; text-align: left; z-index: 99; pointer-events: none; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55); }
+      [data-tip]:hover::after {
+        content: attr(data-tip);
+        position: absolute;
+        bottom: calc(100% + 8px);
+        left: 50%;
+        transform: translateX(-50%);
+        background: #1f232d;
+        color: #f8f9fa;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 11.5px;
+        font-weight: 400;
+        line-height: 1.35;
+        width: max-content;
+        max-width: 240px;
+        white-space: normal;
+        text-align: left;
+        z-index: 99;
+        pointer-events: none;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+      }
 
-      .var-pill { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+      /* Pills & Variance */
+      .var-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
       .var-ahead { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.45); }
       .var-behind { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
       .var-hp { background: rgba(255, 112, 67, 0.16); color: #FFAB91; border: 1px solid rgba(255, 112, 67, 0.45); }
       .var-amber { background: rgba(255, 179, 0, 0.16); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
+      .var-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.42); }
       .var-neutral { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); }
 
+      /* Responsive Wide Layout */
       .live-layout { display: grid; grid-template-columns: 1fr; gap: 14px; }
       .live-right { display: flex; flex-direction: column; gap: 12px; }
-      @container (min-width: 740px) { .live-layout { grid-template-columns: 1fr 1.18fr; align-items: stretch; } }
+      @container (min-width: 740px) {
+        .live-layout { grid-template-columns: 1fr 1.18fr; align-items: stretch; }
+      }
       .solar-controls-stack { display: flex; flex-direction: column; gap: 10px; }
 
+      /* Alerts */
       .alerts-stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
-      .alert { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; }
+      .alert {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.12);
+        cursor: pointer;
+      }
       .alert-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
       .alert-title { font-size: 13px; font-weight: 600; }
       .alert-sub { font-size: 11.5px; opacity: 0.78; margin-top: 2px; }
@@ -447,43 +572,212 @@ class GridIQBaseElement extends HTMLElement {
       .alert-amber { background: rgba(230, 81, 0, 0.16); border-color: rgba(255, 152, 0, 0.6); }
       .alert-amber .alert-dot { background: #FFA726; }
 
-      .hero-card { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 16px; margin-bottom: 12px; transition: border-color 0.3s, box-shadow 0.3s; }
+      /* Hero Cards */
+      .hero-card {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 14px;
+        padding: 16px;
+        margin-bottom: 12px;
+        transition: border-color 0.3s, box-shadow 0.3s;
+      }
       .hero-offgrid { border-color: rgba(171, 71, 188, 0.65); box-shadow: 0 0 20px rgba(171, 71, 188, 0.18); }
       .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
       .hero-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .hero-eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; opacity: 0.55; }
       .hero-soc { font-size: 32px; font-weight: 700; letter-spacing: -0.6px; margin-top: 2px; }
       .hero-kwh { font-size: 14px; font-weight: 400; opacity: 0.6; }
-      .status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
       .pill-purple { background: rgba(171, 71, 188, 0.2); color: #E1BEE7; border: 1px solid rgba(171, 71, 188, 0.5); }
       .pill-green { background: rgba(0, 200, 83, 0.15); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
       .pill-amber { background: rgba(255, 152, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
       .pill-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.4); }
       .pill-pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-      .bar-track { position: relative; height: 11px; background: rgba(255, 255, 255, 0.08); border-radius: 999px; margin: 14px 0 12px 0; }
-      .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #00C853, #69F0AE); transition: width 0.5s ease; }
-      .bar-marker { position: absolute; top: -4px; width: 2.5px; height: 19px; background: #FFB300; box-shadow: 0 0 6px rgba(255, 179, 0, 0.9); }
-      .bar-plan-marker { position: absolute; top: -4px; width: 2.5px; height: 19px; background: #E040FB; box-shadow: 0 0 6px rgba(224, 64, 251, 0.9); }
-      .hero-footer { display: flex; justify-content: space-between; font-size: 11.5px; opacity: 0.82; flex-wrap: wrap; gap: 8px; }
+      .bar-track {
+        position: relative;
+        height: 11px;
+        background: rgba(255, 255, 255, 0.08);
+        border-radius: 999px;
+        margin: 14px 0 12px 0;
+      }
+      .bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #00C853, #69F0AE);
+        transition: width 0.5s ease;
+      }
+      .bar-marker {
+        position: absolute;
+        top: -4px;
+        width: 2.5px;
+        height: 19px;
+        background: #FFB300;
+        box-shadow: 0 0 6px rgba(255, 179, 0, 0.9);
+      }
+      .bar-plan-marker {
+        position: absolute;
+        top: -4px;
+        width: 2.5px;
+        height: 19px;
+        background: #E040FB;
+        box-shadow: 0 0 6px rgba(224, 64, 251, 0.9);
+      }
+      .hero-footer {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        opacity: 0.82;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
       .tick-legend { display: inline-flex; align-items: center; gap: 5px; }
       .tick-swatch { display: inline-block; width: 3px; height: 11px; border-radius: 2px; }
 
+      /* Animated Energy Flow Ribbon (Live Tab) */
+      .flow-card {
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 13px;
+        padding: 9px 12px 7px 12px;
+        margin-bottom: 12px;
+      }
+      .flow-svg { width: 100%; height: auto; display: block; overflow: visible; }
+      .flow-subloads {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        flex-wrap: wrap;
+        margin-top: 5px;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .flow-subchip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-variant-numeric: tabular-nums;
+      }
+      .flow-subchip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+      .flow-subchip-hp { background: rgba(255, 112, 67, 0.14); border: 1px solid rgba(255, 112, 67, 0.42); color: #FFAB91; }
+      .flow-subchip-ev { background: rgba(186, 104, 200, 0.16); border: 1px solid rgba(186, 104, 200, 0.45); color: #E1BEE7; }
+      .flow-subchip-eddi { background: rgba(255, 193, 7, 0.14); border: 1px solid rgba(255, 193, 7, 0.42); color: #FFE082; }
+
+      /* Free Energy Calendar Strip (Live Tab) */
+      .cal-strip {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 9px 13px;
+        margin-bottom: 12px;
+        cursor: pointer;
+        transition: background 0.2s, border-color 0.2s;
+      }
+      .cal-strip:hover {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(41, 182, 246, 0.45);
+      }
+      .cal-strip-live {
+        background: rgba(0, 229, 255, 0.09);
+        border-color: rgba(0, 229, 255, 0.55);
+        box-shadow: 0 0 14px rgba(0, 229, 255, 0.14);
+      }
+      .cal-strip-today {
+        background: rgba(41, 182, 246, 0.08);
+        border-color: rgba(41, 182, 246, 0.45);
+      }
+      .cal-date-box {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        padding: 4px 6px;
+        border-radius: 9px;
+        background: rgba(66, 165, 245, 0.14);
+        border: 1px solid rgba(66, 165, 245, 0.35);
+        line-height: 1.08;
+        flex-shrink: 0;
+      }
+      .cal-strip-live .cal-date-box {
+        background: rgba(0, 229, 255, 0.18);
+        border-color: rgba(0, 229, 255, 0.55);
+      }
+      .cal-dow { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.78; }
+      .cal-day { font-size: 17px; font-weight: 800; color: #90CAF9; margin: 1px 0; font-variant-numeric: tabular-nums; }
+      .cal-strip-live .cal-day { color: #84FFFF; }
+      .cal-mon { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.72; }
+      .cal-div { width: 2px; height: 34px; border-radius: 2px; background: rgba(66, 165, 245, 0.55); flex-shrink: 0; }
+      .cal-strip-live .cal-div { background: #00E5FF; }
+      .cal-body { flex: 1; min-width: 0; }
+      .cal-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .cal-title { font-size: 12.5px; font-weight: 600; }
+      .cal-sub { font-size: 11px; opacity: 0.7; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cal-live-dot { width: 7px; height: 7px; border-radius: 50%; background: #00E5FF; box-shadow: 0 0 8px #00E5FF; flex-shrink: 0; }
+      .cal-right { display: flex; align-items: center; gap: 4px; opacity: 0.58; flex-shrink: 0; }
+      .cal-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+
+      /* 2x2 & 4-Up Stat Tiles */
       .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
       .stats-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 12px; }
-      @container (min-width: 640px) { .stats-grid-4 { grid-template-columns: repeat(4, 1fr); } }
-      .stat-tile { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 13px; padding: 12px 14px; }
+      @container (min-width: 640px) {
+        .stats-grid-4 { grid-template-columns: repeat(4, 1fr); }
+      }
+      .stat-tile {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 13px;
+        padding: 12px 14px;
+      }
       .tile-purple { border-color: rgba(171, 71, 188, 0.5); background: rgba(171, 71, 188, 0.07); }
       .stat-label { font-size: 10px; font-weight: 700; letter-spacing: 0.7px; opacity: 0.55; }
       .stat-val { font-size: 19px; font-weight: 700; margin: 4px 0 3px 0; }
       .stat-sub { font-size: 11.5px; opacity: 0.72; line-height: 1.3; }
 
+      /* Room Zone Strip */
       .room-strip { display: flex; flex-wrap: wrap; gap: 6px; }
-      .rm-pill { display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 9px; padding: 5px 9px; font-size: 11.5px; }
+      .rm-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 9px;
+        padding: 5px 9px;
+        font-size: 11.5px;
+      }
       .rm-pill span { opacity: 0.72; }
       .rm-cool { border-color: rgba(41, 182, 246, 0.45); background: rgba(41, 182, 246, 0.08); }
       .rm-warm { border-color: rgba(255, 112, 67, 0.45); background: rgba(255, 112, 67, 0.08); }
 
-      .brain-card { display: flex; align-items: center; gap: 12px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 13px; padding: 12px 14px; cursor: pointer; transition: background 0.2s; }
+      /* Brain Strip */
+      .brain-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 12px 14px;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
       .brain-card:hover { background: rgba(255, 255, 255, 0.07); }
       .brain-icon { font-size: 20px; }
       .brain-text { flex: 1; }
@@ -491,35 +785,109 @@ class GridIQBaseElement extends HTMLElement {
       .brain-sub { font-size: 11.5px; opacity: 0.68; margin-top: 2px; }
       .brain-arrow { font-size: 20px; opacity: 0.5; }
 
-      .chart-card { background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 14px; padding: 13px 15px 9px 15px; }
-      .chart-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+      /* Proportional SVG Charts */
+      .chart-card {
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 14px;
+        padding: 13px 15px 9px 15px;
+      }
+      .chart-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
       .chart-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .pace-pills { display: flex; gap: 6px; flex-wrap: wrap; }
       .chart-title { font-size: 12.5px; font-weight: 600; opacity: 0.9; }
       .chart-legend { display: flex; gap: 9px; font-size: 10px; opacity: 0.78; flex-wrap: wrap; }
       .leg { display: inline-flex; align-items: center; gap: 4px; }
       .leg i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
-      .leg i.leg-dash { width: 11px; height: 0; border-radius: 0; background: transparent !important; border-top: 2px dashed currentColor; }
+      .leg i.leg-dash {
+        width: 11px;
+        height: 0;
+        border-radius: 0;
+        background: transparent !important;
+        border-top: 2px dashed currentColor;
+      }
       .traj-svg, .pace-svg { width: 100%; height: auto; display: block; }
 
       /* Agile Rates Tab (Responsive Multi-Column Chronological Flow) */
-      .rates-cols { column-count: 1; column-gap: 10px; margin-top: 12px; padding: 2px; }
+      .rates-cols {
+        column-count: 1;
+        column-gap: 10px;
+        margin-top: 12px;
+        padding: 2px;
+      }
       @container (min-width: 380px) { .rates-cols { column-count: 2; } }
       @container (min-width: 540px) { .rates-cols { column-count: 3; } }
-      .rate-row { display: grid; grid-template-columns: 44px 1fr; align-items: center; background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 10px; padding: 3px 4px 3px 7px; margin-bottom: 5px; break-inside: avoid; -webkit-column-break-inside: avoid; page-break-inside: avoid; transition: border-color 0.2s, opacity 0.2s; }
+      .rate-row {
+        display: grid;
+        grid-template-columns: 44px 1fr;
+        align-items: center;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 10px;
+        padding: 3px 4px 3px 7px;
+        margin-bottom: 5px;
+        break-inside: avoid;
+        -webkit-column-break-inside: avoid;
+        page-break-inside: avoid;
+        transition: border-color 0.2s, opacity 0.2s;
+      }
       .rate-row.rate-past { opacity: 0.46; }
-      .rate-row.rate-now { border-color: rgba(255, 214, 0, 0.85); background: rgba(255, 214, 0, 0.08); box-shadow: 0 0 10px rgba(255, 214, 0, 0.18); opacity: 1; }
-      .rate-time { font-size: 11px; font-weight: 600; color: rgba(255, 255, 255, 0.78); font-variant-numeric: tabular-nums; }
+      .rate-row.rate-now {
+        border-color: rgba(255, 214, 0, 0.85);
+        background: rgba(255, 214, 0, 0.08);
+        box-shadow: 0 0 10px rgba(255, 214, 0, 0.18);
+        opacity: 1;
+      }
+      .rate-time {
+        font-size: 11px;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.78);
+        font-variant-numeric: tabular-nums;
+      }
       .rate-row.rate-now .rate-time { color: #FFE082; font-weight: 700; }
-      .rate-pill { display: flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 7px; border-radius: 8px; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.1px; }
-      .rate-spike { background: linear-gradient(90deg, rgba(0, 230, 118, 0.34), rgba(0, 200, 83, 0.22)); border: 1px solid rgba(105, 240, 174, 0.65); color: #E8FFF1; }
+      .rate-pill {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 5px 7px;
+        border-radius: 8px;
+        font-size: 11.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.1px;
+      }
+      .rate-spike {
+        background: linear-gradient(90deg, rgba(0, 230, 118, 0.34), rgba(0, 200, 83, 0.22));
+        border: 1px solid rgba(105, 240, 174, 0.65);
+        color: #E8FFF1;
+      }
       .rate-high { background: rgba(46, 174, 96, 0.28); border: 1px solid rgba(76, 175, 80, 0.5); color: #A5F3C1; }
       .rate-mid { background: rgba(38, 166, 154, 0.18); border: 1px solid rgba(38, 166, 154, 0.4); color: #80CBC4; }
       .rate-low { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.78); }
-      .rate-plunge { background: linear-gradient(90deg, rgba(0, 229, 255, 0.3), rgba(41, 182, 246, 0.22)); border: 1px solid rgba(0, 229, 255, 0.65); color: #E0F7FA; }
+      .rate-plunge {
+        background: linear-gradient(90deg, rgba(0, 229, 255, 0.3), rgba(41, 182, 246, 0.22));
+        border: 1px solid rgba(0, 229, 255, 0.65);
+        color: #E0F7FA;
+      }
       .rate-warn { background: rgba(255, 167, 38, 0.2); border: 1px solid rgba(255, 167, 38, 0.45); color: #FFE082; }
       .rate-danger { background: rgba(239, 83, 80, 0.22); border: 1px solid rgba(239, 83, 80, 0.5); color: #FFCDD2; }
-      .rate-act-tag { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 5px; flex-shrink: 0; }
+      .rate-act-tag {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 17px;
+        height: 17px;
+        border-radius: 5px;
+        flex-shrink: 0;
+      }
       .rate-act-tag svg { width: 12px; height: 12px; fill: currentColor; display: block; }
       .rate-act-exp { background: rgba(224, 64, 251, 0.24); border: 1px solid rgba(234, 128, 252, 0.65); color: #F3B3FF; }
       .rate-act-chg { background: rgba(41, 182, 246, 0.24); border: 1px solid rgba(129, 212, 250, 0.65); color: #B3E5FC; }
@@ -529,18 +897,41 @@ class GridIQBaseElement extends HTMLElement {
 
       /* Agenda & Tables */
       .ledger-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
-      .ledger-box { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 11px 14px; cursor: pointer; }
+      .ledger-box {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 12px;
+        padding: 11px 14px;
+        cursor: pointer;
+      }
       .ledger-win { border-color: rgba(0, 230, 118, 0.55); background: rgba(0, 230, 118, 0.06); }
       .ledger-name { font-size: 11.5px; opacity: 0.72; }
       .ledger-val { font-size: 18px; font-weight: 700; margin: 3px 0; }
       .ledger-tag { font-size: 10.5px; font-weight: 600; opacity: 0.65; }
       .filter-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
       .seg-group { display: flex; background: rgba(255,255,255,0.05); padding: 3px; border-radius: 9px; flex-wrap: wrap; }
-      .seg-btn { background: transparent; border: none; color: rgba(255,255,255,0.65); padding: 5px 12px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
+      .seg-btn {
+        background: transparent;
+        border: none;
+        color: rgba(255,255,255,0.65);
+        padding: 5px 12px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
       .seg-btn.active { background: rgba(255,255,255,0.14); color: #fff; }
       .table-wrap { width: 100%; overflow-x: hidden; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
       .agenda-table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
-      .agenda-table th { text-align: left; padding: 7px 4px; background: rgba(255,255,255,0.04); font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.3px; opacity: 0.68; }
+      .agenda-table th {
+        text-align: left;
+        padding: 7px 4px;
+        background: rgba(255,255,255,0.04);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        opacity: 0.68;
+      }
       .agenda-table td { padding: 6px 4px; border-top: 1px solid rgba(255,255,255,0.05); }
       .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 8px; }
       .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
@@ -551,45 +942,150 @@ class GridIQBaseElement extends HTMLElement {
       .badge-blue { background: rgba(33, 150, 243, 0.2); color: #90CAF9; }
       .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; }
       .badge-purple { background: rgba(224, 64, 251, 0.18); color: #EA80FC; }
-      .diag-strip { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; font-size: 11.5px; opacity: 0.78; padding: 0 4px; }
+      .diag-strip {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+        font-size: 11.5px;
+        opacity: 0.78;
+        padding: 0 4px;
+      }
 
       /* Controls, Steppers & Sliders */
-      .sec-head { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; opacity: 0.55; margin: 14px 0 7px 2px; }
+      .sec-head {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        opacity: 0.55;
+        margin: 14px 0 7px 2px;
+      }
       .sec-head:first-child { margin-top: 0; }
       .ctrl-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; margin-bottom: 10px; }
       .sliders-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; }
-      .toggle-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 13px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); cursor: pointer; }
+      .toggle-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 13px;
+        border-radius: 12px;
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(255,255,255,0.08);
+        cursor: pointer;
+      }
       .toggle-card.on-green { border-color: rgba(76, 175, 80, 0.5); }
       .toggle-card.on-red { border-color: rgba(244, 67, 54, 0.6); }
       .toggle-card.on-purple { border-color: rgba(171, 71, 188, 0.6); }
       .toggle-card.on-amber { border-color: rgba(255, 179, 0, 0.6); }
       .ctrl-title { font-size: 13px; font-weight: 600; }
       .ctrl-sub { font-size: 11px; opacity: 0.68; margin-top: 2px; }
-      .switch { width: 38px; height: 22px; border-radius: 999px; background: rgba(255,255,255,0.16); position: relative; transition: background 0.2s; flex-shrink: 0; }
-      .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform 0.2s; }
+      .switch {
+        width: 38px;
+        height: 22px;
+        border-radius: 999px;
+        background: rgba(255,255,255,0.16);
+        position: relative;
+        transition: background 0.2s;
+        flex-shrink: 0;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: transform 0.2s;
+      }
       .switch.checked { background: #00C853; }
       .switch.checked::after { transform: translateX(16px); }
-      .ctrl-box { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; padding: 10px 12px; }
+      .ctrl-box {
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(255,255,255,0.07);
+        border-radius: 12px;
+        padding: 10px 12px;
+      }
       .no-mb { margin-bottom: 0 !important; }
       .ctrl-label { display: block; font-size: 11.5px; font-weight: 600; opacity: 0.82; margin-bottom: 5px; }
-      .ctrl-select, .num-inp { width: 100%; background: #1e2128; color: #fff; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; }
+      .ctrl-select, .num-inp {
+        width: 100%;
+        background: #1e2128;
+        color: #fff;
+        border: 1px solid rgba(255,255,255,0.15);
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 12.5px;
+      }
 
       .stepper { display: grid; grid-template-columns: 32px 1fr 32px; gap: 6px; align-items: center; }
-      .step-btn { height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.06); color: #fff; font-size: 16px; font-weight: 700; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background 0.15s, border-color 0.15s; }
+      .step-btn {
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.06);
+        color: #fff;
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.15s, border-color 0.15s;
+      }
       .step-btn:hover { background: rgba(41, 182, 246, 0.22); border-color: rgba(41, 182, 246, 0.6); }
       .step-btn:active { transform: scale(0.95); }
       .step-inp-wrap { position: relative; display: flex; align-items: center; }
-      .step-inp { width: 100%; height: 32px; background: #1e2128; color: #fff; border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 4px 24px 4px 10px; font-size: 13px; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
-      .step-inp::-webkit-outer-spin-button, .step-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      .step-inp {
+        width: 100%;
+        height: 32px;
+        background: #1e2128;
+        color: #fff;
+        border: 1px solid rgba(255,255,255,0.15);
+        border-radius: 8px;
+        padding: 4px 24px 4px 10px;
+        font-size: 13px;
+        font-weight: 700;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+      }
+      .step-inp::-webkit-outer-spin-button,
+      .step-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
       .step-inp:focus { outline: none; border-color: #29B6F6; }
       .step-unit { position: absolute; right: 9px; font-size: 11px; font-weight: 600; opacity: 0.6; pointer-events: none; }
 
-      .vm-card { background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 13px; padding: 12px 14px; }
+      /* Victron Mode & ESS Min SoC Selector */
+      .vm-card {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 12px 14px;
+      }
       .vm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
       .vm-title { font-size: 13px; font-weight: 600; }
       .vm-sub { font-size: 11.5px; opacity: 0.7; margin-top: 2px; }
       .vm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-      .vm-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 11px 6px; border-radius: 11px; background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.55); cursor: pointer; transition: all 0.2s ease; }
+      .vm-tile {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 11px 6px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.55);
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
       .vm-tile:hover { background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.9); }
       .vm-icon svg { width: 22px; height: 22px; fill: currentColor; display: block; }
       .vm-label { font-size: 12px; font-weight: 600; }
@@ -598,8 +1094,23 @@ class GridIQBaseElement extends HTMLElement {
       .vm-active.vm-amber { color: #FFB300; background: rgba(255, 179, 0, 0.14); border-color: rgba(255, 179, 0, 0.75); box-shadow: 0 0 12px rgba(255, 179, 0, 0.25); }
       .vm-active.vm-green { color: #00E676; background: rgba(0, 230, 118, 0.14); border-color: rgba(0, 230, 118, 0.75); box-shadow: 0 0 12px rgba(0, 230, 118, 0.25); }
       .vm-active.vm-red { color: #FF5252; background: rgba(255, 82, 82, 0.14); border-color: rgba(255, 82, 82, 0.75); box-shadow: 0 0 12px rgba(255, 82, 82, 0.25); }
-      .vm-soc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-      .vm-soc-row.vm-soc-manual { padding: 10px 12px; border-top: none; border-radius: 10px; background: rgba(255, 179, 0, 0.08); border: 1px solid rgba(255, 179, 0, 0.42); }
+      .vm-soc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .vm-soc-row.vm-soc-manual {
+        padding: 10px 12px;
+        border-top: none;
+        border-radius: 10px;
+        background: rgba(255, 179, 0, 0.08);
+        border: 1px solid rgba(255, 179, 0, 0.42);
+      }
       .vm-soc-info { flex: 1; min-width: 190px; }
       .vm-soc-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; flex-wrap: wrap; }
       .vm-soc-sub { font-size: 11px; opacity: 0.72; margin-top: 2px; }
@@ -613,11 +1124,26 @@ class GridIQBaseElement extends HTMLElement {
       .slider-val { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
       input[type="range"] { width: 100%; accent-color: #29B6F6; cursor: pointer; }
       .actions-row-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
-      .act-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #fff; padding: 10px 12px; border-radius: 10px; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.2s; }
+      .act-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        background: rgba(255,255,255,0.06);
+        border: 1px solid rgba(255,255,255,0.12);
+        color: #fff;
+        padding: 10px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
       .act-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.24); }
       .act-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; flex-shrink: 0; }
       .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: #69F0AE; }
 
+      /* Colors */
       .amber { color: #FFC107; }
       .blue { color: #42A5F5; }
       .cyan { color: #29B6F6; }
@@ -627,9 +1153,7 @@ class GridIQBaseElement extends HTMLElement {
       .teal { color: #26A69A; }
     `;
   }
-}
-
-// =============================================================================
+}// =============================================================================
 // 1. MAIN CARD: custom:gridiq-card (LIVE | AGENDA | RATES | [SOLAR] | CONTROLS)
 // =============================================================================
 class GridIQCard extends GridIQBaseElement {
@@ -646,6 +1170,10 @@ class GridIQCard extends GridIQBaseElement {
     this._solarLastFetchMs = 0;
     this._solarFetchedHour = -1;
     this._solarFetching = false;
+
+    this._calEvents = [];
+    this._calLastFetchMs = 0;
+    this._calFetching = false;
 
     this._hpHourlyArr = new Array(24).fill(0);
     this._actualSocPts = [];
@@ -677,6 +1205,7 @@ class GridIQCard extends GridIQBaseElement {
     this._fetchIntegrationConfig();
     this._fetchHourlySolar();
     this._fetchTodayHistory();
+    this._fetchCalendarEvents();
     const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
     const isEditingInput = activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName);
     if (!this._isSliding && !isEditingInput) {
@@ -743,6 +1272,43 @@ class GridIQCard extends GridIQBaseElement {
     return (peakP / rte) * (1 + margin / 100);
   }
 
+  async _fetchCalendarEvents() {
+    if (!this._hass || this._calFetching) return;
+    const calEid = this._config.entities.free_energy_calendar;
+    if (!calEid || !this._hass.states[calEid]) return;
+
+    const nowMs = Date.now();
+    if (this._calLastFetchMs && nowMs - this._calLastFetchMs < 300000) return;
+
+    this._calFetching = true;
+    const now = new Date();
+    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+    const endHorizon = new Date(startOfDay.getTime() + 7 * 24 * 3600 * 1000);
+
+    try {
+      const res = await this._hass.callWS({
+        type: 'call_service',
+        domain: 'calendar',
+        service: 'get_events',
+        service_data: {
+          entity_id: calEid,
+          start_date_time: startOfDay.toISOString(),
+          end_date_time: endHorizon.toISOString(),
+        },
+        return_response: true,
+      });
+      const respMap = (res && res.response) || res || {};
+      const calObj = respMap[calEid];
+      this._calEvents = calObj && Array.isArray(calObj.events) ? calObj.events : [];
+      this._calLastFetchMs = Date.now();
+      this._calFetching = false;
+      if (!this._isSliding) this._render();
+    } catch (e) {
+      this._calLastFetchMs = Date.now();
+      this._calFetching = false;
+    }
+  }
+
   _readRawOctopusRatesForDate(entityKey, targetDate) {
     const st = this._st(entityKey);
     const raw =
@@ -758,9 +1324,7 @@ class GridIQCard extends GridIQBaseElement {
     const isPounds = unit.includes('gbp') || unit.includes('£') || (!unit.includes('p/') && maxAbs <= 2.5);
 
     const out = {};
-    const ty = targetDate.getFullYear();
-    const tm = targetDate.getMonth();
-    const td = targetDate.getDate();
+    const ty = targetDate.getFullYear(), tm = targetDate.getMonth(), td = targetDate.getDate();
 
     raw.forEach((item) => {
       if (!item) return;
@@ -982,6 +1546,13 @@ class GridIQCard extends GridIQBaseElement {
     return `${Math.round(val)} W`;
   }
 
+  _formatCompactKw(kw) {
+    const abs = Math.abs(kw);
+    if (abs < 0.025) return '0 W';
+    if (abs < 1.0) return `${Math.round(abs * 1000)} W`;
+    return `${abs.toFixed(2)} kW`;
+  }
+
   _formatGridFlow(gridKw) {
     const absW = Math.abs(gridKw * 1000);
     if (absW < 25) return { text: '0 W', colorClass: 'teal' };
@@ -1032,6 +1603,338 @@ class GridIQCard extends GridIQBaseElement {
     const deltaKwh = (deltaPct / 100) * capKwh;
     const status = deltaPct >= 0.5 ? 'ahead' : deltaPct <= -0.5 ? 'behind' : 'neutral';
     return { actualSoc, planSocNow, deltaPct, deltaKwh, status };
+  }
+
+  // ---------------------------------------------------------------------------
+  // LIVE TAB: ANIMATED ENERGY FLOW RIBBON & FREE ENERGY CALENDAR STRIP
+  // ---------------------------------------------------------------------------
+  _buildFlowRibbonSvg({ pvKw, battKw, homeKw, gridKw, isOffGrid, hpKw, evKw, eddiKw }) {
+    const pvActive = pvKw > 0.03;
+    const battChg = battKw > 0.03;
+    const battDis = battKw < -0.03;
+    const homeActive = homeKw > 0.03;
+    const gridImp = !isOffGrid && gridKw > 0.03;
+    const gridExp = !isOffGrid && gridKw < -0.03;
+
+    // 4 evenly spaced pill nodes across y=6..46 with a shared energy bus at y=69
+    const xs = { solar: 62, batt: 187, home: 313, grid: 438 };
+    const nodeY = 46;
+    const busY = 69;
+
+    const speedFor = (kw) => Math.max(1.1, Math.min(3.3, 3.1 - Math.log1p(Math.abs(kw)) * 0.85)).toFixed(2);
+    const makePulse = (fromKey, toKey, color, kw, delay = 0) => {
+      const x1 = xs[fromKey], x2 = xs[toKey];
+      const d = `M ${x1} ${nodeY} L ${x1} ${busY} L ${x2} ${busY} L ${x2} ${nodeY}`;
+      const dur = speedFor(kw);
+      return `
+        <path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" />
+        <circle r="3.2" fill="${color}" filter="url(#gridiqFlowGlow)">
+          <animateMotion dur="${dur}s" begin="${delay}s" repeatCount="indefinite" path="${d}" />
+        </circle>
+      `;
+    };
+
+    const flows = [];
+    if (pvActive && homeActive) flows.push(makePulse('solar', 'home', '#FFC107', Math.min(pvKw, homeKw), 0));
+    if (pvActive && battChg) flows.push(makePulse('solar', 'batt', '#FFC107', Math.min(pvKw, battKw), 0.45));
+    if (pvActive && gridExp && !battDis) flows.push(makePulse('solar', 'grid', '#FFC107', Math.min(pvKw, Math.abs(gridKw)), 0.7));
+    if (battDis && homeActive) flows.push(makePulse('batt', 'home', '#00E676', Math.min(Math.abs(battKw), homeKw), 0.2));
+    if (battDis && gridExp) flows.push(makePulse('batt', 'grid', '#00E676', Math.abs(gridKw), 0.6));
+    if (gridImp && battChg) flows.push(makePulse('grid', 'batt', '#29B6F6', Math.min(gridKw, battKw), 0.1));
+    if (gridImp && homeActive) flows.push(makePulse('grid', 'home', '#FF5252', Math.min(gridKw, homeKw), 0.5));
+
+    const battColor = battChg ? '#29B6F6' : battDis ? '#00E676' : 'rgba(255,255,255,0.45)';
+    const battSub = battChg ? `Chg ${this._formatCompactKw(battKw)}` : battDis ? `Dis ${this._formatCompactKw(battKw)}` : 'Idle';
+    const gridColor = isOffGrid ? '#CE93D8' : gridExp ? '#00E676' : gridImp ? '#FF5252' : 'rgba(255,255,255,0.45)';
+    const gridSub = isOffGrid ? 'Islanded' : gridExp ? `Out ${this._formatCompactKw(gridKw)}` : gridImp ? `In ${this._formatCompactKw(gridKw)}` : '0 W';
+
+    const drawNode = (cx, label, valText, color, active, iconPath) => {
+      const x = cx - 54;
+      const stroke = active ? color : 'rgba(255,255,255,0.12)';
+      const fill = active ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.025)';
+      return `
+        <g>
+          <rect x="${x}" y="6" width="108" height="40" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${active ? 1.3 : 1}" />
+          <g transform="translate(${x + 9}, 16) scale(0.78)" fill="${color}">${iconPath}</g>
+          <text x="${x + 32}" y="21" fill="rgba(255,255,255,0.58)" font-size="8.5" font-weight="700" letter-spacing="0.6">${label}</text>
+          <text x="${x + 32}" y="37" fill="${active ? color : 'rgba(255,255,255,0.72)'}" font-size="11.5" font-weight="700">${valText}</text>
+        </g>
+      `;
+    };
+
+    const subChips = [];
+    if (hpKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-hp"><i class="flow-subchip-dot"></i>Heat Pump ${this._formatCompactKw(hpKw)}</span>`);
+    if (evKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-ev"><i class="flow-subchip-dot"></i>EV ${this._formatCompactKw(evKw)}</span>`);
+    if (eddiKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-eddi"><i class="flow-subchip-dot"></i>Eddi ${this._formatCompactKw(eddiKw)}</span>`);
+
+    return `
+      <div class="flow-card" data-tip="Live directional power flow across Solar, Battery, Home, and Grid.">
+        <svg viewBox="0 0 500 78" class="flow-svg">
+          <defs>
+            <filter id="gridiqFlowGlow" x="-60%" y="-60%" width="220%" height="220%">
+              <feGaussianBlur stdDeviation="1.6" result="blur" />
+              <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
+            </filter>
+          </defs>
+          <line x1="${xs.solar}" y1="${busY}" x2="${xs.grid}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
+          <line x1="${xs.solar}" y1="${nodeY}" x2="${xs.solar}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
+          <line x1="${xs.batt}" y1="${nodeY}" x2="${xs.batt}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
+          <line x1="${xs.home}" y1="${nodeY}" x2="${xs.home}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
+          <line x1="${xs.grid}" y1="${nodeY}" x2="${xs.grid}" y2="${busY}" stroke="${isOffGrid ? 'rgba(171,71,188,0.4)' : 'rgba(255,255,255,0.09)'}" stroke-width="1.5" ${isOffGrid ? 'stroke-dasharray="3 3"' : ''} />
+          ${flows.join('')}
+          ${drawNode(xs.solar, 'SOLAR', this._formatCompactKw(pvKw), pvActive ? '#FFC107' : 'rgba(255,255,255,0.45)', pvActive, '<path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/>')}
+          ${drawNode(xs.batt, 'BATTERY', battSub, battColor, battChg || battDis, '<path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>')}
+          ${drawNode(xs.home, 'HOME', this._formatCompactKw(homeKw), '#42A5F5', homeActive, '<path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>')}
+          ${drawNode(xs.grid, 'GRID', gridSub, gridColor, isOffGrid || gridExp || gridImp, '<path d="M11 2h2l3.8 18H14l-.9-4.5h-2.2L10 20H7.2L11 2zm.3 10.5h1.4L12 8.8l-.7 3.7zM4 8l2-1.5V10H4V8zm16 0v2h-2V6.5L20 8z"/>')}
+        </svg>
+        ${subChips.length ? `<div class="flow-subloads">${subChips.join('')}</div>` : ''}
+      </div>
+    `;
+  }
+
+  _renderFreeEnergyStrip() {
+    const calState = this._st('free_energy_calendar');
+    if (!calState) return '';
+
+    const now = new Date();
+    const nowMs = now.getTime();
+    const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
+    const dow = now.toLocaleDateString('en-GB', { weekday: 'short' });
+    const mon = now.toLocaleDateString('en-GB', { month: 'short' }).toUpperCase();
+    const fmtHM = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+    const parsed = [];
+    (this._calEvents || []).forEach((ev) => {
+      if (!ev || !ev.start || !ev.end) return;
+      const st = new Date(ev.start);
+      const et = new Date(ev.end);
+      if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
+        parsed.push({ st, et, title: String(ev.summary || 'Free Energy Session') });
+      }
+    });
+
+    // Fallback to entity attributes if calendar.get_events hasn't populated yet
+    if (!parsed.length && calState.attributes && calState.attributes.start_time && calState.attributes.end_time) {
+      const st = new Date(String(calState.attributes.start_time).replace(' ', 'T'));
+      const et = new Date(String(calState.attributes.end_time).replace(' ', 'T'));
+      if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
+        parsed.push({ st, et, title: String(calState.attributes.message || 'Free Energy Session') });
+      }
+    }
+
+    parsed.sort((a, b) => a.st.getTime() - b.st.getTime());
+    const isToday = (d) => d.getFullYear() === todayY && d.getMonth() === todayM && d.getDate() === todayD;
+
+    const liveEv = parsed.find((e) => e.st.getTime() <= nowMs && nowMs < e.et.getTime()) || null;
+    const todayEvs = parsed.filter((e) => isToday(e.st));
+    const nextFuture = parsed.find((e) => !isToday(e.st)) || null;
+    const isCalOn = calState.state === 'on';
+
+    let stripCls = '';
+    let titleHtml = 'No Free Energy events today';
+    let subText = nextFuture
+      ? `Next booked: ${nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)} · Click to open Calendar`
+      : 'Click to open Calendar and book Free Electricity sessions';
+
+    if (liveEv || isCalOn) {
+      stripCls = 'cal-strip-live';
+      const win = liveEv ? `${fmtHM(liveEv.st)}–${fmtHM(liveEv.et)}` : 'Active now';
+      titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? liveEv.title : 'Free Energy Session'}</span>`;
+      subText = `${win} · Force charging active · Click to view Calendar`;
+    } else if (todayEvs.length > 0) {
+      stripCls = 'cal-strip-today';
+      const first = todayEvs[0];
+      const extra = todayEvs.length > 1 ? ` (+${todayEvs.length - 1} more)` : '';
+      titleHtml = `<span class="blue">Today · ${first.title}</span><span class="var-pill var-cyan">${fmtHM(first.st)}–${fmtHM(first.et)}${extra}</span>`;
+      subText = 'GridIQ will pre-connect and charge automatically · Click to open Calendar';
+    }
+
+    return `
+      <div class="cal-strip ${stripCls}" data-open-path="/calendar" data-tip="Opens Home Assistant Calendar to view or schedule Free Electricity sessions.">
+        <div class="cal-date-box">
+          <span class="cal-dow">${dow}</span>
+          <span class="cal-day">${todayD}</span>
+          <span class="cal-mon">${mon}</span>
+        </div>
+        <div class="cal-div"></div>
+        <div class="cal-body">
+          <div class="cal-title-row"><span class="cal-title">${titleHtml}</span></div>
+          <div class="cal-sub">${subText}</div>
+        </div>
+        <div class="cal-right">
+          <span class="cal-icon"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg></span>
+          <span style="font-size:18px;line-height:1;">›</span>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---------------------------------------------------------------------------
+  // SOLAR TAB: 7-DAY SOLCAST OUTLOOK
+  // ---------------------------------------------------------------------------
+  _getSolcastWeekOutlook() {
+    if (!this._hass) return null;
+    const baseEid = this._config.entities.solcast_today || 'sensor.solcast_pv_forecast_forecast_today';
+    const prefix = baseEid.endsWith('_today')
+      ? baseEid.slice(0, -6)
+      : 'sensor.solcast_pv_forecast_forecast';
+
+    const readState = (eid) => {
+      if (!eid) return null;
+      const st = this._hass.states[eid];
+      if (!st || st.state === 'unknown' || st.state === 'unavailable') return null;
+      const val = parseFloat(st.state);
+      if (!Number.isFinite(val)) return null;
+      return { val: Math.max(0, val), attrs: st.attributes || {} };
+    };
+
+    const remObj =
+      readState(`${prefix}_remaining_today`) ||
+      readState(baseEid.replace('_forecast_today', '_forecast_remaining_today'));
+
+    const dayConfigs = [
+      { offset: 0, eid: baseEid },
+      { offset: 1, eid: this._config.entities.solcast_tomorrow || `${prefix}_tomorrow` },
+      { offset: 2, eid: `${prefix}_day_3` },
+      { offset: 3, eid: `${prefix}_day_4` },
+      { offset: 4, eid: `${prefix}_day_5` },
+      { offset: 5, eid: `${prefix}_day_6` },
+      { offset: 6, eid: `${prefix}_day_7` },
+    ];
+
+    const now = new Date();
+    const days = [];
+    dayConfigs.forEach((cfg) => {
+      const info = readState(cfg.eid);
+      if (!info) return;
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + cfg.offset);
+      const label = cfg.offset === 0 ? 'Today' : dt.toLocaleDateString('en-GB', { weekday: 'short' });
+      const dateShort = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      const p10 = Number(info.attrs.estimate10);
+      const p90 = Number(info.attrs.estimate90);
+      days.push({
+        offset: cfg.offset,
+        label,
+        dateShort,
+        kwh: info.val,
+        p10: Number.isFinite(p10) ? p10 : null,
+        p90: Number.isFinite(p90) ? p90 : null,
+      });
+    });
+
+    if (days.length < 2) return null;
+    const totalWeekKwh = days.reduce((acc, d) => acc + d.kwh, 0);
+    return {
+      days,
+      totalWeekKwh,
+      remainingTodayKwh: remObj ? remObj.val : null,
+    };
+  }
+
+  _buildSolcastOutlookSvg() {
+    const outlook = this._getSolcastWeekOutlook();
+    if (!outlook) return '';
+
+    const { days, totalWeekKwh, remainingTodayKwh } = outlook;
+    const pvDaily = Math.max(0, this._num('pv_daily', 0));
+    const maxDayKwh = Math.max(2.0, ...days.map((d) => d.kwh), days[0] && days[0].offset === 0 ? pvDaily : 0);
+    const scaleMax = Math.ceil(maxDayKwh * 1.15);
+
+    let peakIdx = 0;
+    days.forEach((d, i) => {
+      if (d.kwh > days[peakIdx].kwh) peakIdx = i;
+    });
+
+    const W = 560, H = 152, padL = 34, padR = 14, padT = 22, padB = 28;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const slotW = plotW / days.length;
+    const barW = Math.min(44, slotW * 0.56);
+    const yFor = (v) => padT + (1 - Math.max(0, Math.min(scaleMax, v)) / scaleMax) * plotH;
+
+    const gridSvg = [0, scaleMax * 0.5, scaleMax].map((lvl) => {
+      const y = yFor(lvl).toFixed(1);
+      return `
+        <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="${lvl === 0 ? '' : '3 3'}" />
+        <text x="${padL - 6}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="end">${lvl.toFixed(0)}</text>
+      `;
+    }).join('');
+
+    const barsSvg = days.map((d, i) => {
+      const cx = padL + (i + 0.5) * slotW;
+      const bx = cx - barW / 2;
+      const baseY = padT + plotH;
+      const isToday = d.offset === 0;
+      const isPeak = i === peakIdx && d.kwh > 0.5;
+      const topVal = isToday ? Math.max(d.kwh, pvDaily) : d.kwh;
+      const topY = yFor(topVal);
+      const totalH = Math.max(3, baseY - topY);
+
+      const rangeTip = d.p10 !== null && d.p90 !== null
+        ? ` (P10–P90: ${d.p10.toFixed(1)}–${d.p90.toFixed(1)} kWh)`
+        : '';
+      const tipText = isToday
+        ? `Today (${d.dateShort}) — Forecast: ${d.kwh.toFixed(1)} kWh · Generated: ${pvDaily.toFixed(1)} kWh${remainingTodayKwh !== null ? ` · Remaining: ${remainingTodayKwh.toFixed(1)} kWh` : ''}${rangeTip}`
+        : `${d.label} ${d.dateShort} — Forecast: ${d.kwh.toFixed(1)} kWh${rangeTip}`;
+
+      let barBody = '';
+      if (isToday) {
+        const genVal = Math.min(topVal, pvDaily);
+        const genY = yFor(genVal);
+        const genH = Math.max(0, baseY - genY);
+        barBody = `
+          <rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" rx="5" fill="rgba(255, 193, 7, 0.24)" stroke="rgba(255, 193, 7, 0.65)" stroke-width="1"><title>${tipText}</title></rect>
+          ${genH > 1.5 ? `<rect x="${bx.toFixed(1)}" y="${genY.toFixed(1)}" width="${barW.toFixed(1)}" height="${genH.toFixed(1)}" rx="5" fill="url(#gridiqSolTodayGrad)"><title>${tipText}</title></rect>` : ''}
+        `;
+      } else {
+        const fill = isPeak ? 'url(#gridiqSolPeakGrad)' : 'url(#gridiqSolWeekGrad)';
+        const strokeAttr = isPeak ? ' stroke="#FFE082" stroke-width="1.1"' : '';
+        barBody = `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" rx="5" fill="${fill}"${strokeAttr}><title>${tipText}</title></rect>`;
+      }
+
+      return `
+        <g>
+          ${barBody}
+          <text x="${cx.toFixed(1)}" y="${(topY - 5).toFixed(1)}" fill="${isPeak ? '#FFE082' : isToday ? '#FFC107' : 'rgba(255,255,255,0.85)'}" font-size="10.5" font-weight="700" text-anchor="middle">${d.kwh.toFixed(1)}</text>
+          <text x="${cx.toFixed(1)}" y="${H - 13}" fill="${isToday ? '#FFC107' : 'rgba(255,255,255,0.82)'}" font-size="10" font-weight="${isToday || isPeak ? '700' : '600'}" text-anchor="middle">${d.label}</text>
+          <text x="${cx.toFixed(1)}" y="${H - 3}" fill="rgba(255,255,255,0.42)" font-size="8.5" text-anchor="middle">${d.dateShort}</text>
+        </g>
+      `;
+    }).join('');
+
+    return `
+      <div class="chart-card" style="margin-bottom:14px;">
+        <div class="chart-header">
+          <div class="chart-title-wrap">
+            <span class="chart-title">7-Day Solcast Generation Outlook (kWh)</span>
+            <span class="var-pill var-amber">7-Day: ${totalWeekKwh.toFixed(1)} kWh</span>
+            ${remainingTodayKwh !== null ? `<span class="var-pill var-cyan">Remaining Today: ${remainingTodayKwh.toFixed(1)} kWh</span>` : ''}
+          </div>
+          <div class="chart-legend">
+            <span class="leg"><i style="background:#FFC107"></i>Generated Today</span>
+            <span class="leg"><i style="background:rgba(255,193,7,0.3);border:1px solid rgba(255,193,7,0.7)"></i>Remaining Today</span>
+            <span class="leg"><i style="background:#FFD54F"></i>Peak Day</span>
+          </div>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+          <defs>
+            <linearGradient id="gridiqSolTodayGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#FFD54F" />
+              <stop offset="100%" stop-color="#FF8F00" />
+            </linearGradient>
+            <linearGradient id="gridiqSolPeakGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#FFE082" />
+              <stop offset="100%" stop-color="#FFB300" />
+            </linearGradient>
+            <linearGradient id="gridiqSolWeekGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#FFB300" stop-opacity="0.88" />
+              <stop offset="100%" stop-color="#E65100" stop-opacity="0.45" />
+            </linearGradient>
+          </defs>
+          ${gridSvg}
+          ${barsSvg}
+        </svg>
+      </div>
+    `;
   }
 
   _buildTrajectorySvg(variance) {
@@ -1573,6 +2476,7 @@ class GridIQCard extends GridIQBaseElement {
     const minFactorHr = factors.indexOf(minFactor);
 
     return `
+      ${this._buildSolcastOutlookSvg()}
       <div class="live-layout">
         <div class="live-left">
           <div class="hero-card">
@@ -1646,9 +2550,14 @@ class GridIQCard extends GridIQBaseElement {
       alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">High Phase Load (${maxPhaseKw.toFixed(1)} kW)</div><div class="alert-sub">${phaseDetail}</div></div></div>`);
     }
 
-    const pvKw = this._readKw('pv_power'), pvDaily = this._num('pv_daily', 0);
-    const hpKw = this._readKw('heat_pump_power'), evKw = this._readKw('ev_power'), eddiKw = this._readKw('eddi_power');
-    const gridFlow = this._formatGridFlow(this._readKw('grid_power'));
+    const pvKw = Math.max(0, this._readKw('pv_power'));
+    const pvDaily = this._num('pv_daily', 0);
+    const battKw = this._readKw('battery_power');
+    const hpKw = Math.max(0, this._readKw('heat_pump_power'));
+    const evKw = Math.max(0, this._readKw('ev_power'));
+    const eddiKw = Math.max(0, this._readKw('eddi_power'));
+    const gridKw = this._readKw('grid_power');
+    const gridFlow = this._formatGridFlow(gridKw);
     const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
     const netCost = this._num('net_cost_today', 0);
 
@@ -1710,12 +2619,16 @@ class GridIQCard extends GridIQBaseElement {
             </div>
           </div>
 
+          ${this._buildFlowRibbonSvg({ pvKw, battKw, homeKw, gridKw, isOffGrid, hpKw, evKw, eddiKw })}
+
           <div class="stats-grid">
             <div class="stat-tile"><div class="stat-label">SOLAR</div><div class="stat-val amber">${this._formatPower(pvKw, 'kW')}</div><div class="stat-sub">${pvDaily.toFixed(1)} kWh generated today</div></div>
             <div class="stat-tile"><div class="stat-label">HOME DEMAND</div><div class="stat-val blue">${homeKw.toFixed(2)} kW</div><div class="stat-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div></div>
             <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}"><div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div><div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}">${isOffGrid ? '0 W' : gridFlow.text}</div><div class="stat-sub">${exportDaily.toFixed(1)} kWh exported today</div></div>
             <div class="stat-tile"${ledgerTipAttr}><div class="stat-label">NET LEDGER TODAY</div><div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}">${this._formatSignedGBP(netCost)}</div><div class="stat-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div></div>
           </div>
+
+          ${this._renderFreeEnergyStrip()}
 
           <div class="brain-card" data-nav="agenda">
             <div class="brain-icon">🧠</div>
