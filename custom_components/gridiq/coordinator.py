@@ -162,6 +162,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
         self._kill_switch_parked: bool = False
 
+        stored_htc = float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
+        stored_design_htc = float(self.storage.data.get("design_htc", stored_htc))
+        stored_tau = float(self.storage.data.get("home_tau", 94.0))
+        stored_gamma = float(
+            self.storage.data.get(
+                "solar_gain_gamma",
+                self.storage.data.get("solar_gain_coeff", 330.0),
+            )
+        )
+
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
@@ -209,7 +219,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "solar_cal_alpha": 0.50,
             "dhw_setpoint": DEFAULT_DHW_SETPOINT,
             "dhw_volume": DEFAULT_DHW_VOLUME_L,
-            "design_htc": DEFAULT_DESIGN_HTC,
+            "design_htc": stored_design_htc,
             "design_heat_loss": 8.0,
         }
 
@@ -224,13 +234,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_billing_import_mode: str = "Peak"
         self._last_billing_export_rate: float | None = None
 
-        stored_tau = float(self.storage.data.get("home_tau", 94.0))
-        stored_htc = float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
-        stored_gamma = float(
-            self.storage.data.get(
-                "solar_gain_gamma",
-                self.storage.data.get("solar_gain_coeff", 330.0),
-            )
+        stored_damping_factors = (
+            self.storage.data.get("solar_damping_factors")
+            if self.storage.data.get("solar_damping_factors") is not None
+            else self.storage.data.get("damping_factors")
+        )
+        stored_damping_deltas = (
+            self.storage.data.get("solar_damping_deltas")
+            if self.storage.data.get("solar_damping_deltas") is not None
+            else self.storage.data.get("damping_deltas")
         )
 
         # Calculated outputs exposed to sensor.py
@@ -253,7 +265,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "solar_spreading_kw": 0.0,
             "solar_spreading_attrs": {},
             "adaptivedamping_status": "Ready" if self.solcast_enabled else "Disabled",
-            "adaptivedamping_attrs": {},
+            "adaptivedamping_attrs": {
+                "factors": list(stored_damping_factors) if stored_damping_factors else [1.0] * 24,
+                "deltas": list(stored_damping_deltas) if stored_damping_deltas else [0.0] * 24,
+            },
             "daily_usage_today_kwh": 0.0,
             "daily_usage_attrs": {
                 "hourly_values": list(self.storage.data.get("today_hourly_usage", [0.0] * 24)),
@@ -484,6 +499,176 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._rate_arrival_unsub = async_call_later(
             self.hass, _RATE_ARRIVAL_DEBOUNCE_S, _fire_rate_replan
         )
+
+    # -------------------------------------------------------------------------
+    # ADAPTIVE MODEL SEEDING (SOLAR DAMPING, USAGE PROFILE, TAU, SOLAR GAIN, HTC)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _parse_hourly_seed(
+        raw: Any,
+        existing: list[float],
+        min_val: float,
+        max_val: float,
+    ) -> list[float]:
+        """Parse a 24-hour list, CSV string, or hour-keyed dict into 24 clamped floats."""
+        base = [float(v) for v in existing[:24]]
+        if len(base) < 24:
+            base.extend([min_val] * (24 - len(base)))
+
+        if isinstance(raw, str):
+            parts = [p.strip() for p in raw.strip("[] ").split(",") if p.strip()]
+            try:
+                raw = [float(p) for p in parts]
+            except ValueError as err:
+                raise ValueError(f"Could not parse hourly values from string: {err}") from err
+
+        if isinstance(raw, (list, tuple)):
+            if len(raw) != 24:
+                raise ValueError(
+                    f"Expected 24 hourly values (00:00-23:00), received {len(raw)}."
+                )
+            try:
+                return [round(max(min_val, min(max_val, float(v))), 3) for v in raw]
+            except (ValueError, TypeError) as err:
+                raise ValueError(f"Invalid numeric entry in hourly list: {err}") from err
+
+        if isinstance(raw, dict):
+            updated = list(base)
+            for k, v in raw.items():
+                try:
+                    hr = int(str(k).split(":")[0].strip())
+                    val = float(v)
+                except (ValueError, TypeError) as err:
+                    raise ValueError(f"Invalid hour/value pair '{k}: {v}': {err}") from err
+                if not 0 <= hr < 24:
+                    raise ValueError(f"Hour key '{k}' is out of range (must be 0-23).")
+                updated[hr] = round(max(min_val, min(max_val, val)), 3)
+            return updated
+
+        raise ValueError(
+            "Hourly seed must be a 24-item list, comma-separated string, or {hour: value} mapping."
+        )
+
+    async def async_seed_models(
+        self,
+        *,
+        solar_damping_factors: Any = None,
+        hourly_load_profile: Any = None,
+        seed_days: int = 7,
+        thermal_tau_hours: float | None = None,
+        solar_gain_coeff: float | None = None,
+        design_htc: float | None = None,
+        recalculate_now: bool = True,
+    ) -> dict[str, Any]:
+        """Seed starting values for GridIQ's adaptive models and optionally recalculate."""
+        seeded: dict[str, Any] = {}
+        store = self.storage.data
+        now = dt_util.now().replace(tzinfo=None)
+
+        # 1. Solar Damping (24h multipliers 0.0-1.0)
+        if solar_damping_factors is not None:
+            current_damp = (
+                store.get("solar_damping_factors")
+                if store.get("solar_damping_factors") is not None
+                else store.get("damping_factors", [1.0] * 24)
+            )
+            new_damp = self._parse_hourly_seed(
+                solar_damping_factors, list(current_damp), 0.0, 1.0
+            )
+            zero_deltas = [0.0] * 24
+            store["solar_damping_factors"] = list(new_damp)
+            store["damping_factors"] = list(new_damp)
+            store["solar_damping_deltas"] = list(zero_deltas)
+            store["damping_deltas"] = list(zero_deltas)
+
+            damp_attrs = dict(self.data.get("adaptivedamping_attrs", {}))
+            damp_attrs["factors"] = list(new_damp)
+            damp_attrs["deltas"] = list(zero_deltas)
+            damp_attrs["last_updated"] = now.isoformat()
+            self.data["adaptivedamping_status"] = "Seeded"
+            self.data["adaptivedamping_attrs"] = damp_attrs
+            seeded["solar_damping_factors"] = new_damp
+
+        # 2. 24-Hour Household Load Profile (kWh/hr) with rolling-history backfill
+        if hourly_load_profile is not None:
+            current_load = store.get("hourly_load_profile", [1.0] * 24)
+            new_load = self._parse_hourly_seed(
+                hourly_load_profile, list(current_load), 0.0, 25.0
+            )
+            clamped_days = max(1, min(30, int(seed_days)))
+            hist_days = max(
+                clamped_days,
+                int(self.controls.get("damping_history", DEFAULT_DAMPING_HISTORY_DAYS)),
+            )
+
+            saved_today_usage = list(store.get("today_hourly_usage", [0.0] * 24))
+            had_today_date = "today_date" in store
+            saved_today_date = store.get("today_date")
+
+            today_date = now.date()
+            for days_ago in range(clamped_days, 0, -1):
+                past_str = (today_date - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%d")
+                for hr, kwh in enumerate(new_load):
+                    self.storage.update_hourly_usage(past_str, hr, kwh, hist_days)
+
+            store["today_hourly_usage"] = saved_today_usage
+            if had_today_date:
+                store["today_date"] = saved_today_date
+            store["hourly_load_profile"] = list(new_load)
+
+            daily_attrs = dict(self.data.get("daily_usage_attrs", {}))
+            daily_attrs["hourly_values"] = list(saved_today_usage)
+            daily_attrs["rolling_profile"] = list(new_load)
+            self.data["daily_usage_attrs"] = daily_attrs
+            seeded["hourly_load_profile"] = new_load
+
+        # 3. Thermal Time Constant (Tau, hours)
+        if thermal_tau_hours is not None:
+            tau_val = round(max(5.0, min(250.0, float(thermal_tau_hours))), 1)
+            store["home_tau"] = tau_val
+            cur_htc = float(
+                self.data.get("home_htc", store.get("home_htc", DEFAULT_DESIGN_HTC))
+            )
+            self.data["home_thermal_mass"] = round((tau_val * cur_htc) / 1000.0, 2)
+            seeded["thermal_tau_hours"] = tau_val
+
+        # 4. Passive Solar Gain Coefficient (W/kW)
+        if solar_gain_coeff is not None:
+            gamma_val = round(max(0.0, min(2000.0, float(solar_gain_coeff))), 1)
+            store["solar_gain_gamma"] = gamma_val
+            store["solar_gain_coeff"] = gamma_val
+            self.data["solar_gain_coeff"] = gamma_val
+            self.data["solar_calibrator_status"] = "Seeded"
+            seeded["solar_gain_coeff"] = gamma_val
+
+        # 5. Design HTC (W/K)
+        if design_htc is not None:
+            htc_val = round(max(20.0, min(1500.0, float(design_htc))), 1)
+            store["design_htc"] = htc_val
+            store["home_htc"] = htc_val
+            self.controls["design_htc"] = htc_val
+            self.data["home_htc"] = htc_val
+            cur_tau = float(store.get("home_tau", 94.0))
+            self.data["home_thermal_mass"] = round((cur_tau * htc_val) / 1000.0, 2)
+            seeded["design_htc"] = htc_val
+
+        if not seeded:
+            return seeded
+
+        await self.storage.async_save()
+        _LOGGER.info("GridIQ seeded adaptive models: %s", ", ".join(sorted(seeded.keys())))
+
+        if recalculate_now:
+            if self.heat_pump_enabled and any(
+                k in seeded for k in ("thermal_tau_hours", "solar_gain_coeff", "design_htc")
+            ):
+                await self.async_predict_heatpump_load()
+            await self.async_calculate_overnight_target()
+            await self.async_run_tariff_simulation()
+            await self.async_run_dispatcher()
+
+        self.async_set_updated_data(self.data)
+        return seeded
 
     # -------------------------------------------------------------------------
     # LISTENERS & SCHEDULED LOOPS
