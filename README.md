@@ -25,6 +25,9 @@ Add either card to any Lovelace dashboard via **+ Add Card**:
 ```yaml
 type: custom:gridiq-card
 title: GridIQ
+
+<img width="382" height="875" alt="image" src="https://github.com/user-attachments/assets/67a51b1e-9a22-4e1a-9c33-56f1f88974da" />
+
 ```
 
 For households with a heat pump, add the standalone thermal sister card:
