@@ -9,7 +9,7 @@ import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import (
     async_call_later,
@@ -21,6 +21,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_AGILE_EXPORT_RATES,
+    CONF_AGILE_IMPORT_RATES,
     CONF_EDDI_POWER,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
@@ -85,6 +87,50 @@ _PHASE_OVERLOAD_CLEAR_KW = 5.5
 _PHASE_DISPATCH_THROTTLE_S = 30.0
 _BILLING_METER_PUSH_THROTTLE_S = 15.0
 _BILLING_POWER_PUSH_THROTTLE_S = 60.0
+_DRIFT_REPLAN_COOLDOWN_S = 900.0
+_RATE_ARRIVAL_DEBOUNCE_S = 10.0
+
+
+def _extract_tomorrow_rates_signature(
+    state_obj: State | None,
+) -> tuple[str, int, float] | None:
+    """Fingerprint tomorrow's Agile slots so routine 30-min rollovers do not trigger replans."""
+    if state_obj is None:
+        return None
+    attrs = state_obj.attributes or {}
+    raw = attrs.get("rates") or attrs.get("all_rates") or attrs.get("data")
+    if not isinstance(raw, list) or not raw:
+        return None
+
+    tomorrow_date = (dt_util.now() + datetime.timedelta(days=1)).date()
+    count = 0
+    val_sum = 0.0
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        start_str = item.get("start") or item.get("valid_from") or item.get("from")
+        raw_val = item.get("value_inc_vat")
+        if raw_val is None:
+            raw_val = item.get("value")
+        if raw_val is None:
+            raw_val = item.get("rate")
+        if not start_str or raw_val is None:
+            continue
+        dt_obj = dt_util.parse_datetime(str(start_str))
+        if dt_obj is None:
+            continue
+        local_dt = dt_util.as_local(dt_obj) if dt_obj.tzinfo else dt_obj
+        if local_dt.date() == tomorrow_date:
+            try:
+                val_sum += float(raw_val)
+                count += 1
+            except (ValueError, TypeError):
+                continue
+
+    if count < 12:
+        return None
+    return (tomorrow_date.isoformat(), count, round(val_sum, 4))
 
 
 class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -106,10 +152,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.storage = storage
         self._unsubs: list[Callable[[], None]] = []
         self._post_connect_unsub: Callable[[], None] | None = None
+        self._rate_arrival_unsub: Callable[[], None] | None = None
         self._dispatch_lock = asyncio.Lock()
         self._billing_lock = asyncio.Lock()
+        self._sim_lock = asyncio.Lock()
         self._overload_guard_active: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
+        self._last_drift_replan_ts: datetime.datetime | None = None
+        self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
         self._kill_switch_parked: bool = False
 
         # Live values of native switch, number, and select controls
@@ -384,6 +434,57 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._post_connect_unsub = async_call_later(self.hass, delay_sec, _fire_followup)
 
+    def request_drift_replan(
+        self, soc_drift: float, live_soc: float, planned_soc: float
+    ) -> bool:
+        """Trigger a SoC-drift replan if the 15-minute cooldown has elapsed."""
+        now_utc = dt_util.utcnow()
+        if self._sim_lock.locked():
+            _LOGGER.debug(
+                "GridIQ SoC drift %.1f%% noted while simulation is already running",
+                soc_drift,
+            )
+            return False
+
+        if self._last_drift_replan_ts is not None:
+            elapsed = (now_utc - self._last_drift_replan_ts).total_seconds()
+            if elapsed < _DRIFT_REPLAN_COOLDOWN_S:
+                _LOGGER.debug(
+                    "GridIQ SoC drift %.1f%% (live %.1f%% vs plan %.1f%%) suppressed by cooldown (%.0fs remaining)",
+                    soc_drift,
+                    live_soc,
+                    planned_soc,
+                    _DRIFT_REPLAN_COOLDOWN_S - elapsed,
+                )
+                return False
+
+        self._last_drift_replan_ts = now_utc
+        _LOGGER.warning(
+            "GridIQ SoC drift %.1f%% (live %.1f%% vs plan %.1f%%); triggering re-simulation (15m cooldown armed)",
+            soc_drift,
+            live_soc,
+            planned_soc,
+        )
+        self.hass.async_create_task(self._async_drift_replan_cycle())
+        return True
+
+    def _schedule_rate_arrival_replan(self, source_eid: str, tomorrow_date_str: str) -> None:
+        """Debounce tomorrow Agile rate arrival so import+export updates coalesce into one replan."""
+        if self._rate_arrival_unsub is not None:
+            self._rate_arrival_unsub()
+            self._rate_arrival_unsub = None
+
+        @callback
+        def _fire_rate_replan(_now: datetime.datetime) -> None:
+            self._rate_arrival_unsub = None
+            self.hass.async_create_task(
+                self._async_rate_arrival_cycle(source_eid, tomorrow_date_str)
+            )
+
+        self._rate_arrival_unsub = async_call_later(
+            self.hass, _RATE_ARRIVAL_DEBOUNCE_S, _fire_rate_replan
+        )
+
     # -------------------------------------------------------------------------
     # LISTENERS & SCHEDULED LOOPS
     # -------------------------------------------------------------------------
@@ -446,7 +547,28 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
 
-        # 1d. Optional native Solcast forecast polling schedule
+        # 1d. Agile tomorrow rate-arrival listener (seed existing signatures so startup doesn't double-run)
+        agile_rate_eids = [
+            eid
+            for eid in (
+                self.get_entity_id(CONF_AGILE_EXPORT_RATES),
+                self.get_entity_id(CONF_AGILE_IMPORT_RATES),
+            )
+            if eid
+        ]
+        self._seen_tomorrow_rate_sigs.clear()
+        for eid in agile_rate_eids:
+            sig = _extract_tomorrow_rates_signature(self.hass.states.get(eid))
+            if sig is not None:
+                self._seen_tomorrow_rate_sigs[eid] = sig
+        if agile_rate_eids:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, agile_rate_eids, self._handle_agile_rates_trigger
+                )
+            )
+
+        # 1e. Optional native Solcast forecast polling schedule
         if self.solcast_enabled:
             poll_mode = self.solcast_poll_interval
             if poll_mode == SOLCAST_POLL_30M:
@@ -518,21 +640,28 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # 5. Daily 18:00 Overnight Target & DHW Optimization
+        # 5. Daily 11:36 Midday Replan (post-11:30 Solcast poll & pre-spike Peak Top-Up window)
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_midday_jobs, hour=11, minute=36, second=0
+            )
+        )
+
+        # 6. Daily 18:00 Overnight Target & DHW Optimization
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_evening_jobs, hour=18, minute=0, second=0
             )
         )
 
-        # 6. Daily 23:15 Pre-Off-Peak Overnight Target & Simulation refresh
+        # 7. Daily 23:15 Pre-Off-Peak Overnight Target & Simulation refresh
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_pre_offpeak_jobs, hour=23, minute=15, second=0
             )
         )
 
-        # 7. Optional Heat Pump & Thermal Loops
+        # 8. Optional Heat Pump & Thermal Loops
         if self.heat_pump_enabled:
             self._unsubs.append(
                 async_track_time_interval(
@@ -558,6 +687,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._post_connect_unsub is not None:
             self._post_connect_unsub()
             self._post_connect_unsub = None
+        if self._rate_arrival_unsub is not None:
+            self._rate_arrival_unsub()
+            self._rate_arrival_unsub = None
 
     @callback
     def _handle_tariff_state_trigger(self, event: Event) -> None:
@@ -568,6 +700,24 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if old_state is not None and old_state.state == new_state.state:
             return
         self.hass.async_create_task(self._async_tariff_change_cycle())
+
+    @callback
+    def _handle_agile_rates_trigger(self, event: Event) -> None:
+        entity_id = str(event.data.get("entity_id", ""))
+        new_state: State | None = event.data.get("new_state")
+        if not entity_id or new_state is None:
+            return
+
+        sig = _extract_tomorrow_rates_signature(new_state)
+        if sig is None:
+            return
+
+        prev_sig = self._seen_tomorrow_rate_sigs.get(entity_id)
+        if prev_sig == sig:
+            return
+
+        self._seen_tomorrow_rate_sigs[entity_id] = sig
+        self._schedule_rate_arrival_replan(entity_id, sig[0])
 
     @callback
     def _handle_billing_meter_trigger(self, event: Event) -> None:
@@ -652,6 +802,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_morning_cycle())
 
     @callback
+    def _handle_midday_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_midday_cycle())
+
+    @callback
     def _handle_evening_jobs(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_evening_cycle())
 
@@ -681,6 +835,30 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_update_billing(settle_previous_rates=True)
         await self.async_run_dispatcher()
 
+    async def _async_drift_replan_cycle(self) -> None:
+        if self.data.get("simulator_attrs", {}).get("test_override_active", False):
+            return
+        await self.async_run_tariff_simulation()
+        await self.async_run_dispatcher()
+
+    async def _async_rate_arrival_cycle(
+        self, source_eid: str, tomorrow_date_str: str
+    ) -> None:
+        if self.data.get("simulator_attrs", {}).get("test_override_active", False):
+            _LOGGER.debug(
+                "Skipping automatic Agile rate-arrival replan while Test Replay is active"
+            )
+            return
+        _LOGGER.info(
+            "GridIQ Agile rates arrived for %s (%s); refreshing overnight target and 48h plan",
+            tomorrow_date_str,
+            source_eid,
+        )
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        await self.async_run_dispatcher()
+        self.async_set_updated_data(self.data)
+
     async def _async_five_min_cycle(self) -> None:
         await self.async_record_hourly_usage()
         await self.async_update_billing()
@@ -698,6 +876,17 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_morning_cycle(self) -> None:
         await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
+        self.async_set_updated_data(self.data)
+
+    async def _async_midday_cycle(self) -> None:
+        if self.data.get("simulator_attrs", {}).get("test_override_active", False):
+            return
+        _LOGGER.info("GridIQ Midday Replan (11:36): refreshing forecasts and afternoon schedule")
+        if self.heat_pump_enabled:
+            await self.async_predict_heatpump_load()
+        await self.async_find_best_kernel()
+        await self.async_run_tariff_simulation()
+        await self.async_run_dispatcher()
         self.async_set_updated_data(self.data)
 
     async def _async_evening_cycle(self) -> None:
@@ -758,6 +947,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._last_usage_hour = now.hour
             today_arr = self.storage.data.get("today_hourly_usage", [0.0] * 24)
             self._usage_hour_accum_kwh = float(today_arr[now.hour]) if len(today_arr) == 24 else 0.0
+            self.data["daily_usage_today_kwh"] = round(sum(today_arr), 3)
             await self.storage.async_save()
             return
 
@@ -863,17 +1053,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         test_spike_preset: bool = False,
     ) -> None:
         """Execute 48-hour 3-track dynamic programming tariff simulator."""
-        try:
-            from .engines.simulator import async_run_simulation
+        async with self._sim_lock:
+            try:
+                from .engines.simulator import async_run_simulation
 
-            await async_run_simulation(
-                self,
-                override_export_rates=override_export_rates,
-                test_spike_preset=test_spike_preset,
-            )
-        except ImportError:
-            _LOGGER.debug("GridIQ tariff simulator engine module not yet installed")
-        self.async_set_updated_data(self.data)
+                await async_run_simulation(
+                    self,
+                    override_export_rates=override_export_rates,
+                    test_spike_preset=test_spike_preset,
+                )
+            except ImportError:
+                _LOGGER.debug("GridIQ tariff simulator engine module not yet installed")
+            self.async_set_updated_data(self.data)
 
     async def async_find_best_kernel(self) -> None:
         """Execute flat-export solar spreading kernel optimizer."""
