@@ -21,7 +21,7 @@
 * **Flat-Export Solar Spreading:** Optimizes export kernels to smooth midday solar peaks and maximize export revenue.
 * **24-Hour Base Load Profiler:** Builds a rolling household demand profile while quarantining EV charger, heat pump, and solar diverter spikes.
 * **Native Daily Billing Ledger:** Tracks live import/export tariff rates, daily spend, export rebates, and net electricity cost from smart meters or live grid power.
-* **Optional Heat Pump & Thermal Mass Module:** Models building HTC, cooling time constant ($\tau$), and passive solar gain ($\gamma$), with 15-minute MPC flow control, DHW scheduling, and automated overnight Decay, Step, and Emitter calibration tests.
+* **Optional Heat Pump & Thermal Mass Module:** Models building HTC, cooling time constant (τ), and passive solar gain (γ), with 15-minute MPC flow control, DHW scheduling, and automated overnight Decay, Step, and Emitter calibration tests.
 * **Bundled Lovelace Cards:** Automatically serves `custom:gridiq-card` and `custom:gridiq-thermal-card` with zero manual frontend resource configuration.
 
 ---
@@ -55,5 +55,33 @@ GridIQ automatically registers its frontend bundle on startup. Add the cards to 
 ### Main Energy & Tariff Card
 ```yaml
 type: custom:gridiq-card
+```
 
-![GridIQ Card Example](./docs/GridIQ.png)
+### Thermal & Heat Pump Card *(if Heat Pump module is enabled)*
+```yaml
+type: custom:gridiq-thermal-card
+```
+
+---
+
+## Quick Start & Day-1 Model Seeding
+
+GridIQ works out of the box with safe defaults and self-calibrates over 7–14 days. If you already know your household base load, roof shading, or thermal constants, you can seed them immediately via **Developer Tools → Actions** (`gridiq.seed_models`):
+
+```yaml
+action: gridiq.seed_models
+data:
+  thermal_tau_hours: 85
+  solar_gain_coeff: 478.4
+  design_htc: 350
+  recalculate_now: true
+```
+
+See the **[User Guide — Model Seeding & Calibration](docs/USER_GUIDE.md#2-how-gridiq-learns-and-how-to-seed-day-1-values)** for full 24-hour `solar_damping_factors` and `hourly_load_profile` examples, calibration test instructions, and dashboard explanations.
+
+---
+
+## Documentation & Support
+
+* **[User Guide](docs/USER_GUIDE.md)** — Setup checklist, adaptive model seeding, thermal calibration, and live dashboard reference.
+* **[Issue Tracker](https://github.com/CTRDevelopments/gridiq/issues)** — Bug reports and feature requests.
