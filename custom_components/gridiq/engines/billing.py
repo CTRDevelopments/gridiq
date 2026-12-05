@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
+    CONF_BATTERY_SOC,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
@@ -27,6 +28,22 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_SINGLE_METER_STEP_KWH = 15.0
 _MAX_RESET_FIRST_STEP_KWH = 1.0
 _MAX_TRAPEZOID_GAP_HRS = 0.5
+
+
+def empty_slot_actuals() -> list[dict[str, Any]]:
+    """Return a clean 48-slot (00:00..23:30) daily actuals ledger."""
+    return [
+        {
+            "import_kwh": 0.0,
+            "export_kwh": 0.0,
+            "import_gbp": 0.0,
+            "export_gbp": 0.0,
+            "start_soc": None,
+            "end_soc": None,
+            "has_data": False,
+        }
+        for _ in range(48)
+    ]
 
 
 def _to_gbp_rate(raw_value: float, pence_threshold: float = 1.0) -> float:
@@ -172,6 +189,11 @@ def _ensure_today_bucket(
     """Initialize or roll over the daily billing bucket while retaining meter watermarks."""
     if billing.get("date") == date_str:
         billing["standing_charge_gbp"] = round(standing_gbp, 4)
+        if (
+            not isinstance(billing.get("slot_actuals"), list)
+            or len(billing["slot_actuals"]) != 48
+        ):
+            billing["slot_actuals"] = empty_slot_actuals()
         return
 
     if billing.get("date"):
@@ -199,6 +221,7 @@ def _ensure_today_bucket(
     billing["peak_import_kwh"] = 0.0
     billing["offpeak_import_kwh"] = 0.0
     billing["free_import_kwh"] = 0.0
+    billing["slot_actuals"] = empty_slot_actuals()
 
 
 def update_billing_in_memory(
@@ -274,12 +297,44 @@ def update_billing_in_memory(
         coordinator._last_billing_power_ts = now
         coordinator._last_billing_power_kw = curr_grid_kw
 
+    # --- Determine Half-Hour Slot Index (0..47) ---
+    now_slot_idx = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
+    if settle_previous_rates and (now.minute % 30 == 0) and now.second < 30:
+        prev_dt = now - datetime.timedelta(seconds=max(1, now.second + 1))
+        if prev_dt.strftime("%Y-%m-%d") == date_str:
+            slot_idx = min(47, max(0, (prev_dt.hour * 2) + (prev_dt.minute // 30)))
+        else:
+            slot_idx = 0
+    else:
+        slot_idx = now_slot_idx
+
+    slot_actuals: list[dict[str, Any]] = billing["slot_actuals"]
+    slot_rec = slot_actuals[slot_idx]
+    slot_rec["has_data"] = True
+
+    curr_soc = coordinator.get_float(CONF_BATTERY_SOC, -1.0)
+    if 0.0 <= curr_soc <= 100.0:
+        soc_rounded = round(curr_soc, 1)
+        if slot_rec.get("start_soc") is None:
+            slot_rec["start_soc"] = soc_rounded
+        slot_rec["end_soc"] = soc_rounded
+        if now_slot_idx != slot_idx:
+            next_rec = slot_actuals[now_slot_idx]
+            next_rec["has_data"] = True
+            if next_rec.get("start_soc") is None:
+                next_rec["start_soc"] = soc_rounded
+            next_rec["end_soc"] = soc_rounded
+
     # --- Apply Energy & Cost Deltas ---
     if delta_import_kwh > 0.0:
+        imp_cost_delta = delta_import_kwh * eff_import_rate
         billing["import_kwh"] = round(float(billing.get("import_kwh", 0.0)) + delta_import_kwh, 5)
         billing["import_cost_gbp"] = round(
-            float(billing.get("import_cost_gbp", 0.0)) + (delta_import_kwh * eff_import_rate), 6
+            float(billing.get("import_cost_gbp", 0.0)) + imp_cost_delta, 6
         )
+        slot_rec["import_kwh"] = round(float(slot_rec.get("import_kwh", 0.0)) + delta_import_kwh, 5)
+        slot_rec["import_gbp"] = round(float(slot_rec.get("import_gbp", 0.0)) + imp_cost_delta, 6)
+
         if eff_import_mode == "Free Energy":
             billing["free_import_kwh"] = round(
                 float(billing.get("free_import_kwh", 0.0)) + delta_import_kwh, 5
@@ -294,10 +349,13 @@ def update_billing_in_memory(
             )
 
     if delta_export_kwh > 0.0:
+        exp_rebate_delta = delta_export_kwh * eff_export_rate
         billing["export_kwh"] = round(float(billing.get("export_kwh", 0.0)) + delta_export_kwh, 5)
         billing["rebate_gbp"] = round(
-            float(billing.get("rebate_gbp", 0.0)) + (delta_export_kwh * eff_export_rate), 6
+            float(billing.get("rebate_gbp", 0.0)) + exp_rebate_delta, 6
         )
+        slot_rec["export_kwh"] = round(float(slot_rec.get("export_kwh", 0.0)) + delta_export_kwh, 5)
+        slot_rec["export_gbp"] = round(float(slot_rec.get("export_gbp", 0.0)) + exp_rebate_delta, 6)
 
     # --- Publish Live Sensor Values & Attributes ---
     total_spend_gbp = float(billing.get("import_cost_gbp", 0.0)) + standing_gbp
