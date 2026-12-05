@@ -1,6 +1,7 @@
 {
   "domain": "gridiq",
   "name": "GridIQ Energy Controller",
+  "after_dependencies": ["recorder"],
   "categories": ["energy", "climate"],
   "codeowners": ["@CTRDevelopments"],
   "config_flow": true,
