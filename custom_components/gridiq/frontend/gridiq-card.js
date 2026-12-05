@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.8 / Integration v0.2.10)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.10 / Integration v0.2.13)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -574,6 +574,7 @@ class GridIQBaseElement extends HTMLElement {
 
       /* Hero Cards */
       .hero-card {
+        position: relative;
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 14px;
@@ -642,39 +643,52 @@ class GridIQBaseElement extends HTMLElement {
       .tick-legend { display: inline-flex; align-items: center; gap: 5px; }
       .tick-swatch { display: inline-block; width: 3px; height: 11px; border-radius: 2px; }
 
-      /* Animated Energy Flow Ribbon (Live Tab) */
-      .flow-card {
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px solid rgba(255, 255, 255, 0.07);
-        border-radius: 13px;
-        padding: 9px 12px 7px 12px;
-        margin-bottom: 12px;
+      /* Full-Perimeter Performance Shimmer (Solar & Home Demand Tiles Only) */
+      .stat-tile.has-shimmer {
+        border-color: transparent;
+        box-shadow: inset 0 0 14px var(--shim-tint, transparent);
       }
-      .flow-svg { width: 100%; height: auto; display: block; overflow: visible; }
-      .flow-subloads {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 7px;
-        flex-wrap: wrap;
-        margin-top: 5px;
-        padding-top: 6px;
-        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      .shimmer-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 2px;
+        overflow: hidden;
+        pointer-events: none;
+        -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        -webkit-mask-composite: xor;
+        mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        mask-composite: exclude;
       }
-      .flow-subchip {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        font-size: 10.5px;
-        font-weight: 600;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-variant-numeric: tabular-nums;
+      .shimmer-ring::before {
+        content: '';
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 260%;
+        aspect-ratio: 1 / 1;
+        background: conic-gradient(
+          from 0deg,
+          var(--shim-base) 0deg,
+          var(--shim-base) 235deg,
+          var(--shim-glow) 305deg,
+          var(--shim-bright) 340deg,
+          var(--shim-base) 360deg
+        );
+        transform: translate(-50%, -50%) rotate(0deg);
+        animation: gridiqBorderSpin var(--shim-dur, 4.2s) linear infinite;
+        will-change: transform;
       }
-      .flow-subchip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-      .flow-subchip-hp { background: rgba(255, 112, 67, 0.14); border: 1px solid rgba(255, 112, 67, 0.42); color: #FFAB91; }
-      .flow-subchip-ev { background: rgba(186, 104, 200, 0.16); border: 1px solid rgba(186, 104, 200, 0.45); color: #E1BEE7; }
-      .flow-subchip-eddi { background: rgba(255, 193, 7, 0.14); border: 1px solid rgba(255, 193, 7, 0.42); color: #FFE082; }
+      @keyframes gridiqBorderSpin {
+        from { transform: translate(-50%, -50%) rotate(0deg); }
+        to { transform: translate(-50%, -50%) rotate(360deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer-ring::before {
+          animation: none;
+          background: var(--shim-glow);
+        }
+      }
 
       /* Free Energy Calendar Strip (Live Tab) */
       .cal-strip {
@@ -740,6 +754,7 @@ class GridIQBaseElement extends HTMLElement {
         .stats-grid-4 { grid-template-columns: repeat(4, 1fr); }
       }
       .stat-tile {
+        position: relative;
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.07);
         border-radius: 13px;
@@ -1213,8 +1228,13 @@ class GridIQCard extends GridIQBaseElement {
     }
   }
 
-  getCardSize() { return 8; }
-  getGridOptions() { return { columns: 12, min_columns: 6 }; }
+  getCardSize() {
+    return 8;
+  }
+
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
 
   _isSolcastEnabled() {
     if (this._wsMeta && this._wsMeta.features && this._wsMeta.features.solcast !== undefined) {
@@ -1324,7 +1344,9 @@ class GridIQCard extends GridIQBaseElement {
     const isPounds = unit.includes('gbp') || unit.includes('£') || (!unit.includes('p/') && maxAbs <= 2.5);
 
     const out = {};
-    const ty = targetDate.getFullYear(), tm = targetDate.getMonth(), td = targetDate.getDate();
+    const ty = targetDate.getFullYear();
+    const tm = targetDate.getMonth();
+    const td = targetDate.getDate();
 
     raw.forEach((item) => {
       if (!item) return;
@@ -1606,90 +1628,110 @@ class GridIQCard extends GridIQBaseElement {
   }
 
   // ---------------------------------------------------------------------------
-  // LIVE TAB: ANIMATED ENERGY FLOW RIBBON & FREE ENERGY CALENDAR STRIP
+  // LIVE TAB: GRADUATED FULL-PERIMETER PERFORMANCE SHIMMER (SOLAR & DEMAND)
   // ---------------------------------------------------------------------------
-  _buildFlowRibbonSvg({ pvKw, battKw, homeKw, gridKw, isOffGrid, hpKw, evKw, eddiKw }) {
-    const pvActive = pvKw > 0.03;
-    const battChg = battKw > 0.03;
-    const battDis = battKw < -0.03;
-    const homeActive = homeKw > 0.03;
-    const gridImp = !isOffGrid && gridKw > 0.03;
-    const gridExp = !isOffGrid && gridKw < -0.03;
+  _getPredictedSolarSlotKw() {
+    const now = new Date();
+    const nowMs = now.getTime();
+    const detailed = this._attr('solcast_today', 'detailedForecast', null);
 
-    // 4 evenly spaced pill nodes across y=6..46 with a shared energy bus at y=69
-    const xs = { solar: 62, batt: 187, home: 313, grid: 438 };
-    const nodeY = 46;
-    const busY = 69;
+    if (Array.isArray(detailed) && detailed.length) {
+      const todayTotal = this._num('solcast_today', 0);
+      let sumEst = 0;
+      let matchedVal = null;
 
-    const speedFor = (kw) => Math.max(1.1, Math.min(3.3, 3.1 - Math.log1p(Math.abs(kw)) * 0.85)).toFixed(2);
-    const makePulse = (fromKey, toKey, color, kw, delay = 0) => {
-      const x1 = xs[fromKey], x2 = xs[toKey];
-      const d = `M ${x1} ${nodeY} L ${x1} ${busY} L ${x2} ${busY} L ${x2} ${nodeY}`;
-      const dur = speedFor(kw);
-      return `
-        <path d="${d}" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" opacity="0.55" />
-        <circle r="3.2" fill="${color}" filter="url(#gridiqFlowGlow)">
-          <animateMotion dur="${dur}s" begin="${delay}s" repeatCount="indefinite" path="${d}" />
-        </circle>
-      `;
+      detailed.forEach((slot) => {
+        if (!slot || !slot.period_start) return;
+        const v = Number(slot.pv_estimate);
+        if (Number.isFinite(v)) sumEst += v;
+        const stMs = new Date(slot.period_start).getTime();
+        if (Number.isFinite(stMs) && nowMs >= stMs && nowMs < stMs + 1800000 && Number.isFinite(v)) {
+          matchedVal = Math.max(0, v);
+        }
+      });
+
+      if (matchedVal !== null) {
+        // Normalize automatically whether Solcast reports 30-min kWh (sum ~= todayTotal) or kW (sum ~= 2 * todayTotal)
+        const isHalfHourKwh = todayTotal > 0.2 && sumEst > 0 && Math.abs(sumEst - todayTotal) < Math.abs(sumEst / 2 - todayTotal);
+        return isHalfHourKwh ? matchedVal * 2.0 : matchedVal;
+      }
+    }
+
+    const hourly = this._attr('solcast_today', 'detailedHourly', null);
+    if (Array.isArray(hourly) && hourly[now.getHours()] && hourly[now.getHours()].pv_estimate !== undefined) {
+      const v = Number(hourly[now.getHours()].pv_estimate);
+      if (Number.isFinite(v)) return Math.max(0, v);
+    }
+
+    return null;
+  }
+
+  _getPredictedHomeDemandKw() {
+    const now = new Date();
+    const curHr = now.getHours();
+    const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
+
+    const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+    let baseKw = null;
+    if (Array.isArray(storedProfile) && storedProfile.length === 24) {
+      const v = Number(storedProfile[curHr]);
+      if (Number.isFinite(v)) baseKw = Math.max(0, v);
+    } else {
+      const fallback = this._rawNum(`input_number.${HOUR_NAMES[curHr]}_soc`, NaN);
+      if (Number.isFinite(fallback)) baseKw = Math.max(0, fallback);
+    }
+
+    let hpKwPred = 0;
+    const hpRows = this._attr('predicted_hp', 'hourly_data', []) || [];
+    for (let i = 0; i < hpRows.length; i++) {
+      const row = hpRows[i];
+      if (!row || !row.datetime) continue;
+      const dt = new Date(row.datetime);
+      if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD && dt.getHours() === curHr) {
+        const val = Number(row.elec_demand_kwh);
+        if (Number.isFinite(val)) hpKwPred = Math.max(0, val);
+        break;
+      }
+    }
+
+    if (baseKw === null) return hpKwPred > 0 ? hpKwPred : null;
+    return baseKw + hpKwPred;
+  }
+
+  _buildPerformanceShimmer(actualKw, expectedKw, higherIsBetter, label) {
+    if (expectedKw === null || !Number.isFinite(expectedKw)) {
+      return { active: false, ringHtml: '', styleAttr: '', tipAttr: '' };
+    }
+
+    if (higherIsBetter && actualKw < 0.03 && expectedKw < 0.03) {
+      return {
+        active: false,
+        ringHtml: '',
+        styleAttr: '',
+        tipAttr: ` data-tip="${label}: 0.00 kW vs 0.00 kW 30m Solcast (night / zero forecast)"`,
+      };
+    }
+
+    const denom = Math.max(higherIsBetter ? 0.05 : 0.15, expectedKw);
+    const diffRatio = (actualKw - expectedKw) / denom;
+    const perfRatio = higherIsBetter ? diffRatio : -diffRatio;
+    const clamped = Math.max(-1, Math.min(1, perfRatio / 0.5));
+
+    // Continuous hue graduation: -1 (Red 0°) -> 0 (Amber 44°) -> +1 (Emerald Green 142°)
+    const hue = Math.round(clamped < 0 ? 44 * (1 + clamped) : 44 + 98 * clamped);
+    const dur = (5.0 - Math.abs(clamped) * 2.4).toFixed(2);
+    const pctNum = Math.round(diffRatio * 100);
+    const pctStr = `${pctNum > 0 ? '+' : ''}${pctNum}%`;
+
+    const styleAttr = ` style="--shim-base:hsla(${hue},88%,55%,0.22);--shim-glow:hsla(${hue},95%,58%,0.82);--shim-bright:hsla(${hue},100%,74%,1);--shim-tint:hsla(${hue},90%,55%,0.08);--shim-dur:${dur}s;"`;
+    const tipAttr = ` data-tip="${label}: ${actualKw.toFixed(2)} kW vs ${expectedKw.toFixed(2)} kW predicted (${pctStr})"`;
+
+    return {
+      active: true,
+      ringHtml: '<div class="shimmer-ring"></div>',
+      styleAttr,
+      tipAttr,
     };
-
-    const flows = [];
-    if (pvActive && homeActive) flows.push(makePulse('solar', 'home', '#FFC107', Math.min(pvKw, homeKw), 0));
-    if (pvActive && battChg) flows.push(makePulse('solar', 'batt', '#FFC107', Math.min(pvKw, battKw), 0.45));
-    if (pvActive && gridExp && !battDis) flows.push(makePulse('solar', 'grid', '#FFC107', Math.min(pvKw, Math.abs(gridKw)), 0.7));
-    if (battDis && homeActive) flows.push(makePulse('batt', 'home', '#00E676', Math.min(Math.abs(battKw), homeKw), 0.2));
-    if (battDis && gridExp) flows.push(makePulse('batt', 'grid', '#00E676', Math.abs(gridKw), 0.6));
-    if (gridImp && battChg) flows.push(makePulse('grid', 'batt', '#29B6F6', Math.min(gridKw, battKw), 0.1));
-    if (gridImp && homeActive) flows.push(makePulse('grid', 'home', '#FF5252', Math.min(gridKw, homeKw), 0.5));
-
-    const battColor = battChg ? '#29B6F6' : battDis ? '#00E676' : 'rgba(255,255,255,0.45)';
-    const battSub = battChg ? `Chg ${this._formatCompactKw(battKw)}` : battDis ? `Dis ${this._formatCompactKw(battKw)}` : 'Idle';
-    const gridColor = isOffGrid ? '#CE93D8' : gridExp ? '#00E676' : gridImp ? '#FF5252' : 'rgba(255,255,255,0.45)';
-    const gridSub = isOffGrid ? 'Islanded' : gridExp ? `Out ${this._formatCompactKw(gridKw)}` : gridImp ? `In ${this._formatCompactKw(gridKw)}` : '0 W';
-
-    const drawNode = (cx, label, valText, color, active, iconPath) => {
-      const x = cx - 54;
-      const stroke = active ? color : 'rgba(255,255,255,0.12)';
-      const fill = active ? 'rgba(255,255,255,0.055)' : 'rgba(255,255,255,0.025)';
-      return `
-        <g>
-          <rect x="${x}" y="6" width="108" height="40" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="${active ? 1.3 : 1}" />
-          <g transform="translate(${x + 9}, 16) scale(0.78)" fill="${color}">${iconPath}</g>
-          <text x="${x + 32}" y="21" fill="rgba(255,255,255,0.58)" font-size="8.5" font-weight="700" letter-spacing="0.6">${label}</text>
-          <text x="${x + 32}" y="37" fill="${active ? color : 'rgba(255,255,255,0.72)'}" font-size="11.5" font-weight="700">${valText}</text>
-        </g>
-      `;
-    };
-
-    const subChips = [];
-    if (hpKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-hp"><i class="flow-subchip-dot"></i>Heat Pump ${this._formatCompactKw(hpKw)}</span>`);
-    if (evKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-ev"><i class="flow-subchip-dot"></i>EV ${this._formatCompactKw(evKw)}</span>`);
-    if (eddiKw > 0.05) subChips.push(`<span class="flow-subchip flow-subchip-eddi"><i class="flow-subchip-dot"></i>Eddi ${this._formatCompactKw(eddiKw)}</span>`);
-
-    return `
-      <div class="flow-card" data-tip="Live directional power flow across Solar, Battery, Home, and Grid.">
-        <svg viewBox="0 0 500 78" class="flow-svg">
-          <defs>
-            <filter id="gridiqFlowGlow" x="-60%" y="-60%" width="220%" height="220%">
-              <feGaussianBlur stdDeviation="1.6" result="blur" />
-              <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-            </filter>
-          </defs>
-          <line x1="${xs.solar}" y1="${busY}" x2="${xs.grid}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
-          <line x1="${xs.solar}" y1="${nodeY}" x2="${xs.solar}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
-          <line x1="${xs.batt}" y1="${nodeY}" x2="${xs.batt}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
-          <line x1="${xs.home}" y1="${nodeY}" x2="${xs.home}" y2="${busY}" stroke="rgba(255,255,255,0.09)" stroke-width="1.5" />
-          <line x1="${xs.grid}" y1="${nodeY}" x2="${xs.grid}" y2="${busY}" stroke="${isOffGrid ? 'rgba(171,71,188,0.4)' : 'rgba(255,255,255,0.09)'}" stroke-width="1.5" ${isOffGrid ? 'stroke-dasharray="3 3"' : ''} />
-          ${flows.join('')}
-          ${drawNode(xs.solar, 'SOLAR', this._formatCompactKw(pvKw), pvActive ? '#FFC107' : 'rgba(255,255,255,0.45)', pvActive, '<path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/>')}
-          ${drawNode(xs.batt, 'BATTERY', battSub, battColor, battChg || battDis, '<path d="M15.67 4H14V2h-4v2H8.33C7.6 4 7 4.6 7 5.33v15.33C7 21.4 7.6 22 8.33 22h7.33c.74 0 1.34-.6 1.34-1.33V5.33C17 4.6 16.4 4 15.67 4z"/>')}
-          ${drawNode(xs.home, 'HOME', this._formatCompactKw(homeKw), '#42A5F5', homeActive, '<path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/>')}
-          ${drawNode(xs.grid, 'GRID', gridSub, gridColor, isOffGrid || gridExp || gridImp, '<path d="M11 2h2l3.8 18H14l-.9-4.5h-2.2L10 20H7.2L11 2zm.3 10.5h1.4L12 8.8l-.7 3.7zM4 8l2-1.5V10H4V8zm16 0v2h-2V6.5L20 8z"/>')}
-        </svg>
-        ${subChips.length ? `<div class="flow-subloads">${subChips.join('')}</div>` : ''}
-      </div>
-    `;
   }
 
   _renderFreeEnergyStrip() {
@@ -1713,7 +1755,6 @@ class GridIQCard extends GridIQBaseElement {
       }
     });
 
-    // Fallback to entity attributes if calendar.get_events hasn't populated yet
     if (!parsed.length && calState.attributes && calState.attributes.start_time && calState.attributes.end_time) {
       const st = new Date(String(calState.attributes.start_time).replace(' ', 'T'));
       const et = new Date(String(calState.attributes.end_time).replace(' ', 'T'));
@@ -2212,9 +2253,7 @@ class GridIQCard extends GridIQBaseElement {
         </div>
       </div>
     `;
-  }
-
-  _classifyRatePill(rateP, mode, triggerP) {
+  }_classifyRatePill(rateP, mode, triggerP) {
     if (rateP === null || !Number.isFinite(rateP)) return { cls: 'rate-low', bar: 'rgba(255,255,255,0.2)' };
     if (mode === 'export') {
       if (rateP <= 0) return { cls: 'rate-danger', bar: '#EF5350' };
@@ -2598,13 +2637,22 @@ class GridIQCard extends GridIQBaseElement {
     if (this._st('ev_power') && this._st('ev_power').state !== 'unavailable') demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
     if (eddiKw > 0.05) demandSubParts.push(`Eddi <strong>${eddiKw.toFixed(1)} kW</strong>`);
 
+    const battFlowLabel = battKw > 0.03
+      ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
+      : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
+
+    const predSolarKw = this._getPredictedSolarSlotKw();
+    const predDemandKw = this._getPredictedHomeDemandKw();
+    const solarShimmer = this._buildPerformanceShimmer(pvKw, predSolarKw, true, 'Solar');
+    const demandShimmer = this._buildPerformanceShimmer(homeKw, predDemandKw, false, 'Home Demand');
+
     return `
       ${alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : ''}
       <div class="live-layout">
         <div class="live-left">
           <div class="hero-card ${isOffGrid ? 'hero-offgrid' : ''}">
             <div class="hero-top">
-              <div><div class="hero-eyebrow">HOME BATTERY</div><div class="hero-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div></div>
+              <div><div class="hero-eyebrow">HOME BATTERY${battFlowLabel}</div><div class="hero-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div></div>
               <div class="hero-pills">${heroVarHtml}<div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div></div>
             </div>
             <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC.">
@@ -2619,11 +2667,9 @@ class GridIQCard extends GridIQBaseElement {
             </div>
           </div>
 
-          ${this._buildFlowRibbonSvg({ pvKw, battKw, homeKw, gridKw, isOffGrid, hpKw, evKw, eddiKw })}
-
           <div class="stats-grid">
-            <div class="stat-tile"><div class="stat-label">SOLAR</div><div class="stat-val amber">${this._formatPower(pvKw, 'kW')}</div><div class="stat-sub">${pvDaily.toFixed(1)} kWh generated today</div></div>
-            <div class="stat-tile"><div class="stat-label">HOME DEMAND</div><div class="stat-val blue">${homeKw.toFixed(2)} kW</div><div class="stat-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div></div>
+            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}"${solarShimmer.styleAttr}${solarShimmer.tipAttr}>${solarShimmer.ringHtml}<div class="stat-label">SOLAR</div><div class="stat-val amber">${this._formatPower(pvKw, 'kW')}</div><div class="stat-sub">${pvDaily.toFixed(1)} kWh generated today</div></div>
+            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}"${demandShimmer.styleAttr}${demandShimmer.tipAttr}>${demandShimmer.ringHtml}<div class="stat-label">HOME DEMAND</div><div class="stat-val blue">${homeKw.toFixed(2)} kW</div><div class="stat-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div></div>
             <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}"><div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div><div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}">${isOffGrid ? '0 W' : gridFlow.text}</div><div class="stat-sub">${exportDaily.toFixed(1)} kWh exported today</div></div>
             <div class="stat-tile"${ledgerTipAttr}><div class="stat-label">NET LEDGER TODAY</div><div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}">${this._formatSignedGBP(netCost)}</div><div class="stat-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div></div>
           </div>
@@ -2921,7 +2967,9 @@ class GridIQThermalCard extends GridIQBaseElement {
     this._thermalHistFetching = false;
   }
 
-  static getStubConfig() { return { title: 'GridIQ Thermal' }; }
+  static getStubConfig() {
+    return { title: 'GridIQ Thermal' };
+  }
 
   setConfig(config) {
     this._userYamlEntities = config.entities || {};
