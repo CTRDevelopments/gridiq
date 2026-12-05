@@ -15,21 +15,21 @@ seed_models:
     solar_damping_factors:
       name: Solar Damping Factors (24h)
       description: >-
-        24 hourly attenuation multipliers (0.0–1.0) for 00:00–23:00 as a YAML list,
-        comma-separated string, or {hour: factor} map (e.g. {7: 0.65, 8: 0.80}).
+        24 hourly attenuation multipliers (0.0-1.0) for 00:00-23:00 as a YAML list,
+        comma-separated string, or hour-to-factor map (e.g. {7: 0.65, 8: 0.80}).
       required: false
       example: "[1, 1, 1, 1, 1, 1, 0.75, 0.82, 0.90, 1, 1, 1, 1, 1, 1, 1, 0.88, 0.70, 1, 1, 1, 1, 1, 1]"
       selector:
-        object:
+        object: {}
     hourly_load_profile:
       name: Hourly Energy Usage Profile (24h, kWh/hr)
       description: >-
-        24 hourly base household consumption values in kWh/hr (00:00–23:00) as a
-        YAML list, comma-separated string, or {hour: kWh} map.
+        24 hourly base household consumption values in kWh/hr (00:00-23:00) as a
+        YAML list, comma-separated string, or hour-to-kWh map.
       required: false
       example: "[0.4, 0.35, 0.35, 0.35, 0.35, 0.4, 0.8, 1.3, 1.1, 0.7, 0.6, 0.6, 0.8, 0.7, 0.6, 0.8, 1.4, 1.8, 1.9, 1.5, 1.2, 0.9, 0.6, 0.45]"
       selector:
-        object:
+        object: {}
     seed_days:
       name: Load Profile History Weight (Days)
       description: Number of historical days to backfill when seeding hourly_load_profile.
@@ -45,22 +45,22 @@ seed_models:
     thermal_tau_hours:
       name: Thermal Time Constant (Tau)
       description: >-
-        Building passive cooling time constant in hours (typical: 25–45h timber
-        frame, 50–80h cavity wall, 80–120h insulated masonry/UFH).
+        Building passive cooling time constant in hours (typical: 25-45h timber
+        frame, 50-80h cavity wall, 80-120h insulated masonry/UFH).
       required: false
       example: 85
       selector:
         number:
           min: 5
           max: 250
-          step: 0.5
+          step: 0.1
           unit_of_measurement: h
           mode: box
     solar_gain_coeff:
       name: Passive Solar Gain Coefficient
-      description: Free passive solar heat gain in Watts per kW of PV generation (typical: 150–600 W/kW).
+      description: "Free passive solar heat gain in Watts per kW of PV generation (typical: 150-600 W/kW)."
       required: false
-      example: 330
+      example: 478.4
       selector:
         number:
           min: 0
@@ -70,14 +70,14 @@ seed_models:
           mode: box
     design_htc:
       name: Design HTC (Heat Transfer Coefficient)
-      description: Building heat-loss rate in W/K (Design Heat Loss W ÷ Design ΔT K).
+      description: "Building heat-loss rate in W/K (Design Heat Loss W divided by Design delta-T K)."
       required: false
       example: 350
       selector:
         number:
           min: 20
           max: 1500
-          step: 1
+          step: 0.1
           unit_of_measurement: W/K
           mode: box
     recalculate_now:
@@ -86,7 +86,7 @@ seed_models:
       required: false
       default: true
       selector:
-        boolean:
+        boolean: {}
 
 dispatch_now:
   name: Dispatch Now
@@ -126,13 +126,13 @@ run_tariff_simulation:
       required: false
       default: false
       selector:
-        boolean:
+        boolean: {}
     override_export_rates:
       name: Override Export Rates
-      description: Custom export rates in p/kWh (dict of HH:MM -> pence, or 48-slot list).
+      description: "Custom export rates in p/kWh (dict of HH:MM to pence, or 48-slot list)."
       required: false
       selector:
-        object:
+        object: {}
 
 find_best_kernel:
   name: Find Best Spread Kernel
@@ -204,7 +204,7 @@ seed_load_profile:
       description: Optional 24-element list of hourly kWh values; if omitted, reads legacy input_number.*_soc helpers.
       required: false
       selector:
-        object:
+        object: {}
     seed_days:
       name: Seed Days
       required: false
@@ -232,10 +232,10 @@ seed_calibration_history:
       description: Optional list of historical decay test runs; if omitted, reads sensor.home_tau_history.
       required: false
       selector:
-        object:
+        object: {}
     solar_gain_runs:
       name: Solar Gain Runs
       description: Optional list of historical solar gain runs; if omitted, reads sensor.home_solar_gain_history.
       required: false
       selector:
-        object:
+        object: {}
