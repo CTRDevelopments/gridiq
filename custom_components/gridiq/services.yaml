@@ -65,7 +65,7 @@ seed_models:
         number:
           min: 0
           max: 2000
-          step: 5
+          step: 0.1
           unit_of_measurement: W/kW
           mode: box
     design_htc:
