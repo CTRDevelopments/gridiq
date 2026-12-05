@@ -1,7 +1,7 @@
 """Constants and configuration keys for the GridIQ integration."""
 
 DOMAIN = "gridiq"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = f"{DOMAIN}.storage"
