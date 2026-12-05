@@ -1351,7 +1351,7 @@ class GridIQCard extends GridIQBaseElement {
           'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'home_power',
           'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
           'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
-          'active_export_rate', 'active_import_rate', 'phase_l1', 'phase_l2', 'phase_l3',
+          'active_export_rate', 'active_import_rate', 'standing_charge', 'phase_l1', 'phase_l2', 'phase_l3',
         ],
         rawIds: [],
         extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}`,
@@ -1808,6 +1808,16 @@ class GridIQCard extends GridIQBaseElement {
     return v < 0 ? `-£${Math.abs(v).toFixed(2)}` : `£${v.toFixed(2)}`;
   }
 
+  _getStandingChargeGbp() {
+    const st = this._st('standing_charge');
+    if (st && st.state !== 'unknown' && st.state !== 'unavailable') {
+      const raw = parseFloat(String(st.state).replace(/[£$€]/g, ''));
+      if (Number.isFinite(raw) && raw >= 0) return raw >= 5.0 ? raw / 100 : raw;
+    }
+    const fromAttr = Number(this._attr('actual_spend_today', 'standing_charge_gbp', NaN));
+    return Number.isFinite(fromAttr) && fromAttr >= 0 ? fromAttr : 0;
+  }
+
   _getBatteryVariance() {
     const strategy = this._str('tariff_strategy', '');
     const isPureAgile = strategy.includes('Pure Agile') || strategy.includes('Agile Import');
@@ -2033,7 +2043,8 @@ class GridIQCard extends GridIQBaseElement {
     let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
     if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
     else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
-
+    predEndNet += this._getStandingChargeGbp();
+    
     // Hero Battery
     const battFlowLabel = battKw > 0.03
       ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
@@ -3020,6 +3031,7 @@ class GridIQCard extends GridIQBaseElement {
     let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
     if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
     else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
+    predEndNet += this._getStandingChargeGbp();
 
     const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');
     const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
