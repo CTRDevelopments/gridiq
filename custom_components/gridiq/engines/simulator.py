@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+from functools import partial
 import logging
 import time
 from typing import TYPE_CHECKING, Any
@@ -46,8 +47,96 @@ SPIKE_REPLAY_EXPORT_PRESET: dict[str, float] = {
 }
 
 
+async def _async_save_midnight_soc(
+    coordinator: GridIQCoordinator, today_key: str, soc_pct: float
+) -> None:
+    """Persist today's 00:00 starting SoC in coordinator storage."""
+    coordinator.storage.data["daily_midnight_soc"] = {
+        "date": today_key,
+        "soc_pct": round(soc_pct, 2),
+    }
+    save_fn = getattr(coordinator.storage, "async_save", None)
+    if callable(save_fn):
+        try:
+            res = save_fn()
+            if hasattr(res, "__await__"):
+                await res
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not persist daily_midnight_soc: %s", err)
+
+
+async def _async_resolve_midnight_soc_pct(
+    coordinator: GridIQCoordinator,
+    start_sim_dt: datetime.datetime,
+    live_start_pct: float,
+    floor_pct: float,
+    is_clock_midnight: bool,
+) -> float:
+    """Resolve today's true 00:00 battery SoC (%) via storage or HA Recorder."""
+    today_key = start_sim_dt.strftime("%Y-%m-%d")
+
+    if is_clock_midnight:
+        await _async_save_midnight_soc(coordinator, today_key, live_start_pct)
+        return live_start_pct
+
+    cached = coordinator.storage.data.get("daily_midnight_soc")
+    if isinstance(cached, dict) and cached.get("date") == today_key:
+        val = cached.get("soc_pct")
+        if val is not None:
+            try:
+                return max(0.0, min(100.0, float(val)))
+            except (TypeError, ValueError):
+                pass
+
+    soc_entity_id = None
+    if hasattr(coordinator, "get_entity_id"):
+        soc_entity_id = coordinator.get_entity_id(CONF_BATTERY_SOC)
+    if not soc_entity_id and hasattr(coordinator, "entry"):
+        soc_entity_id = (
+            coordinator.entry.options.get(CONF_BATTERY_SOC)
+            or coordinator.entry.data.get(CONF_BATTERY_SOC)
+        )
+
+    if soc_entity_id:
+        try:
+            from homeassistant.components.recorder import get_instance
+            from homeassistant.components.recorder.history import (
+                state_changes_during_period,
+            )
+
+            start_utc = dt_util.as_utc(dt_util.start_of_local_day())
+            end_utc = start_utc + datetime.timedelta(minutes=15)
+
+            hist = await get_instance(coordinator.hass).async_add_executor_job(
+                partial(
+                    state_changes_during_period,
+                    coordinator.hass,
+                    start_utc,
+                    end_time=end_utc,
+                    entity_id=soc_entity_id,
+                    no_attributes=True,
+                    descending=False,
+                    limit=1,
+                    include_start_time_state=True,
+                )
+            )
+            states = hist.get(soc_entity_id) if isinstance(hist, dict) else None
+            if states:
+                for st in states:
+                    if st.state not in ("unknown", "unavailable", ""):
+                        pct = max(0.0, min(100.0, float(st.state)))
+                        await _async_save_midnight_soc(coordinator, today_key, pct)
+                        return pct
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Could not fetch midnight SoC from recorder: %s", err)
+
+    # Safe fallback: assume day started near end-of-day floor (~20%), never full (95%)
+    return floor_pct
+
+
 def _execute_simulation_worker(
     start_sim_dt_ts: float,
+    midnight_start_kwh: float,
     live_start_kwh: float,
     target_charge_kwh: float,
     target_charge_soc: float,
@@ -71,6 +160,7 @@ def _execute_simulation_worker(
     dynamic_export_threshold: float,
     cheap_or_free_slots: list[tuple[float, int]],
     t_now: int,
+    active_track: str,
     actual_spend_today_gbp: float,
     actual_rebate_today_gbp: float,
 ) -> dict[str, Any]:
@@ -78,6 +168,7 @@ def _execute_simulation_worker(
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
     is_midday_replan = t_now > 0
     actual_net_spend_pence = (actual_spend_today_gbp - actual_rebate_today_gbp) * 100.0
+    has_actual_billing = (actual_spend_today_gbp > 0.0) or (actual_rebate_today_gbp > 0.0)
 
     # 0. Precompute Dynamic Reserve Runway Floors across all 96 half-hour slots
     runway_floor_kwh = [floor_kwh] * 96
@@ -90,7 +181,8 @@ def _execute_simulation_worker(
                     break
             if t < horizon_slot:
                 unserved = sum(
-                    max(0.0, load_horizon[k] - solar_horizon[k]) for k in range(t, horizon_slot)
+                    max(0.0, load_horizon[k] - solar_horizon[k])
+                    for k in range(t, horizon_slot)
                 )
                 runway_floor_kwh[t] = min(
                     battery_capacity_kwh, floor_kwh + (unserved / efficiency_loss)
@@ -99,7 +191,7 @@ def _execute_simulation_worker(
     # -------------------------------------------------------------------------
     # TRACK 1: BASELINE (INTELLIGENT GO + OUTGOING FLAT EXPORT)
     # -------------------------------------------------------------------------
-    soc_track1 = target_charge_kwh if is_midday_replan else live_start_kwh
+    soc_track1 = midnight_start_kwh
     billing_peak_load = [load_horizon[s] for s in range(48) if not ((s >= 47) or (s < 11))]
     billing_peak_solar = [solar_horizon[s] for s in range(48) if not ((s >= 47) or (s < 11))]
     daytime_hours = len(billing_peak_load) * 0.5
@@ -125,7 +217,7 @@ def _execute_simulation_worker(
             or (0 <= slot_time.hour < 5)
             or (slot_time.hour == 5 and slot_time.minute < 30)
         )
-        if is_midday_replan and idx == t_now:
+        if is_midday_replan and active_track == "t1" and idx == t_now:
             soc_track1 = live_start_kwh
 
         slot_start_pct = round((soc_track1 / battery_capacity_kwh) * 100.0, 1)
@@ -139,7 +231,10 @@ def _execute_simulation_worker(
         act_dis = 0.0
 
         forced_chg = (
-            min(max_charge_rate_kw * 0.5, target_charge_kwh - soc_track1)
+            min(
+                max_charge_rate_kw * 0.5,
+                max(0.0, (target_charge_kwh - soc_track1) / efficiency_loss),
+            )
             if (is_offpeak and target_charge_kwh > soc_track1)
             else 0.0
         )
@@ -175,7 +270,7 @@ def _execute_simulation_worker(
         active_kw = (
             round(act_dis * 2.0, 1)
             if act_dis > 0.05
-            else (round(act_chg * 2.0, 1) if act_chg > 0.05 else 0.0)
+            else (round((act_chg / efficiency_loss) * 2.0, 1) if act_chg > 0.05 else 0.0)
         )
 
         t1_rows.append(
@@ -200,6 +295,7 @@ def _execute_simulation_worker(
     # -------------------------------------------------------------------------
     jit_chg_kw = [0.0] * 96
     jit_exp_kw = [0.0] * 96
+    snap_t2 = is_midday_replan and active_track == "t2"
 
     for idx in range(96):
         if agile_exp_horizon[idx] >= dynamic_export_threshold:
@@ -207,9 +303,11 @@ def _execute_simulation_worker(
 
     for _, idx in cheap_or_free_slots:
         jit_chg_kw[idx] = max_charge_rate_kw
-        temp_soc = live_start_kwh
+        temp_soc = midnight_start_kwh
         overfilled = False
         for s in range(96):
+            if snap_t2 and s == t_now:
+                temp_soc = live_start_kwh
             delta = (
                 (jit_chg_kw[s] * 0.5 * efficiency_loss)
                 + (solar_horizon[s] - load_horizon[s])
@@ -222,8 +320,10 @@ def _execute_simulation_worker(
         if overfilled:
             jit_chg_kw[idx] = 0.0
 
-    temp_soc = live_start_kwh
+    temp_soc = midnight_start_kwh
     for idx in range(96):
+        if snap_t2 and idx == t_now:
+            temp_soc = live_start_kwh
         temp_soc += (
             solar_horizon[idx]
             - load_horizon[idx]
@@ -232,10 +332,11 @@ def _execute_simulation_worker(
         )
         if temp_soc < floor_kwh:
             deficit = floor_kwh - temp_soc
+            earliest_slot = t_now if (snap_t2 and idx >= t_now) else 0
             while deficit > 0.001:
                 cheapest_slot = -1
                 cheapest_price = 99999.0
-                for s in range(idx + 1):
+                for s in range(earliest_slot, idx + 1):
                     space = (max_charge_rate_kw * 0.5) - (jit_chg_kw[s] * 0.5)
                     if space > 0.001 and agile_imp_horizon[s] < cheapest_price:
                         cheapest_price = agile_imp_horizon[s]
@@ -243,12 +344,12 @@ def _execute_simulation_worker(
                 if cheapest_slot == -1:
                     break
                 space = (max_charge_rate_kw * 0.5) - (jit_chg_kw[cheapest_slot] * 0.5)
-                added = min(deficit, space)
-                jit_chg_kw[cheapest_slot] += added / 0.5
+                added = min(deficit, space * efficiency_loss)
+                jit_chg_kw[cheapest_slot] += (added / efficiency_loss) / 0.5
                 deficit -= added
             temp_soc = floor_kwh
 
-    soc_track2 = target_charge_kwh if is_midday_replan else live_start_kwh
+    soc_track2 = midnight_start_kwh
     t2_raw_costs = [0.0] * 96
     t2_rows: list[dict[str, Any]] = []
     t2_soc: list[list[Any]] = []
@@ -259,7 +360,7 @@ def _execute_simulation_worker(
     for idx in range(96):
         slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
         epoch_ms = int(slot_time.timestamp() * 1000)
-        if is_midday_replan and idx == t_now:
+        if snap_t2 and idx == t_now:
             soc_track2 = live_start_kwh
 
         slot_start_pct = round((soc_track2 / battery_capacity_kwh) * 100.0, 1)
@@ -538,14 +639,15 @@ def _execute_simulation_worker(
             v_curr[s_idx] = best_cost
             policy[t][s_idx] = best_act
 
+    snap_t3 = is_midday_replan and active_track == "t3"
     track3_export_kw = [0.0] * 96
     track3_charge_kw = [0.0] * 96
-    soc_sim = target_charge_kwh if is_midday_replan else live_start_kwh
+    soc_sim = midnight_start_kwh
 
     for t in range(96):
         is_offpeak = _is_offpeak_slot(t)
         is_free = free_session_horizon[t]
-        if is_midday_replan and t == t_now:
+        if snap_t3 and t == t_now:
             soc_sim = live_start_kwh
 
         if is_free:
@@ -601,7 +703,7 @@ def _execute_simulation_worker(
             else:
                 soc_sim -= min(abs(net), max(0.0, soc_sim - floor_kwh))
 
-    soc_track3 = target_charge_kwh if is_midday_replan else live_start_kwh
+    soc_track3 = midnight_start_kwh
     t3_raw_costs = [0.0] * 96
     t3_rows: list[dict[str, Any]] = []
     t3_soc: list[list[Any]] = []
@@ -614,7 +716,7 @@ def _execute_simulation_worker(
         epoch_ms = int(slot_time.timestamp() * 1000)
         is_offpeak = _is_offpeak_slot(idx)
         is_free = free_session_horizon[idx]
-        if is_midday_replan and idx == t_now:
+        if snap_t3 and idx == t_now:
             soc_track3 = live_start_kwh
 
         slot_start_pct = round((soc_track3 / battery_capacity_kwh) * 100.0, 1)
@@ -707,14 +809,18 @@ def _execute_simulation_worker(
             [epoch_ms, round(-export_kw_actual, 1) if export_kw_actual >= 1.0 else 0.0]
         )
 
-    # Ground-Truth Anchoring & Cumulative Ledgers
+    # Ground-Truth Anchoring (Active Track Only) & Cumulative Ledgers
     def compile_ledgers(
-        raw_costs: list[float], rows: list[dict[str, Any]]
+        raw_costs: list[float], rows: list[dict[str, Any]], anchor_to_actual: bool
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[list[Any]], float]:
         adjusted = list(raw_costs)
-        if is_midday_replan and actual_spend_today_gbp > 0.0:
+        if is_midday_replan and anchor_to_actual and has_actual_billing:
             sim_past = sum(raw_costs[:t_now])
-            if sim_past > 0:
+            if (
+                sim_past > 1.0
+                and actual_net_spend_pence > 0.0
+                and 0.25 <= (actual_net_spend_pence / sim_past) <= 4.0
+            ):
                 factor = actual_net_spend_pence / sim_past
                 for i in range(t_now):
                     adjusted[i] = raw_costs[i] * factor
@@ -749,9 +855,15 @@ def _execute_simulation_worker(
 
         return plan_today, plan_tomorrow, cost_running, cum_today * 100.0
 
-    t1_plan, t1_plan_trow, t1_run, bal1 = compile_ledgers(t1_raw_costs, t1_rows)
-    t2_plan, t2_plan_trow, t2_run, bal2 = compile_ledgers(t2_raw_costs, t2_rows)
-    t3_plan, t3_plan_trow, t3_run, bal3 = compile_ledgers(t3_raw_costs, t3_rows)
+    t1_plan, t1_plan_trow, t1_run, bal1 = compile_ledgers(
+        t1_raw_costs, t1_rows, active_track == "t1"
+    )
+    t2_plan, t2_plan_trow, t2_run, bal2 = compile_ledgers(
+        t2_raw_costs, t2_rows, active_track == "t2"
+    )
+    t3_plan, t3_plan_trow, t3_run, bal3 = compile_ledgers(
+        t3_raw_costs, t3_rows, active_track == "t3"
+    )
 
     return {
         "balance_track1_pence": bal1,
@@ -799,6 +911,14 @@ async def async_run_simulation(
         )
         return
 
+    strategy = str(controls.get("tariff_strategy", ""))
+    if "Pure Agile" in strategy or "Agile Import" in strategy:
+        active_track = "t2"
+    elif "Agile" in strategy:
+        active_track = "t3"
+    else:
+        active_track = "t1"
+
     go_peak = float(controls.get("peak_buy_price", 0.3426))
     go_offpeak = float(controls.get("offpeak_buy_price", 0.066))
     flat_exp = float(controls.get("flat_export_price", 0.12))
@@ -822,6 +942,16 @@ async def async_run_simulation(
 
     live_start_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
+
+    clock_slot = min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
+    midnight_start_pct = await _async_resolve_midnight_soc_pct(
+        coordinator,
+        start_sim_dt,
+        live_start_pct,
+        floor_pct,
+        is_clock_midnight=(clock_slot == 0),
+    )
+    midnight_start_kwh = (midnight_start_pct / 100.0) * battery_cap_kwh
 
     native_spend = float(coordinator.data.get("daily_electricity_spend", 0.0) or 0.0)
     native_rebate = float(coordinator.data.get("daily_electricity_rebate", 0.0) or 0.0)
@@ -956,11 +1086,12 @@ async def async_run_simulation(
     cheap_or_free_slots.sort()
 
     # For preset replay tests, simulate from 00:00 so the entire day's pre-spike top-up is visible
-    t_now = 0 if test_override_active else min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
+    t_now = 0 if test_override_active else clock_slot
 
     sim = await coordinator.hass.async_add_executor_job(
         _execute_simulation_worker,
         start_sim_dt.timestamp(),
+        midnight_start_kwh,
         live_start_kwh,
         target_charge_kwh,
         target_charge_soc,
@@ -984,6 +1115,7 @@ async def async_run_simulation(
         dynamic_export_threshold,
         cheap_or_free_slots,
         t_now,
+        active_track,
         actual_spend_gbp,
         actual_rebate_gbp,
     )
@@ -997,6 +1129,8 @@ async def async_run_simulation(
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,
         "peak_arbitrage_enabled": peak_arbitrage_enabled,
+        "active_track": active_track,
+        "midnight_start_soc_pct": round(midnight_start_pct, 1),
         "has_tomorrow_export_rates": has_tomorrow_exp,
         "has_tomorrow_import_rates": has_tomorrow_imp,
         "free_energy_sessions_count": len(free_sessions),
