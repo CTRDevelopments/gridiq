@@ -1,0 +1,1295 @@
+/**
+ * GridIQ Shared Frontend Base Module
+ * Exports entity defaults, icon constants, shared CSS, and GridIQBaseElement.
+ */
+
+export const GRIDIQ_DEFAULTS = {
+  title: 'GridIQ',
+  entities: {
+    // Core Battery, Solar & Grid Telemetry
+    battery_soc: 'sensor.home_battery_percentage',
+    battery_power: 'sensor.battery_power_victron',
+    battery_capacity: 'input_number.house_battery_size',
+    pv_power: 'sensor.pv_power_victron',
+    pv_daily: 'sensor.daily_pv_power_victron',
+    grid_power: 'sensor.grid_power_victron',
+    grid_import_daily: '',
+    grid_export_daily: 'sensor.daily_energy_to_grid',
+    grid_switch_position: 'sensor.grid_switch_position',
+    home_power: 'sensor.home_power_consumption_kw',
+    daily_usage_hourly: 'sensor.daily_energy_hourly_usage',
+    solcast_today: 'sensor.solcast_pv_forecast_forecast_today',
+    solcast_tomorrow: 'sensor.solcast_pv_forecast_forecast_tomorrow',
+    solar_damping_status: 'sensor.adaptivedamping',
+    agile_import_rates: '',
+    agile_export_rates: '',
+    phase_l1: 'sensor.home_power_consumption_l1',
+    phase_l2: 'sensor.home_power_consumption_l2',
+    phase_l3: 'sensor.home_power_consumption_l3',
+    heat_pump_power: 'sensor.shelly_pro_em50_02_heat_pump_power',
+    ev_power: 'sensor.ev_charge_station_total_power',
+    eddi_power: 'sensor.myenergi_eddi_21450158_internal_load_ct1',
+    actual_spend_today: 'sensor.electricity_spend',
+    actual_rebate_today: 'sensor.electricity_rebate',
+    net_cost_today: 'sensor.total_electricity_cost',
+    active_import_rate: '',
+    active_export_rate: 'sensor.active_export_rate',
+
+    // Dispatch & Tariff Engines
+    dispatcher_sensor: 'sensor.target_victron_export_kw',
+    overnight_target: 'sensor.overnight_target_soc',
+    simulator_sensor: 'sensor.tariff_comparison_simulator',
+    modbus_register: 'sensor.victron_modbus_export_register',
+    free_energy_calendar: 'calendar.free_energy',
+    intelligent_dispatching: 'binary_sensor.octopus_energy_00000000_0002_4000_8020_0000000658a3_intelligent_dispatching',
+    octopus_off_peak: 'binary_sensor.octopus_energy_electricity_23e1020135_1170001731707_off_peak',
+
+    // Master & Inverter Controls
+    dispatcher_enable: 'input_boolean.input_boolean_enable_victron_dispatcher',
+    off_grid_idle_enable: 'input_boolean.off_grid_during_idle',
+    peak_arbitrage_topup: '',
+    hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
+    tariff_strategy: 'input_select.active_tariff_strategy',
+    victron_mode: 'input_select.victron_mode',
+    ess_min_soc: 'input_select.victron_ess_min_soc',
+
+    // Hardware & Tariff Limits
+    free_energy_cap: 'input_number.free_energy_import_cap_kwh',
+    min_target_soc: 'input_number.end_of_day_target_soc',
+    max_charge_rate: 'input_number.battery_charging_rate_kw',
+    idle_export_buffer: 'input_number.agile_idle_export_buffer',
+    solar_derate: 'input_number.solar_forecast_derate_pct',
+    peak_buy_price: 'input_number.electricity_peak_cost',
+    offpeak_buy_price: 'input_number.electricity_off_peak_cost',
+    flat_export_price: 'input_number.electricity_export_rebate',
+    standing_charge: 'input_number.standing_charge',
+    arbitrage_margin: 'input_number.input_number_arbitrage_margin_pct',
+    round_trip_efficiency: 'input_number.battery_round_trip_efficiency',
+    confidence_bias: 'input_number.input_number_charge_confidence_bias',
+    opt_weight_export: 'input_number.optimizer_weight_peak_export',
+    opt_weight_soc: 'input_number.optimizer_weight_min_soc',
+    damping_write_enable: 'input_boolean.adaptivedamping_write_enable',
+    damping_history: 'input_number.adaptivedamping_history',
+    damping_delta_scale: 'input_number.adaptivedamping_delta_scale',
+
+    // Thermal & Heat Pump Telemetry (Used by both cards)
+    indoor_temp: 'sensor.average_indoor_temperature',
+    outdoor_temp: 'sensor.outdoor_temperature_temperature',
+    active_target_temp: 'sensor.active_target_temperature',
+    predicted_hp: 'sensor.predicted_heatpump_load',
+    hp_offpeak_usage: 'sensor.predicted_hp_off_peak_usage',
+    hp_peak_usage: 'sensor.predicted_hp_on_peak_usage',
+    home_htc: 'sensor.home_htc',
+    design_htc: 'input_number.design_htc_heat_geek',
+    design_heat_loss: 'input_number.design_heat_loss_heat_geek',
+    home_tau: 'input_number.home_time_constant_tau',
+    home_thermal_mass: 'sensor.home_thermal_mass',
+    solar_gain_coeff: 'sensor.solar_gain_coefficient',
+    solar_calibrator_status: 'sensor.solar_calibrator_status',
+    tau_history: 'sensor.home_tau_history',
+    solar_gain_history: 'sensor.home_solar_gain_history',
+    dhw_result: 'sensor.dhw_optimization_result',
+    dhw_cylinder_temp: 'sensor.dhw_cylinder_temperature',
+
+    // Thermal & Heat Pump Controls (Used by gridiq-thermal-card)
+    mpc_master_switch: 'input_boolean.mpc_master_switch',
+    dhw_auto_schedule: 'input_boolean.dhw_auto_schedule_enable',
+    eddi_watchdog: 'input_boolean.eddi_watchdog_active',
+    solar_cal_armed: 'input_boolean.solar_calibration_armed',
+    decay_cal_armed: 'input_boolean.thermal_decay_calibration_armed',
+    cal_test_active: 'input_boolean.calibration_test_active',
+    target_temp_offpeak: 'input_number.target_temp_offpeak',
+    target_temp_day: 'input_number.target_temp_day',
+    target_temp_cooling: 'input_number.target_cooling_temperature',
+    target_flow_cooling: 'input_number.target_cooling_flowtemp',
+    hp_room_mod: 'input_select.heatpump_room_temp_mod',
+    hp_heating_curve: 'input_number.heatpump_heating_curve',
+    hp_summer_cutoff: 'input_number.heating_summer_cutoff',
+    hp_max_output: 'input_number.heatpump_power_output',
+    hp_min_elec: 'input_number.heatpump_min_elec_power',
+    hp_standby_power: 'input_number.heatpump_standby_power',
+    solar_cal_alpha: 'input_number.solar_calibrator_alpha',
+    dhw_setpoint: 'input_number.domestic_hot_water_setpoint',
+    dhw_volume: 'input_number.domestic_hot_water_volume',
+    eddi_boost_target: 'input_select.eddi_boost_target',
+  },
+  rooms: [
+    { name: 'Lounge', entity: 'sensor.lounge_temperature_temperature' },
+    { name: 'Dining', entity: 'sensor.dining_room_temperature_temperature' },
+    { name: 'Snug', entity: 'sensor.snug_temperature_temperature' },
+    { name: 'Utility', entity: 'sensor.utility_room_temperature_temperature' },
+    { name: 'Hallway', entity: 'sensor.hallway_temperature_temperature' },
+    { name: 'Landing', entity: 'sensor.landing_temperature_temperature' },
+    { name: 'Kitchen', entity: 'sensor.kitchen_temperature_temperature' },
+  ],
+};
+
+export const HOUR_NAMES = [
+  '12am', '1am', '2am', '3am', '4am', '5am', '6am', '7am', '8am', '9am', '10am', '11am',
+  '12pm', '1pm', '2pm', '3pm', '4pm', '5pm', '6pm', '7pm', '8pm', '9pm', '10pm', '11pm',
+];
+
+export const SOLCAST_POLL_LABELS = {
+  disabled: 'Disabled (Solcast Auto)',
+  '30m': 'Every 30 min',
+  '60m_at_30': 'Hourly at :30',
+  '60m_daylight': 'Hourly :30 (Daylight)',
+  '120m_daylight': 'Every 2h (Daylight)',
+  '240m_daylight': 'Every 4h (Daylight)',
+};
+
+export const RATE_BADGE_SVGS = {
+  export: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
+  peak: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  charge: '<svg viewBox="0 0 24 24"><path d="M19 12l-1.41-1.41L13 15.17V4h-2v11.17l-4.59-4.58L5 12l7 7 7-7z"/></svg>',
+};
+
+export const WINDOW_BADGE_SVGS = {
+  offpeak: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>',
+  intelligent: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66l.1-.16L12.5 3h1l-1 7h3.51c.49 0 .56.33.47.51l-.07.15L11 21zm7.5-15.5L17 4l-1.5 1.5L14 7l1.5 1.5L17 10l1.5-1.5L20 7l-1.5-1.5z"/></svg>',
+  free: '<svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z"/></svg>',
+  peak_topup: '<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
+  peak: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
+};
+
+// =============================================================================
+// SHARED BASE CLASS (AUTO-DISCOVERY, PER-TAB FILTERING & PERSISTENT SHELL)
+// =============================================================================
+export class GridIQBaseElement extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this._config = {
+      ...GRIDIQ_DEFAULTS,
+      entities: { ...GRIDIQ_DEFAULTS.entities },
+      rooms: [...GRIDIQ_DEFAULTS.rooms],
+    };
+    this._userYamlEntities = {};
+    this._userYamlRooms = null;
+    this._hass = null;
+    this._isSliding = false;
+    this._isPointerDown = false;
+    this._pendingHassRender = false;
+    this._lastWatchedSig = '';
+    this._shellKey = '';
+    this._wsLoaded = false;
+    this._wsLoading = false;
+    this._nativeMode = false;
+    this._wsMeta = {};
+    this._wsError = null;
+    this._wsRetries = 0;
+
+    this._onPointerRelease = () => {
+      if (!this._isPointerDown) return;
+      this._isPointerDown = false;
+      if (this._pendingHassRender) {
+        this._pendingHassRender = false;
+        this._handleHassRender();
+      }
+    };
+  }
+
+  connectedCallback() {
+    window.addEventListener('pointerup', this._onPointerRelease, true);
+    window.addEventListener('pointercancel', this._onPointerRelease, true);
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener('pointerup', this._onPointerRelease, true);
+    window.removeEventListener('pointercancel', this._onPointerRelease, true);
+  }
+
+  _bindShellPointerGuard() {
+    if (this._shellPointerBound) return;
+    this._shellPointerBound = true;
+    this.shadowRoot.addEventListener('pointerdown', () => {
+      this._isPointerDown = true;
+    });
+  }
+
+  _computeWatchedSignature(keys = [], rawEntityIds = []) {
+    if (!this._hass) return '';
+    const states = this._hass.states;
+    const parts = [];
+    for (let i = 0; i < keys.length; i++) {
+      const eid = this._config.entities[keys[i]];
+      if (!eid) continue;
+      const st = states[eid];
+      parts.push(st ? `${eid}=${st.state}@${st.last_updated}` : `${eid}=_`);
+    }
+    for (let i = 0; i < rawEntityIds.length; i++) {
+      const eid = rawEntityIds[i];
+      if (!eid) continue;
+      const st = states[eid];
+      parts.push(st ? `${eid}=${st.state}@${st.last_updated}` : `${eid}=_`);
+    }
+    return parts.join('|');
+  }
+
+  _isEditingInput() {
+    const activeEl = this.shadowRoot && this.shadowRoot.activeElement;
+    return Boolean(activeEl && ['INPUT', 'SELECT'].includes(activeEl.tagName));
+  }
+
+  _handleHassRender() {
+    if (typeof this._render === 'function') this._render();
+  }
+
+  async _fetchIntegrationConfig() {
+    if (!this._hass || this._wsLoaded || this._wsLoading) return;
+    this._wsLoading = true;
+
+    try {
+      const payload = { type: 'gridiq/get_config' };
+      if (this._config.entry_id) payload.entry_id = this._config.entry_id;
+
+      const res = await this._hass.callWS(payload);
+      if (res && res.entities) {
+        this._nativeMode = true;
+        this._wsError = null;
+        this._wsMeta = res;
+        this._config = {
+          ...this._config,
+          entities: {
+            ...res.entities,
+            ...this._userYamlEntities,
+          },
+          rooms: this._userYamlRooms !== null ? this._userYamlRooms : (res.rooms || []),
+        };
+        this._wsLoaded = true;
+        this._wsLoading = false;
+        this._lastWatchedSig = '';
+
+        if (typeof this._histLastFetchMs !== 'undefined') this._histLastFetchMs = 0;
+        if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
+        if (typeof this._calLastFetchMs !== 'undefined') this._calLastFetchMs = 0;
+        if (typeof this._thermalHistLastFetchMs !== 'undefined') this._thermalHistLastFetchMs = 0;
+        if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar(true);
+        if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory(true);
+        if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents(true);
+        if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory(true);
+
+        this._render(true);
+        return;
+      }
+      this._wsError = 'empty_response';
+    } catch (err) {
+      const code = err && err.code ? String(err.code) : '';
+      const msg = err && err.message ? String(err.message) : '';
+      this._wsError = [code, msg].filter(Boolean).join(': ') || String(err || 'ws_error');
+      console.warn('[GridIQ] gridiq/get_config failed; falling back to legacy defaults:', err);
+    }
+
+    this._wsLoading = false;
+    if (this._wsRetries < 3) {
+      this._wsRetries += 1;
+      setTimeout(() => {
+        if (!this._nativeMode && this._hass) this._fetchIntegrationConfig();
+      }, 2500);
+    } else {
+      this._wsLoaded = true;
+    }
+    this._lastWatchedSig = '';
+    this._render(true);
+  }
+
+  _st(key) {
+    if (!this._hass) return null;
+    const eid = this._config.entities[key];
+    return eid ? this._hass.states[eid] || null : null;
+  }
+
+  _num(key, fallback = 0) {
+    const s = this._st(key);
+    if (!s || s.state === 'unknown' || s.state === 'unavailable') return fallback;
+    const v = parseFloat(String(s.state).replace(/[£$€°C]/g, ''));
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  _rawNum(entityId, fallback = 0) {
+    if (!this._hass) return fallback;
+    const s = this._hass.states[entityId];
+    if (!s || s.state === 'unknown' || s.state === 'unavailable') return fallback;
+    const v = parseFloat(String(s.state).replace(/[£$€°C]/g, ''));
+    return Number.isFinite(v) ? v : fallback;
+  }
+
+  _readKw(key) {
+    const s = this._st(key);
+    if (!s || s.state === 'unknown' || s.state === 'unavailable') return 0;
+    const raw = parseFloat(String(s.state).replace(/[£$€]/g, ''));
+    if (!Number.isFinite(raw)) return 0;
+    const unit = String((s.attributes && s.attributes.unit_of_measurement) || '').trim().toLowerCase();
+    if (unit === 'kw') return raw;
+    if (unit === 'w') return raw / 1000;
+    return Math.abs(raw) > 50 ? raw / 1000 : raw;
+  }
+
+  _str(key, fallback = '') {
+    const s = this._st(key);
+    if (!s || s.state === 'unknown' || s.state === 'unavailable') return fallback;
+    return String(s.state);
+  }
+
+  _isOn(key) {
+    return this._str(key, 'off').toLowerCase() === 'on';
+  }
+
+  _attr(key, attrName, fallback = null) {
+    const s = this._st(key);
+    if (!s || !s.attributes) return fallback;
+    return s.attributes[attrName] !== undefined ? s.attributes[attrName] : fallback;
+  }
+
+  _callService(domain, service, data = {}) {
+    if (!this._hass) return;
+    this._hass.callService(domain, service, data);
+  }
+
+  _navigatePath(path) {
+    window.history.pushState(null, '', path);
+    window.dispatchEvent(new Event('location-changed'));
+  }
+
+  _toggleEntity(key) {
+    const eid = this._config.entities[key];
+    if (!eid) return;
+    this._callService('homeassistant', 'toggle', { entity_id: eid });
+  }
+
+  _setNumber(key, value) {
+    const eid = this._config.entities[key];
+    if (!eid) return;
+    const domain = eid.split('.')[0];
+    const targetDomain = domain === 'number' ? 'number' : 'input_number';
+    this._callService(targetDomain, 'set_value', { entity_id: eid, value: Number(value) });
+  }
+
+  _setSelect(key, option) {
+    const eid = this._config.entities[key];
+    if (!eid) return;
+    const domain = eid.split('.')[0];
+    const targetDomain = domain === 'select' ? 'select' : 'input_select';
+    this._callService(targetDomain, 'select_option', { entity_id: eid, option });
+  }
+
+  _triggerAction(btnKey, fallbackSvc) {
+    const btnEid = btnKey ? this._config.entities[btnKey] : null;
+    if (btnEid && btnEid.startsWith('button.')) {
+      this._callService('button', 'press', { entity_id: btnEid });
+      return;
+    }
+    if (fallbackSvc && fallbackSvc.includes('.')) {
+      const [domain, service] = fallbackSvc.split('.');
+      this._callService(domain, service, {});
+    }
+  }
+
+  _bindCommonEvents(scopeEl) {
+    const root = scopeEl || this.shadowRoot;
+    root.querySelectorAll('[data-toggle]').forEach((el) => {
+      el.addEventListener('click', () => this._toggleEntity(el.dataset.toggle));
+    });
+
+    root.querySelectorAll('[data-select]').forEach((sel) => {
+      sel.addEventListener('change', (e) => this._setSelect(sel.dataset.select, e.target.value));
+    });
+
+    root.querySelectorAll('[data-num]').forEach((inp) => {
+      inp.addEventListener('change', (e) => this._setNumber(inp.dataset.num, e.target.value));
+    });
+
+    const syncPenceHeader = (inp) => {
+      const box = inp.closest('.ctrl-box');
+      const lbl = box && box.querySelector('.slider-val');
+      const p = parseFloat(inp.value);
+      if (lbl && Number.isFinite(p)) {
+        const unit = lbl.dataset.gbpUnit || '';
+        lbl.textContent = `£${(p / 100).toFixed(4)}${unit}`;
+      }
+    };
+
+    root.querySelectorAll('[data-pence-num]').forEach((inp) => {
+      inp.addEventListener('input', () => syncPenceHeader(inp));
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') inp.blur();
+      });
+      inp.addEventListener('change', () => {
+        const minV = Number(inp.min || 0);
+        const maxV = Number(inp.max || 200);
+        const raw = parseFloat(inp.value);
+        const clamped = Number.isFinite(raw) ? Math.max(minV, Math.min(maxV, raw)) : minV;
+        inp.value = clamped.toFixed(2);
+        syncPenceHeader(inp);
+        this._setNumber(inp.dataset.penceNum, Number((clamped / 100).toFixed(4)));
+      });
+    });
+
+    root.querySelectorAll('[data-step-target]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.stepTarget;
+        const delta = parseFloat(btn.dataset.step || '0.1');
+        const inp = root.querySelector(`[data-pence-num="${key}"]`);
+        if (!inp) return;
+        const minV = Number(inp.min || 0);
+        const maxV = Number(inp.max || 200);
+        const cur = parseFloat(inp.value) || 0;
+        const next = Math.max(minV, Math.min(maxV, Math.round((cur + delta) * 100) / 100));
+        inp.value = next.toFixed(2);
+        syncPenceHeader(inp);
+        this._setNumber(key, Number((next / 100).toFixed(4)));
+      });
+    });
+
+    root.querySelectorAll('[data-slider]').forEach((inp) => {
+      inp.addEventListener('input', (e) => {
+        this._isSliding = true;
+        const label = inp.parentElement.querySelector('.slider-val');
+        const v = Number(e.target.value);
+        if (label) {
+          const fmt = label.dataset.fmt;
+          if (fmt === 'cap') label.textContent = v > 0 ? `${v.toFixed(1)} kWh` : 'Uncapped';
+          else if (fmt === 'kwh') label.textContent = `${v.toFixed(0)} kWh`;
+          else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
+          else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
+          else if (fmt === 'temp') label.textContent = `${v.toFixed(1)}°C`;
+          else if (fmt === 'liters') label.textContent = `${v.toFixed(0)} L`;
+          else if (fmt === 'eff') label.textContent = `${(v * 100).toFixed(0)}% (${v.toFixed(2)})`;
+          else if (fmt === 'eff2') label.textContent = v.toFixed(2);
+          else if (fmt === 'dec') label.textContent = v.toFixed(1);
+          else if (fmt === 'days') label.textContent = `${v.toFixed(0)} d`;
+          else if (fmt === 'raw') label.textContent = v.toFixed(0);
+          else label.textContent = `${v.toFixed(0)}%`;
+        }
+      });
+      inp.addEventListener('change', (e) => {
+        this._isSliding = false;
+        this._setNumber(inp.dataset.slider, e.target.value);
+      });
+    });
+
+    root.querySelectorAll('[data-svc]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._triggerAction(btn.dataset.btnKey, btn.dataset.svc);
+        const lbl = btn.querySelector('.act-lbl');
+        const orig = btn.dataset.label || (lbl ? lbl.textContent : '');
+        if (lbl) lbl.textContent = 'Sent ✓';
+        btn.classList.add('sent');
+        setTimeout(() => {
+          if (lbl && lbl.isConnected) lbl.textContent = orig;
+          if (btn.isConnected) btn.classList.remove('sent');
+        }, 1800);
+      });
+    });
+
+    root.querySelectorAll('[data-open-path]').forEach((el) => {
+      el.addEventListener('click', () => this._navigatePath(el.dataset.openPath));
+    });
+  }
+
+  _sharedStyles() {
+    return `
+      :host {
+        display: block;
+        width: 100%;
+        height: auto;
+        margin-bottom: 16px;
+        container-type: inline-size;
+        font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+        color: var(--primary-text-color, #f1f3f5);
+      }
+      * { box-sizing: border-box; }
+      .card {
+        background: var(--ha-card-background, var(--card-background-color, #16181d));
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 18px;
+        padding: 18px 20px;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+        width: 100%;
+        height: auto;
+      }
+      .header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.3px;
+      }
+      .brand-badge {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #7B1FA2, #29B6F6);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 800;
+        color: #fff;
+      }
+      .brand-badge-thermal {
+        background: linear-gradient(135deg, #FF7043, #FFB300);
+      }
+      .brand-badge-ev {
+        background: linear-gradient(135deg, #00C853, #00E5FF);
+      }
+      .tabs {
+        display: flex;
+        background: rgba(255, 255, 255, 0.05);
+        padding: 3px;
+        border-radius: 10px;
+        gap: 2px;
+        flex-wrap: wrap;
+      }
+      .tab-btn {
+        background: transparent;
+        border: none;
+        color: rgba(255, 255, 255, 0.65);
+        padding: 7px 14px;
+        border-radius: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+      .tab-btn.active {
+        background: rgba(255, 255, 255, 0.14);
+        color: #fff;
+      }
+
+      /* Tooltips */
+      [data-tip] { position: relative; }
+      [data-tip]:hover::after {
+        content: attr(data-tip);
+        position: absolute;
+        bottom: calc(100% + 8px);
+        left: 50%;
+        transform: translateX(-50%);
+        background: #1f232d;
+        color: #f8f9fa;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 8px;
+        padding: 7px 10px;
+        font-size: 11.5px;
+        font-weight: 400;
+        line-height: 1.35;
+        width: max-content;
+        max-width: 240px;
+        white-space: normal;
+        text-align: left;
+        z-index: 99;
+        pointer-events: none;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+      }
+
+      /* Pills & Variance */
+      .var-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+      .var-ahead { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.45); }
+      .var-behind { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
+      .var-hp { background: rgba(255, 112, 67, 0.16); color: #FFAB91; border: 1px solid rgba(255, 112, 67, 0.45); }
+      .var-amber { background: rgba(255, 179, 0, 0.16); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
+      .var-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.42); }
+      .var-neutral { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); }
+
+      /* Responsive Wide Layout */
+      .live-layout { display: grid; grid-template-columns: 1fr; gap: 14px; }
+      .live-right { display: flex; flex-direction: column; gap: 12px; }
+      @container (min-width: 740px) {
+        .live-layout { grid-template-columns: 1fr 1.18fr; align-items: stretch; }
+      }
+      .solar-controls-stack { display: flex; flex-direction: column; gap: 10px; }
+
+      /* Alerts */
+      .alerts-stack { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+      .alert {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(255,255,255,0.12);
+        cursor: pointer;
+      }
+      .alert-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+      .alert-title { font-size: 13px; font-weight: 600; }
+      .alert-sub { font-size: 11.5px; opacity: 0.78; margin-top: 2px; }
+      .alert-red { background: rgba(211, 47, 47, 0.16); border-color: rgba(244, 67, 54, 0.6); }
+      .alert-red .alert-dot { background: #FF5252; box-shadow: 0 0 8px #FF5252; }
+      .alert-cyan { background: rgba(2, 136, 209, 0.16); border-color: rgba(41, 182, 246, 0.6); }
+      .alert-cyan .alert-dot { background: #29B6F6; }
+      .alert-blue { background: rgba(25, 118, 210, 0.16); border-color: rgba(66, 165, 245, 0.6); }
+      .alert-blue .alert-dot { background: #42A5F5; }
+      .alert-amber { background: rgba(230, 81, 0, 0.16); border-color: rgba(255, 152, 0, 0.6); }
+      .alert-amber .alert-dot { background: #FFA726; }
+
+      /* Hero Cards */
+      .hero-card {
+        position: relative;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 14px;
+        padding: 16px;
+        margin-bottom: 12px;
+        transition: border-color 0.3s, box-shadow 0.3s;
+      }
+      .hero-offgrid { border-color: rgba(171, 71, 188, 0.65); box-shadow: 0 0 20px rgba(171, 71, 188, 0.18); }
+      .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
+      .hero-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .hero-eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; opacity: 0.55; }
+      .hero-soc { font-size: 32px; font-weight: 700; letter-spacing: -0.6px; margin-top: 2px; }
+      .hero-kwh { font-size: 14px; font-weight: 400; opacity: 0.6; }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .pill-purple { background: rgba(171, 71, 188, 0.2); color: #E1BEE7; border: 1px solid rgba(171, 71, 188, 0.5); }
+      .pill-green { background: rgba(0, 200, 83, 0.15); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
+      .pill-amber { background: rgba(255, 152, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
+      .pill-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.4); }
+      .pill-pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+      .bar-track {
+        position: relative;
+        height: 11px;
+        background: rgba(255, 255, 255, 0.08);
+        border-radius: 999px;
+        margin: 14px 0 12px 0;
+      }
+      .bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #00C853, #69F0AE);
+        transition: width 0.5s ease;
+      }
+      .bar-marker {
+        position: absolute;
+        top: -4px;
+        width: 2.5px;
+        height: 19px;
+        background: #FFB300;
+        box-shadow: 0 0 6px rgba(255, 179, 0, 0.9);
+      }
+      .bar-plan-marker {
+        position: absolute;
+        top: -4px;
+        width: 2.5px;
+        height: 19px;
+        background: #E040FB;
+        box-shadow: 0 0 6px rgba(224, 64, 251, 0.9);
+      }
+      .hero-footer {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        opacity: 0.82;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .tick-legend { display: inline-flex; align-items: center; gap: 5px; }
+      .tick-swatch { display: inline-block; width: 3px; height: 11px; border-radius: 2px; }
+
+      /* Full-Perimeter Performance Shimmer (Solar & Home Demand Tiles Only) */
+      .stat-tile.has-shimmer {
+        border-color: transparent;
+        box-shadow: inset 0 0 14px var(--shim-tint, transparent);
+      }
+      .shimmer-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: inherit;
+        padding: 2px;
+        overflow: hidden;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.35s ease;
+        -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        -webkit-mask-composite: xor;
+        mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+        mask-composite: exclude;
+      }
+      .stat-tile.has-shimmer .shimmer-ring {
+        opacity: 1;
+      }
+      .shimmer-spinner {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 260%;
+        aspect-ratio: 1 / 1;
+        background: conic-gradient(
+          from 0deg,
+          var(--shim-base, rgba(255,255,255,0.1)) 0deg,
+          var(--shim-base, rgba(255,255,255,0.1)) 235deg,
+          var(--shim-glow, rgba(255,255,255,0.5)) 305deg,
+          var(--shim-bright, #fff) 340deg,
+          var(--shim-base, rgba(255,255,255,0.1)) 360deg
+        );
+        transform: translate(-50%, -50%) rotate(0deg);
+        animation: gridiqBorderSpin 4s linear infinite;
+        animation-delay: var(--shim-delay, 0s);
+        will-change: transform;
+      }
+      @keyframes gridiqBorderSpin {
+        from { transform: translate(-50%, -50%) rotate(0deg); }
+        to { transform: translate(-50%, -50%) rotate(360deg); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .shimmer-spinner {
+          animation: none;
+          background: var(--shim-glow);
+        }
+      }
+
+      /* Free Energy Calendar Strip (Live Tab) */
+      .cal-strip {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 9px 13px;
+        margin-bottom: 12px;
+        cursor: pointer;
+        transition: background 0.2s, border-color 0.2s;
+      }
+      .cal-strip:hover {
+        background: rgba(255, 255, 255, 0.06);
+        border-color: rgba(41, 182, 246, 0.45);
+      }
+      .cal-strip-live {
+        background: rgba(0, 229, 255, 0.09);
+        border-color: rgba(0, 229, 255, 0.55);
+        box-shadow: 0 0 14px rgba(0, 229, 255, 0.14);
+      }
+      .cal-strip-today {
+        background: rgba(41, 182, 246, 0.08);
+        border-color: rgba(41, 182, 246, 0.45);
+      }
+      .cal-date-box {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-width: 44px;
+        padding: 4px 6px;
+        border-radius: 9px;
+        background: rgba(66, 165, 245, 0.14);
+        border: 1px solid rgba(66, 165, 245, 0.35);
+        line-height: 1.08;
+        flex-shrink: 0;
+      }
+      .cal-strip-live .cal-date-box {
+        background: rgba(0, 229, 255, 0.18);
+        border-color: rgba(0, 229, 255, 0.55);
+      }
+      .cal-dow { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.78; }
+      .cal-day { font-size: 17px; font-weight: 800; color: #90CAF9; margin: 1px 0; font-variant-numeric: tabular-nums; }
+      .cal-strip-live .cal-day { color: #84FFFF; }
+      .cal-mon { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.72; }
+      .cal-div { width: 2px; height: 34px; border-radius: 2px; background: rgba(66, 165, 245, 0.55); flex-shrink: 0; }
+      .cal-strip-live .cal-div { background: #00E5FF; }
+      .cal-body { flex: 1; min-width: 0; }
+      .cal-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .cal-title { font-size: 12.5px; font-weight: 600; }
+      .cal-sub { font-size: 11px; opacity: 0.7; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .cal-live-dot { width: 7px; height: 7px; border-radius: 50%; background: #00E5FF; box-shadow: 0 0 8px #00E5FF; flex-shrink: 0; }
+      .cal-right { display: flex; align-items: center; gap: 4px; opacity: 0.58; flex-shrink: 0; }
+      .cal-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; }
+
+      /* 2x2 & 4-Up Stat Tiles */
+      .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
+      .stats-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 12px; }
+      @container (min-width: 640px) {
+        .stats-grid-4 { grid-template-columns: repeat(4, 1fr); }
+      }
+      .stat-tile {
+        position: relative;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 13px;
+        padding: 12px 14px;
+      }
+      .tile-purple { border-color: rgba(171, 71, 188, 0.5); background: rgba(171, 71, 188, 0.07); }
+      .stat-label { font-size: 10px; font-weight: 700; letter-spacing: 0.7px; opacity: 0.55; }
+      .stat-val { font-size: 19px; font-weight: 700; margin: 4px 0 3px 0; }
+      .stat-sub { font-size: 11.5px; opacity: 0.72; line-height: 1.3; }
+
+      /* Room Zone Strip */
+      .room-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+      .rm-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 9px;
+        padding: 5px 9px;
+        font-size: 11.5px;
+      }
+      .rm-pill span { opacity: 0.72; }
+      .rm-cool { border-color: rgba(41, 182, 246, 0.45); background: rgba(41, 182, 246, 0.08); }
+      .rm-warm { border-color: rgba(255, 112, 67, 0.45); background: rgba(255, 112, 67, 0.08); }
+
+      /* Brain Strip */
+      .brain-card {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 12px 14px;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      .brain-card:hover { background: rgba(255, 255, 255, 0.07); }
+      .brain-icon { font-size: 20px; }
+      .brain-text { flex: 1; }
+      .brain-title { font-size: 13.5px; font-weight: 600; }
+      .brain-sub { font-size: 11.5px; opacity: 0.68; margin-top: 2px; }
+      .brain-arrow { font-size: 20px; opacity: 0.5; }
+
+      /* Proportional SVG Charts */
+      .chart-card {
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 14px;
+        padding: 13px 15px 9px 15px;
+      }
+      .chart-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 8px;
+      }
+      .chart-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .pace-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+      .chart-title { font-size: 12.5px; font-weight: 600; opacity: 0.9; }
+      .chart-legend { display: flex; gap: 9px; font-size: 10px; opacity: 0.78; flex-wrap: wrap; }
+      .leg { display: inline-flex; align-items: center; gap: 4px; }
+      .leg i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+      .leg i.leg-dash {
+        width: 11px;
+        height: 0;
+        border-radius: 0;
+        background: transparent !important;
+        border-top: 2px dashed currentColor;
+      }
+      .traj-svg, .pace-svg { width: 100%; height: auto; display: block; }
+
+      /* Agile Rates Tab (Responsive Multi-Column Chronological Flow) */
+      .rates-cols {
+        column-count: 1;
+        column-gap: 10px;
+        margin-top: 12px;
+        padding: 2px;
+      }
+      @container (min-width: 380px) { .rates-cols { column-count: 2; } }
+      @container (min-width: 540px) { .rates-cols { column-count: 3; } }
+      .rate-row {
+        display: grid;
+        grid-template-columns: 44px 1fr;
+        align-items: center;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.06);
+        border-radius: 10px;
+        padding: 3px 4px 3px 7px;
+        margin-bottom: 5px;
+        break-inside: avoid;
+        -webkit-column-break-inside: avoid;
+        page-break-inside: avoid;
+        transition: border-color 0.2s, opacity 0.2s;
+      }
+      .rate-row.rate-past { opacity: 0.46; }
+      .rate-row.rate-now {
+        border-color: rgba(255, 214, 0, 0.85);
+        background: rgba(255, 214, 0, 0.08);
+        box-shadow: 0 0 10px rgba(255, 214, 0, 0.18);
+        opacity: 1;
+      }
+      .rate-time {
+        font-size: 11px;
+        font-weight: 600;
+        color: rgba(255, 255, 255, 0.78);
+        font-variant-numeric: tabular-nums;
+      }
+      .rate-row.rate-now .rate-time { color: #FFE082; font-weight: 700; }
+      .rate-pill {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 5px 7px;
+        border-radius: 8px;
+        font-size: 11.5px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.1px;
+      }
+      .rate-spike {
+        background: linear-gradient(90deg, rgba(0, 230, 118, 0.34), rgba(0, 200, 83, 0.22));
+        border: 1px solid rgba(105, 240, 174, 0.65);
+        color: #E8FFF1;
+      }
+      .rate-high { background: rgba(46, 174, 96, 0.28); border: 1px solid rgba(76, 175, 80, 0.5); color: #A5F3C1; }
+      .rate-mid { background: rgba(38, 166, 154, 0.18); border: 1px solid rgba(38, 166, 154, 0.4); color: #80CBC4; }
+      .rate-low { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.78); }
+      .rate-plunge {
+        background: linear-gradient(90deg, rgba(0, 229, 255, 0.3), rgba(41, 182, 246, 0.22));
+        border: 1px solid rgba(0, 229, 255, 0.65);
+        color: #E0F7FA;
+      }
+      .rate-warn { background: rgba(255, 167, 38, 0.2); border: 1px solid rgba(255, 167, 38, 0.45); color: #FFE082; }
+      .rate-danger { background: rgba(239, 83, 80, 0.22); border: 1px solid rgba(239, 83, 80, 0.5); color: #FFCDD2; }
+      .rate-act-tag {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 17px;
+        height: 17px;
+        border-radius: 5px;
+        flex-shrink: 0;
+      }
+      .rate-act-tag svg { width: 12px; height: 12px; fill: currentColor; display: block; }
+      .rate-act-exp { background: rgba(224, 64, 251, 0.24); border: 1px solid rgba(234, 128, 252, 0.65); color: #F3B3FF; }
+      .rate-act-chg { background: rgba(41, 182, 246, 0.24); border: 1px solid rgba(129, 212, 250, 0.65); color: #B3E5FC; }
+      .rate-act-peak { background: rgba(255, 179, 0, 0.28); border: 1px solid rgba(255, 224, 130, 0.75); color: #FFE082; }
+      .rates-legend-inline { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .rate-leg-item { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+
+      /* Agenda & Tables */
+      .ledger-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+      .ledger-box {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        border-radius: 12px;
+        padding: 11px 14px;
+        cursor: pointer;
+      }
+      .ledger-win { border-color: rgba(0, 230, 118, 0.55); background: rgba(0, 230, 118, 0.06); }
+      .ledger-name { font-size: 11.5px; opacity: 0.72; }
+      .ledger-val { font-size: 18px; font-weight: 700; margin: 3px 0; }
+      .ledger-tag { font-size: 10.5px; font-weight: 600; opacity: 0.65; }
+      .filter-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+      .seg-group { display: flex; background: rgba(255,255,255,0.05); padding: 3px; border-radius: 9px; flex-wrap: wrap; }
+      .seg-btn {
+        background: transparent;
+        border: none;
+        color: rgba(255,255,255,0.65);
+        padding: 5px 12px;
+        border-radius: 7px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .seg-btn.active { background: rgba(255,255,255,0.14); color: #fff; }
+      .table-wrap { width: 100%; overflow-x: hidden; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
+      .agenda-table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
+      .agenda-table th {
+        text-align: left;
+        padding: 7px 4px;
+        background: rgba(255,255,255,0.04);
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
+        opacity: 0.68;
+      }
+      .agenda-table td { padding: 6px 4px; border-top: 1px solid rgba(255,255,255,0.05); }
+      .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 8px; }
+      .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
+      .agenda-table tr.row-actual td {
+        background: rgba(0, 229, 255, 0.025);
+        opacity: 0.85;
+      }
+      .agenda-table tr.row-actual td:first-child {
+        border-left: 2px solid rgba(0, 229, 255, 0.65);
+        padding-left: 6px;
+      }
+      .agenda-table tr.row-divider-banner td {
+        padding: 4px 8px;
+        background: rgba(255, 214, 0, 0.07);
+        border-top: 1px solid rgba(255, 214, 0, 0.45);
+        border-bottom: 1px solid rgba(255, 214, 0, 0.22);
+        color: #FFE082;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 0.45px;
+        text-transform: uppercase;
+        text-align: center;
+      }
+      .act-tag {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 1px 3.5px;
+        border-radius: 4px;
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        text-transform: uppercase;
+        vertical-align: middle;
+        background: rgba(0, 229, 255, 0.14);
+        color: #84FFFF;
+        border: 1px solid rgba(0, 229, 255, 0.38);
+      }
+      .mono { font-variant-numeric: tabular-nums; }
+      .empty-row { text-align: center; padding: 18px; opacity: 0.6; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 5px;
+        border-radius: 5px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        vertical-align: middle;
+      }
+      .badge svg {
+        width: 10px;
+        height: 10px;
+        fill: currentColor;
+        flex-shrink: 0;
+        display: block;
+      }
+      .badge-cyan { background: rgba(0, 229, 255, 0.18); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.35); }
+      .badge-emerald { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.35); }
+      .badge-blue { background: rgba(33, 150, 243, 0.2); color: #90CAF9; }
+      .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.35); }
+      .badge-purple { background: rgba(224, 64, 251, 0.18); color: #EA80FC; }
+      .diag-strip {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 12px;
+        font-size: 11.5px;
+        opacity: 0.78;
+        padding: 0 4px;
+      }
+
+      /* Controls, Steppers & Sliders */
+      .sec-head {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        opacity: 0.55;
+        margin: 14px 0 7px 2px;
+      }
+      .sec-head:first-child { margin-top: 0; }
+      .ctrl-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; margin-bottom: 10px; }
+      .sliders-grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 9px; }
+      .toggle-card {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 13px;
+        border-radius: 12px;
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(255,255,255,0.08);
+        cursor: pointer;
+      }
+      .toggle-card.on-green { border-color: rgba(76, 175, 80, 0.5); }
+      .toggle-card.on-red { border-color: rgba(244, 67, 54, 0.6); }
+      .toggle-card.on-purple { border-color: rgba(171, 71, 188, 0.6); }
+      .toggle-card.on-amber { border-color: rgba(255, 179, 0, 0.6); }
+      .ctrl-title { font-size: 13px; font-weight: 600; }
+      .ctrl-sub { font-size: 11px; opacity: 0.68; margin-top: 2px; }
+      .switch {
+        width: 38px;
+        height: 22px;
+        border-radius: 999px;
+        background: rgba(255,255,255,0.16);
+        position: relative;
+        transition: background 0.2s;
+        flex-shrink: 0;
+      }
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: transform 0.2s;
+      }
+      .switch.checked { background: #00C853; }
+      .switch.checked::after { transform: translateX(16px); }
+      .ctrl-box {
+        background: rgba(255,255,255,0.03);
+        border: 1px solid rgba(255,255,255,0.07);
+        border-radius: 12px;
+        padding: 10px 12px;
+      }
+      .no-mb { margin-bottom: 0 !important; }
+      .ctrl-label { display: block; font-size: 11.5px; font-weight: 600; opacity: 0.82; margin-bottom: 5px; }
+      .ctrl-select, .num-inp {
+        width: 100%;
+        background: #1e2128;
+        color: #fff;
+        border: 1px solid rgba(255,255,255,0.15);
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 12.5px;
+      }
+
+      .stepper { display: grid; grid-template-columns: 32px 1fr 32px; gap: 6px; align-items: center; }
+      .step-btn {
+        height: 32px;
+        border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(255,255,255,0.06);
+        color: #fff;
+        font-size: 16px;
+        font-weight: 700;
+        line-height: 1;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .step-btn:hover { background: rgba(41, 182, 246, 0.22); border-color: rgba(41, 182, 246, 0.6); }
+      .step-btn:active { transform: scale(0.95); }
+      .step-inp-wrap { position: relative; display: flex; align-items: center; }
+      .step-inp {
+        width: 100%;
+        height: 32px;
+        background: #1e2128;
+        color: #fff;
+        border: 1px solid rgba(255,255,255,0.15);
+        border-radius: 8px;
+        padding: 4px 24px 4px 10px;
+        font-size: 13px;
+        font-weight: 700;
+        text-align: center;
+        font-variant-numeric: tabular-nums;
+        -moz-appearance: textfield;
+      }
+      .step-inp::-webkit-outer-spin-button,
+      .step-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+      .step-inp:focus { outline: none; border-color: #29B6F6; }
+      .step-unit { position: absolute; right: 9px; font-size: 11px; font-weight: 600; opacity: 0.6; pointer-events: none; }
+
+      /* Victron Mode & ESS Min SoC Selector */
+      .vm-card {
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 13px;
+        padding: 12px 14px;
+      }
+      .vm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
+      .vm-title { font-size: 13px; font-weight: 600; }
+      .vm-sub { font-size: 11.5px; opacity: 0.7; margin-top: 2px; }
+      .vm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+      .vm-tile {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        padding: 11px 6px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.035);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.55);
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+      .vm-tile:hover { background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.9); }
+      .vm-icon svg { width: 22px; height: 22px; fill: currentColor; display: block; }
+      .vm-label { font-size: 12px; font-weight: 600; }
+      .vm-badge { font-size: 9px; font-weight: 800; letter-spacing: 0.6px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); }
+      .vm-active.vm-blue { color: #42A5F5; background: rgba(33, 150, 243, 0.14); border-color: rgba(66, 165, 245, 0.75); box-shadow: 0 0 12px rgba(33, 150, 243, 0.25); }
+      .vm-active.vm-amber { color: #FFB300; background: rgba(255, 179, 0, 0.14); border-color: rgba(255, 179, 0, 0.75); box-shadow: 0 0 12px rgba(255, 179, 0, 0.25); }
+      .vm-active.vm-green { color: #00E676; background: rgba(0, 230, 118, 0.14); border-color: rgba(0, 230, 118, 0.75); box-shadow: 0 0 12px rgba(0, 230, 118, 0.25); }
+      .vm-active.vm-red { color: #FF5252; background: rgba(255, 82, 82, 0.14); border-color: rgba(255, 82, 82, 0.75); box-shadow: 0 0 12px rgba(255, 82, 82, 0.25); }
+      .vm-soc-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .vm-soc-row.vm-soc-manual {
+        padding: 10px 12px;
+        border-top: none;
+        border-radius: 10px;
+        background: rgba(255, 179, 0, 0.08);
+        border: 1px solid rgba(255, 179, 0, 0.42);
+      }
+      .vm-soc-info { flex: 1; min-width: 190px; }
+      .vm-soc-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; flex-wrap: wrap; }
+      .vm-soc-sub { font-size: 11px; opacity: 0.72; margin-top: 2px; }
+      .vm-soc-pill { font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px; padding: 2px 7px; border-radius: 999px; }
+      .vm-soc-pill-auto { background: rgba(0, 200, 83, 0.14); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
+      .vm-soc-pill-manual { background: rgba(255, 179, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.55); }
+      .vm-soc-ctrl { min-width: 115px; }
+
+      .slider-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+      .slider-top .ctrl-label { margin-bottom: 0; }
+      .slider-val { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      input[type="range"] { width: 100%; accent-color: #29B6F6; cursor: pointer; }
+      .actions-row-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
+      .act-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        background: rgba(255,255,255,0.06);
+        border: 1px solid rgba(255,255,255,0.12);
+        color: #fff;
+        padding: 10px 12px;
+        border-radius: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.2s;
+      }
+      .act-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.24); }
+      .act-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; flex-shrink: 0; }
+      .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: #69F0AE; }
+
+      /* Colors */
+      .amber { color: #FFC107; }
+      .blue { color: #42A5F5; }
+      .cyan { color: #29B6F6; }
+      .purple { color: #CE93D8; }
+      .red { color: #FF5252; }
+      .green { color: #00E676; }
+      .teal { color: #26A69A; }
+    `;
+  }
+}
