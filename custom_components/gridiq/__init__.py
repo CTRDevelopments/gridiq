@@ -348,22 +348,24 @@ def _ws_get_config(
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
-    """Serve frontend/gridiq-card.js and load it into the HA frontend."""
+    """Serve the frontend/ directory and load gridiq-card.js into the HA frontend."""
     if hass.data[DOMAIN].get("_frontend_registered"):
         return
 
-    frontend_file = Path(__file__).parent / "frontend" / "gridiq-card.js"
-    exists = await hass.async_add_executor_job(frontend_file.exists)
+    frontend_dir = Path(__file__).parent / "frontend"
+    entry_file = frontend_dir / "gridiq-card.js"
+    exists = await hass.async_add_executor_job(entry_file.exists)
     if not exists:
         _LOGGER.warning(
             "GridIQ frontend bundle not found at %s; cards will not be registered",
-            frontend_file,
+            entry_file,
         )
         return
 
+    frontend_base_url = FRONTEND_SCRIPT_URL.rsplit("/", 1)[0] or "/gridiq"
     try:
         await hass.http.async_register_static_paths(
-            [StaticPathConfig(FRONTEND_SCRIPT_URL, str(frontend_file), cache_headers=False)]
+            [StaticPathConfig(frontend_base_url, str(frontend_dir), cache_headers=False)]
         )
     except RuntimeError:
         # Static path already registered on reload
@@ -372,7 +374,11 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     versioned_url = f"{FRONTEND_SCRIPT_URL}?v={VERSION}"
     add_extra_js_url(hass, versioned_url)
     hass.data[DOMAIN]["_frontend_registered"] = True
-    _LOGGER.info("Registered GridIQ frontend module: %s", versioned_url)
+    _LOGGER.info(
+        "Registered GridIQ frontend module: %s (dir=%s)",
+        versioned_url,
+        frontend_base_url,
+    )
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
