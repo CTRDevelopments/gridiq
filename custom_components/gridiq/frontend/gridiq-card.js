@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.12 / Integration v0.3.1)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.13 / Integration v0.3.3)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -147,6 +147,14 @@ const RATE_BADGE_SVGS = {
   export: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
   peak: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
   charge: '<svg viewBox="0 0 24 24"><path d="M19 12l-1.41-1.41L13 15.17V4h-2v11.17l-4.59-4.58L5 12l7 7 7-7z"/></svg>',
+};
+
+const WINDOW_BADGE_SVGS = {
+  offpeak: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>',
+  intelligent: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66l.1-.16L12.5 3h1l-1 7h3.51c.49 0 .56.33.47.51l-.07.15L11 21zm7.5-15.5L17 4l-1.5 1.5L14 7l1.5 1.5L17 10l1.5-1.5L20 7l-1.5-1.5z"/></svg>',
+  free: '<svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z"/></svg>',
+  peak_topup: '<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
+  peak: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
 };
 
 // =============================================================================
@@ -1018,7 +1026,7 @@ class GridIQBaseElement extends HTMLElement {
       .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
       .agenda-table tr.row-actual td {
         background: rgba(0, 229, 255, 0.025);
-        opacity: 0.82;
+        opacity: 0.85;
       }
       .agenda-table tr.row-actual td:first-child {
         border-left: 2px solid rgba(0, 229, 255, 0.65);
@@ -1052,10 +1060,28 @@ class GridIQBaseElement extends HTMLElement {
       }
       .mono { font-variant-numeric: tabular-nums; }
       .empty-row { text-align: center; padding: 18px; opacity: 0.6; }
-      .badge { padding: 2px 5px; border-radius: 5px; font-size: 9.5px; font-weight: 600; }
-      .badge-cyan { background: rgba(41, 182, 246, 0.2); color: #81D4FA; }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 2px 5px;
+        border-radius: 5px;
+        font-size: 9.5px;
+        font-weight: 600;
+        line-height: 1.2;
+        vertical-align: middle;
+      }
+      .badge svg {
+        width: 10px;
+        height: 10px;
+        fill: currentColor;
+        flex-shrink: 0;
+        display: block;
+      }
+      .badge-cyan { background: rgba(0, 229, 255, 0.18); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.35); }
+      .badge-emerald { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.35); }
       .badge-blue { background: rgba(33, 150, 243, 0.2); color: #90CAF9; }
-      .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; }
+      .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.35); }
       .badge-purple { background: rgba(224, 64, 251, 0.18); color: #EA80FC; }
       .diag-strip {
         display: flex;
@@ -1351,7 +1377,8 @@ class GridIQCard extends GridIQBaseElement {
           'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'home_power',
           'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
           'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
-          'active_export_rate', 'active_import_rate', 'standing_charge', 'phase_l1', 'phase_l2', 'phase_l3',
+          'active_export_rate', 'active_import_rate', 'standing_charge',
+          'phase_l1', 'phase_l2', 'phase_l3',
         ],
         rawIds: [],
         extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}`,
@@ -2044,7 +2071,7 @@ class GridIQCard extends GridIQBaseElement {
     if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
     else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
     predEndNet += this._getStandingChargeGbp();
-    
+
     // Hero Battery
     const battFlowLabel = battKw > 0.03
       ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
@@ -3140,6 +3167,14 @@ class GridIQCard extends GridIQBaseElement {
     const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
     const sourceDiag = this._nativeMode ? '<span class="green">Native</span>' : `<span class="red">Legacy Fallback${this._wsError ? ` (${this._wsError})` : ''}</span>`;
 
+    const winBadgeMeta = {
+      free: { label: 'Free', cls: 'badge-cyan', icon: WINDOW_BADGE_SVGS.free },
+      intelligent: { label: 'Smart Slot', cls: 'badge-emerald', icon: WINDOW_BADGE_SVGS.intelligent },
+      offpeak: { label: 'Off-Peak', cls: 'badge-blue', icon: WINDOW_BADGE_SVGS.offpeak },
+      peak_topup: { label: 'Peak Top-Up', cls: 'badge-amber', icon: WINDOW_BADGE_SVGS.peak_topup },
+      peak: { label: 'Peak', cls: 'badge-purple', icon: WINDOW_BADGE_SVGS.peak },
+    };
+
     let dividerInserted = false;
     const bodyRowsHtml = activeRows.length
       ? activeRows.map((r) => {
@@ -3150,24 +3185,42 @@ class GridIQCard extends GridIQBaseElement {
             prefixDivider = `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live Forecast from ${lastCalc} ▼</td></tr>`;
           }
 
-          const isFree = Number(r.import_p) === 0;
           const isCharge = r.state === '📥';
-          const isPeakTopup = Boolean(r.peak_charge) && isCharge;
-          const winLabel = isFree ? 'Free' : isPeakTopup ? 'Peak Top-Up' : isCharge ? 'Off-Peak' : 'Peak';
-          const winClass = isFree ? 'badge-cyan' : isPeakTopup ? 'badge-amber' : isCharge ? 'badge-blue' : 'badge-purple';
-          const actLabel = isPeakTopup
-            ? `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`
-            : isCharge
-              ? 'Charge'
-              : `${Number(r.kw || 10).toFixed(1)}kW`;
-          const actCls = isPeakTopup ? 'amber' : isCharge ? 'green' : 'purple';
+          const winType = r.window_type || (
+            Number(r.import_p) === 0
+              ? 'free'
+              : (Boolean(r.peak_charge) && isCharge ? 'peak_topup' : (isCharge ? 'offpeak' : 'peak'))
+          );
+          const meta = winBadgeMeta[winType] || winBadgeMeta.peak;
+
+          let actLabel = '';
+          let actCls = 'purple';
+          if (isCharge) {
+            if (winType === 'peak_topup') {
+              actLabel = `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`;
+              actCls = 'amber';
+            } else if (winType === 'free') {
+              actLabel = Number(r.kw) > 0 && isActual ? `${Number(r.kw).toFixed(1)}kW` : 'Free Chg';
+              actCls = 'cyan';
+            } else if (winType === 'intelligent') {
+              actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Smart Chg';
+              actCls = 'green';
+            } else {
+              actLabel = 'Charge';
+              actCls = 'green';
+            }
+          } else {
+            actLabel = `${Number(r.kw || 10).toFixed(1)}kW`;
+            actCls = 'purple';
+          }
+
           const costVal = Number(r.cost || 0);
           const timeStr = String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
           const actTitle = isActual
-            ? ` title="Metered Actual — Import: ${Number(r.actual_import_kwh || 0).toFixed(2)} kWh · Export: ${Number(r.actual_export_kwh || 0).toFixed(2)} kWh"`
+            ? ` title="Metered Actual (${meta.label}) — Import: ${Number(r.actual_import_kwh || 0).toFixed(2)} kWh · Export: ${Number(r.actual_export_kwh || 0).toFixed(2)} kWh"`
             : '';
 
-          return `${prefixDivider}<tr${isActual ? ' class="row-actual"' : ''}${actTitle}><td class="mono">${timeStr}${isActual ? '<span class="act-tag">ACT</span>' : ''}</td><td><span class="badge ${winClass}">${winLabel}</span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>`;
+          return `${prefixDivider}<tr${isActual ? ' class="row-actual"' : ''}${actTitle}><td class="mono">${timeStr}${isActual ? '<span class="act-tag">ACT</span>' : ''}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${meta.label}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>`;
         }).join('')
       : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
 
