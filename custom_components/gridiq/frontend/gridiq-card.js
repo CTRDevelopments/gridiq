@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.2.13 / Integration v0.3.3)
+ * GridIQ Energy & Thermal Controller Suite (v2.2.14 / Integration v0.3.4)
  * Auto-discovers entities from the GridIQ Home Assistant integration via WebSocket
  * (`gridiq/get_config`) with full domain-aware service routing and standalone fallback.
  *
@@ -269,10 +269,10 @@ class GridIQBaseElement extends HTMLElement {
         if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
         if (typeof this._calLastFetchMs !== 'undefined') this._calLastFetchMs = 0;
         if (typeof this._thermalHistLastFetchMs !== 'undefined') this._thermalHistLastFetchMs = 0;
-        if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar();
-        if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory();
-        if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents();
-        if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory();
+        if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar(true);
+        if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory(true);
+        if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents(true);
+        if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory(true);
 
         this._render(true);
         return;
@@ -1321,6 +1321,7 @@ class GridIQCard extends GridIQBaseElement {
     this._actualExportPts = [];
     this._histLastFetchMs = 0;
     this._histFetching = false;
+    this._histReqId = 0;
 
     this._lastLiveFastSig = '';
     this._shimmerState = {
@@ -1531,13 +1532,14 @@ class GridIQCard extends GridIQBaseElement {
     return (peakP / rte) * (1 + margin / 100);
   }
 
-  async _fetchCalendarEvents() {
-    if (!this._hass || this._calFetching) return;
+  async _fetchCalendarEvents(force = false) {
+    if (!this._hass || this._wsLoading) return;
+    if (!force && this._calFetching) return;
     const calEid = this._config.entities.free_energy_calendar;
     if (!calEid || !this._hass.states[calEid]) return;
 
     const nowMs = Date.now();
-    if (this._calLastFetchMs && nowMs - this._calLastFetchMs < 300000) return;
+    if (!force && this._calLastFetchMs && nowMs - this._calLastFetchMs < 300000) return;
 
     this._calFetching = true;
     const now = new Date();
@@ -1663,19 +1665,24 @@ class GridIQCard extends GridIQBaseElement {
     return { slots, isPublished, testReplay };
   }
 
-  async _fetchTodayHistory() {
-    if (!this._hass || this._histFetching) return;
+  async _fetchTodayHistory(force = false) {
+    if (!this._hass || this._wsLoading) return;
+    if (!force && this._histFetching) return;
+
     const socEid = this._config.entities.battery_soc;
+    const gridEid = this._config.entities.grid_power;
     const expEid = this._config.entities.dispatcher_sensor;
     const hpEid = this._config.entities.heat_pump_power;
-    const eids = [socEid, expEid, hpEid].filter(Boolean);
+    const exportHistEid = gridEid || expEid;
+    const eids = [...new Set([socEid, exportHistEid, hpEid].filter(Boolean))];
     if (!eids.length) return;
 
     const now = new Date();
     const nowMs = now.getTime();
-    if (this._histLastFetchMs && nowMs - this._histLastFetchMs < 60000) return;
+    if (!force && this._histLastFetchMs && nowMs - this._histLastFetchMs < 60000) return;
 
     this._histFetching = true;
+    const reqId = ++this._histReqId;
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
 
     try {
@@ -1688,23 +1695,55 @@ class GridIQCard extends GridIQBaseElement {
         no_attributes: true,
       });
 
+      if (reqId !== this._histReqId) return;
+
       const startMs = startOfDay.getTime();
       if (socEid && res && Array.isArray(res[socEid])) {
         const pts = [];
         res[socEid].forEach((item) => {
-          const ts = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
           const val = parseFloat(item.s !== undefined ? item.s : item.state);
-          if (Number.isFinite(ts) && Number.isFinite(val) && ts >= startMs && ts <= nowMs) pts.push([ts, val]);
+          if (Number.isFinite(rawTs) && Number.isFinite(val) && rawTs <= nowMs) {
+            pts.push([Math.max(startMs, rawTs), val]);
+          }
         });
         this._actualSocPts = pts;
       }
 
-      if (expEid && res && Array.isArray(res[expEid])) {
+      if (gridEid && res && Array.isArray(res[gridEid])) {
+        const gState = this._hass.states[gridEid];
+        const gUnit = String((gState && gState.attributes && gState.attributes.unit_of_measurement) || '').trim().toLowerCase();
+        const toGridKw = (v) => (gUnit === 'kw' ? v : gUnit === 'w' ? v / 1000 : Math.abs(v) > 50 ? v / 1000 : v);
+        const rawPts = [];
+        res[gridEid].forEach((item) => {
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const raw = parseFloat(item.s !== undefined ? item.s : item.state);
+          if (Number.isFinite(rawTs) && Number.isFinite(raw) && rawTs <= nowMs) {
+            const expKw = Math.max(0, -toGridKw(raw));
+            rawPts.push([Math.max(startMs, rawTs), expKw < 0.05 ? 0 : expKw]);
+          }
+        });
+        const pts = [];
+        for (let i = 0; i < rawPts.length; i++) {
+          const pt = rawPts[i];
+          if (i === 0 || i === rawPts.length - 1) {
+            pts.push(pt);
+          } else {
+            const prev = pts[pts.length - 1];
+            if ((pt[0] - prev[0]) >= 60000 || Math.abs(pt[1] - prev[1]) >= 0.25) {
+              pts.push(pt);
+            }
+          }
+        }
+        this._actualExportPts = pts;
+      } else if (expEid && res && Array.isArray(res[expEid])) {
         const pts = [];
         res[expEid].forEach((item) => {
-          const ts = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
           const val = parseFloat(item.s !== undefined ? item.s : item.state);
-          if (Number.isFinite(ts) && Number.isFinite(val) && ts >= startMs && ts <= nowMs) pts.push([ts, Math.max(0, val)]);
+          if (Number.isFinite(rawTs) && Number.isFinite(val) && rawTs <= nowMs) {
+            pts.push([Math.max(startMs, rawTs), Math.max(0, val)]);
+          }
         });
         this._actualExportPts = pts;
       }
@@ -1715,9 +1754,11 @@ class GridIQCard extends GridIQBaseElement {
         const toKw = (v) => (unit === 'kw' ? v : unit === 'w' ? v / 1000 : Math.abs(v) > 50 ? v / 1000 : v);
         const hpPts = [];
         res[hpEid].forEach((item) => {
-          const ts = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
           const raw = parseFloat(item.s !== undefined ? item.s : item.state);
-          if (Number.isFinite(ts) && Number.isFinite(raw)) hpPts.push([ts, Math.max(0, toKw(raw))]);
+          if (Number.isFinite(rawTs) && Number.isFinite(raw) && rawTs <= nowMs) {
+            hpPts.push([Math.max(startMs, rawTs), Math.max(0, toKw(raw))]);
+          }
         });
         const hpArr = new Array(24).fill(0);
         for (let i = 0; i < hpPts.length; i++) {
@@ -1745,18 +1786,19 @@ class GridIQCard extends GridIQBaseElement {
         this._handleHassRender();
       }
     } catch (e) {
-      this._histFetching = false;
+      if (reqId === this._histReqId) this._histFetching = false;
     }
   }
 
-  async _fetchHourlySolar() {
-    if (!this._hass || this._solarFetching) return;
+  async _fetchHourlySolar(force = false) {
+    if (!this._hass || this._wsLoading) return;
+    if (!force && this._solarFetching) return;
     const pvDailyEid = this._config.entities.pv_daily;
     if (!pvDailyEid) return;
 
     const now = new Date();
     const nowMs = now.getTime();
-    if (this._solarLastFetchMs && nowMs - this._solarLastFetchMs < 300000 && this._solarFetchedHour === now.getHours()) return;
+    if (!force && this._solarLastFetchMs && nowMs - this._solarLastFetchMs < 300000 && this._solarFetchedHour === now.getHours()) return;
 
     this._solarFetching = true;
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
@@ -2422,7 +2464,10 @@ class GridIQCard extends GridIQBaseElement {
     const powPts = this._attr('simulator_sensor', isPureAgile ? 't2_power' : 't3_power', []) || [];
     const floorPct = Math.min(100, Math.max(0, Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20))));
     const actualSoc = variance.actualSoc;
-    const liveExportKw = Math.max(0, this._num('dispatcher_sensor', 0));
+    const hasGridPower = Boolean(this._config.entities.grid_power && this._st('grid_power'));
+    const liveExportKw = hasGridPower
+      ? Math.max(0, -this._readKw('grid_power'))
+      : Math.max(0, this._num('dispatcher_sensor', 0));
 
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).getTime();
@@ -3571,14 +3616,15 @@ class GridIQThermalCard extends GridIQBaseElement {
   getCardSize() { return 7; }
   getGridOptions() { return { columns: 12, min_columns: 6 }; }
 
-  async _fetchThermalHistory() {
-    if (!this._hass || this._thermalHistFetching) return;
+  async _fetchThermalHistory(force = false) {
+    if (!this._hass || this._wsLoading) return;
+    if (!force && this._thermalHistFetching) return;
     const outEid = this._config.entities.outdoor_temp;
     if (!outEid) return;
 
     const now = new Date();
     const nowMs = now.getTime();
-    if (this._thermalHistLastFetchMs && nowMs - this._thermalHistLastFetchMs < 60000) return;
+    if (!force && this._thermalHistLastFetchMs && nowMs - this._thermalHistLastFetchMs < 60000) return;
 
     this._thermalHistFetching = true;
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
