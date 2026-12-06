@@ -40,10 +40,25 @@ def empty_slot_actuals() -> list[dict[str, Any]]:
             "export_gbp": 0.0,
             "start_soc": None,
             "end_soc": None,
+            "import_mode": None,
+            "import_rate_p": None,
             "has_data": False,
         }
         for _ in range(48)
     ]
+
+
+def _mode_priority(mode: str | None) -> int:
+    """Rank tariff window modes so special discounted windows are preserved within a slot."""
+    if not mode:
+        return 0
+    if mode == "Free Energy":
+        return 4
+    if "Intelligent" in mode:
+        return 3
+    if "Off-Peak" in mode:
+        return 2
+    return 1
 
 
 def _to_gbp_rate(raw_value: float, pence_threshold: float = 1.0) -> float:
@@ -312,6 +327,11 @@ def update_billing_in_memory(
     slot_rec = slot_actuals[slot_idx]
     slot_rec["has_data"] = True
 
+    if _mode_priority(eff_import_mode) >= _mode_priority(slot_rec.get("import_mode")):
+        slot_rec["import_mode"] = eff_import_mode
+        if float(slot_rec.get("import_kwh", 0.0)) <= 0.0:
+            slot_rec["import_rate_p"] = round(eff_import_rate * 100.0, 2)
+
     curr_soc = coordinator.get_float(CONF_BATTERY_SOC, -1.0)
     if 0.0 <= curr_soc <= 100.0:
         soc_rounded = round(curr_soc, 1)
@@ -324,6 +344,10 @@ def update_billing_in_memory(
             if next_rec.get("start_soc") is None:
                 next_rec["start_soc"] = soc_rounded
             next_rec["end_soc"] = soc_rounded
+            if _mode_priority(new_import_mode) >= _mode_priority(next_rec.get("import_mode")):
+                next_rec["import_mode"] = new_import_mode
+                if float(next_rec.get("import_kwh", 0.0)) <= 0.0:
+                    next_rec["import_rate_p"] = round(new_import_rate * 100.0, 2)
 
     # --- Apply Energy & Cost Deltas ---
     if delta_import_kwh > 0.0:
@@ -332,8 +356,14 @@ def update_billing_in_memory(
         billing["import_cost_gbp"] = round(
             float(billing.get("import_cost_gbp", 0.0)) + imp_cost_delta, 6
         )
-        slot_rec["import_kwh"] = round(float(slot_rec.get("import_kwh", 0.0)) + delta_import_kwh, 5)
-        slot_rec["import_gbp"] = round(float(slot_rec.get("import_gbp", 0.0)) + imp_cost_delta, 6)
+        new_slot_imp_kwh = round(float(slot_rec.get("import_kwh", 0.0)) + delta_import_kwh, 5)
+        new_slot_imp_gbp = round(float(slot_rec.get("import_gbp", 0.0)) + imp_cost_delta, 6)
+        slot_rec["import_kwh"] = new_slot_imp_kwh
+        slot_rec["import_gbp"] = new_slot_imp_gbp
+        if new_slot_imp_kwh > 0.0:
+            slot_rec["import_rate_p"] = round((new_slot_imp_gbp / new_slot_imp_kwh) * 100.0, 2)
+        if _mode_priority(eff_import_mode) >= _mode_priority(slot_rec.get("import_mode")):
+            slot_rec["import_mode"] = eff_import_mode
 
         if eff_import_mode == "Free Energy":
             billing["free_import_kwh"] = round(
