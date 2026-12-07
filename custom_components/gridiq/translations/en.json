@@ -1,5 +1,9 @@
 {
   "config": {
+    "error": {
+      "invalid_time_range": "Start time and end time cannot be identical.",
+      "no_days_selected": "Select at least one day of the week."
+    },
     "step": {
       "user": {
         "title": "GridIQ Core Telemetry & Supply Topology",
@@ -54,7 +58,7 @@
           "solcast_poll_interval": "Solcast Forecast Polling Schedule",
           "agile_import_rates": "Dynamic / Agile Import Rates Sensor (Optional)",
           "agile_export_rates": "Dynamic / Agile Export Rates Sensor (Optional)",
-          "offpeak_schedule": "Overnight Off-Peak Schedule or Binary Sensor (Optional)",
+          "offpeak_schedule": "External Off-Peak Binary Sensor Override (Optional)",
           "intelligent_dispatching": "Intelligent Dispatching Binary Sensor (Optional)",
           "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
@@ -73,7 +77,7 @@
           "solcast_poll_interval": "Optionally lets GridIQ call solcast_solar.update_forecasts on a schedule. Leave Disabled if your Solcast integration's built-in Auto-Update is enabled; ignored if Solcast Today is blank.",
           "agile_import_rates": "Sensor holding half-hourly Agile import rate slots in its attributes (required only for Pure Agile strategy).",
           "agile_export_rates": "Sensor holding half-hourly Agile export rate slots in its attributes (e.g. Octopus Agile Outgoing rates).",
-          "offpeak_schedule": "Schedule or binary sensor that turns ON during cheap overnight hours. Defaults to 23:30–05:30 if left blank.",
+          "offpeak_schedule": "Optional external binary sensor or schedule for live billing override. Leave blank to rely purely on GridIQ's built-in Off-Peak Periods configured in the next step.",
           "intelligent_dispatching": "Binary sensor that turns ON during dynamic off-peak EV smart-charging slots (e.g. Intelligent Octopus Go).",
           "free_energy_calendar": "Calendar entity listing Free Electricity / Saving Session events. Triggers automatic grid charging during active events.",
           "actual_spend_today": "Optional external GBP spend sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Electricity Spend.",
@@ -85,6 +89,29 @@
           "gx_slave_id": "Modbus Unit/Slave ID for your Victron Cerbo GX / Venus OS system registers (2700 Grid Setpoint, 2901 Min SoC). Default is 100.",
           "vebus_slave_id": "Modbus Unit/Slave ID for your Victron VE.Bus MultiPlus/Quattro inverter (Register 33 Switch Position). Default is 227.",
           "grid_switch_position": "Read-back sensor for VE.Bus Register 33 (2 = Inverter Only, 3 = On). Prevents redundant relay writes and verifies soft-stop switching."
+        }
+      },
+      "offpeak_periods": {
+        "title": "Off-Peak Tariff Periods",
+        "description": "Configure as many off-peak charging windows as your tariff includes, then click Submit.\n\nCurrent periods:\n{periods}",
+        "data": {
+          "period_action": "Action"
+        }
+      },
+      "offpeak_add": {
+        "title": "Add Off-Peak Period",
+        "description": "Set the start time, end time (overnight wrap-around such as 23:30 to 05:30 is handled automatically), and active days of the week.",
+        "data": {
+          "start": "Period Start Time",
+          "end": "Period End Time",
+          "days": "Active Days"
+        }
+      },
+      "offpeak_remove": {
+        "title": "Remove Off-Peak Period",
+        "description": "Select the off-peak period you want to remove.",
+        "data": {
+          "period_index": "Off-Peak Period to Remove"
         }
       },
       "thermal": {
@@ -112,8 +139,22 @@
     }
   },
   "options": {
+    "error": {
+      "invalid_time_range": "Start time and end time cannot be identical.",
+      "no_days_selected": "Select at least one day of the week."
+    },
     "step": {
       "init": {
+        "title": "Configure GridIQ Energy Controller",
+        "description": "Choose which section of GridIQ you want to update.",
+        "menu_options": {
+          "offpeak_periods": "Off-Peak Tariff Periods",
+          "tariffs": "Tariffs, Forecasts & Inverter Interface",
+          "core": "Core Telemetry & Supply Topology",
+          "thermal": "Heat Pump & Thermal Sensors"
+        }
+      },
+      "core": {
         "title": "Reconfigure GridIQ Core Telemetry",
         "description": "Update your primary battery, solar, grid, and home telemetry mappings or toggle optional modules.",
         "data": {
@@ -128,19 +169,6 @@
           "phase_mode": "Electrical Supply Topology",
           "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
           "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods"
-        },
-        "data_description": {
-          "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
-          "battery_power": "Instantaneous battery power in W or kW (+ charging, - discharging). Displayed on the GridIQ dashboard card.",
-          "pv_power": "Total live solar generation across all arrays in W or kW.",
-          "pv_daily": "Cumulative daily solar generation (kWh, resets at midnight). Used by the adaptive Solcast damping engine when Solcast is configured.",
-          "grid_power": "Live net grid power in W or kW (+ importing from grid, - exporting to grid). Also drives billing fallback when daily grid meters are omitted.",
-          "grid_import_daily": "Cumulative daily grid import meter (kWh, resets at midnight). When mapped, native spend uses exact meter deltas; if blank, GridIQ integrates live Grid Power automatically.",
-          "grid_export_daily": "Cumulative daily grid export meter (kWh, resets at midnight). When mapped, native export rebate uses exact meter deltas; if blank, GridIQ integrates live Grid Power automatically.",
-          "home_power": "Total household AC consumption in W or kW (gross load before subtracting EV, heat pump, or diverter). Used to learn your 24-hour baseline demand curve.",
-          "phase_mode": "Choose Three-Phase if you have separate L1/L2/L3 load sensors to enforce per-phase 7.0 kW overload protection.",
-          "enable_heat_pump": "Unlocks heat pump demand forecasting, battery quarantine, DHW cost optimization, and weather-compensated MPC flow control.",
-          "enable_off_grid_idle": "Allows the Victron VE.Bus relay to open (Inverter Only) during zero-export idle windows to eliminate trickle grid import."
         }
       },
       "three_phase": {
@@ -150,11 +178,6 @@
           "phase_l1": "Phase L1 Power",
           "phase_l2": "Phase L2 Power",
           "phase_l3": "Phase L3 Power"
-        },
-        "data_description": {
-          "phase_l1": "Live AC load power on Phase L1 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded.",
-          "phase_l2": "Live AC load power on Phase L2 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded.",
-          "phase_l3": "Live AC load power on Phase L3 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded."
         }
       },
       "tariffs": {
@@ -166,7 +189,7 @@
           "solcast_poll_interval": "Solcast Forecast Polling Schedule",
           "agile_import_rates": "Dynamic / Agile Import Rates Sensor (Optional)",
           "agile_export_rates": "Dynamic / Agile Export Rates Sensor (Optional)",
-          "offpeak_schedule": "Overnight Off-Peak Schedule or Binary Sensor (Optional)",
+          "offpeak_schedule": "External Off-Peak Binary Sensor Override (Optional)",
           "intelligent_dispatching": "Intelligent Dispatching Binary Sensor (Optional)",
           "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
@@ -178,25 +201,29 @@
           "gx_slave_id": "GX System Modbus Slave ID",
           "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID",
           "grid_switch_position": "VE.Bus Grid Switch Position Sensor (Optional)"
-        },
-        "data_description": {
-          "solcast_today": "Solcast forecast sensor containing today's hourly forecast attributes (e.g. sensor.solcast_pv_forecast_forecast_today). Leave blank if you do not use Solcast — native PV recording, adaptive damping, and forecast polling will automatically turn off.",
-          "solcast_tomorrow": "Solcast forecast sensor for tomorrow. Enables overnight charge planning and 48-hour strategy simulations.",
-          "solcast_poll_interval": "Optionally lets GridIQ call solcast_solar.update_forecasts on a schedule. Leave Disabled if your Solcast integration's built-in Auto-Update is enabled; ignored if Solcast Today is blank.",
-          "agile_import_rates": "Sensor holding half-hourly Agile import rate slots in its attributes (required only for Pure Agile strategy).",
-          "agile_export_rates": "Sensor holding half-hourly Agile export rate slots in its attributes (e.g. Octopus Agile Outgoing rates).",
-          "offpeak_schedule": "Schedule or binary sensor that turns ON during cheap overnight hours. Defaults to 23:30–05:30 if left blank.",
-          "intelligent_dispatching": "Binary sensor that turns ON during dynamic off-peak EV smart-charging slots (e.g. Intelligent Octopus Go).",
-          "free_energy_calendar": "Calendar entity listing Free Electricity / Saving Session events. Triggers automatic grid charging during active events.",
-          "actual_spend_today": "Optional external GBP spend sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Electricity Spend.",
-          "actual_rebate_today": "Optional external GBP export earnings sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Electricity Rebate.",
-          "net_cost_today": "Optional external GBP net daily cost sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Net Electricity Cost.",
-          "ev_power": "Live EV charger power (W or kW). Subtracted from Home Demand so EV charging does not skew your learned baseline household load profile.",
-          "eddi_power": "Live solar diverter power such as myenergi Eddi (W or kW). Subtracted from Home Demand so hot-water diversion does not distort your baseline load.",
-          "modbus_hub": "Name of your Victron Modbus TCP hub defined in Home Assistant's configuration.yaml (typically 'victron').",
-          "gx_slave_id": "Modbus Unit/Slave ID for your Victron Cerbo GX / Venus OS system registers (2700 Grid Setpoint, 2901 Min SoC). Default is 100.",
-          "vebus_slave_id": "Modbus Unit/Slave ID for your Victron VE.Bus MultiPlus/Quattro inverter (Register 33 Switch Position). Default is 227.",
-          "grid_switch_position": "Read-back sensor for VE.Bus Register 33 (2 = Inverter Only, 3 = On). Prevents redundant relay writes and verifies soft-stop switching."
+        }
+      },
+      "offpeak_periods": {
+        "title": "Off-Peak Tariff Periods",
+        "description": "Add or remove off-peak charging windows, then choose 'Save off-peak periods' and click Submit.\n\nCurrent periods:\n{periods}",
+        "data": {
+          "period_action": "Action"
+        }
+      },
+      "offpeak_add": {
+        "title": "Add Off-Peak Period",
+        "description": "Set the start time, end time (overnight wrap-around such as 23:30 to 05:30 is handled automatically), and active days of the week.",
+        "data": {
+          "start": "Period Start Time",
+          "end": "Period End Time",
+          "days": "Active Days"
+        }
+      },
+      "offpeak_remove": {
+        "title": "Remove Off-Peak Period",
+        "description": "Select the off-peak period you want to remove.",
+        "data": {
+          "period_index": "Off-Peak Period to Remove"
         }
       },
       "thermal": {
@@ -210,15 +237,6 @@
           "dhw_cylinder_temp": "Hot Water Cylinder Temperature Sensor (Optional)",
           "ebusd_prefix": "eBUSd MQTT Topic Prefix (Optional)",
           "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
-        },
-        "data_description": {
-          "weather_entity": "Home Assistant weather entity providing hourly temperature forecasts for 24-hour heat-loss and COP prediction.",
-          "indoor_temp": "Whole-home or primary living-zone indoor temperature (°C) used for thermal decay calibration and MPC targets.",
-          "outdoor_temp": "Local outdoor ambient temperature (°C) used to compute live envelope heat loss and weather-compensation curves.",
-          "heat_pump_power": "Live electrical power draw of your heat pump (W or kW). Subtracted from Home Demand to isolate baseline household usage.",
-          "dhw_cylinder_temp": "Domestic hot water tank temperature (°C) used by the daily DHW cost optimizer and Legionella/boost scheduling.",
-          "ebusd_prefix": "Base MQTT topic prefix for Vaillant eBUSd commands (typically 'ebusd'). Leave blank if not controlling a heat pump via eBUSd.",
-          "room_temp_sensors": "Additional room temperature sensors averaged or monitored on the GridIQ thermal card."
         }
       }
     }
