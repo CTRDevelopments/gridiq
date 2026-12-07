@@ -19,6 +19,7 @@ export function registerEnergyCard(shared) {
       this._activeTab = 'live';
       this._agendaHorizon = 'Today';
       this._agendaTrack = 't3';
+      this._agendaSelectedIdx = '';
       this._ratesMode = 'export';
       this._ratesHorizon = 'Today';
       this._ratesFilter = 'all';
@@ -107,7 +108,7 @@ export function registerEnergyCard(shared) {
           structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy'],
           fastKeys: [],
           rawIds: [],
-          extra: `${this._agendaHorizon}|${this._agendaTrack}`,
+          extra: `${this._agendaHorizon}|${this._agendaTrack}|${this._agendaSelectedIdx}`,
         };
       }
 
@@ -143,12 +144,12 @@ export function registerEnergyCard(shared) {
 
       return {
         structuralKeys: [
-          'dispatcher_enable', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'hp_quarantine',
-          'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
+          'dispatcher_enable', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
+          'hp_quarantine', 'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
           'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
-          'flat_export_price', 'standing_charge', 'arbitrage_margin', 'round_trip_efficiency',
-          'confidence_bias', 'opt_weight_export', 'opt_weight_soc', 'simulator_sensor',
+          'flat_export_price', 'standing_charge', 'arbitrage_margin', 'battery_wear_cost',
+          'round_trip_efficiency', 'confidence_bias', 'opt_weight_export', 'opt_weight_soc', 'simulator_sensor',
         ],
         fastKeys: [],
         rawIds: [],
@@ -245,7 +246,9 @@ export function registerEnergyCard(shared) {
       const peakP = peakBuy < 2.0 ? peakBuy * 100 : peakBuy;
       const rte = Math.max(0.5, this._num('round_trip_efficiency', 0.9));
       const margin = Math.max(0, this._num('arbitrage_margin', 10));
-      return (peakP / rte) * (1 + margin / 100);
+      const wear = this._num('battery_wear_cost', 0.02);
+      const wearP = wear < 1.0 ? wear * 100 : wear;
+      return (peakP / rte) * (1 + margin / 100) + wearP;
     }
 
     async _fetchCalendarEvents(force = false) {
@@ -1573,7 +1576,7 @@ export function registerEnergyCard(shared) {
 
       const fourthTile =
         mode === 'export'
-          ? `<div class="stat-tile" data-tip="Export rate required for daytime peak grid charging to beat peak import price ÷ RTE × profit margin."><div class="stat-label">PEAK TOP-UP TRIGGER</div><div class="stat-val ${spikeCount > 0 ? 'green' : 'amber'}">${triggerP.toFixed(2)}p</div><div class="stat-sub">${spikeCount > 0 ? `<strong>${spikeCount}</strong> slots clear trigger` : 'No spike slots today'}</div></div>`
+          ? `<div class="stat-tile" data-tip="Export rate required for daytime peak grid charging to beat peak import price ÷ RTE × profit margin + wear cost."><div class="stat-label">PEAK TOP-UP TRIGGER</div><div class="stat-val ${spikeCount > 0 ? 'green' : 'amber'}">${triggerP.toFixed(2)}p</div><div class="stat-sub">${spikeCount > 0 ? `<strong>${spikeCount}</strong> slots clear trigger` : 'No spike slots today'}</div></div>`
           : `<div class="stat-tile" data-tip="Half-hour slots with zero or negative (plunge) Agile import pricing."><div class="stat-label">PLUNGE / FREE SLOTS</div><div class="stat-val ${plungeCount > 0 ? 'cyan' : 'teal'}">${plungeCount}</div><div class="stat-sub">${plungeCount > 0 ? 'Negative / 0p import active' : 'No ≤0p slots listed'}</div></div>`;
 
       return `
@@ -1912,6 +1915,7 @@ export function registerEnergyCard(shared) {
       const testReplay = Boolean(this._attr('simulator_sensor', 'test_override_active', false));
       const activeTrack = String(this._attr('simulator_sensor', 'active_track', 't3'));
       const actualSlotsUsed = Number(this._attr('simulator_sensor', 'active_track_actual_slots_used', 0)) || 0;
+      const offpeakWinCount = Number(this._attr('simulator_sensor', 'offpeak_windows_count', 0)) || 0;
 
       const isTomorrow = this._agendaHorizon === 'Tomorrow';
       const isViewingActiveToday = !isTomorrow && !testReplay && this._agendaTrack === activeTrack;
@@ -1943,6 +1947,7 @@ export function registerEnergyCard(shared) {
             }
 
             const isCharge = r.state === '📥';
+            const isHold = Boolean(r.offpeak_hold);
             const winType = r.window_type || (
               Number(r.import_p) === 0
                 ? 'free'
@@ -1962,8 +1967,11 @@ export function registerEnergyCard(shared) {
               } else if (winType === 'intelligent') {
                 actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Smart Chg';
                 actCls = 'green';
+              } else if (isHold) {
+                actLabel = `${Number(r.kw || 0).toFixed(1)}kW`;
+                actCls = 'teal';
               } else {
-                actLabel = 'Charge';
+                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Charge';
                 actCls = 'green';
               }
             } else {
@@ -1973,11 +1981,19 @@ export function registerEnergyCard(shared) {
 
             const costVal = Number(r.cost || 0);
             const timeStr = String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
-            const actTitle = isActual
-              ? ` title="Metered Actual (${meta.label}) — Import: ${Number(r.actual_import_kwh || 0).toFixed(2)} kWh · Export: ${Number(r.actual_export_kwh || 0).toFixed(2)} kWh"`
+            const reasonTxt = r.reason ? String(r.reason) : '';
+            const rowKey = `${this._agendaHorizon}_${this._agendaTrack}_${r.time}`;
+            const isSelected = this._agendaSelectedIdx === rowKey;
+            const actTitle = reasonTxt
+              ? ` title="${reasonTxt.replace(/"/g, '&quot;')}"`
+              : '';
+            const detailRow = isSelected && reasonTxt
+              ? `<tr class="row-why-banner"><td colspan="8">💡 ${reasonTxt}</td></tr>`
               : '';
 
-            return `${prefixDivider}<tr${isActual ? ' class="row-actual"' : ''}${actTitle}><td class="mono">${timeStr}${isActual ? '<span class="act-tag">ACT</span>' : ''}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${meta.label}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>`;
+            const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}`;
+
+            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${rowKey}"${actTitle}><td class="mono">${timeStr}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${meta.label}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
 
@@ -2013,6 +2029,7 @@ export function registerEnergyCard(shared) {
           <span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span>
           <span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>
           <span>Sim Run: <strong>${lastCalc}</strong></span>
+          ${offpeakWinCount > 0 ? `<span>Off-Peak: <strong>${offpeakWinCount} win</strong></span>` : ''}
           ${isViewingActiveToday && actualSlotsUsed > 0 ? `<span>Metered: <strong class="cyan">${actualSlotsUsed} slots</strong></span>` : ''}
           <span>Source: <strong>${sourceDiag}</strong></span>
         </div>
@@ -2046,6 +2063,10 @@ export function registerEnergyCard(shared) {
       const hasPeakTopup = Boolean(peakTopupState && peakTopupState.state !== 'unavailable');
       const peakTopupOn = this._isOn('peak_arbitrage_topup');
       const peakTriggerP = this._getPeakChargeTriggerP();
+
+      const gentleState = this._st('gentle_offpeak_charging');
+      const hasGentle = Boolean(gentleState && gentleState.state !== 'unavailable');
+      const gentleOn = this._isOn('gentle_offpeak_charging');
 
       const hpState = this._st('hp_quarantine');
       const hasHpQuarantine = Boolean(hpState && hpState.state !== 'unavailable');
@@ -2094,6 +2115,7 @@ export function registerEnergyCard(shared) {
       const flatExp = this._num('flat_export_price', 0.12);
       const standing = this._num('standing_charge', 0.5075);
       const arbMargin = this._num('arbitrage_margin', 10);
+      const wearCost = this._num('battery_wear_cost', 0.02);
       const rte = this._num('round_trip_efficiency', 0.9);
 
       const confBias = this._num('confidence_bias', 50);
@@ -2112,6 +2134,7 @@ export function registerEnergyCard(shared) {
             <div class="switch ${offGridOn ? 'checked' : ''}"></div>
           </div>
           ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before Agile export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to arrive at target SoC 1 hour before window end, holding for cell balancing."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread + 1h Balance Hold' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
           <div class="ctrl-box no-mb">
             <label class="ctrl-label">Active Tariff Strategy</label>
@@ -2152,6 +2175,7 @@ export function registerEnergyCard(shared) {
           ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
           ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
           ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
+          ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Round-Trip Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
         </div>
@@ -2245,6 +2269,12 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-action="toggle-dispatcher"]').forEach((el) => el.addEventListener('click', () => this._toggleEntity('dispatcher_enable')));
       bodyEl.querySelectorAll('[data-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._agendaHorizon = btn.dataset.horizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-track]').forEach((btn) => btn.addEventListener('click', () => { this._agendaTrack = btn.dataset.track; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-agenda-row]').forEach((tr) => tr.addEventListener('click', () => {
+        const k = tr.dataset.agendaRow;
+        this._agendaSelectedIdx = this._agendaSelectedIdx === k ? '' : k;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
