@@ -14,13 +14,16 @@ from ..const import (
     CONF_BATTERY_SOC,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_SLAVE_ID,
+    CONF_HOME_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_MODBUS_HUB,
     CONF_OFFPEAK_SCHEDULE,
     CONF_SOLCAST_TODAY,
+    CONF_SOLCAST_TOMORROW,
     CONF_VEBUS_SLAVE_ID,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
     REG_GRID_SETPOINT,
     REG_MIN_SOC,
@@ -32,6 +35,10 @@ from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
     extract_solcast_hourly,
+    get_active_offpeak_span,
+    get_next_offpeak_start,
+    get_offpeak_windows,
+    is_dt_in_offpeak,
     parse_local_naive,
 )
 
@@ -97,9 +104,12 @@ def _get_upcoming_on_grid_reason(
     if next_slot_floor <= current_slot_floor:
         return ""
 
-    # 2. Upcoming 23:30 overnight off-peak window
-    if next_slot_floor.hour == 23 and next_slot_floor.minute == 30:
-        return "Pre-Connect: Off-Peak Window Starting"
+    # 2. Upcoming configured off-peak charging window
+    offpeak_windows = get_offpeak_windows(coordinator)
+    if (not is_dt_in_offpeak(current_slot_floor, offpeak_windows)) and is_dt_in_offpeak(
+        next_slot_floor, offpeak_windows
+    ):
+        return f"Pre-Connect: Off-Peak Window Starting ({next_slot_floor.strftime('%H:%M')})"
 
     # 3. Upcoming Agile export or daytime peak charge slot (skip during replay tests)
     sim_attrs = coordinator.data.get("simulator_attrs", {})
@@ -308,11 +318,7 @@ async def async_write_manual_min_soc(
 
 
 async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
-    """Pre-connect VE.Bus On-Grid 60s before a scheduled charge/export half-hour slot.
-
-    Prevents the ~30-45s Victron AC-In sync from pushing a :30/:00 export start
-    to the next 5-minute dispatch tick.
-    """
+    """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
     controls = coordinator.controls
     if not controls.get("dispatcher_enable", True):
         return
@@ -336,7 +342,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
-    current_minute = now.minute
     today_date = now.date()
 
     controls = coordinator.controls
@@ -389,6 +394,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
     battery_efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
+    gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
         controls.get("hp_quarantine", True)
     )
@@ -411,6 +417,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     idle_buffer_w = float(controls.get("idle_export_buffer", 100.0))
     idle_buffer_kw = idle_buffer_w / 1000.0
 
+    offpeak_windows = get_offpeak_windows(coordinator)
+
     # -------------------------------------------------------------------------
     # BRANCH 1: FORCE CHARGE GUARDRAILS (ALWAYS ON-GRID)
     # -------------------------------------------------------------------------
@@ -432,15 +440,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 free_start_dt = st_dt
                 free_end_dt = et_dt
 
-    # Check mapped off-peak schedule OR default 23:30-05:30 window
+    # Evaluate native configured Off-Peak windows (+ optional external override if mapped)
+    active_offpeak_span = get_active_offpeak_span(now, offpeak_windows)
+    is_native_offpeak = active_offpeak_span is not None
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
-        is_scheduled_offpeak = coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
+        is_scheduled_offpeak = is_native_offpeak or coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
     else:
-        is_scheduled_offpeak = (
-            (current_hour == 23 and current_minute >= 30)
-            or (0 <= current_hour < 5)
-            or (current_hour == 5 and current_minute < 30)
-        )
+        is_scheduled_offpeak = is_native_offpeak
 
     octopus_is_offpeak = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
     margin_pct = float(controls.get("arbitrage_margin", 10.0))
@@ -493,7 +499,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1B: Scheduled Overnight Off-Peak
+    # 1B: Scheduled Off-Peak Window (Gentle Bulk Ramping + Final 1h Cell-Balancing Hold)
     if is_scheduled_offpeak:
         raw_target_soc = max(
             DEFAULT_HARDWARE_MIN_SOC,
@@ -503,17 +509,70 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         _, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging"
         )
+
+        in_balancing_hold = False
+        use_gentle_throttle = False
+        target_imp_kw = 0.0
+        hold_end_label = ""
+        bulk_end_label = ""
+
+        if active_offpeak_span is not None and gentle_offpeak_enabled:
+            win_start, win_end = active_offpeak_span
+            total_win_hrs = (win_end - win_start).total_seconds() / 3600.0
+            hold_hrs = DEFAULT_OFFPEAK_HOLD_HOURS if total_win_hrs >= 3.0 else 0.0
+            bulk_end = win_end - datetime.timedelta(hours=hold_hrs)
+            hold_end_label = win_end.strftime("%H:%M")
+            bulk_end_label = bulk_end.strftime("%H:%M")
+
+            if hold_hrs > 0.0 and now >= bulk_end:
+                in_balancing_hold = True
+            elif current_soc_pct < (snapped_target_soc - 0.5) and not is_phase_overloaded:
+                rem_bulk_hrs = max(0.25, (bulk_end - now).total_seconds() / 3600.0)
+                dc_needed_kwh = max(
+                    0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
+                )
+                batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
+                house_kw_now = max(0.0, coordinator.get_power_kw(CONF_HOME_POWER, 0.0))
+                desired_grid_kw = batt_ac_kw + house_kw_now
+                if desired_grid_kw < max_charge_rate_kw * 0.88:
+                    use_gentle_throttle = True
+                    target_imp_kw = round(
+                        min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, max(2.0, desired_grid_kw)),
+                        2,
+                    )
+
         coordinator.data["target_export_kw"] = 0.0
-        coordinator.data["target_export_attrs"] = {
-            "last_calculated": str(now),
-            "debug_status": f"Scheduled Off-Peak Charge ({snapped_target_soc}%)",
-            "active_strategy_mode": active_strategy,
-            "export_mode": "Scheduled Charge",
-            "grid_connection_mode": "On-Grid",
-            "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
-            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-        }
-        await _set_victron_modbus(coordinator, 0.0, snapped_target_soc)
+        if use_gentle_throttle:
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "debug_status": (
+                    f"Gentle Off-Peak Charge ({target_imp_kw:.1f}kW -> {snapped_target_soc}% by {bulk_end_label})"
+                ),
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Gentle Off-Peak Charge",
+                "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "target_import_kw": target_imp_kw,
+            }
+            await _set_victron_modbus(coordinator, -target_imp_kw, DEFAULT_HARDWARE_MIN_SOC)
+        else:
+            status_msg = (
+                f"Off-Peak Balancing Hold ({snapped_target_soc}% until {hold_end_label})"
+                if in_balancing_hold
+                else f"Scheduled Off-Peak Charge ({snapped_target_soc}%)"
+            )
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "debug_status": status_msg,
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Off-Peak Balancing Hold" if in_balancing_hold else "Scheduled Charge",
+                "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            }
+            await _set_victron_modbus(coordinator, 0.0, snapped_target_soc)
+
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
@@ -623,18 +682,20 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 return
 
     # -------------------------------------------------------------------------
-    # BRANCH 2: DYNAMIC RESERVE RUNWAY ENGINE
+    # BRANCH 2: DYNAMIC RESERVE RUNWAY ENGINE (NATIVE OFF-PEAK WINDOWS)
     # -------------------------------------------------------------------------
-    default_offpeak_dt = now.replace(hour=23, minute=30, second=0)
+    next_native_offpeak = get_next_offpeak_start(now, offpeak_windows, max_lookahead_hours=48)
     sched_next = parse_local_naive(coordinator.get_attr(CONF_OFFPEAK_SCHEDULE, "next_event"))
 
-    candidates = []
+    candidates: list[tuple[datetime.datetime, str]] = []
     if is_pre_free_window and free_start_dt and free_start_dt > now:
         candidates.append((free_start_dt, "Free Energy Session"))
-    if sched_next and sched_next.date() == today_date and sched_next > now:
-        candidates.append((sched_next, "Scheduled Off-Peak"))
-    if default_offpeak_dt > now:
-        candidates.append((default_offpeak_dt, "Night Off-Peak (23:30)"))
+    if next_native_offpeak is not None:
+        candidates.append(
+            (next_native_offpeak, f"Off-Peak ({next_native_offpeak.strftime('%H:%M')})")
+        )
+    if sched_next and sched_next > now:
+        candidates.append((sched_next, f"Scheduled Off-Peak ({sched_next.strftime('%H:%M')})"))
 
     if candidates:
         candidates.sort(key=lambda x: x[0])
@@ -644,15 +705,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         recharge_label = "Midnight Horizon"
 
     house_load_forecast = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
-    raw_pv = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+    raw_pv_today = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+    raw_pv_tomorrow = extract_solcast_hourly(
+        coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True
+    )
+    if sum(raw_pv_tomorrow) == 0.0:
+        raw_pv_tomorrow = list(raw_pv_today)
 
-    hp_hourly_load: dict[int, float] = {}
+    hp_hourly_load: dict[tuple[datetime.date, int], float] = {}
     if enable_hp_quarantine:
         hp_rows = coordinator.data.get("predicted_hp_attrs", {}).get("hourly_data", [])
         for row in hp_rows:
             dt_obj = parse_local_naive(row.get("datetime"))
-            if dt_obj and dt_obj.date() == today_date:
-                hp_hourly_load[dt_obj.hour] = float(row.get("elec_demand_kwh", 0.0))
+            if dt_obj:
+                hp_hourly_load[(dt_obj.date(), dt_obj.hour)] = float(
+                    row.get("elec_demand_kwh", 0.0)
+                )
 
     solar_derate_pct = float(controls.get("solar_derate", 80.0)) / 100.0
     total_remaining_demand_kwh = 0.0
@@ -660,27 +728,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     total_remaining_hp_load = 0.0
     hours_to_recharge = max(0.1, (horizon_dt - now).total_seconds() / 3600.0)
 
-    end_hour = horizon_dt.hour
-    end_minute = horizon_dt.minute
-
-    for h in range(current_hour, end_hour + 1):
-        is_start = h == current_hour
-        is_end = h == end_hour
-        fraction = 1.0
-        if is_start and is_end:
-            fraction = max(0.0, end_minute - current_minute) / 60.0
-        elif is_start:
-            fraction = (60.0 - current_minute) / 60.0
-        elif is_end:
-            fraction = end_minute / 60.0
-
-        if fraction <= 0.001:
-            continue
-
-        hp_kwh = hp_hourly_load.get(h, 0.0) if enable_hp_quarantine else 0.0
-        total_remaining_hp_load += hp_kwh * fraction
-        total_remaining_demand_kwh += (float(house_load_forecast[h]) + hp_kwh) * fraction
-        total_remaining_pv_kwh += raw_pv[h] * fraction
+    cursor_dt = now
+    while cursor_dt < horizon_dt:
+        next_hr_dt = cursor_dt.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(
+            hours=1
+        )
+        seg_end = min(horizon_dt, next_hr_dt)
+        fraction = max(0.0, (seg_end - cursor_dt).total_seconds() / 3600.0)
+        if fraction > 0.001:
+            h = cursor_dt.hour
+            d_key = cursor_dt.date()
+            hp_kwh = hp_hourly_load.get((d_key, h), 0.0) if enable_hp_quarantine else 0.0
+            pv_arr = raw_pv_today if d_key == today_date else raw_pv_tomorrow
+            total_remaining_hp_load += hp_kwh * fraction
+            total_remaining_demand_kwh += (float(house_load_forecast[h]) + hp_kwh) * fraction
+            total_remaining_pv_kwh += pv_arr[h] * fraction
+        cursor_dt = seg_end
 
     credited_solar_kwh = total_remaining_pv_kwh * solar_derate_pct
     unserved_demand_kwh = max(0.0, total_remaining_demand_kwh - credited_solar_kwh)
@@ -750,7 +813,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 0.0, current_soc_kwh - ((dynamic_floor_pct / 100.0) * battery_size_kwh)
             )
             sustainable_kw = avail_headroom_kwh / rem_hours
-            hp_kw_now = hp_hourly_load.get(current_hour, 0.0) if enable_hp_quarantine else 0.0
+            hp_kw_now = (
+                hp_hourly_load.get((today_date, current_hour), 0.0)
+                if enable_hp_quarantine
+                else 0.0
+            )
             total_house_kw = float(house_load_forecast[current_hour]) + hp_kw_now
             max_allowable_kw = max(0.0, sustainable_kw - total_house_kw)
 
@@ -800,7 +867,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # -------------------------------------------------------------------------
     # BRANCH 4: PHYSICAL GUARDRAILS & OFF-GRID IDLE SWITCHING
     # -------------------------------------------------------------------------
-    pv_now_kw = raw_pv[current_hour]
+    pv_now_kw = raw_pv_today[current_hour]
     load_now_kw = float(house_load_forecast[current_hour])
 
     if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw:
