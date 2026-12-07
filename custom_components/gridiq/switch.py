@@ -55,6 +55,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
+        key="gentle_offpeak_charging",
+        name="Gentle Off-Peak Charging",
+        icon="mdi:battery-charging-low",
+        control_key="gentle_offpeak_charging",
+        default_on=True,
+        trigger_simulation=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
         key="solcast_api_write",
         name="Solcast API Write Enable",
         icon="mdi:cloud-upload",
