@@ -36,6 +36,7 @@ from .const import (
     CONF_MODBUS_HUB,
     CONF_NET_COST_TODAY,
     CONF_OFFPEAK_SCHEDULE,
+    CONF_OFFPEAK_WINDOWS,
     CONF_OUTDOOR_TEMP,
     CONF_PHASE_L1,
     CONF_PHASE_L2,
@@ -49,6 +50,7 @@ from .const import (
     CONF_SOLCAST_TOMORROW,
     CONF_VEBUS_SLAVE_ID,
     CONF_WEATHER_ENTITY,
+    DEFAULT_OFFPEAK_WINDOWS,
     DOMAIN,
     PHASE_SINGLE,
     PHASE_THREE,
@@ -58,7 +60,24 @@ from .const import (
     SOLCAST_POLL_DISABLED,
     SOLCAST_POLL_HOURLY_30,
     SOLCAST_POLL_HOURLY_DAYLIGHT,
+    WEEKDAY_KEYS,
 )
+from .engines.helpers import (
+    format_offpeak_window,
+    format_offpeak_windows_summary,
+    normalize_hhmm,
+    normalize_offpeak_windows,
+)
+
+_DAY_OPTIONS = [
+    {"value": "mon", "label": "Monday"},
+    {"value": "tue", "label": "Tuesday"},
+    {"value": "wed", "label": "Wednesday"},
+    {"value": "thu", "label": "Thursday"},
+    {"value": "fri", "label": "Friday"},
+    {"value": "sat", "label": "Saturday"},
+    {"value": "sun", "label": "Sunday"},
+]
 
 
 def _entity_sel(
@@ -238,12 +257,16 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
         vol.Required(
             CONF_GX_SLAVE_ID, default=defaults.get(CONF_GX_SLAVE_ID, 100)
         ): selector.NumberSelector(
-            selector.NumberSelectorConfig(min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX)
+            selector.NumberSelectorConfig(
+                min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+            )
         ),
         vol.Required(
             CONF_VEBUS_SLAVE_ID, default=defaults.get(CONF_VEBUS_SLAVE_ID, 227)
         ): selector.NumberSelector(
-            selector.NumberSelectorConfig(min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX)
+            selector.NumberSelectorConfig(
+                min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+            )
         ),
         vol.Optional(
             CONF_GRID_SWITCH_POSITION,
@@ -251,6 +274,58 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
         ): _entity_sel("sensor"),
     }
     return vol.Schema(schema)
+
+
+def _offpeak_manage_schema(windows: list[dict[str, Any]], save_label: str) -> vol.Schema:
+    options = [
+        {"value": "done", "label": save_label},
+        {"value": "add", "label": "Add a new off-peak period"},
+    ]
+    if windows:
+        options.append({"value": "remove", "label": "Remove an existing off-peak period"})
+    return vol.Schema(
+        {
+            vol.Required("period_action", default="done"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            )
+        }
+    )
+
+
+def _offpeak_add_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required("start", default="23:30:00"): selector.TimeSelector(),
+            vol.Required("end", default="05:30:00"): selector.TimeSelector(),
+            vol.Required("days", default=list(WEEKDAY_KEYS)): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_DAY_OPTIONS,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+        }
+    )
+
+
+def _offpeak_remove_schema(windows: list[dict[str, Any]]) -> vol.Schema:
+    options = [
+        {"value": str(idx), "label": format_offpeak_window(win)}
+        for idx, win in enumerate(windows)
+    ]
+    return vol.Schema(
+        {
+            vol.Required("period_index", default="0"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
 
 
 def _thermal_schema(defaults: dict[str, Any]) -> vol.Schema:
@@ -290,6 +365,9 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
+        self._offpeak_windows: list[dict[str, Any]] = [
+            dict(w) for w in DEFAULT_OFFPEAK_WINDOWS
+        ]
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: Core energy telemetry & supply topology."""
@@ -319,17 +397,89 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 3: Tariffs, solar forecasts, and inverter Modbus configuration."""
         if user_input is not None:
             self._data.update(user_input)
-            if self._data.get(CONF_ENABLE_HEAT_PUMP):
-                return await self.async_step_thermal()
-            return self._create_gridiq_entry()
+            return await self.async_step_offpeak_periods()
 
         return self.async_show_form(
             step_id="tariffs",
             data_schema=_tariffs_schema(self._data),
         )
 
+    async def async_step_offpeak_periods(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 4: Form with Submit button to manage self-contained off-peak periods."""
+        if user_input is not None:
+            action = user_input.get("period_action", "done")
+            if action == "add":
+                return await self.async_step_offpeak_add()
+            if action == "remove" and self._offpeak_windows:
+                return await self.async_step_offpeak_remove()
+            self._data[CONF_OFFPEAK_WINDOWS] = [dict(w) for w in self._offpeak_windows]
+            if self._data.get(CONF_ENABLE_HEAT_PUMP):
+                return await self.async_step_thermal()
+            return self._create_gridiq_entry()
+
+        next_label = (
+            "Save periods & continue to Thermal setup"
+            if self._data.get(CONF_ENABLE_HEAT_PUMP)
+            else "Save periods & finish setup"
+        )
+        return self.async_show_form(
+            step_id="offpeak_periods",
+            data_schema=_offpeak_manage_schema(self._offpeak_windows, next_label),
+            description_placeholders={
+                "periods": format_offpeak_windows_summary(self._offpeak_windows)
+            },
+        )
+
+    async def async_step_offpeak_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add a new off-peak charging window."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start_s = normalize_hhmm(user_input.get("start"))
+            end_s = normalize_hhmm(user_input.get("end"))
+            days = list(user_input.get("days") or [])
+            if start_s == end_s:
+                errors["base"] = "invalid_time_range"
+            elif not days:
+                errors["days"] = "no_days_selected"
+            else:
+                self._offpeak_windows.append(
+                    {"start": start_s, "end": end_s, "days": days}
+                )
+                return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_add",
+            data_schema=_offpeak_add_schema(),
+            errors=errors,
+        )
+
+    async def async_step_offpeak_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Remove an existing off-peak charging window."""
+        if not self._offpeak_windows:
+            return await self.async_step_offpeak_periods()
+
+        if user_input is not None:
+            try:
+                idx = int(user_input.get("period_index", -1))
+                if 0 <= idx < len(self._offpeak_windows):
+                    self._offpeak_windows.pop(idx)
+            except (ValueError, TypeError):
+                pass
+            return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_remove",
+            data_schema=_offpeak_remove_schema(self._offpeak_windows),
+        )
+
     async def async_step_thermal(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Step 4 (Conditional): Heat pump thermal modeling & weather forecast."""
+        """Step 5 (Conditional): Heat pump thermal modeling & weather forecast."""
         if user_input is not None:
             self._data.update(user_input)
             return self._create_gridiq_entry()
@@ -351,13 +501,22 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
-    """Allow users to reconfigure GridIQ entity mappings after initial setup."""
+    """Allow users to jump straight to any GridIQ configuration section."""
 
     def __init__(self) -> None:
         self._updated: dict[str, Any] = {}
+        self._offpeak_windows: list[dict[str, Any]] | None = None
 
     def _current_config(self) -> dict[str, Any]:
-        return {**self.config_entry.data, **self.config_entry.options}
+        return {**self.config_entry.data, **self.config_entry.options, **self._updated}
+
+    def _ensure_offpeak_loaded(self) -> list[dict[str, Any]]:
+        if self._offpeak_windows is None:
+            current = self._current_config()
+            self._offpeak_windows = normalize_offpeak_windows(
+                current.get(CONF_OFFPEAK_WINDOWS)
+            )
+        return self._offpeak_windows
 
     def _store_step(self, user_input: dict[str, Any], optional_keys: tuple[str, ...]) -> None:
         """Merge submitted values and explicitly clear removed optional entities."""
@@ -367,6 +526,22 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 self._updated[key] = None
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Top-level menu so users can jump straight to Off-Peak Periods or any section."""
+        current = self._current_config()
+        menu_options = [
+            "offpeak_periods",
+            "tariffs",
+            "core",
+        ]
+        if current.get(CONF_ENABLE_HEAT_PUMP):
+            menu_options.append("thermal")
+
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=menu_options,
+        )
+
+    async def async_step_core(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         current = self._current_config()
         if user_input is not None:
             self._store_step(
@@ -375,18 +550,18 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             )
             if self._updated.get(CONF_PHASE_MODE) == PHASE_THREE:
                 return await self.async_step_three_phase()
-            return await self.async_step_tariffs()
+            return self.async_create_entry(title="", data=self._updated)
 
         return self.async_show_form(
-            step_id="init",
+            step_id="core",
             data_schema=_core_schema(current),
         )
 
     async def async_step_three_phase(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        current = {**self._current_config(), **self._updated}
+        current = self._current_config()
         if user_input is not None:
             self._updated.update(user_input)
-            return await self.async_step_tariffs()
+            return self.async_create_entry(title="", data=self._updated)
 
         return self.async_show_form(
             step_id="three_phase",
@@ -394,7 +569,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         )
 
     async def async_step_tariffs(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        current = {**self._current_config(), **self._updated}
+        current = self._current_config()
         if user_input is not None:
             self._store_step(
                 user_input,
@@ -414,8 +589,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_GRID_SWITCH_POSITION,
                 ),
             )
-            if self._updated.get(CONF_ENABLE_HEAT_PUMP):
-                return await self.async_step_thermal()
             return self.async_create_entry(title="", data=self._updated)
 
         return self.async_show_form(
@@ -423,8 +596,76 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             data_schema=_tariffs_schema(current),
         )
 
+    async def async_step_offpeak_periods(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Form with Submit button to add, remove, or save off-peak periods."""
+        windows = self._ensure_offpeak_loaded()
+        if user_input is not None:
+            action = user_input.get("period_action", "done")
+            if action == "add":
+                return await self.async_step_offpeak_add()
+            if action == "remove" and windows:
+                return await self.async_step_offpeak_remove()
+            self._updated[CONF_OFFPEAK_WINDOWS] = [dict(w) for w in windows]
+            return self.async_create_entry(title="", data=self._updated)
+
+        return self.async_show_form(
+            step_id="offpeak_periods",
+            data_schema=_offpeak_manage_schema(windows, "Save off-peak periods"),
+            description_placeholders={
+                "periods": format_offpeak_windows_summary(windows)
+            },
+        )
+
+    async def async_step_offpeak_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add a new off-peak charging window."""
+        windows = self._ensure_offpeak_loaded()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start_s = normalize_hhmm(user_input.get("start"))
+            end_s = normalize_hhmm(user_input.get("end"))
+            days = list(user_input.get("days") or [])
+            if start_s == end_s:
+                errors["base"] = "invalid_time_range"
+            elif not days:
+                errors["days"] = "no_days_selected"
+            else:
+                windows.append({"start": start_s, "end": end_s, "days": days})
+                return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_add",
+            data_schema=_offpeak_add_schema(),
+            errors=errors,
+        )
+
+    async def async_step_offpeak_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Remove an existing off-peak charging window."""
+        windows = self._ensure_offpeak_loaded()
+        if not windows:
+            return await self.async_step_offpeak_periods()
+
+        if user_input is not None:
+            try:
+                idx = int(user_input.get("period_index", -1))
+                if 0 <= idx < len(windows):
+                    windows.pop(idx)
+            except (ValueError, TypeError):
+                pass
+            return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_remove",
+            data_schema=_offpeak_remove_schema(windows),
+        )
+
     async def async_step_thermal(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        current = {**self._current_config(), **self._updated}
+        current = self._current_config()
         if user_input is not None:
             self._store_step(
                 user_input,
