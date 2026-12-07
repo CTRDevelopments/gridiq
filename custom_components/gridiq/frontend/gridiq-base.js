@@ -48,6 +48,7 @@ export const GRIDIQ_DEFAULTS = {
     dispatcher_enable: 'input_boolean.input_boolean_enable_victron_dispatcher',
     off_grid_idle_enable: 'input_boolean.off_grid_during_idle',
     peak_arbitrage_topup: '',
+    gentle_offpeak_charging: '',
     hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
     tariff_strategy: 'input_select.active_tariff_strategy',
     victron_mode: 'input_select.victron_mode',
@@ -64,6 +65,7 @@ export const GRIDIQ_DEFAULTS = {
     flat_export_price: 'input_number.electricity_export_rebate',
     standing_charge: 'input_number.standing_charge',
     arbitrage_margin: 'input_number.input_number_arbitrage_margin_pct',
+    battery_wear_cost: '',
     round_trip_efficiency: 'input_number.battery_round_trip_efficiency',
     confidence_bias: 'input_number.input_number_charge_confidence_bias',
     opt_weight_export: 'input_number.optimizer_weight_peak_export',
@@ -1022,6 +1024,8 @@ export class GridIQBaseElement extends HTMLElement {
       .agenda-table td { padding: 6px 4px; border-top: 1px solid rgba(255,255,255,0.05); }
       .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 8px; }
       .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
+      .agenda-table tr[data-agenda-row] { cursor: pointer; transition: background 0.15s ease; }
+      .agenda-table tr[data-agenda-row]:hover td { background: rgba(255, 255, 255, 0.045); }
       .agenda-table tr.row-actual td {
         background: rgba(0, 229, 255, 0.025);
         opacity: 0.85;
@@ -1029,6 +1033,21 @@ export class GridIQBaseElement extends HTMLElement {
       .agenda-table tr.row-actual td:first-child {
         border-left: 2px solid rgba(0, 229, 255, 0.65);
         padding-left: 6px;
+      }
+      .agenda-table tr.row-selected td {
+        background: rgba(41, 182, 246, 0.12);
+        opacity: 1;
+      }
+      .agenda-table tr.row-why-banner td {
+        white-space: normal;
+        text-align: left;
+        padding: 7px 10px;
+        background: rgba(41, 182, 246, 0.08);
+        border-top: none;
+        border-left: 2px solid #29B6F6;
+        color: rgba(255, 255, 255, 0.9);
+        font-size: 11px;
+        line-height: 1.4;
       }
       .agenda-table tr.row-divider-banner td {
         padding: 4px 8px;
@@ -1055,6 +1074,20 @@ export class GridIQBaseElement extends HTMLElement {
         background: rgba(0, 229, 255, 0.14);
         color: #84FFFF;
         border: 1px solid rgba(0, 229, 255, 0.38);
+      }
+      .hold-tag {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 1px 4px;
+        border-radius: 4px;
+        font-size: 8px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        text-transform: uppercase;
+        vertical-align: middle;
+        background: rgba(38, 166, 154, 0.22);
+        color: #80CBC4;
+        border: 1px solid rgba(38, 166, 154, 0.48);
       }
       .mono { font-variant-numeric: tabular-nums; }
       .empty-row { text-align: center; padding: 18px; opacity: 0.6; }
