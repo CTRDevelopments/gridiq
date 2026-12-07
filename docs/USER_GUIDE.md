@@ -155,7 +155,7 @@ You can tune how GridIQ treats your battery on the **Controls** tab:
 
 | Agenda & "Why" Explanations | Agile Rates & Spike Trigger |
 | :---: | :---: |
-| ![GridIQ Agenda](docs/images/agenda-schedule.png) | ![GridIQ Rates](docs/images/rates-curve.png) |
+| ![GridIQ Agenda](images/agenda-schedule.png) | ![GridIQ Rates](images/rates-curve.png) |
 
 - **Metered Actuals (`ACT`) vs. Forecast:** Past half-hour slots stitch your real metered import/export and SoC (`ACT` badge) seamlessly into the live forecast from the last simulation run.
 - **Cell-Balancing Hold (`HOLD`):** Highlights the final 1-hour balancing window at the end of main overnight charge blocks.
