@@ -1,4 +1,4 @@
-"""Shared parsing and forecast extraction helpers for GridIQ engines."""
+"""Shared parsing, off-peak window, and forecast extraction helpers for GridIQ engines."""
 
 from __future__ import annotations
 
@@ -10,12 +10,191 @@ from homeassistant.util import dt as dt_util
 
 from ..const import (
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_OFFPEAK_WINDOWS,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    DEFAULT_OFFPEAK_WINDOWS,
+    WEEKDAY_KEYS,
 )
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
+
+_DAY_LABELS: dict[str, str] = {
+    "mon": "Mon",
+    "tue": "Tue",
+    "wed": "Wed",
+    "thu": "Thu",
+    "fri": "Fri",
+    "sat": "Sat",
+    "sun": "Sun",
+}
+
+
+def normalize_hhmm(raw: Any) -> str:
+    """Normalize a TimeSelector or string value ('23:30:00' / '23:30') into 'HH:MM'."""
+    parts = str(raw or "00:00").strip().split(":")
+    try:
+        hour = int(parts[0]) % 24
+        minute = int(parts[1]) % 60 if len(parts) > 1 else 0
+    except (ValueError, TypeError):
+        return "00:00"
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _hhmm_to_minutes(hhmm: str) -> int:
+    """Convert 'HH:MM' into minutes since midnight (0..1439)."""
+    norm = normalize_hhmm(hhmm)
+    h_str, m_str = norm.split(":")
+    return int(h_str) * 60 + int(m_str)
+
+
+def normalize_offpeak_windows(raw_windows: Any) -> list[dict[str, Any]]:
+    """Validate and normalize configured off-peak periods."""
+    if raw_windows is None:
+        return [dict(w) for w in DEFAULT_OFFPEAK_WINDOWS]
+    if not isinstance(raw_windows, list):
+        return [dict(w) for w in DEFAULT_OFFPEAK_WINDOWS]
+
+    cleaned: list[dict[str, Any]] = []
+    for item in raw_windows:
+        if not isinstance(item, dict):
+            continue
+        start_s = normalize_hhmm(item.get("start"))
+        end_s = normalize_hhmm(item.get("end"))
+        if start_s == end_s:
+            continue
+        raw_days = item.get("days")
+        if isinstance(raw_days, list) and raw_days:
+            days = [
+                d
+                for d in WEEKDAY_KEYS
+                if str(d).lower() in {str(x).lower() for x in raw_days}
+            ]
+        else:
+            days = list(WEEKDAY_KEYS)
+        if not days:
+            continue
+        cleaned.append({"start": start_s, "end": end_s, "days": days})
+    return cleaned
+
+
+def get_offpeak_windows(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
+    """Return the user's configured off-peak windows (defaulting to 23:30–05:30 daily)."""
+    raw = coordinator.config.get(CONF_OFFPEAK_WINDOWS)
+    return normalize_offpeak_windows(raw)
+
+
+def _expand_window_spans(
+    ref_date: datetime.date,
+    windows: list[dict[str, Any]],
+    day_offsets: tuple[int, ...],
+) -> list[tuple[datetime.datetime, datetime.datetime]]:
+    """Expand configured windows into merged concrete (start_dt, end_dt) intervals."""
+    raw_spans: list[tuple[datetime.datetime, datetime.datetime]] = []
+    for d_off in day_offsets:
+        base_date = ref_date + datetime.timedelta(days=d_off)
+        day_key = WEEKDAY_KEYS[base_date.weekday()]
+        for win in windows:
+            days = set(win.get("days") or WEEKDAY_KEYS)
+            if day_key not in days:
+                continue
+            start_s = normalize_hhmm(win.get("start"))
+            end_s = normalize_hhmm(win.get("end"))
+            if start_s == end_s:
+                continue
+            sh, sm = map(int, start_s.split(":"))
+            eh, em = map(int, end_s.split(":"))
+            start_dt = datetime.datetime.combine(base_date, datetime.time(sh, sm))
+            end_dt = datetime.datetime.combine(base_date, datetime.time(eh, em))
+            if end_dt <= start_dt:
+                end_dt += datetime.timedelta(days=1)
+            raw_spans.append((start_dt, end_dt))
+
+    if not raw_spans:
+        return []
+
+    raw_spans.sort(key=lambda s: s[0])
+    merged: list[tuple[datetime.datetime, datetime.datetime]] = [raw_spans[0]]
+    for st, et in raw_spans[1:]:
+        prev_st, prev_et = merged[-1]
+        if st <= prev_et:
+            merged[-1] = (prev_st, max(prev_et, et))
+        else:
+            merged.append((st, et))
+    return merged
+
+
+def is_dt_in_offpeak(
+    dt_naive: datetime.datetime, windows: list[dict[str, Any]]
+) -> bool:
+    """Return True if local naive datetime falls inside any configured off-peak period."""
+    cur_min = dt_naive.hour * 60 + dt_naive.minute
+    today_day = WEEKDAY_KEYS[dt_naive.weekday()]
+    yest_day = WEEKDAY_KEYS[(dt_naive.weekday() - 1) % 7]
+
+    for win in windows:
+        start_min = _hhmm_to_minutes(str(win.get("start", "00:00")))
+        end_min = _hhmm_to_minutes(str(win.get("end", "00:00")))
+        if start_min == end_min:
+            continue
+        days = set(win.get("days") or WEEKDAY_KEYS)
+        if start_min < end_min:
+            if today_day in days and start_min <= cur_min < end_min:
+                return True
+        else:
+            # Overnight wrap-around window (e.g., 23:30 -> 05:30)
+            if (today_day in days and cur_min >= start_min) or (
+                yest_day in days and cur_min < end_min
+            ):
+                return True
+    return False
+
+
+def get_active_offpeak_span(
+    dt_naive: datetime.datetime, windows: list[dict[str, Any]]
+) -> tuple[datetime.datetime, datetime.datetime] | None:
+    """Return (window_start_dt, window_end_dt) if dt_naive is inside an off-peak period."""
+    for st, et in _expand_window_spans(dt_naive.date(), windows, (-1, 0)):
+        if st <= dt_naive < et:
+            return (st, et)
+    return None
+
+
+def get_next_offpeak_start(
+    dt_naive: datetime.datetime,
+    windows: list[dict[str, Any]],
+    max_lookahead_hours: int = 72,
+) -> datetime.datetime | None:
+    """Return the start datetime of the next upcoming off-peak period after dt_naive."""
+    limit_dt = dt_naive + datetime.timedelta(hours=max_lookahead_hours)
+    for st, _ in _expand_window_spans(dt_naive.date(), windows, (-1, 0, 1, 2, 3)):
+        if dt_naive < st <= limit_dt:
+            return st
+    return None
+
+
+def format_offpeak_window(win: dict[str, Any]) -> str:
+    """Format a single off-peak period for display in Config/Options Flow."""
+    start_s = normalize_hhmm(win.get("start"))
+    end_s = normalize_hhmm(win.get("end"))
+    days = [d for d in WEEKDAY_KEYS if d in set(win.get("days") or WEEKDAY_KEYS)]
+    if len(days) == 7:
+        day_str = "Every day"
+    elif days == ["mon", "tue", "wed", "thu", "fri"]:
+        day_str = "Weekdays"
+    elif days == ["sat", "sun"]:
+        day_str = "Weekends"
+    else:
+        day_str = ", ".join(_DAY_LABELS[d] for d in days)
+    return f"{start_s}–{end_s} ({day_str})"
+
+
+def format_offpeak_windows_summary(windows: list[dict[str, Any]]) -> str:
+    """Return a bulleted summary of configured off-peak periods."""
+    if not windows:
+        return "No off-peak periods configured (all hours treated as Peak unless Agile or Smart Slot active)."
+    return "\n".join(f"• {format_offpeak_window(w)}" for w in windows)
 
 
 def parse_local_naive(val: Any) -> datetime.datetime | None:
