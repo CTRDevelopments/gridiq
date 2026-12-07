@@ -43,6 +43,7 @@ from .const import (
     CONF_SOLCAST_TODAY,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_CONFIDENCE_BIAS,
     DEFAULT_DAMPING_DELTA_SCALE,
     DEFAULT_DAMPING_HISTORY_DAYS,
@@ -78,6 +79,7 @@ from .const import (
     STRATEGIES,
     VERSION,
 )
+from .engines.helpers import get_offpeak_windows, normalize_hhmm
 from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -177,6 +179,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "dispatcher_enable": True,
             "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
             "peak_arbitrage_topup": False,
+            "gentle_offpeak_charging": True,
             "hp_quarantine": True,
             "mpc_master_switch": False,
             "dhw_auto_schedule": True,
@@ -201,6 +204,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "flat_export_price": DEFAULT_FLAT_EXPORT_GBP,
             "standing_charge": DEFAULT_STANDING_CHARGE_GBP,
             "arbitrage_margin": DEFAULT_ARBITRAGE_MARGIN_PCT,
+            "battery_wear_cost": DEFAULT_BATTERY_WEAR_COST_GBP,
             "round_trip_efficiency": DEFAULT_ROUND_TRIP_EFF,
             "confidence_bias": DEFAULT_CONFIDENCE_BIAS,
             "opt_weight_export": DEFAULT_OPT_WEIGHT_EXPORT,
@@ -790,7 +794,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
 
         # 2a. Clock-aligned 5-minute usage integration, PV snapshot, billing & dispatch loop
-        #     Fires at :00:05, :05:05, ..., :30:05 so half-hour slots start on time.
         self._unsubs.append(
             async_track_time_change(
                 self.hass,
@@ -818,12 +821,45 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # 4. Daily 05:36 Post-Off-Peak Kernel Optimization & Simulation refresh
-        self._unsubs.append(
-            async_track_time_change(
-                self.hass, self._handle_morning_jobs, hour=5, minute=36, second=0
+        # 4 & 7. Dynamic Pre-Off-Peak (-15 min) & Post-Off-Peak (+6 min) triggers
+        #        derived directly from the user's configured Off-Peak Tariff Periods
+        offpeak_windows = get_offpeak_windows(self)
+        pre_times: set[tuple[int, int]] = set()
+        post_times: set[tuple[int, int]] = set()
+        for win in offpeak_windows:
+            sh, sm = map(int, normalize_hhmm(win.get("start")).split(":"))
+            eh, em = map(int, normalize_hhmm(win.get("end")).split(":"))
+            pre_mins = (sh * 60 + sm - 15) % 1440
+            post_mins = (eh * 60 + em + 6) % 1440
+            pre_times.add((pre_mins // 60, pre_mins % 60))
+            post_times.add((post_mins // 60, post_mins % 60))
+
+        if not pre_times:
+            pre_times.add((23, 15))
+        if not post_times:
+            post_times.add((5, 36))
+
+        for post_h, post_m in sorted(post_times):
+            self._unsubs.append(
+                async_track_time_change(
+                    self.hass,
+                    self._handle_morning_jobs,
+                    hour=post_h,
+                    minute=post_m,
+                    second=0,
+                )
             )
-        )
+
+        for pre_h, pre_m in sorted(pre_times):
+            self._unsubs.append(
+                async_track_time_change(
+                    self.hass,
+                    self._handle_pre_offpeak_jobs,
+                    hour=pre_h,
+                    minute=pre_m,
+                    second=0,
+                )
+            )
 
         # 5. Daily 11:36 Midday Replan (post-11:30 Solcast poll & pre-spike Peak Top-Up window)
         self._unsubs.append(
@@ -836,13 +872,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_evening_jobs, hour=18, minute=0, second=0
-            )
-        )
-
-        # 7. Daily 23:15 Pre-Off-Peak Overnight Target & Simulation refresh
-        self._unsubs.append(
-            async_track_time_change(
-                self.hass, self._handle_pre_offpeak_jobs, hour=23, minute=15, second=0
             )
         )
 
@@ -1212,7 +1241,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data(self.data)
 
     async def async_preconnect_if_needed(self) -> None:
-        """Pre-connect VE.Bus On-Grid 60s before a scheduled charge/export half-hour slot."""
+        """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
         async with self._dispatch_lock:
             try:
                 from .engines.dispatcher import async_preconnect_grid
