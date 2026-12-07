@@ -18,7 +18,12 @@ from ..const import (
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
 )
-from .helpers import extract_free_energy_sessions, extract_rates_lookup
+from .helpers import (
+    extract_free_energy_sessions,
+    extract_rates_lookup,
+    get_offpeak_windows,
+    is_dt_in_offpeak,
+)
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
@@ -106,11 +111,11 @@ def _resolve_active_rates(
             is_in_free_window = True
             break
 
+    is_native_offpeak = is_dt_in_offpeak(now_naive, get_offpeak_windows(coordinator))
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
-        is_scheduled_offpeak = coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
+        is_scheduled_offpeak = is_native_offpeak or coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
     else:
-        h, m = now_naive.hour, now_naive.minute
-        is_scheduled_offpeak = (h == 23 and m >= 30) or (0 <= h < 5) or (h == 5 and m < 30)
+        is_scheduled_offpeak = is_native_offpeak
 
     is_intelligent_slot = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
     is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
