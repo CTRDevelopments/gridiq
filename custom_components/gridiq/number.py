@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_CONFIDENCE_BIAS,
     DEFAULT_DAMPING_DELTA_SCALE,
     DEFAULT_DAMPING_HISTORY_DAYS,
@@ -51,6 +52,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     default_value: float
     requires_hp: bool = False
     trigger_dispatch: bool = False
+    trigger_simulation: bool = False
 
 
 NUMBERS: tuple[GridIQNumberDescription, ...] = (
@@ -188,6 +190,19 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="arbitrage_margin",
         default_value=DEFAULT_ARBITRAGE_MARGIN_PCT,
+    ),
+    GridIQNumberDescription(
+        key="battery_wear_cost",
+        name="Battery Wear Cost",
+        icon="mdi:battery-heart-outline",
+        native_min_value=0.0,
+        native_max_value=0.25,
+        native_step=0.001,
+        native_unit_of_measurement="GBP/kWh",
+        mode=NumberMode.BOX,
+        control_key="battery_wear_cost",
+        default_value=DEFAULT_BATTERY_WEAR_COST_GBP,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="round_trip_efficiency",
@@ -438,5 +453,7 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
         self._attr_native_value = float(value)
         self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
         self.async_write_ha_state()
+        if self.entity_description.trigger_simulation:
+            await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
