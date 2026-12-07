@@ -1,7 +1,7 @@
 """Constants and configuration keys for the GridIQ integration."""
 
 DOMAIN = "gridiq"
-VERSION = "0.3.3"
+VERSION = "0.3.6"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = f"{DOMAIN}.storage"
@@ -39,11 +39,22 @@ CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"
 CONF_AGILE_IMPORT_RATES = "agile_import_rates"
 CONF_AGILE_EXPORT_RATES = "agile_export_rates"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
+CONF_OFFPEAK_WINDOWS = "offpeak_windows"
 CONF_INTELLIGENT_DISPATCHING = "intelligent_dispatching"
 CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
 CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
 CONF_NET_COST_TODAY = "net_cost_today"
+
+# Self-Contained Off-Peak Window Defaults
+WEEKDAY_KEYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DEFAULT_OFFPEAK_WINDOWS: list[dict[str, object]] = [
+    {
+        "start": "23:30",
+        "end": "05:30",
+        "days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    }
+]
 
 # Solcast Forecast Polling Schedules
 SOLCAST_POLL_DISABLED = "disabled"
@@ -81,6 +92,7 @@ DEFAULT_MIN_TARGET_SOC = 20.0
 DEFAULT_HARDWARE_MIN_SOC = 10.0
 DEFAULT_MAX_CHARGE_RATE_KW = 20.0
 DEFAULT_MAX_EXPORT_RATE_KW = 10.0
+DEFAULT_OFFPEAK_HOLD_HOURS = 1.0
 DEFAULT_FREE_ENERGY_CAP_KWH = 0.0
 DEFAULT_IDLE_EXPORT_BUFFER_W = 100.0
 DEFAULT_SOLAR_DERATE_PCT = 80.0
@@ -91,6 +103,7 @@ DEFAULT_OFFPEAK_BUY_GBP = 0.0660
 DEFAULT_FLAT_EXPORT_GBP = 0.1200
 DEFAULT_STANDING_CHARGE_GBP = 0.5075
 DEFAULT_ARBITRAGE_MARGIN_PCT = 10.0
+DEFAULT_BATTERY_WEAR_COST_GBP = 0.0200
 DEFAULT_ROUND_TRIP_EFF = 0.90
 DEFAULT_CONFIDENCE_BIAS = 50.0
 
