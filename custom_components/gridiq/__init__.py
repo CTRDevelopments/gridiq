@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 import logging
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,6 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
-from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ACTUAL_REBATE_TODAY,
@@ -50,13 +48,13 @@ from .const import (
     CONF_ROOM_TEMP_SENSORS,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
-    DEFAULT_DAMPING_HISTORY_DAYS,
     DEFAULT_DESIGN_HTC,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
     VERSION,
 )
 from .coordinator import GridIQCoordinator
+from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -133,6 +131,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "dispatcher": "dispatcher_enable",
     "off_grid_idle": "off_grid_idle_enable",
     "peak_arbitrage_topup": "peak_arbitrage_topup",
+    "gentle_offpeak_charging": "gentle_offpeak_charging",
     "solcast_api_write": "damping_write_enable",
     "hp_battery_quarantine": "hp_quarantine",
     "mpc_master_switch": "mpc_master_switch",
@@ -151,6 +150,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "flat_export_rebate": "flat_export_price",
     "standing_charge": "standing_charge",
     "minimum_profit_margin": "arbitrage_margin",
+    "battery_wear_cost": "battery_wear_cost",
     "round_trip_efficiency": "round_trip_efficiency",
     "charge_confidence_bias": "confidence_bias",
     "optimizer_export_penalty": "opt_weight_export",
@@ -330,6 +330,7 @@ def _ws_get_config(
             "entry_id": coordinator.entry.entry_id,
             "entities": entities,
             "rooms": rooms,
+            "offpeak_windows": get_offpeak_windows(coordinator),
             "features": {
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
