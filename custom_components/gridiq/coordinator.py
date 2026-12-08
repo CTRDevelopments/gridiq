@@ -180,6 +180,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
             "peak_arbitrage_topup": False,
             "gentle_offpeak_charging": True,
+            "apply_learned_battery": False,
             "hp_quarantine": True,
             "mpc_master_switch": False,
             "dhw_auto_schedule": True,
@@ -249,6 +250,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             else self.storage.data.get("damping_deltas")
         )
 
+        batt_learn = self.storage.data.get("battery_learning", {})
+        init_learned_cap = (
+            round(float(batt_learn["learned_capacity_kwh"]), 2)
+            if isinstance(batt_learn, dict) and batt_learn.get("learned_capacity_kwh") is not None
+            else None
+        )
+        init_learned_rte = (
+            round(float(batt_learn["learned_rte"]) * 100.0, 1)
+            if isinstance(batt_learn, dict) and batt_learn.get("learned_rte") is not None
+            else None
+        )
+
         # Calculated outputs exposed to sensor.py
         self.data: dict[str, Any] = {
             "target_export_kw": 0.0,
@@ -277,6 +290,29 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "daily_usage_attrs": {
                 "hourly_values": list(self.storage.data.get("today_hourly_usage", [0.0] * 24)),
                 "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
+            },
+            # Passive battery capacity & RTE learner outputs
+            "learned_battery_capacity_kwh": init_learned_cap,
+            "learned_battery_capacity_attrs": {
+                "samples_count": int(batt_learn.get("capacity_samples_count", 0))
+                if isinstance(batt_learn, dict)
+                else 0,
+                "nominal_capacity_kwh": DEFAULT_BATTERY_SIZE_KWH,
+                "applied_to_planner": False,
+                "recent_runs": list(batt_learn.get("capacity_runs", []))[-10:]
+                if isinstance(batt_learn, dict)
+                else [],
+            },
+            "learned_battery_rte_pct": init_learned_rte,
+            "learned_battery_rte_attrs": {
+                "samples_count": int(batt_learn.get("rte_samples_count", 0))
+                if isinstance(batt_learn, dict)
+                else 0,
+                "nominal_rte_pct": round(DEFAULT_ROUND_TRIP_EFF * 100.0, 1),
+                "applied_to_planner": False,
+                "recent_runs": list(batt_learn.get("rte_runs", []))[-10:]
+                if isinstance(batt_learn, dict)
+                else [],
             },
             # Native daily billing outputs
             "active_import_rate_gbp": DEFAULT_PEAK_BUY_GBP,
@@ -1132,11 +1168,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.data
 
     # -------------------------------------------------------------------------
-    # BUILT-IN HOUSEHOLD LOAD & PV PROFILER (REPLACES CSV LOGGERS)
+    # BUILT-IN HOUSEHOLD LOAD, PV & BATTERY LEARNER PROFILER
     # -------------------------------------------------------------------------
     async def async_record_hourly_usage(self) -> None:
-        """Integrate net household load and snapshot PV/Solcast history."""
+        """Integrate net household load, snapshot PV/Solcast history, and learn battery stats."""
         now = dt_util.now().replace(tzinfo=None)
+
+        try:
+            from .engines.battery_learner import update_battery_learning
+
+            update_battery_learning(self, now)
+        except ImportError:
+            _LOGGER.debug("GridIQ battery learner module not yet installed")
 
         if self.solcast_enabled:
             try:
