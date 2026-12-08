@@ -64,6 +64,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
+        key="apply_learned_battery",
+        name="Apply Learned Battery Stats",
+        icon="mdi:battery-sync",
+        control_key="apply_learned_battery",
+        default_on=False,
+        trigger_simulation=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
         key="solcast_api_write",
         name="Solcast API Write Enable",
         icon="mdi:cloud-upload",
