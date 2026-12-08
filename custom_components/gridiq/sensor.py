@@ -97,6 +97,27 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         attrs_key="daily_usage_attrs",
     ),
     GridIQSensorDescription(
+        key="learned_battery_capacity",
+        name="Learned Battery Capacity",
+        icon="mdi:battery-check",
+        device_class=SensorDeviceClass.ENERGY_STORAGE,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="learned_battery_capacity_kwh",
+        attrs_key="learned_battery_capacity_attrs",
+    ),
+    GridIQSensorDescription(
+        key="learned_battery_rte",
+        name="Learned Round-Trip Efficiency",
+        icon="mdi:battery-sync-outline",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_key="learned_battery_rte_pct",
+        attrs_key="learned_battery_rte_attrs",
+    ),
+    GridIQSensorDescription(
         key="solar_damping_status",
         name="Solar Damping Status",
         icon="mdi:weather-sunny-alert",
@@ -285,6 +306,7 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
             "hourly_data",
             "forecast",
             "hourly_forecast",
+            "recent_runs",
         }
     )
 
