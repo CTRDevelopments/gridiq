@@ -32,6 +32,7 @@ from .const import (
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
@@ -52,7 +53,7 @@ from .const import (
     DEFAULT_DHW_VOLUME_L,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_HEATING_CURVE,
-    DEFAULT_HP_MAX_OUTPUT_KW,
+    DEFAULT_HEATPUMP_MODEL,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MIN_TARGET_SOC,
@@ -79,6 +80,7 @@ from .const import (
     STRATEGIES,
     VERSION,
 )
+from .engines.heatpump_profiles import get_heatpump_profile
 from .engines.helpers import get_offpeak_windows, normalize_hhmm
 from .storage import GridIQStorage
 
@@ -174,6 +176,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        init_hp_model = str(self.config.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+        hp_profile = get_heatpump_profile(init_hp_model)
+
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
@@ -192,6 +197,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "tariff_strategy": STRATEGIES[0],
             "victron_mode": "3 - On",
             "ess_min_soc": "10%",
+            "heatpump_model": hp_profile.name,
             "hp_room_mod": ROOM_MOD_MODES[0],
             "eddi_boost_target": "Heater 1",
             "battery_capacity": DEFAULT_BATTERY_SIZE_KWH,
@@ -218,9 +224,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "target_flow_cooling": 15.0,
             "hp_heating_curve": DEFAULT_HEATING_CURVE,
             "hp_summer_cutoff": DEFAULT_SUMMER_CUTOFF,
-            "hp_max_output": DEFAULT_HP_MAX_OUTPUT_KW,
-            "hp_min_elec": 350.0,
-            "hp_standby_power": 30.0,
+            "hp_max_output": hp_profile.max_output_kw,
+            "hp_min_elec": hp_profile.min_elec_w,
+            "hp_standby_power": hp_profile.standby_w,
             "solar_cal_alpha": 0.50,
             "dhw_setpoint": DEFAULT_DHW_SETPOINT,
             "dhw_volume": DEFAULT_DHW_VOLUME_L,
@@ -329,7 +335,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "active_target_temp": DEFAULT_TARGET_TEMP_DAY,
             "active_target_attrs": {"active_mode": "Standard Rate"},
             "predicted_hp_kwh": 0.0,
-            "predicted_hp_attrs": {"hourly_data": []},
+            "predicted_hp_attrs": {"hourly_data": [], "heatpump_model": hp_profile.name},
             "predicted_hp_offpeak_kwh": 0.0,
             "predicted_hp_peak_kwh": 0.0,
             "home_htc": stored_htc,
