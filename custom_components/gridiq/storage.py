@@ -35,6 +35,15 @@ def _default_data() -> dict[str, Any]:
         "tau_runs": [],
         "solar_gain_runs": [],
         "daily_billing": {},
+        # Passive battery usable capacity & round-trip efficiency learner state
+        "battery_learning": {
+            "learned_capacity_kwh": None,
+            "learned_rte": None,
+            "capacity_samples_count": 0,
+            "rte_samples_count": 0,
+            "capacity_runs": [],
+            "rte_runs": [],
+        },
     }
 
 
@@ -59,7 +68,9 @@ class GridIQStorage:
         """Persist current data to disk."""
         await self._store.async_save(self.data)
 
-    def update_hourly_usage(self, date_str: str, hour: int, kwh: float, history_days: int = 14) -> None:
+    def update_hourly_usage(
+        self, date_str: str, hour: int, kwh: float, history_days: int = 14
+    ) -> None:
         """Record an hourly household usage sample and recompute the rolling profile."""
         if not (0 <= hour < 24) or kwh < 0:
             return
