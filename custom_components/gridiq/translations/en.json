@@ -116,8 +116,9 @@
       },
       "thermal": {
         "title": "Heat Pump & Thermal Envelope Modeling",
-        "description": "Select your weather forecast provider (e.g. Open-Meteo) and indoor/outdoor temperature sensors for thermal load prediction.",
+        "description": "Select your heat pump model profile, weather forecast provider, and indoor/outdoor temperature sensors for thermal load prediction.",
         "data": {
+          "heatpump_model": "Heat Pump Model & COP Curve",
           "weather_entity": "Hourly Weather Forecast Entity (e.g. Open-Meteo)",
           "indoor_temp": "Average Indoor Temperature Sensor",
           "outdoor_temp": "Outdoor Temperature Sensor",
@@ -127,6 +128,7 @@
           "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
         },
         "data_description": {
+          "heatpump_model": "Select your air-to-water heat pump model to apply calibrated COP/EER curves and minimum compressor modulation specs (you can also switch models anytime on the GridIQ Thermal card).",
           "weather_entity": "Home Assistant weather entity providing hourly temperature forecasts for 24-hour heat-loss and COP prediction.",
           "indoor_temp": "Whole-home or primary living-zone indoor temperature (°C) used for thermal decay calibration and MPC targets.",
           "outdoor_temp": "Local outdoor ambient temperature (°C) used to compute live envelope heat loss and weather-compensation curves.",
@@ -228,8 +230,9 @@
       },
       "thermal": {
         "title": "Reconfigure Heat Pump & Thermal Sensors",
-        "description": "Update weather forecast, indoor/outdoor temperature, and heat pump integration settings.",
+        "description": "Update heat pump model profile, weather forecast, indoor/outdoor temperature, and eBUSd settings.",
         "data": {
+          "heatpump_model": "Heat Pump Model & COP Curve",
           "weather_entity": "Hourly Weather Forecast Entity",
           "indoor_temp": "Average Indoor Temperature Sensor",
           "outdoor_temp": "Outdoor Temperature Sensor",
