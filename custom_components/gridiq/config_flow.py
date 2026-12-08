@@ -30,6 +30,7 @@ from .const import (
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_SLAVE_ID,
     CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
@@ -50,6 +51,7 @@ from .const import (
     CONF_SOLCAST_TOMORROW,
     CONF_VEBUS_SLAVE_ID,
     CONF_WEATHER_ENTITY,
+    DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_WINDOWS,
     DOMAIN,
     PHASE_SINGLE,
@@ -62,6 +64,7 @@ from .const import (
     SOLCAST_POLL_HOURLY_DAYLIGHT,
     WEEKDAY_KEYS,
 )
+from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS
 from .engines.helpers import (
     format_offpeak_window,
     format_offpeak_windows_summary,
@@ -331,6 +334,15 @@ def _offpeak_remove_schema(windows: list[dict[str, Any]]) -> vol.Schema:
 def _thermal_schema(defaults: dict[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
+            vol.Required(
+                CONF_HEATPUMP_MODEL,
+                default=defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=HEATPUMP_MODEL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
             vol.Required(
                 CONF_WEATHER_ENTITY, default=defaults.get(CONF_WEATHER_ENTITY, vol.UNDEFINED)
             ): _entity_sel("weather"),
