@@ -145,6 +145,7 @@ export function registerEnergyCard(shared) {
       return {
         structuralKeys: [
           'dispatcher_enable', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
+          'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'hp_quarantine', 'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
           'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
@@ -2118,6 +2119,30 @@ export function registerEnergyCard(shared) {
       const wearCost = this._num('battery_wear_cost', 0.02);
       const rte = this._num('round_trip_efficiency', 0.9);
 
+      const learnedCapSt = this._st('learned_battery_capacity');
+      const learnedCapRaw = learnedCapSt ? parseFloat(learnedCapSt.state) : NaN;
+      const hasLearnedCap = Boolean(
+        learnedCapSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedCapSt.state)) &&
+        Number.isFinite(learnedCapRaw)
+      );
+      const capSamples = Number(this._attr('learned_battery_capacity', 'samples_count', 0)) || 0;
+      const segDir = String(this._attr('learned_battery_capacity', 'active_segment_direction', 'idle'));
+
+      const learnedRteSt = this._st('learned_battery_rte');
+      const learnedRteRaw = learnedRteSt ? parseFloat(learnedRteSt.state) : NaN;
+      const hasLearnedRte = Boolean(
+        learnedRteSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedRteSt.state)) &&
+        Number.isFinite(learnedRteRaw)
+      );
+      const rteSamples = Number(this._attr('learned_battery_rte', 'samples_count', 0)) || 0;
+      const loopTracking = Boolean(this._attr('learned_battery_rte', 'closed_loop_tracking', false));
+
+      const applyLearnedState = this._st('apply_learned_battery');
+      const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
+      const applyLearnedOn = this._isOn('apply_learned_battery');
+
       const confBias = this._num('confidence_bias', 50);
       const optExp = this._num('opt_weight_export', 4.0);
       const optSoc = this._num('opt_weight_soc', 1.0);
@@ -2167,6 +2192,24 @@ export function registerEnergyCard(shared) {
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Forecast Derate</span><span class="slider-val amber" data-fmt="pct">${solarDerate.toFixed(0)}%</span></div><input type="range" min="50" max="100" step="5" value="${solarDerate}" data-slider="solar_derate" /></div>
+        </div>
+
+        <div class="sec-head">Battery Health & Learning</div>
+        <div class="ctrl-grid-3">
+          <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
+            <div class="stat-label">LEARNED USABLE CAPACITY</div>
+            <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${segDir}` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+            <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
+            <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
+            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+          </div>
+          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity and round-trip efficiency into the 48h simulator, overnight target planner, and runway guard.">
+            <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
+            <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
+          </div>` : ''}
         </div>
 
         <div class="sec-head">Tariffs & Market</div>
