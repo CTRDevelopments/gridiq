@@ -11,8 +11,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, ROOM_MOD_MODES, STRATEGIES
+from .const import (
+    CONF_HEATPUMP_MODEL,
+    DEFAULT_HEATPUMP_MODEL,
+    DOMAIN,
+    ROOM_MOD_MODES,
+    STRATEGIES,
+)
 from .coordinator import GridIQCoordinator
+from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_profile
 
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
 
@@ -52,6 +59,15 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         options=ESS_MIN_SOC_OPTIONS,
         control_key="ess_min_soc",
         default_option="10%",
+    ),
+    GridIQSelectDescription(
+        key="heatpump_model",
+        name="Heat Pump Model",
+        icon="mdi:heat-pump",
+        options=HEATPUMP_MODEL_OPTIONS,
+        control_key="heatpump_model",
+        default_option=DEFAULT_HEATPUMP_MODEL,
+        requires_hp=True,
     ),
     GridIQSelectDescription(
         key="hp_room_temp_mod",
@@ -108,6 +124,14 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             coordinator.controls.get(description.control_key, description.default_option)
         )
 
+    def _apply_heatpump_profile_specs(self, model_name: str) -> None:
+        """Sync rated output and modulation specs when a named heat pump profile is active."""
+        profile = get_heatpump_profile(model_name)
+        if not profile.is_custom:
+            self.coordinator.controls["hp_max_output"] = profile.max_output_kw
+            self.coordinator.controls["hp_min_elec"] = profile.min_elec_w
+            self.coordinator.controls["hp_standby_power"] = profile.standby_w
+
     @property
     def current_option(self) -> str | None:
         """Reflect live coordinator control value so automated & manual changes stay synced."""
@@ -123,6 +147,14 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
     async def async_added_to_hass(self) -> None:
         """Restore previous selected option on Home Assistant restart."""
         await super().async_added_to_hass()
+        if self.entity_description.key == "heatpump_model":
+            configured = self.coordinator.config.get(CONF_HEATPUMP_MODEL)
+            if configured in (self.entity_description.options or []):
+                self._fallback_option = str(configured)
+                self.coordinator.controls["heatpump_model"] = self._fallback_option
+                self._apply_heatpump_profile_specs(self._fallback_option)
+                return
+
         last_state = await self.async_get_last_state()
         if (
             last_state is not None
@@ -132,12 +164,22 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
+        if self.entity_description.key == "heatpump_model":
+            self._apply_heatpump_profile_specs(self._fallback_option)
 
     async def async_select_option(self, option: str) -> None:
-        """Change the selected option and dispatch direct Modbus overrides when applicable."""
+        """Change the selected option and dispatch direct overrides when applicable."""
         self._fallback_option = option
         self.coordinator.controls[self.entity_description.control_key] = option
         self.async_write_ha_state()
+
+        if self.entity_description.key == "heatpump_model":
+            self._apply_heatpump_profile_specs(option)
+            await self.coordinator.async_optimize_dhw()
+            await self.coordinator.async_predict_heatpump_load()
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
+            return
 
         if self.entity_description.key == "victron_mode":
             try:
