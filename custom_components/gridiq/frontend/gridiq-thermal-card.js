@@ -53,13 +53,13 @@ export function registerThermalCard(shared) {
 
       const keys = this._thermalSubTab === 'overview'
         ? [
-            'indoor_temp', 'outdoor_temp', 'active_target_temp', 'heat_pump_power',
+            'heatpump_model', 'indoor_temp', 'outdoor_temp', 'active_target_temp', 'heat_pump_power',
             'home_htc', 'design_htc', 'home_tau', 'solar_gain_coeff', 'solar_calibrator_status',
             'predicted_hp', 'hp_offpeak_usage', 'hp_peak_usage', 'dhw_result', 'dhw_cylinder_temp',
             'mpc_master_switch', 'decay_cal_armed', 'cal_test_active',
           ]
         : [
-            'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule', 'solar_cal_armed',
+            'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule', 'solar_cal_armed',
             'hp_room_mod', 'eddi_boost_target', 'target_temp_offpeak', 'target_temp_day',
             'target_temp_cooling', 'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output',
             'dhw_setpoint', 'dhw_volume', 'solar_cal_alpha', 'tau_history', 'solar_gain_history',
@@ -262,6 +262,15 @@ export function registerThermalCard(shared) {
       const tau = this._st('home_tau') ? this._num('home_tau', 94) : Number((this._wsMeta && this._wsMeta.home_tau) || 94);
       const solarGain = this._num('solar_gain_coeff', 330), calStatus = this._str('solar_calibrator_status', 'Idle');
 
+      const hpModel =
+        this._str('heatpump_model', '') ||
+        this._attr('predicted_hp', 'heatpump_model', '') ||
+        (this._wsMeta && this._wsMeta.heatpump_profile && this._wsMeta.heatpump_profile.name) ||
+        'Vaillant aroTHERM plus 7kW';
+      const copA7W35 =
+        this._attr('predicted_hp', 'cop_a7_w35', null) ??
+        (this._wsMeta && this._wsMeta.heatpump_profile && this._wsMeta.heatpump_profile.cop_a7_w35);
+
       const predTotalKwh = this._num('predicted_hp', 0);
       const predOffpeak = this._attr('predicted_hp', 'today_offpeak_kwh', this._num('hp_offpeak_usage', 0));
       const predPeak = this._attr('predicted_hp', 'today_peak_kwh', this._num('hp_peak_usage', 0));
@@ -299,11 +308,15 @@ export function registerThermalCard(shared) {
                   <div class="status-pill ${hpKw > 0.08 ? 'pill-amber' : 'pill-green'}"><span class="pill-pulse"></span>${hpKw > 0.08 ? `Running · ${hpKw.toFixed(2)} kW` : 'Standby'}</div>
                 </div>
               </div>
-              <div class="hero-footer" style="margin-top:12px;"><span>Mode: <strong>${activeMode}</strong></span><span>Outdoor: <strong>${outdoorTemp.toFixed(1)}°C</strong></span></div>
+              <div class="hero-footer" style="margin-top:12px;">
+                <span>Mode: <strong>${activeMode}</strong></span>
+                <span>Outdoor: <strong>${outdoorTemp.toFixed(1)}°C</strong></span>
+                <span>Unit: <strong>${hpModel}</strong>${copA7W35 ? ` (COP ${Number(copA7W35).toFixed(1)})` : ''}</span>
+              </div>
             </div>
             <div class="stats-grid">
               <div class="stat-tile" data-tip="Predicted electrical energy required by the heat pump today across off-peak and peak windows."><div class="stat-label">TODAY HP FORECAST</div><div class="stat-val amber">${predTotalKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div></div>
-              <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by GridIQ DHW Optimizer."><div class="stat-label">DHW OPTIMIZER</div><div class="stat-val blue">${dhwCost}</div><div class="stat-sub">${dhwStrat.replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''}${dhwCylTemp > 0 ? ` (${dhwCylTemp.toFixed(0)}°C)` : ''}</div></div>
+              <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by GridIQ DHW Optimizer."><div class="stat-label">DHW OPTIMIZER</div><div class="stat-val blue">${dhwCost}</div><div class="stat-sub">${dhwStrat.replace(' (Off-Peak Tariff)', '').replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''}${dhwCylTemp > 0 ? ` (${dhwCylTemp.toFixed(0)}°C)` : ''}</div></div>
               <div class="stat-tile" data-tip="Measured Heat Transfer Coefficient (W/K) and building Time Constant (Tau)."><div class="stat-label">ENVELOPE LOSS & TAU</div><div class="stat-val purple">${htc.toFixed(0)} W/K</div><div class="stat-sub">Design: ${designHtc.toFixed(0)} W/K · Tau: <strong>${tau.toFixed(0)}h</strong></div></div>
               <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts per kW of PV generation)."><div class="stat-label">PASSIVE SOLAR GAIN</div><div class="stat-val green">${solarGain.toFixed(0)} W/kW</div><div class="stat-sub">Calibrator: <strong>${calStatus}</strong></div></div>
             </div>
@@ -317,6 +330,21 @@ export function registerThermalCard(shared) {
     _renderTuningTab() {
       const mpcOn = this._isOn('mpc_master_switch'), quarantineOn = this._isOn('hp_quarantine');
       const dhwAutoOn = this._isOn('dhw_auto_schedule'), solarCalArmed = this._isOn('solar_cal_armed');
+
+      const hpModel = this._str('heatpump_model', 'Vaillant aroTHERM plus 7kW');
+      const modelOpts = (this._st('heatpump_model')?.attributes?.options) || [
+        'Vaillant aroTHERM plus 5kW',
+        'Vaillant aroTHERM plus 7kW',
+        'Vaillant aroTHERM plus 10kW',
+        'Vaillant aroTHERM plus 12kW',
+        'Mitsubishi Ecodan 8.5kW (R32)',
+        'Mitsubishi Ecodan 11.2kW (R32)',
+        'Daikin Altherma 3 8kW (R32)',
+        'Samsung EHS Mono HT 8kW (R32)',
+        'Grant Aerona³ 10kW (R32)',
+        'Generic / Custom ASHP',
+      ];
+
       const roomMod = this._str('hp_room_mod', 'Active'), modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
       const eddiTarget = this._str('eddi_boost_target', 'Heater 1'), eddiOpts = (this._st('eddi_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
 
@@ -344,6 +372,15 @@ export function registerThermalCard(shared) {
           <div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>
         </div>
 
+        <div class="sec-head">Heat Pump Profile & Capacity</div>
+        <div class="ctrl-grid-3">
+          <div class="ctrl-box no-mb" data-tip="Select your heat pump model to load calibrated COP/EER curves and minimum compressor modulation specs.">
+            <label class="ctrl-label">Heat Pump Model & COP Curve</label>
+            <select class="ctrl-select" data-select="heatpump_model">${modelOpts.map((o) => `<option value="${o}" ${o === hpModel ? 'selected' : ''}>${o}</option>`).join('')}</select>
+          </div>
+          <div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>
+        </div>
+
         <div class="sec-head">Target Temperatures & Weather Compensation</div>
         <div class="sliders-grid-3">
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Off-Peak Boost Temp</span><span class="slider-val amber" data-fmt="temp">${tOffpeak.toFixed(1)}°C</span></div><input type="range" min="18" max="24" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
@@ -361,7 +398,6 @@ export function registerThermalCard(shared) {
           <div class="ctrl-box"><label class="ctrl-label">Eddi Boost Element</label><select class="ctrl-select" data-select="eddi_boost_target">${eddiOpts.map((o) => `<option value="${o}" ${o === eddiTarget ? 'selected' : ''}>${o}</option>`).join('')}</select></div>
           <div class="toggle-card ${solarCalArmed ? 'on-green' : ''}" data-toggle="solar_cal_armed"><div><div class="ctrl-title">Solar Gain Calibrator</div><div class="ctrl-sub">${solarCalArmed ? 'Armed (Hourly)' : 'Disarmed'}</div></div><div class="switch ${solarCalArmed ? 'checked' : ''}"></div></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Lag Filter (Alpha)</span><span class="slider-val teal" data-fmt="eff2">${calAlpha.toFixed(2)}</span></div><input type="range" min="0.05" max="1.0" step="0.05" value="${calAlpha}" data-slider="solar_cal_alpha" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>
         </div>
 
         <div class="sec-head">Thermal & Calibration Actions</div>
