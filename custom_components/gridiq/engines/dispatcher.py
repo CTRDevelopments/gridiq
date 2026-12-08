@@ -31,6 +31,7 @@ from ..const import (
     VEBUS_OFF_GRID,
     VEBUS_ON_GRID,
 )
+from .battery_learner import get_effective_battery_params
 from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
@@ -388,12 +389,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # Dispatcher is active — re-arm one-shot safe park for next kill-switch toggle
     coordinator._kill_switch_parked = False
 
-    battery_size_kwh = float(controls.get("battery_capacity", 77.0))
+    battery_size_kwh, battery_efficiency = get_effective_battery_params(coordinator)
     max_charge_rate_kw = float(controls.get("max_charge_rate", 20.0))
     current_soc_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
-    battery_efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
         controls.get("hp_quarantine", True)
