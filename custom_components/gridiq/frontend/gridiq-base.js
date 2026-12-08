@@ -97,6 +97,7 @@ export const GRIDIQ_DEFAULTS = {
     dhw_cylinder_temp: 'sensor.dhw_cylinder_temperature',
 
     // Thermal & Heat Pump Controls (Used by gridiq-thermal-card)
+    heatpump_model: '',
     mpc_master_switch: 'input_boolean.mpc_master_switch',
     dhw_auto_schedule: 'input_boolean.dhw_auto_schedule_enable',
     eddi_watchdog: 'input_boolean.eddi_watchdog_active',
