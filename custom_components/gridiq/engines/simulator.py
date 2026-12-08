@@ -26,6 +26,7 @@ from ..const import (
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_OFFPEAK_HOLD_HOURS,
 )
+from .battery_learner import get_effective_battery_params
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
 from .helpers import (
     extract_free_energy_sessions,
@@ -1913,9 +1914,8 @@ async def async_run_simulation(
     outgoing_flat_p = flat_exp * 100.0 if flat_exp < 1.0 else flat_exp
     wear_cost_p = wear_cost_raw * 100.0 if wear_cost_raw < 1.0 else wear_cost_raw
 
-    battery_cap_kwh = float(controls.get("battery_capacity", 77.0))
+    battery_cap_kwh, efficiency = get_effective_battery_params(coordinator)
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
-    efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
@@ -2153,6 +2153,8 @@ async def async_run_simulation(
         "test_override_active": test_override_active,
         "peak_arbitrage_enabled": peak_arbitrage_enabled,
         "active_track": active_track,
+        "effective_battery_capacity_kwh": round(battery_cap_kwh, 2),
+        "effective_round_trip_efficiency": round(efficiency, 4),
         "midnight_start_soc_pct": round(midnight_start_pct, 1),
         "has_tomorrow_export_rates": has_tomorrow_exp,
         "has_tomorrow_import_rates": has_tomorrow_imp,
