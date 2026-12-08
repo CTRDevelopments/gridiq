@@ -13,6 +13,7 @@ from ..const import (
     CONF_SOLCAST_TOMORROW,
     DEFAULT_BATTERY_WEAR_COST_GBP,
 )
+from .battery_learner import get_effective_battery_params
 from .helpers import (
     extract_rates_lookup,
     extract_solcast_hourly,
@@ -33,12 +34,10 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     controls = coordinator.controls
     offpeak_windows = get_offpeak_windows(coordinator)
 
-    battery_size_kwh = float(controls.get("battery_capacity", 77.0))
+    battery_size_kwh, efficiency = get_effective_battery_params(coordinator)
     floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_size_kwh
     bias_fraction = float(controls.get("confidence_bias", 50.0)) / 100.0
-    efficiency = max(0.5, float(controls.get("round_trip_efficiency", 0.90)))
-    max_export_rate_kw = 10.0
 
     active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
     is_agile_mode = "Agile" in active_strategy
@@ -173,7 +172,7 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         "is_agile_mode": is_agile_mode,
         "is_arbitrage_profitable": active_arb,
         "effective_break_even_export_p": round(break_even_export_p, 2),
-        "strategy_a_lean_pct": round(active_a := strat_a, 1),
-        "strategy_b_conservative_pct": round(active_b := strat_b, 1),
+        "strategy_a_lean_pct": round(strat_a, 1),
+        "strategy_b_conservative_pct": round(strat_b, 1),
         "blended_soc_pct": round(blended, 1),
     }
