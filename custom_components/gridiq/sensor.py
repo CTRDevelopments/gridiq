@@ -17,7 +17,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import CONF_GRID_POWER, CONF_HOME_POWER, DOMAIN
 from .coordinator import GridIQCoordinator
 
 
@@ -32,6 +32,46 @@ class GridIQSensorDescription(SensorEntityDescription):
 
 
 SENSORS: tuple[GridIQSensorDescription, ...] = (
+    GridIQSensorDescription(
+        key="total_home_power",
+        name="Total Home Demand Power",
+        icon="mdi:home-lightning-bolt",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="total_home_power_kw",
+    ),
+    GridIQSensorDescription(
+        key="total_grid_power",
+        name="Total Grid Power",
+        icon="mdi:transmission-tower",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="total_grid_power_kw",
+    ),
+    GridIQSensorDescription(
+        key="daily_grid_import",
+        name="Daily Grid Import Energy",
+        icon="mdi:transmission-tower-import",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_grid_import_kwh",
+    ),
+    GridIQSensorDescription(
+        key="daily_grid_export",
+        name="Daily Grid Export Energy",
+        icon="mdi:transmission-tower-export",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_grid_export_kwh",
+    ),
     GridIQSensorDescription(
         key="target_export_kw",
         name="Target Export Power",
@@ -322,6 +362,10 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
 
     @property
     def native_value(self) -> Any:
+        if self.entity_description.value_key == "total_home_power_kw":
+            return self.coordinator.get_power_kw(CONF_HOME_POWER, 0.0)
+        if self.entity_description.value_key == "total_grid_power_kw":
+            return self.coordinator.get_power_kw(CONF_GRID_POWER, 0.0)
         return self.coordinator.data.get(self.entity_description.value_key)
 
     @property
