@@ -33,7 +33,9 @@ from .const import (
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_GRID_SWITCH_POSITION,
+    CONF_GX_VEBUS_MODE_ENTITY,
     CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
@@ -49,11 +51,13 @@ from .const import (
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     DEFAULT_DESIGN_HTC,
+    DEFAULT_HEATPUMP_MODEL,
     DOMAIN,
     FRONTEND_SCRIPT_URL,
     VERSION,
 )
 from .coordinator import GridIQCoordinator
+from .engines.heatpump_profiles import get_profile_summary
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
 
@@ -107,8 +111,13 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
 # Maps native integration unique_id suffixes to gridiq-card.js entity keys
 _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Sensors
+    "total_home_power": "home_power",
+    "total_grid_power": "grid_power",
+    "daily_grid_import": "grid_import_daily",
+    "daily_grid_export": "grid_export_daily",
     "target_export_kw": "dispatcher_sensor",
     "modbus_export_register": "modbus_register",
+    "grid_switch_debug": "grid_switch_debug",
     "overnight_target_soc": "overnight_target",
     "tariff_comparison_simulator": "simulator_sensor",
     "daily_energy_hourly_usage": "daily_usage_hourly",
@@ -174,6 +183,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "tariff_strategy": "tariff_strategy",
     "victron_mode": "victron_mode",
     "ess_min_soc": "ess_min_soc",
+    "heatpump_model": "heatpump_model",
     "hp_room_temp_mod": "hp_room_mod",
     "eddi_boost_target": "eddi_boost_target",
     # Buttons
@@ -298,10 +308,20 @@ def _ws_get_config(
 
     # 2. User-selected entities & explicit external overrides from Config Flow / Options Flow
     cfg = coordinator.config
+    skip_three_phase_totals = (
+        {CONF_HOME_POWER, CONF_GRID_POWER} if coordinator.is_three_phase else set()
+    )
     for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
+        if conf_key in skip_three_phase_totals and entities.get(card_key):
+            continue
         val = cfg.get(conf_key)
         if val:
             entities[card_key] = str(val)
+
+    # When Victron GX native select entity is used without a separate numeric sensor,
+    # expose it as grid_switch_position so cards read live On-Grid / Off-Grid state directly
+    if not entities.get("grid_switch_position") and cfg.get(CONF_GX_VEBUS_MODE_ENTITY):
+        entities["grid_switch_position"] = str(cfg[CONF_GX_VEBUS_MODE_ENTITY])
 
     # 3. Room temperature sensors configured in Thermal step
     rooms: list[dict[str, str]] = []
@@ -326,6 +346,11 @@ def _ws_get_config(
         if storage_data.get("solar_damping_deltas") is not None
         else storage_data.get("damping_deltas")
     )
+    active_hp_model = str(
+        coordinator.controls.get("heatpump_model")
+        or cfg.get(CONF_HEATPUMP_MODEL)
+        or DEFAULT_HEATPUMP_MODEL
+    )
 
     connection.send_result(
         msg["id"],
@@ -333,7 +358,9 @@ def _ws_get_config(
             "entry_id": coordinator.entry.entry_id,
             "entities": entities,
             "rooms": rooms,
+            "inverter_backend": coordinator.inverter_backend,
             "offpeak_windows": get_offpeak_windows(coordinator),
+            "heatpump_profile": get_profile_summary(active_hp_model),
             "features": {
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
