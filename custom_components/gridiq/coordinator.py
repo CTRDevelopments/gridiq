@@ -31,6 +31,9 @@ from .const import (
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
@@ -82,6 +85,7 @@ from .const import (
 )
 from .engines.heatpump_profiles import get_heatpump_profile
 from .engines.helpers import get_offpeak_windows, normalize_hhmm
+from .engines.inverter_adapter import get_inverter_backend
 from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -89,7 +93,6 @@ _LOGGER = logging.getLogger(__name__)
 _PHASE_OVERLOAD_TRIGGER_KW = 7.0
 _PHASE_OVERLOAD_CLEAR_KW = 5.5
 _PHASE_DISPATCH_THROTTLE_S = 30.0
-_BILLING_METER_PUSH_THROTTLE_S = 15.0
 _BILLING_POWER_PUSH_THROTTLE_S = 60.0
 _DRIFT_REPLAN_COOLDOWN_S = 900.0
 _RATE_ARRIVAL_DEBOUNCE_S = 10.0
@@ -179,6 +182,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         init_hp_model = str(self.config.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
         hp_profile = get_heatpump_profile(init_hp_model)
 
+        # Restore persisted daily grid import/export energy counters if from today
+        today_str = dt_util.now().strftime("%Y-%m-%d")
+        if self.storage.data.get("grid_energy_date") == today_str:
+            init_grid_imp_kwh = float(self.storage.data.get("today_grid_import_kwh", 0.0))
+            init_grid_exp_kwh = float(self.storage.data.get("today_grid_export_kwh", 0.0))
+        else:
+            self.storage.data["grid_energy_date"] = today_str
+            self.storage.data["today_grid_import_kwh"] = 0.0
+            self.storage.data["today_grid_export_kwh"] = 0.0
+            init_grid_imp_kwh = 0.0
+            init_grid_exp_kwh = 0.0
+
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
@@ -234,10 +249,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "design_heat_loss": 8.0,
         }
 
-        # State tracking for hourly usage & event-driven billing integration
+        # State tracking for hourly usage & built-in grid energy / billing integration
         self._last_usage_hour: int = -1
         self._usage_hour_accum_kwh: float = 0.0
         self._last_usage_sample_ts: datetime.datetime | None = None
+        self._last_grid_energy_ts: datetime.datetime | None = None
+        self._last_grid_energy_kw: float | None = None
         self._last_billing_power_ts: datetime.datetime | None = None
         self._last_billing_power_kw: float | None = None
         self._last_billing_push_ts: datetime.datetime | None = None
@@ -297,6 +314,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "hourly_values": list(self.storage.data.get("today_hourly_usage", [0.0] * 24)),
                 "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
             },
+            "total_home_power_kw": 0.0,
+            "total_grid_power_kw": 0.0,
+            "daily_grid_import_kwh": round(init_grid_imp_kwh, 3),
+            "daily_grid_export_kwh": round(init_grid_exp_kwh, 3),
             # Passive battery capacity & RTE learner outputs
             "learned_battery_capacity_kwh": init_learned_cap,
             "learned_battery_capacity_attrs": {
@@ -364,6 +385,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @property
+    def inverter_backend(self) -> str:
+        """Return active inverter control backend ('victron_gx', 'victron_modbus', or 'generic_manual')."""
+        return get_inverter_backend(self)
+
+    @property
     def is_three_phase(self) -> bool:
         """Return True if configured for three-phase supply."""
         return self.config.get(CONF_PHASE_MODE) == PHASE_THREE
@@ -405,8 +431,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except (ValueError, TypeError):
             return default
 
-    def get_power_kw(self, conf_key: str, default: float = 0.0) -> float:
-        """Read a mapped power sensor and normalize to kW regardless of W/kW unit."""
+    def _read_single_power_kw(self, conf_key: str, default: float = 0.0) -> float:
+        """Read a single mapped power sensor and normalize to kW."""
         eid = self.get_entity_id(conf_key)
         if not eid:
             return default
@@ -424,11 +450,48 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return raw / 1000.0
         return raw / 1000.0 if abs(raw) > 50.0 else raw
 
+    def get_power_kw(self, conf_key: str, default: float = 0.0) -> float:
+        """Read a mapped power sensor in kW (auto-summing L1+L2+L3 for 3-phase totals)."""
+        if conf_key == CONF_HOME_POWER and self.is_three_phase:
+            if any(
+                self.get_entity_id(k) for k in (CONF_PHASE_L1, CONF_PHASE_L2, CONF_PHASE_L3)
+            ):
+                l1 = self._read_single_power_kw(CONF_PHASE_L1, 0.0)
+                l2 = self._read_single_power_kw(CONF_PHASE_L2, 0.0)
+                l3 = self._read_single_power_kw(CONF_PHASE_L3, 0.0)
+                total = round(l1 + l2 + l3, 3)
+                self.data["total_home_power_kw"] = total
+                return total
+
+        if conf_key == CONF_GRID_POWER and self.is_three_phase:
+            if any(
+                self.get_entity_id(k)
+                for k in (CONF_GRID_POWER_L1, CONF_GRID_POWER_L2, CONF_GRID_POWER_L3)
+            ):
+                g1 = self._read_single_power_kw(CONF_GRID_POWER_L1, 0.0)
+                g2 = self._read_single_power_kw(CONF_GRID_POWER_L2, 0.0)
+                g3 = self._read_single_power_kw(CONF_GRID_POWER_L3, 0.0)
+                total = round(g1 + g2 + g3, 3)
+                self.data["total_grid_power_kw"] = total
+                return total
+
+        val = self._read_single_power_kw(conf_key, default)
+        if conf_key == CONF_HOME_POWER:
+            self.data["total_home_power_kw"] = round(val, 3)
+        elif conf_key == CONF_GRID_POWER:
+            self.data["total_grid_power_kw"] = round(val, 3)
+        return val
+
     def get_energy_kwh(self, conf_key: str) -> float | None:
-        """Read a mapped energy sensor and normalize to kWh; returns None if unavailable."""
+        """Read an energy meter in kWh, falling back to GridIQ's native daily grid integrators."""
         eid = self.get_entity_id(conf_key)
         if not eid:
+            if conf_key == CONF_GRID_IMPORT_DAILY:
+                return round(float(self.data.get("daily_grid_import_kwh", 0.0)), 4)
+            if conf_key == CONF_GRID_EXPORT_DAILY:
+                return round(float(self.data.get("daily_grid_export_kwh", 0.0)), 4)
             return None
+
         state_obj = self.hass.states.get(eid)
         if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
             return None
@@ -442,6 +505,46 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if unit == "mwh":
             return raw * 1000.0
         return raw
+
+    def _integrate_grid_energy_sample(self) -> None:
+        """Integrate net grid power (+import / -export) into native daily kWh counters."""
+        now = dt_util.now().replace(tzinfo=None)
+        today_str = now.strftime("%Y-%m-%d")
+
+        if self.storage.data.get("grid_energy_date") != today_str:
+            self.storage.data["grid_energy_date"] = today_str
+            self.storage.data["today_grid_import_kwh"] = 0.0
+            self.storage.data["today_grid_export_kwh"] = 0.0
+            self._last_grid_energy_ts = now
+            self._last_grid_energy_kw = self.get_power_kw(CONF_GRID_POWER, 0.0)
+            self.data["daily_grid_import_kwh"] = 0.0
+            self.data["daily_grid_export_kwh"] = 0.0
+            return
+
+        curr_kw = self.get_power_kw(CONF_GRID_POWER, 0.0)
+        if self._last_grid_energy_ts is None or self._last_grid_energy_kw is None:
+            self._last_grid_energy_ts = now
+            self._last_grid_energy_kw = curr_kw
+            return
+
+        elapsed_hrs = max(
+            0.0, min(0.5, (now - self._last_grid_energy_ts).total_seconds() / 3600.0)
+        )
+        avg_kw = 0.5 * (self._last_grid_energy_kw + curr_kw)
+        self._last_grid_energy_ts = now
+        self._last_grid_energy_kw = curr_kw
+
+        imp_kwh = float(self.storage.data.get("today_grid_import_kwh", 0.0))
+        exp_kwh = float(self.storage.data.get("today_grid_export_kwh", 0.0))
+        if avg_kw > 0.0:
+            imp_kwh += avg_kw * elapsed_hrs
+        elif avg_kw < 0.0:
+            exp_kwh += abs(avg_kw) * elapsed_hrs
+
+        self.storage.data["today_grid_import_kwh"] = round(imp_kwh, 5)
+        self.storage.data["today_grid_export_kwh"] = round(exp_kwh, 5)
+        self.data["daily_grid_import_kwh"] = round(imp_kwh, 3)
+        self.data["daily_grid_export_kwh"] = round(exp_kwh, 3)
 
     def get_str(self, conf_key: str, default: str = "") -> str:
         """Safely read a mapped entity's state string."""
@@ -758,25 +861,29 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 1c. Native billing listeners (exact daily meters + live grid power fallback)
-        import_meter_eid = self.get_entity_id(CONF_GRID_IMPORT_DAILY)
-        export_meter_eid = self.get_entity_id(CONF_GRID_EXPORT_DAILY)
-        meter_eids = [eid for eid in (import_meter_eid, export_meter_eid) if eid]
-        if meter_eids:
+        # 1c. Native grid energy integrator & billing listener on live Grid Power (1-phase or L1/L2/L3)
+        if self.is_three_phase:
+            grid_power_eids = [
+                eid
+                for eid in (
+                    self.get_entity_id(CONF_GRID_POWER_L1),
+                    self.get_entity_id(CONF_GRID_POWER_L2),
+                    self.get_entity_id(CONF_GRID_POWER_L3),
+                )
+                if eid
+            ]
+            if not grid_power_eids and self.get_entity_id(CONF_GRID_POWER):
+                grid_power_eids = [str(self.get_entity_id(CONF_GRID_POWER))]
+        else:
+            single_grid_eid = self.get_entity_id(CONF_GRID_POWER)
+            grid_power_eids = [single_grid_eid] if single_grid_eid else []
+
+        if grid_power_eids:
             self._unsubs.append(
                 async_track_state_change_event(
-                    self.hass, meter_eids, self._handle_billing_meter_trigger
+                    self.hass, grid_power_eids, self._handle_billing_power_trigger
                 )
             )
-
-        if not import_meter_eid or not export_meter_eid:
-            grid_power_eid = self.get_entity_id(CONF_GRID_POWER)
-            if grid_power_eid:
-                self._unsubs.append(
-                    async_track_state_change_event(
-                        self.hass, [grid_power_eid], self._handle_billing_power_trigger
-                    )
-                )
 
         # 1d. Agile tomorrow rate-arrival listener (seed existing signatures so startup doesn't double-run)
         agile_rate_eids = [
@@ -976,31 +1083,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._schedule_rate_arrival_replan(entity_id, sig[0])
 
     @callback
-    def _handle_billing_meter_trigger(self, event: Event) -> None:
-        new_state = event.data.get("new_state")
-        if new_state is None or new_state.state in ("unknown", "unavailable"):
-            return
-        try:
-            from .engines.billing import update_billing_in_memory
-
-            update_billing_in_memory(self)
-        except ImportError:
-            return
-
-        now_utc = dt_util.utcnow()
-        if (
-            self._last_billing_push_ts is None
-            or (now_utc - self._last_billing_push_ts).total_seconds()
-            >= _BILLING_METER_PUSH_THROTTLE_S
-        ):
-            self._last_billing_push_ts = now_utc
-            self.async_set_updated_data(self.data)
-
-    @callback
     def _handle_billing_power_trigger(self, event: Event) -> None:
         new_state = event.data.get("new_state")
         if new_state is None or new_state.state in ("unknown", "unavailable"):
             return
+        self._integrate_grid_energy_sample()
         try:
             from .engines.billing import update_billing_in_memory
 
@@ -1023,6 +1110,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _handle_phase_state_trigger(self, event: Event) -> None:
+        self.get_power_kw(CONF_HOME_POWER, 0.0)
         max_phase_kw, _ = self.get_max_phase_kw()
         now = dt_util.utcnow()
 
@@ -1177,8 +1265,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # BUILT-IN HOUSEHOLD LOAD, PV & BATTERY LEARNER PROFILER
     # -------------------------------------------------------------------------
     async def async_record_hourly_usage(self) -> None:
-        """Integrate net household load, snapshot PV/Solcast history, and learn battery stats."""
+        """Integrate net household load, grid import/export, PV snapshot, and battery stats."""
         now = dt_util.now().replace(tzinfo=None)
+        self._integrate_grid_energy_sample()
 
         try:
             from .engines.battery_learner import update_battery_learning
@@ -1267,6 +1356,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_update_billing(self, settle_previous_rates: bool = False) -> None:
         """Update live import/export rates and integrate daily spend, rebate, and net cost."""
         async with self._billing_lock:
+            self._integrate_grid_energy_sample()
             try:
                 from .engines.billing import async_update_daily_billing
 
