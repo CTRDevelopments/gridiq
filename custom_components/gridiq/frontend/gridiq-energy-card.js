@@ -13,6 +13,8 @@ export function registerEnergyCard(shared) {
     WINDOW_BADGE_SVGS,
   } = shared;
 
+  const EXTRA_LOAD_PALETTE = ['#AB47BC', '#26C6DA', '#EC407A', '#FFEE58', '#8D6E63'];
+
   class GridIQCard extends GridIQBaseElement {
     constructor() {
       super();
@@ -77,6 +79,48 @@ export function registerEnergyCard(shared) {
       this._handleHassRender();
     }
 
+    _getExtraLoadDefs() {
+      const merged = [];
+      const seen = new Set();
+      const sources = [
+        ...(Array.isArray(this._wsMeta && this._wsMeta.extra_loads) ? this._wsMeta.extra_loads : []),
+        ...(Array.isArray(this._config && this._config.extra_loads) ? this._config.extra_loads : []),
+      ];
+
+      sources.forEach((item, idx) => {
+        if (!item || !item.entity) return;
+        const entity = String(item.entity).trim();
+        if (!entity || seen.has(entity)) return;
+        seen.add(entity);
+        merged.push({
+          id: `extra_${idx}`,
+          label: String(item.name || item.label || entity.split('.').pop().replace(/_/g, ' ')),
+          entity,
+          color: String(item.color || EXTRA_LOAD_PALETTE[idx % EXTRA_LOAD_PALETTE.length]),
+        });
+      });
+
+      return merged;
+    }
+
+    _readRawEntityKw(entityId) {
+      if (!this._hass || !entityId) return 0;
+      const st = this._hass.states[entityId];
+      if (!st || st.state === 'unknown' || st.state === 'unavailable') return 0;
+      const raw = parseFloat(st.state);
+      if (!Number.isFinite(raw)) return 0;
+      const unit = String((st.attributes && st.attributes.unit_of_measurement) || '').trim().toLowerCase();
+      if (unit === 'kw') return raw;
+      if (unit === 'w') return raw / 1000;
+      return Math.abs(raw) > 50 ? raw / 1000 : raw;
+    }
+
+    _getSolcastRemainingEntityIds() {
+      const baseEid = this._config.entities.solcast_today || 'sensor.solcast_pv_forecast_forecast_today';
+      const prefix = baseEid.endsWith('_today') ? baseEid.slice(0, -6) : 'sensor.solcast_pv_forecast_forecast';
+      return [...new Set([`${prefix}_remaining_today`, baseEid.replace('_forecast_today', '_forecast_remaining_today')])];
+    }
+
     _getTabWatchedConfig(tab) {
       if (tab === 'live') {
         const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
@@ -85,6 +129,8 @@ export function registerEnergyCard(shared) {
           : Math.abs(this._readKw('home_power'));
         const highPhaseFlag = maxPhaseKw > 5.5 ? '1' : '0';
         const minuteBucket = Math.floor(Date.now() / 60000);
+        const extraLoadIds = this._getExtraLoadDefs().map((d) => d.entity);
+        const solcastRemIds = this._isSolcastEnabled() ? this._getSolcastRemainingEntityIds() : [];
         return {
           structuralKeys: [
             'dispatcher_enable', 'free_energy_calendar', 'intelligent_dispatching', 'free_energy_cap',
@@ -99,6 +145,7 @@ export function registerEnergyCard(shared) {
             'phase_l1', 'phase_l2', 'phase_l3',
           ],
           rawIds: [],
+          fastRawIds: [...extraLoadIds, ...solcastRemIds],
           extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}`,
         };
       }
@@ -108,6 +155,7 @@ export function registerEnergyCard(shared) {
           structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy'],
           fastKeys: [],
           rawIds: [],
+          fastRawIds: [],
           extra: `${this._agendaHorizon}|${this._agendaTrack}|${this._agendaSelectedIdx}`,
         };
       }
@@ -121,6 +169,7 @@ export function registerEnergyCard(shared) {
           ],
           fastKeys: [],
           rawIds: [],
+          fastRawIds: [],
           extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|s:${slotBucket}`,
         };
       }
@@ -138,6 +187,7 @@ export function registerEnergyCard(shared) {
             `${prefix}_remaining_today`,
             `${prefix}_day_3`, `${prefix}_day_4`, `${prefix}_day_5`, `${prefix}_day_6`, `${prefix}_day_7`,
           ],
+          fastRawIds: [],
           extra: '',
         };
       }
@@ -154,6 +204,7 @@ export function registerEnergyCard(shared) {
         ],
         fastKeys: [],
         rawIds: [],
+        fastRawIds: [],
         extra: '',
       };
     }
@@ -171,14 +222,14 @@ export function registerEnergyCard(shared) {
       if (structSig !== this._lastWatchedSig) {
         this._lastWatchedSig = structSig;
         if (this._activeTab === 'live') {
-          this._lastLiveFastSig = this._computeWatchedSignature(cfg.fastKeys);
+          this._lastLiveFastSig = this._computeWatchedSignature(cfg.fastKeys, cfg.fastRawIds || []);
         }
         this._render();
         return;
       }
 
       if (this._activeTab === 'live') {
-        const fastSig = this._computeWatchedSignature(cfg.fastKeys);
+        const fastSig = this._computeWatchedSignature(cfg.fastKeys, cfg.fastRawIds || []);
         if (fastSig !== this._lastLiveFastSig) {
           this._lastLiveFastSig = fastSig;
           this._updateLiveInPlace();
@@ -585,6 +636,10 @@ export function registerEnergyCard(shared) {
       return `${abs.toFixed(2)} kW`;
     }
 
+    _formatDemandPartKw(kw) {
+      return kw < 0.005 ? '0.0 kW' : `${kw.toFixed(2)} kW`;
+    }
+
     _formatGridFlow(gridKw) {
       const absW = Math.abs(gridKw * 1000);
       if (absW < 25) return { text: '0 W', colorClass: 'teal' };
@@ -648,8 +703,328 @@ export function registerEnergyCard(shared) {
     }
 
     // -------------------------------------------------------------------------
-    // LIVE TAB: GRADUATED 360° SHIMMER & IN-PLACE FLICKER-FREE TILE UPDATER
+    // LIVE TAB: TABULAR SOLAR & TOTAL DEMAND BREAKDOWN + SHIMMER
     // -------------------------------------------------------------------------
+    _demandTileStyles() {
+      return `
+        .demand-bar {
+          display: flex;
+          width: 100%;
+          height: 5px;
+          border-radius: 999px;
+          overflow: hidden;
+          background: rgba(255, 255, 255, 0.08);
+          margin: 7px 0 7px;
+          gap: 1.5px;
+        }
+        .demand-seg {
+          height: 100%;
+          min-width: 0;
+          border-radius: 999px;
+          transition: width 0.35s ease;
+        }
+        .demand-legend {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          font-size: 11px;
+          line-height: 1.35;
+          color: rgba(255, 255, 255, 0.68);
+        }
+        .demand-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          width: 100%;
+        }
+        .demand-name {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .demand-val {
+          color: rgba(255, 255, 255, 0.92);
+          font-weight: 600;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .demand-val.pos {
+          color: #00E676;
+        }
+        .demand-val.neg {
+          color: #FF5252;
+        }
+        .demand-dot {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          flex-shrink: 0;
+        }
+      `;
+    }
+
+    _getSolarRemainingTodayKwh(pvDaily, forecastToday) {
+      if (this._hass) {
+        const remIds = this._getSolcastRemainingEntityIds();
+        for (let i = 0; i < remIds.length; i++) {
+          const st = this._hass.states[remIds[i]];
+          if (st && st.state !== 'unknown' && st.state !== 'unavailable') {
+            const val = parseFloat(st.state);
+            if (Number.isFinite(val)) return Math.max(0, val);
+          }
+        }
+      }
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const detailed = this._attr('solcast_today', 'detailedForecast', null);
+      if (Array.isArray(detailed) && detailed.length) {
+        let sumAll = 0;
+        let sumFuture = 0;
+        detailed.forEach((slot) => {
+          if (!slot || !slot.period_start) return;
+          const v = Number(slot.pv_estimate);
+          if (!Number.isFinite(v) || v < 0) return;
+          sumAll += v;
+          const stMs = new Date(slot.period_start).getTime();
+          if (Number.isFinite(stMs) && stMs + 1800000 > nowMs) {
+            const frac = stMs < nowMs ? Math.max(0, Math.min(1, (stMs + 1800000 - nowMs) / 1800000)) : 1;
+            sumFuture += v * frac;
+          }
+        });
+        if (sumAll > 0) {
+          const isHalfHourKwh =
+            forecastToday > 0.2 &&
+            Math.abs(sumAll - forecastToday) < Math.abs(sumAll / 2 - forecastToday);
+          return Math.max(0, isHalfHourKwh ? sumFuture : sumFuture * 0.5);
+        }
+      }
+
+      return Math.max(0, forecastToday - pvDaily);
+    }
+
+    _getExpectedSolarToNowKwh(forecastToday, remainingToday) {
+      const now = new Date();
+      const curHr = now.getHours();
+      const hrFrac = now.getMinutes() / 60;
+
+      const solcastHourly = this._attr('solcast_today', 'detailedHourly', null);
+      if (Array.isArray(solcastHourly) && solcastHourly.length > 0) {
+        let sumToNow = 0;
+        let anyNumeric = false;
+        for (let h = 0; h <= curHr; h++) {
+          const item = solcastHourly[h];
+          if (item && item.pv_estimate !== undefined) {
+            const v = Number(item.pv_estimate);
+            if (Number.isFinite(v)) {
+              anyNumeric = true;
+              sumToNow += Math.max(0, v) * (h === curHr ? hrFrac : 1);
+            }
+          }
+        }
+        if (anyNumeric) return sumToNow;
+      }
+
+      if (remainingToday !== null && Number.isFinite(remainingToday)) {
+        return Math.max(0, forecastToday - remainingToday);
+      }
+
+      return forecastToday;
+    }
+
+    _getSolarBreakdown() {
+      const pvDaily = Math.max(0, this._num('pv_daily', 0));
+      const solcastEnabled = this._isSolcastEnabled() && Boolean(this._st('solcast_today'));
+      const forecastToday = solcastEnabled ? Math.max(0, this._num('solcast_today', 0)) : null;
+      const remainingToday = solcastEnabled ? this._getSolarRemainingTodayKwh(pvDaily, forecastToday) : null;
+      const expectedToNow = solcastEnabled ? this._getExpectedSolarToNowKwh(forecastToday, remainingToday) : null;
+      const varianceKwh = expectedToNow !== null ? pvDaily - expectedToNow : null;
+      const hasTomorrow = solcastEnabled && Boolean(this._st('solcast_tomorrow'));
+      const forecastTomorrow = hasTomorrow ? Math.max(0, this._num('solcast_tomorrow', 0)) : null;
+      const peakHourKwh = Math.max(0, ...(this._solarHourlyArr || [0]));
+
+      return {
+        pvDaily,
+        solcastEnabled,
+        forecastToday,
+        remainingToday,
+        expectedToNow,
+        varianceKwh,
+        forecastTomorrow,
+        peakHourKwh,
+      };
+    }
+
+    _buildSolarTipSuffix(solar) {
+      if (!solar.solcastEnabled || solar.forecastToday === null) return '';
+      const parts = [`Remaining: ${solar.remainingToday.toFixed(1)} kWh`];
+      if (solar.forecastTomorrow !== null) parts.push(`Tomorrow: ${solar.forecastTomorrow.toFixed(1)} kWh`);
+      return parts.join(' · ');
+    }
+
+    _renderSolarBarHtml(solar) {
+      if (!solar.solcastEnabled || solar.forecastToday === null) {
+        return `<div class="demand-seg" style="width:100%;background:${solar.pvDaily > 0.01 ? '#FFC107' : 'rgba(255,193,7,0.18)'};" title="Generated Today: ${solar.pvDaily.toFixed(1)} kWh"></div>`;
+      }
+
+      if (solar.forecastToday <= 0.05 && solar.pvDaily <= 0.05) {
+        return '<div class="demand-seg" style="width:100%;background:rgba(255,193,7,0.18);"></div>';
+      }
+
+      if (solar.pvDaily > solar.forecastToday) {
+        const surplusKwh = solar.pvDaily - solar.forecastToday;
+        const basePct = solar.forecastToday > 0.01 ? Math.max(5, (solar.forecastToday / solar.pvDaily) * 100) : 0;
+        const surplusPct = Math.max(4, 100 - basePct);
+        return `
+          ${basePct > 0 ? `<div class="demand-seg" style="width:${basePct.toFixed(1)}%;background:#FFC107;" title="Forecast Met: ${solar.forecastToday.toFixed(1)} kWh"></div>` : ''}
+          <div class="demand-seg" style="width:${surplusPct.toFixed(1)}%;background:#00E676;" title="Above Forecast: +${surplusKwh.toFixed(1)} kWh"></div>
+        `;
+      }
+
+      const genPct = solar.pvDaily > 0.01 ? Math.max(3, (solar.pvDaily / solar.forecastToday) * 100) : 0;
+      const remPct = Math.max(0, 100 - genPct);
+      return `
+        ${genPct > 0 ? `<div class="demand-seg" style="width:${genPct.toFixed(1)}%;background:#FFC107;" title="Generated Today: ${solar.pvDaily.toFixed(1)} kWh"></div>` : ''}
+        ${remPct > 0 ? `<div class="demand-seg" style="width:${remPct.toFixed(1)}%;background:rgba(255,193,7,0.24);" title="Remaining Forecast: ${solar.remainingToday.toFixed(1)} kWh"></div>` : ''}
+      `;
+    }
+
+    _renderSolarLegendHtml(solar) {
+      if (!solar.solcastEnabled || solar.forecastToday === null) {
+        return `
+          <div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:#FFC107"></i>Generated</span><span class="demand-val">${solar.pvDaily.toFixed(1)} kWh</span></div>
+          <div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:rgba(255,193,7,0.45)"></i>Peak Hour</span><span class="demand-val">${solar.peakHourKwh.toFixed(1)} kWh</span></div>
+        `;
+      }
+
+      const delta = solar.varianceKwh !== null ? solar.varianceKwh : 0;
+      let statusLabel = 'On Forecast';
+      let statusDot = '#FFE082';
+      let statusCls = '';
+      let statusVal = '0.0 kWh';
+
+      if (delta > 0.05) {
+        statusLabel = 'Above Forecast';
+        statusDot = '#00E676';
+        statusCls = ' pos';
+        statusVal = `+${delta.toFixed(1)} kWh`;
+      } else if (delta < -0.05) {
+        statusLabel = 'Below Forecast';
+        statusDot = '#FF5252';
+        statusCls = ' neg';
+        statusVal = `${delta.toFixed(1)} kWh`;
+      }
+
+      return `
+        <div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:#FFC107"></i>Generated</span><span class="demand-val">${solar.pvDaily.toFixed(1)} kWh</span></div>
+        <div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:rgba(255,193,7,0.45)"></i>Forecast</span><span class="demand-val">${solar.forecastToday.toFixed(1)} kWh</span></div>
+        <div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:${statusDot}"></i>${statusLabel}</span><span class="demand-val${statusCls}">${statusVal}</span></div>
+      `;
+    }
+
+    _getDemandBreakdown() {
+      const totalKw = Math.max(0, this._readKw('home_power'));
+      const subLoads = [];
+
+      const hpSt = this._st('heat_pump_power');
+      if (hpSt && hpSt.state !== 'unavailable') {
+        subLoads.push({
+          id: 'heatpump',
+          label: 'Heatpump',
+          kw: Math.max(0, this._readKw('heat_pump_power')),
+          color: '#FF7043',
+          alwaysShow: true,
+        });
+      }
+
+      const evSt = this._st('ev_power');
+      if (evSt && evSt.state !== 'unavailable') {
+        subLoads.push({
+          id: 'ev',
+          label: 'EV',
+          kw: Math.max(0, this._readKw('ev_power')),
+          color: '#00E676',
+          alwaysShow: true,
+        });
+      }
+
+      const eddiSt = this._st('eddi_power');
+      if (eddiSt && eddiSt.state !== 'unavailable') {
+        const eddiKw = Math.max(0, this._readKw('eddi_power'));
+        subLoads.push({
+          id: 'diverter',
+          label: 'Diverter',
+          kw: eddiKw,
+          color: '#FFB300',
+          alwaysShow: false,
+        });
+      }
+
+      this._getExtraLoadDefs().forEach((def) => {
+        const st = this._hass && this._hass.states[def.entity];
+        if (!st || st.state === 'unavailable') return;
+        const kw = Math.max(0, this._readRawEntityKw(def.entity));
+        subLoads.push({
+          id: def.id,
+          label: def.label,
+          kw,
+          color: def.color,
+          alwaysShow: Boolean(def.always_show),
+        });
+      });
+
+      const subTotalKw = subLoads.reduce((acc, item) => acc + item.kw, 0);
+      const householdKw = Math.max(0, totalKw - subTotalKw);
+
+      const segments = [
+        {
+          id: 'household',
+          label: 'Household Demand',
+          kw: householdKw,
+          color: '#42A5F5',
+          alwaysShow: true,
+        },
+        ...subLoads,
+      ];
+
+      const visibleLegend = segments.filter((seg, idx) => {
+        if (idx === 0) return true;
+        if (seg.kw >= 0.05) return true;
+        return Boolean(seg.alwaysShow);
+      });
+
+      const barTotal = Math.max(0.001, householdKw + subTotalKw);
+      return { totalKw, householdKw, subLoads, segments, visibleLegend, barTotal };
+    }
+
+    _renderDemandBarHtml(breakdown) {
+      if (breakdown.totalKw < 0.01 && breakdown.barTotal <= 0.01) {
+        return '<div class="demand-seg" style="width:100%;background:rgba(66,165,245,0.22);"></div>';
+      }
+      return breakdown.segments
+        .filter((seg) => seg.kw >= 0.01)
+        .map((seg) => {
+          const pct = Math.max(3, (seg.kw / breakdown.barTotal) * 100);
+          return `<div class="demand-seg" style="width:${pct.toFixed(1)}%;background:${seg.color};" title="${seg.label}: ${seg.kw.toFixed(2)} kW"></div>`;
+        })
+        .join('');
+    }
+
+    _renderDemandLegendHtml(breakdown) {
+      return breakdown.visibleLegend
+        .map(
+          (seg) =>
+            `<div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:${seg.color}"></i>${seg.label}</span><span class="demand-val">${this._formatDemandPartKw(seg.kw)}</span></div>`
+        )
+        .join('');
+    }
+
     _advanceShimmerAngle(slotKey, newRate) {
       const now = performance.now();
       const st = this._shimmerState[slotKey];
@@ -708,41 +1083,23 @@ export function registerEnergyCard(shared) {
       return null;
     }
 
-    _getPredictedHomeDemandKw() {
+    _getPredictedHouseholdDemandKw() {
       const now = new Date();
       const curHr = now.getHours();
-      const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
 
       const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
-      let baseKw = null;
       if (Array.isArray(storedProfile) && storedProfile.length === 24) {
         const v = Number(storedProfile[curHr]);
-        if (Number.isFinite(v)) baseKw = Math.max(0, v);
-      } else {
-        const fallback = this._rawNum(`input_number.${HOUR_NAMES[curHr]}_soc`, NaN);
-        if (Number.isFinite(fallback)) baseKw = Math.max(0, fallback);
+        if (Number.isFinite(v)) return Math.max(0, v);
       }
 
-      let hpKwPred = 0;
-      const hpRows = this._attr('predicted_hp', 'hourly_data', []) || [];
-      for (let i = 0; i < hpRows.length; i++) {
-        const row = hpRows[i];
-        if (!row || !row.datetime) continue;
-        const dt = new Date(row.datetime);
-        if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD && dt.getHours() === curHr) {
-          const val = Number(row.elec_demand_kwh);
-          if (Number.isFinite(val)) hpKwPred = Math.max(0, val);
-          break;
-        }
-      }
-
-      if (baseKw === null) return hpKwPred > 0 ? hpKwPred : null;
-      return baseKw + hpKwPred;
+      const fallback = this._rawNum(`input_number.${HOUR_NAMES[curHr]}_soc`, NaN);
+      return Number.isFinite(fallback) ? Math.max(0, fallback) : null;
     }
 
-    _buildPerformanceShimmer(slotKey, actualKw, expectedKw, higherIsBetter, label) {
+    _buildPerformanceShimmer(slotKey, actualKw, expectedKw, higherIsBetter, label, suffixNote = '') {
       if (expectedKw === null || !Number.isFinite(expectedKw)) {
-        return { active: false, vars: null, rate: 1, delaySec: 0, tip: '' };
+        return { active: false, vars: null, rate: 1, delaySec: 0, tip: suffixNote || '' };
       }
 
       if (higherIsBetter && actualKw < 0.03 && expectedKw < 0.03) {
@@ -751,7 +1108,7 @@ export function registerEnergyCard(shared) {
           vars: null,
           rate: 1,
           delaySec: 0,
-          tip: `${label}: 0.00 kW vs 0.00 kW 30m Solcast (night / zero forecast)`,
+          tip: `${label}: 0.00 kW vs 0.00 kW 30m Solcast${suffixNote ? ` · ${suffixNote}` : ' (night / zero forecast)'}`,
         };
       }
 
@@ -778,7 +1135,7 @@ export function registerEnergyCard(shared) {
         },
         rate,
         delaySec,
-        tip: `${label}: ${actualKw.toFixed(2)} kW vs ${expectedKw.toFixed(2)} kW predicted (${pctStr})`,
+        tip: `${label}: ${actualKw.toFixed(2)} kW vs ${expectedKw.toFixed(2)} kW predicted (${pctStr})${suffixNote ? ` · ${suffixNote}` : ''}`,
       };
     }
 
@@ -813,12 +1170,7 @@ export function registerEnergyCard(shared) {
       const gridPos = Math.round(this._num('grid_switch_position', 3));
       const isOffGrid = gridPos === 2;
       const pvKw = Math.max(0, this._readKw('pv_power'));
-      const pvDaily = this._num('pv_daily', 0);
       const battKw = this._readKw('battery_power');
-      const homeKw = this._readKw('home_power');
-      const hpKw = Math.max(0, this._readKw('heat_pump_power'));
-      const evKw = Math.max(0, this._readKw('ev_power'));
-      const eddiKw = Math.max(0, this._readKw('eddi_power'));
       const gridKw = this._readKw('grid_power');
       const gridFlow = this._formatGridFlow(gridKw);
       const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
@@ -878,23 +1230,39 @@ export function registerEnergyCard(shared) {
         if (planFooterEl) planFooterEl.style.display = 'none';
       }
 
-      const solarShimmer = this._buildPerformanceShimmer('solar', pvKw, this._getPredictedSolarSlotKw(), true, 'Solar');
+      const solar = this._getSolarBreakdown();
+      const solarShimmer = this._buildPerformanceShimmer(
+        'solar',
+        pvKw,
+        this._getPredictedSolarSlotKw(),
+        true,
+        'Solar',
+        this._buildSolarTipSuffix(solar)
+      );
       this._applyShimmerInPlace(q('solar-tile'), q('solar-spinner'), solarShimmer);
       const solarValEl = q('solar-val');
       if (solarValEl) solarValEl.textContent = this._formatPower(pvKw, 'kW');
+      const solarBarEl = q('solar-bar');
+      if (solarBarEl) solarBarEl.innerHTML = this._renderSolarBarHtml(solar);
       const solarSubEl = q('solar-sub');
-      if (solarSubEl) solarSubEl.textContent = `${pvDaily.toFixed(1)} kWh generated today`;
+      if (solarSubEl) solarSubEl.innerHTML = this._renderSolarLegendHtml(solar);
 
-      const demandSubParts = [];
-      if (this._st('heat_pump_power') && this._st('heat_pump_power').state !== 'unavailable') demandSubParts.push(`Heatpump <strong>${hpKw.toFixed(1)} kW</strong>`);
-      if (this._st('ev_power') && this._st('ev_power').state !== 'unavailable') demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
-      if (eddiKw > 0.05) demandSubParts.push(`Eddi <strong>${eddiKw.toFixed(1)} kW</strong>`);
-      const demandShimmer = this._buildPerformanceShimmer('demand', homeKw, this._getPredictedHomeDemandKw(), false, 'Home Demand');
+      const demand = this._getDemandBreakdown();
+      const demandShimmer = this._buildPerformanceShimmer(
+        'demand',
+        demand.householdKw,
+        this._getPredictedHouseholdDemandKw(),
+        false,
+        'Household Demand',
+        `Total Demand: ${demand.totalKw.toFixed(2)} kW`
+      );
       this._applyShimmerInPlace(q('demand-tile'), q('demand-spinner'), demandShimmer);
       const demandValEl = q('demand-val');
-      if (demandValEl) demandValEl.textContent = `${homeKw.toFixed(2)} kW`;
+      if (demandValEl) demandValEl.textContent = `${demand.totalKw.toFixed(2)} kW`;
+      const demandBarEl = q('demand-bar');
+      if (demandBarEl) demandBarEl.innerHTML = this._renderDemandBarHtml(demand);
       const demandSubEl = q('demand-sub');
-      if (demandSubEl) demandSubEl.innerHTML = demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load';
+      if (demandSubEl) demandSubEl.innerHTML = this._renderDemandLegendHtml(demand);
 
       const gridValEl = q('grid-val');
       if (gridValEl) {
@@ -1353,14 +1721,22 @@ export function registerEnergyCard(shared) {
       const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
       const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
 
-      const startHr = 5, endHr = 23, numHrs = endHr - startHr + 1;
+      const startHr = 0, endHr = 23, numHrs = 24;
       let maxVal = 1.5;
       for (let h = startHr; h <= endHr; h++) {
-        maxVal = Math.max(maxVal, actUsageArr[h] || 0, actSolarArr[h] || 0, predUsageArr[h] || 0, predSolarArr[h] || 0, hasHpData ? (actHpArr[h] || 0) : 0, hasHpData && predHpArr[h] !== null ? predHpArr[h] : 0);
+        maxVal = Math.max(
+          maxVal,
+          actUsageArr[h] || 0,
+          actSolarArr[h] || 0,
+          predUsageArr[h] || 0,
+          predSolarArr[h] || 0,
+          hasHpData ? (actHpArr[h] || 0) : 0,
+          hasHpData && predHpArr[h] !== null ? predHpArr[h] : 0
+        );
       }
       maxVal = Math.ceil(maxVal * 10) / 10;
 
-      const W = 500, H = 160, padL = 34, padR = 14, padT = 12, padB = 22;
+      const W = 500, H = 160, padL = 36, padR = 18, padT = 12, padB = 22;
       const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / numHrs;
       const yForVal = (v) => padT + (1 - Math.max(0, Math.min(maxVal, v)) / maxVal) * plotH;
 
@@ -1369,16 +1745,16 @@ export function registerEnergyCard(shared) {
         return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="end">${lvl.toFixed(1)}</text>`;
       }).join('');
 
-      const barsSvg = [], predUsageCoords = [], predSolarCoords = [], predHpSegments = [], xLabels = [];
+      const barsSvg = [], predUsageCoords = [], predSolarCoords = [], predHpSegments = [];
       let curHpSeg = [];
 
       for (let i = 0; i < numHrs; i++) {
         const h = startHr + i;
         const cx = padL + (i + 0.5) * slotW;
-        const singleBarW = hasHpData ? Math.max(3.5, slotW * 0.25) : Math.max(4, slotW * 0.34);
-        const barGap = 1.2;
-        const loadX = hasHpData ? cx - singleBarW * 1.5 - barGap : cx - singleBarW - 1;
-        const solarX = hasHpData ? cx - singleBarW * 0.5 : cx + 1;
+        const singleBarW = hasHpData ? Math.max(3.0, slotW * 0.25) : Math.max(4.0, slotW * 0.34);
+        const barGap = 1.0;
+        const loadX = hasHpData ? cx - singleBarW * 1.5 - barGap : cx - singleBarW - 0.8;
+        const solarX = hasHpData ? cx - singleBarW * 0.5 : cx + 0.8;
         const hpX = cx + singleBarW * 0.5 + barGap;
 
         const actU = actUsageArr[h] || 0, actS = actSolarArr[h] || 0, actH = actHpArr[h] || 0;
@@ -1387,17 +1763,17 @@ export function registerEnergyCard(shared) {
 
         if (h <= curHr && actU > 0.01) {
           const y = yForVal(actU), bh = padT + plotH - y;
-          barsSvg.push(`<rect x="${loadX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="${actU > predU * prog * 1.05 ? 'rgba(255, 82, 82, 0.68)' : 'rgba(0, 230, 118, 0.50)'}" />`);
+          barsSvg.push(`<rect x="${loadX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${actU > predU * prog * 1.05 ? 'rgba(255, 82, 82, 0.68)' : 'rgba(0, 230, 118, 0.50)'}" />`);
         }
         if (h <= curHr && actS > 0.005) {
           const y = yForVal(actS), bh = padT + plotH - y;
           const under = actS < predS * prog * 0.90;
-          barsSvg.push(`<rect x="${solarX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="${under ? 'rgba(121, 134, 203, 0.78)' : 'rgba(255, 213, 79, 0.85)'}" />`);
+          barsSvg.push(`<rect x="${solarX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${under ? 'rgba(121, 134, 203, 0.78)' : 'rgba(255, 213, 79, 0.85)'}" />`);
           if (bh >= 3) barsSvg.push(`<line x1="${solarX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(solarX + singleBarW).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${under ? '#9FA8DA' : '#00E676'}" stroke-width="2" />`);
         }
         if (hasHpData && h <= curHr && actH > 0.005) {
           const y = yForVal(actH), bh = padT + plotH - y;
-          barsSvg.push(`<rect x="${hpX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.8" fill="rgba(255, 112, 67, 0.85)" />`);
+          barsSvg.push(`<rect x="${hpX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="rgba(255, 112, 67, 0.85)" />`);
         }
 
         predUsageCoords.push(`${cx.toFixed(1)},${yForVal(predU).toFixed(1)}`);
@@ -1407,11 +1783,17 @@ export function registerEnergyCard(shared) {
           if (predHpArr[h] !== null) curHpSeg.push(`${cx.toFixed(1)},${yForVal(predHpArr[h]).toFixed(1)}`);
           else if (curHpSeg.length) { predHpSegments.push(curHpSeg); curHpSeg = []; }
         }
-        if (h % 3 === 2 || h === 23) {
-          xLabels.push(`<text x="${cx.toFixed(1)}" y="${H - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
-        }
       }
       if (curHpSeg.length) predHpSegments.push(curHpSeg);
+
+      const xLabels = [0, 4, 8, 12, 16, 20, 24].map((hr) => {
+        const x = (padL + (hr / 24) * plotW).toFixed(1);
+        const label = hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`;
+        return `<text x="${x}" y="${H - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${label}</text>`;
+      });
+
+      const nowX = (padL + ((curHr + hrFrac) / 24) * plotW).toFixed(1);
+      const nowLineSvg = `<line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.42)" stroke-width="1.2" stroke-dasharray="2 2" />`;
 
       const predHpLinesSvg = predHpSegments.map((seg) => {
         if (seg.length === 1) {
@@ -1435,7 +1817,7 @@ export function registerEnergyCard(shared) {
             ${gridSvg}${barsSvg.join('')}
             <polyline points="${predSolarCoords.join(' ')}" fill="none" stroke="#FFC107" stroke-width="1.8" stroke-dasharray="3 3" />
             <polyline points="${predUsageCoords.join(' ')}" fill="none" stroke="#42A5F5" stroke-width="2" />
-            ${predHpLinesSvg}${xLabels.join('')}
+            ${predHpLinesSvg}${nowLineSvg}${xLabels.join('')}
           </svg>
           <div class="chart-legend" style="margin-top:5px;">
             <span class="leg"><i style="background:rgba(0,230,118,0.65)"></i>Load (Under)</span>
@@ -1773,8 +2155,8 @@ export function registerEnergyCard(shared) {
       const l1Kw = Math.abs(this._readKw('phase_l1'));
       const l2Kw = Math.abs(this._readKw('phase_l2'));
       const l3Kw = Math.abs(this._readKw('phase_l3'));
-      const homeKw = this._readKw('home_power');
-      const maxPhaseKw = isThreePhase ? Math.max(l1Kw, l2Kw, l3Kw) : Math.abs(homeKw);
+      const demand = this._getDemandBreakdown();
+      const maxPhaseKw = isThreePhase ? Math.max(l1Kw, l2Kw, l3Kw) : Math.abs(demand.totalKw);
       const highPhase = maxPhaseKw > 5.5;
 
       const alerts = [];
@@ -1788,16 +2170,13 @@ export function registerEnergyCard(shared) {
         alerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Intelligent Octopus Slot Active</div><div class="alert-sub">On-Grid smart charge window running (100% target)</div></div></div>`);
       }
       if (highPhase) {
-        const phaseDetail = isThreePhase ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)` : `Total demand ${homeKw.toFixed(1)}kW approaching 7.0 kW On-Grid guard`;
+        const phaseDetail = isThreePhase ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)` : `Total demand ${demand.totalKw.toFixed(1)}kW approaching 7.0 kW On-Grid guard`;
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">High Phase Load (${maxPhaseKw.toFixed(1)} kW)</div><div class="alert-sub">${phaseDetail}</div></div></div>`);
       }
 
       const pvKw = Math.max(0, this._readKw('pv_power'));
-      const pvDaily = this._num('pv_daily', 0);
+      const solar = this._getSolarBreakdown();
       const battKw = this._readKw('battery_power');
-      const hpKw = Math.max(0, this._readKw('heat_pump_power'));
-      const evKw = Math.max(0, this._readKw('ev_power'));
-      const eddiKw = Math.max(0, this._readKw('eddi_power'));
       const gridKw = this._readKw('grid_power');
       const gridFlow = this._formatGridFlow(gridKw);
       const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
@@ -1831,17 +2210,26 @@ export function registerEnergyCard(shared) {
       const varCls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
       const varLbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
 
-      const demandSubParts = [];
-      if (this._st('heat_pump_power') && this._st('heat_pump_power').state !== 'unavailable') demandSubParts.push(`Heatpump <strong>${hpKw.toFixed(1)} kW</strong>`);
-      if (this._st('ev_power') && this._st('ev_power').state !== 'unavailable') demandSubParts.push(`EV <strong>${evKw.toFixed(1)} kW</strong>`);
-      if (eddiKw > 0.05) demandSubParts.push(`Eddi <strong>${eddiKw.toFixed(1)} kW</strong>`);
-
       const battFlowLabel = battKw > 0.03
         ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
         : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
 
-      const solarShimmer = this._buildPerformanceShimmer('solar', pvKw, this._getPredictedSolarSlotKw(), true, 'Solar');
-      const demandShimmer = this._buildPerformanceShimmer('demand', homeKw, this._getPredictedHomeDemandKw(), false, 'Home Demand');
+      const solarShimmer = this._buildPerformanceShimmer(
+        'solar',
+        pvKw,
+        this._getPredictedSolarSlotKw(),
+        true,
+        'Solar',
+        this._buildSolarTipSuffix(solar)
+      );
+      const demandShimmer = this._buildPerformanceShimmer(
+        'demand',
+        demand.householdKw,
+        this._getPredictedHouseholdDemandKw(),
+        false,
+        'Household Demand',
+        `Total Demand: ${demand.totalKw.toFixed(2)} kW`
+      );
       this._pendingShimmerRates = { solar: solarShimmer.rate, demand: demandShimmer.rate };
 
       return `
@@ -1876,13 +2264,15 @@ export function registerEnergyCard(shared) {
                 <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
                 <div class="stat-label">SOLAR</div>
                 <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
-                <div class="stat-sub" data-live="solar-sub">${pvDaily.toFixed(1)} kWh generated today</div>
+                <div class="demand-bar" data-live="solar-bar">${this._renderSolarBarHtml(solar)}</div>
+                <div class="demand-legend" data-live="solar-sub">${this._renderSolarLegendHtml(solar)}</div>
               </div>
               <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
                 <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
-                <div class="stat-label">HOME DEMAND</div>
-                <div class="stat-val blue" data-live="demand-val">${homeKw.toFixed(2)} kW</div>
-                <div class="stat-sub" data-live="demand-sub">${demandSubParts.length ? demandSubParts.join(' · ') : 'Base household load'}</div>
+                <div class="stat-label">TOTAL DEMAND</div>
+                <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
+                <div class="demand-bar" data-live="demand-bar">${this._renderDemandBarHtml(demand)}</div>
+                <div class="demand-legend" data-live="demand-sub">${this._renderDemandLegendHtml(demand)}</div>
               </div>
               <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
                 <div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div>
@@ -2246,7 +2636,7 @@ export function registerEnergyCard(shared) {
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
-          <style>${this._sharedStyles()}</style>
+          <style>${this._sharedStyles()}${this._demandTileStyles()}</style>
           <div class="card">
             <div class="header">
               <div class="brand"><div class="brand-badge">IQ</div><span>${title}</span></div>
