@@ -2,56 +2,77 @@
   "config": {
     "error": {
       "invalid_time_range": "Start time and end time cannot be identical.",
-      "no_days_selected": "Select at least one day of the week."
+      "no_days_selected": "Select at least one day of the week.",
+      "required_entity": "Please select an entity."
     },
     "step": {
       "user": {
-        "title": "GridIQ Core Telemetry & Supply Topology",
-        "description": "Select your primary battery, solar, grid, and home demand sensors, and choose whether your property uses single-phase or three-phase power.",
+        "title": "GridIQ System & Inverter Setup",
+        "description": "{detection_hint}",
+        "data": {
+          "inverter_backend": "Inverter / ESS Control Platform",
+          "phase_mode": "Electrical Supply Topology",
+          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
+          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
+          "override_gx_entities": "Review or override auto-detected Victron GX entities"
+        },
+        "data_description": {
+          "inverter_backend": "Choose Victron GX Integration to automatically discover and bind all battery, solar, grid, and ESS control entities from Home Assistant.",
+          "phase_mode": "Choose Three-Phase if you have separate L1/L2/L3 grid and load sensors — GridIQ sums them automatically for Total Grid Power and Total Home Demand while enforcing per-phase 7.0 kW overload protection.",
+          "enable_heat_pump": "Unlocks heat pump demand forecasting, battery quarantine, DHW cost optimization, and weather-compensated MPC flow control.",
+          "enable_off_grid_idle": "Allows the Victron VE.Bus relay to open (Inverter Only) during zero-export idle windows to eliminate trickle grid import.",
+          "override_gx_entities": "Leave OFF for zero-touch setup. Turn ON if you want to inspect or swap individual Victron GX telemetry or ESS control entities."
+        }
+      },
+      "inverter": {
+        "title": "Inverter, Battery & Grid Setup",
+        "description": "{detection_status}",
         "data": {
           "battery_soc": "Battery State of Charge (%)",
           "battery_power": "Battery Charge/Discharge Power",
           "pv_power": "Live Solar PV Power",
           "pv_daily": "Daily Solar PV Energy (kWh)",
           "grid_power": "Live Grid Power (Import/Export)",
-          "grid_import_daily": "Daily Grid Import Energy (kWh) (Optional)",
-          "grid_export_daily": "Daily Grid Export Energy (kWh) (Optional)",
           "home_power": "Total Home Demand Power",
-          "phase_mode": "Electrical Supply Topology",
-          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
-          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods"
+          "grid_power_l1": "Grid Power L1 (Import/Export)",
+          "grid_power_l2": "Grid Power L2 (Import/Export)",
+          "grid_power_l3": "Grid Power L3 (Import/Export)",
+          "phase_l1": "Phase L1 Load Power",
+          "phase_l2": "Phase L2 Load Power",
+          "phase_l3": "Phase L3 Load Power",
+          "gx_grid_setpoint_entity": "Victron GX ESS Grid Setpoint Entity (number)",
+          "gx_ess_min_soc_entity": "Victron GX ESS Minimum SoC Entity (number)",
+          "gx_vebus_mode_entity": "Victron GX VE.Bus Inverter Mode Entity (select)",
+          "modbus_hub": "Victron Modbus Hub Name",
+          "gx_slave_id": "GX System Modbus Slave ID (Default: 100)",
+          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID (Default: 227)",
+          "grid_switch_position": "VE.Bus Grid Switch Position Sensor / Select (Optional)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
-          "battery_power": "Instantaneous battery power in W or kW (+ charging, - discharging). Displayed on the GridIQ dashboard card.",
+          "battery_power": "Instantaneous battery power in W or kW (+ charging, - discharging).",
           "pv_power": "Total live solar generation across all arrays in W or kW.",
-          "pv_daily": "Cumulative daily solar generation (kWh, resets at midnight). Used by the adaptive Solcast damping engine when Solcast is configured.",
-          "grid_power": "Live net grid power in W or kW (+ importing from grid, - exporting to grid). Also drives billing fallback when daily grid meters are omitted.",
-          "grid_import_daily": "Cumulative daily grid import meter (kWh, resets at midnight). When mapped, native spend uses exact meter deltas; if blank, GridIQ integrates live Grid Power automatically.",
-          "grid_export_daily": "Cumulative daily grid export meter (kWh, resets at midnight). When mapped, native export rebate uses exact meter deltas; if blank, GridIQ integrates live Grid Power automatically.",
-          "home_power": "Total household AC consumption in W or kW (gross load before subtracting EV, heat pump, or diverter). Used to learn your 24-hour baseline demand curve.",
-          "phase_mode": "Choose Three-Phase if you have separate L1/L2/L3 load sensors to enforce per-phase 7.0 kW overload protection.",
-          "enable_heat_pump": "Unlocks heat pump demand forecasting, battery quarantine, DHW cost optimization, and weather-compensated MPC flow control.",
-          "enable_off_grid_idle": "Allows the Victron VE.Bus relay to open (Inverter Only) during zero-export idle windows to eliminate trickle grid import."
-        }
-      },
-      "three_phase": {
-        "title": "Three-Phase Load Monitoring",
-        "description": "Select individual phase power sensors to enforce per-phase overload protection (7.0 kW limit).",
-        "data": {
-          "phase_l1": "Phase L1 Power",
-          "phase_l2": "Phase L2 Power",
-          "phase_l3": "Phase L3 Power"
-        },
-        "data_description": {
-          "phase_l1": "Live AC load power on Phase L1 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded.",
-          "phase_l2": "Live AC load power on Phase L2 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded.",
-          "phase_l3": "Live AC load power on Phase L3 (W or kW). Automatically reconnects to grid if load exceeds 7.0 kW while islanded."
+          "pv_daily": "Cumulative daily solar generation (kWh, resets at midnight).",
+          "grid_power": "Live net grid power in W or kW (+ importing from grid, - exporting to grid). GridIQ integrates daily grid import and export kWh automatically.",
+          "home_power": "Total household AC consumption in W or kW (gross load before subtracting EV, heat pump, or diverter).",
+          "grid_power_l1": "Signed grid meter power on Phase L1 (+ import / - export). Automatically summed with L2 and L3 for Total Grid Power and daily energy billing.",
+          "grid_power_l2": "Signed grid meter power on Phase L2 (+ import / - export). Automatically summed with L1 and L3 for Total Grid Power and daily energy billing.",
+          "grid_power_l3": "Signed grid meter power on Phase L3 (+ import / - export). Automatically summed with L1 and L2 for Total Grid Power and daily energy billing.",
+          "phase_l1": "Live AC load power on Phase L1 (W or kW). Automatically summed with L2 and L3 for Total Home Demand.",
+          "phase_l2": "Live AC load power on Phase L2 (W or kW). Automatically summed with L1 and L3 for Total Home Demand.",
+          "phase_l3": "Live AC load power on Phase L3 (W or kW). Automatically summed with L1 and L2 for Total Home Demand.",
+          "gx_grid_setpoint_entity": "Victron GX ESS Grid Setpoint number entity (in Watts, +import / -export).",
+          "gx_ess_min_soc_entity": "Victron GX ESS Minimum SoC number entity (%).",
+          "gx_vebus_mode_entity": "Victron GX VE.Bus mode select entity (on / inverter_only / charger_only / off).",
+          "modbus_hub": "Name of your Victron Modbus TCP hub defined in Home Assistant's configuration.yaml (typically 'victron').",
+          "gx_slave_id": "Modbus Unit/Slave ID for your Victron Cerbo GX / Venus OS system registers (2700 Grid Setpoint, 2901 Min SoC). Default is 100.",
+          "vebus_slave_id": "Modbus Unit/Slave ID for your Victron VE.Bus MultiPlus/Quattro inverter (Register 33 Switch Position). Default is 227.",
+          "grid_switch_position": "Read-back sensor or select entity for VE.Bus switch position (Inverter Only / On)."
         }
       },
       "tariffs": {
-        "title": "Tariffs, Forecasts & Inverter Interface",
-        "description": "Map your solar forecast, dynamic tariff rate sensors, and Victron Modbus hub parameters.",
+        "title": "Tariffs, Forecasts & Load Exclusions",
+        "description": "Map your solar forecast, dynamic tariff rate sensors, billing overrides, and non-battery loads (EV / diverter).",
         "data": {
           "solcast_today": "Solcast PV Forecast Today (Optional)",
           "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
@@ -65,30 +86,7 @@
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
           "ev_power": "EV Charger Power (Optional)",
-          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
-          "modbus_hub": "Victron Modbus Hub Name",
-          "gx_slave_id": "GX System Modbus Slave ID (Default: 100)",
-          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID (Default: 227)",
-          "grid_switch_position": "VE.Bus Grid Switch Position Sensor (Optional)"
-        },
-        "data_description": {
-          "solcast_today": "Solcast forecast sensor containing today's hourly forecast attributes (e.g. sensor.solcast_pv_forecast_forecast_today). Leave blank if you do not use Solcast — native PV recording, adaptive damping, and forecast polling will automatically turn off.",
-          "solcast_tomorrow": "Solcast forecast sensor for tomorrow. Enables overnight charge planning and 48-hour strategy simulations.",
-          "solcast_poll_interval": "Optionally lets GridIQ call solcast_solar.update_forecasts on a schedule. Leave Disabled if your Solcast integration's built-in Auto-Update is enabled; ignored if Solcast Today is blank.",
-          "agile_import_rates": "Sensor holding half-hourly Agile import rate slots in its attributes (required only for Pure Agile strategy).",
-          "agile_export_rates": "Sensor holding half-hourly Agile export rate slots in its attributes (e.g. Octopus Agile Outgoing rates).",
-          "offpeak_schedule": "Optional external binary sensor or schedule for live billing override. Leave blank to rely purely on GridIQ's built-in Off-Peak Periods configured in the next step.",
-          "intelligent_dispatching": "Binary sensor that turns ON during dynamic off-peak EV smart-charging slots (e.g. Intelligent Octopus Go).",
-          "free_energy_calendar": "Calendar entity listing Free Electricity / Saving Session events. Triggers automatic grid charging during active events.",
-          "actual_spend_today": "Optional external GBP spend sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Electricity Spend.",
-          "actual_rebate_today": "Optional external GBP export earnings sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Electricity Rebate.",
-          "net_cost_today": "Optional external GBP net daily cost sensor if you prefer to display a third-party figure instead of GridIQ's native Daily Net Electricity Cost.",
-          "ev_power": "Live EV charger power (W or kW). Subtracted from Home Demand so EV charging does not skew your learned baseline household load profile.",
-          "eddi_power": "Live solar diverter power such as myenergi Eddi (W or kW). Subtracted from Home Demand so hot-water diversion does not distort your baseline load.",
-          "modbus_hub": "Name of your Victron Modbus TCP hub defined in Home Assistant's configuration.yaml (typically 'victron').",
-          "gx_slave_id": "Modbus Unit/Slave ID for your Victron Cerbo GX / Venus OS system registers (2700 Grid Setpoint, 2901 Min SoC). Default is 100.",
-          "vebus_slave_id": "Modbus Unit/Slave ID for your Victron VE.Bus MultiPlus/Quattro inverter (Register 33 Switch Position). Default is 227.",
-          "grid_switch_position": "Read-back sensor for VE.Bus Register 33 (2 = Inverter Only, 3 = On). Prevents redundant relay writes and verifies soft-stop switching."
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)"
         }
       },
       "offpeak_periods": {
@@ -116,7 +114,7 @@
       },
       "thermal": {
         "title": "Heat Pump & Thermal Envelope Modeling",
-        "description": "Select your heat pump model profile, weather forecast provider, and indoor/outdoor temperature sensors for thermal load prediction.",
+        "description": "Select your heat pump model profile, weather forecast provider, and indoor/outdoor temperature sensors.",
         "data": {
           "heatpump_model": "Heat Pump Model & COP Curve",
           "weather_entity": "Hourly Weather Forecast Entity (e.g. Open-Meteo)",
@@ -126,16 +124,6 @@
           "dhw_cylinder_temp": "Hot Water Cylinder Temperature Sensor (Optional)",
           "ebusd_prefix": "eBUSd MQTT Topic Prefix (Optional)",
           "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
-        },
-        "data_description": {
-          "heatpump_model": "Select your air-to-water heat pump model to apply calibrated COP/EER curves and minimum compressor modulation specs (you can also switch models anytime on the GridIQ Thermal card).",
-          "weather_entity": "Home Assistant weather entity providing hourly temperature forecasts for 24-hour heat-loss and COP prediction.",
-          "indoor_temp": "Whole-home or primary living-zone indoor temperature (°C) used for thermal decay calibration and MPC targets.",
-          "outdoor_temp": "Local outdoor ambient temperature (°C) used to compute live envelope heat loss and weather-compensation curves.",
-          "heat_pump_power": "Live electrical power draw of your heat pump (W or kW). Subtracted from Home Demand to isolate baseline household usage.",
-          "dhw_cylinder_temp": "Domestic hot water tank temperature (°C) used by the daily DHW cost optimizer and Legionella/boost scheduling.",
-          "ebusd_prefix": "Base MQTT topic prefix for Vaillant eBUSd commands (typically 'ebusd'). Leave blank if not controlling a heat pump via eBUSd.",
-          "room_temp_sensors": "Additional room temperature sensors averaged or monitored on the GridIQ thermal card."
         }
       }
     }
@@ -143,48 +131,61 @@
   "options": {
     "error": {
       "invalid_time_range": "Start time and end time cannot be identical.",
-      "no_days_selected": "Select at least one day of the week."
+      "no_days_selected": "Select at least one day of the week.",
+      "required_entity": "Select an entity (or toggle Auto-populate above and click Submit)."
     },
     "step": {
       "init": {
         "title": "Configure GridIQ Energy Controller",
-        "description": "Choose which section of GridIQ you want to update.",
+        "description": "Choose a section to configure. After clicking Submit on any page, you can return to this menu or save and close.",
         "menu_options": {
+          "inverter": "Inverter, Battery & Grid",
+          "tariffs": "Tariffs, Forecasts & Load Exclusions",
           "offpeak_periods": "Off-Peak Tariff Periods",
-          "tariffs": "Tariffs, Forecasts & Inverter Interface",
-          "core": "Core Telemetry & Supply Topology",
-          "thermal": "Heat Pump & Thermal Sensors"
+          "thermal": "Heat Pump & Thermal Modeling",
+          "save_and_close": "Save all changes & close"
         }
       },
-      "core": {
-        "title": "Reconfigure GridIQ Core Telemetry",
-        "description": "Update your primary battery, solar, grid, and home telemetry mappings or toggle optional modules.",
+      "section_saved": {
+        "title": "Section Updated",
+        "description": "Your changes have been staged. Would you like to configure another section or save and apply all changes now?",
+        "menu_options": {
+          "init": "Return to Configuration Menu",
+          "save_and_close": "Save & close"
+        }
+      },
+      "inverter": {
+        "title": "Inverter, Battery & Grid",
+        "description": "Configure your inverter backend, battery/solar/grid telemetry, supply topology, and ESS control entities. Toggle Auto-populate ON and click Submit to fill all Victron GX entities in-place.",
         "data": {
+          "inverter_backend": "Inverter / ESS Control Platform",
+          "rediscover_victron_gx": "Auto-populate all inverter, battery & grid entities from Victron GX on submit",
           "battery_soc": "Battery State of Charge (%)",
           "battery_power": "Battery Charge/Discharge Power",
           "pv_power": "Live Solar PV Power",
           "pv_daily": "Daily Solar PV Energy (kWh)",
           "grid_power": "Live Grid Power (Import/Export)",
-          "grid_import_daily": "Daily Grid Import Energy (kWh) (Optional)",
-          "grid_export_daily": "Daily Grid Export Energy (kWh) (Optional)",
           "home_power": "Total Home Demand Power",
+          "grid_power_l1": "Grid Power L1 (Import/Export)",
+          "grid_power_l2": "Grid Power L2 (Import/Export)",
+          "grid_power_l3": "Grid Power L3 (Import/Export)",
+          "phase_l1": "Phase L1 Load Power",
+          "phase_l2": "Phase L2 Load Power",
+          "phase_l3": "Phase L3 Load Power",
           "phase_mode": "Electrical Supply Topology",
-          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
-          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods"
-        }
-      },
-      "three_phase": {
-        "title": "Reconfigure Three-Phase Sensors",
-        "description": "Update your per-phase power sensors for 7.0 kW overload protection.",
-        "data": {
-          "phase_l1": "Phase L1 Power",
-          "phase_l2": "Phase L2 Power",
-          "phase_l3": "Phase L3 Power"
+          "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
+          "gx_grid_setpoint_entity": "Victron GX ESS Grid Setpoint Entity (number)",
+          "gx_ess_min_soc_entity": "Victron GX ESS Minimum SoC Entity (number)",
+          "gx_vebus_mode_entity": "Victron GX VE.Bus Inverter Mode Entity (select)",
+          "modbus_hub": "Victron Modbus Hub Name",
+          "gx_slave_id": "GX System Modbus Slave ID",
+          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID",
+          "grid_switch_position": "VE.Bus Grid Switch Position Sensor / Select (Optional)"
         }
       },
       "tariffs": {
-        "title": "Reconfigure Tariffs & Inverter Interface",
-        "description": "Update solar forecast feeds, tariff triggers, load-exclusion sensors, and Victron Modbus settings.",
+        "title": "Tariffs, Forecasts & Load Exclusions",
+        "description": "Update solar forecast feeds, tariff triggers, billing overrides, and EV/diverter power sensors.",
         "data": {
           "solcast_today": "Solcast PV Forecast Today (Optional)",
           "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
@@ -198,16 +199,12 @@
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
           "ev_power": "EV Charger Power (Optional)",
-          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
-          "modbus_hub": "Victron Modbus Hub Name",
-          "gx_slave_id": "GX System Modbus Slave ID",
-          "vebus_slave_id": "VE.Bus Inverter Modbus Slave ID",
-          "grid_switch_position": "VE.Bus Grid Switch Position Sensor (Optional)"
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)"
         }
       },
       "offpeak_periods": {
         "title": "Off-Peak Tariff Periods",
-        "description": "Add or remove off-peak charging windows, then choose 'Save off-peak periods' and click Submit.\n\nCurrent periods:\n{periods}",
+        "description": "Add or remove off-peak charging windows, then choose an action and click Submit.\n\nCurrent periods:\n{periods}",
         "data": {
           "period_action": "Action"
         }
@@ -229,9 +226,10 @@
         }
       },
       "thermal": {
-        "title": "Reconfigure Heat Pump & Thermal Sensors",
-        "description": "Update heat pump model profile, weather forecast, indoor/outdoor temperature, and eBUSd settings.",
+        "title": "Heat Pump & Thermal Modeling",
+        "description": "Enable or disable heat pump modeling and update your heat pump profile, weather forecast, and temperature sensors.",
         "data": {
+          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
           "heatpump_model": "Heat Pump Model & COP Curve",
           "weather_entity": "Hourly Weather Forecast Entity",
           "indoor_temp": "Average Indoor Temperature Sensor",
