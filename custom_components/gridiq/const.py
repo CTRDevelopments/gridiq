@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.3.7"
+VERSION = "0.4.0"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -11,6 +11,11 @@ STORAGE_VERSION = 1
 
 PHASE_SINGLE = "single_phase"
 PHASE_THREE = "three_phase"
+
+# Inverter / ESS Control Backends
+INVERTER_BACKEND_VICTRON_GX = "victron_gx"
+INVERTER_BACKEND_MODBUS = "victron_modbus"
+INVERTER_BACKEND_GENERIC = "generic_manual"
 
 STRATEGIES: list[str] = [
     "Go + Agile Export (Hybrid)",
@@ -30,7 +35,8 @@ SOLCAST_POLL_HOURLY_DAYLIGHT = "60m_daylight"
 SOLCAST_POLL_2H_DAYLIGHT = "120m_daylight"
 SOLCAST_POLL_4H_DAYLIGHT = "240m_daylight"
 
-# Config Flow / Options Flow Keys — Core Telemetry
+# Config Flow / Options Flow Keys — Core Telemetry & Backend
+CONF_INVERTER_BACKEND = "inverter_backend"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_BATTERY_POWER = "battery_power"
 CONF_PV_POWER = "pv_power"
@@ -47,6 +53,9 @@ CONF_ENABLE_OFF_GRID_IDLE = "enable_off_grid_idle"
 CONF_PHASE_L1 = "phase_l1"
 CONF_PHASE_L2 = "phase_l2"
 CONF_PHASE_L3 = "phase_l3"
+CONF_GRID_POWER_L1 = "grid_power_l1"
+CONF_GRID_POWER_L2 = "grid_power_l2"
+CONF_GRID_POWER_L3 = "grid_power_l3"
 
 # Tariffs, Forecasts & Inverter Interface
 CONF_SOLCAST_TODAY = "solcast_today"
@@ -63,6 +72,13 @@ CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
 CONF_NET_COST_TODAY = "net_cost_today"
 CONF_EV_POWER = "ev_power"
 CONF_EDDI_POWER = "eddi_power"
+
+# Victron GX Core Integration Control Entities
+CONF_GX_GRID_SETPOINT_ENTITY = "gx_grid_setpoint_entity"
+CONF_GX_MIN_SOC_ENTITY = "gx_ess_min_soc_entity"
+CONF_GX_VEBUS_MODE_ENTITY = "gx_vebus_mode_entity"
+
+# Victron Modbus TCP Fallback Settings
 CONF_MODBUS_HUB = "modbus_hub"
 CONF_GX_SLAVE_ID = "gx_slave_id"
 CONF_VEBUS_SLAVE_ID = "vebus_slave_id"
