@@ -18,6 +18,7 @@ export const GRIDIQ_DEFAULTS = {
     grid_import_daily: '',
     grid_export_daily: 'sensor.daily_energy_to_grid',
     grid_switch_position: 'sensor.grid_switch_position',
+    grid_switch_debug: '',
     home_power: 'sensor.home_power_consumption_kw',
     daily_usage_hourly: 'sensor.daily_energy_hourly_usage',
     solcast_today: 'sensor.solcast_pv_forecast_forecast_today',
@@ -308,8 +309,18 @@ export class GridIQBaseElement extends HTMLElement {
   _num(key, fallback = 0) {
     const s = this._st(key);
     if (!s || s.state === 'unknown' || s.state === 'unavailable') return fallback;
-    const v = parseFloat(String(s.state).replace(/[£$€°C]/g, ''));
-    return Number.isFinite(v) ? v : fallback;
+    const rawStr = String(s.state).trim();
+    const v = parseFloat(rawStr.replace(/[£$€°C]/g, ''));
+    if (Number.isFinite(v)) return v;
+
+    if (key === 'grid_switch_position') {
+      const norm = rawStr.toLowerCase();
+      if (norm.includes('inverter') || norm.includes('off_grid') || norm.includes('off-grid')) return 2;
+      if (norm.includes('charger')) return 1;
+      if (norm === 'on' || norm.includes('on_grid') || norm.includes('on-grid')) return 3;
+      if (norm === 'off') return 4;
+    }
+    return fallback;
   }
 
   _rawNum(entityId, fallback = 0) {
