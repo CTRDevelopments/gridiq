@@ -24,9 +24,18 @@ from .const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
     CONF_EDDI_POWER,
+    CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_EV1_PLUGGED_ENTITY,
+    CONF_EV1_SOC_ENTITY,
+    CONF_EV1_TRACKER_ENTITY,
+    CONF_EV2_PLUGGED_ENTITY,
+    CONF_EV2_SOC_ENTITY,
+    CONF_EV2_TRACKER_ENTITY,
+    CONF_EV_DISPLAY_CONTROL_SENSOR,
     CONF_EV_POWER,
+    CONF_EV_STATUS_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
@@ -54,6 +63,9 @@ from .const import (
     DEFAULT_DESIGN_HTC,
     DEFAULT_DHW_SETPOINT,
     DEFAULT_DHW_VOLUME_L,
+    DEFAULT_EV_BOOST_AMPS,
+    DEFAULT_EV_SOLAR_BUFFER_SOC,
+    DEFAULT_EV_TARGET_SOC,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_HEATING_CURVE,
     DEFAULT_HEATPUMP_MODEL,
@@ -72,6 +84,7 @@ from .const import (
     DEFAULT_TARGET_TEMP_DAY,
     DEFAULT_TARGET_TEMP_OFFPEAK,
     DOMAIN,
+    EV_MODES,
     PHASE_THREE,
     ROOM_MOD_MODES,
     SOLCAST_POLL_2H_DAYLIGHT,
@@ -141,7 +154,7 @@ def _extract_tomorrow_rates_signature(
 
 
 class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
-    """Coordinates telemetry, forecasting engines, and inverter/heat-pump dispatch."""
+    """Coordinates telemetry, forecasting engines, and inverter/heat-pump/EV dispatch."""
 
     def __init__(
         self,
@@ -163,11 +176,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._dispatch_lock = asyncio.Lock()
         self._billing_lock = asyncio.Lock()
         self._sim_lock = asyncio.Lock()
+        self._ev_lock = asyncio.Lock()
         self._overload_guard_active: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
         self._last_drift_replan_ts: datetime.datetime | None = None
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
         self._kill_switch_parked: bool = False
+
+        # EV engine runtime timers/flags
+        self._ev_last_tick_ts: datetime.datetime | None = None
+        self._ev_connected_since_ts: datetime.datetime | None = None
+        self._ev_last_current_write_ts: datetime.datetime | None = None
+        self._ev_solar_low_since_ts: datetime.datetime | None = None
+        self._ev_overload_paused_ts: datetime.datetime | None = None
+        self._ev_iog_paused_for_solar: bool = False
+        self._ev_last_power_active: bool = False
+
+        # Shared Free Energy session grid-import baseline (covers house battery + EV together)
+        self._free_session_key: str | None = None
+        self._free_session_start_import_kwh: float = 0.0
 
         stored_htc = float(self.storage.data.get("home_htc", DEFAULT_DESIGN_HTC))
         stored_design_htc = float(self.storage.data.get("design_htc", stored_htc))
@@ -209,6 +236,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "decay_cal_armed": False,
             "cal_test_active": False,
             "damping_write_enable": False,
+            # EV Controls
+            "ev_automation_enable": True,
+            "ev_display_control": True,
+            "ev_allow_iog_solar": True,
+            "ev_mode": EV_MODES[0],
+            "ev_vehicle_override": "Auto-Detect",
+            "ev_boost_amps": float(DEFAULT_EV_BOOST_AMPS),
+            "ev_solar_buffer_soc": DEFAULT_EV_SOLAR_BUFFER_SOC,
+            "ev_phase_limit_kw": 11.0,
+            "ev1_target_soc": DEFAULT_EV_TARGET_SOC,
+            "ev2_target_soc": DEFAULT_EV_TARGET_SOC,
+            # Core Selects & Numbers
             "tariff_strategy": STRATEGIES[0],
             "victron_mode": "3 - On",
             "ess_min_soc": "10%",
@@ -366,6 +405,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "solar_calibrator_attrs": {},
             "dhw_result": "£0.00",
             "dhw_result_attrs": {},
+            # EV outputs
+            "ev_status": "Disconnected",
+            "ev_status_attrs": {},
+            "ev_detected_vehicle": "Disconnected",
+            "ev_session_cost_gbp": 0.0,
+            "ev_iog_smart_hours": 0.0,
         }
 
     @property
@@ -400,6 +445,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self.config.get(CONF_ENABLE_HEAT_PUMP, False))
 
     @property
+    def ev_enabled(self) -> bool:
+        """Return True if EV charging & smart tariff coordination module is enabled."""
+        return bool(self.config.get(CONF_ENABLE_EV, False))
+
+    @property
     def solcast_enabled(self) -> bool:
         """Return True when a Solcast Today forecast sensor is configured."""
         return bool(self.get_entity_id(CONF_SOLCAST_TODAY))
@@ -408,6 +458,21 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def solcast_poll_interval(self) -> str:
         """Return configured Solcast forecast polling schedule."""
         return str(self.config.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED))
+
+    def get_free_energy_session_import_kwh(
+        self, session_start_dt: datetime.datetime
+    ) -> float:
+        """Return total grid import kWh (house + EV combined) drawn during active Free Energy session."""
+        self._integrate_grid_energy_sample()
+        curr_imp = float(self.get_energy_kwh(CONF_GRID_IMPORT_DAILY) or 0.0)
+        key = session_start_dt.isoformat()
+        if self._free_session_key != key:
+            self._free_session_key = key
+            self._free_session_start_import_kwh = curr_imp
+        if curr_imp < self._free_session_start_import_kwh:
+            # Midnight rollover inside session
+            self._free_session_start_import_kwh = 0.0
+        return round(max(0.0, curr_imp - self._free_session_start_import_kwh), 3)
 
     # -------------------------------------------------------------------------
     # SAFE ENTITY TELEMETRY READERS
@@ -714,7 +779,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         store = self.storage.data
         now = dt_util.now().replace(tzinfo=None)
 
-        # 1. Solar Damping (24h multipliers 0.0-1.0)
         if solar_damping_factors is not None:
             current_damp = (
                 store.get("solar_damping_factors")
@@ -738,7 +802,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data["adaptivedamping_attrs"] = damp_attrs
             seeded["solar_damping_factors"] = new_damp
 
-        # 2. 24-Hour Household Load Profile (kWh/hr) with rolling-history backfill
         if hourly_load_profile is not None:
             current_load = store.get("hourly_load_profile", [1.0] * 24)
             new_load = self._parse_hourly_seed(
@@ -771,7 +834,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data["daily_usage_attrs"] = daily_attrs
             seeded["hourly_load_profile"] = new_load
 
-        # 3. Thermal Time Constant (Tau, hours)
         if thermal_tau_hours is not None:
             tau_val = round(max(5.0, min(250.0, float(thermal_tau_hours))), 1)
             store["home_tau"] = tau_val
@@ -781,7 +843,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data["home_thermal_mass"] = round((tau_val * cur_htc) / 1000.0, 2)
             seeded["thermal_tau_hours"] = tau_val
 
-        # 4. Passive Solar Gain Coefficient (W/kW)
         if solar_gain_coeff is not None:
             gamma_val = round(max(0.0, min(2000.0, float(solar_gain_coeff))), 1)
             store["solar_gain_gamma"] = gamma_val
@@ -790,7 +851,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.data["solar_calibrator_status"] = "Seeded"
             seeded["solar_gain_coeff"] = gamma_val
 
-        # 5. Design HTC (W/K)
         if design_htc is not None:
             htc_val = round(max(20.0, min(1500.0, float(design_htc))), 1)
             store["design_htc"] = htc_val
@@ -885,7 +945,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 1d. Agile tomorrow rate-arrival listener (seed existing signatures so startup doesn't double-run)
+        # 1d. Agile tomorrow rate-arrival listener
         agile_rate_eids = [
             eid
             for eid in (
@@ -942,6 +1002,43 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     )
                 )
 
+        # 1f. Passive EV power transition trigger (triggers export freeze when EV starts/stops)
+        ev_pwr_eid = self.get_entity_id(CONF_EV_POWER)
+        if ev_pwr_eid:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, [ev_pwr_eid], self._handle_ev_power_trigger
+                )
+            )
+
+        # 1g. Optional EV Controller listeners & 30s control/polling cadence
+        if self.ev_enabled:
+            ev_watch_eids = [
+                eid
+                for eid in (
+                    self.get_entity_id(CONF_EV_STATUS_ENTITY),
+                    self.get_entity_id(CONF_EV_DISPLAY_CONTROL_SENSOR),
+                    self.get_entity_id(CONF_EV1_PLUGGED_ENTITY),
+                    self.get_entity_id(CONF_EV2_PLUGGED_ENTITY),
+                    self.get_entity_id(CONF_EV1_SOC_ENTITY),
+                    self.get_entity_id(CONF_EV2_SOC_ENTITY),
+                    self.get_entity_id(CONF_EV1_TRACKER_ENTITY),
+                    self.get_entity_id(CONF_EV2_TRACKER_ENTITY),
+                )
+                if eid
+            ]
+            if ev_watch_eids:
+                self._unsubs.append(
+                    async_track_state_change_event(
+                        self.hass, ev_watch_eids, self._handle_ev_state_trigger
+                    )
+                )
+            self._unsubs.append(
+                async_track_time_interval(
+                    self.hass, self._handle_ev_tick, datetime.timedelta(seconds=30)
+                )
+            )
+
         # 2a. Clock-aligned 5-minute usage integration, PV snapshot, billing & dispatch loop
         self._unsubs.append(
             async_track_time_change(
@@ -952,8 +1049,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
-        # 2b. 1-minute pre-connect lookahead (:29:00 and :59:00) so Off-Grid -> On-Grid
-        #     sync completes before a scheduled :30 or :00 export/charge slot begins.
+        # 2b. 1-minute pre-connect lookahead (:29:00 and :59:00)
         self._unsubs.append(
             async_track_time_change(
                 self.hass,
@@ -971,7 +1067,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
         # 4 & 7. Dynamic Pre-Off-Peak (-15 min) & Post-Off-Peak (+6 min) triggers
-        #        derived directly from the user's configured Off-Peak Tariff Periods
         offpeak_windows = get_offpeak_windows(self)
         pre_times: set[tuple[int, int]] = set()
         post_times: set[tuple[int, int]] = set()
@@ -1010,7 +1105,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 5. Daily 11:36 Midday Replan (post-11:30 Solcast poll & pre-spike Peak Top-Up window)
+        # 5. Daily 11:36 Midday Replan
         self._unsubs.append(
             async_track_time_change(
                 self.hass, self._handle_midday_jobs, hour=11, minute=36, second=0
@@ -1105,6 +1200,30 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data(self.data)
 
     @callback
+    def _handle_ev_power_trigger(self, event: Event) -> None:
+        """React when EV charging starts or stops (>0.5 kW) so main dispatcher freezes/resumes export."""
+        ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
+        is_active = ev_kw >= 0.5
+        if is_active != self._ev_last_power_active:
+            self._ev_last_power_active = is_active
+            if self.controls.get("dispatcher_enable", True):
+                self.hass.async_create_task(self.async_run_dispatcher())
+
+    @callback
+    def _handle_ev_state_trigger(self, event: Event) -> None:
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        if old_state is not None and old_state.state == new_state.state:
+            return
+        self.hass.async_create_task(self.async_run_ev_controller())
+
+    @callback
+    def _handle_ev_tick(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_run_ev_controller())
+
+    @callback
     def _handle_solcast_poll(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self.async_poll_solcast_forecasts())
 
@@ -1124,6 +1243,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._overload_guard_active = True
                 self._last_phase_dispatch_ts = now
                 self.hass.async_create_task(self.async_run_dispatcher())
+                if self.ev_enabled:
+                    self.hass.async_create_task(self.async_run_ev_controller())
         elif self._overload_guard_active and max_phase_kw < _PHASE_OVERLOAD_CLEAR_KW:
             self._overload_guard_active = False
             self._last_phase_dispatch_ts = now
@@ -1178,6 +1299,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_tariff_change_cycle(self) -> None:
         await self.async_update_billing(settle_previous_rates=True)
         await self.async_run_dispatcher()
+        if self.ev_enabled:
+            await self.async_run_ev_controller()
 
     async def _async_drift_replan_cycle(self) -> None:
         if self.data.get("simulator_attrs", {}).get("test_override_active", False):
@@ -1207,6 +1330,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_record_hourly_usage()
         await self.async_update_billing()
         await self.async_run_dispatcher()
+        if self.ev_enabled:
+            await self.async_run_ev_controller()
         self.async_set_updated_data(self.data)
 
     async def _async_midnight_cycle(self) -> None:
@@ -1259,6 +1384,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
         await self.async_run_dispatcher()
+        if self.ev_enabled:
+            await self.async_run_ev_controller()
         return self.data
 
     # -------------------------------------------------------------------------
@@ -1327,6 +1454,34 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # -------------------------------------------------------------------------
     # ENGINE HOOKS (DELEGATE TO engines/*.py)
     # -------------------------------------------------------------------------
+    async def async_run_ev_controller(self) -> None:
+        """Execute EV smart charging, vehicle detection, and 3-phase overload controller."""
+        if not self.ev_enabled:
+            return
+        async with self._ev_lock:
+            try:
+                from .engines.ev_engine import async_run_ev_controller as ev_run
+
+                await ev_run(self)
+            except ImportError:
+                _LOGGER.debug("GridIQ EV engine module not yet installed")
+            self.async_set_updated_data(self.data)
+
+    async def async_refresh_ev_vehicles(
+        self, *, only_home: bool = False, reason: str = "manual"
+    ) -> None:
+        """Trigger vehicle wake & force-refresh buttons asynchronously in the background."""
+        if not self.ev_enabled:
+            return
+        try:
+            from .engines.ev_engine import async_refresh_ev_vehicles as ev_refresh
+
+            self.hass.async_create_task(
+                ev_refresh(self, only_home=only_home, reason=reason)
+            )
+        except ImportError:
+            _LOGGER.debug("GridIQ EV engine module not yet installed")
+
     async def async_poll_solcast_forecasts(self, force: bool = False) -> None:
         """Poll fresh forecasts from the Solcast integration when scheduled."""
         if not self.solcast_enabled:
