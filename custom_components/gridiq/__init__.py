@@ -27,7 +27,19 @@ from .const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_EDDI_POWER,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CHARGER_BACKEND,
+    CONF_EV_CURRENT_LIMIT_ENTITY,
+    CONF_EV_DISPLAY_CONTROL_SENSOR,
+    CONF_EV_MODE_ENTITY,
+    CONF_EV_PHASE_MODE,
     CONF_EV_POWER,
+    CONF_EV_POWER_L1,
+    CONF_EV_POWER_L2,
+    CONF_EV_POWER_L3,
+    CONF_EV_SESSION_ENERGY_ENTITY,
+    CONF_EV_STATUS_ENTITY,
+    CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
@@ -39,6 +51,7 @@ from .const import (
     CONF_HOME_POWER,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
+    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
     CONF_NET_COST_TODAY,
     CONF_OFFPEAK_SCHEDULE,
     CONF_OUTDOOR_TEMP,
@@ -53,7 +66,10 @@ from .const import (
     DEFAULT_DESIGN_HTC,
     DEFAULT_HEATPUMP_MODEL,
     DOMAIN,
+    EV_BACKEND_VICTRON_GX,
+    EV_WIRING_AC_OUT,
     FRONTEND_SCRIPT_URL,
+    PHASE_THREE,
     VERSION,
 )
 from .coordinator import GridIQCoordinator
@@ -76,7 +92,7 @@ _LEGACY_HOUR_HELPER_NAMES: tuple[str, ...] = (
     "12pm", "1pm", "2pm", "3pm", "4pm", "5pm", "6pm", "7pm", "8pm", "9pm", "10pm", "11pm",
 )
 
-# Maps config_flow keys directly to gridiq-card.js entity keys
+# Maps config_flow keys directly to GridIQ frontend card entity keys
 _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_BATTERY_SOC: "battery_soc",
     CONF_BATTERY_POWER: "battery_power",
@@ -102,13 +118,24 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_ACTUAL_REBATE_TODAY: "actual_rebate_today",
     CONF_FREE_ENERGY_CALENDAR: "free_energy_calendar",
     CONF_INTELLIGENT_DISPATCHING: "intelligent_dispatching",
+    CONF_INTELLIGENT_SMART_CHARGE_SWITCH: "intelligent_smart_charge_switch",
     CONF_OFFPEAK_SCHEDULE: "octopus_off_peak",
     CONF_INDOOR_TEMP: "indoor_temp",
     CONF_OUTDOOR_TEMP: "outdoor_temp",
     CONF_DHW_CYLINDER_TEMP: "dhw_cylinder_temp",
+    # EV Charger Hardware Telemetry & Controls
+    CONF_EV_STATUS_ENTITY: "ev_charger_status",
+    CONF_EV_SESSION_ENERGY_ENTITY: "ev_session_energy",
+    CONF_EV_POWER_L1: "ev_power_l1",
+    CONF_EV_POWER_L2: "ev_power_l2",
+    CONF_EV_POWER_L3: "ev_power_l3",
+    CONF_EV_CHARGE_SWITCH_ENTITY: "ev_charge_switch",
+    CONF_EV_CURRENT_LIMIT_ENTITY: "ev_current_limit",
+    CONF_EV_MODE_ENTITY: "ev_charger_mode",
+    CONF_EV_DISPLAY_CONTROL_SENSOR: "ev_display_control_sensor",
 }
 
-# Maps native integration unique_id suffixes to gridiq-card.js entity keys
+# Maps native integration unique_id suffixes to GridIQ frontend card entity keys
 _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Sensors
     "total_home_power": "home_power",
@@ -138,6 +165,11 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "solar_gain_coefficient": "solar_gain_coeff",
     "solar_calibrator_status": "solar_calibrator_status",
     "dhw_optimization_result": "dhw_result",
+    # EV Sensors
+    "ev_charging_status": "ev_status_sensor",
+    "ev_detected_vehicle": "ev_detected_vehicle",
+    "ev_session_cost": "ev_session_cost",
+    "ev_iog_smart_hours": "ev_iog_smart_hours",
     # Switches
     "dispatcher": "dispatcher_enable",
     "off_grid_idle": "off_grid_idle_enable",
@@ -150,6 +182,10 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "dhw_auto_schedule": "dhw_auto_schedule",
     "solar_calibration_armed": "solar_cal_armed",
     "thermal_decay_armed": "decay_cal_armed",
+    # EV Switches
+    "ev_automation_enable": "ev_automation_enable",
+    "ev_display_control": "ev_display_control",
+    "ev_allow_iog_solar": "ev_allow_iog_solar",
     # Numbers
     "battery_size": "battery_capacity",
     "end_of_day_min_soc": "min_target_soc",
@@ -179,6 +215,12 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "dhw_volume": "dhw_volume",
     "solar_cal_alpha": "solar_cal_alpha",
     "design_htc": "design_htc",
+    # EV Numbers
+    "ev_boost_amps": "ev_boost_amps",
+    "ev_solar_buffer_soc": "ev_solar_buffer_soc",
+    "ev_phase_limit_kw": "ev_phase_limit_kw",
+    "ev1_target_soc": "ev1_target_soc",
+    "ev2_target_soc": "ev2_target_soc",
     # Selects
     "tariff_strategy": "tariff_strategy",
     "victron_mode": "victron_mode",
@@ -186,6 +228,9 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "heatpump_model": "heatpump_model",
     "hp_room_temp_mod": "hp_room_mod",
     "eddi_boost_target": "eddi_boost_target",
+    # EV Selects
+    "ev_mode": "ev_mode",
+    "ev_vehicle_override": "ev_vehicle_override",
     # Buttons
     "dispatch_now": "btn_dispatch_now",
     "calc_target": "btn_calc_target",
@@ -209,6 +254,8 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "predict_heatpump_load",
     "optimize_dhw",
     "boost_dhw",
+    "run_ev_controller",
+    "refresh_ev_vehicles",
     "seed_models",
     "seed_load_profile",
     "seed_calibration_history",
@@ -361,9 +408,15 @@ def _ws_get_config(
             "inverter_backend": coordinator.inverter_backend,
             "offpeak_windows": get_offpeak_windows(coordinator),
             "heatpump_profile": get_profile_summary(active_hp_model),
+            "ev_meta": {
+                "charger_backend": str(cfg.get(CONF_EV_CHARGER_BACKEND, EV_BACKEND_VICTRON_GX)),
+                "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
+                "phase_mode": str(cfg.get(CONF_EV_PHASE_MODE, PHASE_THREE)),
+            },
             "features": {
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
+                "ev": coordinator.ev_enabled,
                 "off_grid_idle": bool(cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
                 "solcast": coordinator.solcast_enabled,
             },
@@ -399,7 +452,6 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
             [StaticPathConfig(frontend_base_url, str(frontend_dir), cache_headers=False)]
         )
     except RuntimeError:
-        # Static path already registered on reload
         pass
 
     versioned_url = f"{FRONTEND_SCRIPT_URL}?v={VERSION}"
@@ -476,6 +528,17 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_dhw_boost(call: ServiceCall) -> None:
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
             await coordinator.async_trigger_dhw_boost()
+
+    async def handle_ev_run(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_run_ev_controller()
+
+    async def handle_ev_refresh(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_refresh_ev_vehicles(
+                only_home=bool(call.data.get("only_home", False)),
+                reason="manual",
+            )
 
     async def handle_seed_models(call: ServiceCall) -> None:
         """Seed solar damping, hourly usage profile, thermal Tau, solar gain, and/or HTC."""
@@ -630,6 +693,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "predict_heatpump_load": (handle_hp_predict, None),
         "optimize_dhw": (handle_dhw_sim, None),
         "boost_dhw": (handle_dhw_boost, None),
+        "run_ev_controller": (handle_ev_run, None),
+        "refresh_ev_vehicles": (handle_ev_refresh, None),
         "seed_models": (handle_seed_models, SEED_MODELS_SCHEMA),
         "seed_load_profile": (handle_seed_load_profile, None),
         "seed_calibration_history": (handle_seed_calibration_history, None),
