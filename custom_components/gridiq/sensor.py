@@ -12,7 +12,13 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -29,6 +35,7 @@ class GridIQSensorDescription(SensorEntityDescription):
     attrs_key: str | None = None
     requires_hp: bool = False
     requires_solcast: bool = False
+    requires_ev: bool = False
 
 
 SENSORS: tuple[GridIQSensorDescription, ...] = (
@@ -219,6 +226,44 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         value_key="daily_net_electricity_cost_gbp",
         attrs_key="daily_net_electricity_cost_attrs",
     ),
+    # Conditional EV Charging Sensors
+    GridIQSensorDescription(
+        key="ev_charging_status",
+        name="EV Charging Status",
+        icon="mdi:ev-station",
+        value_key="ev_status",
+        attrs_key="ev_status_attrs",
+        requires_ev=True,
+    ),
+    GridIQSensorDescription(
+        key="ev_detected_vehicle",
+        name="EV Detected Vehicle",
+        icon="mdi:car-electric",
+        value_key="ev_detected_vehicle",
+        requires_ev=True,
+    ),
+    GridIQSensorDescription(
+        key="ev_session_cost",
+        name="EV Session Cost",
+        icon="mdi:currency-gbp",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        state_class=SensorStateClass.TOTAL,
+        suggested_display_precision=2,
+        value_key="ev_session_cost_gbp",
+        requires_ev=True,
+    ),
+    GridIQSensorDescription(
+        key="ev_iog_smart_hours",
+        name="EV IOG Smart Hours Used",
+        icon="mdi:clock-check-outline",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="ev_iog_smart_hours",
+        requires_ev=True,
+    ),
     # Conditional Heat Pump & Thermal Sensors
     GridIQSensorDescription(
         key="active_target_temperature",
@@ -313,6 +358,7 @@ async def async_setup_entry(
         for desc in SENSORS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_solcast or coordinator.solcast_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
     ]
     async_add_entities(entities)
 
@@ -347,6 +393,9 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
             "forecast",
             "hourly_forecast",
             "recent_runs",
+            "planned_dispatches",
+            "completed_dispatches",
+            "vehicles",
         }
     )
 
