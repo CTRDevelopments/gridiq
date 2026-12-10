@@ -1,1 +1,323 @@
-thing
+"""Base contracts, capability flags, telemetry models, and dispatch intents for GridIQ."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import asdict, dataclass, field
+from enum import StrEnum
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+
+class InverterIntentType(StrEnum):
+    """Hardware-agnostic operating intents for an inverter / ESS."""
+
+    SELF_USE = "self_use"
+    HOLD_BATTERY = "hold_battery"
+    FORCE_CHARGE = "force_charge"
+    FORCE_EXPORT = "force_export"
+    ISLAND_OFF_GRID = "island_off_grid"
+    SAFE_PARK = "safe_park"
+
+
+class ChargerState(StrEnum):
+    """Canonical EV charger connection and charging states."""
+
+    DISCONNECTED = "disconnected"
+    CONNECTED_IDLE = "connected_idle"
+    CHARGING = "charging"
+    CHARGED = "charged"
+    FAULT = "fault"
+    UNKNOWN = "unknown"
+
+
+class ChargerIntentType(StrEnum):
+    """Hardware-agnostic control intents for an EV charger."""
+
+    STOP = "stop"
+    START = "start"
+    SET_CURRENT = "set_current"
+    SET_DISPLAY_LOCK = "set_display_lock"
+
+
+class VehiclePlugState(StrEnum):
+    """Canonical plug-in state reported by a vehicle integration."""
+
+    PLUGGED = "plugged"
+    UNPLUGGED = "unplugged"
+    UNKNOWN = "unknown"
+
+
+class VehicleLocationState(StrEnum):
+    """Canonical geofence presence state for a vehicle."""
+
+    HOME = "home"
+    AWAY = "away"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class InverterCapabilities:
+    """Feature flags advertised by an inverter adapter."""
+
+    supports_direct_export_kw: bool = False
+    supports_direct_charge_kw: bool = False
+    supports_hold_mode: bool = False
+    supports_min_soc_write: bool = False
+    supports_island_mode: bool = False
+    supports_three_phase: bool = False
+    supports_split_grid_sensors: bool = False
+    requires_keepalive_refresh: bool = False
+    min_soc_step_pct: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize capabilities for WebSocket / frontend exposure."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ChargerCapabilities:
+    """Feature flags and electrical limits advertised by an EV charger adapter."""
+
+    supports_current_modulation: bool = False
+    supports_display_lock: bool = False
+    supports_phase_switching: bool = False
+    supports_three_phase: bool = False
+    min_amps: int = 6
+    max_amps: int = 32
+    amp_step: int = 1
+    min_write_interval_s: float = 15.0
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize capabilities for WebSocket / frontend exposure."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class VehicleCapabilities:
+    """Feature flags and refresh choreography advertised by a vehicle adapter."""
+
+    supports_wake: bool = False
+    supports_force_refresh: bool = False
+    wake_settle_s: float = 0.0
+    supports_custom_state_lists: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize capabilities for WebSocket / frontend exposure."""
+        return asdict(self)
+
+
+@dataclass
+class InverterTelemetry:
+    """Normalized live electrical telemetry from any inverter adapter.
+
+    Sign conventions:
+    - battery_power_kw: positive (+) charging, negative (-) discharging
+    - grid_power_kw: positive (+) importing from grid, negative (-) exporting to grid
+    """
+
+    battery_soc_pct: float | None = None
+    battery_power_kw: float = 0.0
+    pv_power_kw: float = 0.0
+    pv_daily_kwh: float = 0.0
+    grid_power_kw: float = 0.0
+    home_power_kw: float = 0.0
+    grid_phases_kw: dict[str, float] = field(default_factory=dict)
+    load_phases_kw: dict[str, float] = field(default_factory=dict)
+    grid_connected: bool = True
+    raw_mode: str = ""
+    home_power_derived: bool = False
+
+
+@dataclass
+class ChargerTelemetry:
+    """Normalized live telemetry from any EV charger adapter."""
+
+    state: ChargerState = ChargerState.DISCONNECTED
+    connected: bool = False
+    charging: bool = False
+    power_kw: float = 0.0
+    phase_powers_kw: dict[str, float] = field(default_factory=dict)
+    session_kwh: float | None = None
+    current_limit_a: float | None = None
+    display_lock_enabled: bool | None = None
+    raw_status: str = ""
+
+
+@dataclass
+class VehicleTelemetry:
+    """Normalized live telemetry from any EV vehicle adapter."""
+
+    vehicle_id: str
+    name: str
+    adapter_id: str
+    control_mode: str
+    max_amps: int
+    plug_state: VehiclePlugState = VehiclePlugState.UNKNOWN
+    raw_plug_state: str | None = None
+    plug_last_changed_ts: float = 0.0
+    location_state: VehicleLocationState = VehicleLocationState.UNKNOWN
+    stale_away_veto: bool = False
+    soc_pct: float | None = None
+    target_soc_pct: float = 80.0
+    has_wake: bool = False
+    has_refresh: bool = False
+
+
+@dataclass(frozen=True)
+class InverterIntent:
+    """Abstract dispatch command issued by GridIQ core engines to an inverter."""
+
+    intent: InverterIntentType
+    target_power_kw: float = 0.0
+    target_soc_pct: float | None = None
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class ChargerIntent:
+    """Abstract control command issued by GridIQ EV engine to a charger."""
+
+    intent: ChargerIntentType
+    target_amps: int = 0
+    display_enabled: bool | None = None
+    manage_mode_manual: bool = True
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class DispatchOutcome:
+    """Structured execution result surfaced to sensors and dashboard cards."""
+
+    applied: bool
+    reason_code: str
+    decision_summary: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+
+def has_any_platform(hass: HomeAssistant, platforms: tuple[str, ...]) -> bool:
+    """Return True if any listed HA integration platform has active entries or entities."""
+    if not platforms:
+        return False
+    for domain_name in platforms:
+        if hass.config_entries.async_entries(domain_name):
+            return True
+    ent_reg = er.async_get(hass)
+    return any(
+        entry.platform in platforms and not entry.disabled
+        for entry in ent_reg.entities.values()
+    )
+
+
+class BaseInverterAdapter(ABC):
+    """Contract implemented by every inverter / battery system adapter."""
+
+    adapter_id: str = ""
+    display_name: str = ""
+    platforms: tuple[str, ...] = ()
+    capabilities: InverterCapabilities = InverterCapabilities()
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Return True if this adapter's underlying HA integration is present."""
+        return has_any_platform(hass, self.platforms)
+
+    @abstractmethod
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return ordered shared Config Flow field keys applicable to this inverter."""
+
+    @abstractmethod
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Return strictly verified entity suggestions for this inverter brand."""
+
+    @abstractmethod
+    def read_telemetry(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> InverterTelemetry:
+        """Read and normalize live inverter, battery, PV, grid, and load telemetry."""
+
+    @abstractmethod
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> DispatchOutcome:
+        """Translate an abstract InverterIntent into hardware writes."""
+
+
+class BaseChargerAdapter(ABC):
+    """Contract implemented by every EV charger adapter."""
+
+    adapter_id: str = ""
+    display_name: str = ""
+    platforms: tuple[str, ...] = ()
+    capabilities: ChargerCapabilities = ChargerCapabilities()
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Return True if this charger's underlying HA integration is present."""
+        return has_any_platform(hass, self.platforms)
+
+    @abstractmethod
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return ordered shared Config Flow field keys applicable to this charger."""
+
+    @abstractmethod
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Return strictly verified entity suggestions for this charger brand."""
+
+    @abstractmethod
+    def read_telemetry(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> ChargerTelemetry:
+        """Read and normalize live EV charger status, power, and limits."""
+
+    @abstractmethod
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: ChargerIntent,
+    ) -> DispatchOutcome:
+        """Translate an abstract ChargerIntent into charger commands."""
+
+
+class BaseVehicleAdapter(ABC):
+    """Contract implemented by every EV vehicle make/profile adapter."""
+
+    adapter_id: str = ""
+    display_name: str = ""
+    platforms: tuple[str, ...] = ()
+    capabilities: VehicleCapabilities = VehicleCapabilities()
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Return True if this vehicle make's HA integration is present."""
+        return has_any_platform(hass, self.platforms)
+
+    @abstractmethod
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return ordered shared Config Flow field keys applicable to this vehicle."""
+
+    @abstractmethod
+    def discover(self, hass: HomeAssistant) -> list[dict[str, Any]]:
+        """Discover one or more vehicle profiles exposed by this integration."""
+
+    @abstractmethod
+    def read_telemetry(
+        self,
+        hass: HomeAssistant,
+        vehicle_cfg: dict[str, Any],
+        target_soc_pct: float,
+    ) -> VehicleTelemetry:
+        """Read and normalize live vehicle plug state, SoC, and location."""
+
+    @abstractmethod
+    async def async_wake_and_refresh(
+        self,
+        hass: HomeAssistant,
+        vehicle_cfg: dict[str, Any],
+        *,
+        reason: str = "manual",
+    ) -> bool:
+        """Execute wake and/or force-refresh actions for this vehicle."""
