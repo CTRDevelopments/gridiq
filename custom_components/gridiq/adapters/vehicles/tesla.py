@@ -6,8 +6,8 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
-from ...const import EV_CONTROL_GRIDIQ, EV_CONTROL_OCTOPUS_IOG
-from ..base import VehicleCapabilities, VehiclePlugState, has_any_platform
+from ...const import EV_CONTROL_GRIDIQ
+from ..base import VehicleCapabilities, VehiclePlugState
 from ..discovery import (
     collect_platform_candidates,
     has_token,
@@ -35,7 +35,6 @@ _TESLA_PLATFORMS: tuple[str, ...] = (
     "teslemetry",
     "tessie",
 )
-_OCTOPUS_PLATFORMS: tuple[str, ...] = ("octopus_energy",)
 _NON_VEHICLE_TOKENS: tuple[str, ...] = (
     "powerwall",
     "wall_connector",
@@ -62,7 +61,7 @@ class TeslaVehicleAdapter(BaseHAVehicleAdapter):
     )
 
     default_max_amps = 16
-    default_control_mode = EV_CONTROL_OCTOPUS_IOG
+    default_control_mode = EV_CONTROL_GRIDIQ
 
     # Tesla reports 'NoPower' when plugged into an unpowered / paused EV charger
     ambiguous_state_overrides = {
@@ -85,11 +84,6 @@ class TeslaVehicleAdapter(BaseHAVehicleAdapter):
         if not candidates:
             return []
 
-        default_control = (
-            EV_CONTROL_OCTOPUS_IOG
-            if has_any_platform(hass, _OCTOPUS_PLATFORMS)
-            else EV_CONTROL_GRIDIQ
-        )
         discovered: list[dict[str, Any]] = []
 
         for dev_id, dev_cands in group_candidates_by_device(candidates).items():
@@ -174,7 +168,7 @@ class TeslaVehicleAdapter(BaseHAVehicleAdapter):
             profile: dict[str, Any] = {
                 CONF_VEHICLE_ADAPTER: self.adapter_id,
                 CONF_VEHICLE_NAME: resolve_device_name(hass, dev_id, "Tesla"),
-                CONF_VEHICLE_CONTROL: default_control,
+                CONF_VEHICLE_CONTROL: self.default_control_mode,
                 CONF_VEHICLE_MAX_AMPS: self.default_max_amps,
             }
             if plugged:
