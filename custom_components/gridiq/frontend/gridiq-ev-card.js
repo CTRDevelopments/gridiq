@@ -1,1 +1,994 @@
-todo
+/**
+ * GridIQ EV Charging Controller Card (custom:gridiq-ev-card)
+ * Multi-vehicle EV dashboard: live charger telemetry, continuous vehicle detection,
+ * geofence away veto, plug-in wake/refresh triggers, Octopus IOG 6-hour tracker &
+ * dispatch timeline, battery-buffered solar excess, configurable Boost Now rate,
+ * 3-phase overload guard, and Modbus Reg 5050 Display Lock.
+ */
+
+const EV_WATCHED_KEYS = [
+  'ev_status_sensor',
+  'ev_detected_vehicle',
+  'ev_session_cost',
+  'ev_iog_smart_hours',
+  'ev_power',
+  'ev_power_l1',
+  'ev_power_l2',
+  'ev_power_l3',
+  'ev_charger_status',
+  'ev_session_energy',
+  'ev_charge_switch',
+  'ev_current_limit',
+  'ev_charger_mode',
+  'ev_display_control_sensor',
+  'ev_automation_enable',
+  'ev_display_control',
+  'ev_allow_iog_solar',
+  'ev_mode',
+  'ev_vehicle_override',
+  'ev_boost_amps',
+  'ev_solar_buffer_soc',
+  'ev_phase_limit_kw',
+  'ev1_target_soc',
+  'ev2_target_soc',
+  'free_energy_cap',
+  'battery_soc',
+  'pv_power',
+  'home_power',
+  'phase_l1',
+  'phase_l2',
+  'phase_l3',
+  'intelligent_dispatching',
+  'active_import_rate',
+  'active_export_rate',
+  'offpeak_buy_price',
+  'solcast_today',
+];
+
+const EV_MODE_TILES = [
+  {
+    value: 'Auto',
+    label: 'Auto',
+    tone: 'vm-green',
+    tip: 'Fully automated: identifies car, runs Octopus IOG for linked EV, holds peak & charges on profitable solar or off-peak.',
+    svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 14.93V15h-2v1.93A8 8 0 0 1 4.07 11H6V9H4.07A8 8 0 0 1 11 4.07V6h2V4.07A8 8 0 0 1 19.93 11H18v2h1.93A8 8 0 0 1 13 16.93zM12 8a4 4 0 1 0 4 4 4 4 0 0 0-4-4z"/></svg>',
+  },
+  {
+    value: 'Solar Excess',
+    label: 'Solar',
+    tone: 'vm-amber',
+    tip: 'Charge strictly from excess solar above the house battery buffer, ignoring export profitability.',
+    svg: '<svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM4.22 5.64l-1.41 1.41 2.12 2.12 1.41-1.41zm13.44 13.44l-1.41 1.41 2.12 2.12 1.41-1.41zM2 13h3v-2H2zm17 0h3v-2h-3zM4.93 17.66l-2.12 2.12 1.41 1.41 2.12-2.12zM19.07 6.34l2.12-2.12-1.41-1.41-2.12 2.12z"/></svg>',
+  },
+  {
+    value: 'Boost Now',
+    label: 'Boost',
+    tone: 'vm-blue',
+    tip: 'Charge immediately at your chosen Boost Current slider (house battery covers AC-Out first without forced peak grid import).',
+    svg: '<svg viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  },
+  {
+    value: 'Hold / Stop',
+    label: 'Hold',
+    tone: 'vm-red',
+    tip: 'Pause charging immediately and prevent automatic starts until switched back.',
+    svg: '<svg viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>',
+  },
+];
+
+const WEEKDAY_MAP = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+
+function escHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function parseHhmmToMins(str) {
+  if (!str) return null;
+  const parts = String(str).split(':');
+  if (parts.length < 2) return null;
+  const h = parseInt(parts[0], 10);
+  const m = parseInt(parts[1], 10);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  return ((h % 24) * 60) + (m % 60);
+}
+
+function fmtHhmm(isoStr) {
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+export function registerEvCard(shared) {
+  const { GRIDIQ_DEFAULTS, GridIQBaseElement } = shared;
+
+  class GridIQEvCard extends GridIQBaseElement {
+    constructor() {
+      super();
+      this._activeTab = 'live';
+    }
+
+    static getStubConfig() {
+      return {
+        type: 'custom:gridiq-ev-card',
+        title: 'GridIQ EV',
+      };
+    }
+
+    getCardSize() {
+      return 6;
+    }
+
+    setConfig(config) {
+      this._userYamlEntities = (config && config.entities) ? { ...config.entities } : {};
+      this._config = {
+        ...GRIDIQ_DEFAULTS,
+        title: (config && config.title) || 'GridIQ EV',
+        entry_id: config && config.entry_id ? config.entry_id : undefined,
+        entities: {
+          ...GRIDIQ_DEFAULTS.entities,
+          ...this._userYamlEntities,
+        },
+        rooms: [],
+      };
+      this._wsLoaded = false;
+      this._wsLoading = false;
+      this._lastWatchedSig = '';
+      if (this._hass) {
+        this._fetchIntegrationConfig();
+        this._render(true);
+      }
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      if (!this._wsLoaded && !this._wsLoading) {
+        this._fetchIntegrationConfig();
+      }
+      if (this._isSliding || this._isPointerDown || this._isEditingInput()) {
+        this._pendingHassRender = true;
+        return;
+      }
+      const sig = this._computeWatchedSignature(EV_WATCHED_KEYS);
+      if (sig === this._lastWatchedSig && this._shellKey) return;
+      this._lastWatchedSig = sig;
+      this._render();
+    }
+
+    _evAttrs() {
+      const st = this._st('ev_status_sensor');
+      return (st && st.attributes) ? st.attributes : {};
+    }
+
+    _getEvPhases(attrs) {
+      if (attrs.ev_phases === 1 || attrs.ev_phases === 3) return attrs.ev_phases;
+      const metaPhase = this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.phase_mode;
+      return metaPhase === 'single_phase' ? 1 : 3;
+    }
+
+    _getWiringLabel(attrs) {
+      const pos = attrs.wiring_position || (this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.wiring_position) || 'ac_out';
+      return pos === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Essential)';
+    }
+
+    _isDisplayControlEnabled(attrs) {
+      if (this._resolveEntityId('ev_display_control')) {
+        return this._isOn('ev_display_control');
+      }
+      if (attrs.display_control_enabled !== undefined && attrs.display_control_enabled !== null) {
+        return Boolean(attrs.display_control_enabled);
+      }
+      return true;
+    }
+
+    _renderAlerts(attrs, evAutoOn) {
+      const alerts = [];
+
+      if (!evAutoOn) {
+        alerts.push(`
+          <div class="alert alert-red" data-toggle="ev_automation_enable"
+               data-tip="Click to re-enable GridIQ EV automation">
+            <span class="alert-dot"></span>
+            <div>
+              <div class="alert-title">EV Automation Paused — Manual Victron Control Active</div>
+              <div class="alert-sub">All GridIQ EVCS writes halted &amp; Display Control unlocked (Reg 5050). House battery unaffected · Click to resume.</div>
+            </div>
+          </div>
+        `);
+      }
+
+      if (attrs.refresh_in_progress) {
+        alerts.push(`
+          <div class="alert alert-cyan">
+            <span class="alert-dot"></span>
+            <div>
+              <div class="alert-title">Refreshing Vehicle Telemetry…</div>
+              <div class="alert-sub">Waking home vehicle(s) and polling fresh plug-in &amp; SoC state from vehicle integrations.</div>
+            </div>
+          </div>
+        `);
+      }
+
+      if (attrs.throttled_by_phase_guard) {
+        alerts.push(`
+          <div class="alert alert-amber" data-tab-jump="fleet">
+            <span class="alert-dot"></span>
+            <div>
+              <div class="alert-title">3-Phase Overload Guard Active</div>
+              <div class="alert-sub">Peak phase at ${Number(attrs.max_phase_load_kw || 0).toFixed(1)} kW (limit ${Number(attrs.phase_limit_kw || 11).toFixed(1)} kW) — EV charge current dynamically throttled.</div>
+            </div>
+          </div>
+        `);
+      }
+
+      if (attrs.iog_cap_reached && attrs.detected_vehicle_control === 'octopus_iog') {
+        alerts.push(`
+          <div class="alert alert-amber">
+            <span class="alert-dot"></span>
+            <div>
+              <div class="alert-title">Intelligent Octopus Go 6-Hour Allowance Reached</div>
+              <div class="alert-sub">${Number(attrs.iog_used_hours || 0).toFixed(1)} / ${Number(attrs.iog_cap_hours || 6).toFixed(0)} h used in current midday-to-midday window — holding outside off-peak to avoid peak billing.</div>
+            </div>
+          </div>
+        `);
+      }
+
+      if (attrs.free_energy_cap_reached) {
+        alerts.push(`
+          <div class="alert alert-cyan">
+            <span class="alert-dot"></span>
+            <div>
+              <div class="alert-title">Shared Free Energy Cap Reached</div>
+              <div class="alert-sub">${Number(attrs.free_energy_session_grid_kwh || 0).toFixed(1)} / ${Number(attrs.free_energy_cap_kwh || 0).toFixed(1)} kWh drawn across house &amp; EV — both chargers stopped.</div>
+            </div>
+          </div>
+        `);
+      }
+
+      return alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : '';
+    }
+
+    _renderTimelineSvg(attrs) {
+      const now = new Date();
+      const todayKey = WEEKDAY_MAP[now.getDay()];
+      const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+      const dayEnd = new Date(dayStart.getTime() + 86400000);
+      const nowMin = (now.getHours() * 60) + now.getMinutes();
+
+      const W = 600;
+      const H = 96;
+      const padL = 16;
+      const padR = 16;
+      const plotW = W - padL - padR;
+      const xOfMin = (m) => padL + (Math.max(0, Math.min(1440, m)) / 1440) * plotW;
+
+      // 1. Off-Peak Windows (blue)
+      const opRects = [];
+      const windows = (this._wsMeta && Array.isArray(this._wsMeta.offpeak_windows))
+        ? this._wsMeta.offpeak_windows
+        : [{ start: '23:30', end: '05:30', days: WEEKDAY_MAP }];
+
+      windows.forEach((win) => {
+        const days = Array.isArray(win.days) ? win.days : WEEKDAY_MAP;
+        if (!days.includes(todayKey)) return;
+        const s = parseHhmmToMins(win.start);
+        const e = parseHhmmToMins(win.end);
+        if (s === null || e === null) return;
+        const segs = s < e ? [[s, e]] : [[0, e], [s, 1440]];
+        segs.forEach(([a, b]) => {
+          const x = xOfMin(a);
+          const w = Math.max(2, xOfMin(b) - x);
+          opRects.push(`<rect x="${x.toFixed(1)}" y="16" width="${w.toFixed(1)}" height="48" rx="4" fill="rgba(66,165,245,0.22)" stroke="rgba(66,165,245,0.45)" stroke-width="1"/>`);
+        });
+      });
+
+      // 2. Solar Forecast Strip (amber) from Solcast Today if mapped
+      const solarRects = [];
+      const solSt = this._st('solcast_today');
+      const detailed = (solSt && solSt.attributes && (solSt.attributes.detailedHourly || solSt.attributes.detailedForecast)) || [];
+      if (Array.isArray(detailed) && detailed.length) {
+        const maxPv = Math.max(4, ...detailed.map((r) => Number(r.pv_estimate || 0)));
+        detailed.forEach((row) => {
+          const p = Number(row.pv_estimate || 0);
+          if (p < 0.8) return;
+          const d = new Date(row.period_start);
+          if (Number.isNaN(d.getTime()) || d < dayStart || d >= dayEnd) return;
+          const startMin = (d.getHours() * 60) + d.getMinutes();
+          const durMin = detailed.length > 30 ? 30 : 60;
+          const x = xOfMin(startMin);
+          const w = Math.max(2, xOfMin(startMin + durMin) - x - 1);
+          const barH = Math.max(4, Math.min(26, (p / maxPv) * 26));
+          const y = 64 - barH;
+          solarRects.push(`<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${w.toFixed(1)}" height="${barH.toFixed(1)}" rx="2" fill="rgba(255,179,0,0.42)"/>`);
+        });
+      }
+
+      // 3. Octopus Completed (teal) & Planned Dispatches (emerald)
+      const dispRects = [];
+      const addDispatchBar = (list, fill, stroke) => {
+        if (!Array.isArray(list)) return;
+        list.forEach((item) => {
+          const sDt = new Date(item.start);
+          const eDt = new Date(item.end);
+          if (Number.isNaN(sDt.getTime()) || Number.isNaN(eDt.getTime())) return;
+          const clampedS = Math.max(dayStart.getTime(), sDt.getTime());
+          const clampedE = Math.min(dayEnd.getTime(), eDt.getTime());
+          if (clampedE <= clampedS) return;
+          const sMin = (clampedS - dayStart.getTime()) / 60000;
+          const eMin = (clampedE - dayStart.getTime()) / 60000;
+          const x = xOfMin(sMin);
+          const w = Math.max(4, xOfMin(eMin) - x);
+          dispRects.push(`<rect x="${x.toFixed(1)}" y="21" width="${w.toFixed(1)}" height="18" rx="4" fill="${fill}" stroke="${stroke}" stroke-width="1"/>`);
+        });
+      };
+      addDispatchBar(attrs.completed_dispatches, 'rgba(38,166,154,0.45)', 'rgba(128,203,196,0.85)');
+      addDispatchBar(attrs.planned_dispatches, 'rgba(0,230,118,0.42)', 'rgba(105,240,174,0.9)');
+
+      // 4. Hour ticks & Now marker
+      const ticks = [0, 4, 8, 12, 16, 20, 24].map((h) => {
+        const x = xOfMin(h * 60);
+        const anchor = h === 0 ? 'start' : (h === 24 ? 'end' : 'middle');
+        return `
+          <line x1="${x.toFixed(1)}" y1="64" x2="${x.toFixed(1)}" y2="69" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+          <text x="${x.toFixed(1)}" y="83" text-anchor="${anchor}" fill="rgba(255,255,255,0.55)" font-size="10" font-weight="600">${String(h).padStart(2, '0')}:00</text>
+        `;
+      }).join('');
+
+      const nowX = xOfMin(nowMin);
+      const nowMarker = `
+        <line x1="${nowX.toFixed(1)}" y1="12" x2="${nowX.toFixed(1)}" y2="67" stroke="#FFD600" stroke-width="1.8" stroke-dasharray="3,2"/>
+        <circle cx="${nowX.toFixed(1)}" cy="12" r="3" fill="#FFD600"/>
+      `;
+
+      // Upcoming Octopus slot chips
+      const upcoming = (Array.isArray(attrs.planned_dispatches) ? attrs.planned_dispatches : []).slice(0, 6);
+      const slotChips = upcoming.length
+        ? `<div class="ev-slot-chips">${upcoming.map((s) => {
+            const label = `${fmtHhmm(s.start)}–${fmtHhmm(s.end)}`;
+            const src = String(s.source || 'SMART').toUpperCase();
+            return `<span class="ev-slot-chip"><span class="ev-slot-dot"></span>${escHtml(label)} <small>${escHtml(src)}</small></span>`;
+          }).join('')}</div>`
+        : `<div class="ev-slot-empty">No upcoming Octopus Intelligent Go smart slots published.</div>`;
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <div class="chart-title-wrap">
+              <span class="chart-title">24-Hour EV &amp; Tariff Schedule</span>
+              ${attrs.iog_active ? '<span class="var-pill var-ahead">IOG Slot Live</span>' : ''}
+              ${attrs.iog_smart_charge_paused_by_gridiq ? '<span class="var-pill var-amber">IOG Paused · Solar</span>' : ''}
+            </div>
+            <div class="chart-legend">
+              <span class="leg"><i style="background:#00E676"></i>IOG Planned</span>
+              <span class="leg"><i style="background:#42A5F5"></i>Off-Peak</span>
+              <span class="leg"><i style="background:#FFB300"></i>Solar PV</span>
+            </div>
+          </div>
+          <svg class="traj-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">
+            <rect x="${padL}" y="16" width="${plotW}" height="48" rx="6" fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.08)"/>
+            ${opRects.join('')}
+            ${solarRects.join('')}
+            ${dispRects.join('')}
+            ${ticks}
+            ${nowMarker}
+          </svg>
+          ${slotChips}
+        </div>
+      `;
+    }
+
+    _renderPhaseHeadroom(attrs) {
+      const limitKw = Math.max(3, Number(attrs.phase_limit_kw || this._num('ev_phase_limit_kw', 11)));
+      const evPhases = this._getEvPhases(attrs);
+      const evMap = attrs.ev_phase_powers_kw || {};
+      const isThree = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.three_phase) || evPhases === 3;
+      const wiringPos = attrs.wiring_position || 'ac_out';
+
+      const rows = isThree
+        ? [
+            { p: 'L1', house: Math.abs(this._readKw('phase_l1')), ev: Number(evMap.L1 || 0) },
+            { p: 'L2', house: Math.abs(this._readKw('phase_l2')), ev: Number(evMap.L2 || 0) },
+            { p: 'L3', house: Math.abs(this._readKw('phase_l3')), ev: Number(evMap.L3 || 0) },
+          ]
+        : [
+            { p: 'L1', house: Math.abs(this._readKw('home_power')), ev: Number(evMap.L1 || attrs.ev_power_kw || 0) },
+          ];
+
+      const barsHtml = rows.map((r) => {
+        const total = wiringPos === 'ac_out' ? Math.max(r.house, r.ev) : (r.house + r.ev);
+        const nonEv = Math.max(0, total - r.ev);
+        const nonEvPct = Math.min(100, (nonEv / limitKw) * 100);
+        const evPct = Math.min(100 - nonEvPct, (r.ev / limitKw) * 100);
+        const hot = total >= (limitKw * 0.9);
+        return `
+          <div class="phase-row">
+            <span class="phase-lbl">${r.p}</span>
+            <div class="phase-track">
+              <div class="phase-seg-house" style="width:${nonEvPct.toFixed(1)}%"></div>
+              <div class="phase-seg-ev" style="width:${evPct.toFixed(1)}%"></div>
+            </div>
+            <span class="phase-val mono ${hot ? 'amber' : ''}">${total.toFixed(1)} / ${limitKw.toFixed(0)} kW</span>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <span class="chart-title">${isThree ? '3-Phase' : 'Supply'} Load &amp; EV Headroom</span>
+            <div class="chart-legend">
+              <span class="leg"><i style="background:#42A5F5"></i>House</span>
+              <span class="leg"><i style="background:#00E676"></i>EV</span>
+            </div>
+          </div>
+          <div class="phase-list">${barsHtml}</div>
+        </div>
+      `;
+    }
+
+    _renderLiveTab(attrs, evAutoOn) {
+      const evPowerKw = attrs.ev_power_kw != null ? Number(attrs.ev_power_kw) : Math.max(0, this._readKw('ev_power'));
+      const evPhases = this._getEvPhases(attrs);
+      const wiringLbl = this._getWiringLabel(attrs);
+      const statusStr = this._str('ev_status_sensor', attrs.charger_raw_status || 'Disconnected');
+      const connected = Boolean(attrs.charger_connected);
+      const charging = Boolean(attrs.charger_charging) || evPowerKw >= 0.35;
+
+      const vehName = attrs.detected_vehicle_name || this._str('ev_detected_vehicle', 'Disconnected');
+      const vehCtrl = attrs.detected_vehicle_control;
+      const vehSoc = attrs.vehicle_soc_pct != null ? Number(attrs.vehicle_soc_pct) : null;
+      const targetSoc = Number(attrs.vehicle_target_soc_pct || 80);
+      const targetAmps = Number(attrs.target_amps || 0);
+      const actualLimitA = attrs.actual_current_limit_a != null ? Number(attrs.actual_current_limit_a) : null;
+
+      const dispEnabled = this._isDisplayControlEnabled(attrs);
+
+      const evMode = this._str('ev_mode', attrs.ev_mode || 'Auto');
+      const boostAmps = Math.round(this._num('ev_boost_amps', 16));
+      const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
+
+      const sessionKwh = Number(attrs.session_kwh || 0);
+      const sessionSolarPct = Math.round(Number(attrs.session_solar_pct || 0));
+      const sessionGridPct = sessionKwh > 0.05 ? Math.max(0, 100 - sessionSolarPct) : 0;
+      const sessionCost = Number(attrs.session_cost_gbp != null ? attrs.session_cost_gbp : this._num('ev_session_cost', 0));
+
+      const iogUsed = Number(attrs.iog_used_hours != null ? attrs.iog_used_hours : this._num('ev_iog_smart_hours', 0));
+      const iogCap = Number(attrs.iog_cap_hours || 6);
+      const expP = Number(attrs.current_export_rate_p || 0);
+      const offP = Number(attrs.offpeak_buy_rate_p || 0);
+      const solarProf = Boolean(attrs.solar_profitable);
+
+      const statusPillCls = !evAutoOn
+        ? 'pill-red'
+        : (charging ? 'pill-green' : (connected ? 'pill-amber' : 'pill-cyan'));
+
+      const ownerBadge = connected
+        ? (vehCtrl === 'octopus_iog'
+            ? '<span class="var-pill var-ahead">Octopus IOG</span>'
+            : (attrs.detection_pending
+                ? '<span class="var-pill var-amber">Identifying…</span>'
+                : '<span class="var-pill var-cyan">GridIQ Smart</span>'))
+        : '<span class="var-pill var-neutral">Unplugged</span>';
+
+      const barPct = vehSoc !== null
+        ? Math.max(0, Math.min(100, vehSoc))
+        : (charging ? Math.min(100, (evPowerKw / (evPhases === 3 ? 22 : 7.4)) * 100) : 0);
+
+      const vehOverrideSt = this._st('ev_vehicle_override');
+      const vehOptions = (vehOverrideSt && Array.isArray(vehOverrideSt.attributes && vehOverrideSt.attributes.options))
+        ? vehOverrideSt.attributes.options
+        : ['Auto-Detect', 'Guest'];
+      const curOverride = this._str('ev_vehicle_override', 'Auto-Detect');
+
+      const modeTilesHtml = EV_MODE_TILES.map((t) => {
+        const isActive = evMode === t.value;
+        return `
+          <button class="vm-tile ${isActive ? `vm-active ${t.tone}` : ''}"
+                  data-ev-mode="${escHtml(t.value)}"
+                  data-tip="${escHtml(t.tip)}">
+            <span class="vm-icon">${t.svg}</span>
+            <span class="vm-label">${t.label}</span>
+            ${isActive ? '<span class="vm-badge">ACTIVE</span>' : ''}
+          </button>
+        `;
+      }).join('');
+
+      const boostSliderHtml = evMode === 'Boost Now' ? `
+        <div class="ev-boost-row">
+          <div class="slider-top">
+            <span class="ctrl-label">Boost Charge Rate <span style="opacity:0.65;font-weight:400">(Battery-First · No Forced Peak Grid Hold)</span></span>
+            <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
+          </div>
+          <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
+        </div>
+      ` : '';
+
+      return `
+        <div class="live-layout">
+          <div class="live-left">
+            <div class="hero-card ${charging ? 'ev-hero-charging' : ''}">
+              <div class="hero-top">
+                <div>
+                  <div class="hero-eyebrow">EV CHARGER · ${escHtml(wiringLbl.toUpperCase())} · ${evPhases}P</div>
+                  <div class="ev-veh-title">
+                    <span>${escHtml(vehName)}</span>
+                    ${ownerBadge}
+                  </div>
+                  <div class="hero-soc ${charging ? 'green' : ''}">
+                    ${vehSoc !== null
+                      ? `${vehSoc.toFixed(0)}% <span class="hero-kwh">${charging ? `· ${evPowerKw.toFixed(2)} kW` : `· Target ${targetSoc.toFixed(0)}%`}</span>`
+                      : `${evPowerKw.toFixed(2)} <span class="hero-kwh">kW</span>`}
+                  </div>
+                </div>
+                <div class="hero-pills">
+                  <span class="status-pill ${statusPillCls}">
+                    <span class="pill-pulse"></span>
+                    ${escHtml(statusStr)}
+                  </span>
+                  <button class="disp-lock-pill ${dispEnabled ? 'disp-unlocked' : 'disp-locked'}"
+                          data-toggle="ev_display_control"
+                          data-tip="Modbus Reg 5050: Click to ${dispEnabled ? 'lock' : 'unlock'} Victron EVCS touchscreen">
+                    ${dispEnabled ? '🔓 Screen Unlocked' : '🔒 Screen Locked'}
+                  </button>
+                </div>
+              </div>
+
+              <div class="bar-track">
+                <div class="bar-fill" style="width:${barPct.toFixed(1)}%"></div>
+                ${vehSoc !== null ? `<div class="bar-marker" style="left:${Math.max(2, Math.min(98, targetSoc))}%" title="Target SoC ${targetSoc.toFixed(0)}%"></div>` : ''}
+              </div>
+
+              <div class="hero-footer">
+                <span>
+                  ${vehSoc !== null
+                    ? `<span class="tick-legend"><i class="tick-swatch" style="background:#FFB300"></i>Target ${targetSoc.toFixed(0)}%</span>`
+                    : `Charger: <strong>${escHtml(attrs.charger_raw_status || (connected ? 'Connected' : 'Disconnected'))}</strong>`}
+                </span>
+                <span>
+                  Limit: <strong>${actualLimitA !== null ? `${actualLimitA.toFixed(0)}A` : (targetAmps > 0 ? `${targetAmps}A` : '—')}</strong>
+                  ${attrs.throttled_by_phase_guard ? ' <span class="amber">(Throttled)</span>' : ''}
+                </span>
+              </div>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-tile">
+                <div class="stat-label">CHARGE POWER</div>
+                <div class="stat-val ${charging ? 'green' : ''}">${evPowerKw.toFixed(2)} kW</div>
+                <div class="stat-sub">${charging ? `${targetAmps || Math.round((evPowerKw * 1000) / (230 * evPhases))}A · ${evPhases}-Phase` : 'Idle · Ready'}</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">SESSION ENERGY</div>
+                <div class="stat-val cyan">${sessionKwh.toFixed(1)} kWh</div>
+                <div class="stat-sub">Solar ${sessionSolarPct}% · Grid ${sessionGridPct}%</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">SESSION COST</div>
+                <div class="stat-val amber">£${sessionCost.toFixed(2)}</div>
+                <div class="stat-sub">Import ${(this._num('active_import_rate', 0) * 100).toFixed(1)}p/kWh</div>
+              </div>
+              <div class="stat-tile">
+                <div class="stat-label">IOG 6H WINDOW</div>
+                <div class="stat-val ${iogUsed >= iogCap ? 'red' : 'purple'}">${iogUsed.toFixed(1)} / ${iogCap.toFixed(0)} h</div>
+                <div class="stat-sub">${solarProf ? `Solar Beats Export (${expP.toFixed(1)}p ≤ ${offP.toFixed(1)}p)` : `Export Beats Solar (${expP.toFixed(1)}p > ${offP.toFixed(1)}p)`}</div>
+              </div>
+            </div>
+
+            <div class="brain-card" data-tab-jump="fleet">
+              <div class="brain-icon">⚡</div>
+              <div class="brain-text">
+                <div class="brain-title">${escHtml(statusStr)}</div>
+                <div class="brain-sub">${escHtml(attrs.reason || 'Awaiting next EV evaluation tick.')}</div>
+              </div>
+              <div class="brain-arrow">›</div>
+            </div>
+          </div>
+
+          <div class="live-right">
+            <div class="vm-card">
+              <div class="vm-header">
+                <div>
+                  <div class="vm-title">EV Charge Mode &amp; Override</div>
+                  <div class="vm-sub">Active mode: <strong>${escHtml(evMode)}</strong> · ${evAutoOn ? 'GridIQ managing EVCS' : 'Manual Victron control'}</div>
+                </div>
+                <div class="ev-veh-override-wrap">
+                  <select class="ctrl-select ev-mini-select" data-select="ev_vehicle_override" aria-label="Vehicle Override">
+                    ${vehOptions.map((o) => `<option value="${escHtml(o)}" ${o === curOverride ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+              <div class="vm-grid">${modeTilesHtml}</div>
+              ${boostSliderHtml}
+            </div>
+
+            ${this._renderTimelineSvg(attrs)}
+            ${this._renderPhaseHeadroom(attrs)}
+          </div>
+        </div>
+      `;
+    }
+
+    _renderFleetTab(attrs, evAutoOn) {
+      const evPhases = this._getEvPhases(attrs);
+      const dispEnabled = this._isDisplayControlEnabled(attrs);
+      const allowIogSolar = this._isOn('ev_allow_iog_solar');
+
+      const boostAmps = Math.round(this._num('ev_boost_amps', 16));
+      const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
+      const solarBuf = Math.round(this._num('ev_solar_buffer_soc', 90));
+      const phaseLim = Number(this._num('ev_phase_limit_kw', 11));
+      const freeCap = Number(this._num('free_energy_cap', 0));
+
+      const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
+      const hasAnyRefresh = vehicles.some((v) => v.has_refresh);
+      const fleetCardsHtml = vehicles.length
+        ? `<div class="ev-fleet-grid">${vehicles.map((v) => {
+            const isIog = v.control === 'octopus_iog';
+            const targetKey = v.id === 'ev2' ? 'ev2_target_soc' : 'ev1_target_soc';
+            const targetSoc = Math.round(this._num(targetKey, Number(v.target_soc_pct || 80)));
+            const soc = v.soc_pct != null ? Number(v.soc_pct) : null;
+            const isActive = attrs.detected_vehicle_id === v.id;
+            const plugBadge = v.stale_away_veto
+              ? '<span class="var-pill var-amber" data-tip="Stale Plugged In state ignored because Location Tracker reports Away">Stale Plug Vetoed</span>'
+              : `<span class="var-pill ${v.plugged_in === true ? 'var-ahead' : 'var-neutral'}">${v.plugged_in === true ? 'Plugged In' : (v.plugged_in === false ? 'Unplugged' : 'Plug Unknown')}</span>`;
+            return `
+              <div class="ev-veh-card ${isActive ? 'ev-veh-card-active' : ''}">
+                <div class="ev-veh-card-head">
+                  <div>
+                    <div class="ctrl-title">${escHtml(v.name)}</div>
+                    <div class="ctrl-sub">Max ${v.max_amps || 32}A (${(((v.max_amps || 32) * 230 * evPhases) / 1000).toFixed(1)} kW)</div>
+                  </div>
+                  <span class="var-pill ${isIog ? 'var-ahead' : 'var-cyan'}">${isIog ? 'Octopus IOG' : 'GridIQ Smart'}</span>
+                </div>
+                <div class="ev-veh-pills">
+                  ${plugBadge}
+                  ${v.home !== null && v.home !== undefined ? `<span class="var-pill ${v.home ? 'var-cyan' : 'var-amber'}">${v.home ? 'Home' : 'Away'}</span>` : ''}
+                  ${soc !== null ? `<span class="var-pill var-neutral">${soc.toFixed(0)}% SoC</span>` : ''}
+                </div>
+                ${soc !== null ? `
+                  <div class="bar-track" style="margin:10px 0 8px 0">
+                    <div class="bar-fill" style="width:${Math.max(0, Math.min(100, soc)).toFixed(1)}%"></div>
+                    <div class="bar-marker" style="left:${Math.max(2, Math.min(98, targetSoc))}%"></div>
+                  </div>
+                ` : ''}
+                <div class="ctrl-box no-mb" style="margin-top:8px">
+                  <div class="slider-top">
+                    <span class="ctrl-label">Target SoC</span>
+                    <span class="slider-val amber" data-fmt="pct">${targetSoc}%</span>
+                  </div>
+                  <input type="range" min="20" max="100" step="5" value="${targetSoc}" data-slider="${targetKey}">
+                </div>
+              </div>
+            `;
+          }).join('')}</div>`
+        : `<div class="ctrl-box" style="opacity:0.75;font-size:12px">No vehicles mapped yet. Open <strong>Settings → Devices &amp; services → GridIQ → Configure → EV Charging &amp; Vehicles</strong> to map your cars.</div>`;
+
+      const lastRefreshStr = attrs.last_vehicle_refresh
+        ? ` · Last EV Poll: ${escHtml(String(attrs.last_vehicle_refresh).slice(11, 19))}`
+        : '';
+
+      return `
+        <div class="sec-head">Master EV Controls &amp; Security</div>
+        <div class="ctrl-grid-3">
+          <div class="toggle-card ${evAutoOn ? 'on-green' : 'on-red'}" role="switch" aria-checked="${evAutoOn}" data-toggle="ev_automation_enable">
+            <div>
+              <div class="ctrl-title">EV Automation</div>
+              <div class="ctrl-sub">${evAutoOn ? 'GridIQ actively managing EVCS' : 'OFF — Manual Victron app/display control'}</div>
+            </div>
+            <div class="switch ${evAutoOn ? 'checked' : ''}"></div>
+          </div>
+
+          <div class="toggle-card ${dispEnabled ? 'on-amber' : 'on-green'}" role="switch" aria-checked="${dispEnabled}" data-toggle="ev_display_control">
+            <div>
+              <div class="ctrl-title">EVCS Display Control (Reg 5050)</div>
+              <div class="ctrl-sub">${dispEnabled ? 'Unlocked — touchscreen active' : 'Locked — prevents unauthorized charging'}</div>
+            </div>
+            <div class="switch ${dispEnabled ? 'checked' : ''}"></div>
+          </div>
+
+          <div class="toggle-card ${allowIogSolar ? 'on-green' : ''}" role="switch" aria-checked="${allowIogSolar}" data-toggle="ev_allow_iog_solar">
+            <div>
+              <div class="ctrl-title">Solar Excess on IOG Car</div>
+              <div class="ctrl-sub">Auto-pauses Octopus Smart Charge during profitable solar</div>
+            </div>
+            <div class="switch ${allowIogSolar ? 'checked' : ''}"></div>
+          </div>
+        </div>
+
+        <div class="sec-head">Connected Fleet Profiles</div>
+        ${fleetCardsHtml}
+
+        <div class="sec-head">Charging Limits &amp; Protections</div>
+        <div class="sliders-grid-3">
+          <div class="ctrl-box">
+            <div class="slider-top">
+              <span class="ctrl-label">Boost Charge Current</span>
+              <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
+            </div>
+            <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
+          </div>
+
+          <div class="ctrl-box">
+            <div class="slider-top">
+              <span class="ctrl-label">Solar House Battery Buffer</span>
+              <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
+            </div>
+            <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
+          </div>
+
+          <div class="ctrl-box">
+            <div class="slider-top">
+              <span class="ctrl-label">Per-Phase Overload Limit</span>
+              <span class="slider-val cyan" data-fmt="kw">${phaseLim.toFixed(1)} kW</span>
+            </div>
+            <input type="range" min="3" max="25" step="0.5" value="${phaseLim}" data-slider="ev_phase_limit_kw">
+          </div>
+
+          <div class="ctrl-box">
+            <div class="slider-top">
+              <span class="ctrl-label">Shared Free Energy Cap</span>
+              <span class="slider-val purple" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span>
+            </div>
+            <input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap">
+          </div>
+        </div>
+
+        <div class="sec-head">Actions &amp; Diagnostics</div>
+        <div class="actions-row-5">
+          <button class="act-btn" data-svc="gridiq.run_ev_controller" data-label="Evaluate EV Now">
+            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></span>
+            <span class="act-lbl">Evaluate EV Now</span>
+          </button>
+
+          <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
+                  data-tip="${hasAnyRefresh ? 'Wake (if configured) and force fresh vehicle telemetry update from Tesla / Porsche integrations' : 'Map Wake or Refresh buttons in GridIQ Configure → EV Charging &amp; Vehicles to enable'}">
+            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
+            <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
+          </button>
+        </div>
+
+        <div class="diag-strip">
+          <span>Backend: <strong>${escHtml(attrs.ev_backend || 'victron_gx')}</strong> · Wiring: <strong>${escHtml(this._getWiringLabel(attrs))}</strong> · Supply: <strong>${evPhases}-Phase</strong></span>
+          <span>Updated: ${attrs.last_updated ? escHtml(attrs.last_updated.slice(11, 19)) : '—'}${lastRefreshStr}</span>
+        </div>
+      `;
+    }
+
+    _evStyles() {
+      return `
+        .ev-hero-charging {
+          border-color: rgba(0, 230, 118, 0.55);
+          box-shadow: 0 0 22px rgba(0, 230, 118, 0.14);
+        }
+        .ev-veh-title {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          font-size: 16px;
+          font-weight: 700;
+          margin-top: 4px;
+        }
+        .disp-lock-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+          border: 1px solid rgba(255,255,255,0.16);
+          transition: all 0.2s ease;
+        }
+        .disp-locked {
+          background: rgba(0, 200, 83, 0.16);
+          color: #A5D6A7;
+          border-color: rgba(0, 200, 83, 0.45);
+        }
+        .disp-unlocked {
+          background: rgba(255, 179, 0, 0.16);
+          color: #FFE082;
+          border-color: rgba(255, 179, 0, 0.5);
+        }
+        .ev-veh-override-wrap { min-width: 130px; }
+        .ev-mini-select { padding: 5px 8px; font-size: 12px; }
+        .ev-boost-row {
+          margin-top: 12px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          background: rgba(33, 150, 243, 0.09);
+          border: 1px solid rgba(66, 165, 245, 0.42);
+        }
+        .ev-slot-chips {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          margin-top: 6px;
+        }
+        .ev-slot-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          font-size: 11px;
+          font-weight: 600;
+          background: rgba(0, 230, 118, 0.12);
+          border: 1px solid rgba(0, 230, 118, 0.35);
+          color: #B9F6CA;
+          font-variant-numeric: tabular-nums;
+        }
+        .ev-slot-chip small { opacity: 0.72; font-size: 9.5px; }
+        .ev-slot-dot {
+          width: 6px;
+          height: 6px;
+          border-radius: 50%;
+          background: #00E676;
+        }
+        .ev-slot-empty {
+          font-size: 11px;
+          opacity: 0.6;
+          margin-top: 5px;
+        }
+        .phase-list {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+          padding-bottom: 4px;
+        }
+        .phase-row {
+          display: grid;
+          grid-template-columns: 24px 1fr 78px;
+          align-items: center;
+          gap: 8px;
+          font-size: 11.5px;
+        }
+        .phase-lbl { font-weight: 700; opacity: 0.7; }
+        .phase-track {
+          display: flex;
+          height: 8px;
+          border-radius: 999px;
+          overflow: hidden;
+          background: rgba(255, 255, 255, 0.08);
+        }
+        .phase-seg-house { background: #42A5F5; transition: width 0.4s ease; }
+        .phase-seg-ev { background: #00E676; transition: width 0.4s ease; }
+        .phase-val { text-align: right; font-weight: 600; opacity: 0.85; }
+        .ev-fleet-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+          gap: 10px;
+          margin-bottom: 10px;
+        }
+        .ev-veh-card {
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 13px;
+          padding: 12px 14px;
+        }
+        .ev-veh-card-active {
+          border-color: rgba(0, 230, 118, 0.5);
+          background: rgba(0, 230, 118, 0.04);
+        }
+        .ev-veh-card-head {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 8px;
+          margin-bottom: 8px;
+        }
+        .ev-veh-pills {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+        }
+        .ev-setup-empty {
+          padding: 20px;
+          border-radius: 12px;
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px dashed rgba(255, 255, 255, 0.16);
+          font-size: 13px;
+          line-height: 1.5;
+          opacity: 0.85;
+        }
+      `;
+    }
+
+    _ensureShell() {
+      const wantKey = `${this._config.title || 'GridIQ EV'}`;
+      if (this._shellKey === wantKey && this.shadowRoot.getElementById('ev-body')) {
+        this.shadowRoot.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+          btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
+        });
+        return;
+      }
+      this._shellKey = wantKey;
+      this.shadowRoot.innerHTML = `
+        <style>${this._sharedStyles()}${this._evStyles()}</style>
+        <div class="card">
+          <div class="header">
+            <div class="brand">
+              <div class="brand-badge brand-badge-ev">EV</div>
+              <span>${escHtml(this._config.title || 'GridIQ EV')}</span>
+            </div>
+            <div class="tabs">
+              <button class="tab-btn ${this._activeTab === 'live' ? 'active' : ''}" data-tab="live">Live</button>
+              <button class="tab-btn ${this._activeTab === 'fleet' ? 'active' : ''}" data-tab="fleet">Fleet &amp; Controls</button>
+            </div>
+          </div>
+          <div id="ev-body"></div>
+        </div>
+      `;
+
+      this._bindShellPointerGuard();
+      this.shadowRoot.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._activeTab = btn.dataset.tab;
+          this._render(true);
+        });
+      });
+    }
+
+    _bindEvEvents(bodyEl) {
+      this._bindCommonEvents(bodyEl);
+
+      bodyEl.querySelectorAll('[data-ev-mode]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._setSelect('ev_mode', btn.dataset.evMode);
+        });
+      });
+
+      bodyEl.querySelectorAll('[data-tab-jump]').forEach((el) => {
+        el.addEventListener('click', () => {
+          this._activeTab = el.dataset.tabJump;
+          this._render(true);
+        });
+      });
+    }
+
+    _render() {
+      if (!this._hass) return;
+      this._ensureShell();
+      const bodyEl = this.shadowRoot.getElementById('ev-body');
+      if (!bodyEl) return;
+
+      const evDisabledInMeta = this._wsLoaded
+        && this._wsMeta
+        && this._wsMeta.features
+        && this._wsMeta.features.ev === false
+        && !this._resolveEntityId('ev_status_sensor');
+
+      if (evDisabledInMeta) {
+        bodyEl.innerHTML = `
+          <div class="ev-setup-empty">
+            <strong>EV Charging Module Not Enabled Yet</strong><br/>
+            Go to <strong>Settings → Devices &amp; services → GridIQ Energy Controller → Configure → EV Charging &amp; Vehicles</strong>,
+            enable EV Charging, and toggle <em>Auto-populate Victron EVCS &amp; Vehicle entities</em>.
+          </div>
+        `;
+        return;
+      }
+
+      const attrs = this._evAttrs();
+      const evAutoOn = this._resolveEntityId('ev_automation_enable')
+        ? this._isOn('ev_automation_enable')
+        : (attrs.ev_automation_enabled !== false);
+
+      const alertsHtml = this._renderAlerts(attrs, evAutoOn);
+      const tabHtml = this._activeTab === 'fleet'
+        ? this._renderFleetTab(attrs, evAutoOn)
+        : this._renderLiveTab(attrs, evAutoOn);
+
+      bodyEl.innerHTML = `${alertsHtml}${tabHtml}`;
+      this._bindEvEvents(bodyEl);
+    }
+  }
+
+  if (!customElements.get('gridiq-ev-card')) {
+    customElements.define('gridiq-ev-card', GridIQEvCard);
+  }
+}
