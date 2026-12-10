@@ -20,9 +20,40 @@ from .const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_EBUSD_PREFIX,
     CONF_EDDI_POWER,
+    CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_EV1_CONTROL,
+    CONF_EV1_MAX_AMPS,
+    CONF_EV1_NAME,
+    CONF_EV1_PLUGGED_ENTITY,
+    CONF_EV1_REFRESH_ENTITY,
+    CONF_EV1_SOC_ENTITY,
+    CONF_EV1_TRACKER_ENTITY,
+    CONF_EV1_WAKE_ENTITY,
+    CONF_EV2_CONTROL,
+    CONF_EV2_MAX_AMPS,
+    CONF_EV2_NAME,
+    CONF_EV2_PLUGGED_ENTITY,
+    CONF_EV2_REFRESH_ENTITY,
+    CONF_EV2_SOC_ENTITY,
+    CONF_EV2_TRACKER_ENTITY,
+    CONF_EV2_WAKE_ENTITY,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CHARGER_BACKEND,
+    CONF_EV_CURRENT_LIMIT_ENTITY,
+    CONF_EV_DISPLAY_CONTROL_SENSOR,
+    CONF_EV_MODBUS_HUB,
+    CONF_EV_MODBUS_SLAVE_ID,
+    CONF_EV_MODE_ENTITY,
+    CONF_EV_PHASE_MODE,
     CONF_EV_POWER,
+    CONF_EV_POWER_L1,
+    CONF_EV_POWER_L2,
+    CONF_EV_POWER_L3,
+    CONF_EV_SESSION_ENERGY_ENTITY,
+    CONF_EV_STATUS_ENTITY,
+    CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
@@ -40,6 +71,7 @@ from .const import (
     CONF_HOME_POWER,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
+    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
     CONF_INVERTER_BACKEND,
     CONF_MODBUS_HUB,
     CONF_NET_COST_TODAY,
@@ -58,9 +90,18 @@ from .const import (
     CONF_SOLCAST_TOMORROW,
     CONF_VEBUS_SLAVE_ID,
     CONF_WEATHER_ENTITY,
+    DEFAULT_EV_MODBUS_HUB,
+    DEFAULT_EV_MODBUS_SLAVE,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_WINDOWS,
     DOMAIN,
+    EV_BACKEND_ADVISORY,
+    EV_BACKEND_GENERIC,
+    EV_BACKEND_VICTRON_GX,
+    EV_CONTROL_GRIDIQ,
+    EV_CONTROL_OCTOPUS_IOG,
+    EV_WIRING_AC_IN,
+    EV_WIRING_AC_OUT,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
@@ -82,7 +123,12 @@ from .engines.helpers import (
     normalize_offpeak_windows,
 )
 from .engines.inverter_adapter import (
+    discover_ev_vehicles,
+    discover_octopus_energy_entities,
+    discover_victron_evcs_entities,
     discover_victron_gx_entities,
+    has_octopus_energy_integration,
+    has_victron_evcs,
     has_victron_gx_integration,
 )
 
@@ -114,6 +160,48 @@ _BACKEND_OPTIONS = [
 _PHASE_OPTIONS = [
     {"value": PHASE_SINGLE, "label": "Single-Phase Supply"},
     {"value": PHASE_THREE, "label": "Three-Phase Supply (L1 / L2 / L3)"},
+]
+
+_EV_BACKEND_OPTIONS = [
+    {
+        "value": EV_BACKEND_VICTRON_GX,
+        "label": "Victron EV Charging Station (Victron GX Auto-Detect)",
+    },
+    {
+        "value": EV_BACKEND_GENERIC,
+        "label": "Generic Home Assistant EV Charger (Switch / Current Limit)",
+    },
+    {
+        "value": EV_BACKEND_ADVISORY,
+        "label": "Monitor / Advisory Only (No Charger Writes)",
+    },
+]
+
+_EV_WIRING_OPTIONS = [
+    {
+        "value": EV_WIRING_AC_OUT,
+        "label": "AC-Out / Essential Loads (Downstream of Inverter)",
+    },
+    {
+        "value": EV_WIRING_AC_IN,
+        "label": "AC-In / Grid Side (Upstream of Inverter)",
+    },
+]
+
+_EV_PHASE_OPTIONS = [
+    {"value": PHASE_THREE, "label": "Three-Phase EV Charger (4.1–22 kW)"},
+    {"value": PHASE_SINGLE, "label": "Single-Phase EV Charger (1.4–7.4 kW)"},
+]
+
+_EV_CONTROL_OPTIONS = [
+    {
+        "value": EV_CONTROL_OCTOPUS_IOG,
+        "label": "Octopus IOG-Linked (Octopus schedules car; GridIQ syncs battery & solar)",
+    },
+    {
+        "value": EV_CONTROL_GRIDIQ,
+        "label": "GridIQ Smart-Managed (Hold peak; charge profitable solar & off-peak)",
+    },
 ]
 
 _REQUIRED_SINGLE_CORE_KEYS: tuple[str, ...] = (
@@ -148,6 +236,12 @@ _REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
     CONF_GX_VEBUS_MODE_ENTITY,
 )
 
+_TRANSIENT_KEYS: tuple[str, ...] = (
+    "rediscover_victron_gx",
+    "rediscover_octopus",
+    "rediscover_ev",
+)
+
 
 def _entity_sel(
     domain: str | list[str],
@@ -171,7 +265,7 @@ def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
 
 
 def _system_setup_schema(
-    defaults: dict[str, Any], default_backend: str
+    defaults: dict[str, Any], default_backend: str, default_ev: bool
 ) -> vol.Schema:
     """Initial setup Step 1: inverter platform choice, supply topology, and optional modules."""
     return vol.Schema(
@@ -197,6 +291,9 @@ def _system_setup_schema(
                 CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
             ): selector.BooleanSelector(),
             vol.Required(
+                CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, default_ev)
+            ): selector.BooleanSelector(),
+            vol.Required(
                 CONF_ENABLE_OFF_GRID_IDLE,
                 default=defaults.get(CONF_ENABLE_OFF_GRID_IDLE, False),
             ): selector.BooleanSelector(),
@@ -208,12 +305,7 @@ def _system_setup_schema(
 def _unified_inverter_schema(
     defaults: dict[str, Any], *, is_options: bool = False
 ) -> vol.Schema:
-    """Unified Inverter, Battery, Solar, Grid & ESS Control schema (all on one page).
-
-    In Options Flow, entity pickers use vol.Optional so toggling Auto-populate on
-    Submit is never blocked by client-side validation when newly added fields are empty;
-    required fields are validated server-side in async_step_inverter instead.
-    """
+    """Unified Inverter, Battery, Solar, Grid & ESS Control schema (all on one page)."""
     backend = str(defaults.get(CONF_INVERTER_BACKEND, INVERTER_BACKEND_MODBUS))
     is_three = defaults.get(CONF_PHASE_MODE) == PHASE_THREE
     schema: dict[Any, Any] = {}
@@ -337,9 +429,17 @@ def _unified_inverter_schema(
     return vol.Schema(schema)
 
 
-def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
-    """Tariffs, solar forecasts, billing overrides, and non-battery load exclusions."""
-    return vol.Schema(
+def _tariffs_schema(
+    defaults: dict[str, Any], *, is_options: bool = False
+) -> vol.Schema:
+    """Whole-house tariffs, solar forecasts, billing overrides, and non-EV load exclusions."""
+    schema: dict[Any, Any] = {}
+    if is_options:
+        schema[vol.Optional("rediscover_octopus", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
         {
             vol.Optional(
                 CONF_SOLCAST_TODAY,
@@ -386,11 +486,11 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
             vol.Optional(
                 CONF_AGILE_IMPORT_RATES,
                 description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
-            ): _entity_sel("sensor"),
+            ): _entity_sel(["sensor", "event"]),
             vol.Optional(
                 CONF_AGILE_EXPORT_RATES,
                 description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
-            ): _entity_sel("sensor"),
+            ): _entity_sel(["sensor", "event"]),
             vol.Optional(
                 CONF_OFFPEAK_SCHEDULE,
                 description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
@@ -416,15 +516,12 @@ def _tariffs_schema(defaults: dict[str, Any]) -> vol.Schema:
                 description=_opt_suggested(defaults, CONF_NET_COST_TODAY),
             ): _entity_sel("sensor"),
             vol.Optional(
-                CONF_EV_POWER,
-                description=_opt_suggested(defaults, CONF_EV_POWER),
-            ): _entity_sel("sensor", "power"),
-            vol.Optional(
                 CONF_EDDI_POWER,
                 description=_opt_suggested(defaults, CONF_EDDI_POWER),
             ): _entity_sel("sensor", "power"),
         }
     )
+    return vol.Schema(schema)
 
 
 def _offpeak_manage_schema(windows: list[dict[str, Any]], save_label: str) -> vol.Schema:
@@ -532,6 +629,227 @@ def _thermal_schema(
     return vol.Schema(schema)
 
 
+def _ev_schema(
+    defaults: dict[str, Any], *, is_options: bool = False
+) -> vol.Schema:
+    """EV Charger, AC-Out/AC-In wiring, Modbus Display Lock (Reg 5050), IOG switch, and Vehicle 1/2 Profiles."""
+    ev_backend = str(defaults.get(CONF_EV_CHARGER_BACKEND, EV_BACKEND_VICTRON_GX))
+    ev_phase = str(defaults.get(CONF_EV_PHASE_MODE, defaults.get(CONF_PHASE_MODE, PHASE_THREE)))
+    is_three_ev = ev_phase == PHASE_THREE
+
+    schema: dict[Any, Any] = {}
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, False)
+            )
+        ] = selector.BooleanSelector()
+        schema[vol.Optional("rediscover_ev", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV_CHARGER_BACKEND, default=ev_backend
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_BACKEND_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_EV_WIRING_POSITION,
+                default=defaults.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_WIRING_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_EV_PHASE_MODE, default=ev_phase
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_PHASE_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV_POWER,
+                description=_opt_suggested(defaults, CONF_EV_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_EV_STATUS_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_STATUS_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV_SESSION_ENERGY_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_SESSION_ENERGY_ENTITY),
+            ): _entity_sel("sensor", "energy"),
+        }
+    )
+
+    if is_three_ev:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_POWER_L1,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L1),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L2,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L2),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L3,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L3),
+                ): _entity_sel("sensor", "power"),
+            }
+        )
+
+    if ev_backend != EV_BACKEND_ADVISORY:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGE_SWITCH_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGE_SWITCH_ENTITY),
+                ): _entity_sel("switch"),
+                vol.Optional(
+                    CONF_EV_CURRENT_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CURRENT_LIMIT_ENTITY),
+                ): _entity_sel("number"),
+                vol.Optional(
+                    CONF_EV_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_MODE_ENTITY),
+                ): _entity_sel("select"),
+            }
+        )
+
+    if ev_backend == EV_BACKEND_VICTRON_GX:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_MODBUS_HUB,
+                    description=_opt_suggested(
+                        defaults, CONF_EV_MODBUS_HUB
+                    ) or {"suggested_value": DEFAULT_EV_MODBUS_HUB},
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_MODBUS_SLAVE_ID,
+                    default=int(defaults.get(CONF_EV_MODBUS_SLAVE_ID) or DEFAULT_EV_MODBUS_SLAVE),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_EV_DISPLAY_CONTROL_SENSOR,
+                    description=_opt_suggested(defaults, CONF_EV_DISPLAY_CONTROL_SENSOR),
+                ): _entity_sel(["sensor", "binary_sensor"]),
+            }
+        )
+
+    # Octopus Intelligent Smart Charge Handoff Switch (EV solar-excess coordination)
+    schema[
+        vol.Optional(
+            CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+            description=_opt_suggested(defaults, CONF_INTELLIGENT_SMART_CHARGE_SWITCH),
+        )
+    ] = _entity_sel("switch")
+
+    # Vehicle 1 Profile
+    schema.update(
+        {
+            vol.Optional(
+                CONF_EV1_NAME,
+                description=_opt_suggested(defaults, CONF_EV1_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV1_CONTROL,
+                default=defaults.get(CONF_EV1_CONTROL, EV_CONTROL_OCTOPUS_IOG),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV1_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV1_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV1_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+            vol.Optional(
+                CONF_EV1_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_WAKE_ENTITY),
+            ): _entity_sel("button"),
+            vol.Optional(
+                CONF_EV1_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_REFRESH_ENTITY),
+            ): _entity_sel("button"),
+            vol.Optional(
+                CONF_EV1_MAX_AMPS,
+                default=int(defaults.get(CONF_EV1_MAX_AMPS) or 16),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                )
+            ),
+            # Vehicle 2 Profile
+            vol.Optional(
+                CONF_EV2_NAME,
+                description=_opt_suggested(defaults, CONF_EV2_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV2_CONTROL,
+                default=defaults.get(CONF_EV2_CONTROL, EV_CONTROL_GRIDIQ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV2_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV2_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV2_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+            vol.Optional(
+                CONF_EV2_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_WAKE_ENTITY),
+            ): _entity_sel("button"),
+            vol.Optional(
+                CONF_EV2_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_REFRESH_ENTITY),
+            ): _entity_sel("button"),
+            vol.Optional(
+                CONF_EV2_MAX_AMPS,
+                default=int(defaults.get(CONF_EV2_MAX_AMPS) or 32),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                )
+            ),
+        }
+    )
+
+    return vol.Schema(schema)
+
+
 class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle the multi-step setup wizard for GridIQ."""
 
@@ -543,6 +861,8 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             dict(w) for w in DEFAULT_OFFPEAK_WINDOWS
         ]
         self._gx_detected_count: int = 0
+        self._octopus_detected_count: int = 0
+        self._ev_detected_count: int = 0
         self._override_gx_entities: bool = False
 
     def _has_all_required_gx_entities(self) -> bool:
@@ -556,8 +876,9 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         return all(self._data.get(k) for k in _REQUIRED_GX_CONTROL_KEYS)
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        """Step 1: Choose inverter integration backend and supply topology."""
+        """Step 1: Choose inverter integration backend, supply topology, and optional modules."""
         gx_available = has_victron_gx_integration(self.hass)
+        evcs_available = has_victron_evcs(self.hass)
         default_backend = (
             INVERTER_BACKEND_VICTRON_GX if gx_available else INVERTER_BACKEND_MODBUS
         )
@@ -575,7 +896,6 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     if not self._data.get(k):
                         self._data[k] = v
 
-                # Zero-touch path: skip unified inverter screen if all core & ESS entities matched
                 if not self._override_gx_entities and self._has_all_required_gx_entities():
                     return await self.async_step_tariffs()
 
@@ -586,9 +906,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if gx_available
             else "Select your inverter control method and property supply topology to begin."
         )
+        if evcs_available:
+            detection_hint += " Victron EV Charging Station also detected."
+
         return self.async_show_form(
             step_id="user",
-            data_schema=_system_setup_schema(self._data, default_backend),
+            data_schema=_system_setup_schema(self._data, default_backend, evcs_available),
             description_placeholders={"detection_hint": detection_hint},
         )
 
@@ -625,14 +948,28 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Step 3: Tariffs, solar forecasts, billing overrides, and EV/Eddi exclusions."""
+        """Step 3: Tariffs, solar forecasts, Octopus auto-detect, and load exclusions."""
         if user_input is not None:
             self._data.update(user_input)
             return await self.async_step_offpeak_periods()
 
+        if self._octopus_detected_count == 0 and has_octopus_energy_integration(self.hass):
+            octo = discover_octopus_energy_entities(self.hass)
+            self._octopus_detected_count = len(octo)
+            for k, v in octo.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        octopus_hint = (
+            f"Auto-detected {self._octopus_detected_count} Octopus Energy entities below."
+            if self._octopus_detected_count > 0
+            else "Map your solar forecast, dynamic tariff rate sensors, billing overrides, and non-battery loads."
+        )
+
         return self.async_show_form(
             step_id="tariffs",
-            data_schema=_tariffs_schema(self._data),
+            data_schema=_tariffs_schema(self._data, is_options=False),
+            description_placeholders={"octopus_hint": octopus_hint},
         )
 
     async def async_step_offpeak_periods(
@@ -648,13 +985,17 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             self._data[CONF_OFFPEAK_WINDOWS] = [dict(w) for w in self._offpeak_windows]
             if self._data.get(CONF_ENABLE_HEAT_PUMP):
                 return await self.async_step_thermal()
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
             return self._create_gridiq_entry()
 
-        next_label = (
-            "Save periods & continue to Thermal setup"
-            if self._data.get(CONF_ENABLE_HEAT_PUMP)
-            else "Save periods & finish setup"
-        )
+        if self._data.get(CONF_ENABLE_HEAT_PUMP):
+            next_label = "Save periods & continue to Thermal setup"
+        elif self._data.get(CONF_ENABLE_EV):
+            next_label = "Save periods & continue to EV Charging setup"
+        else:
+            next_label = "Save periods & finish setup"
+
         return self.async_show_form(
             step_id="offpeak_periods",
             data_schema=_offpeak_manage_schema(self._offpeak_windows, next_label),
@@ -715,11 +1056,47 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 5 (Conditional): Heat pump thermal modeling & weather forecast."""
         if user_input is not None:
             self._data.update(user_input)
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
             return self._create_gridiq_entry()
 
         return self.async_show_form(
             step_id="thermal",
             data_schema=_thermal_schema(self._data, is_options=False),
+        )
+
+    async def async_step_ev(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 6 (Conditional): EV Charger, Modbus Display Lock & Vehicle Profiles."""
+        if user_input is not None:
+            clean = dict(user_input)
+            for amp_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
+                if clean.get(amp_key) is not None:
+                    clean[amp_key] = int(clean[amp_key])
+            self._data.update(clean)
+            return self._create_gridiq_entry()
+
+        if self._ev_detected_count == 0:
+            evcs_found = discover_victron_evcs_entities(self.hass)
+            veh_found = discover_ev_vehicles(self.hass)
+            merged_found = {**evcs_found, **veh_found}
+            self._ev_detected_count = len(merged_found)
+            for k, v in merged_found.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        ev_hint = (
+            f"Auto-detected {self._ev_detected_count} EV charger & vehicle entities (including supply phase detection). "
+            "Confirm your wiring position (AC-Out vs AC-In), Modbus Display Lock settings, and vehicle profiles below."
+            if self._ev_detected_count > 0
+            else "Configure your EV charger backend, wiring position, and connected vehicle profiles."
+        )
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(self._data, is_options=False),
+            description_placeholders={"ev_hint": ev_hint},
         )
 
     def _create_gridiq_entry(self) -> FlowResult:
@@ -756,7 +1133,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     ) -> None:
         """Merge submitted values and explicitly clear removed optional entities."""
         clean_input = dict(user_input)
-        clean_input.pop("rediscover_victron_gx", None)
+        for transient in _TRANSIENT_KEYS:
+            clean_input.pop(transient, None)
         self._updated.update(clean_input)
         for key in optional_keys:
             if not clean_input.get(key):
@@ -769,6 +1147,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             "tariffs",
             "offpeak_periods",
             "thermal",
+            "ev",
         ]
         if self._updated:
             menu_options.append("save_and_close")
@@ -790,8 +1169,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_save_and_close(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Commit staged multi-page option changes and close the dialog."""
-        return self.async_create_entry(title="", data=self._updated)
+        """Commit staged multi-page option changes without overwriting untouched sections."""
+        merged_options = {**self.config_entry.options, **self._updated}
+        return self.async_create_entry(title="", data=merged_options)
 
     async def async_step_inverter(
         self, user_input: dict[str, Any] | None = None
@@ -807,7 +1187,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             new_phase = str(user_input.get(CONF_PHASE_MODE, prev_phase))
             rediscover = bool(user_input.get("rediscover_victron_gx", False))
 
-            # Clear only optional fields that were actually rendered on the submitted form
             visible_optional: list[str] = [
                 CONF_BATTERY_SOC,
                 CONF_BATTERY_POWER,
@@ -829,7 +1208,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._updated[CONF_GRID_IMPORT_DAILY] = None
             self._updated[CONF_GRID_EXPORT_DAILY] = None
 
-            # Auto-populate immediately and refresh this page so user sees every filled entity
             if rediscover and new_backend == INVERTER_BACKEND_VICTRON_GX:
                 discovered = discover_victron_gx_entities(self.hass)
                 self._updated.update(discovered)
@@ -840,7 +1218,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            # Refresh the form in-place if backend or supply topology changed
             if new_backend != prev_backend or new_phase != prev_phase:
                 if new_backend == INVERTER_BACKEND_VICTRON_GX:
                     discovered = discover_victron_gx_entities(self.hass)
@@ -855,7 +1232,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            # Server-side validation of required telemetry fields for active phase topology
             merged = self._current_config()
             required_keys = (
                 _REQUIRED_THREE_CORE_KEYS
@@ -880,9 +1256,10 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Tariffs, forecasts, billing overrides, and EV/Eddi load exclusions."""
+        """Whole-house tariffs, forecasts, Octopus Energy auto-populate, and diverter exclusions."""
         current = self._current_config()
         if user_input is not None:
+            rediscover_octo = bool(user_input.get("rediscover_octopus", False))
             self._store_step(
                 user_input,
                 (
@@ -896,15 +1273,23 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_ACTUAL_SPEND_TODAY,
                     CONF_ACTUAL_REBATE_TODAY,
                     CONF_NET_COST_TODAY,
-                    CONF_EV_POWER,
                     CONF_EDDI_POWER,
                 ),
             )
+            if rediscover_octo:
+                octo = discover_octopus_energy_entities(self.hass)
+                self._updated.update(octo)
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
             return await self.async_step_section_saved()
 
         return self.async_show_form(
             step_id="tariffs",
-            data_schema=_tariffs_schema(current),
+            data_schema=_tariffs_schema(current, is_options=True),
         )
 
     async def async_step_offpeak_periods(
@@ -997,4 +1382,89 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="thermal",
             data_schema=_thermal_schema(current, is_options=True),
+        )
+
+    async def async_step_ev(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """EV Charging, Victron EVCS auto-discovery, Display Lock (Reg 5050), and Vehicles."""
+        current = self._current_config()
+        if user_input is not None:
+            prev_backend = str(current.get(CONF_EV_CHARGER_BACKEND, EV_BACKEND_VICTRON_GX))
+            new_backend = str(user_input.get(CONF_EV_CHARGER_BACKEND, prev_backend))
+            prev_phase = str(
+                current.get(CONF_EV_PHASE_MODE, current.get(CONF_PHASE_MODE, PHASE_THREE))
+            )
+            new_phase = str(user_input.get(CONF_EV_PHASE_MODE, prev_phase))
+            rediscover_ev = bool(user_input.get("rediscover_ev", False))
+
+            visible_optional: list[str] = [
+                CONF_EV_POWER,
+                CONF_EV_STATUS_ENTITY,
+                CONF_EV_SESSION_ENERGY_ENTITY,
+                CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+                CONF_EV1_NAME,
+                CONF_EV1_PLUGGED_ENTITY,
+                CONF_EV1_SOC_ENTITY,
+                CONF_EV1_TRACKER_ENTITY,
+                CONF_EV1_WAKE_ENTITY,
+                CONF_EV1_REFRESH_ENTITY,
+                CONF_EV2_NAME,
+                CONF_EV2_PLUGGED_ENTITY,
+                CONF_EV2_SOC_ENTITY,
+                CONF_EV2_TRACKER_ENTITY,
+                CONF_EV2_WAKE_ENTITY,
+                CONF_EV2_REFRESH_ENTITY,
+            ]
+            if prev_phase == PHASE_THREE:
+                visible_optional.extend(
+                    (CONF_EV_POWER_L1, CONF_EV_POWER_L2, CONF_EV_POWER_L3)
+                )
+            if prev_backend != EV_BACKEND_ADVISORY:
+                visible_optional.extend(
+                    (
+                        CONF_EV_CHARGE_SWITCH_ENTITY,
+                        CONF_EV_CURRENT_LIMIT_ENTITY,
+                        CONF_EV_MODE_ENTITY,
+                    )
+                )
+            if prev_backend == EV_BACKEND_VICTRON_GX:
+                visible_optional.extend(
+                    (CONF_EV_MODBUS_HUB, CONF_EV_DISPLAY_CONTROL_SENSOR)
+                )
+
+            self._store_step(user_input, tuple(visible_optional))
+
+            for int_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
+                if self._updated.get(int_key) is not None:
+                    self._updated[int_key] = int(self._updated[int_key])
+
+            # One-click auto-populate Victron EVCS + Tesla/Porsche vehicle profiles in-place
+            if rediscover_ev:
+                if new_backend == EV_BACKEND_VICTRON_GX:
+                    self._updated.update(discover_victron_evcs_entities(self.hass))
+                self._updated.update(discover_ev_vehicles(self.hass))
+                return self.async_show_form(
+                    step_id="ev",
+                    data_schema=_ev_schema(self._current_config(), is_options=True),
+                )
+
+            # Refresh form in-place if EV charger backend or phase count changed
+            if new_backend != prev_backend or new_phase != prev_phase:
+                if new_backend == EV_BACKEND_VICTRON_GX:
+                    found = discover_victron_evcs_entities(self.hass)
+                    merged_pre = self._current_config()
+                    for k, v in found.items():
+                        if not merged_pre.get(k):
+                            self._updated[k] = v
+                return self.async_show_form(
+                    step_id="ev",
+                    data_schema=_ev_schema(self._current_config(), is_options=True),
+                )
+
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(current, is_options=True),
         )
