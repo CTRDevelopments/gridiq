@@ -1,1 +1,280 @@
+"""Central hardware adapter registry for GridIQ inverters, EV chargers, and vehicles."""
 
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from ..const import (
+    CONF_EV_CHARGER_BACKEND,
+    CONF_GX_GRID_SETPOINT_ENTITY,
+    CONF_GX_MIN_SOC_ENTITY,
+    CONF_GX_VEBUS_MODE_ENTITY,
+    CONF_INVERTER_BACKEND,
+    EV_BACKEND_GENERIC,
+    EV_BACKEND_VICTRON_GX,
+    INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_MODBUS,
+    INVERTER_BACKEND_VICTRON_GX,
+)
+from .base import (
+    BaseChargerAdapter,
+    BaseInverterAdapter,
+    BaseVehicleAdapter,
+)
+from .chargers.generic_ha import AdvisoryChargerAdapter, GenericHAChargerAdapter
+from .chargers.victron_evcs import VictronEVCSChargerAdapter
+from .discovery import get_entity_platform
+from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.victron_gx import VictronGXInverterAdapter
+from .inverters.victron_modbus import VictronModbusInverterAdapter
+from .vehicles.base_vehicle import (
+    CONF_VEHICLE_ADAPTER,
+    CONF_VEHICLE_NAME,
+    CONF_VEHICLE_PLUGGED_ENTITY,
+    CONF_VEHICLE_SOC_ENTITY,
+    VEHICLE_ADAPTER_GENERIC,
+)
+from .vehicles.generic_ev import GenericEVVehicleAdapter
+from .vehicles.porsche import PorscheVehicleAdapter
+from .vehicles.tesla import TeslaVehicleAdapter
+
+# Ordered lists control dropdown presentation order in Setup Wizard & Options Flow.
+# Generic fallbacks always appear last.
+_INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
+    VictronGXInverterAdapter(),
+    VictronModbusInverterAdapter(),
+    GenericHAInverterAdapter(),
+)
+
+_CHARGER_ADAPTERS: tuple[BaseChargerAdapter, ...] = (
+    VictronEVCSChargerAdapter(),
+    GenericHAChargerAdapter(),
+    AdvisoryChargerAdapter(),
+)
+
+_VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
+    TeslaVehicleAdapter(),
+    PorscheVehicleAdapter(),
+    GenericEVVehicleAdapter(),
+)
+
+_INVERTER_MAP: dict[str, BaseInverterAdapter] = {
+    adapter.adapter_id: adapter for adapter in _INVERTER_ADAPTERS
+}
+_CHARGER_MAP: dict[str, BaseChargerAdapter] = {
+    adapter.adapter_id: adapter for adapter in _CHARGER_ADAPTERS
+}
+_VEHICLE_MAP: dict[str, BaseVehicleAdapter] = {
+    adapter.adapter_id: adapter for adapter in _VEHICLE_ADAPTERS
+}
+
+
+# ---------------------------------------------------------------------------
+# Inverter / Battery System Registry
+# ---------------------------------------------------------------------------
+
+
+def list_inverter_adapters() -> tuple[BaseInverterAdapter, ...]:
+    """Return all registered inverter adapters in UI display order."""
+    return _INVERTER_ADAPTERS
+
+
+def get_inverter_select_options() -> list[dict[str, str]]:
+    """Return Home Assistant SelectSelector options for Inverter / Battery System."""
+    return [
+        {"value": adapter.adapter_id, "label": adapter.display_name}
+        for adapter in _INVERTER_ADAPTERS
+    ]
+
+
+def get_inverter_adapter(adapter_id: str | None) -> BaseInverterAdapter:
+    """Return the inverter adapter for adapter_id, falling back to Generic HA."""
+    if adapter_id and adapter_id in _INVERTER_MAP:
+        return _INVERTER_MAP[adapter_id]
+    return _INVERTER_MAP[INVERTER_BACKEND_GENERIC]
+
+
+def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
+    """Resolve the active inverter adapter from a GridIQ config dict."""
+    explicit = config.get(CONF_INVERTER_BACKEND)
+    if explicit and str(explicit) in _INVERTER_MAP:
+        return _INVERTER_MAP[str(explicit)]
+
+    # Backwards-compatible inference for older ConfigEntry records
+    if any(
+        config.get(k)
+        for k in (
+            CONF_GX_GRID_SETPOINT_ENTITY,
+            CONF_GX_MIN_SOC_ENTITY,
+            CONF_GX_VEBUS_MODE_ENTITY,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_VICTRON_GX]
+
+    return _INVERTER_MAP[INVERTER_BACKEND_MODBUS]
+
+
+def detect_default_inverter_adapter_id(hass: HomeAssistant) -> str:
+    """Return the best initial inverter choice based on installed HA integrations."""
+    for adapter in _INVERTER_ADAPTERS:
+        if adapter.adapter_id == INVERTER_BACKEND_GENERIC:
+            continue
+        if adapter.is_available(hass):
+            return adapter.adapter_id
+    return INVERTER_BACKEND_GENERIC
+
+
+# ---------------------------------------------------------------------------
+# EV Charger Registry
+# ---------------------------------------------------------------------------
+
+
+def list_charger_adapters() -> tuple[BaseChargerAdapter, ...]:
+    """Return all registered EV charger adapters in UI display order."""
+    return _CHARGER_ADAPTERS
+
+
+def get_charger_select_options() -> list[dict[str, str]]:
+    """Return Home Assistant SelectSelector options for EV Charger."""
+    return [
+        {"value": adapter.adapter_id, "label": adapter.display_name}
+        for adapter in _CHARGER_ADAPTERS
+    ]
+
+
+def get_charger_adapter(adapter_id: str | None) -> BaseChargerAdapter:
+    """Return the EV charger adapter for adapter_id, falling back to Generic HA."""
+    if adapter_id and adapter_id in _CHARGER_MAP:
+        return _CHARGER_MAP[adapter_id]
+    return _CHARGER_MAP[EV_BACKEND_GENERIC]
+
+
+def resolve_charger_adapter(config: dict[str, Any]) -> BaseChargerAdapter:
+    """Resolve the active EV charger adapter from a GridIQ config dict."""
+    explicit = config.get(CONF_EV_CHARGER_BACKEND)
+    if explicit and str(explicit) in _CHARGER_MAP:
+        return _CHARGER_MAP[str(explicit)]
+    return _CHARGER_MAP[EV_BACKEND_VICTRON_GX]
+
+
+def detect_default_charger_adapter_id(hass: HomeAssistant) -> str:
+    """Return the best initial EV charger choice based on installed HA integrations."""
+    for adapter in _CHARGER_ADAPTERS:
+        if adapter.adapter_id in (EV_BACKEND_GENERIC,):
+            continue
+        if adapter.platforms and adapter.is_available(hass):
+            return adapter.adapter_id
+    return EV_BACKEND_GENERIC
+
+
+def has_any_detected_ev_charger(hass: HomeAssistant) -> bool:
+    """Return True if any brand-specific EV charger integration is detected."""
+    return any(
+        adapter.platforms and adapter.is_available(hass)
+        for adapter in _CHARGER_ADAPTERS
+    )
+
+
+# ---------------------------------------------------------------------------
+# EV Vehicle Registry
+# ---------------------------------------------------------------------------
+
+
+def list_vehicle_adapters() -> tuple[BaseVehicleAdapter, ...]:
+    """Return all registered EV vehicle adapters in UI display order."""
+    return _VEHICLE_ADAPTERS
+
+
+def get_vehicle_select_options() -> list[dict[str, str]]:
+    """Return Home Assistant SelectSelector options for Vehicle Make."""
+    return [
+        {"value": adapter.adapter_id, "label": adapter.display_name}
+        for adapter in _VEHICLE_ADAPTERS
+    ]
+
+
+def get_vehicle_adapter(adapter_id: str | None) -> BaseVehicleAdapter:
+    """Return the vehicle adapter for adapter_id, falling back to Generic EV."""
+    if adapter_id and adapter_id in _VEHICLE_MAP:
+        return _VEHICLE_MAP[adapter_id]
+    return _VEHICLE_MAP[VEHICLE_ADAPTER_GENERIC]
+
+
+def resolve_vehicle_adapter(
+    vehicle_cfg: dict[str, Any], hass: HomeAssistant | None = None
+) -> BaseVehicleAdapter:
+    """Resolve the active vehicle adapter from a vehicle config dict or HA entity platform."""
+    explicit = vehicle_cfg.get(CONF_VEHICLE_ADAPTER)
+    if explicit and str(explicit) in _VEHICLE_MAP:
+        return _VEHICLE_MAP[str(explicit)]
+
+    # Infer make automatically for legacy configs that did not store vehicle_adapter
+    if hass is not None:
+        for key in (CONF_VEHICLE_PLUGGED_ENTITY, CONF_VEHICLE_SOC_ENTITY):
+            eid = vehicle_cfg.get(key)
+            if not eid:
+                continue
+            platform = get_entity_platform(hass, str(eid))
+            if platform != "unknown":
+                for adapter in _VEHICLE_ADAPTERS:
+                    if platform in adapter.platforms:
+                        return adapter
+
+    # Secondary name-based hint when entity registry platform is unavailable
+    name_low = str(vehicle_cfg.get(CONF_VEHICLE_NAME) or "").strip().lower()
+    if name_low:
+        for adapter in _VEHICLE_ADAPTERS:
+            if adapter.adapter_id != VEHICLE_ADAPTER_GENERIC and adapter.adapter_id in name_low:
+                return adapter
+
+    return _VEHICLE_MAP[VEHICLE_ADAPTER_GENERIC]
+
+
+def discover_all_vehicles(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """Run discovery across all brand vehicle adapters and return deduplicated profiles."""
+    discovered: list[dict[str, Any]] = []
+    seen_entities: set[str] = set()
+
+    for adapter in _VEHICLE_ADAPTERS:
+        if not adapter.platforms:
+            continue
+        for profile in adapter.discover(hass):
+            key_eid = str(
+                profile.get(CONF_VEHICLE_PLUGGED_ENTITY)
+                or profile.get(CONF_VEHICLE_SOC_ENTITY)
+                or ""
+            )
+            if key_eid and key_eid in seen_entities:
+                continue
+            if key_eid:
+                seen_entities.add(key_eid)
+            discovered.append(profile)
+
+    return discovered
+
+
+# ---------------------------------------------------------------------------
+# Combined Capabilities Snapshot (WebSocket / Frontend)
+# ---------------------------------------------------------------------------
+
+
+def get_active_capabilities(
+    hass: HomeAssistant, config: dict[str, Any]
+) -> dict[str, Any]:
+    """Return serializable capability profiles for the currently configured hardware."""
+    inverter = resolve_inverter_adapter(config)
+    charger = resolve_charger_adapter(config)
+
+    return {
+        "inverter_adapter": inverter.adapter_id,
+        "inverter_name": inverter.display_name,
+        "inverter_capabilities": inverter.capabilities.to_dict(),
+        "charger_adapter": charger.adapter_id,
+        "charger_name": charger.display_name,
+        "charger_capabilities": charger.capabilities.to_dict(),
+        "available_inverters": get_inverter_select_options(),
+        "available_chargers": get_charger_select_options(),
+        "available_vehicles": get_vehicle_select_options(),
+    }
