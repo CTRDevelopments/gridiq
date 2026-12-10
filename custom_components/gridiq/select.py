@@ -12,9 +12,18 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    CONF_EV1_NAME,
+    CONF_EV1_PLUGGED_ENTITY,
+    CONF_EV1_SOC_ENTITY,
+    CONF_EV1_TRACKER_ENTITY,
+    CONF_EV2_NAME,
+    CONF_EV2_PLUGGED_ENTITY,
+    CONF_EV2_SOC_ENTITY,
+    CONF_EV2_TRACKER_ENTITY,
     CONF_HEATPUMP_MODEL,
     DEFAULT_HEATPUMP_MODEL,
     DOMAIN,
+    EV_MODES,
     ROOM_MOD_MODES,
     STRATEGIES,
 )
@@ -31,7 +40,9 @@ class GridIQSelectDescription(SelectEntityDescription):
     control_key: str
     default_option: str
     requires_hp: bool = False
+    requires_ev: bool = False
     trigger_dispatch: bool = False
+    trigger_ev: bool = False
 
 
 SELECTS: tuple[GridIQSelectDescription, ...] = (
@@ -60,6 +71,28 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="ess_min_soc",
         default_option="10%",
     ),
+    # Conditional EV Charging Selects
+    GridIQSelectDescription(
+        key="ev_mode",
+        name="EV Charge Mode",
+        icon="mdi:car-electric",
+        options=EV_MODES,
+        control_key="ev_mode",
+        default_option=EV_MODES[0],
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSelectDescription(
+        key="ev_vehicle_override",
+        name="EV Vehicle Selection",
+        icon="mdi:car-multiple",
+        options=["Auto-Detect", "Guest"],
+        control_key="ev_vehicle_override",
+        default_option="Auto-Detect",
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    # Conditional Heat Pump Selects
     GridIQSelectDescription(
         key="heatpump_model",
         name="Heat Pump Model",
@@ -90,6 +123,36 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
 )
 
 
+def _build_ev_vehicle_options(coordinator: GridIQCoordinator) -> list[str]:
+    """Build dynamic dropdown options matching configured EV profiles."""
+    cfg = coordinator.config
+    opts: list[str] = ["Auto-Detect"]
+
+    specs = (
+        (
+            CONF_EV1_NAME,
+            (CONF_EV1_PLUGGED_ENTITY, CONF_EV1_SOC_ENTITY, CONF_EV1_TRACKER_ENTITY),
+            "Vehicle 1",
+        ),
+        (
+            CONF_EV2_NAME,
+            (CONF_EV2_PLUGGED_ENTITY, CONF_EV2_SOC_ENTITY, CONF_EV2_TRACKER_ENTITY),
+            "Vehicle 2",
+        ),
+    )
+
+    for k_name, entity_keys, fallback_name in specs:
+        name = str(cfg.get(k_name) or "").strip()
+        if not name and any(cfg.get(k) for k in entity_keys):
+            name = fallback_name
+        if name and name not in opts:
+            opts.append(name)
+
+    if "Guest" not in opts:
+        opts.append("Guest")
+    return opts
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -100,7 +163,8 @@ async def async_setup_entry(
     entities = [
         GridIQSelect(coordinator, desc)
         for desc in SELECTS
-        if not desc.requires_hp or coordinator.heat_pump_enabled
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
     ]
     async_add_entities(entities)
 
@@ -124,6 +188,13 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             coordinator.controls.get(description.control_key, description.default_option)
         )
 
+    @property
+    def options(self) -> list[str]:
+        """Return dynamic vehicle list for EV selection, or static options otherwise."""
+        if self.entity_description.key == "ev_vehicle_override":
+            return _build_ev_vehicle_options(self.coordinator)
+        return list(self.entity_description.options or [])
+
     def _apply_heatpump_profile_specs(self, model_name: str) -> None:
         """Sync rated output and modulation specs when a named heat pump profile is active."""
         profile = get_heatpump_profile(model_name)
@@ -135,32 +206,37 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
     @property
     def current_option(self) -> str | None:
         """Reflect live coordinator control value so automated & manual changes stay synced."""
+        opts = self.options
         val = str(
             self.coordinator.controls.get(
                 self.entity_description.control_key, self._fallback_option
             )
         )
-        if val in (self.entity_description.options or []):
+        if val in opts:
             return val
-        return self._fallback_option
+        if self._fallback_option in opts:
+            return self._fallback_option
+        return opts[0] if opts else None
 
     async def async_added_to_hass(self) -> None:
         """Restore previous selected option on Home Assistant restart."""
         await super().async_added_to_hass()
+        opts = self.options
+
         if self.entity_description.key == "heatpump_model":
             configured = self.coordinator.config.get(CONF_HEATPUMP_MODEL)
-            if configured in (self.entity_description.options or []):
+            if configured in opts:
                 self._fallback_option = str(configured)
                 self.coordinator.controls["heatpump_model"] = self._fallback_option
                 self._apply_heatpump_profile_specs(self._fallback_option)
                 return
 
         last_state = await self.async_get_last_state()
-        if (
-            last_state is not None
-            and last_state.state in (self.entity_description.options or [])
-        ):
+        if last_state is not None and last_state.state in opts:
             self._fallback_option = last_state.state
+        elif self._fallback_option not in opts and opts:
+            self._fallback_option = opts[0]
+
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
@@ -203,3 +279,5 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
 
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
+        if self.entity_description.trigger_ev:
+            await self.coordinator.async_run_ev_controller()
