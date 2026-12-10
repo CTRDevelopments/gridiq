@@ -45,6 +45,7 @@ export const GRIDIQ_DEFAULTS = {
     modbus_register: 'sensor.victron_modbus_export_register',
     free_energy_calendar: 'calendar.free_energy',
     intelligent_dispatching: 'binary_sensor.octopus_energy_00000000_0002_4000_8020_0000000658a3_intelligent_dispatching',
+    intelligent_smart_charge_switch: '',
     octopus_off_peak: 'binary_sensor.octopus_energy_electricity_23e1020135_1170001731707_off_peak',
 
     // Master & Inverter Controls
@@ -77,6 +78,31 @@ export const GRIDIQ_DEFAULTS = {
     damping_write_enable: 'input_boolean.adaptivedamping_write_enable',
     damping_history: 'input_number.adaptivedamping_history',
     damping_delta_scale: 'input_number.adaptivedamping_delta_scale',
+
+    // EV Charging Telemetry & Controls (Used by gridiq-ev-card)
+    ev_charger_status: '',
+    ev_session_energy: '',
+    ev_power_l1: '',
+    ev_power_l2: '',
+    ev_power_l3: '',
+    ev_charge_switch: '',
+    ev_current_limit: '',
+    ev_charger_mode: '',
+    ev_display_control_sensor: '',
+    ev_status_sensor: '',
+    ev_detected_vehicle: '',
+    ev_session_cost: '',
+    ev_iog_smart_hours: '',
+    ev_automation_enable: '',
+    ev_display_control: '',
+    ev_allow_iog_solar: '',
+    ev_mode: '',
+    ev_vehicle_override: '',
+    ev_boost_amps: '',
+    ev_solar_buffer_soc: '',
+    ev_phase_limit_kw: '',
+    ev1_target_soc: '',
+    ev2_target_soc: '',
 
     // Thermal & Heat Pump Telemetry (Used by both cards)
     indoor_temp: 'sensor.average_indoor_temperature',
@@ -129,6 +155,23 @@ export const GRIDIQ_DEFAULTS = {
     { name: 'Landing', entity: 'sensor.landing_temperature_temperature' },
     { name: 'Kitchen', entity: 'sensor.kitchen_temperature_temperature' },
   ],
+};
+
+const ENTITY_FALLBACK_SUFFIXES = {
+  ev_automation_enable: ['switch.', '_ev_automation_enable'],
+  ev_display_control: ['switch.', '_evcs_display_control'],
+  ev_allow_iog_solar: ['switch.', '_ev_allow_solar_on_iog_car'],
+  ev_mode: ['select.', '_ev_charge_mode'],
+  ev_vehicle_override: ['select.', '_ev_vehicle_selection'],
+  ev_boost_amps: ['number.', '_ev_boost_charge_current'],
+  ev_solar_buffer_soc: ['number.', '_ev_solar_house_battery_buffer'],
+  ev_phase_limit_kw: ['number.', '_ev_per_phase_overload_limit'],
+  ev1_target_soc: ['number.', '_ev_vehicle_1_target_soc'],
+  ev2_target_soc: ['number.', '_ev_vehicle_2_target_soc'],
+  ev_status_sensor: ['sensor.', '_ev_charging_status'],
+  ev_detected_vehicle: ['sensor.', '_ev_detected_vehicle'],
+  ev_session_cost: ['sensor.', '_ev_session_cost'],
+  ev_iog_smart_hours: ['sensor.', '_ev_iog_smart_hours_used'],
 };
 
 export const HOUR_NAMES = [
@@ -214,12 +257,32 @@ export class GridIQBaseElement extends HTMLElement {
     });
   }
 
+  _resolveEntityId(key) {
+    const configured = this._config.entities[key];
+    if (configured) return configured;
+
+    const spec = ENTITY_FALLBACK_SUFFIXES[key];
+    if (!spec || !this._hass || !this._hass.states) return '';
+
+    const [prefix, suffix] = spec;
+    const allIds = Object.keys(this._hass.states);
+    const match =
+      allIds.find((id) => id.startsWith(prefix) && id.includes('gridiq') && id.endsWith(suffix)) ||
+      allIds.find((id) => id.startsWith(prefix) && id.endsWith(suffix));
+
+    if (match) {
+      this._config.entities[key] = match;
+      return match;
+    }
+    return '';
+  }
+
   _computeWatchedSignature(keys = [], rawEntityIds = []) {
     if (!this._hass) return '';
     const states = this._hass.states;
     const parts = [];
     for (let i = 0; i < keys.length; i++) {
-      const eid = this._config.entities[keys[i]];
+      const eid = this._resolveEntityId(keys[i]);
       if (!eid) continue;
       const st = states[eid];
       parts.push(st ? `${eid}=${st.state}@${st.last_updated}` : `${eid}=_`);
@@ -271,10 +334,12 @@ export class GridIQBaseElement extends HTMLElement {
         if (typeof this._solarLastFetchMs !== 'undefined') this._solarLastFetchMs = 0;
         if (typeof this._calLastFetchMs !== 'undefined') this._calLastFetchMs = 0;
         if (typeof this._thermalHistLastFetchMs !== 'undefined') this._thermalHistLastFetchMs = 0;
+        if (typeof this._evHistLastFetchMs !== 'undefined') this._evHistLastFetchMs = 0;
         if (typeof this._fetchHourlySolar === 'function') this._fetchHourlySolar(true);
         if (typeof this._fetchTodayHistory === 'function') this._fetchTodayHistory(true);
         if (typeof this._fetchCalendarEvents === 'function') this._fetchCalendarEvents(true);
         if (typeof this._fetchThermalHistory === 'function') this._fetchThermalHistory(true);
+        if (typeof this._fetchEvHistory === 'function') this._fetchEvHistory(true);
 
         this._render(true);
         return;
@@ -302,7 +367,7 @@ export class GridIQBaseElement extends HTMLElement {
 
   _st(key) {
     if (!this._hass) return null;
-    const eid = this._config.entities[key];
+    const eid = this._resolveEntityId(key);
     return eid ? this._hass.states[eid] || null : null;
   }
 
@@ -369,13 +434,21 @@ export class GridIQBaseElement extends HTMLElement {
   }
 
   _toggleEntity(key) {
-    const eid = this._config.entities[key];
-    if (!eid) return;
-    this._callService('homeassistant', 'toggle', { entity_id: eid });
+    const eid = this._resolveEntityId(key);
+    if (!eid || !this._hass) {
+      console.warn(`[GridIQ] Unable to resolve entity for toggle key "${key}"`);
+      return;
+    }
+    const domain = eid.split('.')[0];
+    const targetDomain = domain === 'switch' ? 'switch' : (domain === 'input_boolean' ? 'input_boolean' : 'homeassistant');
+    const st = this._hass.states[eid];
+    const isCurrentlyOn = st && String(st.state).toLowerCase() === 'on';
+    const service = targetDomain === 'homeassistant' ? 'toggle' : (isCurrentlyOn ? 'turn_off' : 'turn_on');
+    this._callService(targetDomain, service, { entity_id: eid });
   }
 
   _setNumber(key, value) {
-    const eid = this._config.entities[key];
+    const eid = this._resolveEntityId(key);
     if (!eid) return;
     const domain = eid.split('.')[0];
     const targetDomain = domain === 'number' ? 'number' : 'input_number';
@@ -383,7 +456,7 @@ export class GridIQBaseElement extends HTMLElement {
   }
 
   _setSelect(key, option) {
-    const eid = this._config.entities[key];
+    const eid = this._resolveEntityId(key);
     if (!eid) return;
     const domain = eid.split('.')[0];
     const targetDomain = domain === 'select' ? 'select' : 'input_select';
@@ -391,7 +464,7 @@ export class GridIQBaseElement extends HTMLElement {
   }
 
   _triggerAction(btnKey, fallbackSvc) {
-    const btnEid = btnKey ? this._config.entities[btnKey] : null;
+    const btnEid = btnKey ? this._resolveEntityId(btnKey) : null;
     if (btnEid && btnEid.startsWith('button.')) {
       this._callService('button', 'press', { entity_id: btnEid });
       return;
@@ -405,7 +478,10 @@ export class GridIQBaseElement extends HTMLElement {
   _bindCommonEvents(scopeEl) {
     const root = scopeEl || this.shadowRoot;
     root.querySelectorAll('[data-toggle]').forEach((el) => {
-      el.addEventListener('click', () => this._toggleEntity(el.dataset.toggle));
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._toggleEntity(el.dataset.toggle);
+      });
     });
 
     root.querySelectorAll('[data-select]').forEach((sel) => {
@@ -469,6 +545,9 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'kwh') label.textContent = `${v.toFixed(0)} kWh`;
           else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
           else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
+          else if (fmt === 'amps') label.textContent = `${v.toFixed(0)} A`;
+          else if (fmt === 'amps3p') label.textContent = `${v.toFixed(0)} A · ${((v * 230 * 3) / 1000).toFixed(1)} kW`;
+          else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;
           else if (fmt === 'temp') label.textContent = `${v.toFixed(1)}°C`;
           else if (fmt === 'liters') label.textContent = `${v.toFixed(0)} L`;
           else if (fmt === 'eff') label.textContent = `${(v * 100).toFixed(0)}% (${v.toFixed(2)})`;
@@ -686,6 +765,7 @@ export class GridIQBaseElement extends HTMLElement {
       .pill-green { background: rgba(0, 200, 83, 0.15); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
       .pill-amber { background: rgba(255, 152, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
       .pill-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.4); }
+      .pill-red { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
       .pill-pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
       .bar-track {
         position: relative;
@@ -1163,6 +1243,7 @@ export class GridIQBaseElement extends HTMLElement {
         background: rgba(255,255,255,0.03);
         border: 1px solid rgba(255,255,255,0.08);
         cursor: pointer;
+        user-select: none;
       }
       .toggle-card.on-green { border-color: rgba(76, 175, 80, 0.5); }
       .toggle-card.on-red { border-color: rgba(244, 67, 54, 0.6); }
