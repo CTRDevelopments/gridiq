@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_BATTERY_SOC,
+    CONF_EV_POWER,
     CONF_HOME_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
@@ -55,6 +56,7 @@ SOFT_STOP_DELAY_SEC = 5
 REPLAN_DRIFT_THRESHOLD_PCT = 7.0
 POST_CONNECT_REASSERT_SEC = 45.0
 PRECONNECT_LOOKAHEAD_SEC = 90
+EV_EXPORT_FREEZE_THRESHOLD_KW = 0.5
 
 _VEBUS_MODE_LABELS: dict[int, str] = {
     1: "Charger Only",
@@ -173,10 +175,7 @@ async def _set_ess_setpoints(
 async def _set_vebus_grid_mode(
     coordinator: GridIQCoordinator, desired_mode: int, reason: str = ""
 ) -> tuple[bool, bool]:
-    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop.
-
-    Returns (ok, transitioned_from_offgrid).
-    """
+    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop."""
     backend = get_inverter_backend(coordinator)
     raw_pos = read_vebus_raw_state(coordinator)
     current_mode = read_vebus_mode(coordinator)
@@ -303,7 +302,7 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
-    """Evaluate tariffs, battery state, and phase loads to dispatch ESS commands."""
+    """Evaluate tariffs, battery state, EV draw, and phase loads to dispatch ESS commands."""
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
@@ -366,6 +365,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         controls.get("hp_quarantine", True)
     )
 
+    ev_power_kw = max(0.0, coordinator.get_power_kw(CONF_EV_POWER, 0.0))
+    is_ev_actively_charging = ev_power_kw >= EV_EXPORT_FREEZE_THRESHOLD_KW
+
     max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
     is_phase_overloaded = max_phase_kw > DEFAULT_PHASE_OVERLOAD_KW
     off_grid_idle_enabled = bool(controls.get("off_grid_idle_enable", False))
@@ -407,7 +409,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 free_start_dt = st_dt
                 free_end_dt = et_dt
 
-    # Evaluate native configured Off-Peak windows (+ optional external override if mapped)
     active_offpeak_span = get_active_offpeak_span(now, offpeak_windows)
     is_native_offpeak = active_offpeak_span is not None
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
@@ -421,33 +422,56 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     is_arbitrage_active = (
         (not is_scheduled_offpeak)
         and octopus_is_offpeak
-        and (sell_price_p > (buy_price_p * margin_multiplier))
+        and (sell_price_p > (buy_price_p * margin_multiplier) or is_ev_actively_charging)
     )
 
-    # 1A: Calendar Free Energy Window
+    # 1A: Calendar Free Energy Window (Shared Cap across House Battery + EV)
     if is_in_free_window and free_start_dt and free_end_dt:
         free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
+        session_used_kwh = coordinator.get_free_energy_session_import_kwh(free_start_dt)
         _, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Force Charge: Free Energy Window"
         )
 
-        if free_cap_kwh > 0.0:
-            window_hrs = max(0.0833, (free_end_dt - free_start_dt).total_seconds() / 3600.0)
+        if free_cap_kwh > 0.0 and session_used_kwh >= free_cap_kwh:
+            coordinator.data["target_export_kw"] = 0.0
+            coordinator.data["target_export_attrs"] = {
+                "last_calculated": str(now),
+                "inverter_backend": backend,
+                "debug_status": (
+                    f"Free Energy Cap Reached ({session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh — Charging Stopped)"
+                ),
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Free Energy Cap Reached",
+                "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "free_energy_import_cap_kwh": free_cap_kwh,
+                "free_energy_session_used_kwh": session_used_kwh,
+            }
+            await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+        elif free_cap_kwh > 0.0:
+            rem_cap_kwh = max(0.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) - session_used_kwh)
+            rem_hrs = max(0.0833, (free_end_dt - now).total_seconds() / 3600.0)
             target_import_kw = round(
-                min(MAX_CAPPED_IMPORT_KW, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / window_hrs),
+                min(MAX_CAPPED_IMPORT_KW, rem_cap_kwh / rem_hrs),
                 2,
             )
             coordinator.data["target_export_kw"] = 0.0
             coordinator.data["target_export_attrs"] = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": f"Free Energy Capped Import ({target_import_kw:.2f}kW / {free_cap_kwh:.1f}kWh Cap)",
+                "debug_status": (
+                    f"Free Energy Capped Import ({target_import_kw:.2f}kW · "
+                    f"{session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh Used)"
+                ),
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Capped Free Energy Charge",
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "free_energy_import_cap_kwh": free_cap_kwh,
+                "free_energy_session_used_kwh": session_used_kwh,
                 "target_import_kw": target_import_kw,
             }
             await _set_ess_setpoints(coordinator, -target_import_kw, DEFAULT_HARDWARE_MIN_SOC)
@@ -485,7 +509,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         hold_end_label = ""
         bulk_end_label = ""
 
-        if active_offpeak_span is not None and gentle_offpeak_enabled:
+        # When EV is actively charging on AC-Out during Off-Peak, hold ESS Min SoC at
+        # snapped_target_soc directly so the house battery fills/holds without draining into the EV.
+        if (
+            active_offpeak_span is not None
+            and gentle_offpeak_enabled
+            and not is_ev_actively_charging
+        ):
             win_start, win_end = active_offpeak_span
             total_win_hrs = (win_end - win_start).total_seconds() / 3600.0
             hold_hrs = DEFAULT_OFFPEAK_HOLD_HOURS if total_win_hrs >= 3.0 else 0.0
@@ -530,7 +560,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             status_msg = (
                 f"Off-Peak Balancing Hold ({snapped_target_soc}% until {hold_end_label})"
                 if in_balancing_hold
-                else f"Scheduled Off-Peak Charge ({snapped_target_soc}%)"
+                else (
+                    f"Scheduled Off-Peak Charge ({snapped_target_soc}% · EV Active {ev_power_kw:.1f}kW)"
+                    if is_ev_actively_charging
+                    else f"Scheduled Off-Peak Charge ({snapped_target_soc}%)"
+                )
             )
             coordinator.data["target_export_attrs"] = {
                 "last_calculated": str(now),
@@ -548,7 +582,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1C: Dynamic Intelligent Dispatching Slot
+    # 1C: Dynamic Intelligent Dispatching Slot (Always fills house battery to 100%)
     if is_arbitrage_active:
         _, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Dynamic Smart Charge Slot"
@@ -841,7 +875,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             debug_status = f"Flat Export ({target_export_kw:.1f}kW)"
 
     # -------------------------------------------------------------------------
-    # BRANCH 4: PHYSICAL GUARDRAILS & OFF-GRID IDLE SWITCHING
+    # BRANCH 4: PHYSICAL GUARDRAILS, PASSIVE EV EXPORT FREEZE & OFF-GRID IDLE
     # -------------------------------------------------------------------------
     pv_now_kw = raw_pv_today[current_hour]
     load_now_kw = float(house_load_forecast[current_hour])
@@ -862,8 +896,19 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         is_idle_anti_import_state = True
         debug_status = f"Runway Anti-Import ({int(idle_buffer_w)}W)"
 
+    # Universal Passive EV Export Freeze (triggered strictly by live ev_power_kw >= 0.5 kW;
+    # leaves ESS Min SoC at hardware floor so house battery/solar cover AC-Out Boost first)
+    if is_ev_actively_charging:
+        target_export_kw = 0.0
+        is_idle_anti_import_state = False
+        debug_status = f"Export Frozen (EV Charging {ev_power_kw:.1f}kW)"
+
     desired_vebus_mode = VEBUS_ON_GRID
-    grid_mode_reason = "Active Grid Export / On-Grid Mode"
+    grid_mode_reason = (
+        f"EV Charging Active ({ev_power_kw:.1f}kW — On-Grid Export Frozen)"
+        if is_ev_actively_charging
+        else "Active Grid Export / On-Grid Mode"
+    )
 
     if is_idle_anti_import_state and off_grid_idle_enabled:
         upcoming_on_grid = _get_upcoming_on_grid_reason(
@@ -903,9 +948,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "inverter_backend": backend,
         "active_strategy_mode": active_strategy,
         "export_mode": (
-            "Off-Grid Islanded"
-            if desired_vebus_mode == VEBUS_OFF_GRID
-            else ("Dynamic Agile Prioritized" if use_agile_export else "Flat Spread")
+            "EV Export Freeze"
+            if is_ev_actively_charging
+            else (
+                "Off-Grid Islanded"
+                if desired_vebus_mode == VEBUS_OFF_GRID
+                else ("Dynamic Agile Prioritized" if use_agile_export else "Flat Spread")
+            )
         ),
         "grid_connection_mode": (
             "Off-Grid (Inverter Only)" if desired_vebus_mode == VEBUS_OFF_GRID else "On-Grid"
@@ -923,6 +972,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "credited_solar_kwh": round(credited_solar_kwh, 2),
         "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
         "debug_hp_quarantine_active": enable_hp_quarantine,
+        "ev_export_freeze_active": is_ev_actively_charging,
         "debug_status": debug_status,
     }
 
