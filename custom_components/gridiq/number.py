@@ -6,7 +6,13 @@ from dataclasses import dataclass
 
 from homeassistant.components.number import NumberEntity, NumberEntityDescription, NumberMode
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfEnergy, UnitOfPower, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    UnitOfElectricCurrent,
+    UnitOfEnergy,
+    UnitOfPower,
+    UnitOfTemperature,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -22,6 +28,11 @@ from .const import (
     DEFAULT_DESIGN_HTC,
     DEFAULT_DHW_SETPOINT,
     DEFAULT_DHW_VOLUME_L,
+    DEFAULT_EV_BOOST_AMPS,
+    DEFAULT_EV_MAX_AMPS,
+    DEFAULT_EV_MIN_AMPS,
+    DEFAULT_EV_SOLAR_BUFFER_SOC,
+    DEFAULT_EV_TARGET_SOC,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_HEATING_CURVE,
     DEFAULT_HP_MAX_OUTPUT_KW,
@@ -51,8 +62,10 @@ class GridIQNumberDescription(NumberEntityDescription):
     control_key: str
     default_value: float
     requires_hp: bool = False
+    requires_ev: bool = False
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
+    trigger_ev: bool = False
 
 
 NUMBERS: tuple[GridIQNumberDescription, ...] = (
@@ -105,6 +118,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         control_key="free_energy_cap",
         default_value=0.0,
         trigger_dispatch=True,
+        trigger_ev=True,
     ),
     GridIQNumberDescription(
         key="idle_export_buffer",
@@ -271,6 +285,77 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         control_key="damping_delta_scale",
         default_value=DEFAULT_DAMPING_DELTA_SCALE,
     ),
+    # Conditional EV Charging Parameters
+    GridIQNumberDescription(
+        key="ev_boost_amps",
+        name="EV Boost Charge Current",
+        icon="mdi:current-ac",
+        native_min_value=float(DEFAULT_EV_MIN_AMPS),
+        native_max_value=float(DEFAULT_EV_MAX_AMPS),
+        native_step=1.0,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        mode=NumberMode.SLIDER,
+        control_key="ev_boost_amps",
+        default_value=float(DEFAULT_EV_BOOST_AMPS),
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="ev_solar_buffer_soc",
+        name="EV Solar House Battery Buffer",
+        icon="mdi:battery-charging-90",
+        native_min_value=50.0,
+        native_max_value=100.0,
+        native_step=5.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="ev_solar_buffer_soc",
+        default_value=DEFAULT_EV_SOLAR_BUFFER_SOC,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="ev_phase_limit_kw",
+        name="EV Per-Phase Overload Limit",
+        icon="mdi:gauge-full",
+        native_min_value=3.0,
+        native_max_value=25.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        mode=NumberMode.SLIDER,
+        control_key="ev_phase_limit_kw",
+        default_value=11.0,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="ev1_target_soc",
+        name="EV Vehicle 1 Target SoC",
+        icon="mdi:battery-charging-80",
+        native_min_value=20.0,
+        native_max_value=100.0,
+        native_step=5.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="ev1_target_soc",
+        default_value=DEFAULT_EV_TARGET_SOC,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="ev2_target_soc",
+        name="EV Vehicle 2 Target SoC",
+        icon="mdi:battery-charging-80",
+        native_min_value=20.0,
+        native_max_value=100.0,
+        native_step=5.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="ev2_target_soc",
+        default_value=DEFAULT_EV_TARGET_SOC,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
     # Conditional Heat Pump & Thermal Parameters
     GridIQNumberDescription(
         key="target_temp_offpeak",
@@ -413,7 +498,8 @@ async def async_setup_entry(
     entities = [
         GridIQNumber(coordinator, desc)
         for desc in NUMBERS
-        if not desc.requires_hp or coordinator.heat_pump_enabled
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
     ]
     async_add_entities(entities)
 
@@ -457,3 +543,5 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
             await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
+        if self.entity_description.trigger_ev and self.coordinator.ev_enabled:
+            await self.coordinator.async_run_ev_controller()
