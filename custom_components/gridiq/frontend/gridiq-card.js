@@ -1,26 +1,36 @@
 /**
- * GridIQ Energy & Thermal Controller Suite (v2.3.0 / Modular Loader)
+ * GridIQ Energy, Thermal & EV Controller Suite (v2.4.0 / Modular Loader)
  * Dynamically loads shared base utilities and individual card modules with
  * synchronized cache-busting query strings.
  */
 
 window.customCards = window.customCards || [];
-if (!window.customCards.some((c) => c.type === 'gridiq-card')) {
-  window.customCards.push(
-    {
-      type: 'gridiq-card',
-      name: 'GridIQ Energy Controller',
-      description: 'Whole-home battery, solar, grid, and dynamic tariff controller.',
-      preview: true,
-    },
-    {
-      type: 'gridiq-thermal-card',
-      name: 'GridIQ Thermal & Heat Pump',
-      description: 'Standalone thermal envelope, heat pump MPC, and DHW optimization card.',
-      preview: true,
-    }
-  );
-}
+const GRIDIQ_CARD_DEFS = [
+  {
+    type: 'gridiq-card',
+    name: 'GridIQ Energy Controller',
+    description: 'Whole-home battery, solar, grid, and dynamic tariff controller.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-thermal-card',
+    name: 'GridIQ Thermal & Heat Pump',
+    description: 'Standalone thermal envelope, heat pump MPC, and DHW optimization card.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-ev-card',
+    name: 'GridIQ EV Charging Controller',
+    description: 'Smart multi-EV charger, Octopus IOG tracker, solar excess & Modbus Display Lock card.',
+    preview: true,
+  },
+];
+
+GRIDIQ_CARD_DEFS.forEach((def) => {
+  if (!window.customCards.some((c) => c.type === def.type)) {
+    window.customCards.push(def);
+  }
+});
 
 const GRIDIQ_CUSTOM_ICONS = {
   logo:
@@ -35,6 +45,12 @@ const GRIDIQ_CUSTOM_ICONS = {
   thermal:
     'M 6 2 H 18 A 4 4 0 0 1 22 6 V 18 A 4 4 0 0 1 18 22 H 6 A 4 4 0 0 1 2 18 V 6 A 4 4 0 0 1 6 2 Z ' +
     'M 12 5.5 C 9.5 8.5 7.5 11.5 7.5 14 A 4.5 4.5 0 0 0 12 18.5 A 4.5 4.5 0 0 0 16.5 14 C 16.5 11.5 14.5 8.5 12 5.5 Z',
+  ev:
+    'M 6 2 H 18 A 4 4 0 0 1 22 6 V 18 A 4 4 0 0 1 18 22 H 6 A 4 4 0 0 1 2 18 V 6 A 4 4 0 0 1 6 2 Z ' +
+    'M 8.5 7.5 H 15.5 L 17 11.5 V 16.5 H 15.5 V 15.2 H 8.5 V 16.5 H 7 V 11.5 L 8.5 7.5 Z ' +
+    'M 9.3 9 L 8.4 11.3 H 15.6 L 14.7 9 H 9.3 Z ' +
+    'M 9.2 12.6 A 0.9 0.9 0 1 0 9.2 14.4 A 0.9 0.9 0 1 0 9.2 12.6 Z ' +
+    'M 14.8 12.6 A 0.9 0.9 0 1 0 14.8 14.4 A 0.9 0.9 0 1 0 14.8 12.6 Z',
 };
 
 window.customIcons = window.customIcons || {};
@@ -47,6 +63,7 @@ window.customIcons.gridiq = {
     { name: 'logo', keywords: ['gridiq', 'iq', 'energy', 'controller'] },
     { name: 'bolt', keywords: ['gridiq', 'power', 'battery', 'grid'] },
     { name: 'thermal', keywords: ['gridiq', 'heat', 'heatpump', 'thermal'] },
+    { name: 'ev', keywords: ['gridiq', 'ev', 'car', 'charger'] },
   ],
 };
 
@@ -58,13 +75,15 @@ window.customIcons.gridiq = {
     const loadModule = (file) => import(new URL(`${file}${qs}`, baseDir).href);
 
     const shared = await loadModule('gridiq-base.js');
-    const [energyMod, thermalMod] = await Promise.all([
+    const [energyMod, thermalMod, evMod] = await Promise.all([
       loadModule('gridiq-energy-card.js'),
       loadModule('gridiq-thermal-card.js'),
+      loadModule('gridiq-ev-card.js'),
     ]);
 
     energyMod.registerEnergyCard(shared);
     thermalMod.registerThermalCard(shared);
+    evMod.registerEvCard(shared);
   } catch (err) {
     console.error('[GridIQ] Failed to load modular frontend cards:', err);
   }
