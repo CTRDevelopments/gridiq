@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.4.0"
+VERSION = "0.5.2"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -16,6 +16,24 @@ PHASE_THREE = "three_phase"
 INVERTER_BACKEND_VICTRON_GX = "victron_gx"
 INVERTER_BACKEND_MODBUS = "victron_modbus"
 INVERTER_BACKEND_GENERIC = "generic_manual"
+
+# EV Charger Backends, Wiring Positions & Vehicle Control Modes
+EV_BACKEND_VICTRON_GX = "victron_gx"
+EV_BACKEND_GENERIC = "generic_ha"
+EV_BACKEND_ADVISORY = "advisory"
+
+EV_WIRING_AC_OUT = "ac_out"
+EV_WIRING_AC_IN = "ac_in"
+
+EV_CONTROL_OCTOPUS_IOG = "octopus_iog"
+EV_CONTROL_GRIDIQ = "gridiq_smart"
+
+EV_MODES: list[str] = [
+    "Auto",
+    "Solar Excess",
+    "Boost Now",
+    "Hold / Stop",
+]
 
 STRATEGIES: list[str] = [
     "Go + Agile Export (Hybrid)",
@@ -48,6 +66,7 @@ CONF_HOME_POWER = "home_power"
 CONF_PHASE_MODE = "phase_mode"
 CONF_ENABLE_HEAT_PUMP = "enable_heat_pump"
 CONF_ENABLE_OFF_GRID_IDLE = "enable_off_grid_idle"
+CONF_ENABLE_EV = "enable_ev"
 
 # Three-Phase Sensors
 CONF_PHASE_L1 = "phase_l1"
@@ -66,6 +85,7 @@ CONF_AGILE_EXPORT_RATES = "agile_export_rates"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
 CONF_OFFPEAK_WINDOWS = "offpeak_windows"
 CONF_INTELLIGENT_DISPATCHING = "intelligent_dispatching"
+CONF_INTELLIGENT_SMART_CHARGE_SWITCH = "intelligent_smart_charge_switch"
 CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
 CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
@@ -93,6 +113,40 @@ CONF_HEAT_PUMP_POWER = "heat_pump_power"
 CONF_DHW_CYLINDER_TEMP = "dhw_cylinder_temp"
 CONF_EBUSD_PREFIX = "ebusd_prefix"
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
+
+# EV Charging & Multi-Vehicle Module
+CONF_EV_CHARGER_BACKEND = "ev_charger_backend"
+CONF_EV_WIRING_POSITION = "ev_wiring_position"
+CONF_EV_PHASE_MODE = "ev_phase_mode"
+CONF_EV_STATUS_ENTITY = "ev_status_entity"
+CONF_EV_SESSION_ENERGY_ENTITY = "ev_session_energy_entity"
+CONF_EV_POWER_L1 = "ev_power_l1"
+CONF_EV_POWER_L2 = "ev_power_l2"
+CONF_EV_POWER_L3 = "ev_power_l3"
+CONF_EV_CHARGE_SWITCH_ENTITY = "ev_charge_switch_entity"
+CONF_EV_CURRENT_LIMIT_ENTITY = "ev_current_limit_entity"
+CONF_EV_MODE_ENTITY = "ev_mode_entity"
+CONF_EV_MODBUS_HUB = "ev_modbus_hub"
+CONF_EV_MODBUS_SLAVE_ID = "ev_modbus_slave_id"
+CONF_EV_DISPLAY_CONTROL_SENSOR = "ev_display_control_sensor"
+
+CONF_EV1_NAME = "ev1_name"
+CONF_EV1_CONTROL = "ev1_control"
+CONF_EV1_PLUGGED_ENTITY = "ev1_plugged_entity"
+CONF_EV1_SOC_ENTITY = "ev1_soc_entity"
+CONF_EV1_TRACKER_ENTITY = "ev1_tracker_entity"
+CONF_EV1_WAKE_ENTITY = "ev1_wake_entity"
+CONF_EV1_REFRESH_ENTITY = "ev1_refresh_entity"
+CONF_EV1_MAX_AMPS = "ev1_max_amps"
+
+CONF_EV2_NAME = "ev2_name"
+CONF_EV2_CONTROL = "ev2_control"
+CONF_EV2_PLUGGED_ENTITY = "ev2_plugged_entity"
+CONF_EV2_SOC_ENTITY = "ev2_soc_entity"
+CONF_EV2_TRACKER_ENTITY = "ev2_tracker_entity"
+CONF_EV2_WAKE_ENTITY = "ev2_wake_entity"
+CONF_EV2_REFRESH_ENTITY = "ev2_refresh_entity"
+CONF_EV2_MAX_AMPS = "ev2_max_amps"
 
 # Defaults & Safety Limits
 DEFAULT_OFFPEAK_WINDOWS: list[dict[str, object]] = [
@@ -136,9 +190,22 @@ DEFAULT_HP_MAX_OUTPUT_KW = 7.0
 DEFAULT_DHW_SETPOINT = 50.0
 DEFAULT_DHW_VOLUME_L = 300.0
 
+DEFAULT_EV_MIN_AMPS = 6
+DEFAULT_EV_MAX_AMPS = 32
+DEFAULT_EV_BOOST_AMPS = 16
+DEFAULT_EV_SOLAR_BUFFER_SOC = 90.0
+DEFAULT_EV_TARGET_SOC = 80.0
+DEFAULT_EV_IOG_CAP_HOURS = 6.0
+DEFAULT_EV_MODBUS_HUB = "victron_ev"
+DEFAULT_EV_MODBUS_SLAVE = 1
+
 # Victron Modbus Holding Registers
 REG_GRID_SETPOINT = 2700
 REG_MIN_SOC = 2901
 REG_VEBUS_SWITCH = 33
 VEBUS_OFF_GRID = 2
 VEBUS_ON_GRID = 3
+
+# Victron EVCS Modbus Holding Registers
+REG_EVCS_AC_POSITION = 5026
+REG_EVCS_CONTROL_VIA_DISPLAY = 5050
