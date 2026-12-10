@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
@@ -15,6 +16,10 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import GridIQCoordinator
+from .engines.inverter_adapter import (
+    read_evcs_display_control,
+    write_evcs_display_control,
+)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -24,8 +29,10 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     control_key: str
     default_on: bool = False
     requires_hp: bool = False
+    requires_ev: bool = False
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
+    trigger_ev: bool = False
 
 
 SWITCHES: tuple[GridIQSwitchDescription, ...] = (
@@ -79,6 +86,35 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         control_key="damping_write_enable",
         default_on=False,
     ),
+    # Conditional EV Charging Switches
+    GridIQSwitchDescription(
+        key="ev_automation_enable",
+        name="EV Automation Enable",
+        icon="mdi:ev-station",
+        control_key="ev_automation_enable",
+        default_on=True,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSwitchDescription(
+        key="ev_display_control",
+        name="EVCS Display Control",
+        icon="mdi:monitor-lock",
+        control_key="ev_display_control",
+        default_on=True,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSwitchDescription(
+        key="ev_allow_iog_solar",
+        name="EV Allow Solar on IOG Car",
+        icon="mdi:solar-power-variant",
+        control_key="ev_allow_iog_solar",
+        default_on=True,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
+    # Conditional Heat Pump & Thermal Switches
     GridIQSwitchDescription(
         key="hp_battery_quarantine",
         name="HP Battery Quarantine",
@@ -133,7 +169,8 @@ async def async_setup_entry(
     entities = [
         GridIQSwitch(coordinator, desc)
         for desc in SWITCHES
-        if not desc.requires_hp or coordinator.heat_pump_enabled
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
     ]
     async_add_entities(entities)
 
@@ -153,13 +190,34 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
+        self._display_hold_until: float = 0.0
         self._attr_is_on = bool(
             coordinator.controls.get(description.control_key, description.default_on)
         )
 
+    @property
+    def is_on(self) -> bool | None:
+        """Keep EVCS Display Control synced with live Modbus Reg 5050 read-back."""
+        if (
+            self.entity_description.key == "ev_display_control"
+            and time.monotonic() >= self._display_hold_until
+        ):
+            live_disp = read_evcs_display_control(self.coordinator)
+            if live_disp is not None:
+                self._attr_is_on = live_disp
+                self.coordinator.controls["ev_display_control"] = live_disp
+        return self._attr_is_on
+
     async def async_added_to_hass(self) -> None:
         """Restore previous switch state on Home Assistant restart."""
         await super().async_added_to_hass()
+        if self.entity_description.key == "ev_display_control":
+            live_disp = read_evcs_display_control(self.coordinator)
+            if live_disp is not None:
+                self._attr_is_on = live_disp
+                self.coordinator.controls["ev_display_control"] = live_disp
+                return
+
         last_state = await self.async_get_last_state()
         if last_state is not None:
             self._attr_is_on = last_state.state == STATE_ON
@@ -169,18 +227,38 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         """Turn the switch on."""
         self._attr_is_on = True
         self.coordinator.controls[self.entity_description.control_key] = True
+
+        if self.entity_description.key == "ev_display_control":
+            self._display_hold_until = time.monotonic() + 10.0
+            await write_evcs_display_control(self.coordinator, True)
+
         self.async_write_ha_state()
         if self.entity_description.trigger_simulation:
             await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
+        if self.entity_description.trigger_ev:
+            await self.coordinator.async_run_ev_controller()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
         self._attr_is_on = False
         self.coordinator.controls[self.entity_description.control_key] = False
+
+        if self.entity_description.key == "ev_display_control":
+            self._display_hold_until = time.monotonic() + 10.0
+            await write_evcs_display_control(self.coordinator, False)
+        elif self.entity_description.key == "ev_automation_enable":
+            # EV Big Red Button OFF: unlock physical touchscreen (Reg 5050 -> 1)
+            # so manual Victron app & display control works immediately (no battery effect).
+            self._display_hold_until = time.monotonic() + 10.0
+            await write_evcs_display_control(self.coordinator, True)
+            self.coordinator.controls["ev_display_control"] = True
+
         self.async_write_ha_state()
         if self.entity_description.trigger_simulation:
             await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
+        if self.entity_description.trigger_ev:
+            await self.coordinator.async_run_ev_controller()
