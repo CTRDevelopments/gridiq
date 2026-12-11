@@ -1767,7 +1767,10 @@ export function registerEnergyCard(shared) {
       const strategy = this._str('tariff_strategy', '');
       const isPureAgile = strategy.includes('Pure Agile') || strategy.includes('Agile Import');
       const socPts = this._attr('simulator_sensor', isPureAgile ? 't2_soc' : 't3_soc', []) || [];
-      const powPts = this._attr('simulator_sensor', isPureAgile ? 't2_power' : 't3_power', []) || [];
+      const expSchedPts = this._attr('simulator_sensor', isPureAgile ? 't2_export_sched' : 't3_export_sched', null);
+      const powPts = Array.isArray(expSchedPts) && expSchedPts.length
+        ? expSchedPts.map((p) => [p[0], p[1] < 0 ? Math.abs(Number(p[1])) : 0])
+        : (this._attr('simulator_sensor', isPureAgile ? 't2_power' : 't3_power', []) || []);
       const floorPct = Math.min(100, Math.max(0, Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20))));
       const actualSoc = variance.actualSoc;
       const hasGridPower = Boolean(this._config.entities.grid_power && this._st('grid_power'));
