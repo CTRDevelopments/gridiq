@@ -31,6 +31,7 @@ from .const import (
 from .coordinator import GridIQCoordinator
 from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_profile
 
+ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
 
 
@@ -49,6 +50,15 @@ class GridIQSelectDescription(SelectEntityDescription):
 
 
 SELECTS: tuple[GridIQSelectDescription, ...] = (
+    GridIQSelectDescription(
+        key="ess_mode",
+        name="Operating Mode",
+        icon="mdi:tune-variant",
+        options=ESS_MODES,
+        control_key="ess_mode",
+        default_option="Auto",
+        trigger_dispatch=True,
+    ),
     GridIQSelectDescription(
         key="tariff_strategy",
         name="Active Tariff Strategy",
@@ -251,6 +261,11 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
+        if self.entity_description.key == "ess_mode":
+            if self._fallback_option == "Stop":
+                self.coordinator.controls["dispatcher_enable"] = False
+            else:
+                self.coordinator.controls["dispatcher_enable"] = True
         if self.entity_description.key == "heatpump_model":
             self._apply_heatpump_profile_specs(self._fallback_option)
 
@@ -258,6 +273,13 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         """Change the selected option and dispatch direct overrides when applicable."""
         self._fallback_option = option
         self.coordinator.controls[self.entity_description.control_key] = option
+
+        if self.entity_description.key == "ess_mode":
+            if option == "Stop":
+                self.coordinator.controls["dispatcher_enable"] = False
+            else:
+                self.coordinator.controls["dispatcher_enable"] = True
+
         self.async_write_ha_state()
 
         if self.entity_description.key == "heatpump_model":
