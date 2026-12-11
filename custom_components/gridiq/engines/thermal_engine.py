@@ -1,4 +1,4 @@
-"""Heat pump load prediction, Vaillant MPC flow control, and thermal calibration."""
+"""Heat pump load prediction, hardware-agnostic MPC control, and thermal calibration."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
+from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
-    CONF_EBUSD_PREFIX,
     CONF_INDOOR_TEMP,
     CONF_OFFPEAK_SCHEDULE,
     CONF_OUTDOOR_TEMP,
@@ -80,6 +81,10 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         return
 
     controls = coordinator.controls
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+
     offpeak_windows = get_offpeak_windows(coordinator)
     profile = get_heatpump_profile(str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL)))
 
@@ -92,7 +97,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         min_comp_kw = float(controls.get("hp_min_elec", profile.min_elec_w)) / 1000.0
         standby_kw = float(controls.get("hp_standby_power", profile.standby_w)) / 1000.0
     else:
-        hp_max_kw = float(controls.get("hp_max_output", profile.max_output_kw))
+        hp_max_kw = float(profile.max_output_kw)
         min_comp_kw = profile.min_elec_w / 1000.0
         standby_kw = profile.standby_w / 1000.0
 
@@ -102,12 +107,24 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     t_standard = float(controls.get("target_temp_day", 21.0))
     t_cooling = float(controls.get("target_temp_cooling", 23.0))
     flow_cooling = float(controls.get("target_flow_cooling", 15.0))
-    room_mod = str(controls.get("hp_room_mod", "Active")).strip().title()
+    room_mod = (
+        str(controls.get("hp_room_mod", "Active")).strip().title()
+        if caps.supports_room_modulation_select
+        else "Active"
+    )
     curve = float(controls.get("hp_heating_curve", 0.40))
     summer_cutoff = float(controls.get("hp_summer_cutoff", 17.0))
 
-    live_oat = coordinator.get_float(CONF_OUTDOOR_TEMP, 12.0)
-    live_t_in = coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+    live_oat = (
+        telemetry.outdoor_temp_c
+        if telemetry.outdoor_temp_c is not None
+        else coordinator.get_float(CONF_OUTDOOR_TEMP, 12.0)
+    )
+    live_t_in = (
+        telemetry.indoor_temp_c
+        if telemetry.indoor_temp_c is not None
+        else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+    )
     solcast_matrix = extract_solcast_matrix(coordinator)
 
     now = dt_util.now().replace(tzinfo=None)
@@ -167,6 +184,8 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             dhw_dur_mins = float(dhw_attrs.get("expected_duration_mins", 45.0))
 
     sim_t_in = live_t_in
+    cooling_active = profile.supports_cooling and caps.supports_cooling
+
     for slot in rolling:
         temp_out = float(slot["temp_out"])
         cond = str(slot["condition"])
@@ -232,7 +251,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
                 heat_kw = delivered_wh / 1000.0
 
             sim_t_in = coasting_t_in + ((delivered_wh + free_heat_w - q_loss_w) / c_wh)
-        elif profile.supports_cooling and coasting_t_in > t_cooling:
+        elif cooling_active and coasting_t_in > t_cooling:
             mode = "cooling"
             hourly_flow = flow_cooling
             removed_wh = min(c_wh * (coasting_t_in - t_cooling), cap_wh)
@@ -298,9 +317,21 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     coordinator.data["predicted_hp_peak_kwh"] = round(peak_kwh, 1)
     coordinator.data["predicted_hp_attrs"] = {
         "last_recalculated": now.isoformat(),
+        "heatpump_backend": adapter.adapter_id,
+        "heatpump_adapter_name": adapter.display_name,
+        "heatpump_capabilities": caps.to_dict(),
         "heatpump_model": profile.name,
+        "profile_is_custom": profile.is_custom,
+        "rated_output_kw": round(hp_max_kw, 1),
+        "min_elec_w": round(min_comp_kw * 1000.0),
         "refrigerant": profile.refrigerant,
         "cop_a7_w35": round(get_profile_cop(profile, 7.0, 35.0), 2),
+        "live_elec_kw": telemetry.elec_power_kw,
+        "live_thermal_kw": telemetry.thermal_output_kw,
+        "live_cop": telemetry.live_cop,
+        "live_flow_temp_c": telemetry.flow_temp_c,
+        "live_dhw_temp_c": telemetry.dhw_temp_c,
+        "operating_mode": telemetry.operating_mode.value,
         "today_peak_kwh": round(peak_kwh, 1),
         "today_offpeak_kwh": round(offpeak_kwh, 1),
         "hourly_data": timeline,
@@ -308,8 +339,12 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
-    """15-minute Vaillant eBUS/MQTT weather-compensation flow controller."""
+    """15-minute hardware-agnostic MPC flow / room temperature controller."""
     controls = coordinator.controls
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+
     t_offpeak = float(controls.get("target_temp_offpeak", 21.5))
     t_day = float(controls.get("target_temp_day", 21.0))
 
@@ -322,80 +357,168 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
 
     t_target = t_offpeak if is_offpeak else t_day
     active_mode = "Off-Peak Boost" if is_offpeak else "Standard Rate"
-    coordinator.data["active_target_temp"] = t_target
-    coordinator.data["active_target_attrs"] = {"active_mode": active_mode}
 
-    prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX, "ebusd")).strip("/")
-    if not coordinator.hass.services.has_service("mqtt", "publish"):
+    target_attrs: dict[str, Any] = {
+        "active_mode": active_mode,
+        "heatpump_backend": adapter.adapter_id,
+        "heatpump_adapter_name": adapter.display_name,
+        "heatpump_capabilities": caps.to_dict(),
+        "live_elec_kw": telemetry.elec_power_kw,
+        "live_thermal_kw": telemetry.thermal_output_kw,
+        "live_cop": telemetry.live_cop,
+        "live_flow_temp_c": telemetry.flow_temp_c,
+        "operating_mode": telemetry.operating_mode.value,
+    }
+    coordinator.data["active_target_temp"] = t_target
+
+    if caps.is_advisory_only:
+        target_attrs["hardware_applied"] = False
+        target_attrs["decision_reason_code"] = "advisory_only"
+        target_attrs["decision_summary"] = (
+            "Monitor-Only mode — forecasting heat pump load & protecting battery runway."
+        )
+        coordinator.data["active_target_attrs"] = target_attrs
         return
 
     if not controls.get("mpc_master_switch", False):
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/bai/SetModeOverride", "payload": "auto"},
-            blocking=True,
-        )
+        if caps.supports_flow_temp_control:
+            outcome = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.RESUME_AUTO,
+                    target_temp_c=t_target,
+                    reason="MPC disabled — heat pump running in automatic mode.",
+                ),
+            )
+            target_attrs["hardware_applied"] = outcome.applied
+            target_attrs["decision_reason_code"] = outcome.reason_code
+            target_attrs["decision_summary"] = outcome.decision_summary
+        else:
+            target_attrs["hardware_applied"] = True
+            target_attrs["decision_reason_code"] = "mpc_disabled"
+            target_attrs["decision_summary"] = "MPC control paused — native thermostat active."
+        coordinator.data["active_target_attrs"] = target_attrs
         return
 
-    t_in = coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
-    t_out = coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+    t_in = (
+        telemetry.indoor_temp_c
+        if telemetry.indoor_temp_c is not None
+        else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+    )
+    t_out = (
+        telemetry.outdoor_temp_c
+        if telemetry.outdoor_temp_c is not None
+        else coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+    )
     htc = float(coordinator.storage.data.get("home_htc", 350.0))
     k_emit = 800.0
 
-    heat_loss_w = htc * (t_target - t_out)
-    error_w = (t_target - t_in) * 500.0
-    req_w = max(0.0, heat_loss_w + error_w)
+    if caps.supports_flow_temp_control:
+        heat_loss_w = htc * (t_target - t_out)
+        error_w = (t_target - t_in) * 500.0
+        req_w = max(0.0, heat_loss_w + error_w)
 
-    if req_w > 0:
-        flow = max(20.0, min(round(t_in + (req_w / k_emit) + 2.5, 1), 45.0))
-        payload = str(flow)
+        flow = (
+            max(20.0, min(round(t_in + (req_w / k_emit) + 2.5, 1), 45.0))
+            if req_w > 0
+            else 15.0
+        )
+        outcome = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.SET_FLOW_TEMP,
+                target_temp_c=flow,
+                reason=f"MPC flow target {flow:.1f}°C ({active_mode} · indoor target {t_target:.1f}°C).",
+            ),
+        )
+        target_attrs["target_flow_temp_c"] = flow
+    elif caps.supports_room_temp_control:
+        outcome = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.SET_ROOM_TEMP,
+                target_temp_c=t_target,
+                reason=f"MPC room target {t_target:.1f}°C ({active_mode}).",
+            ),
+        )
     else:
-        payload = "15.0"
+        target_attrs["hardware_applied"] = False
+        target_attrs["decision_reason_code"] = "no_controllable_entity"
+        target_attrs["decision_summary"] = (
+            "No heat pump flow or climate entity configured for MPC control."
+        )
+        coordinator.data["active_target_attrs"] = target_attrs
+        return
 
-    await coordinator.hass.services.async_call(
-        "mqtt",
-        "publish",
-        {"topic": f"{prefix}/bai/FlowTempDesired/set", "payload": payload},
-        blocking=True,
-    )
+    target_attrs["hardware_applied"] = outcome.applied
+    target_attrs["decision_reason_code"] = outcome.reason_code
+    target_attrs["decision_summary"] = outcome.decision_summary
+    coordinator.data["active_target_attrs"] = target_attrs
 
 
 async def async_begin_decay_test(
     coordinator: GridIQCoordinator, immediate: bool = False
 ) -> None:
     """Arm or immediately begin overnight thermal decay test."""
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    if caps.is_advisory_only or not (
+        caps.supports_room_temp_control or caps.supports_flow_temp_control
+    ):
+        _LOGGER.info(
+            "GridIQ Decay Test skipped — active heat pump adapter '%s' has no heating pause control",
+            adapter.adapter_id,
+        )
+        return
+
     sun = coordinator.hass.states.get("sun.sun")
     if not immediate and sun and sun.state != "below_horizon":
         coordinator.controls["decay_cal_armed"] = True
         return
 
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
     coordinator.controls["decay_cal_armed"] = False
     coordinator.controls["cal_test_active"] = True
     now = dt_util.now().replace(tzinfo=None)
     coordinator.storage.data["decay_snapshot"] = {
         "start_time": now.isoformat(),
-        "start_in": coordinator.get_float(CONF_INDOOR_TEMP, 21.0),
-        "start_out": coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0),
+        "start_in": (
+            telemetry.indoor_temp_c
+            if telemetry.indoor_temp_c is not None
+            else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+        ),
+        "start_out": (
+            telemetry.outdoor_temp_c
+            if telemetry.outdoor_temp_c is not None
+            else coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+        ),
     }
     await coordinator.storage.async_save()
 
-    prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX, "ebusd")).strip("/")
-    if coordinator.hass.services.has_service("mqtt", "publish"):
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/720/Hc1DayTemp/set", "payload": "5.0"},
-            blocking=True,
-        )
+    await adapter.async_execute_intent(
+        coordinator.hass,
+        coordinator.config,
+        HeatPumpIntent(
+            intent=HeatPumpIntentType.PAUSE_HEATING,
+            target_temp_c=5.0,
+            reason="Overnight Decay Test started — heating paused until sunrise.",
+        ),
+    )
 
 
 async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
-    """Complete decay test at sunrise, solve for Tau, and save rolling average."""
+    """Complete decay test at sunrise, solve for Tau, restore heating, and save average."""
     coordinator.controls["cal_test_active"] = False
     snap = coordinator.storage.data.get("decay_snapshot")
     if not isinstance(snap, dict):
         return
+
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
 
     now = dt_util.now().replace(tzinfo=None)
     start_dt = parse_local_naive(snap.get("start_time")) or (
@@ -403,8 +526,16 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
     )
     start_in = float(snap.get("start_in", 21.0))
     start_out = float(snap.get("start_out", 10.0))
-    end_in = coordinator.get_float(CONF_INDOOR_TEMP, 18.0)
-    end_out = coordinator.get_float(CONF_OUTDOOR_TEMP, 8.0)
+    end_in = (
+        telemetry.indoor_temp_c
+        if telemetry.indoor_temp_c is not None
+        else coordinator.get_float(CONF_INDOOR_TEMP, 18.0)
+    )
+    end_out = (
+        telemetry.outdoor_temp_c
+        if telemetry.outdoor_temp_c is not None
+        else coordinator.get_float(CONF_OUTDOOR_TEMP, 8.0)
+    )
 
     dt_hrs = max(0.5, (now - start_dt).total_seconds() / 3600.0)
     avg_out = (start_out + end_out) / 2.0
@@ -432,38 +563,72 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
     coordinator.storage.append_tau_run(runs[-1], rolling_tau)
     await coordinator.storage.async_save()
 
+    # Restore normal room setpoint / automatic heating at sunrise
+    day_target = float(coordinator.controls.get("target_temp_day", 21.0))
+    if not caps.is_advisory_only:
+        if caps.supports_room_temp_control:
+            await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.SET_ROOM_TEMP,
+                    target_temp_c=day_target,
+                    reason="Decay Test complete — restored normal daytime target.",
+                ),
+            )
+        if caps.supports_flow_temp_control:
+            await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.RESUME_AUTO,
+                    target_temp_c=day_target,
+                    reason="Decay Test complete — returned flow control to automatic.",
+                ),
+            )
+
 
 async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
     """Force heating boost to measure building thermal mass step response."""
-    prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX, "ebusd")).strip("/")
-    if coordinator.hass.services.has_service("mqtt", "publish"):
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/720/Hc1ManualOPMode/set", "payload": "manual"},
-            blocking=True,
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    if caps.is_advisory_only or not caps.supports_room_temp_control:
+        _LOGGER.info(
+            "GridIQ Step Test skipped — active heat pump adapter '%s' lacks room temperature control",
+            adapter.adapter_id,
         )
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/720/Hc1DayTemp/set", "payload": "30.0"},
-            blocking=True,
-        )
+        return
+
+    await adapter.async_execute_intent(
+        coordinator.hass,
+        coordinator.config,
+        HeatPumpIntent(
+            intent=HeatPumpIntentType.SET_ROOM_TEMP,
+            target_temp_c=30.0,
+            modulation_mode="manual",
+            reason="Step Response calibration test — heating boost active.",
+        ),
+    )
 
 
 async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
     """Hold 35C flow temperature to calibrate emitter output coefficient."""
-    prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX, "ebusd")).strip("/")
-    if coordinator.hass.services.has_service("mqtt", "publish"):
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/bai/SetModeOverride", "payload": "manual"},
-            blocking=True,
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    if caps.is_advisory_only or not caps.supports_flow_temp_control:
+        _LOGGER.info(
+            "GridIQ Emitter Test skipped — active heat pump adapter '%s' lacks direct flow control",
+            adapter.adapter_id,
         )
-        await coordinator.hass.services.async_call(
-            "mqtt",
-            "publish",
-            {"topic": f"{prefix}/bai/FlowTempDesired/set", "payload": "35.0"},
-            blocking=True,
-        )
+        return
+
+    await adapter.async_execute_intent(
+        coordinator.hass,
+        coordinator.config,
+        HeatPumpIntent(
+            intent=HeatPumpIntentType.SET_FLOW_TEMP,
+            target_temp_c=35.0,
+            modulation_mode="manual",
+            reason="Emitter calibration test — holding 35.0°C flow temperature.",
+        ),
+    )
