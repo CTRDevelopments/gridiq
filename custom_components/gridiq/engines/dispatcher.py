@@ -47,7 +47,6 @@ from .helpers import (
 from .inverter_adapter import (
     async_execute_inverter_intent,
     get_active_inverter_adapter,
-    get_inverter_backend,
     read_charger_telemetry,
     read_inverter_telemetry,
     read_vebus_mode,
@@ -165,6 +164,77 @@ def _get_upcoming_on_grid_reason(
                 )
 
     return ""
+
+
+def _describe_active_export_horizon(
+    export_schedule: list[Any], current_idx: int, active_kw: float
+) -> str:
+    """Walk contiguous 30-min export slots to report next power change and final stop time."""
+    if current_idx < 0 or current_idx >= len(export_schedule):
+        return ""
+
+    first_point = export_schedule[current_idx]
+    prev_st_ms = int(first_point[0])
+    change_lbl = ""
+    change_kw = 0.0
+    stop_ms = prev_st_ms + 1800000
+
+    for j in range(current_idx + 1, len(export_schedule)):
+        pt = export_schedule[j]
+        st_ms = int(pt[0])
+        if st_ms != prev_st_ms + 1800000:
+            stop_ms = prev_st_ms + 1800000
+            break
+        raw_kw = float(pt[1])
+        next_kw = abs(raw_kw) if raw_kw < 0.0 else 0.0
+        if next_kw <= 0.05:
+            stop_ms = st_ms
+            break
+        if not change_lbl and abs(next_kw - active_kw) >= 0.2:
+            change_lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
+            change_kw = next_kw
+        prev_st_ms = st_ms
+        stop_ms = st_ms + 1800000
+
+    stop_lbl = datetime.datetime.fromtimestamp(stop_ms / 1000.0).strftime("%H:%M")
+    if change_lbl and change_lbl != stop_lbl:
+        return f" until {change_lbl}, then {change_kw:.1f} kW until {stop_lbl}"
+    return f" until {stop_lbl}"
+
+
+def _describe_active_charge_horizon(
+    charge_schedule: list[Any], current_idx: int, active_kw: float
+) -> str:
+    """Walk contiguous 30-min charge slots to report next power change and final stop time."""
+    if current_idx < 0 or current_idx >= len(charge_schedule):
+        return ""
+
+    first_point = charge_schedule[current_idx]
+    prev_st_ms = int(first_point[0])
+    change_lbl = ""
+    change_kw = 0.0
+    stop_ms = prev_st_ms + 1800000
+
+    for j in range(current_idx + 1, len(charge_schedule)):
+        pt = charge_schedule[j]
+        st_ms = int(pt[0])
+        if st_ms != prev_st_ms + 1800000:
+            stop_ms = prev_st_ms + 1800000
+            break
+        next_kw = max(0.0, float(pt[1]))
+        if next_kw < 0.5:
+            stop_ms = st_ms
+            break
+        if not change_lbl and abs(next_kw - active_kw) >= 0.2:
+            change_lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
+            change_kw = next_kw
+        prev_st_ms = st_ms
+        stop_ms = st_ms + 1800000
+
+    stop_lbl = datetime.datetime.fromtimestamp(stop_ms / 1000.0).strftime("%H:%M")
+    if change_lbl and change_lbl != stop_lbl:
+        return f" until {change_lbl}, then {change_kw:.1f} kW until {stop_lbl}"
+    return f" until {stop_lbl}"
 
 
 def _describe_next_scheduled_slot(
@@ -656,6 +726,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if is_in_free_window and free_start_dt and free_end_dt:
         free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
         session_used_kwh = coordinator.get_free_energy_session_import_kwh(free_start_dt)
+        free_end_lbl = free_end_dt.strftime("%H:%M")
         vebus_ok, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Force Charge: Free Energy Window"
         )
@@ -701,7 +772,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 2,
             )
             summary = (
-                f"On-Grid, Free Energy capped import at {target_import_kw:.2f} kW "
+                f"On-Grid, Free Energy capped import at {target_import_kw:.2f} kW until {free_end_lbl} "
                 f"({session_used_kwh:.1f}/{free_cap_kwh:.1f} kWh used)."
             )
             outcome = await _dispatch_inverter_intent(
@@ -730,7 +801,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "target_import_kw": target_import_kw,
             }
         else:
-            summary = "On-Grid, forced charging to 100% during Free Energy session."
+            summary = f"On-Grid, forced charging to 100% until {free_end_lbl} (Free Energy session)."
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
@@ -781,7 +852,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         in_balancing_hold = False
         use_gentle_throttle = False
         target_imp_kw = 0.0
-        hold_end_label = ""
+        hold_end_label = active_offpeak_span[1].strftime("%H:%M") if active_offpeak_span else ""
         bulk_end_label = ""
 
         # When EV is actively charging on AC-Out during Off-Peak, hold/charge directly to
@@ -796,7 +867,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             total_win_hrs = (win_end - win_start).total_seconds() / 3600.0
             hold_hrs = DEFAULT_OFFPEAK_HOLD_HOURS if total_win_hrs >= 3.0 else 0.0
             bulk_end = win_end - datetime.timedelta(hours=hold_hrs)
-            hold_end_label = win_end.strftime("%H:%M")
             bulk_end_label = bulk_end.strftime("%H:%M")
 
             if hold_hrs > 0.0 and now >= bulk_end:
@@ -817,6 +887,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     )
 
         coordinator.data["target_export_kw"] = 0.0
+        until_end_suffix = f" until {hold_end_label}" if hold_end_label else ""
         if use_gentle_throttle:
             summary = (
                 f"On-Grid, gentle off-peak charging at {target_imp_kw:.1f} kW → {snapped_target_soc}% by {bulk_end_label}."
@@ -852,12 +923,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 else InverterIntentType.FORCE_CHARGE
             )
             summary = (
-                f"On-Grid, off-peak balancing hold at {snapped_target_soc}% until {hold_end_label}."
+                f"On-Grid, off-peak balancing hold at {snapped_target_soc}%{until_end_suffix}."
                 if in_balancing_hold
                 else (
-                    f"On-Grid, off-peak charging to {snapped_target_soc}% (EV active {ev_power_kw:.1f} kW)."
+                    f"On-Grid, off-peak charging to {snapped_target_soc}%{until_end_suffix} (EV active {ev_power_kw:.1f} kW)."
                     if is_ev_actively_charging
-                    else f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%."
+                    else f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%{until_end_suffix}."
                 )
             )
             outcome = await _dispatch_inverter_intent(
@@ -964,11 +1035,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             plan_tomorrow = sim_attrs.get(plan_tom_key, [])
 
             sched_chg_kw = 0.0
+            current_chg_idx: int | None = None
             slot_limit_soc = 100.0 if is_pure_agile else 95.0
             for idx, pt in enumerate(chg_sched):
                 st_ms = pt[0]
                 if st_ms <= now_ms < st_ms + 1800000:
                     sched_chg_kw = max(0.0, float(pt[1]))
+                    current_chg_idx = idx
                     slot_row = None
                     if idx < len(plan_today):
                         slot_row = plan_today[idx]
@@ -988,6 +1061,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 step_pct=soc_step,
             )
             if sched_chg_kw >= 0.5 and current_soc_pct < (snapped_limit_soc - 0.5):
+                chg_horizon_phrase = (
+                    _describe_active_charge_horizon(chg_sched, current_chg_idx, sched_chg_kw)
+                    if current_chg_idx is not None
+                    else ""
+                )
                 vebus_ok, from_offgrid = await _set_vebus_grid_mode(
                     coordinator,
                     VEBUS_ON_GRID,
@@ -1024,7 +1102,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                     }
                 elif sched_chg_kw >= max_charge_rate_kw * 0.8 or not caps.supports_direct_charge_kw:
-                    summary = f"On-Grid, peak arbitrage top-up charging to {snapped_limit_soc}%."
+                    summary = f"On-Grid, peak arbitrage top-up charging to {snapped_limit_soc}%{chg_horizon_phrase}."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1052,7 +1130,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     target_imp_kw = round(
                         min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, sched_chg_kw), 2
                     )
-                    summary = f"On-Grid, peak arbitrage top-up at {target_imp_kw:.1f} kW → {snapped_limit_soc}%."
+                    summary = f"On-Grid, peak arbitrage top-up at {target_imp_kw:.1f} kW → {snapped_limit_soc}%{chg_horizon_phrase}."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1179,6 +1257,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         planned_soc_trajectory = sim_attrs.get(soc_key, [])
 
         planned_export_kw = 0.0
+        current_export_idx: int | None = None
         slot_end_ms = now_ms + 1800000
 
         for idx, point in enumerate(export_schedule):
@@ -1187,6 +1266,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             if st_ms <= now_ms < et_ms:
                 raw_kw = float(point[1])
                 planned_export_kw = abs(raw_kw) if raw_kw < 0.0 else 0.0
+                current_export_idx = idx
                 slot_end_ms = et_ms
                 if planned_soc_trajectory and idx < len(planned_soc_trajectory):
                     s0 = float(planned_soc_trajectory[idx][1])
@@ -1229,19 +1309,26 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             )
             total_house_kw = float(house_load_forecast[current_hour]) + hp_kw_now
             max_allowable_kw = max(0.0, sustainable_kw - total_house_kw)
+            horizon_phrase = (
+                _describe_active_export_horizon(
+                    export_schedule, current_export_idx, planned_export_kw
+                )
+                if current_export_idx is not None
+                else ""
+            )
 
             if max_allowable_kw < planned_export_kw:
                 target_export_kw = max_allowable_kw
                 debug_status = f"Throttled (Runway Floor: {target_export_kw:.1f}kW)"
                 decision_summary = (
-                    f"On-Grid, exporting {target_export_kw:.1f} kW at {current_slot_export_p:.1f}p "
-                    f"(below {planned_export_kw:.1f} kW plan to protect {dynamic_floor_pct:.1f}% runway floor)."
+                    f"On-Grid, exporting {target_export_kw:.1f} kW at {current_slot_export_p:.1f}p{horizon_phrase} "
+                    f"(throttled from {planned_export_kw:.1f} kW plan to protect {dynamic_floor_pct:.1f}% floor)."
                 )
             else:
                 target_export_kw = planned_export_kw
                 debug_status = "Optimal Schedule (Discharging)"
                 decision_summary = (
-                    f"On-Grid, exporting {target_export_kw:.1f} kW at {current_slot_export_p:.1f}p "
+                    f"On-Grid, exporting {target_export_kw:.1f} kW at {current_slot_export_p:.1f}p{horizon_phrase} "
                     f"(SoC {current_soc_pct:.1f}% vs {dynamic_floor_pct:.1f}% floor)."
                 )
 
@@ -1311,9 +1398,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 f"On-Grid, holding — no surplus above {dynamic_floor_pct:.1f}% runway floor until {until_txt}."
             )
         else:
+            deplete_dt = now + datetime.timedelta(
+                hours=surplus_kwh / max(0.05, target_export_kw)
+            )
+            stop_lbl = min(horizon_dt, deplete_dt).strftime("%H:%M")
             debug_status = f"Flat Export ({target_export_kw:.1f}kW)"
             decision_summary = (
-                f"On-Grid, exporting {target_export_kw:.1f} kW flat spread "
+                f"On-Grid, exporting {target_export_kw:.1f} kW flat spread until {stop_lbl} "
                 f"({surplus_kwh:.1f} kWh surplus above {dynamic_floor_pct:.1f}% floor)."
             )
 
