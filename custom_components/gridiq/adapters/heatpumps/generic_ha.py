@@ -1,0 +1,697 @@
+"""Generic Home Assistant and Monitor-Only heat pump adapters for GridIQ."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from ...const import (
+    CONF_DHW_CYLINDER_TEMP,
+    CONF_DIVERTER_BOOST_ENTITY,
+    CONF_EDDI_POWER,
+    CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_MODEL,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_COOLING_ENABLED,
+    CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_HEATING_CURVE_ENTITY,
+    CONF_HP_THERMAL_POWER,
+    CONF_HP_WATER_HEATER_ENTITY,
+    CONF_INDOOR_TEMP,
+    CONF_OUTDOOR_TEMP,
+    CONF_ROOM_TEMP_SENSORS,
+    CONF_WEATHER_ENTITY,
+    HEATPUMP_BACKEND_GENERIC,
+    HEATPUMP_BACKEND_MONITOR,
+)
+from ..base import (
+    DispatchOutcome,
+    HeatPumpCapabilities,
+    HeatPumpIntent,
+    HeatPumpIntentType,
+)
+from .base_heatpump import (
+    SharedHeatPumpAdapterBase,
+    has_diverter_configured,
+    has_live_cop_configured,
+    is_cooling_configured,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Well-known Home Assistant air-to-water heat pump integration platforms used for
+# conservative entity discovery in Generic HA mode.
+_KNOWN_HP_PLATFORMS: frozenset[str] = frozenset(
+    {
+        "mypyllant",
+        "melcloud",
+        "daikin",
+        "daikin_onecta",
+        "nibe_heatpump",
+        "vicare",
+        "samsung_ac",
+        "panasonic_cc",
+        "aquarea",
+    }
+)
+
+
+def _clamp_to_entity_bounds(
+    hass: HomeAssistant,
+    entity_id: str,
+    value: float,
+    min_attr: str = "min",
+    max_attr: str = "max",
+    default_min: float = 0.0,
+    default_max: float = 100.0,
+) -> float:
+    """Clamp value to the target HA entity's advertised min/max attributes."""
+    lo = default_min
+    hi = default_max
+    st = hass.states.get(entity_id)
+    if st is not None:
+        raw_lo = st.attributes.get(min_attr)
+        raw_hi = st.attributes.get(max_attr)
+        try:
+            if raw_lo is not None:
+                lo = float(raw_lo)
+        except (ValueError, TypeError):
+            pass
+        try:
+            if raw_hi is not None:
+                hi = float(raw_hi)
+        except (ValueError, TypeError):
+            pass
+    if hi < lo:
+        lo, hi = default_min, default_max
+    return max(lo, min(hi, value))
+
+
+class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
+    """Entity-driven adapter for any heat pump integrated into Home Assistant."""
+
+    adapter_id = HEATPUMP_BACKEND_GENERIC
+    display_name = "Generic Home Assistant Heat Pump"
+    platforms = ()
+    capabilities = HeatPumpCapabilities(
+        supports_flow_temp_control=False,
+        supports_room_temp_control=True,
+        supports_heating_curve_write=False,
+        supports_room_modulation_select=False,
+        supports_dhw_boost=False,
+        supports_dhw_setpoint_write=False,
+        supports_cooling=False,
+        supports_diverter_boost=False,
+        supports_live_cop=False,
+        is_advisory_only=False,
+    )
+
+    def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
+        """Dynamically advertise only controls backed by mapped HA entities."""
+        has_flow = bool(config.get(CONF_HP_FLOW_SETPOINT_ENTITY))
+        has_room = bool(config.get(CONF_HP_CLIMATE_ENTITY))
+        has_curve = bool(config.get(CONF_HP_HEATING_CURVE_ENTITY))
+        has_wh = bool(config.get(CONF_HP_WATER_HEATER_ENTITY))
+        has_dhw_boost = bool(config.get(CONF_HP_DHW_BOOST_ENTITY) or has_wh)
+
+        return HeatPumpCapabilities(
+            supports_flow_temp_control=has_flow,
+            supports_room_temp_control=has_room,
+            supports_heating_curve_write=has_curve,
+            supports_room_modulation_select=False,
+            supports_dhw_boost=has_dhw_boost,
+            supports_dhw_setpoint_write=has_wh,
+            supports_cooling=is_cooling_configured(config, default=False),
+            supports_diverter_boost=has_diverter_configured(config),
+            supports_live_cop=has_live_cop_configured(config),
+            is_advisory_only=False,
+        )
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return ordered Config Flow field keys for Generic HA Heat Pump setups."""
+        return (
+            CONF_HEATPUMP_MODEL,
+            CONF_WEATHER_ENTITY,
+            CONF_INDOOR_TEMP,
+            CONF_OUTDOOR_TEMP,
+            CONF_HEAT_PUMP_POWER,
+            CONF_HP_THERMAL_POWER,
+            CONF_HP_FLOW_TEMP,
+            CONF_DHW_CYLINDER_TEMP,
+            CONF_HP_CLIMATE_ENTITY,
+            CONF_HP_FLOW_SETPOINT_ENTITY,
+            CONF_HP_HEATING_CURVE_ENTITY,
+            CONF_HP_WATER_HEATER_ENTITY,
+            CONF_HP_DHW_BOOST_ENTITY,
+            CONF_HP_COOLING_ENABLED,
+            CONF_EDDI_POWER,
+            CONF_DIVERTER_BOOST_ENTITY,
+            CONF_ROOM_TEMP_SENSORS,
+        )
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Conservatively discover entities from known HA heat pump & diverter platforms."""
+        suggestions: dict[str, Any] = {}
+        ent_reg = er.async_get(hass)
+
+        for entry in ent_reg.entities.values():
+            if entry.disabled:
+                continue
+            eid = entry.entity_id
+            low = eid.lower()
+            platform = (entry.platform or "").lower()
+
+            if platform in _KNOWN_HP_PLATFORMS:
+                if CONF_HP_CLIMATE_ENTITY not in suggestions and eid.startswith("climate."):
+                    suggestions[CONF_HP_CLIMATE_ENTITY] = eid
+                elif CONF_HP_WATER_HEATER_ENTITY not in suggestions and eid.startswith(
+                    "water_heater."
+                ):
+                    suggestions[CONF_HP_WATER_HEATER_ENTITY] = eid
+                elif (
+                    CONF_HP_HEATING_CURVE_ENTITY not in suggestions
+                    and eid.startswith("number.")
+                    and "curve" in low
+                ):
+                    suggestions[CONF_HP_HEATING_CURVE_ENTITY] = eid
+                elif (
+                    CONF_HP_FLOW_SETPOINT_ENTITY not in suggestions
+                    and eid.startswith("number.")
+                    and any(tok in low for tok in ("flow_temp", "leaving_water", "target_flow"))
+                ):
+                    suggestions[CONF_HP_FLOW_SETPOINT_ENTITY] = eid
+                elif (
+                    CONF_HP_DHW_BOOST_ENTITY not in suggestions
+                    and eid.startswith(("button.", "switch."))
+                    and any(tok in low for tok in ("boost", "hot_water", "dhw"))
+                ):
+                    suggestions[CONF_HP_DHW_BOOST_ENTITY] = eid
+                elif eid.startswith("sensor."):
+                    if (
+                        CONF_HP_FLOW_TEMP not in suggestions
+                        and any(tok in low for tok in ("flow_temp", "leaving_water"))
+                        and "target" not in low
+                        and "desired" not in low
+                    ):
+                        suggestions[CONF_HP_FLOW_TEMP] = eid
+                    elif (
+                        CONF_DHW_CYLINDER_TEMP not in suggestions
+                        and any(tok in low for tok in ("domestic_hot_water", "dhw_temp", "tank_temp", "cylinder_temp"))
+                    ):
+                        suggestions[CONF_DHW_CYLINDER_TEMP] = eid
+                    elif (
+                        CONF_OUTDOOR_TEMP not in suggestions
+                        and any(tok in low for tok in ("outdoor_temp", "outside_temp"))
+                    ):
+                        suggestions[CONF_OUTDOOR_TEMP] = eid
+                    elif (
+                        CONF_HP_THERMAL_POWER not in suggestions
+                        and any(tok in low for tok in ("heat_output", "thermal_power", "yield_power"))
+                    ):
+                        suggestions[CONF_HP_THERMAL_POWER] = eid
+
+            # Optional decoupled myenergi Eddi solar diverter detection
+            if platform == "myenergi" or "eddi" in low:
+                if (
+                    CONF_EDDI_POWER not in suggestions
+                    and eid.startswith("sensor.")
+                    and "power" in low
+                    and "eddi" in low
+                ):
+                    suggestions[CONF_EDDI_POWER] = eid
+                elif (
+                    CONF_DIVERTER_BOOST_ENTITY not in suggestions
+                    and "eddi" in low
+                    and ("boost" in low or "operating_mode" in low)
+                    and eid.startswith(("button.", "switch.", "select."))
+                ):
+                    suggestions[CONF_DIVERTER_BOOST_ENTITY] = eid
+
+        return suggestions
+
+    async def _async_set_number_entity(
+        self,
+        hass: HomeAssistant,
+        entity_id: str,
+        value: float,
+        default_min: float,
+        default_max: float,
+    ) -> float:
+        """Write a clamped float to a number or input_number entity."""
+        domain = entity_id.split(".", 1)[0]
+        clamped = _clamp_to_entity_bounds(
+            hass,
+            entity_id,
+            value,
+            min_attr="min",
+            max_attr="max",
+            default_min=default_min,
+            default_max=default_max,
+        )
+        await hass.services.async_call(
+            domain,
+            "set_value",
+            {"entity_id": entity_id, "value": round(clamped, 2)},
+            blocking=True,
+        )
+        return clamped
+
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: HeatPumpIntent,
+    ) -> DispatchOutcome:
+        """Translate abstract HeatPumpIntent commands into generic HA service calls."""
+        if intent.intent == HeatPumpIntentType.BOOST_DIVERTER:
+            return await self._async_boost_diverter(hass, config, intent)
+
+        clim_eid = str(config.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
+        flow_eid = str(config.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
+        curve_eid = str(config.get(CONF_HP_HEATING_CURVE_ENTITY) or "").strip()
+        wh_eid = str(config.get(CONF_HP_WATER_HEATER_ENTITY) or "").strip()
+        boost_eid = str(config.get(CONF_HP_DHW_BOOST_ENTITY) or "").strip()
+
+        try:
+            if intent.intent == HeatPumpIntentType.SET_FLOW_TEMP:
+                if not flow_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="flow_entity_not_configured",
+                        decision_summary="No flow temperature setpoint entity configured.",
+                    )
+                if intent.target_temp_c is None:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="missing_target_temp",
+                        decision_summary="Flow temperature intent missing target_temp_c.",
+                    )
+                domain = flow_eid.split(".", 1)[0]
+                if domain in ("number", "input_number"):
+                    written = await self._async_set_number_entity(
+                        hass, flow_eid, float(intent.target_temp_c), 15.0, 60.0
+                    )
+                elif domain == "climate":
+                    written = _clamp_to_entity_bounds(
+                        hass,
+                        flow_eid,
+                        float(intent.target_temp_c),
+                        min_attr="min_temp",
+                        max_attr="max_temp",
+                        default_min=15.0,
+                        default_max=60.0,
+                    )
+                    await hass.services.async_call(
+                        "climate",
+                        "set_temperature",
+                        {"entity_id": flow_eid, "temperature": round(written, 1)},
+                        blocking=True,
+                    )
+                else:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="unsupported_flow_domain",
+                        decision_summary=f"Unsupported flow setpoint entity: {flow_eid}",
+                    )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_flow_temp_set",
+                    decision_summary=intent.reason or f"Set flow target to {written:.1f}°C.",
+                    details={"flow_temp_c": round(written, 1)},
+                )
+
+            if intent.intent == HeatPumpIntentType.SET_ROOM_TEMP:
+                if not clim_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="climate_not_configured",
+                        decision_summary="No heat pump climate entity configured.",
+                    )
+                if intent.target_temp_c is None:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="missing_target_temp",
+                        decision_summary="Room temperature intent missing target_temp_c.",
+                    )
+                clim_st = hass.states.get(clim_eid)
+                if clim_st is not None and str(clim_st.state).lower() == "off":
+                    modes = [str(m).lower() for m in (clim_st.attributes.get("hvac_modes") or [])]
+                    for desired in ("heat", "auto", "heat_cool"):
+                        if desired in modes:
+                            await hass.services.async_call(
+                                "climate",
+                                "set_hvac_mode",
+                                {"entity_id": clim_eid, "hvac_mode": desired},
+                                blocking=True,
+                            )
+                            break
+                written = _clamp_to_entity_bounds(
+                    hass,
+                    clim_eid,
+                    float(intent.target_temp_c),
+                    min_attr="min_temp",
+                    max_attr="max_temp",
+                    default_min=5.0,
+                    default_max=30.0,
+                )
+                await hass.services.async_call(
+                    "climate",
+                    "set_temperature",
+                    {"entity_id": clim_eid, "temperature": round(written, 1)},
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_room_temp_set",
+                    decision_summary=intent.reason or f"Set room target to {written:.1f}°C.",
+                    details={"room_temp_c": round(written, 1)},
+                )
+
+            if intent.intent == HeatPumpIntentType.PAUSE_HEATING:
+                if not clim_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="climate_not_configured",
+                        decision_summary="No heat pump climate entity configured to pause heating.",
+                    )
+                clim_st = hass.states.get(clim_eid)
+                modes = [
+                    str(m).lower()
+                    for m in ((clim_st.attributes.get("hvac_modes") or []) if clim_st else [])
+                ]
+                if "off" in modes and intent.target_temp_c is None:
+                    await hass.services.async_call(
+                        "climate",
+                        "set_hvac_mode",
+                        {"entity_id": clim_eid, "hvac_mode": "off"},
+                        blocking=True,
+                    )
+                    return DispatchOutcome(
+                        applied=True,
+                        reason_code="ha_heating_off",
+                        decision_summary=intent.reason or "Switched heat pump climate entity Off.",
+                    )
+                setback = _clamp_to_entity_bounds(
+                    hass,
+                    clim_eid,
+                    float(intent.target_temp_c if intent.target_temp_c is not None else 5.0),
+                    min_attr="min_temp",
+                    max_attr="max_temp",
+                    default_min=5.0,
+                    default_max=15.0,
+                )
+                await hass.services.async_call(
+                    "climate",
+                    "set_temperature",
+                    {"entity_id": clim_eid, "temperature": round(setback, 1)},
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_heating_setback",
+                    decision_summary=intent.reason or f"Set heat pump setback to {setback:.1f}°C.",
+                )
+
+            if intent.intent == HeatPumpIntentType.RESUME_AUTO:
+                if not clim_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="climate_not_configured",
+                        decision_summary="No heat pump climate entity configured to resume.",
+                    )
+                clim_st = hass.states.get(clim_eid)
+                modes = [
+                    str(m).lower()
+                    for m in ((clim_st.attributes.get("hvac_modes") or []) if clim_st else [])
+                ]
+                for desired in ("auto", "heat", "heat_cool"):
+                    if desired in modes:
+                        await hass.services.async_call(
+                            "climate",
+                            "set_hvac_mode",
+                            {"entity_id": clim_eid, "hvac_mode": desired},
+                            blocking=True,
+                        )
+                        break
+                if intent.target_temp_c is not None:
+                    written = _clamp_to_entity_bounds(
+                        hass,
+                        clim_eid,
+                        float(intent.target_temp_c),
+                        min_attr="min_temp",
+                        max_attr="max_temp",
+                        default_min=5.0,
+                        default_max=30.0,
+                    )
+                    await hass.services.async_call(
+                        "climate",
+                        "set_temperature",
+                        {"entity_id": clim_eid, "temperature": round(written, 1)},
+                        blocking=True,
+                    )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_auto_resumed",
+                    decision_summary=intent.reason or "Returned heat pump climate entity to automatic operation.",
+                )
+
+            if intent.intent == HeatPumpIntentType.SET_HEATING_CURVE:
+                if not curve_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="curve_not_configured",
+                        decision_summary="No heating curve entity configured.",
+                    )
+                if intent.heating_curve is None:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="missing_heating_curve",
+                        decision_summary="Heating curve intent missing heating_curve.",
+                    )
+                written = await self._async_set_number_entity(
+                    hass, curve_eid, float(intent.heating_curve), 0.1, 1.5
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_curve_set",
+                    decision_summary=intent.reason or f"Set heating curve to {written:.2f}.",
+                )
+
+            if intent.intent == HeatPumpIntentType.SET_ROOM_MODULATION:
+                return DispatchOutcome(
+                    applied=False,
+                    reason_code="unsupported_by_adapter",
+                    decision_summary="Room modulation mode is not exposed by Generic HA Heat Pump adapter.",
+                )
+
+            if intent.intent == HeatPumpIntentType.BOOST_DHW:
+                acted = False
+                if wh_eid and intent.target_temp_c is not None:
+                    setpoint = _clamp_to_entity_bounds(
+                        hass,
+                        wh_eid,
+                        float(intent.target_temp_c),
+                        min_attr="min_temp",
+                        max_attr="max_temp",
+                        default_min=35.0,
+                        default_max=65.0,
+                    )
+                    await hass.services.async_call(
+                        "water_heater",
+                        "set_temperature",
+                        {"entity_id": wh_eid, "temperature": round(setpoint, 1)},
+                        blocking=True,
+                    )
+                    acted = True
+
+                if boost_eid:
+                    b_domain = boost_eid.split(".", 1)[0]
+                    if b_domain == "button":
+                        await hass.services.async_call(
+                            "button", "press", {"entity_id": boost_eid}, blocking=True
+                        )
+                        acted = True
+                    elif b_domain in ("switch", "input_boolean", "script"):
+                        await hass.services.async_call(
+                            b_domain, "turn_on", {"entity_id": boost_eid}, blocking=True
+                        )
+                        acted = True
+                    elif b_domain == "select":
+                        st = hass.states.get(boost_eid)
+                        opts = list((st.attributes.get("options") or []) if st else [])
+                        chosen = next(
+                            (
+                                o
+                                for o in opts
+                                if any(
+                                    tok in str(o).lower()
+                                    for tok in ("boost", "performance", "high_demand", "manual", "on")
+                                )
+                            ),
+                            None,
+                        )
+                        if chosen is not None:
+                            await hass.services.async_call(
+                                "select",
+                                "select_option",
+                                {"entity_id": boost_eid, "option": chosen},
+                                blocking=True,
+                            )
+                            acted = True
+                elif wh_eid:
+                    wh_st = hass.states.get(wh_eid)
+                    op_list = list(
+                        (wh_st.attributes.get("operation_list") or []) if wh_st else []
+                    )
+                    chosen_op = next(
+                        (
+                            op
+                            for op in op_list
+                            if any(
+                                tok in str(op).lower()
+                                for tok in ("boost", "performance", "high_demand", "heat_pump", "on")
+                            )
+                        ),
+                        None,
+                    )
+                    if chosen_op is not None:
+                        await hass.services.async_call(
+                            "water_heater",
+                            "set_operation_mode",
+                            {"entity_id": wh_eid, "operation_mode": chosen_op},
+                            blocking=True,
+                        )
+                        acted = True
+
+                if not acted:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="dhw_boost_not_configured",
+                        decision_summary="No DHW boost or water heater entity configured.",
+                    )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_dhw_boosted",
+                    decision_summary=intent.reason or "Triggered DHW boost via Home Assistant entity.",
+                )
+
+            if intent.intent == HeatPumpIntentType.SET_DHW_TEMP:
+                if not wh_eid:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="water_heater_not_configured",
+                        decision_summary="No water heater entity configured.",
+                    )
+                if intent.target_temp_c is None:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="missing_dhw_temp",
+                        decision_summary="DHW setpoint intent missing target_temp_c.",
+                    )
+                setpoint = _clamp_to_entity_bounds(
+                    hass,
+                    wh_eid,
+                    float(intent.target_temp_c),
+                    min_attr="min_temp",
+                    max_attr="max_temp",
+                    default_min=35.0,
+                    default_max=65.0,
+                )
+                await hass.services.async_call(
+                    "water_heater",
+                    "set_temperature",
+                    {"entity_id": wh_eid, "temperature": round(setpoint, 1)},
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ha_dhw_temp_set",
+                    decision_summary=intent.reason or f"Set DHW target to {setpoint:.0f}°C.",
+                )
+
+        except Exception as err:
+            _LOGGER.warning("GridIQ Generic HA heat pump write failed (%s): %s", intent.intent, err)
+            return DispatchOutcome(
+                applied=False,
+                reason_code="ha_heatpump_write_failed",
+                decision_summary=f"Heat pump command failed: {err}",
+            )
+
+        return DispatchOutcome(
+            applied=False,
+            reason_code="unsupported_intent",
+            decision_summary=f"Unsupported heat pump intent: {intent.intent.value}",
+        )
+
+
+class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
+    """Read-only heat pump adapter for forecasting & Battery HP Quarantine without writes."""
+
+    adapter_id = HEATPUMP_BACKEND_MONITOR
+    display_name = "Monitor-Only (Forecast & Battery Quarantine)"
+    platforms = ()
+    capabilities = HeatPumpCapabilities(
+        supports_flow_temp_control=False,
+        supports_room_temp_control=False,
+        supports_heating_curve_write=False,
+        supports_room_modulation_select=False,
+        supports_dhw_boost=False,
+        supports_dhw_setpoint_write=False,
+        supports_cooling=False,
+        supports_diverter_boost=False,
+        supports_live_cop=False,
+        is_advisory_only=True,
+    )
+
+    def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
+        """Advertise read-only telemetry flags while keeping all control writes disabled."""
+        return HeatPumpCapabilities(
+            supports_flow_temp_control=False,
+            supports_room_temp_control=False,
+            supports_heating_curve_write=False,
+            supports_room_modulation_select=False,
+            supports_dhw_boost=False,
+            supports_dhw_setpoint_write=False,
+            supports_cooling=is_cooling_configured(config, default=False),
+            supports_diverter_boost=False,
+            supports_live_cop=has_live_cop_configured(config),
+            is_advisory_only=True,
+        )
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return telemetry-only Config Flow field keys for Monitor-Only setups."""
+        return (
+            CONF_HEATPUMP_MODEL,
+            CONF_WEATHER_ENTITY,
+            CONF_INDOOR_TEMP,
+            CONF_OUTDOOR_TEMP,
+            CONF_HEAT_PUMP_POWER,
+            CONF_HP_THERMAL_POWER,
+            CONF_HP_FLOW_TEMP,
+            CONF_DHW_CYLINDER_TEMP,
+            CONF_HP_COOLING_ENABLED,
+            CONF_EDDI_POWER,
+            CONF_ROOM_TEMP_SENSORS,
+        )
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Monitor-only mode performs no control entity discovery."""
+        return {}
+
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: HeatPumpIntent,
+    ) -> DispatchOutcome:
+        """Refuse all hardware writes cleanly in Monitor-Only mode."""
+        return DispatchOutcome(
+            applied=False,
+            reason_code="advisory_only",
+            decision_summary="Monitor-Only mode active — forecasting and battery quarantine running without heat pump writes.",
+        )
