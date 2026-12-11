@@ -17,6 +17,7 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
+from .adapters.registry import get_active_capabilities, resolve_charger_adapter
 from .const import (
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
@@ -28,7 +29,6 @@ from .const import (
     CONF_EDDI_POWER,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
-    CONF_EV_CHARGER_BACKEND,
     CONF_EV_CURRENT_LIMIT_ENTITY,
     CONF_EV_DISPLAY_CONTROL_SENSOR,
     CONF_EV_MODE_ENTITY,
@@ -42,7 +42,9 @@ from .const import (
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
+    CONF_GRID_IMPORT_POWER,
     CONF_GRID_POWER,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_VEBUS_MODE_ENTITY,
@@ -52,6 +54,7 @@ from .const import (
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_INVERT_GRID_POWER,
     CONF_NET_COST_TODAY,
     CONF_OFFPEAK_SCHEDULE,
     CONF_OUTDOOR_TEMP,
@@ -61,12 +64,17 @@ from .const import (
     CONF_PV_DAILY,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
+    CONF_SMART_SLOT_CAP_HOURS,
+    CONF_SMART_SLOT_PASSIVE_WALLBOX,
+    CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     DEFAULT_DESIGN_HTC,
     DEFAULT_HEATPUMP_MODEL,
+    DEFAULT_SMART_SLOT_CAP_HOURS,
+    DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+    DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     DOMAIN,
-    EV_BACKEND_VICTRON_GX,
     EV_WIRING_AC_OUT,
     FRONTEND_SCRIPT_URL,
     PHASE_THREE,
@@ -321,7 +329,7 @@ def _ws_get_config(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return dynamic entity mappings and storage telemetry to GridIQ cards."""
+    """Return dynamic entity mappings, hardware capabilities, and storage telemetry to GridIQ cards."""
     domain_data = hass.data.get(DOMAIN, {})
     coordinators = _get_active_coordinators(hass)
     if not coordinators:
@@ -355,11 +363,21 @@ def _ws_get_config(
 
     # 2. User-selected entities & explicit external overrides from Config Flow / Options Flow
     cfg = coordinator.config
-    skip_three_phase_totals = (
-        {CONF_HOME_POWER, CONF_GRID_POWER} if coordinator.is_three_phase else set()
-    )
+    skip_raw_totals: set[str] = set()
+    if coordinator.is_three_phase:
+        skip_raw_totals.update((CONF_HOME_POWER, CONF_GRID_POWER))
+    if (
+        cfg.get(CONF_INVERT_GRID_POWER)
+        or cfg.get(CONF_GRID_IMPORT_POWER)
+        or cfg.get(CONF_GRID_EXPORT_POWER)
+    ):
+        # Preserve GridIQ's normalized total_grid_power sensor when grid polarity is inverted or split
+        skip_raw_totals.add(CONF_GRID_POWER)
+
     for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
-        if conf_key in skip_three_phase_totals and entities.get(card_key):
+        if conf_key in skip_raw_totals and entities.get(card_key):
+            continue
+        if conf_key == CONF_GRID_SWITCH_POSITION and not coordinator.supports_island_mode:
             continue
         val = cfg.get(conf_key)
         if val:
@@ -367,7 +385,11 @@ def _ws_get_config(
 
     # When Victron GX native select entity is used without a separate numeric sensor,
     # expose it as grid_switch_position so cards read live On-Grid / Off-Grid state directly
-    if not entities.get("grid_switch_position") and cfg.get(CONF_GX_VEBUS_MODE_ENTITY):
+    if (
+        coordinator.supports_island_mode
+        and not entities.get("grid_switch_position")
+        and cfg.get(CONF_GX_VEBUS_MODE_ENTITY)
+    ):
         entities["grid_switch_position"] = str(cfg[CONF_GX_VEBUS_MODE_ENTITY])
 
     # 3. Room temperature sensors configured in Thermal step
@@ -398,6 +420,7 @@ def _ws_get_config(
         or cfg.get(CONF_HEATPUMP_MODEL)
         or DEFAULT_HEATPUMP_MODEL
     )
+    active_charger_id = resolve_charger_adapter(cfg).adapter_id
 
     connection.send_result(
         msg["id"],
@@ -406,18 +429,39 @@ def _ws_get_config(
             "entities": entities,
             "rooms": rooms,
             "inverter_backend": coordinator.inverter_backend,
+            "hardware_capabilities": get_active_capabilities(hass, cfg),
             "offpeak_windows": get_offpeak_windows(coordinator),
             "heatpump_profile": get_profile_summary(active_hp_model),
             "ev_meta": {
-                "charger_backend": str(cfg.get(CONF_EV_CHARGER_BACKEND, EV_BACKEND_VICTRON_GX)),
+                "charger_backend": active_charger_id,
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
                 "phase_mode": str(cfg.get(CONF_EV_PHASE_MODE, PHASE_THREE)),
+                "supports_display_lock": coordinator.supports_display_lock,
+            },
+            "smart_slot_meta": {
+                "cap_hours": float(
+                    cfg.get(CONF_SMART_SLOT_CAP_HOURS, DEFAULT_SMART_SLOT_CAP_HOURS)
+                ),
+                "whole_house": bool(
+                    cfg.get(CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE)
+                ),
+                "passive_wallbox": bool(
+                    cfg.get(
+                        CONF_SMART_SLOT_PASSIVE_WALLBOX,
+                        DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+                    )
+                ),
             },
             "features": {
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
                 "ev": coordinator.ev_enabled,
-                "off_grid_idle": bool(cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+                "off_grid_idle": bool(
+                    coordinator.supports_island_mode
+                    and cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)
+                ),
+                "supports_island_mode": coordinator.supports_island_mode,
+                "supports_display_lock": coordinator.supports_display_lock,
                 "solcast": coordinator.solcast_enabled,
             },
             "home_tau": float(storage_data.get("home_tau", 94.0)),
