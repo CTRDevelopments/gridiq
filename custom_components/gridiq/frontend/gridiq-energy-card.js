@@ -25,6 +25,7 @@ export function registerEnergyCard(shared) {
       this._ratesMode = 'export';
       this._ratesHorizon = 'Today';
       this._ratesFilter = 'all';
+      this._paceDrawerOpen = false;
 
       this._solarHourlyArr = new Array(24).fill(0);
       this._solarLastFetchMs = 0;
@@ -207,13 +208,17 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}`,
+          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|pa:${this._paceDrawerOpen ? 1 : 0}`,
         };
       }
 
       if (tab === 'agenda') {
         return {
-          structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy', 'dispatcher_sensor'],
+          structuralKeys: [
+            'simulator_sensor', 'grid_switch_position', 'modbus_register',
+            'tariff_strategy', 'dispatcher_sensor', 'battery_soc', 'grid_power',
+            'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
+          ],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
@@ -300,7 +305,7 @@ export function registerEnergyCard(shared) {
     }
 
     getCardSize() {
-      return 8;
+      return 7;
     }
 
     getGridOptions() {
@@ -614,7 +619,7 @@ export function registerEnergyCard(shared) {
 
         this._histLastFetchMs = Date.now();
         this._histFetching = false;
-        if (this._activeTab === 'live' && !this._isSliding && !this._isPointerDown) {
+        if ((this._activeTab === 'live' || this._activeTab === 'agenda') && !this._isSliding && !this._isPointerDown) {
           this._lastWatchedSig = '';
           this._handleHassRender();
         }
@@ -765,7 +770,7 @@ export function registerEnergyCard(shared) {
     }
 
     // -------------------------------------------------------------------------
-    // LIVE TAB: CONTAINER-QUERY LAYOUT + TABULAR SOLAR & DEMAND BREAKDOWN
+    // UNIFIED SINGLE-ROW HEADER + CONTAINER-QUERY LAYOUT + PACE DRAWER STYLES
     // -------------------------------------------------------------------------
     _demandTileStyles() {
       return `
@@ -784,10 +789,44 @@ export function registerEnergyCard(shared) {
           container-type: inline-size;
           container-name: gridiq-card;
         }
+        /* Unified single-row header matching GridIQ Thermal & GridIQ EV */
+        .header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: nowrap;
+        }
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+          white-space: nowrap;
+        }
+        .tabs {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          flex-wrap: nowrap;
+          min-width: 0;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .tabs::-webkit-scrollbar {
+          display: none;
+        }
+        .tab-btn {
+          padding: 5px 9px;
+          font-size: 12px;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
         .card-body,
         .live-layout,
         .live-left,
         .live-right,
+        .live-cockpit,
         .hero-card,
         .stats-grid,
         .stats-grid-4,
@@ -798,6 +837,7 @@ export function registerEnergyCard(shared) {
         .cal-body,
         .brain-card,
         .brain-text,
+        .pace-drawer,
         .chart-card,
         .vm-card,
         .toggle-card,
@@ -808,22 +848,25 @@ export function registerEnergyCard(shared) {
           max-width: 100%;
           box-sizing: border-box;
         }
+        .live-cockpit {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
         .live-layout {
           grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
         }
         .stats-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        .header,
-        .tabs,
         .hero-top,
         .hero-pills,
         .hero-footer,
+        .filter-bar,
         .chart-header,
         .chart-title-wrap,
         .pace-pills,
-        .chart-legend,
-        .diag-strip {
+        .chart-legend {
           flex-wrap: wrap;
         }
         .cal-title,
@@ -844,6 +887,100 @@ export function registerEnergyCard(shared) {
           margin-top: 3px;
           line-height: 1.4;
         }
+        /* Compact single-line Free Energy strip when no session is booked today */
+        .cal-strip-compact {
+          padding: 9px 12px;
+          gap: 10px;
+        }
+        .cal-compact-date {
+          font-size: 11px;
+          font-weight: 700;
+          letter-spacing: 0.03em;
+          padding: 3px 7px;
+          border-radius: 6px;
+          background: rgba(255, 255, 255, 0.06);
+          color: rgba(255, 255, 255, 0.82);
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .cal-compact-text {
+          flex: 1;
+          min-width: 0;
+          font-size: 12px;
+          color: rgba(255, 255, 255, 0.72);
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        /* Collapsible Daily Energy Pace drawer on Live tab */
+        .pace-drawer {
+          border-radius: 14px;
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid rgba(255, 255, 255, 0.07);
+          overflow: hidden;
+        }
+        .pace-drawer-toggle {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          padding: 10px 13px;
+          background: transparent;
+          border: none;
+          color: inherit;
+          font: inherit;
+          cursor: pointer;
+          text-align: left;
+          flex-wrap: wrap;
+        }
+        .pace-drawer-toggle:hover {
+          background: rgba(255, 255, 255, 0.03);
+        }
+        .pace-drawer-left {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          min-width: 0;
+          flex: 1;
+        }
+        .pace-drawer-title {
+          font-size: 12.5px;
+          font-weight: 700;
+          color: rgba(255, 255, 255, 0.9);
+          white-space: nowrap;
+        }
+        .pace-drawer-chev {
+          font-size: 13px;
+          color: rgba(255, 255, 255, 0.55);
+          transition: transform 0.2s ease;
+          flex-shrink: 0;
+        }
+        .pace-drawer.open .pace-drawer-chev {
+          transform: rotate(180deg);
+        }
+        .pace-drawer-body {
+          padding: 0 12px 12px;
+          border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
+        .pace-drawer-body .chart-card {
+          background: transparent;
+          border: none;
+          padding: 10px 0 0;
+          margin: 0;
+        }
+        /* Subtle Agenda freshness cue tucked into the filter bar */
+        .agenda-freshness {
+          margin-left: auto;
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.5);
+          white-space: nowrap;
+        }
+        .agenda-freshness strong {
+          color: rgba(255, 255, 255, 0.78);
+          font-weight: 600;
+        }
         .traj-svg,
         .pace-svg {
           display: block;
@@ -856,7 +993,6 @@ export function registerEnergyCard(shared) {
           overflow-x: auto;
           -webkit-overflow-scrolling: touch;
         }
-        /* Container queries adapt to actual card column width (e.g. ~480px Masonry column on PC or phone screen) */
         @container gridiq-card (max-width: 780px) {
           .live-layout {
             grid-template-columns: minmax(0, 1fr);
@@ -866,9 +1002,16 @@ export function registerEnergyCard(shared) {
             grid-template-columns: repeat(2, minmax(0, 1fr));
           }
         }
-        @container gridiq-card (max-width: 500px) {
+        @container gridiq-card (max-width: 520px) {
           .card {
             padding: 12px;
+          }
+          .brand span {
+            font-size: 15px;
+          }
+          .tab-btn {
+            padding: 5px 7px;
+            font-size: 11.5px;
           }
           .hero-soc {
             font-size: 26px;
@@ -887,16 +1030,6 @@ export function registerEnergyCard(shared) {
           }
           .stat-tile {
             padding: 10px;
-          }
-          .tabs {
-            width: 100%;
-            justify-content: space-between;
-          }
-          .tab-btn {
-            flex: 1 1 auto;
-            padding: 6px 8px;
-            font-size: 12px;
-            text-align: center;
           }
         }
         @container gridiq-card (max-width: 360px) {
@@ -1366,6 +1499,87 @@ export function registerEnergyCard(shared) {
       return { headline, subline: meta.join(' · ') };
     }
 
+    _getEnergyPaceSummary() {
+      const now = new Date();
+      const curHr = now.getHours(), hrFrac = now.getMinutes() / 60;
+      const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
+
+      let rawUsage = this._attr('daily_usage_hourly', 'hourly_values', []);
+      if (typeof rawUsage === 'string') rawUsage = rawUsage.split(',').map((v) => parseFloat(v));
+      const actUsageArr = Array.isArray(rawUsage) ? rawUsage.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
+
+      const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
+      const actHpArr = this._hpHourlyArr || new Array(24).fill(0);
+
+      const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+      const predUsageArr = Array.isArray(storedProfile) && storedProfile.length === 24
+        ? storedProfile.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+        : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
+
+      const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
+      const predSolarArr = Array.from({ length: 24 }, (_, h) =>
+        solcastHourly[h] && solcastHourly[h].pv_estimate !== undefined ? Number(solcastHourly[h].pv_estimate) : 0
+      );
+
+      const hpHourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
+      const predHpArr = new Array(24).fill(null);
+      hpHourlyData.forEach((row) => {
+        if (!row || !row.datetime) return;
+        const dt = new Date(row.datetime);
+        if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD) {
+          const val = Number(row.elec_demand_kwh);
+          if (Number.isFinite(val)) predHpArr[dt.getHours()] = Math.max(0, val);
+        }
+      });
+
+      const hasHpFeature = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.heat_pump) : true;
+      const hasHpData = hasHpFeature && (Boolean(this._st('heat_pump_power')) || predHpArr.some((v) => v !== null) || actHpArr.some((v) => v > 0.005));
+
+      let actUsageToNow = 0, predUsageToNow = 0, predSolarToNow = 0, actHpToNow = 0;
+      for (let h = 0; h <= curHr; h++) {
+        const f = h === curHr ? hrFrac : 1;
+        actUsageToNow += actUsageArr[h] || 0;
+        predUsageToNow += (predUsageArr[h] || 0) * f;
+        predSolarToNow += (predSolarArr[h] || 0) * f;
+        actHpToNow += actHpArr[h] || 0;
+      }
+
+      const actSolarToNow = this._getPvDailyKwh();
+      const usageDelta = actUsageToNow - predUsageToNow;
+      const solarDelta = actSolarToNow - predSolarToNow;
+      const predHpAttrTotal = this._num('predicted_hp', 0);
+      const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
+      const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
+
+      return {
+        curHr,
+        hrFrac,
+        actUsageArr,
+        actSolarArr,
+        actHpArr,
+        predUsageArr,
+        predSolarArr,
+        predHpArr,
+        hasHpData,
+        actUsageToNow,
+        predUsageToNow,
+        usageDelta,
+        actSolarToNow,
+        predSolarToNow,
+        solarDelta,
+        actHpToNow,
+        predHpTotal,
+      };
+    }
+
+    _renderPaceDrawerPillsHtml(pace) {
+      return `
+        <span class="var-pill ${pace.usageDelta <= 0.15 ? 'var-ahead' : 'var-behind'}">Load: ${pace.actUsageToNow.toFixed(1)}/${pace.predUsageToNow.toFixed(1)} kWh (${pace.usageDelta > 0 ? '+' : ''}${pace.usageDelta.toFixed(1)})</span>
+        <span class="var-pill ${pace.solarDelta >= -0.15 ? 'var-ahead' : 'var-behind'}">PV: ${pace.actSolarToNow.toFixed(1)}/${pace.predSolarToNow.toFixed(1)} kWh (${pace.solarDelta > 0 ? '+' : ''}${pace.solarDelta.toFixed(1)})</span>
+        ${pace.hasHpData ? `<span class="var-pill var-hp">HP: ${pace.actHpToNow.toFixed(1)}/${pace.predHpTotal.toFixed(1)} kWh</span>` : ''}
+      `;
+    }
+
     _updateLiveInPlace() {
       const body = this.shadowRoot && this.shadowRoot.querySelector('.card-body');
       if (!body) return;
@@ -1517,6 +1731,11 @@ export function registerEnergyCard(shared) {
       if (brainTitleEl) brainTitleEl.textContent = brain.headline;
       const brainSubEl = q('brain-sub');
       if (brainSubEl) brainSubEl.textContent = brain.subline;
+
+      const pacePillsEl = q('pace-pills');
+      if (pacePillsEl) {
+        pacePillsEl.innerHTML = this._renderPaceDrawerPillsHtml(this._getEnergyPaceSummary());
+      }
     }
 
     _renderFreeEnergyStrip() {
@@ -1556,18 +1775,30 @@ export function registerEnergyCard(shared) {
       const nextFuture = parsed.find((e) => !isToday(e.st)) || null;
       const isCalOn = calState.state === 'on';
 
+      // Compact single-line bar when no Free Energy session is active or scheduled today
+      if (!liveEv && !isCalOn && todayEvs.length === 0) {
+        const compactLabel = nextFuture
+          ? `Next Free Energy: ${nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)}`
+          : 'No Free Energy sessions booked · Tap to open Calendar';
+        return `
+          <div class="cal-strip cal-strip-compact" data-open-path="/calendar" data-tip="Opens Home Assistant Calendar to view or schedule Free Electricity sessions.">
+            <span class="cal-compact-date">${dow.toUpperCase()} ${todayD} ${mon}</span>
+            <span class="cal-compact-text">${compactLabel}</span>
+            <span style="font-size:16px;line-height:1;opacity:0.65;">›</span>
+          </div>
+        `;
+      }
+
       let stripCls = '';
-      let titleHtml = 'No Free Energy events today';
-      let subText = nextFuture
-        ? `Next booked: ${nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)} · Click to open Calendar`
-        : 'Click to open Calendar and book Free Electricity sessions';
+      let titleHtml = '';
+      let subText = '';
 
       if (liveEv || isCalOn) {
         stripCls = 'cal-strip-live';
         const win = liveEv ? `${fmtHM(liveEv.st)}–${fmtHM(liveEv.et)}` : 'Active now';
         titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? liveEv.title : 'Free Energy Session'}</span>`;
         subText = `${win} · Force charging active · Click to view Calendar`;
-      } else if (todayEvs.length > 0) {
+      } else {
         stripCls = 'cal-strip-today';
         const first = todayEvs[0];
         const extra = todayEvs.length > 1 ? ` (+${todayEvs.length - 1} more)` : '';
@@ -1763,14 +1994,35 @@ export function registerEnergyCard(shared) {
       `;
     }
 
-    _buildTrajectorySvg(variance) {
+    _buildTrajectorySvg(variance, horizon = 'Today', track = null) {
       const strategy = this._str('tariff_strategy', '');
       const isPureAgile = strategy.includes('Pure Agile') || strategy.includes('Agile Import');
-      const socPts = this._attr('simulator_sensor', isPureAgile ? 't2_soc' : 't3_soc', []) || [];
-      const expSchedPts = this._attr('simulator_sensor', isPureAgile ? 't2_export_sched' : 't3_export_sched', null);
-      const powPts = Array.isArray(expSchedPts) && expSchedPts.length
-        ? expSchedPts.map((p) => [p[0], p[1] < 0 ? Math.abs(Number(p[1])) : 0])
-        : (this._attr('simulator_sensor', isPureAgile ? 't2_power' : 't3_power', []) || []);
+      const activeTrack = String(this._attr('simulator_sensor', 'active_track', isPureAgile ? 't2' : 't3'));
+      const chosenTrack = track || activeTrack;
+      const isTomorrow = horizon === 'Tomorrow';
+      const suffix = isTomorrow ? '_tomorrow' : '';
+
+      const now = new Date();
+      const baseDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (isTomorrow ? 1 : 0), 0, 0, 0, 0);
+      const startOfDay = baseDate.getTime();
+      const endOfDay = startOfDay + 24 * 3600 * 1000;
+      const nowMs = now.getTime();
+
+      const socPts = this._attr('simulator_sensor', `${chosenTrack}_soc${suffix}`, []) || [];
+      const expSchedPts = this._attr('simulator_sensor', `${chosenTrack}_export_sched${suffix}`, null);
+      const planRows = this._attr('simulator_sensor', `${chosenTrack}_plan${suffix}`, []) || [];
+
+      let powPts = [];
+      if (Array.isArray(expSchedPts) && expSchedPts.length) {
+        powPts = expSchedPts.map((p) => [p[0], p[1] < 0 ? Math.abs(Number(p[1])) : 0]);
+      } else if (Array.isArray(planRows) && planRows.length) {
+        powPts = planRows.map((row, idx) => {
+          const ts = row && row.start_ms !== undefined ? Number(row.start_ms) : startOfDay + idx * 1800000;
+          const expKw = row && row.state === '📤' ? Math.max(0, Number(row.kw || 0)) : 0;
+          return [ts, expKw];
+        });
+      }
+
       const floorPct = Math.min(100, Math.max(0, Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20))));
       const actualSoc = variance.actualSoc;
       const hasGridPower = Boolean(this._config.entities.grid_power && this._st('grid_power'));
@@ -1778,15 +2030,10 @@ export function registerEnergyCard(shared) {
         ? Math.max(0, -this._readKw('grid_power'))
         : Math.max(0, this._num('dispatcher_sensor', 0));
 
-      const now = new Date();
-      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).getTime();
-      const endOfDay = startOfDay + 24 * 3600 * 1000;
-      const nowMs = now.getTime();
+      const daySoc = socPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
+      const dayPow = powPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
 
-      const todaySoc = socPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
-      const todayPow = powPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
-
-      const W = 500, H = 200, padL = 36, padR = 38, padT = 14, padB = 24;
+      const W = 500, H = 190, padL = 36, padR = 38, padT = 14, padB = 24;
       const plotW = W - padL - padR, plotH = H - padT - padB, maxKwScale = 12;
 
       const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endOfDay - startOfDay))) * plotW;
@@ -1810,12 +2057,12 @@ export function registerEnergyCard(shared) {
       }).join('');
 
       let planExpLineSvg = '';
-      if (todayPow.length > 0) {
+      if (dayPow.length > 0) {
         const stepCoords = [];
-        for (let i = 0; i < todayPow.length; i++) {
-          const st = todayPow[i][0];
-          const et = i + 1 < todayPow.length ? todayPow[i + 1][0] : Math.min(endOfDay, st + 1800000);
-          const expKw = todayPow[i][1] > 0 ? Math.min(maxKwScale, todayPow[i][1]) : 0;
+        for (let i = 0; i < dayPow.length; i++) {
+          const st = dayPow[i][0];
+          const et = i + 1 < dayPow.length ? dayPow[i + 1][0] : Math.min(endOfDay, st + 1800000);
+          const expKw = dayPow[i][1] > 0 ? Math.min(maxKwScale, dayPow[i][1]) : 0;
           const y = yForKw(expKw).toFixed(1);
           stepCoords.push(`${xForTs(st).toFixed(1)},${y}`, `${xForTs(et).toFixed(1)},${y}`);
         }
@@ -1823,70 +2070,86 @@ export function registerEnergyCard(shared) {
       }
 
       let actualExpLineSvg = '';
-      const expSeries = [...this._actualExportPts, [nowMs, liveExportKw]];
-      if (expSeries.length > 0) {
-        const stepCoords = [];
-        for (let i = 0; i < expSeries.length; i++) {
-          const t0 = expSeries[i][0];
-          const t1 = i + 1 < expSeries.length ? expSeries[i + 1][0] : nowMs;
-          const y = yForKw(Math.min(maxKwScale, Math.max(0, expSeries[i][1]))).toFixed(1);
-          stepCoords.push(`${xForTs(t0).toFixed(1)},${y}`, `${xForTs(t1).toFixed(1)},${y}`);
+      if (!isTomorrow) {
+        const expSeries = [...this._actualExportPts, [nowMs, liveExportKw]];
+        if (expSeries.length > 0) {
+          const stepCoords = [];
+          for (let i = 0; i < expSeries.length; i++) {
+            const t0 = expSeries[i][0];
+            const t1 = i + 1 < expSeries.length ? expSeries[i + 1][0] : nowMs;
+            const y = yForKw(Math.min(maxKwScale, Math.max(0, expSeries[i][1]))).toFixed(1);
+            stepCoords.push(`${xForTs(t0).toFixed(1)},${y}`, `${xForTs(t1).toFixed(1)},${y}`);
+          }
+          actualExpLineSvg = `<polyline points="${stepCoords.join(' ')}" fill="none" stroke="#FF7043" stroke-width="2.2" stroke-linejoin="round" />`;
         }
-        actualExpLineSvg = `<polyline points="${stepCoords.join(' ')}" fill="none" stroke="#FF7043" stroke-width="2.2" stroke-linejoin="round" />`;
       }
 
       let planSocLineSvg = '', planSocAreaSvg = '';
-      if (todaySoc.length > 1) {
-        const coords = todaySoc.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+      if (daySoc.length > 1) {
+        const coords = daySoc.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
         const baseY = (padT + plotH).toFixed(1);
-        planSocAreaSvg = `<polygon points="${xForTs(todaySoc[0][0]).toFixed(1)},${baseY} ${coords.join(' ')} ${xForTs(todaySoc[todaySoc.length - 1][0]).toFixed(1)},${baseY}" fill="url(#gridiqSocGrad)" />`;
+        planSocAreaSvg = `<polygon points="${xForTs(daySoc[0][0]).toFixed(1)},${baseY} ${coords.join(' ')} ${xForTs(daySoc[daySoc.length - 1][0]).toFixed(1)},${baseY}" fill="url(#gridiqSocGrad)" />`;
         planSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#B388FF" stroke-width="2" stroke-dasharray="4 2" stroke-linejoin="round" />`;
       }
 
       let actualSocLineSvg = '';
-      const socSeries = [...this._actualSocPts, [nowMs, actualSoc]];
-      if (socSeries.length > 1) {
-        const coords = socSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
-        actualSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#00E676" stroke-width="2.5" stroke-linejoin="round" />`;
+      if (!isTomorrow) {
+        const socSeries = [...this._actualSocPts, [nowMs, actualSoc]];
+        if (socSeries.length > 1) {
+          const coords = socSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+          actualSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#00E676" stroke-width="2.5" stroke-linejoin="round" />`;
+        }
       }
 
       const floorY = yForSoc(floorPct);
-      const floorSvg = `<line x1="${padL}" y1="${floorY.toFixed(1)}" x2="${W - padR}" y2="${floorY.toFixed(1)}" stroke="rgba(255, 179, 0, 0.55)" stroke-width="1.2" stroke-dasharray="4 4" /><text x="${padL + 5}" y="${(floorY - 4).toFixed(1)}" fill="#FFB300" font-size="9.5" font-weight="600" text-anchor="start">Dyn Floor (${floorPct.toFixed(0)}%)</text>`;
+      const floorSvg = !isTomorrow
+        ? `<line x1="${padL}" y1="${floorY.toFixed(1)}" x2="${W - padR}" y2="${floorY.toFixed(1)}" stroke="rgba(255, 179, 0, 0.55)" stroke-width="1.2" stroke-dasharray="4 4" /><text x="${padL + 5}" y="${(floorY - 4).toFixed(1)}" fill="#FFB300" font-size="9.5" font-weight="600" text-anchor="start">Dyn Floor (${floorPct.toFixed(0)}%)</text>`
+        : '';
 
-      const nowX = xForTs(nowMs), nowY = yForSoc(actualSoc), nowExpY = yForKw(liveExportKw);
-      const dotColor = variance.status === 'behind' ? '#FF5252' : '#00E676';
+      let nowSvg = '';
+      if (!isTomorrow) {
+        const nowX = xForTs(nowMs), nowY = yForSoc(actualSoc), nowExpY = yForKw(liveExportKw);
+        const dotColor = variance.status === 'behind' ? '#FF5252' : '#00E676';
 
-      let deltaLineSvg = '';
-      if (variance.planSocNow !== null && Math.abs(variance.deltaPct) >= 0.3) {
-        const planY = yForSoc(variance.planSocNow);
-        deltaLineSvg = `<line x1="${nowX.toFixed(1)}" y1="${planY.toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${nowY.toFixed(1)}" stroke="${dotColor}" stroke-width="3.2" stroke-linecap="round" /><circle cx="${nowX.toFixed(1)}" cy="${planY.toFixed(1)}" r="2.8" fill="#B388FF" />`;
+        let deltaLineSvg = '';
+        if (chosenTrack === activeTrack && variance.planSocNow !== null && Math.abs(variance.deltaPct) >= 0.3) {
+          const planY = yForSoc(variance.planSocNow);
+          deltaLineSvg = `<line x1="${nowX.toFixed(1)}" y1="${planY.toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${nowY.toFixed(1)}" stroke="${dotColor}" stroke-width="3.2" stroke-linecap="round" /><circle cx="${nowX.toFixed(1)}" cy="${planY.toFixed(1)}" r="2.8" fill="#B388FF" />`;
+        }
+
+        nowSvg = `
+          <line x1="${nowX.toFixed(1)}" y1="${padT}" x2="${nowX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.5)" stroke-width="1.2" stroke-dasharray="2 2" />
+          ${deltaLineSvg}
+          ${liveExportKw > 0.05 ? `<circle cx="${nowX.toFixed(1)}" cy="${nowExpY.toFixed(1)}" r="3.6" fill="#FF7043" stroke="#111318" stroke-width="1.5" />` : ''}
+          <circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4.6" fill="${dotColor}" stroke="#111318" stroke-width="1.8" />
+        `;
       }
 
-      const nowSvg = `
-        <line x1="${nowX.toFixed(1)}" y1="${padT}" x2="${nowX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.5)" stroke-width="1.2" stroke-dasharray="2 2" />
-        ${deltaLineSvg}
-        ${liveExportKw > 0.05 ? `<circle cx="${nowX.toFixed(1)}" cy="${nowExpY.toFixed(1)}" r="3.6" fill="#FF7043" stroke="#111318" stroke-width="1.5" />` : ''}
-        <circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4.6" fill="${dotColor}" stroke="#111318" stroke-width="1.8" />
-      `;
-
       let badgeHtml = '';
-      if (variance.planSocNow !== null) {
+      if (!isTomorrow && chosenTrack === activeTrack && variance.planSocNow !== null) {
         const sign = variance.deltaPct > 0 ? '+' : '';
         const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
         const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
         badgeHtml = `<span class="var-pill ${cls}">${lbl}: ${sign}${variance.deltaPct.toFixed(1)}% (${sign}${variance.deltaKwh.toFixed(1)} kWh)</span>`;
       }
 
+      const legendHtml = !isTomorrow
+        ? `
+          <span class="leg"><i style="background:#00E676"></i>Actual SoC</span>
+          <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
+          <span class="leg"><i style="background:#FF7043"></i>Actual Exp</span>
+          <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
+        `
+        : `
+          <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
+          <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
+        `;
+
       return `
-        <div class="chart-card">
+        <div class="chart-card" style="margin-bottom:12px;">
           <div class="chart-header">
-            <div class="chart-title-wrap"><span class="chart-title">24-Hour Battery & Export Trajectory</span>${badgeHtml}</div>
-            <div class="chart-legend">
-              <span class="leg"><i style="background:#00E676"></i>Actual SoC</span>
-              <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
-              <span class="leg"><i style="background:#FF7043"></i>Actual Exp</span>
-              <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
-            </div>
+            <div class="chart-title-wrap"><span class="chart-title">24-Hour Battery & Export Trajectory (${horizon})</span>${badgeHtml}</div>
+            <div class="chart-legend">${legendHtml}</div>
           </div>
           <svg viewBox="0 0 ${W} ${H}" class="traj-svg">
             <defs><linearGradient id="gridiqSocGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#B388FF" stop-opacity="0.18" /><stop offset="100%" stop-color="#B388FF" stop-opacity="0.0" /></linearGradient></defs>
@@ -1896,57 +2159,18 @@ export function registerEnergyCard(shared) {
       `;
     }
 
-    _buildEnergyPaceSvg() {
-      const now = new Date();
-      const curHr = now.getHours(), hrFrac = now.getMinutes() / 60;
-      const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
-
-      let rawUsage = this._attr('daily_usage_hourly', 'hourly_values', []);
-      if (typeof rawUsage === 'string') rawUsage = rawUsage.split(',').map((v) => parseFloat(v));
-      const actUsageArr = Array.isArray(rawUsage) ? rawUsage.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
-
-      const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
-      const actHpArr = this._hpHourlyArr || new Array(24).fill(0);
-
-      const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
-      const predUsageArr = Array.isArray(storedProfile) && storedProfile.length === 24
-        ? storedProfile.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
-        : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
-
-      const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
-      const predSolarArr = Array.from({ length: 24 }, (_, h) =>
-        solcastHourly[h] && solcastHourly[h].pv_estimate !== undefined ? Number(solcastHourly[h].pv_estimate) : 0
-      );
-
-      const hpHourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
-      const predHpArr = new Array(24).fill(null);
-      hpHourlyData.forEach((row) => {
-        if (!row || !row.datetime) return;
-        const dt = new Date(row.datetime);
-        if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD) {
-          const val = Number(row.elec_demand_kwh);
-          if (Number.isFinite(val)) predHpArr[dt.getHours()] = Math.max(0, val);
-        }
-      });
-
-      const hasHpFeature = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.heat_pump) : true;
-      const hasHpData = hasHpFeature && (Boolean(this._st('heat_pump_power')) || predHpArr.some((v) => v !== null) || actHpArr.some((v) => v > 0.005));
-
-      let actUsageToNow = 0, predUsageToNow = 0, predSolarToNow = 0, actHpToNow = 0;
-      for (let h = 0; h <= curHr; h++) {
-        const f = h === curHr ? hrFrac : 1;
-        actUsageToNow += actUsageArr[h] || 0;
-        predUsageToNow += (predUsageArr[h] || 0) * f;
-        predSolarToNow += (predSolarArr[h] || 0) * f;
-        actHpToNow += actHpArr[h] || 0;
-      }
-
-      const actSolarToNow = this._getPvDailyKwh();
-      const usageDelta = actUsageToNow - predUsageToNow;
-      const solarDelta = actSolarToNow - predSolarToNow;
-      const predHpAttrTotal = this._num('predicted_hp', 0);
-      const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
-      const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
+    _buildEnergyPaceChartInnerHtml(pace) {
+      const {
+        curHr,
+        hrFrac,
+        actUsageArr,
+        actSolarArr,
+        actHpArr,
+        predUsageArr,
+        predSolarArr,
+        predHpArr,
+        hasHpData,
+      } = pace;
 
       const startHr = 0, endHr = 23, numHrs = 24;
       let maxVal = 1.5;
@@ -2032,14 +2256,6 @@ export function registerEnergyCard(shared) {
 
       return `
         <div class="chart-card">
-          <div class="chart-header">
-            <span class="chart-title">Daily Energy Pace (Actual vs Predicted to Now)</span>
-            <div class="pace-pills">
-              <span class="var-pill ${usageDelta <= 0.15 ? 'var-ahead' : 'var-behind'}">Load: ${actUsageToNow.toFixed(1)}/${predUsageToNow.toFixed(1)} kWh (${usageDelta > 0 ? '+' : ''}${usageDelta.toFixed(1)})</span>
-              <span class="var-pill ${solarDelta >= -0.15 ? 'var-ahead' : 'var-behind'}">PV: ${actSolarToNow.toFixed(1)}/${predSolarToNow.toFixed(1)} kWh (${solarDelta > 0 ? '+' : ''}${solarDelta.toFixed(1)})</span>
-              ${hasHpData ? `<span class="var-pill var-hp" data-tip="Actual heat pump electricity used so far today vs. predicted full-day heat pump demand.">HP: ${actHpToNow.toFixed(1)}/${predHpTotal.toFixed(1)} kWh</span>` : ''}
-            </div>
-          </div>
           <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
             ${gridSvg}${barsSvg.join('')}
             <polyline points="${predSolarCoords.join(' ')}" fill="none" stroke="#FFC107" stroke-width="1.8" stroke-dasharray="3 3" />
@@ -2056,6 +2272,23 @@ export function registerEnergyCard(shared) {
             <span class="leg"><i style="background:#FFC107"></i>Pred PV</span>
             ${hasHpData ? '<span class="leg"><i style="background:#FF7043"></i>Pred HP</span>' : ''}
           </div>
+        </div>
+      `;
+    }
+
+    _renderEnergyPaceDrawer() {
+      const pace = this._getEnergyPaceSummary();
+      const isOpen = Boolean(this._paceDrawerOpen);
+      return `
+        <div class="pace-drawer ${isOpen ? 'open' : ''}">
+          <button type="button" class="pace-drawer-toggle" data-action="toggle-pace-drawer" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="pace-drawer-left">
+              <span class="pace-drawer-title">Daily Energy Pace</span>
+              <div class="pace-pills" data-live="pace-pills">${this._renderPaceDrawerPillsHtml(pace)}</div>
+            </div>
+            <span class="pace-drawer-chev">▾</span>
+          </button>
+          ${isOpen ? `<div class="pace-drawer-body">${this._buildEnergyPaceChartInnerHtml(pace)}</div>` : ''}
         </div>
       `;
     }
@@ -2475,67 +2708,66 @@ export function registerEnergyCard(shared) {
 
       return `
         ${alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : ''}
-        <div class="live-layout">
-          <div class="live-left">
-            <div class="hero-card ${isOffGrid ? 'hero-offgrid' : ''}">
-              <div class="hero-top">
-                <div>
-                  <div class="hero-eyebrow" data-live="batt-eyebrow">HOME BATTERY${battFlowLabel}</div>
-                  <div class="hero-soc" data-live="batt-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div>
-                </div>
-                <div class="hero-pills">
-                  <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasPlan ? '' : 'display:none;'}"${hasPlan ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasPlan ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
-                  <div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div>
-                </div>
+        <div class="live-cockpit">
+          <div class="hero-card ${isOffGrid ? 'hero-offgrid' : ''}">
+            <div class="hero-top">
+              <div>
+                <div class="hero-eyebrow" data-live="batt-eyebrow">HOME BATTERY${battFlowLabel}</div>
+                <div class="hero-soc" data-live="batt-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div>
               </div>
-              <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC. Effective capacity: ${capKwh.toFixed(2)} kWh.">
-                <div class="bar-fill" data-live="batt-bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
-                <div class="bar-marker" data-live="batt-floor-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
-                <div class="bar-plan-marker" data-live="batt-plan-marker" style="${hasPlan ? `left:${Math.min(98, Math.max(2, variance.planSocNow))}%` : 'display:none;'}"></div>
-              </div>
-              <div class="hero-footer">
-                <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
-                <span class="tick-legend" data-live="batt-plan-footer" style="${hasPlan ? '' : 'display:none;'}" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${hasPlan ? variance.planSocNow.toFixed(1) : '0.0'}%</strong></span>
-                <span>Tonight: <strong>${tonightSoc.toFixed(0)}%</strong></span>
+              <div class="hero-pills">
+                <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasPlan ? '' : 'display:none;'}"${hasPlan ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasPlan ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
+                <div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div>
               </div>
             </div>
-
-            <div class="stats-grid">
-              <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${solarShimmer.tip}"` : ''}>
-                <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
-                <div class="stat-label">SOLAR</div>
-                <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
-                <div class="demand-bar" data-live="solar-bar">${this._renderSolarBarHtml(solar)}</div>
-                <div class="demand-legend" data-live="solar-sub">${this._renderSolarLegendHtml(solar)}</div>
-              </div>
-              <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
-                <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
-                <div class="stat-label">TOTAL DEMAND</div>
-                <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
-                <div class="demand-bar" data-live="demand-bar">${this._renderDemandBarHtml(demand)}</div>
-                <div class="demand-legend" data-live="demand-sub">${this._renderDemandLegendHtml(demand)}</div>
-              </div>
-              <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
-                <div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div>
-                <div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}" data-live="grid-val">${isOffGrid ? '0 W' : gridFlow.text}</div>
-                <div class="stat-sub" data-live="grid-sub">${exportDaily.toFixed(1)} kWh exported today</div>
-              </div>
-              <div class="stat-tile" data-live="ledger-tile"${ledgerTipAttr}>
-                <div class="stat-label">NET LEDGER TODAY</div>
-                <div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}" data-live="ledger-val">${this._formatSignedGBP(netCost)}</div>
-                <div class="stat-sub" data-live="ledger-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div>
-              </div>
+            <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC. Effective capacity: ${capKwh.toFixed(2)} kWh.">
+              <div class="bar-fill" data-live="batt-bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
+              <div class="bar-marker" data-live="batt-floor-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
+              <div class="bar-plan-marker" data-live="batt-plan-marker" style="${hasPlan ? `left:${Math.min(98, Math.max(2, variance.planSocNow))}%` : 'display:none;'}"></div>
             </div>
-
-            ${this._renderFreeEnergyStrip()}
-
-            <div class="brain-card" data-nav="agenda">
-              <div class="brain-icon">🧠</div>
-              <div class="brain-text"><div class="brain-title" data-live="brain-title">${brain.headline}</div><div class="brain-sub" data-live="brain-sub">${brain.subline}</div></div>
-              <div class="brain-arrow">›</div>
+            <div class="hero-footer">
+              <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
+              <span class="tick-legend" data-live="batt-plan-footer" style="${hasPlan ? '' : 'display:none;'}" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${hasPlan ? variance.planSocNow.toFixed(1) : '0.0'}%</strong></span>
+              <span>Tonight: <strong>${tonightSoc.toFixed(0)}%</strong></span>
             </div>
           </div>
-          <div class="live-right">${this._buildTrajectorySvg(variance)}${this._buildEnergyPaceSvg()}</div>
+
+          <div class="stats-grid">
+            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${solarShimmer.tip}"` : ''}>
+              <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
+              <div class="stat-label">SOLAR</div>
+              <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
+              <div class="demand-bar" data-live="solar-bar">${this._renderSolarBarHtml(solar)}</div>
+              <div class="demand-legend" data-live="solar-sub">${this._renderSolarLegendHtml(solar)}</div>
+            </div>
+            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
+              <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
+              <div class="stat-label">TOTAL DEMAND</div>
+              <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
+              <div class="demand-bar" data-live="demand-bar">${this._renderDemandBarHtml(demand)}</div>
+              <div class="demand-legend" data-live="demand-sub">${this._renderDemandLegendHtml(demand)}</div>
+            </div>
+            <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
+              <div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div>
+              <div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}" data-live="grid-val">${isOffGrid ? '0 W' : gridFlow.text}</div>
+              <div class="stat-sub" data-live="grid-sub">${exportDaily.toFixed(1)} kWh exported today</div>
+            </div>
+            <div class="stat-tile" data-live="ledger-tile"${ledgerTipAttr}>
+              <div class="stat-label">NET LEDGER TODAY</div>
+              <div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}" data-live="ledger-val">${this._formatSignedGBP(netCost)}</div>
+              <div class="stat-sub" data-live="ledger-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div>
+            </div>
+          </div>
+
+          ${this._renderFreeEnergyStrip()}
+
+          <div class="brain-card" data-nav="agenda">
+            <div class="brain-icon">🧠</div>
+            <div class="brain-text"><div class="brain-title" data-live="brain-title">${brain.headline}</div><div class="brain-sub" data-live="brain-sub">${brain.subline}</div></div>
+            <div class="brain-arrow">›</div>
+          </div>
+
+          ${this._renderEnergyPaceDrawer()}
         </div>
       `;
     }
@@ -2547,7 +2779,6 @@ export function registerEnergyCard(shared) {
       const testReplay = Boolean(this._attr('simulator_sensor', 'test_override_active', false));
       const activeTrack = String(this._attr('simulator_sensor', 'active_track', 't3'));
       const actualSlotsUsed = Number(this._attr('simulator_sensor', 'active_track_actual_slots_used', 0)) || 0;
-      const offpeakWinCount = Number(this._attr('simulator_sensor', 'offpeak_windows_count', 0)) || 0;
 
       const isTomorrow = this._agendaHorizon === 'Tomorrow';
       const isViewingActiveToday = !isTomorrow && !testReplay && this._agendaTrack === activeTrack;
@@ -2555,13 +2786,8 @@ export function registerEnergyCard(shared) {
       const activeRows = plan.filter((r) => r && (r.state === '📥' || r.state === '📤'));
 
       const minNet = Math.min(t1Net, t2Net, t3Net);
-      const invCaps = this._getInverterCapabilities();
-      const invBackend = this._getInverterBackend();
-      const supportsIsland = Boolean(invCaps.supports_island_mode);
-      const gridPos = this._getGridModeInt();
-      const modbusReg = this._str('modbus_register', '—');
       const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
-      const sourceDiag = this._nativeMode ? '<span class="green">Native</span>' : `<span class="red">Legacy Fallback${this._wsError ? ` (${this._wsError})` : ''}</span>`;
+      const variance = this._getBatteryVariance();
 
       const winBadgeMeta = {
         free: { label: 'Free', cls: 'badge-cyan', icon: WINDOW_BADGE_SVGS.free },
@@ -2632,9 +2858,7 @@ export function registerEnergyCard(shared) {
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
 
-      const hwDiagHtml = supportsIsland
-        ? `<span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span><span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>`
-        : `<span>Inverter: <strong>${invBackend}</strong></span><span>Command: <strong>${modbusReg}</strong></span>`;
+      const meteredSuffix = isViewingActiveToday && actualSlotsUsed > 0 ? ` · ${actualSlotsUsed} metered` : '';
 
       return `
         ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
@@ -2655,21 +2879,16 @@ export function registerEnergyCard(shared) {
             <button class="seg-btn ${this._agendaTrack === 't2' ? 'active' : ''}" data-track="t2">Agile</button>
             <button class="seg-btn ${this._agendaTrack === 't1' ? 'active' : ''}" data-track="t1">Baseline</button>
           </div>
+          <span class="agenda-freshness">Updated <strong>${lastCalc}</strong>${meteredSuffix}</span>
         </div>
+
+        ${this._buildTrajectorySvg(variance, this._agendaHorizon, this._agendaTrack)}
 
         <div class="table-wrap">
           <table class="agenda-table">
             <thead><tr><th>Time</th><th>Window</th><th>Imp</th><th>Exp</th><th>Action</th><th>SoC</th><th>Slot</th><th>Total</th></tr></thead>
             <tbody>${bodyRowsHtml}</tbody>
           </table>
-        </div>
-
-        <div class="diag-strip">
-          ${hwDiagHtml}
-          <span>Sim Run: <strong>${lastCalc}</strong></span>
-          ${offpeakWinCount > 0 ? `<span>Off-Peak: <strong>${offpeakWinCount} win</strong></span>` : ''}
-          ${isViewingActiveToday && actualSlotsUsed > 0 ? `<span>Metered: <strong class="cyan">${actualSlotsUsed} slots</strong></span>` : ''}
-          <span>Source: <strong>${sourceDiag}</strong></span>
         </div>
       `;
     }
@@ -2968,6 +3187,11 @@ export function registerEnergyCard(shared) {
         this._render();
       }));
       bodyEl.querySelectorAll('[data-action="toggle-dispatcher"]').forEach((el) => el.addEventListener('click', () => this._toggleEntity('dispatcher_enable')));
+      bodyEl.querySelectorAll('[data-action="toggle-pace-drawer"]').forEach((btn) => btn.addEventListener('click', () => {
+        this._paceDrawerOpen = !this._paceDrawerOpen;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._agendaHorizon = btn.dataset.horizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-track]').forEach((btn) => btn.addEventListener('click', () => { this._agendaTrack = btn.dataset.track; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-agenda-row]').forEach((tr) => tr.addEventListener('click', () => {
