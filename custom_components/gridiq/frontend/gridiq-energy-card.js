@@ -765,7 +765,7 @@ export function registerEnergyCard(shared) {
     }
 
     // -------------------------------------------------------------------------
-    // LIVE TAB: RESPONSIVE OVERFLOW GUARD + TABULAR SOLAR & DEMAND BREAKDOWN
+    // LIVE TAB: CONTAINER-QUERY LAYOUT + TABULAR SOLAR & DEMAND BREAKDOWN
     // -------------------------------------------------------------------------
     _demandTileStyles() {
       return `
@@ -781,6 +781,8 @@ export function registerEnergyCard(shared) {
           max-width: 100%;
           box-sizing: border-box;
           overflow-x: hidden;
+          container-type: inline-size;
+          container-name: gridiq-card;
         }
         .card-body,
         .live-layout,
@@ -834,6 +836,14 @@ export function registerEnergyCard(shared) {
           white-space: normal;
           overflow-wrap: anywhere;
         }
+        .brain-title {
+          font-size: 13.5px;
+          line-height: 1.3;
+        }
+        .brain-sub {
+          margin-top: 3px;
+          line-height: 1.4;
+        }
         .traj-svg,
         .pace-svg {
           display: block;
@@ -846,12 +856,17 @@ export function registerEnergyCard(shared) {
           overflow-x: auto;
           -webkit-overflow-scrolling: touch;
         }
-        @media (max-width: 900px) {
+        /* Container queries adapt to actual card column width (e.g. ~480px Masonry column on PC or phone screen) */
+        @container gridiq-card (max-width: 780px) {
           .live-layout {
             grid-template-columns: minmax(0, 1fr);
           }
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
         }
-        @media (max-width: 520px) {
+        @container gridiq-card (max-width: 500px) {
           .card {
             padding: 12px;
           }
@@ -861,12 +876,14 @@ export function registerEnergyCard(shared) {
           .stat-val {
             font-size: 19px;
           }
-          .stats-grid {
+          .stats-grid,
+          .stats-grid-4 {
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 8px;
           }
-          .stats-grid-4 {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: minmax(0, 1fr);
           }
           .stat-tile {
             padding: 10px;
@@ -882,8 +899,9 @@ export function registerEnergyCard(shared) {
             text-align: center;
           }
         }
-        @media (max-width: 380px) {
-          .stats-grid {
+        @container gridiq-card (max-width: 360px) {
+          .stats-grid,
+          .stats-grid-4 {
             grid-template-columns: minmax(0, 1fr);
           }
         }
@@ -1335,6 +1353,19 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    _buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget) {
+      const headline = decisionSummary || debugStatus || 'Standing By';
+      const meta = [];
+      if (debugStatus && decisionSummary && decisionSummary !== debugStatus) {
+        meta.push(debugStatus);
+      }
+      if (runwayHrs !== null && runwayTarget) {
+        meta.push(`Runway: ${runwayHrs}h to ${runwayTarget}`);
+      }
+      meta.push('Tap for 48h schedule');
+      return { headline, subline: meta.join(' · ') };
+    }
+
     _updateLiveInPlace() {
       const body = this.shadowRoot && this.shadowRoot.querySelector('.card-body');
       if (!body) return;
@@ -1476,6 +1507,16 @@ export function registerEnergyCard(shared) {
       if (ledgerSubEl) {
         ledgerSubEl.innerHTML = `Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh`;
       }
+
+      const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');
+      const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
+      const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
+      const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
+      const brain = this._buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget);
+      const brainTitleEl = q('brain-title');
+      if (brainTitleEl) brainTitleEl.textContent = brain.headline;
+      const brainSubEl = q('brain-sub');
+      if (brainSubEl) brainSubEl.textContent = brain.subline;
     }
 
     _renderFreeEnergyStrip() {
@@ -2400,11 +2441,7 @@ export function registerEnergyCard(shared) {
       const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
       const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
       const tonightSoc = this._num('overnight_target', 0);
-
-      const brainSubParts = [];
-      if (decisionSummary && decisionSummary !== debugStatus) brainSubParts.push(decisionSummary);
-      if (runwayHrs !== null) brainSubParts.push(`Runway: ${runwayHrs}h to ${runwayTarget}`);
-      brainSubParts.push('Click for 48h schedule');
+      const brain = this._buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget);
 
       const hasPlan = variance.planSocNow !== null;
       const varSign = variance.deltaPct > 0 ? '+' : '';
@@ -2491,7 +2528,7 @@ export function registerEnergyCard(shared) {
 
             <div class="brain-card" data-nav="agenda">
               <div class="brain-icon">🧠</div>
-              <div class="brain-text"><div class="brain-title">${debugStatus}</div><div class="brain-sub">${brainSubParts.join(' · ')}</div></div>
+              <div class="brain-text"><div class="brain-title" data-live="brain-title">${brain.headline}</div><div class="brain-sub" data-live="brain-sub">${brain.subline}</div></div>
               <div class="brain-arrow">›</div>
             </div>
           </div>
