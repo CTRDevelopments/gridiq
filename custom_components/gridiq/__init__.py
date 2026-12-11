@@ -230,6 +230,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev1_target_soc": "ev1_target_soc",
     "ev2_target_soc": "ev2_target_soc",
     # Selects
+    "ess_mode": "ess_mode",
     "tariff_strategy": "tariff_strategy",
     "victron_mode": "victron_mode",
     "ess_min_soc": "ess_min_soc",
