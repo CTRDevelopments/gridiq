@@ -443,7 +443,7 @@ async def _set_vebus_grid_mode(
 async def async_write_manual_vebus_mode(
     coordinator: GridIQCoordinator, mode_int: int
 ) -> bool:
-    """Directly write VE.Bus mode from the native Victron Inverter Mode select."""
+    """Directly write VE.Bus mode and pause Auto Dispatch so the manual override is held."""
     adapter = get_active_inverter_adapter(coordinator)
     if not adapter.capabilities.supports_island_mode:
         _LOGGER.info(
@@ -460,13 +460,36 @@ async def async_write_manual_vebus_mode(
     async with coordinator._dispatch_lock:
         mode_label = _VEBUS_MODE_LABELS[mode_int]
         _LOGGER.info(
-            "GridIQ Manual Override: Setting VE.Bus Mode -> %s (%s)",
+            "GridIQ Manual Override: Setting VE.Bus Mode -> %s (%s) and pausing Auto Dispatch",
             mode_int,
             mode_label,
         )
         ok, _ = await _set_vebus_grid_mode(
             coordinator, mode_int, f"Manual Override ({mode_label})"
         )
+
+        # Pause automated dispatching without running Safe Park so the 5-min loop
+        # does not overwrite the user's manual VE.Bus selection.
+        coordinator.controls["dispatcher_enable"] = False
+        coordinator.controls["ess_mode"] = "Stop"
+        coordinator._kill_switch_parked = True
+
+        msg = (
+            f"Manual Hardware Override: VE.Bus set to {mode_label} — "
+            "Auto Dispatch paused (tap Auto to resume)."
+        )
+        coordinator._manual_override_note = msg
+
+        target_attrs = dict(coordinator.data.get("target_export_attrs", {}))
+        target_attrs["ess_mode"] = "Stop"
+        target_attrs["export_mode"] = "Manual Hardware Override"
+        target_attrs["grid_connection_mode"] = mode_label
+        target_attrs["decision_reason_code"] = "manual_vebus_override"
+        target_attrs["debug_status"] = msg
+        target_attrs["decision_summary"] = msg
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = target_attrs
+
         coordinator.async_set_updated_data(coordinator.data)
         return ok
 
@@ -497,10 +520,11 @@ async def async_write_manual_min_soc(
         coordinator.data["modbus_register_attrs"] = reg_attrs
 
         if not coordinator.controls.get("dispatcher_enable", True):
-            target_attrs = dict(coordinator.data.get("target_export_attrs", {}))
             msg = (
-                f"Disabled (Manual Override: ESS Min SoC @ {snapped_soc_pct}% — Auto Dispatch Halted)"
+                f"Stopped (Manual Hold: ESS Min SoC @ {snapped_soc_pct}% — Auto Dispatch paused)."
             )
+            coordinator._manual_override_note = msg
+            target_attrs = dict(coordinator.data.get("target_export_attrs", {}))
             target_attrs["debug_status"] = msg
             target_attrs["decision_summary"] = msg
             coordinator.data["target_export_attrs"] = target_attrs
@@ -513,6 +537,8 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
     """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
     controls = coordinator.controls
     if not controls.get("dispatcher_enable", True):
+        return
+    if str(controls.get("ess_mode", "Auto")) != "Auto":
         return
     if not controls.get("off_grid_idle_enable", False):
         return
@@ -544,7 +570,7 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
-    """Evaluate tariffs, battery state, EV draw, and phase loads to dispatch ESS intents."""
+    """Evaluate operating mode, tariffs, battery state, EV draw, and phase loads."""
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
@@ -565,18 +591,34 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
     )
 
+    dispatcher_enabled = bool(controls.get("dispatcher_enable", True))
+    ess_mode = str(controls.get("ess_mode", "Auto"))
+
+    # If the user re-enabled the Dispatcher switch directly while parked in Stop, resume Auto
+    if (
+        dispatcher_enabled
+        and ess_mode == "Stop"
+        and getattr(coordinator, "_kill_switch_parked", False)
+    ):
+        ess_mode = "Auto"
+        controls["ess_mode"] = "Auto"
+
     # -------------------------------------------------------------------------
-    # BRANCH 0: MASTER KILL SWITCH (ONE-SHOT SAFE PARK, THEN HALT WRITES)
+    # BRANCH 0: STOP / MASTER KILL SWITCH (ONE-SHOT SAFE PARK, THEN HALT WRITES)
     # -------------------------------------------------------------------------
-    if not controls.get("dispatcher_enable", True):
+    if (not dispatcher_enabled) or ess_mode == "Stop":
+        controls["dispatcher_enable"] = False
+        controls["ess_mode"] = "Stop"
+
         if not getattr(coordinator, "_kill_switch_parked", False):
+            coordinator._manual_override_note = ""
             _LOGGER.info(
-                "GridIQ Kill Switch OFF (%s): Parking On-Grid (0W export, %.0f%% Min SoC) and halting writes",
+                "GridIQ Stopped (%s): Parking On-Grid (0W export, %.0f%% Min SoC) and halting writes",
                 backend,
                 DEFAULT_HARDWARE_MIN_SOC,
             )
             await _set_vebus_grid_mode(
-                coordinator, VEBUS_ON_GRID, "Master Kill Switch OFF (Safe Park)"
+                coordinator, VEBUS_ON_GRID, "GridIQ Stopped (Safe Park)"
             )
             await _dispatch_inverter_intent(
                 coordinator,
@@ -584,7 +626,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     intent=InverterIntentType.SAFE_PARK,
                     target_power_kw=0.0,
                     target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
-                    reason="Master Kill Switch OFF — Safe Park",
+                    reason="GridIQ Stopped — Safe Park",
                 ),
                 signed_export_kw=0.0,
                 min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
@@ -592,30 +634,34 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator._kill_switch_parked = True
 
         active_manual_soc = str(controls.get("ess_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
-        park_msg = (
-            f"Disabled (Manual Park: ESS Min SoC @ {active_manual_soc} — Auto Dispatch Halted)"
+        override_note = str(getattr(coordinator, "_manual_override_note", "") or "")
+        park_msg = override_note or (
+            f"Stopped — On-Grid Safe Park (0 W export, Min SoC {active_manual_soc}). "
+            "Tap Auto to resume."
         )
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = {
             "last_calculated": str(now),
             "inverter_backend": backend,
             "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Stop",
             "active_strategy_mode": active_strategy,
-            "export_mode": "Disabled (Kill Switch)",
+            "export_mode": "Manual Hardware Override" if override_note else "Stopped (Safe Park)",
             "grid_connection_mode": coordinator.data.get(
                 "grid_switch_debug", "On-Grid (Writes Halted)"
             ),
             "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
             "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             "hardware_applied": True,
-            "decision_reason_code": "kill_switch_parked",
+            "decision_reason_code": "manual_vebus_override" if override_note else "kill_switch_parked",
             "decision_summary": park_msg,
             "debug_status": park_msg,
         }
         return
 
-    # Dispatcher is active — re-arm one-shot safe park for next kill-switch toggle
+    # Dispatcher is active — clear manual park state so next Stop triggers a clean Safe Park
     coordinator._kill_switch_parked = False
+    coordinator._manual_override_note = ""
 
     # Read normalized telemetry from active inverter & charger adapters
     inv_tel = read_inverter_telemetry(coordinator)
@@ -646,6 +692,178 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
     is_phase_overloaded = max_phase_kw > DEFAULT_PHASE_OVERLOAD_KW
+
+    # -------------------------------------------------------------------------
+    # BRANCH 0B: MANUAL FORCE CHARGE / FORCE EXPORT OVERRIDES
+    # -------------------------------------------------------------------------
+    if ess_mode == "Force Charge":
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+            coordinator, VEBUS_ON_GRID, "Manual Override: Force Charge"
+        )
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Manual Force Charge."
+            if not vebus_ok
+            else ""
+        )
+
+        if is_phase_overloaded:
+            summary = (
+                f"On-Grid, manual Force Charge paused — phase load {max_phase_kw:.1f} kW "
+                f"exceeds {DEFAULT_PHASE_OVERLOAD_KW:.1f} kW limit."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            export_mode_lbl = "Manual Charge Paused (Overload)"
+        elif current_soc_pct >= 99.5:
+            summary = "On-Grid, manual Force Charge active — battery full (100%). Tap Auto to resume."
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.HOLD_BATTERY,
+                    target_power_kw=0.0,
+                    target_soc_pct=100.0,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=100.0,
+            )
+            export_mode_lbl = "Manual Force Charge (Full)"
+        else:
+            summary = (
+                f"On-Grid, manual Force Charge to 100% (SoC {current_soc_pct:.1f}%). "
+                "Tap Auto to resume schedule."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.FORCE_CHARGE,
+                    target_power_kw=0.0,
+                    target_soc_pct=100.0,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=100.0,
+            )
+            export_mode_lbl = "Manual Force Charge"
+
+        attrs = {
+            "last_calculated": str(now),
+            "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Force Charge",
+            "active_strategy_mode": active_strategy,
+            "export_mode": export_mode_lbl,
+            "grid_connection_mode": "On-Grid",
+            "max_phase_load_kw": round(max_phase_kw, 2),
+            "phase_loads_kw": phase_loads,
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "debug_status": "Manual Override: Force Charge",
+        }
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
+        if from_offgrid:
+            coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+        return
+
+    if ess_mode == "Force Export":
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+            coordinator, VEBUS_ON_GRID, "Manual Override: Force Export"
+        )
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Manual Force Export."
+            if not vebus_ok
+            else ""
+        )
+
+        if current_soc_pct <= DEFAULT_HARDWARE_MIN_SOC:
+            manual_exp_kw = 0.0
+            summary = (
+                f"On-Grid, manual Force Export paused — battery at hardware minimum floor "
+                f"({current_soc_pct:.1f}% ≤ {DEFAULT_HARDWARE_MIN_SOC:.0f}%). Tap Auto to resume."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            export_mode_lbl = "Manual Export Paused (Min SoC)"
+        elif is_ev_actively_charging:
+            manual_exp_kw = 0.0
+            summary = (
+                f"On-Grid, manual Force Export paused while EV is actively charging ({ev_power_kw:.1f} kW)."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            export_mode_lbl = "Manual Export Paused (EV Active)"
+        else:
+            manual_exp_kw = round(float(DEFAULT_MAX_EXPORT_RATE_KW), 2)
+            summary = (
+                f"On-Grid, manual Force Export at {manual_exp_kw:.1f} kW "
+                f"(SoC {current_soc_pct:.1f}% → {DEFAULT_HARDWARE_MIN_SOC:.0f}% floor). Tap Auto to resume."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.FORCE_EXPORT,
+                    target_power_kw=manual_exp_kw,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=manual_exp_kw,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            export_mode_lbl = "Manual Force Export"
+
+        attrs = {
+            "last_calculated": str(now),
+            "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Force Export",
+            "active_strategy_mode": active_strategy,
+            "export_mode": export_mode_lbl,
+            "grid_connection_mode": "On-Grid",
+            "max_phase_load_kw": round(max_phase_kw, 2),
+            "phase_loads_kw": phase_loads,
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "ev_export_freeze_active": is_ev_actively_charging,
+            "debug_status": "Manual Override: Force Export",
+        }
+        coordinator.data["target_export_kw"] = manual_exp_kw
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
+        if from_offgrid and manual_exp_kw > 0.1:
+            coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+        return
+
     off_grid_idle_enabled = bool(
         caps.supports_island_mode and controls.get("off_grid_idle_enable", False)
     )
@@ -755,6 +973,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Free Energy Cap Reached",
@@ -790,6 +1009,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Capped Free Energy Charge",
@@ -817,6 +1037,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Force Charge",
@@ -907,6 +1128,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Gentle Off-Peak Charge",
@@ -946,6 +1168,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Off-Peak Balancing Hold" if in_balancing_hold else "Scheduled Charge",
@@ -1006,6 +1229,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "last_calculated": str(now),
             "inverter_backend": backend,
             "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Auto",
             "debug_status": summary,
             "active_strategy_mode": active_strategy,
             "export_mode": export_mode_lbl,
@@ -1094,6 +1318,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "last_calculated": str(now),
                         "inverter_backend": backend,
                         "inverter_capabilities": caps.to_dict(),
+                        "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Charge Paused",
@@ -1118,6 +1343,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "last_calculated": str(now),
                         "inverter_backend": backend,
                         "inverter_capabilities": caps.to_dict(),
+                        "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
@@ -1146,6 +1372,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "last_calculated": str(now),
                         "inverter_backend": backend,
                         "inverter_capabilities": caps.to_dict(),
+                        "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
@@ -1364,6 +1591,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "last_calculated": str(now),
                 "inverter_backend": backend,
                 "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
                 "debug_status": summary,
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(dynamic_floor_pct, 1),
@@ -1548,6 +1776,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "last_calculated": str(now),
         "inverter_backend": backend,
         "inverter_capabilities": caps.to_dict(),
+        "ess_mode": "Auto",
         "active_strategy_mode": active_strategy,
         "export_mode": (
             "EV Export Freeze"
