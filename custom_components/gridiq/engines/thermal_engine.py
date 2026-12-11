@@ -111,15 +111,22 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     solcast_matrix = extract_solcast_matrix(coordinator)
 
     now = dt_util.now().replace(tzinfo=None)
+    today_str = now.strftime("%Y-%m-%d")
     midnight_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     start_hour_dt = now.replace(minute=0, second=0, microsecond=0)
 
-    # Preserve earlier hours of today from previous prediction runs
+    # Restore today's earlier hours from persistent storage first (survives HA restarts),
+    # then merge any live in-memory rows before recomputing now.hour onward.
     master_cache: dict[str, dict[str, Any]] = {}
+    for row in coordinator.storage.get_today_thermal_rows(today_str):
+        dt_obj = parse_local_naive(row.get("datetime"))
+        if dt_obj and dt_obj >= midnight_today:
+            master_cache[str(row["datetime"])] = dict(row)
+
     for row in coordinator.data.get("predicted_hp_attrs", {}).get("hourly_data", []):
         dt_obj = parse_local_naive(row.get("datetime"))
         if dt_obj and dt_obj >= midnight_today:
-            master_cache[row["datetime"]] = dict(row)
+            master_cache[str(row["datetime"])] = dict(row)
 
     rolling: list[dict[str, Any]] = [
         {
@@ -260,26 +267,31 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         }
 
     timeline = [master_cache[k] for k in sorted(master_cache.keys())]
+    today_rows = [
+        row for row in timeline if str(row.get("datetime", "")).startswith(today_str)
+    ]
+    coordinator.storage.save_today_thermal_rows(today_str, today_rows)
+    await coordinator.storage.async_save()
+
     tot_kwh = 0.0
     offpeak_kwh = 0.0
     peak_kwh = 0.0
 
-    for row in timeline:
+    for row in today_rows:
         dt_obj = datetime.datetime.fromisoformat(row["datetime"])
-        if dt_obj.date() == now.date():
-            kwh = float(row["elec_demand_kwh"])
-            tot_kwh += kwh
-            op_first = _is_slot_offpeak(dt_obj, offpeak_windows)
-            op_second = _is_slot_offpeak(
-                dt_obj + datetime.timedelta(minutes=30), offpeak_windows
-            )
-            if op_first and op_second:
-                offpeak_kwh += kwh
-            elif op_first or op_second:
-                offpeak_kwh += kwh / 2.0
-                peak_kwh += kwh / 2.0
-            else:
-                peak_kwh += kwh
+        kwh = float(row["elec_demand_kwh"])
+        tot_kwh += kwh
+        op_first = _is_slot_offpeak(dt_obj, offpeak_windows)
+        op_second = _is_slot_offpeak(
+            dt_obj + datetime.timedelta(minutes=30), offpeak_windows
+        )
+        if op_first and op_second:
+            offpeak_kwh += kwh
+        elif op_first or op_second:
+            offpeak_kwh += kwh / 2.0
+            peak_kwh += kwh / 2.0
+        else:
+            peak_kwh += kwh
 
     coordinator.data["predicted_hp_kwh"] = round(tot_kwh, 1)
     coordinator.data["predicted_hp_offpeak_kwh"] = round(offpeak_kwh, 1)
