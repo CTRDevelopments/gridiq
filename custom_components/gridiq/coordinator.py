@@ -60,6 +60,7 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PHASE_MODE,
+    CONF_PV_DAILY,
     CONF_PV_POWER,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
@@ -222,7 +223,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         init_hp_model = str(self.config.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
         hp_profile = get_heatpump_profile(init_hp_model)
 
-        # Restore persisted daily grid import/export energy counters if from today
+        # Restore persisted daily grid import/export & PV energy counters if from today
         today_str = dt_util.now().strftime("%Y-%m-%d")
         if self.storage.data.get("grid_energy_date") == today_str:
             init_grid_imp_kwh = float(self.storage.data.get("today_grid_import_kwh", 0.0))
@@ -233,6 +234,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.storage.data["today_grid_export_kwh"] = 0.0
             init_grid_imp_kwh = 0.0
             init_grid_exp_kwh = 0.0
+
+        pv_tracker = self.storage.data.get("today_pv_tracker")
+        if isinstance(pv_tracker, dict) and pv_tracker.get("date") == today_str:
+            init_pv_today_kwh = float(pv_tracker.get("accumulated_kwh") or 0.0)
+        else:
+            init_pv_today_kwh = 0.0
 
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
@@ -304,12 +311,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "design_heat_loss": 8.0,
         }
 
-        # State tracking for hourly usage & built-in grid energy / billing integration
+        # State tracking for hourly usage & built-in grid/PV energy & billing integration
         self._last_usage_hour: int = -1
         self._usage_hour_accum_kwh: float = 0.0
         self._last_usage_sample_ts: datetime.datetime | None = None
         self._last_grid_energy_ts: datetime.datetime | None = None
         self._last_grid_energy_kw: float | None = None
+        self._last_pv_energy_ts: datetime.datetime | None = None
+        self._last_pv_energy_kw: float | None = None
         self._last_billing_power_ts: datetime.datetime | None = None
         self._last_billing_power_kw: float | None = None
         self._last_billing_push_ts: datetime.datetime | None = None
@@ -364,6 +373,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "adaptivedamping_attrs": {
                 "factors": list(stored_damping_factors) if stored_damping_factors else [1.0] * 24,
                 "deltas": list(stored_damping_deltas) if stored_damping_deltas else [0.0] * 24,
+                "today_pv_kwh": round(init_pv_today_kwh, 3),
             },
             "daily_usage_today_kwh": 0.0,
             "daily_usage_attrs": {
@@ -374,6 +384,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "total_grid_power_kw": 0.0,
             "daily_grid_import_kwh": round(init_grid_imp_kwh, 3),
             "daily_grid_export_kwh": round(init_grid_exp_kwh, 3),
+            "daily_pv_today_kwh": round(init_pv_today_kwh, 3),
             # Passive battery capacity & RTE learner outputs
             "learned_battery_capacity_kwh": init_learned_cap,
             "learned_battery_capacity_attrs": {
@@ -568,7 +579,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self._read_single_power_kw(conf_key, default)
 
     def get_energy_kwh(self, conf_key: str) -> float | None:
-        """Read an energy meter in kWh, falling back to GridIQ's native daily grid integrators."""
+        """Read an energy meter in kWh, falling back to GridIQ's native daily integrators."""
+        if conf_key == CONF_PV_DAILY:
+            return round(self._integrate_pv_energy_sample(), 4)
+
         eid = self.get_entity_id(conf_key)
         if not eid:
             if conf_key == CONF_GRID_IMPORT_DAILY:
@@ -590,6 +604,60 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if unit == "mwh":
             return raw * 1000.0
         return raw
+
+    def _integrate_pv_energy_sample(self) -> float:
+        """Maintain restart-proof daily solar PV yield in kWh."""
+        now = dt_util.now().replace(tzinfo=None)
+        date_str = now.strftime("%Y-%m-%d")
+
+        raw_pv: float | None = None
+        eid = self.get_entity_id(CONF_PV_DAILY)
+        if eid:
+            st = self.hass.states.get(eid)
+            if st is not None and st.state not in ("unknown", "unavailable", None):
+                try:
+                    val = float(str(st.state).strip())
+                    unit = str(st.attributes.get("unit_of_measurement", "")).strip().lower()
+                    if unit == "wh":
+                        val /= 1000.0
+                    elif unit == "mwh":
+                        val *= 1000.0
+                    raw_pv = max(0.0, val)
+                except (ValueError, TypeError):
+                    raw_pv = None
+
+        curr_pv_kw = max(0.0, self.get_power_kw(CONF_PV_POWER, 0.0))
+        fallback_delta = 0.0
+        if self._last_pv_energy_ts is not None and self._last_pv_energy_kw is not None:
+            elapsed_hrs = max(
+                0.0, min(0.5, (now - self._last_pv_energy_ts).total_seconds() / 3600.0)
+            )
+            fallback_delta = 0.5 * (self._last_pv_energy_kw + curr_pv_kw) * elapsed_hrs
+        self._last_pv_energy_ts = now
+        self._last_pv_energy_kw = curr_pv_kw
+
+        # Ignore transient 0.0 readings during startup before upstream sensor restores
+        tracker = self.storage.data.get("today_pv_tracker")
+        if (
+            raw_pv is not None
+            and raw_pv <= 0.05
+            and isinstance(tracker, dict)
+            and tracker.get("date") == date_str
+            and float(tracker.get("last_raw_kwh") or 0.0) > 0.2
+        ):
+            raw_pv = None
+
+        pv_today = self.storage.update_today_pv_kwh(
+            date_str,
+            hour=now.hour,
+            raw_pv_kwh=raw_pv,
+            fallback_delta_kwh=fallback_delta,
+        )
+        self.data["daily_pv_today_kwh"] = pv_today
+        damp_attrs = dict(self.data.get("adaptivedamping_attrs", {}))
+        damp_attrs["today_pv_kwh"] = pv_today
+        self.data["adaptivedamping_attrs"] = damp_attrs
+        return pv_today
 
     def _integrate_grid_energy_sample(self) -> None:
         """Integrate net grid power (+import / -export) into native daily kWh counters."""
@@ -1370,6 +1438,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self.data)
 
     async def _async_midnight_cycle(self) -> None:
+        self._integrate_pv_energy_sample()
         await self.async_update_billing()
         if self.solcast_enabled:
             await self.async_update_solar_damping()
@@ -1427,9 +1496,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # BUILT-IN HOUSEHOLD LOAD, PV & BATTERY LEARNER PROFILER
     # -------------------------------------------------------------------------
     async def async_record_hourly_usage(self) -> None:
-        """Integrate net household load, grid import/export, PV snapshot, and battery stats."""
+        """Integrate net household load, grid/PV energy, PV snapshot, and battery stats."""
         now = dt_util.now().replace(tzinfo=None)
         self._integrate_grid_energy_sample()
+        self._integrate_pv_energy_sample()
 
         try:
             from .engines.battery_learner import update_battery_learning
