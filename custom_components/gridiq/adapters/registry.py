@@ -1,4 +1,4 @@
-"""Central hardware adapter registry for GridIQ inverters, EV chargers, and vehicles."""
+"""Central hardware adapter registry for GridIQ inverters, EV chargers, vehicles, and heat pumps."""
 
 from __future__ import annotations
 
@@ -7,25 +7,37 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..const import (
+    CONF_EBUSD_PREFIX,
     CONF_EV_CHARGER_BACKEND,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_VEBUS_MODE_ENTITY,
+    CONF_HEATPUMP_BACKEND,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_WATER_HEATER_ENTITY,
     CONF_INVERTER_BACKEND,
     EV_BACKEND_GENERIC,
     EV_BACKEND_VICTRON_GX,
+    HEATPUMP_BACKEND_GENERIC,
+    HEATPUMP_BACKEND_MONITOR,
+    HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
 )
 from .base import (
     BaseChargerAdapter,
+    BaseHeatPumpAdapter,
     BaseInverterAdapter,
     BaseVehicleAdapter,
 )
 from .chargers.generic_ha import AdvisoryChargerAdapter, GenericHAChargerAdapter
 from .chargers.victron_evcs import VictronEVCSChargerAdapter
 from .discovery import get_entity_platform
+from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
+from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
 from .inverters.victron_gx import VictronGXInverterAdapter
 from .inverters.victron_modbus import VictronModbusInverterAdapter
@@ -41,7 +53,7 @@ from .vehicles.porsche import PorscheVehicleAdapter
 from .vehicles.tesla import TeslaVehicleAdapter
 
 # Ordered lists control dropdown presentation order in Setup Wizard & Options Flow.
-# Generic fallbacks always appear last.
+# Generic / advisory fallbacks always appear last.
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
     VictronModbusInverterAdapter(),
@@ -60,6 +72,12 @@ _VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
     GenericEVVehicleAdapter(),
 )
 
+_HEATPUMP_ADAPTERS: tuple[BaseHeatPumpAdapter, ...] = (
+    VaillantEBUSDHeatPumpAdapter(),
+    GenericHAHeatPumpAdapter(),
+    MonitorHeatPumpAdapter(),
+)
+
 _INVERTER_MAP: dict[str, BaseInverterAdapter] = {
     adapter.adapter_id: adapter for adapter in _INVERTER_ADAPTERS
 }
@@ -68,6 +86,9 @@ _CHARGER_MAP: dict[str, BaseChargerAdapter] = {
 }
 _VEHICLE_MAP: dict[str, BaseVehicleAdapter] = {
     adapter.adapter_id: adapter for adapter in _VEHICLE_ADAPTERS
+}
+_HEATPUMP_MAP: dict[str, BaseHeatPumpAdapter] = {
+    adapter.adapter_id: adapter for adapter in _HEATPUMP_ADAPTERS
 }
 
 
@@ -256,6 +277,63 @@ def discover_all_vehicles(hass: HomeAssistant) -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
+# Heat Pump Registry
+# ---------------------------------------------------------------------------
+
+
+def list_heatpump_adapters() -> tuple[BaseHeatPumpAdapter, ...]:
+    """Return all registered heat pump adapters in UI display order."""
+    return _HEATPUMP_ADAPTERS
+
+
+def get_heatpump_select_options() -> list[dict[str, str]]:
+    """Return Home Assistant SelectSelector options for Heat Pump Control."""
+    return [
+        {"value": adapter.adapter_id, "label": adapter.display_name}
+        for adapter in _HEATPUMP_ADAPTERS
+    ]
+
+
+def get_heatpump_adapter(adapter_id: str | None) -> BaseHeatPumpAdapter:
+    """Return the heat pump adapter for adapter_id, falling back to Generic HA."""
+    if adapter_id and adapter_id in _HEATPUMP_MAP:
+        return _HEATPUMP_MAP[adapter_id]
+    return _HEATPUMP_MAP[HEATPUMP_BACKEND_GENERIC]
+
+
+def resolve_heatpump_adapter(config: dict[str, Any]) -> BaseHeatPumpAdapter:
+    """Resolve the active heat pump adapter from a GridIQ config dict."""
+    explicit = config.get(CONF_HEATPUMP_BACKEND)
+    if explicit and str(explicit) in _HEATPUMP_MAP:
+        return _HEATPUMP_MAP[str(explicit)]
+
+    # Backwards-compatible inference for older ConfigEntry records
+    has_generic_entities = any(
+        config.get(k)
+        for k in (
+            CONF_HP_CLIMATE_ENTITY,
+            CONF_HP_FLOW_SETPOINT_ENTITY,
+            CONF_HP_WATER_HEATER_ENTITY,
+            CONF_HP_DHW_BOOST_ENTITY,
+        )
+    )
+    if has_generic_entities and not config.get(CONF_EBUSD_PREFIX):
+        return _HEATPUMP_MAP[HEATPUMP_BACKEND_GENERIC]
+
+    return _HEATPUMP_MAP[HEATPUMP_BACKEND_VAILLANT_EBUSD]
+
+
+def detect_default_heatpump_adapter_id(hass: HomeAssistant) -> str:
+    """Return the best initial heat pump adapter based on installed HA integrations."""
+    for adapter in _HEATPUMP_ADAPTERS:
+        if adapter.adapter_id in (HEATPUMP_BACKEND_GENERIC, HEATPUMP_BACKEND_MONITOR):
+            continue
+        if adapter.is_available(hass):
+            return adapter.adapter_id
+    return HEATPUMP_BACKEND_GENERIC
+
+
+# ---------------------------------------------------------------------------
 # Combined Capabilities Snapshot (WebSocket / Frontend)
 # ---------------------------------------------------------------------------
 
@@ -266,6 +344,7 @@ def get_active_capabilities(
     """Return serializable capability profiles for the currently configured hardware."""
     inverter = resolve_inverter_adapter(config)
     charger = resolve_charger_adapter(config)
+    heatpump = resolve_heatpump_adapter(config)
 
     return {
         "inverter_adapter": inverter.adapter_id,
@@ -274,7 +353,11 @@ def get_active_capabilities(
         "charger_adapter": charger.adapter_id,
         "charger_name": charger.display_name,
         "charger_capabilities": charger.capabilities.to_dict(),
+        "heatpump_adapter": heatpump.adapter_id,
+        "heatpump_name": heatpump.display_name,
+        "heatpump_capabilities": heatpump.effective_capabilities(config).to_dict(),
         "available_inverters": get_inverter_select_options(),
         "available_chargers": get_charger_select_options(),
         "available_vehicles": get_vehicle_select_options(),
+        "available_heatpumps": get_heatpump_select_options(),
     }
