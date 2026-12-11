@@ -21,7 +21,7 @@ const GRIDIQ_CARD_DEFS = [
   {
     type: 'gridiq-ev-card',
     name: 'GridIQ EV Charging Controller',
-    description: 'Smart multi-EV charger, supplier smart-slot tracker, solar excess & load protection card.',
+    description: 'Smart multi-EV charger, supplier smart-slot tracker, solar excess & capability-aware controls.',
     preview: true,
   },
 ];
