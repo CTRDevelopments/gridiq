@@ -132,6 +132,12 @@ export function registerEnergyCard(shared) {
       return nominal;
     }
 
+    _getPvDailyKwh() {
+      const raw = Math.max(0, this._num('pv_daily', 0));
+      const persisted = Number(this._attr('solar_damping_status', 'today_pv_kwh', NaN));
+      return Number.isFinite(persisted) ? Math.max(raw, persisted) : raw;
+    }
+
     _getExtraLoadDefs() {
       const merged = [];
       const seen = new Set();
@@ -193,8 +199,8 @@ export function registerEnergyCard(shared) {
             'ev_status_sensor',
           ],
           fastKeys: [
-            'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'home_power',
-            'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
+            'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'solar_damping_status',
+            'home_power', 'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
             'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
             'active_export_rate', 'active_import_rate', 'standing_charge',
             'phase_l1', 'phase_l2', 'phase_l3',
@@ -660,7 +666,7 @@ export function registerEnergyCard(shared) {
         });
 
         const curHr = now.getHours();
-        const liveDaily = this._num('pv_daily', 0);
+        const liveDaily = this._getPvDailyKwh();
         if (latestStatHour < curHr && liveDaily >= latestStatState) {
           arr[curHr] = Math.max(0, liveDaily - latestStatState);
         }
@@ -768,6 +774,7 @@ export function registerEnergyCard(shared) {
           width: 100%;
           max-width: 100%;
           box-sizing: border-box;
+          overflow: hidden;
         }
         .card {
           width: 100%;
@@ -1013,7 +1020,7 @@ export function registerEnergyCard(shared) {
     }
 
     _getSolarBreakdown() {
-      const pvDaily = Math.max(0, this._num('pv_daily', 0));
+      const pvDaily = this._getPvDailyKwh();
       const solcastEnabled = this._isSolcastEnabled() && Boolean(this._st('solcast_today'));
       const forecastToday = solcastEnabled ? Math.max(0, this._num('solcast_today', 0)) : null;
       const remainingToday = solcastEnabled ? this._getSolarRemainingTodayKwh(pvDaily, forecastToday) : null;
@@ -1614,7 +1621,7 @@ export function registerEnergyCard(shared) {
       if (!outlook) return '';
 
       const { days, totalWeekKwh, remainingTodayKwh } = outlook;
-      const pvDaily = Math.max(0, this._num('pv_daily', 0));
+      const pvDaily = this._getPvDailyKwh();
       const maxDayKwh = Math.max(2.0, ...days.map((d) => d.kwh), days[0] && days[0].offset === 0 ? pvDaily : 0);
       const scaleMax = Math.ceil(maxDayKwh * 1.15);
 
@@ -1890,7 +1897,7 @@ export function registerEnergyCard(shared) {
         actHpToNow += actHpArr[h] || 0;
       }
 
-      const actSolarToNow = this._num('pv_daily', 0);
+      const actSolarToNow = this._getPvDailyKwh();
       const usageDelta = actUsageToNow - predUsageToNow;
       const solarDelta = actSolarToNow - predSolarToNow;
       const predHpAttrTotal = this._num('predicted_hp', 0);
@@ -2265,7 +2272,7 @@ export function registerEnergyCard(shared) {
       const dampScale = this._num('damping_delta_scale', 0.33);
       const pollKey = (this._wsMeta && this._wsMeta.solcast_poll_interval) || 'disabled';
       const pollLabel = SOLCAST_POLL_LABELS[pollKey] || pollKey;
-      const pvDaily = this._num('pv_daily', 0);
+      const pvDaily = this._getPvDailyKwh();
       const solcastToday = this._num('solcast_today', 0);
       const minFactor = Math.min(...factors);
       const minFactorHr = factors.indexOf(minFactor);
