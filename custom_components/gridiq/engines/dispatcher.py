@@ -1,27 +1,35 @@
-"""Real-time battery export dispatcher and multi-inverter ESS controller."""
+"""Real-time battery export dispatcher and hardware-agnostic ESS controller."""
 
 from __future__ import annotations
 
 import asyncio
 import datetime
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.base import (
+    DispatchOutcome,
+    InverterIntent,
+    InverterIntentType,
+)
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
-    CONF_HOME_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
+    CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
+    DEFAULT_SMART_SLOT_WHOLE_HOUSE,
+    INVERTER_BACKEND_MODBUS,
+    INVERTER_BACKEND_VICTRON_GX,
     VEBUS_OFF_GRID,
     VEBUS_ON_GRID,
 )
@@ -37,10 +45,13 @@ from .helpers import (
     parse_local_naive,
 )
 from .inverter_adapter import (
+    async_execute_inverter_intent,
+    get_active_inverter_adapter,
     get_inverter_backend,
+    read_charger_telemetry,
+    read_inverter_telemetry,
     read_vebus_mode,
     read_vebus_raw_state,
-    write_ess_grid_setpoint,
     write_ess_min_soc,
     write_vebus_mode,
 )
@@ -58,6 +69,11 @@ POST_CONNECT_REASSERT_SEC = 45.0
 PRECONNECT_LOOKAHEAD_SEC = 90
 EV_EXPORT_FREEZE_THRESHOLD_KW = 0.5
 
+_VICTRON_BACKENDS: tuple[str, ...] = (
+    INVERTER_BACKEND_VICTRON_GX,
+    INVERTER_BACKEND_MODBUS,
+)
+
 _VEBUS_MODE_LABELS: dict[int, str] = {
     1: "Charger Only",
     2: "Off-Grid (Inverter Only)",
@@ -73,10 +89,16 @@ _VEBUS_MODE_OPTIONS: dict[int, str] = {
 }
 
 
-def _snap_soc_5pct(soc_pct: float) -> int:
-    """Clamp SoC to 0-100% and round to the nearest 5% step accepted by Victron ESS."""
+def _snap_soc(soc_pct: float, step_pct: int = 5) -> int:
+    """Clamp SoC to 0-100% and snap to the inverter's supported step increment."""
+    step = max(1, int(step_pct))
     clamped = max(0.0, min(100.0, float(soc_pct)))
-    return int(round(clamped / 5.0) * 5)
+    return int(round(clamped / step) * step)
+
+
+def _snap_soc_5pct(soc_pct: float) -> int:
+    """Backwards-compatible 5%-step SoC snapper."""
+    return _snap_soc(soc_pct, step_pct=5)
 
 
 def _get_upcoming_on_grid_reason(
@@ -145,38 +167,101 @@ def _get_upcoming_on_grid_reason(
     return ""
 
 
-async def _set_ess_setpoints(
-    coordinator: GridIQCoordinator, target_export_kw: float, target_min_soc_pct: float
-) -> None:
-    """Dispatch ESS Grid Setpoint and 5%-stepped Minimum SoC via active inverter backend."""
-    backend = get_inverter_backend(coordinator)
-    target_export_w = max(-32000, min(32000, int(round(target_export_kw * 1000.0))))
+async def _dispatch_inverter_intent(
+    coordinator: GridIQCoordinator,
+    intent: InverterIntent,
+    *,
+    signed_export_kw: float = 0.0,
+    min_soc_pct: float = DEFAULT_HARDWARE_MIN_SOC,
+) -> DispatchOutcome:
+    """Execute an abstract InverterIntent and update legacy telemetry/register attributes."""
+    adapter = get_active_inverter_adapter(coordinator)
+    backend = adapter.adapter_id
+    step_pct = adapter.capabilities.min_soc_step_pct
+
+    snapped_soc_pct = _snap_soc(min_soc_pct, step_pct=step_pct)
+    target_export_w = max(-32000, min(32000, int(round(signed_export_kw * 1000.0))))
     modbus_export_val = (0 - target_export_w) % 65536
-    snapped_soc_pct = _snap_soc_5pct(target_min_soc_pct)
     modbus_soc_val = snapped_soc_pct * 10
 
-    coordinator.data["modbus_export_register"] = (
-        f"{-target_export_w}W" if backend == "victron_gx" else str(modbus_export_val)
-    )
+    outcome = await async_execute_inverter_intent(coordinator, intent)
+
+    if backend == INVERTER_BACKEND_MODBUS:
+        reg_display = str(modbus_export_val)
+    elif backend == INVERTER_BACKEND_VICTRON_GX:
+        reg_display = f"{-target_export_w}W"
+    else:
+        reg_display = f"{intent.intent.value}"
+
+    coordinator.data["modbus_export_register"] = reg_display
     coordinator.data["modbus_register_attrs"] = {
         "inverter_backend": backend,
-        "target_export_kw": target_export_kw,
+        "intent": intent.intent.value,
+        "applied": outcome.applied,
+        "reason_code": outcome.reason_code,
+        "decision_summary": outcome.decision_summary,
+        "target_export_kw": signed_export_kw,
         "signed_grid_setpoint_w": -target_export_w,
         "target_min_soc_pct": snapped_soc_pct,
         "modbus_min_soc_register": modbus_soc_val,
     }
-    if 10 <= snapped_soc_pct <= 100:
+
+    if 10 <= snapped_soc_pct <= 100 and (snapped_soc_pct % 5 == 0):
         coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
 
-    await write_ess_grid_setpoint(coordinator, target_export_kw)
-    await write_ess_min_soc(coordinator, snapped_soc_pct)
+    return outcome
+
+
+def _apply_outcome_to_attrs(
+    attrs: dict[str, Any],
+    outcome: DispatchOutcome,
+    *,
+    default_summary: str,
+    vebus_ok: bool = True,
+    vebus_error: str = "",
+) -> dict[str, Any]:
+    """Attach localized decision_summary, reason_code, and hardware error visibility to attrs."""
+    attrs["hardware_applied"] = outcome.applied and vebus_ok
+    attrs["decision_reason_code"] = outcome.reason_code
+
+    if not vebus_ok and vebus_error:
+        attrs["decision_summary"] = vebus_error
+        attrs["debug_status"] = vebus_error
+        attrs["decision_reason_code"] = "grid_relay_write_failed"
+    elif not outcome.applied and outcome.reason_code == "advisory_only":
+        attrs["decision_summary"] = f"{default_summary} (Advisory only — no inverter control entities)"
+    elif not outcome.applied:
+        err_msg = outcome.decision_summary or f"Hardware command failed ({outcome.reason_code})"
+        attrs["decision_summary"] = err_msg
+        attrs["debug_status"] = err_msg
+    else:
+        attrs["decision_summary"] = default_summary
+
+    return attrs
 
 
 async def _set_vebus_grid_mode(
     coordinator: GridIQCoordinator, desired_mode: int, reason: str = ""
 ) -> tuple[bool, bool]:
-    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop."""
-    backend = get_inverter_backend(coordinator)
+    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop when supported."""
+    adapter = get_active_inverter_adapter(coordinator)
+    backend = adapter.adapter_id
+
+    if not adapter.capabilities.supports_island_mode:
+        coordinator.data["grid_switch_debug"] = "On-Grid (Fixed)"
+        coordinator.data["grid_switch_debug_attrs"] = {
+            "inverter_backend": backend,
+            "supports_island_mode": False,
+            "read_sensor_raw": read_vebus_raw_state(coordinator),
+            "read_sensor_int": None,
+            "desired_mode": VEBUS_ON_GRID,
+            "current_reason": reason or "Inverter does not support off-grid islanding",
+            "last_transition": "N/A",
+            "last_transition_time": "Never",
+            "last_transition_reason": "N/A",
+        }
+        return True, False
+
     raw_pos = read_vebus_raw_state(coordinator)
     current_mode = read_vebus_mode(coordinator)
 
@@ -196,7 +281,17 @@ async def _set_vebus_grid_mode(
                 SOFT_STOP_DELAY_SEC,
                 mode_label,
             )
-            await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason="Soft-stop zeroing export before islanding",
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
             await asyncio.sleep(SOFT_STOP_DELAY_SEC)
 
         ok = await write_vebus_mode(coordinator, desired_mode)
@@ -213,9 +308,11 @@ async def _set_vebus_grid_mode(
     coordinator.data["grid_switch_debug"] = mode_label
     coordinator.data["grid_switch_debug_attrs"] = {
         "inverter_backend": backend,
+        "supports_island_mode": True,
         "read_sensor_raw": raw_pos,
         "read_sensor_int": current_mode,
         "desired_mode": desired_mode,
+        "write_ok": ok,
         "current_reason": reason,
         "last_transition": prev_transition,
         "last_transition_time": prev_time,
@@ -228,6 +325,15 @@ async def async_write_manual_vebus_mode(
     coordinator: GridIQCoordinator, mode_int: int
 ) -> bool:
     """Directly write VE.Bus mode from the native Victron Inverter Mode select."""
+    adapter = get_active_inverter_adapter(coordinator)
+    if not adapter.capabilities.supports_island_mode:
+        _LOGGER.info(
+            "Ignoring VE.Bus mode write (%s) — inverter '%s' does not support islanding",
+            mode_int,
+            adapter.display_name,
+        )
+        return False
+
     if mode_int not in _VEBUS_MODE_LABELS:
         _LOGGER.warning("Ignoring invalid manual VE.Bus mode: %s", mode_int)
         return False
@@ -249,10 +355,11 @@ async def async_write_manual_vebus_mode(
 async def async_write_manual_min_soc(
     coordinator: GridIQCoordinator, soc_pct: float
 ) -> bool:
-    """Directly write 5%-stepped ESS Minimum SoC from the native select."""
-    snapped_soc_pct = _snap_soc_5pct(soc_pct)
+    """Directly write ESS Minimum SoC from the native select."""
+    adapter = get_active_inverter_adapter(coordinator)
+    backend = adapter.adapter_id
+    snapped_soc_pct = _snap_soc(soc_pct, step_pct=adapter.capabilities.min_soc_step_pct)
     modbus_soc_val = snapped_soc_pct * 10
-    backend = get_inverter_backend(coordinator)
 
     async with coordinator._dispatch_lock:
         _LOGGER.info(
@@ -261,7 +368,7 @@ async def async_write_manual_min_soc(
             snapped_soc_pct,
         )
         ok = await write_ess_min_soc(coordinator, snapped_soc_pct)
-        if 10 <= snapped_soc_pct <= 100:
+        if 10 <= snapped_soc_pct <= 100 and (snapped_soc_pct % 5 == 0):
             coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
 
         reg_attrs = dict(coordinator.data.get("modbus_register_attrs", {}))
@@ -272,9 +379,11 @@ async def async_write_manual_min_soc(
 
         if not coordinator.controls.get("dispatcher_enable", True):
             target_attrs = dict(coordinator.data.get("target_export_attrs", {}))
-            target_attrs["debug_status"] = (
+            msg = (
                 f"Disabled (Manual Override: ESS Min SoC @ {snapped_soc_pct}% — Auto Dispatch Halted)"
             )
+            target_attrs["debug_status"] = msg
+            target_attrs["decision_summary"] = msg
             coordinator.data["target_export_attrs"] = target_attrs
 
         coordinator.async_set_updated_data(coordinator.data)
@@ -288,6 +397,10 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
         return
     if not controls.get("off_grid_idle_enable", False):
         return
+
+    adapter = get_active_inverter_adapter(coordinator)
+    if not adapter.capabilities.supports_island_mode:
+        return
     if read_vebus_mode(coordinator) != VEBUS_OFF_GRID:
         return
 
@@ -298,18 +411,33 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
             "GridIQ %s — switching VE.Bus On-Grid early for AC-In sync", reason
         )
         await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
-        await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+        await _dispatch_inverter_intent(
+            coordinator,
+            InverterIntent(
+                intent=InverterIntentType.SELF_USE,
+                target_power_kw=0.0,
+                target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                reason=reason,
+            ),
+            signed_export_kw=0.0,
+            min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+        )
 
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
-    """Evaluate tariffs, battery state, EV draw, and phase loads to dispatch ESS commands."""
+    """Evaluate tariffs, battery state, EV draw, and phase loads to dispatch ESS intents."""
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
     today_date = now.date()
 
     controls = coordinator.controls
-    backend = get_inverter_backend(coordinator)
+    adapter = get_active_inverter_adapter(coordinator)
+    caps = adapter.capabilities
+    backend = adapter.adapter_id
+    is_victron = backend in _VICTRON_BACKENDS
+    soc_step = caps.min_soc_step_pct
+
     terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
     active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
     prev_floor_pct = float(
@@ -331,14 +459,28 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             await _set_vebus_grid_mode(
                 coordinator, VEBUS_ON_GRID, "Master Kill Switch OFF (Safe Park)"
             )
-            await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SAFE_PARK,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason="Master Kill Switch OFF — Safe Park",
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
             coordinator._kill_switch_parked = True
 
         active_manual_soc = str(controls.get("ess_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
+        park_msg = (
+            f"Disabled (Manual Park: ESS Min SoC @ {active_manual_soc} — Auto Dispatch Halted)"
+        )
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = {
             "last_calculated": str(now),
             "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
             "active_strategy_mode": active_strategy,
             "export_mode": "Disabled (Kill Switch)",
             "grid_connection_mode": coordinator.data.get(
@@ -346,18 +488,27 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             ),
             "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
             "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-            "debug_status": (
-                f"Disabled (Manual Park: ESS Min SoC @ {active_manual_soc} — Auto Dispatch Halted)"
-            ),
+            "hardware_applied": True,
+            "decision_reason_code": "kill_switch_parked",
+            "decision_summary": park_msg,
+            "debug_status": park_msg,
         }
         return
 
     # Dispatcher is active — re-arm one-shot safe park for next kill-switch toggle
     coordinator._kill_switch_parked = False
 
+    # Read normalized telemetry from active inverter & charger adapters
+    inv_tel = read_inverter_telemetry(coordinator)
+    charger_tel = read_charger_telemetry(coordinator)
+
     battery_size_kwh, battery_efficiency = get_effective_battery_params(coordinator)
     max_charge_rate_kw = float(controls.get("max_charge_rate", 20.0))
-    current_soc_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
+    current_soc_pct = (
+        inv_tel.battery_soc_pct
+        if inv_tel.battery_soc_pct is not None
+        else coordinator.get_float(CONF_BATTERY_SOC, 50.0)
+    )
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
@@ -365,12 +516,20 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         controls.get("hp_quarantine", True)
     )
 
-    ev_power_kw = max(0.0, coordinator.get_power_kw(CONF_EV_POWER, 0.0))
+    ev_power_kw = max(
+        0.0,
+        charger_tel.power_kw
+        if charger_tel.power_kw > 0.01
+        else coordinator.get_power_kw(CONF_EV_POWER, 0.0),
+    )
     is_ev_actively_charging = ev_power_kw >= EV_EXPORT_FREEZE_THRESHOLD_KW
+    ev_grid_funded_ac_out = bool(coordinator.data.get("ev_grid_funded_ac_out", False))
 
     max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
     is_phase_overloaded = max_phase_kw > DEFAULT_PHASE_OVERLOAD_KW
-    off_grid_idle_enabled = bool(controls.get("off_grid_idle_enable", False))
+    off_grid_idle_enabled = bool(
+        caps.supports_island_mode and controls.get("off_grid_idle_enable", False)
+    )
 
     use_agile_export = (
         "Agile Output" in active_strategy
@@ -389,7 +548,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     offpeak_windows = get_offpeak_windows(coordinator)
 
     # -------------------------------------------------------------------------
-    # BRANCH 1: FORCE CHARGE GUARDRAILS (ALWAYS ON-GRID)
+    # BRANCH 1: FORCE CHARGE & SMART-SLOT GUARDRAILS (ALWAYS ON-GRID)
     # -------------------------------------------------------------------------
     sessions = extract_free_energy_sessions(coordinator)
     is_in_free_window = False
@@ -416,31 +575,67 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     else:
         is_scheduled_offpeak = is_native_offpeak
 
-    octopus_is_offpeak = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+    # Supplier-agnostic bonus slot detection (Octopus IOG sensor OR E.ON passive wallbox slot)
+    smart_slot_whole_house = bool(
+        coordinator.config.get(
+            CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
+        )
+    )
+    supplier_slot_sensor_on = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+    smart_slot_active = bool(
+        supplier_slot_sensor_on or coordinator.data.get("smart_slot_active", False)
+    )
     margin_pct = float(controls.get("arbitrage_margin", 10.0))
     margin_multiplier = 1.0 + (margin_pct / 100.0)
-    is_arbitrage_active = (
+    arbitrage_profitable = sell_price_p > (buy_price_p * margin_multiplier)
+
+    is_smart_slot_charge = bool(
         (not is_scheduled_offpeak)
-        and octopus_is_offpeak
-        and (sell_price_p > (buy_price_p * margin_multiplier) or is_ev_actively_charging)
+        and smart_slot_active
+        and smart_slot_whole_house
+        and arbitrage_profitable
+    )
+    is_smart_slot_ev_hold = bool(
+        (not is_scheduled_offpeak)
+        and smart_slot_active
+        and smart_slot_whole_house
+        and (not arbitrage_profitable)
+        and (is_ev_actively_charging or ev_grid_funded_ac_out)
     )
 
     # 1A: Calendar Free Energy Window (Shared Cap across House Battery + EV)
     if is_in_free_window and free_start_dt and free_end_dt:
         free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
         session_used_kwh = coordinator.get_free_energy_session_import_kwh(free_start_dt)
-        _, from_offgrid = await _set_vebus_grid_mode(
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Force Charge: Free Energy Window"
+        )
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Free Energy."
+            if not vebus_ok
+            else ""
         )
 
         if free_cap_kwh > 0.0 and session_used_kwh >= free_cap_kwh:
-            coordinator.data["target_export_kw"] = 0.0
-            coordinator.data["target_export_attrs"] = {
+            summary = (
+                f"Free Energy Cap Reached ({session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh — Charging Stopped)"
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": (
-                    f"Free Energy Cap Reached ({session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh — Charging Stopped)"
-                ),
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Free Energy Cap Reached",
                 "grid_connection_mode": "On-Grid",
@@ -449,7 +644,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "free_energy_import_cap_kwh": free_cap_kwh,
                 "free_energy_session_used_kwh": session_used_kwh,
             }
-            await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
         elif free_cap_kwh > 0.0:
             rem_cap_kwh = max(0.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) - session_used_kwh)
             rem_hrs = max(0.0833, (free_end_dt - now).total_seconds() / 3600.0)
@@ -457,14 +651,26 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 min(MAX_CAPPED_IMPORT_KW, rem_cap_kwh / rem_hrs),
                 2,
             )
-            coordinator.data["target_export_kw"] = 0.0
-            coordinator.data["target_export_attrs"] = {
+            summary = (
+                f"Free Energy Capped Import ({target_import_kw:.2f}kW · "
+                f"{session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh Used)"
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.FORCE_CHARGE,
+                    target_power_kw=target_import_kw,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC if is_victron else 100.0,
+                    reason=summary,
+                ),
+                signed_export_kw=-target_import_kw,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": (
-                    f"Free Energy Capped Import ({target_import_kw:.2f}kW · "
-                    f"{session_used_kwh:.1f}/{free_cap_kwh:.1f}kWh Used)"
-                ),
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Capped Free Energy Charge",
                 "grid_connection_mode": "On-Grid",
@@ -474,20 +680,35 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "free_energy_session_used_kwh": session_used_kwh,
                 "target_import_kw": target_import_kw,
             }
-            await _set_ess_setpoints(coordinator, -target_import_kw, DEFAULT_HARDWARE_MIN_SOC)
         else:
-            coordinator.data["target_export_kw"] = 0.0
-            coordinator.data["target_export_attrs"] = {
+            summary = "Forced Charge (Free Energy Window - Uncapped 100%)"
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.FORCE_CHARGE,
+                    target_power_kw=0.0,
+                    target_soc_pct=100.0,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=100.0,
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": "Forced Charge (Free Energy Window - Uncapped 100%)",
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Force Charge",
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             }
-            await _set_ess_setpoints(coordinator, 0.0, 100.0)
+
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
@@ -498,9 +719,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             DEFAULT_HARDWARE_MIN_SOC,
             min(float(coordinator.data.get("overnight_target_soc", 95.0)), 100.0),
         )
-        snapped_target_soc = _snap_soc_5pct(raw_target_soc)
-        _, from_offgrid = await _set_vebus_grid_mode(
+        snapped_target_soc = _snap_soc(raw_target_soc, step_pct=soc_step)
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging"
+        )
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Off-Peak Charge."
+            if not vebus_ok
+            else ""
         )
 
         in_balancing_hold = False
@@ -509,11 +735,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         hold_end_label = ""
         bulk_end_label = ""
 
-        # When EV is actively charging on AC-Out during Off-Peak, hold ESS Min SoC at
-        # snapped_target_soc directly so the house battery fills/holds without draining into the EV.
+        # When EV is actively charging on AC-Out during Off-Peak, hold/charge directly to
+        # snapped_target_soc so the house battery fills without draining into the EV.
         if (
             active_offpeak_span is not None
             and gentle_offpeak_enabled
+            and caps.supports_direct_charge_kw
             and not is_ev_actively_charging
         ):
             win_start, win_end = active_offpeak_span
@@ -531,8 +758,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
                 )
                 batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
-                house_kw_now = max(0.0, coordinator.get_power_kw(CONF_HOME_POWER, 0.0))
-                desired_grid_kw = batt_ac_kw + house_kw_now
+                house_kw_now = max(0.0, inv_tel.home_power_kw)
+                desired_grid_kw = batt_ac_kw + house_kw_now if is_victron else batt_ac_kw
                 if desired_grid_kw < max_charge_rate_kw * 0.88:
                     use_gentle_throttle = True
                     target_imp_kw = round(
@@ -542,12 +769,25 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         coordinator.data["target_export_kw"] = 0.0
         if use_gentle_throttle:
-            coordinator.data["target_export_attrs"] = {
+            summary = (
+                f"Gentle Off-Peak Charge ({target_imp_kw:.1f}kW -> {snapped_target_soc}% by {bulk_end_label})"
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.FORCE_CHARGE,
+                    target_power_kw=target_imp_kw,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC if is_victron else float(snapped_target_soc),
+                    reason=summary,
+                ),
+                signed_export_kw=-target_imp_kw,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": (
-                    f"Gentle Off-Peak Charge ({target_imp_kw:.1f}kW -> {snapped_target_soc}% by {bulk_end_label})"
-                ),
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Gentle Off-Peak Charge",
                 "grid_connection_mode": "On-Grid",
@@ -555,9 +795,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "target_import_kw": target_imp_kw,
             }
-            await _set_ess_setpoints(coordinator, -target_imp_kw, DEFAULT_HARDWARE_MIN_SOC)
         else:
-            status_msg = (
+            already_at_target = current_soc_pct >= (snapped_target_soc - 0.5)
+            intent_type = (
+                InverterIntentType.HOLD_BATTERY
+                if (in_balancing_hold and already_at_target)
+                else InverterIntentType.FORCE_CHARGE
+            )
+            summary = (
                 f"Off-Peak Balancing Hold ({snapped_target_soc}% until {hold_end_label})"
                 if in_balancing_hold
                 else (
@@ -566,39 +811,92 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     else f"Scheduled Off-Peak Charge ({snapped_target_soc}%)"
                 )
             )
-            coordinator.data["target_export_attrs"] = {
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=intent_type,
+                    target_power_kw=0.0,
+                    target_soc_pct=float(snapped_target_soc),
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=float(snapped_target_soc),
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": status_msg,
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "active_strategy_mode": active_strategy,
                 "export_mode": "Off-Peak Balancing Hold" if in_balancing_hold else "Scheduled Charge",
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             }
-            await _set_ess_setpoints(coordinator, 0.0, snapped_target_soc)
 
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1C: Dynamic Intelligent Dispatching Slot (Always fills house battery to 100%)
-    if is_arbitrage_active:
-        _, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Dynamic Smart Charge Slot"
+    # 1C: Dynamic Supplier Smart Slot (Octopus IOG or E.ON Next Drive Smart Passive Slot)
+    if is_smart_slot_charge or is_smart_slot_ev_hold:
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+            coordinator, VEBUS_ON_GRID, "Dynamic Supplier Smart Slot"
         )
-        coordinator.data["target_export_kw"] = 0.0
-        coordinator.data["target_export_attrs"] = {
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Smart Slot."
+            if not vebus_ok
+            else ""
+        )
+
+        if is_smart_slot_charge:
+            summary = "Forced Charge (Supplier Smart Slot - 100%)"
+            intent = InverterIntent(
+                intent=InverterIntentType.FORCE_CHARGE,
+                target_power_kw=0.0,
+                target_soc_pct=100.0,
+                reason=summary,
+            )
+            hold_soc = 100.0
+            export_mode_lbl = "Dynamic Smart Charge"
+        else:
+            hold_soc = float(_snap_soc(max(terminal_floor_pct, current_soc_pct), step_pct=soc_step))
+            summary = (
+                f"Holding Battery at {int(round(hold_soc))}% "
+                f"(Supplier EV Smart Slot Active · {ev_power_kw:.1f}kW)"
+            )
+            intent = InverterIntent(
+                intent=InverterIntentType.HOLD_BATTERY,
+                target_power_kw=0.0,
+                target_soc_pct=hold_soc,
+                reason=summary,
+            )
+            export_mode_lbl = "Smart Slot Battery Hold"
+
+        outcome = await _dispatch_inverter_intent(
+            coordinator,
+            intent,
+            signed_export_kw=0.0,
+            min_soc_pct=hold_soc,
+        )
+        attrs = {
             "last_calculated": str(now),
             "inverter_backend": backend,
-            "debug_status": "Forced Charge (Dynamic Smart Slot - 100%)",
+            "inverter_capabilities": caps.to_dict(),
+            "debug_status": summary,
             "active_strategy_mode": active_strategy,
-            "export_mode": "Dynamic Smart Charge",
+            "export_mode": export_mode_lbl,
             "grid_connection_mode": "On-Grid",
             "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
             "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
         }
-        await _set_ess_setpoints(coordinator, 0.0, 100.0)
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
@@ -636,31 +934,64 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                                 pass
                     break
 
-            snapped_limit_soc = _snap_soc_5pct(min(100.0, max(terminal_floor_pct, slot_limit_soc)))
+            snapped_limit_soc = _snap_soc(
+                min(100.0, max(terminal_floor_pct, slot_limit_soc)),
+                step_pct=soc_step,
+            )
             if sched_chg_kw >= 0.5 and current_soc_pct < (snapped_limit_soc - 0.5):
-                _, from_offgrid = await _set_vebus_grid_mode(
+                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
                     coordinator,
                     VEBUS_ON_GRID,
                     f"Scheduled Peak Arbitrage Top-Up ({sched_chg_kw:.1f}kW -> {snapped_limit_soc}%)",
                 )
+                vebus_err = (
+                    f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Peak Top-Up."
+                    if not vebus_ok
+                    else ""
+                )
                 coordinator.data["target_export_kw"] = 0.0
                 if is_phase_overloaded:
-                    coordinator.data["target_export_attrs"] = {
+                    summary = f"Peak Top-Up Paused (Phase Overload {max_phase_kw:.1f}kW)"
+                    outcome = await _dispatch_inverter_intent(
+                        coordinator,
+                        InverterIntent(
+                            intent=InverterIntentType.SELF_USE,
+                            target_power_kw=0.0,
+                            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                            reason=summary,
+                        ),
+                        signed_export_kw=0.0,
+                        min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    )
+                    attrs = {
                         "last_calculated": str(now),
                         "inverter_backend": backend,
-                        "debug_status": f"Peak Top-Up Paused (Phase Overload {max_phase_kw:.1f}kW)",
+                        "inverter_capabilities": caps.to_dict(),
+                        "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Charge Paused",
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                     }
-                    await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
-                elif sched_chg_kw >= max_charge_rate_kw * 0.8:
-                    coordinator.data["target_export_attrs"] = {
+                elif sched_chg_kw >= max_charge_rate_kw * 0.8 or not caps.supports_direct_charge_kw:
+                    summary = f"Peak Arbitrage Top-Up (Charging to {snapped_limit_soc}%)"
+                    outcome = await _dispatch_inverter_intent(
+                        coordinator,
+                        InverterIntent(
+                            intent=InverterIntentType.FORCE_CHARGE,
+                            target_power_kw=0.0,
+                            target_soc_pct=float(snapped_limit_soc),
+                            reason=summary,
+                        ),
+                        signed_export_kw=0.0,
+                        min_soc_pct=float(snapped_limit_soc),
+                    )
+                    attrs = {
                         "last_calculated": str(now),
                         "inverter_backend": backend,
-                        "debug_status": f"Peak Arbitrage Top-Up (Charging to {snapped_limit_soc}%)",
+                        "inverter_capabilities": caps.to_dict(),
+                        "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
                         "grid_connection_mode": "On-Grid",
@@ -668,15 +999,27 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                         "scheduled_charge_kw": round(sched_chg_kw, 1),
                     }
-                    await _set_ess_setpoints(coordinator, 0.0, snapped_limit_soc)
                 else:
                     target_imp_kw = round(
                         min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, sched_chg_kw), 2
                     )
-                    coordinator.data["target_export_attrs"] = {
+                    summary = f"Peak Arbitrage Top-Up ({target_imp_kw:.1f}kW -> {snapped_limit_soc}%)"
+                    outcome = await _dispatch_inverter_intent(
+                        coordinator,
+                        InverterIntent(
+                            intent=InverterIntentType.FORCE_CHARGE,
+                            target_power_kw=target_imp_kw,
+                            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC if is_victron else float(snapped_limit_soc),
+                            reason=summary,
+                        ),
+                        signed_export_kw=-target_imp_kw,
+                        min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    )
+                    attrs = {
                         "last_calculated": str(now),
                         "inverter_backend": backend,
-                        "debug_status": f"Peak Arbitrage Top-Up ({target_imp_kw:.1f}kW -> {snapped_limit_soc}%)",
+                        "inverter_capabilities": caps.to_dict(),
+                        "debug_status": summary,
                         "active_strategy_mode": active_strategy,
                         "export_mode": "Peak Arbitrage Charge",
                         "grid_connection_mode": "On-Grid",
@@ -684,8 +1027,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                         "target_import_kw": target_imp_kw,
                     }
-                    await _set_ess_setpoints(coordinator, -target_imp_kw, DEFAULT_HARDWARE_MIN_SOC)
 
+                coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                )
                 if from_offgrid:
                     coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
                 return
@@ -768,6 +1113,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # -------------------------------------------------------------------------
     target_export_kw = 0.0
     debug_status = "Preserving Battery"
+    decision_summary = "Holding battery for upcoming household demand."
     current_slot_export_p = 0.0
     surplus_kwh = 0.0
     planned_target_soc_pct: float | None = None
@@ -815,6 +1161,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         target_export_kw = planned_export_kw
         debug_status = "Optimal Schedule"
+        decision_summary = (
+            f"Holding — current slot ({current_slot_export_p:.1f}p) not selected for export."
+        )
 
         if planned_target_soc_pct is not None and planned_export_kw > 0.0:
             rem_hours = max(1.0, (slot_end_ms - now_ms) / 60000.0) / 60.0
@@ -833,28 +1182,59 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             if max_allowable_kw < planned_export_kw:
                 target_export_kw = max_allowable_kw
                 debug_status = f"Throttled (Runway Floor: {target_export_kw:.1f}kW)"
+                decision_summary = (
+                    f"Export throttled to {target_export_kw:.1f} kW to protect {dynamic_floor_pct:.1f}% "
+                    f"runway floor until {recharge_label}."
+                )
             else:
                 target_export_kw = planned_export_kw
                 debug_status = "Optimal Schedule (Discharging)"
+                decision_summary = (
+                    f"Exporting {target_export_kw:.1f} kW at {current_slot_export_p:.1f}p "
+                    f"(SoC {current_soc_pct:.1f}% vs {dynamic_floor_pct:.1f}% floor)."
+                )
 
         if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
-            target_export_kw = idle_buffer_kw
+            target_export_kw = idle_buffer_kw if is_victron else 0.0
             is_idle_anti_import_state = True
-            debug_status = f"Idle Anti-Import ({int(idle_buffer_w)}W)"
+            debug_status = (
+                f"Idle Anti-Import ({int(idle_buffer_w)}W)"
+                if is_victron
+                else "Self-Use (Idle)"
+            )
+            decision_summary = (
+                f"Not exporting — waiting for higher-value export slot "
+                f"(current {current_slot_export_p:.1f}p, SoC {current_soc_pct:.1f}%)."
+            )
     else:
         current_slot_export_p = sell_price_p
         if now >= horizon_dt:
-            await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Past Horizon")
-            coordinator.data["target_export_kw"] = 0.0
-            coordinator.data["target_export_attrs"] = {
+            vebus_ok, _ = await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Past Horizon")
+            summary = "Past Horizon (0kW Export)"
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=0.0,
+                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+                    reason=summary,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            )
+            attrs = {
                 "last_calculated": str(now),
                 "inverter_backend": backend,
-                "debug_status": "Past Horizon (0kW Export)",
+                "inverter_capabilities": caps.to_dict(),
+                "debug_status": summary,
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(dynamic_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
             }
-            await _set_ess_setpoints(coordinator, 0.0, DEFAULT_HARDWARE_MIN_SOC)
+            coordinator.data["target_export_kw"] = 0.0
+            coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+                attrs, outcome, default_summary=summary, vebus_ok=vebus_ok
+            )
             return
 
         surplus_kwh = max(
@@ -868,11 +1248,23 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         target_export_kw = background_rate_kw + spread_kw
 
         if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
-            target_export_kw = idle_buffer_kw
+            target_export_kw = idle_buffer_kw if is_victron else 0.0
             is_idle_anti_import_state = True
-            debug_status = f"Flat Idle Anti-Import ({int(idle_buffer_w)}W)"
+            debug_status = (
+                f"Flat Idle Anti-Import ({int(idle_buffer_w)}W)"
+                if is_victron
+                else "Self-Use (Idle)"
+            )
+            decision_summary = (
+                f"Not exporting — no surplus above {dynamic_floor_pct:.1f}% runway floor "
+                f"until {recharge_label}."
+            )
         else:
             debug_status = f"Flat Export ({target_export_kw:.1f}kW)"
+            decision_summary = (
+                f"Exporting {target_export_kw:.1f} kW flat spread "
+                f"({surplus_kwh:.1f} kWh surplus above {dynamic_floor_pct:.1f}% floor)."
+            )
 
     # -------------------------------------------------------------------------
     # BRANCH 4: PHYSICAL GUARDRAILS, PASSIVE EV EXPORT FREEZE & OFF-GRID IDLE
@@ -886,22 +1278,38 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             target_export_kw = max(target_export_kw, solar_excess_kw)
             is_idle_anti_import_state = False
             debug_status = "Spill Guard (Exporting PV Surplus)"
+            decision_summary = (
+                f"Battery full ({current_soc_pct:.1f}%) — exporting {target_export_kw:.1f} kW PV surplus."
+            )
 
     if current_soc_pct <= DEFAULT_HARDWARE_MIN_SOC:
         target_export_kw = 0.0
         is_idle_anti_import_state = False
         debug_status = "Hardware Min SoC Protection (On-Grid)"
+        decision_summary = (
+            f"Not exporting — battery at hardware minimum floor ({current_soc_pct:.1f}% ≤ {DEFAULT_HARDWARE_MIN_SOC:.0f}%)."
+        )
     elif current_soc_pct <= dynamic_floor_pct:
-        target_export_kw = idle_buffer_kw
+        target_export_kw = idle_buffer_kw if is_victron else 0.0
         is_idle_anti_import_state = True
-        debug_status = f"Runway Anti-Import ({int(idle_buffer_w)}W)"
+        debug_status = (
+            f"Runway Anti-Import ({int(idle_buffer_w)}W)"
+            if is_victron
+            else f"Holding (Runway Floor {dynamic_floor_pct:.1f}%)"
+        )
+        decision_summary = (
+            f"Not exporting — battery ({current_soc_pct:.1f}%) at or below {dynamic_floor_pct:.1f}% "
+            f"runway floor needed until {recharge_label}."
+        )
 
-    # Universal Passive EV Export Freeze (triggered strictly by live ev_power_kw >= 0.5 kW;
-    # leaves ESS Min SoC at hardware floor so house battery/solar cover AC-Out Boost first)
+    # Universal Passive EV Export Freeze (triggered strictly by live ev_power_kw >= 0.5 kW)
     if is_ev_actively_charging:
         target_export_kw = 0.0
         is_idle_anti_import_state = False
         debug_status = f"Export Frozen (EV Charging {ev_power_kw:.1f}kW)"
+        decision_summary = (
+            f"Not exporting — export frozen while EV is actively charging ({ev_power_kw:.1f} kW)."
+        )
 
     desired_vebus_mode = VEBUS_ON_GRID
     grid_mode_reason = (
@@ -919,33 +1327,87 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             grid_mode_reason = (
                 f"Phase Overload Fallback ({max_phase_kw:.2f}kW > {DEFAULT_PHASE_OVERLOAD_KW}kW)"
             )
-            target_export_kw = idle_buffer_kw
+            target_export_kw = idle_buffer_kw if is_victron else 0.0
             debug_status = f"On-Grid Overload Guard ({max_phase_kw:.1f}kW > 7kW)"
+            decision_summary = (
+                f"Staying On-Grid — phase load {max_phase_kw:.1f} kW exceeds "
+                f"{DEFAULT_PHASE_OVERLOAD_KW:.1f} kW off-grid threshold."
+            )
         elif upcoming_on_grid:
             desired_vebus_mode = VEBUS_ON_GRID
             grid_mode_reason = upcoming_on_grid
             target_export_kw = 0.0
             debug_status = upcoming_on_grid
+            decision_summary = upcoming_on_grid
         else:
             desired_vebus_mode = VEBUS_OFF_GRID
             grid_mode_reason = "Off-Grid Idle Mode Active (Zero Grid Import)"
             target_export_kw = 0.0
             debug_status = "Off-Grid Islanded (Zero Import)"
-    elif is_idle_anti_import_state and not off_grid_idle_enabled:
+            decision_summary = (
+                f"Islanded Off-Grid (0 W) — zero-import idle window active until {recharge_label}."
+            )
+    elif is_idle_anti_import_state and caps.supports_island_mode and not off_grid_idle_enabled:
         grid_mode_reason = f"Off-Grid Switch OFF (Holding {int(idle_buffer_w)}W Buffer)"
 
-    _, from_offgrid = await _set_vebus_grid_mode(coordinator, desired_vebus_mode, grid_mode_reason)
+    vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+        coordinator, desired_vebus_mode, grid_mode_reason
+    )
+    vebus_err = (
+        f"Holding 0 W — failed switching grid relay from '{read_vebus_raw_state(coordinator)}' "
+        f"to '{_VEBUS_MODE_LABELS.get(desired_vebus_mode, desired_vebus_mode)}'."
+        if not vebus_ok
+        else ""
+    )
 
     final_export_kw = round(max(0.0, min(target_export_kw, DEFAULT_MAX_EXPORT_RATE_KW)), 2)
+
+    # Select abstract InverterIntent based on island state & export target
+    if desired_vebus_mode == VEBUS_OFF_GRID and caps.supports_island_mode:
+        final_intent = InverterIntent(
+            intent=InverterIntentType.ISLAND_OFF_GRID,
+            target_power_kw=0.0,
+            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            reason=decision_summary,
+        )
+    elif is_idle_anti_import_state and not is_victron:
+        final_intent = InverterIntent(
+            intent=InverterIntentType.SELF_USE,
+            target_power_kw=0.0,
+            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            reason=decision_summary,
+        )
+    elif final_export_kw > 0.001:
+        final_intent = InverterIntent(
+            intent=InverterIntentType.FORCE_EXPORT,
+            target_power_kw=final_export_kw,
+            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            reason=decision_summary,
+        )
+    else:
+        final_intent = InverterIntent(
+            intent=InverterIntentType.SELF_USE,
+            target_power_kw=0.0,
+            target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+            reason=decision_summary,
+        )
+
+    outcome = await _dispatch_inverter_intent(
+        coordinator,
+        final_intent,
+        signed_export_kw=final_export_kw,
+        min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
+    )
+
     planned_soc_val = (
         round(planned_target_soc_pct, 1) if planned_target_soc_pct is not None else None
     )
     drift_val = round(current_soc_pct - planned_soc_val, 1) if planned_soc_val is not None else None
 
-    coordinator.data["target_export_kw"] = final_export_kw
-    coordinator.data["target_export_attrs"] = {
+    attrs: dict[str, Any] = {
         "last_calculated": str(now),
         "inverter_backend": backend,
+        "inverter_capabilities": caps.to_dict(),
         "active_strategy_mode": active_strategy,
         "export_mode": (
             "EV Export Freeze"
@@ -976,6 +1438,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "debug_status": debug_status,
     }
 
-    await _set_ess_setpoints(coordinator, final_export_kw, DEFAULT_HARDWARE_MIN_SOC)
+    coordinator.data["target_export_kw"] = final_export_kw
+    coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+        attrs, outcome, default_summary=decision_summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+    )
+
     if from_offgrid and final_export_kw > 0.1:
         coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
