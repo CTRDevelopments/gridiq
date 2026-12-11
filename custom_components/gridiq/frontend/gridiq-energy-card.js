@@ -82,7 +82,10 @@ export function registerEnergyCard(shared) {
     _getInverterCapabilities() {
       const fromDisp = this._attr('dispatcher_sensor', 'inverter_capabilities', null);
       if (fromDisp && typeof fromDisp === 'object') return fromDisp;
-      const fromWs = this._wsMeta && this._wsMeta.hardware_capabilities && this._wsMeta.hardware_capabilities.inverter_capabilities;
+      const fromWs =
+        this._wsMeta &&
+        this._wsMeta.hardware_capabilities &&
+        this._wsMeta.hardware_capabilities.inverter_capabilities;
       if (fromWs && typeof fromWs === 'object') return fromWs;
       const backend = this._getInverterBackend();
       const isVictron = backend === 'victron_gx' || backend === 'victron_modbus';
@@ -100,6 +103,21 @@ export function registerEnergyCard(shared) {
         (this._wsMeta && this._wsMeta.inverter_backend) ||
         'victron_gx'
       );
+    }
+
+    _getGridModeInt() {
+      const raw = this._str('grid_switch_position', '').trim().toLowerCase();
+      if (raw) {
+        if (raw.includes('inverter') || raw.includes('off_grid') || raw.includes('off-grid')) return 2;
+        if (raw.includes('charger')) return 1;
+        if (raw === 'off') return 4;
+        if (raw === 'on' || raw.includes('on_grid') || raw.includes('on-grid')) return 3;
+        const parsed = parseFloat(raw);
+        if (Number.isFinite(parsed)) return Math.round(parsed);
+      }
+      const dispMode = String(this._attr('dispatcher_sensor', 'grid_connection_mode', '')).toLowerCase();
+      if (dispMode.includes('off-grid') || dispMode.includes('inverter')) return 2;
+      return 3;
     }
 
     _getEffectiveBatteryCapacityKwh() {
@@ -741,10 +759,127 @@ export function registerEnergyCard(shared) {
     }
 
     // -------------------------------------------------------------------------
-    // LIVE TAB: TABULAR SOLAR & TOTAL DEMAND BREAKDOWN + SHIMMER
+    // LIVE TAB: RESPONSIVE OVERFLOW GUARD + TABULAR SOLAR & DEMAND BREAKDOWN
     // -------------------------------------------------------------------------
     _demandTileStyles() {
       return `
+        :host {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+        .card {
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          overflow-x: hidden;
+        }
+        .card-body,
+        .live-layout,
+        .live-left,
+        .live-right,
+        .hero-card,
+        .stats-grid,
+        .stats-grid-4,
+        .ctrl-grid-3,
+        .sliders-grid-3,
+        .stat-tile,
+        .cal-strip,
+        .cal-body,
+        .brain-card,
+        .brain-text,
+        .chart-card,
+        .vm-card,
+        .toggle-card,
+        .ctrl-box,
+        .alert,
+        .alert-body {
+          min-width: 0;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+        .live-layout {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .stats-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .header,
+        .tabs,
+        .hero-top,
+        .hero-pills,
+        .hero-footer,
+        .chart-header,
+        .chart-title-wrap,
+        .pace-pills,
+        .chart-legend,
+        .diag-strip {
+          flex-wrap: wrap;
+        }
+        .cal-title,
+        .cal-sub,
+        .brain-title,
+        .brain-sub,
+        .alert-title,
+        .alert-sub,
+        .stat-sub {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .traj-svg,
+        .pace-svg {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          height: auto;
+        }
+        .table-wrap {
+          max-width: 100%;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        @media (max-width: 900px) {
+          .live-layout {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+        @media (max-width: 520px) {
+          .card {
+            padding: 12px;
+          }
+          .hero-soc {
+            font-size: 26px;
+          }
+          .stat-val {
+            font-size: 19px;
+          }
+          .stats-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+          }
+          .stats-grid-4 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+          .stat-tile {
+            padding: 10px;
+          }
+          .tabs {
+            width: 100%;
+            justify-content: space-between;
+          }
+          .tab-btn {
+            flex: 1 1 auto;
+            padding: 6px 8px;
+            font-size: 12px;
+            text-align: center;
+          }
+        }
+        @media (max-width: 380px) {
+          .stats-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
         .demand-bar {
           display: flex;
           width: 100%;
@@ -768,7 +903,6 @@ export function registerEnergyCard(shared) {
           font-size: 11px;
           line-height: 1.35;
           color: rgba(255, 255, 255, 0.68);
-          min-width: 0;
         }
         .demand-row {
           display: flex;
@@ -1209,11 +1343,1601 @@ export function registerEnergyCard(shared) {
       const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
       const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
 
-      const gridPos = Math.round(this._num('grid_switch_position', 3));
+      const gridPos = this._getGridModeInt();
       const isOffGrid = supportsIsland && gridPos === 2;
       const pvKw = Math.max(0, this._readKw('pv_power'));
       const battKw = this._readKw('battery_power');
       const gridKw = this._readKw('grid_power');
       const gridFlow = this._formatGridFlow(gridKw);
       const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
-      const netCost = this._
+      const netCost = this._num('net_cost_today', 0);
+
+      const rawRate = this._st('active_export_rate') ? this._num('active_export_rate', 0) : Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
+      const exportRateP = Math.abs(rawRate) > 0 && Math.abs(rawRate) < 1 ? rawRate * 100 : rawRate;
+
+      const activeStrat = this._str('tariff_strategy', '');
+      let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
+      if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
+      else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
+      predEndNet += this._getStandingChargeGbp();
+
+      const battFlowLabel = battKw > 0.03
+        ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
+        : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
+      const eyebrowEl = q('batt-eyebrow');
+      if (eyebrowEl) eyebrowEl.innerHTML = `HOME BATTERY${battFlowLabel}`;
+
+      const socEl = q('batt-soc');
+      if (socEl) socEl.innerHTML = `${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span>`;
+
+      const fillEl = q('batt-bar-fill');
+      if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, soc))}%`;
+
+      const floorMarkerEl = q('batt-floor-marker');
+      if (floorMarkerEl) floorMarkerEl.style.left = `${Math.min(98, Math.max(2, floorPct))}%`;
+
+      const floorFooterEl = q('batt-floor-footer');
+      if (floorFooterEl) floorFooterEl.innerHTML = `<i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)`;
+
+      const varWrapEl = q('batt-var-wrap');
+      const planMarkerEl = q('batt-plan-marker');
+      const planFooterEl = q('batt-plan-footer');
+      if (variance.planSocNow !== null) {
+        const sign = variance.deltaPct > 0 ? '+' : '';
+        const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+        const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
+        if (varWrapEl) {
+          varWrapEl.style.display = '';
+          varWrapEl.className = `var-pill ${cls}`;
+          varWrapEl.setAttribute('data-tip', `Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%).`);
+          varWrapEl.textContent = `${lbl} ${sign}${variance.deltaPct.toFixed(1)}%`;
+        }
+        if (planMarkerEl) {
+          planMarkerEl.style.display = '';
+          planMarkerEl.style.left = `${Math.min(98, Math.max(2, variance.planSocNow))}%`;
+        }
+        if (planFooterEl) {
+          planFooterEl.style.display = '';
+          planFooterEl.innerHTML = `<i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${variance.planSocNow.toFixed(1)}%</strong>`;
+        }
+      } else {
+        if (varWrapEl) varWrapEl.style.display = 'none';
+        if (planMarkerEl) planMarkerEl.style.display = 'none';
+        if (planFooterEl) planFooterEl.style.display = 'none';
+      }
+
+      const solar = this._getSolarBreakdown();
+      const solarShimmer = this._buildPerformanceShimmer(
+        'solar',
+        pvKw,
+        this._getPredictedSolarSlotKw(),
+        true,
+        'Solar',
+        this._buildSolarTipSuffix(solar)
+      );
+      this._applyShimmerInPlace(q('solar-tile'), q('solar-spinner'), solarShimmer);
+      const solarValEl = q('solar-val');
+      if (solarValEl) solarValEl.textContent = this._formatPower(pvKw, 'kW');
+      const solarBarEl = q('solar-bar');
+      if (solarBarEl) solarBarEl.innerHTML = this._renderSolarBarHtml(solar);
+      const solarSubEl = q('solar-sub');
+      if (solarSubEl) solarSubEl.innerHTML = this._renderSolarLegendHtml(solar);
+
+      const demand = this._getDemandBreakdown();
+      const demandShimmer = this._buildPerformanceShimmer(
+        'demand',
+        demand.householdKw,
+        this._getPredictedHouseholdDemandKw(),
+        false,
+        'Household Demand',
+        `Total Demand: ${demand.totalKw.toFixed(2)} kW`
+      );
+      this._applyShimmerInPlace(q('demand-tile'), q('demand-spinner'), demandShimmer);
+      const demandValEl = q('demand-val');
+      if (demandValEl) demandValEl.textContent = `${demand.totalKw.toFixed(2)} kW`;
+      const demandBarEl = q('demand-bar');
+      if (demandBarEl) demandBarEl.innerHTML = this._renderDemandBarHtml(demand);
+      const demandSubEl = q('demand-sub');
+      if (demandSubEl) demandSubEl.innerHTML = this._renderDemandLegendHtml(demand);
+
+      const gridValEl = q('grid-val');
+      if (gridValEl) {
+        gridValEl.className = `stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}`;
+        gridValEl.textContent = isOffGrid ? '0 W' : gridFlow.text;
+      }
+      const gridSubEl = q('grid-sub');
+      if (gridSubEl) gridSubEl.textContent = `${exportDaily.toFixed(1)} kWh exported today`;
+
+      const ledgerTileEl = q('ledger-tile');
+      if (ledgerTileEl) {
+        const ledgerTipParts = [];
+        if (this._st('actual_spend_today')) ledgerTipParts.push(`Spend: £${this._num('actual_spend_today', 0).toFixed(2)}`);
+        if (this._st('actual_rebate_today')) ledgerTipParts.push(`Rebate: £${this._num('actual_rebate_today', 0).toFixed(2)}`);
+        if (this._st('active_import_rate')) {
+          const impRaw = this._num('active_import_rate', 0);
+          ledgerTipParts.push(`Import: ${(Math.abs(impRaw) > 0 && Math.abs(impRaw) < 1 ? impRaw * 100 : impRaw).toFixed(1)}p/kWh`);
+        }
+        if (ledgerTipParts.length) ledgerTileEl.setAttribute('data-tip', ledgerTipParts.join(' · '));
+        else ledgerTileEl.removeAttribute('data-tip');
+      }
+      const ledgerValEl = q('ledger-val');
+      if (ledgerValEl) {
+        ledgerValEl.className = `stat-val ${netCost <= 0 ? 'green' : 'teal'}`;
+        ledgerValEl.textContent = this._formatSignedGBP(netCost);
+      }
+      const ledgerSubEl = q('ledger-sub');
+      if (ledgerSubEl) {
+        ledgerSubEl.innerHTML = `Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh`;
+      }
+    }
+
+    _renderFreeEnergyStrip() {
+      const calState = this._st('free_energy_calendar');
+      if (!calState) return '';
+
+      const now = new Date();
+      const nowMs = now.getTime();
+      const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
+      const dow = now.toLocaleDateString('en-GB', { weekday: 'short' });
+      const mon = now.toLocaleDateString('en-GB', { month: 'short' }).toUpperCase();
+      const fmtHM = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+
+      const parsed = [];
+      (this._calEvents || []).forEach((ev) => {
+        if (!ev || !ev.start || !ev.end) return;
+        const st = new Date(ev.start);
+        const et = new Date(ev.end);
+        if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
+          parsed.push({ st, et, title: String(ev.summary || 'Free Energy Session') });
+        }
+      });
+
+      if (!parsed.length && calState.attributes && calState.attributes.start_time && calState.attributes.end_time) {
+        const st = new Date(String(calState.attributes.start_time).replace(' ', 'T'));
+        const et = new Date(String(calState.attributes.end_time).replace(' ', 'T'));
+        if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
+          parsed.push({ st, et, title: String(calState.attributes.message || 'Free Energy Session') });
+        }
+      }
+
+      parsed.sort((a, b) => a.st.getTime() - b.st.getTime());
+      const isToday = (d) => d.getFullYear() === todayY && d.getMonth() === todayM && d.getDate() === todayD;
+
+      const liveEv = parsed.find((e) => e.st.getTime() <= nowMs && nowMs < e.et.getTime()) || null;
+      const todayEvs = parsed.filter((e) => isToday(e.st));
+      const nextFuture = parsed.find((e) => !isToday(e.st)) || null;
+      const isCalOn = calState.state === 'on';
+
+      let stripCls = '';
+      let titleHtml = 'No Free Energy events today';
+      let subText = nextFuture
+        ? `Next booked: ${nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)} · Click to open Calendar`
+        : 'Click to open Calendar and book Free Electricity sessions';
+
+      if (liveEv || isCalOn) {
+        stripCls = 'cal-strip-live';
+        const win = liveEv ? `${fmtHM(liveEv.st)}–${fmtHM(liveEv.et)}` : 'Active now';
+        titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? liveEv.title : 'Free Energy Session'}</span>`;
+        subText = `${win} · Force charging active · Click to view Calendar`;
+      } else if (todayEvs.length > 0) {
+        stripCls = 'cal-strip-today';
+        const first = todayEvs[0];
+        const extra = todayEvs.length > 1 ? ` (+${todayEvs.length - 1} more)` : '';
+        titleHtml = `<span class="blue">Today · ${first.title}</span><span class="var-pill var-cyan">${fmtHM(first.st)}–${fmtHM(first.et)}${extra}</span>`;
+        subText = 'GridIQ will pre-connect and charge automatically · Click to open Calendar';
+      }
+
+      return `
+        <div class="cal-strip ${stripCls}" data-open-path="/calendar" data-tip="Opens Home Assistant Calendar to view or schedule Free Electricity sessions.">
+          <div class="cal-date-box">
+            <span class="cal-dow">${dow}</span>
+            <span class="cal-day">${todayD}</span>
+            <span class="cal-mon">${mon}</span>
+          </div>
+          <div class="cal-div"></div>
+          <div class="cal-body">
+            <div class="cal-title-row"><span class="cal-title">${titleHtml}</span></div>
+            <div class="cal-sub">${subText}</div>
+          </div>
+          <div class="cal-right">
+            <span class="cal-icon"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg></span>
+            <span style="font-size:18px;line-height:1;">›</span>
+          </div>
+        </div>
+      `;
+    }
+
+    // -------------------------------------------------------------------------
+    // SOLAR TAB: 7-DAY SOLCAST OUTLOOK
+    // -------------------------------------------------------------------------
+    _getSolcastWeekOutlook() {
+      if (!this._hass) return null;
+      const baseEid = this._config.entities.solcast_today || 'sensor.solcast_pv_forecast_forecast_today';
+      const prefix = baseEid.endsWith('_today')
+        ? baseEid.slice(0, -6)
+        : 'sensor.solcast_pv_forecast_forecast';
+
+      const readState = (eid) => {
+        if (!eid) return null;
+        const st = this._hass.states[eid];
+        if (!st || st.state === 'unknown' || st.state === 'unavailable') return null;
+        const val = parseFloat(st.state);
+        if (!Number.isFinite(val)) return null;
+        return { val: Math.max(0, val), attrs: st.attributes || {} };
+      };
+
+      const remObj =
+        readState(`${prefix}_remaining_today`) ||
+        readState(baseEid.replace('_forecast_today', '_forecast_remaining_today'));
+
+      const dayConfigs = [
+        { offset: 0, eid: baseEid },
+        { offset: 1, eid: this._config.entities.solcast_tomorrow || `${prefix}_tomorrow` },
+        { offset: 2, eid: `${prefix}_day_3` },
+        { offset: 3, eid: `${prefix}_day_4` },
+        { offset: 4, eid: `${prefix}_day_5` },
+        { offset: 5, eid: `${prefix}_day_6` },
+        { offset: 6, eid: `${prefix}_day_7` },
+      ];
+
+      const now = new Date();
+      const days = [];
+      dayConfigs.forEach((cfg) => {
+        const info = readState(cfg.eid);
+        if (!info) return;
+        const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + cfg.offset);
+        const label = cfg.offset === 0 ? 'Today' : dt.toLocaleDateString('en-GB', { weekday: 'short' });
+        const dateShort = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+        const p10 = Number(info.attrs.estimate10);
+        const p90 = Number(info.attrs.estimate90);
+        days.push({
+          offset: cfg.offset,
+          label,
+          dateShort,
+          kwh: info.val,
+          p10: Number.isFinite(p10) ? p10 : null,
+          p90: Number.isFinite(p90) ? p90 : null,
+        });
+      });
+
+      if (days.length < 2) return null;
+      const totalWeekKwh = days.reduce((acc, d) => acc + d.kwh, 0);
+      return {
+        days,
+        totalWeekKwh,
+        remainingTodayKwh: remObj ? remObj.val : null,
+      };
+    }
+
+    _buildSolcastOutlookSvg() {
+      const outlook = this._getSolcastWeekOutlook();
+      if (!outlook) return '';
+
+      const { days, totalWeekKwh, remainingTodayKwh } = outlook;
+      const pvDaily = Math.max(0, this._num('pv_daily', 0));
+      const maxDayKwh = Math.max(2.0, ...days.map((d) => d.kwh), days[0] && days[0].offset === 0 ? pvDaily : 0);
+      const scaleMax = Math.ceil(maxDayKwh * 1.15);
+
+      let peakIdx = 0;
+      days.forEach((d, i) => {
+        if (d.kwh > days[peakIdx].kwh) peakIdx = i;
+      });
+
+      const W = 560, H = 152, padL = 34, padR = 14, padT = 22, padB = 28;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const slotW = plotW / days.length;
+      const barW = Math.min(44, slotW * 0.56);
+      const yFor = (v) => padT + (1 - Math.max(0, Math.min(scaleMax, v)) / scaleMax) * plotH;
+
+      const gridSvg = [0, scaleMax * 0.5, scaleMax].map((lvl) => {
+        const y = yFor(lvl).toFixed(1);
+        return `
+          <line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="${lvl === 0 ? '' : '3 3'}" />
+          <text x="${padL - 6}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="end">${lvl.toFixed(0)}</text>
+        `;
+      }).join('');
+
+      const barsSvg = days.map((d, i) => {
+        const cx = padL + (i + 0.5) * slotW;
+        const bx = cx - barW / 2;
+        const baseY = padT + plotH;
+        const isToday = d.offset === 0;
+        const isPeak = i === peakIdx && d.kwh > 0.5;
+        const topVal = isToday ? Math.max(d.kwh, pvDaily) : d.kwh;
+        const topY = yFor(topVal);
+        const totalH = Math.max(3, baseY - topY);
+
+        const rangeTip = d.p10 !== null && d.p90 !== null
+          ? ` (P10–P90: ${d.p10.toFixed(1)}–${d.p90.toFixed(1)} kWh)`
+          : '';
+        const tipText = isToday
+          ? `Today (${d.dateShort}) — Forecast: ${d.kwh.toFixed(1)} kWh · Generated: ${pvDaily.toFixed(1)} kWh${remainingTodayKwh !== null ? ` · Remaining: ${remainingTodayKwh.toFixed(1)} kWh` : ''}${rangeTip}`
+          : `${d.label} ${d.dateShort} — Forecast: ${d.kwh.toFixed(1)} kWh${rangeTip}`;
+
+        let barBody = '';
+        if (isToday) {
+          const genVal = Math.min(topVal, pvDaily);
+          const genY = yFor(genVal);
+          const genH = Math.max(0, baseY - genY);
+          barBody = `
+            <rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" rx="5" fill="rgba(255, 193, 7, 0.24)" stroke="rgba(255, 193, 7, 0.65)" stroke-width="1"><title>${tipText}</title></rect>
+            ${genH > 1.5 ? `<rect x="${bx.toFixed(1)}" y="${genY.toFixed(1)}" width="${barW.toFixed(1)}" height="${genH.toFixed(1)}" rx="5" fill="url(#gridiqSolTodayGrad)"><title>${tipText}</title></rect>` : ''}
+          `;
+        } else {
+          const fill = isPeak ? 'url(#gridiqSolPeakGrad)' : 'url(#gridiqSolWeekGrad)';
+          const strokeAttr = isPeak ? ' stroke="#FFE082" stroke-width="1.1"' : '';
+          barBody = `<rect x="${bx.toFixed(1)}" y="${topY.toFixed(1)}" width="${barW.toFixed(1)}" height="${totalH.toFixed(1)}" rx="5" fill="${fill}"${strokeAttr}><title>${tipText}</title></rect>`;
+        }
+
+        return `
+          <g>
+            ${barBody}
+            <text x="${cx.toFixed(1)}" y="${(topY - 5).toFixed(1)}" fill="${isPeak ? '#FFE082' : isToday ? '#FFC107' : 'rgba(255,255,255,0.85)'}" font-size="10.5" font-weight="700" text-anchor="middle">${d.kwh.toFixed(1)}</text>
+            <text x="${cx.toFixed(1)}" y="${H - 13}" fill="${isToday ? '#FFC107' : 'rgba(255,255,255,0.82)'}" font-size="10" font-weight="${isToday || isPeak ? '700' : '600'}" text-anchor="middle">${d.label}</text>
+            <text x="${cx.toFixed(1)}" y="${H - 3}" fill="rgba(255,255,255,0.42)" font-size="8.5" text-anchor="middle">${d.dateShort}</text>
+          </g>
+        `;
+      }).join('');
+
+      return `
+        <div class="chart-card" style="margin-bottom:14px;">
+          <div class="chart-header">
+            <div class="chart-title-wrap">
+              <span class="chart-title">7-Day Solcast Generation Outlook (kWh)</span>
+              <span class="var-pill var-amber">7-Day: ${totalWeekKwh.toFixed(1)} kWh</span>
+              ${remainingTodayKwh !== null ? `<span class="var-pill var-cyan">Remaining Today: ${remainingTodayKwh.toFixed(1)} kWh</span>` : ''}
+            </div>
+            <div class="chart-legend">
+              <span class="leg"><i style="background:#FFC107"></i>Generated Today</span>
+              <span class="leg"><i style="background:rgba(255,193,7,0.3);border:1px solid rgba(255,193,7,0.7)"></i>Remaining Today</span>
+              <span class="leg"><i style="background:#FFD54F"></i>Peak Day</span>
+            </div>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+            <defs>
+              <linearGradient id="gridiqSolTodayGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFD54F" />
+                <stop offset="100%" stop-color="#FF8F00" />
+              </linearGradient>
+              <linearGradient id="gridiqSolPeakGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFE082" />
+                <stop offset="100%" stop-color="#FFB300" />
+              </linearGradient>
+              <linearGradient id="gridiqSolWeekGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFB300" stop-opacity="0.88" />
+                <stop offset="100%" stop-color="#E65100" stop-opacity="0.45" />
+              </linearGradient>
+            </defs>
+            ${gridSvg}
+            ${barsSvg}
+          </svg>
+        </div>
+      `;
+    }
+
+    _buildTrajectorySvg(variance) {
+      const strategy = this._str('tariff_strategy', '');
+      const isPureAgile = strategy.includes('Pure Agile') || strategy.includes('Agile Import');
+      const socPts = this._attr('simulator_sensor', isPureAgile ? 't2_soc' : 't3_soc', []) || [];
+      const powPts = this._attr('simulator_sensor', isPureAgile ? 't2_power' : 't3_power', []) || [];
+      const floorPct = Math.min(100, Math.max(0, Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20))));
+      const actualSoc = variance.actualSoc;
+      const hasGridPower = Boolean(this._config.entities.grid_power && this._st('grid_power'));
+      const liveExportKw = hasGridPower
+        ? Math.max(0, -this._readKw('grid_power'))
+        : Math.max(0, this._num('dispatcher_sensor', 0));
+
+      const now = new Date();
+      const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0).getTime();
+      const endOfDay = startOfDay + 24 * 3600 * 1000;
+      const nowMs = now.getTime();
+
+      const todaySoc = socPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
+      const todayPow = powPts.filter((p) => Array.isArray(p) && p[0] >= startOfDay && p[0] <= endOfDay);
+
+      const W = 500, H = 200, padL = 36, padR = 38, padT = 14, padB = 24;
+      const plotW = W - padL - padR, plotH = H - padT - padB, maxKwScale = 12;
+
+      const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endOfDay - startOfDay))) * plotW;
+      const yForSoc = (pct) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
+      const yForKw = (kw) => padT + (1 - Math.max(0, Math.min(maxKwScale, kw)) / maxKwScale) * plotH;
+
+      const gridSvg = [0, 25, 50, 75, 100].map((lvl) => {
+        const y = yForSoc(lvl).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 6}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="10" text-anchor="end">${lvl}%</text>`;
+      }).join('');
+
+      const kwAxisSvg = [0, 3, 6, 9, 12].map((kw) => {
+        const y = yForKw(kw).toFixed(1);
+        return `<text x="${W - padR + 6}" y="${Number(y) + 3.5}" fill="rgba(41, 182, 246, 0.78)" font-size="10" text-anchor="start">${kw}kW</text>`;
+      }).join('');
+
+      const hourTicks = [0, 4, 8, 12, 16, 20, 24].map((hr) => {
+        const x = xForTs(startOfDay + hr * 3600 * 1000).toFixed(1);
+        const label = hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`;
+        return `<text x="${x}" y="${H - 6}" fill="rgba(255,255,255,0.48)" font-size="10" text-anchor="middle">${label}</text>`;
+      }).join('');
+
+      let planExpLineSvg = '';
+      if (todayPow.length > 0) {
+        const stepCoords = [];
+        for (let i = 0; i < todayPow.length; i++) {
+          const st = todayPow[i][0];
+          const et = i + 1 < todayPow.length ? todayPow[i + 1][0] : Math.min(endOfDay, st + 1800000);
+          const expKw = todayPow[i][1] > 0 ? Math.min(maxKwScale, todayPow[i][1]) : 0;
+          const y = yForKw(expKw).toFixed(1);
+          stepCoords.push(`${xForTs(st).toFixed(1)},${y}`, `${xForTs(et).toFixed(1)},${y}`);
+        }
+        planExpLineSvg = `<polyline points="${stepCoords.join(' ')}" fill="none" stroke="#29B6F6" stroke-width="1.8" stroke-dasharray="4 3" opacity="0.88" />`;
+      }
+
+      let actualExpLineSvg = '';
+      const expSeries = [...this._actualExportPts, [nowMs, liveExportKw]];
+      if (expSeries.length > 0) {
+        const stepCoords = [];
+        for (let i = 0; i < expSeries.length; i++) {
+          const t0 = expSeries[i][0];
+          const t1 = i + 1 < expSeries.length ? expSeries[i + 1][0] : nowMs;
+          const y = yForKw(Math.min(maxKwScale, Math.max(0, expSeries[i][1]))).toFixed(1);
+          stepCoords.push(`${xForTs(t0).toFixed(1)},${y}`, `${xForTs(t1).toFixed(1)},${y}`);
+        }
+        actualExpLineSvg = `<polyline points="${stepCoords.join(' ')}" fill="none" stroke="#FF7043" stroke-width="2.2" stroke-linejoin="round" />`;
+      }
+
+      let planSocLineSvg = '', planSocAreaSvg = '';
+      if (todaySoc.length > 1) {
+        const coords = todaySoc.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+        const baseY = (padT + plotH).toFixed(1);
+        planSocAreaSvg = `<polygon points="${xForTs(todaySoc[0][0]).toFixed(1)},${baseY} ${coords.join(' ')} ${xForTs(todaySoc[todaySoc.length - 1][0]).toFixed(1)},${baseY}" fill="url(#gridiqSocGrad)" />`;
+        planSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#B388FF" stroke-width="2" stroke-dasharray="4 2" stroke-linejoin="round" />`;
+      }
+
+      let actualSocLineSvg = '';
+      const socSeries = [...this._actualSocPts, [nowMs, actualSoc]];
+      if (socSeries.length > 1) {
+        const coords = socSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+        actualSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#00E676" stroke-width="2.5" stroke-linejoin="round" />`;
+      }
+
+      const floorY = yForSoc(floorPct);
+      const floorSvg = `<line x1="${padL}" y1="${floorY.toFixed(1)}" x2="${W - padR}" y2="${floorY.toFixed(1)}" stroke="rgba(255, 179, 0, 0.55)" stroke-width="1.2" stroke-dasharray="4 4" /><text x="${padL + 5}" y="${(floorY - 4).toFixed(1)}" fill="#FFB300" font-size="9.5" font-weight="600" text-anchor="start">Dyn Floor (${floorPct.toFixed(0)}%)</text>`;
+
+      const nowX = xForTs(nowMs), nowY = yForSoc(actualSoc), nowExpY = yForKw(liveExportKw);
+      const dotColor = variance.status === 'behind' ? '#FF5252' : '#00E676';
+
+      let deltaLineSvg = '';
+      if (variance.planSocNow !== null && Math.abs(variance.deltaPct) >= 0.3) {
+        const planY = yForSoc(variance.planSocNow);
+        deltaLineSvg = `<line x1="${nowX.toFixed(1)}" y1="${planY.toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${nowY.toFixed(1)}" stroke="${dotColor}" stroke-width="3.2" stroke-linecap="round" /><circle cx="${nowX.toFixed(1)}" cy="${planY.toFixed(1)}" r="2.8" fill="#B388FF" />`;
+      }
+
+      const nowSvg = `
+        <line x1="${nowX.toFixed(1)}" y1="${padT}" x2="${nowX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.5)" stroke-width="1.2" stroke-dasharray="2 2" />
+        ${deltaLineSvg}
+        ${liveExportKw > 0.05 ? `<circle cx="${nowX.toFixed(1)}" cy="${nowExpY.toFixed(1)}" r="3.6" fill="#FF7043" stroke="#111318" stroke-width="1.5" />` : ''}
+        <circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4.6" fill="${dotColor}" stroke="#111318" stroke-width="1.8" />
+      `;
+
+      let badgeHtml = '';
+      if (variance.planSocNow !== null) {
+        const sign = variance.deltaPct > 0 ? '+' : '';
+        const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+        const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
+        badgeHtml = `<span class="var-pill ${cls}">${lbl}: ${sign}${variance.deltaPct.toFixed(1)}% (${sign}${variance.deltaKwh.toFixed(1)} kWh)</span>`;
+      }
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <div class="chart-title-wrap"><span class="chart-title">24-Hour Battery & Export Trajectory</span>${badgeHtml}</div>
+            <div class="chart-legend">
+              <span class="leg"><i style="background:#00E676"></i>Actual SoC</span>
+              <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
+              <span class="leg"><i style="background:#FF7043"></i>Actual Exp</span>
+              <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
+            </div>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" class="traj-svg">
+            <defs><linearGradient id="gridiqSocGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#B388FF" stop-opacity="0.18" /><stop offset="100%" stop-color="#B388FF" stop-opacity="0.0" /></linearGradient></defs>
+            ${gridSvg}${kwAxisSvg}${planSocAreaSvg}${floorSvg}${planExpLineSvg}${actualExpLineSvg}${planSocLineSvg}${actualSocLineSvg}${nowSvg}${hourTicks}
+          </svg>
+        </div>
+      `;
+    }
+
+    _buildEnergyPaceSvg() {
+      const now = new Date();
+      const curHr = now.getHours(), hrFrac = now.getMinutes() / 60;
+      const todayY = now.getFullYear(), todayM = now.getMonth(), todayD = now.getDate();
+
+      let rawUsage = this._attr('daily_usage_hourly', 'hourly_values', []);
+      if (typeof rawUsage === 'string') rawUsage = rawUsage.split(',').map((v) => parseFloat(v));
+      const actUsageArr = Array.isArray(rawUsage) ? rawUsage.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0)) : [];
+
+      const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
+      const actHpArr = this._hpHourlyArr || new Array(24).fill(0);
+
+      const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+      const predUsageArr = Array.isArray(storedProfile) && storedProfile.length === 24
+        ? storedProfile.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
+        : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
+
+      const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
+      const predSolarArr = Array.from({ length: 24 }, (_, h) =>
+        solcastHourly[h] && solcastHourly[h].pv_estimate !== undefined ? Number(solcastHourly[h].pv_estimate) : 0
+      );
+
+      const hpHourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
+      const predHpArr = new Array(24).fill(null);
+      hpHourlyData.forEach((row) => {
+        if (!row || !row.datetime) return;
+        const dt = new Date(row.datetime);
+        if (dt.getFullYear() === todayY && dt.getMonth() === todayM && dt.getDate() === todayD) {
+          const val = Number(row.elec_demand_kwh);
+          if (Number.isFinite(val)) predHpArr[dt.getHours()] = Math.max(0, val);
+        }
+      });
+
+      const hasHpFeature = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.heat_pump) : true;
+      const hasHpData = hasHpFeature && (Boolean(this._st('heat_pump_power')) || predHpArr.some((v) => v !== null) || actHpArr.some((v) => v > 0.005));
+
+      let actUsageToNow = 0, predUsageToNow = 0, predSolarToNow = 0, actHpToNow = 0;
+      for (let h = 0; h <= curHr; h++) {
+        const f = h === curHr ? hrFrac : 1;
+        actUsageToNow += actUsageArr[h] || 0;
+        predUsageToNow += (predUsageArr[h] || 0) * f;
+        predSolarToNow += (predSolarArr[h] || 0) * f;
+        actHpToNow += actHpArr[h] || 0;
+      }
+
+      const actSolarToNow = this._num('pv_daily', 0);
+      const usageDelta = actUsageToNow - predUsageToNow;
+      const solarDelta = actSolarToNow - predSolarToNow;
+      const predHpAttrTotal = this._num('predicted_hp', 0);
+      const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
+      const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
+
+      const startHr = 0, endHr = 23, numHrs = 24;
+      let maxVal = 1.5;
+      for (let h = startHr; h <= endHr; h++) {
+        maxVal = Math.max(
+          maxVal,
+          actUsageArr[h] || 0,
+          actSolarArr[h] || 0,
+          predUsageArr[h] || 0,
+          predSolarArr[h] || 0,
+          hasHpData ? (actHpArr[h] || 0) : 0,
+          hasHpData && predHpArr[h] !== null ? predHpArr[h] : 0
+        );
+      }
+      maxVal = Math.ceil(maxVal * 10) / 10;
+
+      const W = 500, H = 160, padL = 36, padR = 18, padT = 12, padB = 22;
+      const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / numHrs;
+      const yForVal = (v) => padT + (1 - Math.max(0, Math.min(maxVal, v)) / maxVal) * plotH;
+
+      const gridSvg = [0, maxVal * 0.5, maxVal].map((lvl) => {
+        const y = yForVal(lvl).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="end">${lvl.toFixed(1)}</text>`;
+      }).join('');
+
+      const barsSvg = [], predUsageCoords = [], predSolarCoords = [], predHpSegments = [];
+      let curHpSeg = [];
+
+      for (let i = 0; i < numHrs; i++) {
+        const h = startHr + i;
+        const cx = padL + (i + 0.5) * slotW;
+        const singleBarW = hasHpData ? Math.max(3.0, slotW * 0.25) : Math.max(4.0, slotW * 0.34);
+        const barGap = 1.0;
+        const loadX = hasHpData ? cx - singleBarW * 1.5 - barGap : cx - singleBarW - 0.8;
+        const solarX = hasHpData ? cx - singleBarW * 0.5 : cx + 0.8;
+        const hpX = cx + singleBarW * 0.5 + barGap;
+
+        const actU = actUsageArr[h] || 0, actS = actSolarArr[h] || 0, actH = actHpArr[h] || 0;
+        const predU = predUsageArr[h] || 0, predS = predSolarArr[h] || 0;
+        const prog = h < curHr ? 1.0 : Math.max(0.15, hrFrac);
+
+        if (h <= curHr && actU > 0.01) {
+          const y = yForVal(actU), bh = padT + plotH - y;
+          barsSvg.push(`<rect x="${loadX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${actU > predU * prog * 1.05 ? 'rgba(255, 82, 82, 0.68)' : 'rgba(0, 230, 118, 0.50)'}" />`);
+        }
+        if (h <= curHr && actS > 0.005) {
+          const y = yForVal(actS), bh = padT + plotH - y;
+          const under = actS < predS * prog * 0.90;
+          barsSvg.push(`<rect x="${solarX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${under ? 'rgba(121, 134, 203, 0.78)' : 'rgba(255, 213, 79, 0.85)'}" />`);
+          if (bh >= 3) barsSvg.push(`<line x1="${solarX.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(solarX + singleBarW).toFixed(1)}" y2="${y.toFixed(1)}" stroke="${under ? '#9FA8DA' : '#00E676'}" stroke-width="2" />`);
+        }
+        if (hasHpData && h <= curHr && actH > 0.005) {
+          const y = yForVal(actH), bh = padT + plotH - y;
+          barsSvg.push(`<rect x="${hpX.toFixed(1)}" y="${y.toFixed(1)}" width="${singleBarW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="rgba(255, 112, 67, 0.85)" />`);
+        }
+
+        predUsageCoords.push(`${cx.toFixed(1)},${yForVal(predU).toFixed(1)}`);
+        predSolarCoords.push(`${cx.toFixed(1)},${yForVal(predS).toFixed(1)}`);
+
+        if (hasHpData) {
+          if (predHpArr[h] !== null) curHpSeg.push(`${cx.toFixed(1)},${yForVal(predHpArr[h]).toFixed(1)}`);
+          else if (curHpSeg.length) { predHpSegments.push(curHpSeg); curHpSeg = []; }
+        }
+      }
+      if (curHpSeg.length) predHpSegments.push(curHpSeg);
+
+      const xLabels = [0, 4, 8, 12, 16, 20, 24].map((hr) => {
+        const x = (padL + (hr / 24) * plotW).toFixed(1);
+        const label = hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`;
+        return `<text x="${x}" y="${H - 5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${label}</text>`;
+      });
+
+      const nowX = (padL + ((curHr + hrFrac) / 24) * plotW).toFixed(1);
+      const nowLineSvg = `<line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.42)" stroke-width="1.2" stroke-dasharray="2 2" />`;
+
+      const predHpLinesSvg = predHpSegments.map((seg) => {
+        if (seg.length === 1) {
+          const [px, py] = seg[0].split(',');
+          return `<circle cx="${px}" cy="${py}" r="2.2" fill="#FF7043" />`;
+        }
+        return `<polyline points="${seg.join(' ')}" fill="none" stroke="#FF7043" stroke-width="2" stroke-linejoin="round" />`;
+      }).join('');
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <span class="chart-title">Daily Energy Pace (Actual vs Predicted to Now)</span>
+            <div class="pace-pills">
+              <span class="var-pill ${usageDelta <= 0.15 ? 'var-ahead' : 'var-behind'}">Load: ${actUsageToNow.toFixed(1)}/${predUsageToNow.toFixed(1)} kWh (${usageDelta > 0 ? '+' : ''}${usageDelta.toFixed(1)})</span>
+              <span class="var-pill ${solarDelta >= -0.15 ? 'var-ahead' : 'var-behind'}">PV: ${actSolarToNow.toFixed(1)}/${predSolarToNow.toFixed(1)} kWh (${solarDelta > 0 ? '+' : ''}${solarDelta.toFixed(1)})</span>
+              ${hasHpData ? `<span class="var-pill var-hp" data-tip="Actual heat pump electricity used so far today vs. predicted full-day heat pump demand.">HP: ${actHpToNow.toFixed(1)}/${predHpTotal.toFixed(1)} kWh</span>` : ''}
+            </div>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+            ${gridSvg}${barsSvg.join('')}
+            <polyline points="${predSolarCoords.join(' ')}" fill="none" stroke="#FFC107" stroke-width="1.8" stroke-dasharray="3 3" />
+            <polyline points="${predUsageCoords.join(' ')}" fill="none" stroke="#42A5F5" stroke-width="2" />
+            ${predHpLinesSvg}${nowLineSvg}${xLabels.join('')}
+          </svg>
+          <div class="chart-legend" style="margin-top:5px;">
+            <span class="leg"><i style="background:rgba(0,230,118,0.65)"></i>Load (Under)</span>
+            <span class="leg"><i style="background:rgba(255,82,82,0.75)"></i>Load (Over)</span>
+            <span class="leg"><i style="background:rgba(255,213,79,0.9);border-top:2px solid #00E676"></i>PV (Above)</span>
+            <span class="leg"><i style="background:rgba(121,134,203,0.85);border-top:2px solid #9FA8DA"></i>PV (Below)</span>
+            ${hasHpData ? '<span class="leg"><i style="background:rgba(255,112,67,0.85)"></i>Actual HP</span>' : ''}
+            <span class="leg"><i style="background:#42A5F5"></i>Pred Load</span>
+            <span class="leg"><i style="background:#FFC107"></i>Pred PV</span>
+            ${hasHpData ? '<span class="leg"><i style="background:#FF7043"></i>Pred HP</span>' : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    _classifyRatePill(rateP, mode, triggerP) {
+      if (rateP === null || !Number.isFinite(rateP)) return { cls: 'rate-low', bar: 'rgba(255,255,255,0.2)' };
+      if (mode === 'export') {
+        if (rateP <= 0) return { cls: 'rate-danger', bar: '#EF5350' };
+        if (rateP >= triggerP) return { cls: 'rate-spike', bar: '#00E676' };
+        if (rateP >= 25) return { cls: 'rate-high', bar: '#4CAF50' };
+        if (rateP >= 12) return { cls: 'rate-mid', bar: '#26A69A' };
+        return { cls: 'rate-low', bar: 'rgba(255,255,255,0.32)' };
+      }
+      if (rateP <= 0) return { cls: 'rate-plunge', bar: '#00E5FF' };
+      if (rateP < 12) return { cls: 'rate-high', bar: '#00E676' };
+      if (rateP < 25) return { cls: 'rate-warn', bar: '#FFA726' };
+      return { cls: 'rate-danger', bar: '#EF5350' };
+    }
+
+    _buildRatesBarChartSvg(slots, mode, triggerP, currentSlotIdx, isToday) {
+      const validVals = slots.map((s) => s.rateP).filter((v) => v !== null && Number.isFinite(v));
+      if (!validVals.length) return '';
+
+      const rawMin = Math.min(0, ...validVals);
+      const rawMax = Math.max(10, ...validVals, mode === 'export' ? triggerP : 0);
+      const yMin = rawMin < 0 ? Math.floor(rawMin / 5) * 5 : 0;
+      const yMax = Math.ceil((rawMax * 1.08) / 5) * 5;
+
+      const W = 500, H = 140, padL = 36, padR = 12, padT = 12, padB = 22;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const slotW = plotW / 48, barW = Math.max(3.5, slotW * 0.72);
+      const yFor = (v) => padT + (1 - (v - yMin) / Math.max(1, yMax - yMin)) * plotH;
+      const zeroY = yFor(0);
+
+      const gridSvg = [yMin, yMin + (yMax - yMin) * 0.5, yMax].map((val) => {
+        const y = yFor(val).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="${val === 0 ? '' : '3 3'}" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="end">${val.toFixed(0)}p</text>`;
+      }).join('');
+
+      const barsSvg = slots.map((s) => {
+        if (s.rateP === null) return '';
+        const cx = padL + (s.idx + 0.5) * slotW;
+        const yVal = yFor(s.rateP);
+        const rectY = s.rateP >= 0 ? yVal : zeroY;
+        const rectH = Math.max(2, Math.abs(zeroY - yVal));
+        const { bar } = this._classifyRatePill(s.rateP, mode, triggerP);
+        const isPast = isToday && s.idx < currentSlotIdx;
+        const isNow = isToday && s.idx === currentSlotIdx;
+        return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="2" fill="${bar}" opacity="${isPast ? '0.38' : '0.92'}"${isNow ? ' stroke="#FFE082" stroke-width="1.4"' : ''}><title>${s.time} — ${s.rateP.toFixed(2)}p/kWh</title></rect>`;
+      }).join('');
+
+      let threshSvg = '';
+      if (mode === 'export' && triggerP > yMin && triggerP <= yMax) {
+        const ty = yFor(triggerP).toFixed(1);
+        threshSvg = `<line x1="${padL}" y1="${ty}" x2="${W - padR}" y2="${ty}" stroke="#FFB300" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.85" /><text x="${W - padR - 3}" y="${(Number(ty) - 3.5).toFixed(1)}" fill="#FFE082" font-size="9" font-weight="700" text-anchor="end">Peak Top-Up ≥ ${triggerP.toFixed(1)}p</text>`;
+      }
+
+      const xTicks = [0, 8, 16, 24, 32, 40, 48].map((sIdx) => {
+        const x = (padL + (sIdx / 48) * plotW).toFixed(1);
+        const hr = Math.floor(sIdx / 2);
+        return `<text x="${x}" y="${H - 5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="middle">${hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`}</text>`;
+      }).join('');
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <span class="chart-title">Agile ${mode === 'export' ? 'Export' : 'Import'} Curve (${this._ratesHorizon})</span>
+            <div class="chart-legend">
+              ${
+                mode === 'export'
+                  ? `<span class="leg"><i style="background:#00E676"></i>Spike (≥${triggerP.toFixed(0)}p)</span><span class="leg"><i style="background:#4CAF50"></i>25p+</span><span class="leg"><i style="background:#26A69A"></i>12–25p</span>`
+                  : `<span class="leg"><i style="background:#00E5FF"></i>Plunge (≤0p)</span><span class="leg"><i style="background:#00E676"></i>Cheap (&lt;12p)</span><span class="leg"><i style="background:#FFA726"></i>Mid</span><span class="leg"><i style="background:#EF5350"></i>Peak (25p+)</span>`
+              }
+            </div>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">${gridSvg}${barsSvg}${threshSvg}${xTicks}</svg>
+        </div>
+      `;
+    }
+
+    _renderRatesTab() {
+      const mode = this._ratesMode;
+      const horizon = this._ratesHorizon;
+      const isToday = horizon === 'Today';
+      const now = new Date();
+      const currentSlotIdx = now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
+
+      const { slots, isPublished, testReplay } = this._getRatesSeries(mode, horizon);
+      const triggerP = this._getPeakChargeTriggerP();
+      const validSlots = slots.filter((s) => s.rateP !== null && Number.isFinite(s.rateP));
+
+      const currentSlot = isToday && slots[currentSlotIdx] ? slots[currentSlotIdx] : validSlots[0] || null;
+      const avgRate = validSlots.length ? validSlots.reduce((acc, s) => acc + s.rateP, 0) / validSlots.length : 0;
+
+      let bestSlot = null;
+      validSlots.forEach((s) => {
+        if (!bestSlot || (mode === 'export' ? s.rateP > bestSlot.rateP : s.rateP < bestSlot.rateP)) bestSlot = s;
+      });
+
+      const spikeCount = validSlots.filter((s) => s.rateP >= triggerP).length;
+      const plungeCount = validSlots.filter((s) => s.rateP <= 0).length;
+      const visibleSlots = isToday && this._ratesFilter === 'upcoming' ? slots.filter((s) => s.idx >= currentSlotIdx) : slots;
+
+      const renderPillRow = (s) => {
+        const isNow = isToday && s.idx === currentSlotIdx;
+        const isPast = isToday && s.idx < currentSlotIdx;
+        const { cls } = this._classifyRatePill(s.rateP, mode, triggerP);
+        const rateTxt = s.rateP !== null ? `${s.rateP.toFixed(2)}p` : '—';
+
+        let actBadge = '';
+        if (s.state === '📤' && mode === 'export') {
+          actBadge = `<span class="rate-act-tag rate-act-exp" title="Scheduled ${s.kw.toFixed(1)}kW Export">${RATE_BADGE_SVGS.export}</span>`;
+        } else if (s.state === '📥') {
+          if (s.peakCharge) {
+            actBadge = `<span class="rate-act-tag rate-act-peak" title="Scheduled Peak Arbitrage Top-Up (${s.kw.toFixed(1)}kW)">${RATE_BADGE_SVGS.peak}</span>`;
+          } else if (mode === 'import') {
+            actBadge = `<span class="rate-act-tag rate-act-chg" title="Scheduled Charge">${RATE_BADGE_SVGS.charge}</span>`;
+          }
+        }
+
+        return `
+          <div class="rate-row ${isNow ? 'rate-now' : ''} ${isPast ? 'rate-past' : ''}">
+            <span class="rate-time">${s.time}</span>
+            <div class="rate-pill ${cls}"><span>${rateTxt}</span>${actBadge}</div>
+          </div>
+        `;
+      };
+
+      const fourthTile =
+        mode === 'export'
+          ? `<div class="stat-tile" data-tip="Export rate required for daytime peak grid charging to beat peak import price ÷ RTE × profit margin + wear cost."><div class="stat-label">PEAK TOP-UP TRIGGER</div><div class="stat-val ${spikeCount > 0 ? 'green' : 'amber'}">${triggerP.toFixed(2)}p</div><div class="stat-sub">${spikeCount > 0 ? `<strong>${spikeCount}</strong> slots clear trigger` : 'No spike slots today'}</div></div>`
+          : `<div class="stat-tile" data-tip="Half-hour slots with zero or negative (plunge) Agile import pricing."><div class="stat-label">PLUNGE / FREE SLOTS</div><div class="stat-val ${plungeCount > 0 ? 'cyan' : 'teal'}">${plungeCount}</div><div class="stat-sub">${plungeCount > 0 ? 'Negative / 0p import active' : 'No ≤0p slots listed'}</div></div>`;
+
+      return `
+        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
+        ${!isPublished ? `<div class="alerts-stack"><div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Tomorrow's Agile Rates Not Yet Published</div><div class="alert-sub">Next-day Agile rates typically publish around 16:00. Displaying simulator fallback until published.</div></div></div></div>` : ''}
+
+        <div class="filter-bar">
+          <div class="seg-group">
+            <button class="seg-btn ${mode === 'export' ? 'active' : ''}" data-rates-mode="export">Export</button>
+            <button class="seg-btn ${mode === 'import' ? 'active' : ''}" data-rates-mode="import">Import</button>
+          </div>
+          <div class="seg-group">
+            <button class="seg-btn ${horizon === 'Today' ? 'active' : ''}" data-rates-horizon="Today">Today</button>
+            <button class="seg-btn ${horizon === 'Tomorrow' ? 'active' : ''}" data-rates-horizon="Tomorrow">Tomorrow</button>
+          </div>
+          ${isToday ? `<div class="seg-group"><button class="seg-btn ${this._ratesFilter === 'all' ? 'active' : ''}" data-rates-filter="all">All 48</button><button class="seg-btn ${this._ratesFilter === 'upcoming' ? 'active' : ''}" data-rates-filter="upcoming">Upcoming</button></div>` : ''}
+        </div>
+
+        <div class="stats-grid-4">
+          <div class="stat-tile"><div class="stat-label">${isToday ? 'CURRENT SLOT' : 'OPENING SLOT'}</div><div class="stat-val ${mode === 'export' ? 'green' : 'cyan'}">${currentSlot && currentSlot.rateP !== null ? `${currentSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${currentSlot ? `@ ${currentSlot.time}` : 'Awaiting rates'}</div></div>
+          <div class="stat-tile"><div class="stat-label">${mode === 'export' ? 'PEAK EXPORT' : 'LOWEST IMPORT'}</div><div class="stat-val ${mode === 'export' ? 'purple' : 'green'}">${bestSlot ? `${bestSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${bestSlot ? `Best at <strong>${bestSlot.time}</strong>` : '—'}</div></div>
+          <div class="stat-tile"><div class="stat-label">DAY AVERAGE</div><div class="stat-val blue">${validSlots.length ? `${avgRate.toFixed(2)}p` : '—'}</div><div class="stat-sub">Across ${validSlots.length} half-hour slots</div></div>
+          ${fourthTile}
+        </div>
+
+        ${this._buildRatesBarChartSvg(slots, mode, triggerP, currentSlotIdx, isToday)}
+
+        <div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>
+
+        <div class="diag-strip">
+          <span class="rates-legend-inline">
+            <span class="rate-leg-item"><span class="rate-act-tag rate-act-exp">${RATE_BADGE_SVGS.export}</span>Export</span>
+            <span class="rate-leg-item"><span class="rate-act-tag rate-act-peak">${RATE_BADGE_SVGS.peak}</span>Peak Top-Up</span>
+            <span class="rate-leg-item"><span class="rate-act-tag rate-act-chg">${RATE_BADGE_SVGS.charge}</span>Charge</span>
+          </span>
+          <span>Data: <strong>${testReplay ? 'Test Replay' : isPublished ? 'Live Tariff / Simulator' : 'Simulator Fallback'}</strong></span>
+        </div>
+      `;
+    }
+
+    _buildDampingFactorsSvg(factors) {
+      const W = 500, H = 195, padL = 44, padR = 12, padT = 14, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 24, barW = slotW * 0.70;
+      const yForVal = (v) => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+
+      const gridSvg = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((lvl) => {
+        const y = yForVal(lvl).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${lvl === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)'}" stroke-width="1" ${lvl === 0 ? '' : 'stroke-dasharray="3 3"'} /><text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${lvl.toFixed(3)}</text>`;
+      }).join('');
+
+      const barsSvg = [], xLabels = [];
+      for (let h = 0; h < 24; h++) {
+        const val = Number.isFinite(factors[h]) ? factors[h] : 1.0;
+        const cx = padL + (h + 0.5) * slotW, y = yForVal(val), bh = Math.max(0, padT + plotH - y);
+        if (bh > 0.5) barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#gridiqDampGrad)"><title>${String(h).padStart(2, '0')}:00 — Factor: ${val.toFixed(3)}</title></rect>`);
+        if (h % 3 === 0) xLabels.push(`<line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" /><text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
+      }
+
+      const dampedHrs = factors.filter((v) => v < 0.995).length;
+      return `
+        <div class="chart-card">
+          <div class="chart-header"><span class="chart-title">Damping Factors</span><span class="var-pill var-neutral">${dampedHrs > 0 ? `${dampedHrs} shaded hrs active` : 'All 1.000 (Baseline)'}</span></div>
+          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
+            <defs><linearGradient id="gridiqDampGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#00E5FF" stop-opacity="1" /><stop offset="100%" stop-color="#005C97" stop-opacity="0.8" /></linearGradient></defs>
+            ${gridSvg}${barsSvg.join('')}${xLabels.join('')}
+          </svg>
+        </div>
+      `;
+    }
+
+    _buildDampingChangesSvg(deltas) {
+      const W = 500, H = 190, padL = 48, padR = 12, padT = 14, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 24, barW = slotW * 0.66;
+
+      const rawMin = Math.min(0, ...deltas), rawMax = Math.max(0, ...deltas);
+      const hasChanges = Math.max(Math.abs(rawMin), Math.abs(rawMax)) >= 0.0005;
+      let minY = rawMin, maxY = rawMax;
+      if (!hasChanges) { minY = -0.01; maxY = 0.05; }
+      else {
+        const span = Math.max(0.005, maxY - minY);
+        maxY = maxY > 0 ? maxY + span * 0.08 : span * 0.15;
+        minY = minY < 0 ? minY - span * 0.08 : -span * 0.12;
+      }
+
+      const yForVal = (v) => padT + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * plotH;
+      const zeroY = yForVal(0);
+
+      const gridSvg = Array.from({ length: 6 }, (_, i) => {
+        const val = minY + ((maxY - minY) * i) / 5;
+        const y = yForVal(val).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.11)" stroke-width="1" stroke-dasharray="3 3" /><text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${val.toFixed(3)}</text>`;
+      }).join('');
+
+      const barsSvg = [], xLabels = [];
+      for (let h = 0; h < 24; h++) {
+        const val = Number.isFinite(deltas[h]) ? deltas[h] : 0;
+        const cx = padL + (h + 0.5) * slotW;
+        if (Math.abs(val) >= 0.0005) {
+          const yVal = yForVal(val), isPos = val > 0;
+          const rectY = isPos ? Math.min(yVal, zeroY - 2) : zeroY;
+          const rectH = Math.max(2, Math.abs(zeroY - yVal));
+          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="3" fill="${isPos ? '#4CAF50' : '#EF5350'}"><title>${String(h).padStart(2, '0')}:00 — Change: ${isPos ? '+' : ''}${val.toFixed(3)}</title></rect>`);
+        }
+        if (h % 3 === 0) xLabels.push(`<line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" /><text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
+      }
+
+      const posCnt = deltas.filter((v) => v >= 0.0005).length;
+      const negCnt = deltas.filter((v) => v <= -0.0005).length;
+      return `
+        <div class="chart-card">
+          <div class="chart-header">
+            <span class="chart-title">Damping Changes</span>
+            <div class="chart-legend"><span class="leg"><i style="background:#4CAF50"></i>Increase</span><span class="leg"><i style="background:#EF5350"></i>Decrease</span><span class="var-pill var-neutral">${hasChanges ? `+${posCnt} / -${negCnt} hrs adjusted` : 'No recent adjustments'}</span></div>
+          </div>
+          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">${gridSvg}<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="rgba(255,255,255,0.32)" stroke-width="1" stroke-dasharray="3 3" />${barsSvg.join('')}${xLabels.join('')}</svg>
+        </div>
+      `;
+    }
+
+    _renderSolarTab() {
+      const { factors, deltas } = this._getDampingTelemetry();
+      const dampingStatus = this._str('solar_damping_status', 'Ready');
+      const completedDays = this._attr('solar_damping_status', 'completed_days', null);
+      const lastUpdated = this._attr('solar_damping_status', 'last_updated', null);
+      const dampingWriteOn = this._isOn('damping_write_enable');
+      const dampHist = this._num('damping_history', 10);
+      const dampScale = this._num('damping_delta_scale', 0.33);
+      const pollKey = (this._wsMeta && this._wsMeta.solcast_poll_interval) || 'disabled';
+      const pollLabel = SOLCAST_POLL_LABELS[pollKey] || pollKey;
+      const pvDaily = this._num('pv_daily', 0);
+      const solcastToday = this._num('solcast_today', 0);
+      const minFactor = Math.min(...factors);
+      const minFactorHr = factors.indexOf(minFactor);
+
+      return `
+        ${this._buildSolcastOutlookSvg()}
+        <div class="live-layout">
+          <div class="live-left">
+            <div class="hero-card">
+              <div class="hero-top">
+                <div><div class="hero-eyebrow">SOLCAST ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${dampingStatus}</div></div>
+                <div class="hero-pills"><div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'API Write ON' : 'Local Only'}</div></div>
+              </div>
+              <div class="hero-footer" style="margin-top:12px;"><span>Forecast Poll: <strong>${pollLabel}</strong></span>${completedDays !== null ? `<span>History: <strong>${completedDays}d</strong></span>` : ''}</div>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-tile"><div class="stat-label">TODAY SOLAR VS FORECAST</div><div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div><div class="stat-sub">Solcast Today: <strong>${solcastToday.toFixed(1)} kWh</strong></div></div>
+              <div class="stat-tile"><div class="stat-label">PEAK SHADING FACTOR</div><div class="stat-val cyan">${minFactor.toFixed(3)}</div><div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'}</div></div>
+            </div>
+
+            <div class="sec-head">Solcast Damping Controls</div>
+            <div class="solar-controls-stack">
+              <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
+                <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
+                <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
+              </div>
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
+              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="pyscript.adaptivedamping_update" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors from completed PV history immediately.">
+                <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
+                <span class="act-lbl">Tune Solcast</span>
+              </button>
+            </div>
+            ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${String(lastUpdated)}</strong></span></div>` : ''}
+          </div>
+          <div class="live-right">${this._buildDampingFactorsSvg(factors)}${this._buildDampingChangesSvg(deltas)}</div>
+        </div>
+      `;
+    }
+
+    _formatShimmerStyleAttr(shim) {
+      if (!shim || !shim.active || !shim.vars) return '';
+      return ` style="--shim-base:${shim.vars.base};--shim-glow:${shim.vars.glow};--shim-bright:${shim.vars.bright};--shim-tint:${shim.vars.tint};"`;
+    }
+
+    _renderLiveTab() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
+      const variance = this._getBatteryVariance();
+      const soc = variance.actualSoc;
+      const capKwh = this._getEffectiveBatteryCapacityKwh();
+      const storedKwh = (soc / 100) * capKwh;
+      const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
+      const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
+
+      const gridPos = this._getGridModeInt();
+      const isOffGrid = supportsIsland && gridPos === 2;
+      const dispatcherLive = this._isOn('dispatcher_enable');
+      const freeActive = this._isOn('free_energy_calendar');
+      const evSmartSlotActive = Boolean(this._attr('ev_status_sensor', 'smart_slot_active', false));
+      const smartSlotWholeHouse = Boolean(this._attr('ev_status_sensor', 'smart_slot_whole_house', true));
+      const intDispatchActive = this._isOn('intelligent_dispatching') || evSmartSlotActive;
+      const freeCap = this._num('free_energy_cap', 0);
+
+      const hwApplied = this._attr('dispatcher_sensor', 'hardware_applied', true);
+      const reasonCode = String(this._attr('dispatcher_sensor', 'decision_reason_code', ''));
+      const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
+
+      const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
+      const l1Kw = Math.abs(this._readKw('phase_l1'));
+      const l2Kw = Math.abs(this._readKw('phase_l2'));
+      const l3Kw = Math.abs(this._readKw('phase_l3'));
+      const demand = this._getDemandBreakdown();
+      const maxPhaseKw = isThreePhase ? Math.max(l1Kw, l2Kw, l3Kw) : Math.abs(demand.totalKw);
+      const highPhase = maxPhaseKw > 5.5;
+
+      const alerts = [];
+      if (this._st('dispatcher_enable') && !dispatcherLive) {
+        alerts.push(`<div class="alert alert-red" data-action="toggle-dispatcher"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Dispatcher Paused — Manual Override Active</div><div class="alert-sub">Automated export and inverter switching are suspended. Click to resume.</div></div></div>`);
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && decisionSummary) {
+        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${decisionSummary}</div></div></div>`);
+      }
+      if (freeActive) {
+        alerts.push(`<div class="alert alert-cyan"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Free Energy Session Active</div><div class="alert-sub">${freeCap > 0 ? `Capped import active (${freeCap.toFixed(1)} kWh ceiling)` : 'Uncapped full-speed charging'}</div></div></div>`);
+      }
+      if (intDispatchActive) {
+        const slotSub = smartSlotWholeHouse
+          ? 'Supplier smart charging slot active — whole-home cheap rate & battery coordination running.'
+          : 'Supplier EV-only smart charging slot active.';
+        alerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Supplier Smart Charging Slot Active</div><div class="alert-sub">${slotSub}</div></div></div>`);
+      }
+      if (highPhase) {
+        const phaseDetail = isThreePhase ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)` : `Total demand ${demand.totalKw.toFixed(1)}kW approaching 7.0 kW threshold`;
+        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">High Phase Load (${maxPhaseKw.toFixed(1)} kW)</div><div class="alert-sub">${phaseDetail}</div></div></div>`);
+      }
+
+      const pvKw = Math.max(0, this._readKw('pv_power'));
+      const solar = this._getSolarBreakdown();
+      const battKw = this._readKw('battery_power');
+      const gridKw = this._readKw('grid_power');
+      const gridFlow = this._formatGridFlow(gridKw);
+      const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
+      const netCost = this._num('net_cost_today', 0);
+
+      const rawRate = this._st('active_export_rate') ? this._num('active_export_rate', 0) : Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
+      const exportRateP = Math.abs(rawRate) > 0 && Math.abs(rawRate) < 1 ? rawRate * 100 : rawRate;
+
+      const ledgerTipParts = [];
+      if (this._st('actual_spend_today')) ledgerTipParts.push(`Spend: £${this._num('actual_spend_today', 0).toFixed(2)}`);
+      if (this._st('actual_rebate_today')) ledgerTipParts.push(`Rebate: £${this._num('actual_rebate_today', 0).toFixed(2)}`);
+      if (this._st('active_import_rate')) {
+        const impRaw = this._num('active_import_rate', 0);
+        ledgerTipParts.push(`Import: ${(Math.abs(impRaw) > 0 && Math.abs(impRaw) < 1 ? impRaw * 100 : impRaw).toFixed(1)}p/kWh`);
+      }
+      const ledgerTipAttr = ledgerTipParts.length ? ` data-tip="${ledgerTipParts.join(' · ')}"` : '';
+
+      const activeStrat = this._str('tariff_strategy', '');
+      let predEndNet = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
+      if (activeStrat.includes('Pure Agile') || activeStrat.includes('Agile Import')) predEndNet = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
+      else if (!activeStrat.includes('Agile')) predEndNet = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
+      predEndNet += this._getStandingChargeGbp();
+
+      const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');
+      const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
+      const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
+      const tonightSoc = this._num('overnight_target', 0);
+
+      const brainSubParts = [];
+      if (decisionSummary && decisionSummary !== debugStatus) brainSubParts.push(decisionSummary);
+      if (runwayHrs !== null) brainSubParts.push(`Runway: ${runwayHrs}h to ${runwayTarget}`);
+      brainSubParts.push('Click for 48h schedule');
+
+      const hasPlan = variance.planSocNow !== null;
+      const varSign = variance.deltaPct > 0 ? '+' : '';
+      const varCls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+      const varLbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
+
+      const battFlowLabel = battKw > 0.03
+        ? `<span class="cyan"> · Charging ${this._formatCompactKw(battKw)}</span>`
+        : (battKw < -0.03 ? `<span class="green"> · Discharging ${this._formatCompactKw(battKw)}</span>` : '');
+
+      const solarShimmer = this._buildPerformanceShimmer(
+        'solar',
+        pvKw,
+        this._getPredictedSolarSlotKw(),
+        true,
+        'Solar',
+        this._buildSolarTipSuffix(solar)
+      );
+      const demandShimmer = this._buildPerformanceShimmer(
+        'demand',
+        demand.householdKw,
+        this._getPredictedHouseholdDemandKw(),
+        false,
+        'Household Demand',
+        `Total Demand: ${demand.totalKw.toFixed(2)} kW`
+      );
+      this._pendingShimmerRates = { solar: solarShimmer.rate, demand: demandShimmer.rate };
+
+      return `
+        ${alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : ''}
+        <div class="live-layout">
+          <div class="live-left">
+            <div class="hero-card ${isOffGrid ? 'hero-offgrid' : ''}">
+              <div class="hero-top">
+                <div>
+                  <div class="hero-eyebrow" data-live="batt-eyebrow">HOME BATTERY${battFlowLabel}</div>
+                  <div class="hero-soc" data-live="batt-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div>
+                </div>
+                <div class="hero-pills">
+                  <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasPlan ? '' : 'display:none;'}"${hasPlan ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasPlan ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
+                  <div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div>
+                </div>
+              </div>
+              <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC. Effective capacity: ${capKwh.toFixed(2)} kWh.">
+                <div class="bar-fill" data-live="batt-bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
+                <div class="bar-marker" data-live="batt-floor-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
+                <div class="bar-plan-marker" data-live="batt-plan-marker" style="${hasPlan ? `left:${Math.min(98, Math.max(2, variance.planSocNow))}%` : 'display:none;'}"></div>
+              </div>
+              <div class="hero-footer">
+                <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
+                <span class="tick-legend" data-live="batt-plan-footer" style="${hasPlan ? '' : 'display:none;'}" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${hasPlan ? variance.planSocNow.toFixed(1) : '0.0'}%</strong></span>
+                <span>Tonight: <strong>${tonightSoc.toFixed(0)}%</strong></span>
+              </div>
+            </div>
+
+            <div class="stats-grid">
+              <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${solarShimmer.tip}"` : ''}>
+                <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
+                <div class="stat-label">SOLAR</div>
+                <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
+                <div class="demand-bar" data-live="solar-bar">${this._renderSolarBarHtml(solar)}</div>
+                <div class="demand-legend" data-live="solar-sub">${this._renderSolarLegendHtml(solar)}</div>
+              </div>
+              <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
+                <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
+                <div class="stat-label">TOTAL DEMAND</div>
+                <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
+                <div class="demand-bar" data-live="demand-bar">${this._renderDemandBarHtml(demand)}</div>
+                <div class="demand-legend" data-live="demand-sub">${this._renderDemandLegendHtml(demand)}</div>
+              </div>
+              <div class="stat-tile ${isOffGrid ? 'tile-purple' : ''}">
+                <div class="stat-label">${isOffGrid ? 'GRID (ISOLATED)' : 'GRID'}</div>
+                <div class="stat-val ${isOffGrid ? 'purple' : gridFlow.colorClass}" data-live="grid-val">${isOffGrid ? '0 W' : gridFlow.text}</div>
+                <div class="stat-sub" data-live="grid-sub">${exportDaily.toFixed(1)} kWh exported today</div>
+              </div>
+              <div class="stat-tile" data-live="ledger-tile"${ledgerTipAttr}>
+                <div class="stat-label">NET LEDGER TODAY</div>
+                <div class="stat-val ${netCost <= 0 ? 'green' : 'teal'}" data-live="ledger-val">${this._formatSignedGBP(netCost)}</div>
+                <div class="stat-sub" data-live="ledger-sub">Est. End: <strong class="${predEndNet <= 0 ? 'green' : 'amber'}">${this._formatSignedGBP(predEndNet)}</strong> · ${exportRateP.toFixed(1)}p/kWh</div>
+              </div>
+            </div>
+
+            ${this._renderFreeEnergyStrip()}
+
+            <div class="brain-card" data-nav="agenda">
+              <div class="brain-icon">🧠</div>
+              <div class="brain-text"><div class="brain-title">${debugStatus}</div><div class="brain-sub">${brainSubParts.join(' · ')}</div></div>
+              <div class="brain-arrow">›</div>
+            </div>
+          </div>
+          <div class="live-right">${this._buildTrajectorySvg(variance)}${this._buildEnergyPaceSvg()}</div>
+        </div>
+      `;
+    }
+
+    _renderAgendaTab() {
+      const t1Net = Number(this._attr('simulator_sensor', 'igo_outgoing_octopus_net_pounds', 0));
+      const t2Net = Number(this._attr('simulator_sensor', 'agile_import_output_net_pounds', 0));
+      const t3Net = Number(this._attr('simulator_sensor', 'igo_agile_output_hybrid_net_pounds', 0));
+      const testReplay = Boolean(this._attr('simulator_sensor', 'test_override_active', false));
+      const activeTrack = String(this._attr('simulator_sensor', 'active_track', 't3'));
+      const actualSlotsUsed = Number(this._attr('simulator_sensor', 'active_track_actual_slots_used', 0)) || 0;
+      const offpeakWinCount = Number(this._attr('simulator_sensor', 'offpeak_windows_count', 0)) || 0;
+
+      const isTomorrow = this._agendaHorizon === 'Tomorrow';
+      const isViewingActiveToday = !isTomorrow && !testReplay && this._agendaTrack === activeTrack;
+      const plan = this._attr('simulator_sensor', `${this._agendaTrack}_plan${isTomorrow ? '_tomorrow' : ''}`, []) || [];
+      const activeRows = plan.filter((r) => r && (r.state === '📥' || r.state === '📤'));
+
+      const minNet = Math.min(t1Net, t2Net, t3Net);
+      const invCaps = this._getInverterCapabilities();
+      const invBackend = this._getInverterBackend();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
+      const gridPos = this._getGridModeInt();
+      const modbusReg = this._str('modbus_register', '—');
+      const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
+      const sourceDiag = this._nativeMode ? '<span class="green">Native</span>' : `<span class="red">Legacy Fallback${this._wsError ? ` (${this._wsError})` : ''}</span>`;
+
+      const winBadgeMeta = {
+        free: { label: 'Free', cls: 'badge-cyan', icon: WINDOW_BADGE_SVGS.free },
+        intelligent: { label: 'Smart Slot', cls: 'badge-emerald', icon: WINDOW_BADGE_SVGS.intelligent },
+        offpeak: { label: 'Off-Peak', cls: 'badge-blue', icon: WINDOW_BADGE_SVGS.offpeak },
+        peak_topup: { label: 'Peak Top-Up', cls: 'badge-amber', icon: WINDOW_BADGE_SVGS.peak_topup },
+        peak: { label: 'Peak', cls: 'badge-purple', icon: WINDOW_BADGE_SVGS.peak },
+      };
+
+      let dividerInserted = false;
+      const bodyRowsHtml = activeRows.length
+        ? activeRows.map((r) => {
+            const isActual = Boolean(r.actual);
+            let prefixDivider = '';
+            if (isViewingActiveToday && !dividerInserted && !isActual && actualSlotsUsed > 0) {
+              dividerInserted = true;
+              prefixDivider = `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live Forecast from ${lastCalc} ▼</td></tr>`;
+            }
+
+            const isCharge = r.state === '📥';
+            const isHold = Boolean(r.offpeak_hold);
+            const winType = r.window_type || (
+              Number(r.import_p) === 0
+                ? 'free'
+                : (Boolean(r.peak_charge) && isCharge ? 'peak_topup' : (isCharge ? 'offpeak' : 'peak'))
+            );
+            const meta = winBadgeMeta[winType] || winBadgeMeta.peak;
+
+            let actLabel = '';
+            let actCls = 'purple';
+            if (isCharge) {
+              if (winType === 'peak_topup') {
+                actLabel = `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`;
+                actCls = 'amber';
+              } else if (winType === 'free') {
+                actLabel = Number(r.kw) > 0 && isActual ? `${Number(r.kw).toFixed(1)}kW` : 'Free Chg';
+                actCls = 'cyan';
+              } else if (winType === 'intelligent') {
+                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Smart Chg';
+                actCls = 'green';
+              } else if (isHold) {
+                actLabel = `${Number(r.kw || 0).toFixed(1)}kW`;
+                actCls = 'teal';
+              } else {
+                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Charge';
+                actCls = 'green';
+              }
+            } else {
+              actLabel = `${Number(r.kw || 10).toFixed(1)}kW`;
+              actCls = 'purple';
+            }
+
+            const costVal = Number(r.cost || 0);
+            const timeStr = String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
+            const reasonTxt = r.reason ? String(r.reason) : '';
+            const rowKey = `${this._agendaHorizon}_${this._agendaTrack}_${r.time}`;
+            const isSelected = this._agendaSelectedIdx === rowKey;
+            const actTitle = reasonTxt
+              ? ` title="${reasonTxt.replace(/"/g, '&quot;')}"`
+              : '';
+            const detailRow = isSelected && reasonTxt
+              ? `<tr class="row-why-banner"><td colspan="8">💡 ${reasonTxt}</td></tr>`
+              : '';
+
+            const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}`;
+
+            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${rowKey}"${actTitle}><td class="mono">${timeStr}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${meta.label}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
+          }).join('')
+        : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
+
+      const hwDiagHtml = supportsIsland
+        ? `<span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span><span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>`
+        : `<span>Inverter: <strong>${invBackend}</strong></span><span>Command: <strong>${modbusReg}</strong></span>`;
+
+      return `
+        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
+
+        <div class="ledger-strip">
+          <div class="ledger-box ${t1Net === minNet ? 'ledger-win' : ''}" data-track="t1"><div class="ledger-name">Go + Outgoing</div><div class="ledger-val">${this._formatSignedGBP(t1Net)}</div><div class="ledger-tag">${t1Net === minNet ? 'Optimal' : 'Baseline'}</div></div>
+          <div class="ledger-box ${t2Net === minNet ? 'ledger-win' : ''}" data-track="t2"><div class="ledger-name">Pure Agile JIT</div><div class="ledger-val">${this._formatSignedGBP(t2Net)}</div><div class="ledger-tag">${t2Net === minNet ? 'Optimal' : 'Market'}</div></div>
+          <div class="ledger-box ${t3Net === minNet ? 'ledger-win' : ''}" data-track="t3"><div class="ledger-name">Hybrid King</div><div class="ledger-val">${this._formatSignedGBP(t3Net)}</div><div class="ledger-tag">${t3Net === minNet ? 'Optimal' : 'Hybrid'}</div></div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="seg-group">
+            <button class="seg-btn ${this._agendaHorizon === 'Today' ? 'active' : ''}" data-horizon="Today">Today</button>
+            <button class="seg-btn ${this._agendaHorizon === 'Tomorrow' ? 'active' : ''}" data-horizon="Tomorrow">Tomorrow</button>
+          </div>
+          <div class="seg-group">
+            <button class="seg-btn ${this._agendaTrack === 't3' ? 'active' : ''}" data-track="t3">Hybrid</button>
+            <button class="seg-btn ${this._agendaTrack === 't2' ? 'active' : ''}" data-track="t2">Agile</button>
+            <button class="seg-btn ${this._agendaTrack === 't1' ? 'active' : ''}" data-track="t1">Baseline</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="agenda-table">
+            <thead><tr><th>Time</th><th>Window</th><th>Imp</th><th>Exp</th><th>Action</th><th>SoC</th><th>Slot</th><th>Total</th></tr></thead>
+            <tbody>${bodyRowsHtml}</tbody>
+          </table>
+        </div>
+
+        <div class="diag-strip">
+          ${hwDiagHtml}
+          <span>Sim Run: <strong>${lastCalc}</strong></span>
+          ${offpeakWinCount > 0 ? `<span>Off-Peak: <strong>${offpeakWinCount} win</strong></span>` : ''}
+          ${isViewingActiveToday && actualSlotsUsed > 0 ? `<span>Metered: <strong class="cyan">${actualSlotsUsed} slots</strong></span>` : ''}
+          <span>Source: <strong>${sourceDiag}</strong></span>
+        </div>
+      `;
+    }
+
+    _renderPenceStepper({ key, label, valueGbp, colorClass, unit, maxP, stepBtn }) {
+      const penceVal = (valueGbp * 100).toFixed(2);
+      return `
+        <div class="ctrl-box">
+          <div class="slider-top">
+            <span class="ctrl-label">${label}</span>
+            <span class="slider-val ${colorClass}" data-gbp-unit="${unit}">£${valueGbp.toFixed(4)}${unit}</span>
+          </div>
+          <div class="stepper">
+            <button type="button" class="step-btn" data-step-target="${key}" data-step="-${stepBtn}" aria-label="Decrease ${label}">−</button>
+            <div class="step-inp-wrap">
+              <input type="number" class="step-inp" min="0" max="${maxP}" step="0.01" value="${penceVal}" data-pence-num="${key}" />
+              <span class="step-unit">p</span>
+            </div>
+            <button type="button" class="step-btn" data-step-target="${key}" data-step="${stepBtn}" aria-label="Increase ${label}">+</button>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderControlsTab() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
+      const dispatcherOn = this._isOn('dispatcher_enable');
+      const offGridState = this._st('off_grid_idle_enable');
+      const hasOffGridSwitch = supportsIsland && Boolean(offGridState && offGridState.state !== 'unavailable');
+      const offGridOn = this._isOn('off_grid_idle_enable');
+      const peakTopupState = this._st('peak_arbitrage_topup');
+      const hasPeakTopup = Boolean(peakTopupState && peakTopupState.state !== 'unavailable');
+      const peakTopupOn = this._isOn('peak_arbitrage_topup');
+      const peakTriggerP = this._getPeakChargeTriggerP();
+
+      const gentleState = this._st('gentle_offpeak_charging');
+      const hasGentle = Boolean(gentleState && gentleState.state !== 'unavailable');
+      const gentleOn = this._isOn('gentle_offpeak_charging');
+
+      const hpState = this._st('hp_quarantine');
+      const hasHpQuarantine = Boolean(hpState && hpState.state !== 'unavailable');
+      const quarantineOn = this._isOn('hp_quarantine');
+
+      const strategyState = this._st('tariff_strategy');
+      const currentStrat = strategyState ? strategyState.state : '';
+      const options = (strategyState && strategyState.attributes && strategyState.attributes.options) || [
+        'Go + Agile Export (Hybrid)',
+        'Intelligent Go + Outgoing Octopus',
+        'Pure Agile (Import + Export)',
+      ];
+
+      const victronMode = this._str('victron_mode', '3 - On');
+      const gridPos = this._getGridModeInt();
+      const vebusLabels = { 1: '1 - Charger Only', 2: '2 - Inverter Only', 3: '3 - On', 4: '4 - Off' };
+      const liveVebusText = vebusLabels[gridPos] || `${gridPos}`;
+
+      const essMinSocState = this._st('ess_min_soc');
+      const hasEssMinSoc = Boolean(essMinSocState && essMinSocState.state !== 'unavailable');
+      const essMinSoc = essMinSocState && essMinSocState.state !== 'unknown' && essMinSocState.state !== 'unavailable' ? String(essMinSocState.state) : '10%';
+      const essMinSocOptions = (essMinSocState && essMinSocState.attributes && essMinSocState.attributes.options) || Array.from({ length: 19 }, (_, i) => `${10 + i * 5}%`);
+
+      const victronModes = [
+        { opt: '1 - Charger Only', label: 'Charger', cls: 'vm-blue', svg: '<svg viewBox="0 0 24 24"><path d="M16 7h-1V5h-2v2h-2V5H9v2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-3 11v-4h-2l3-6v4h2l-3 6z"/></svg>' },
+        { opt: '2 - Inverter Only', label: 'Inverter', cls: 'vm-amber', svg: '<svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>' },
+        { opt: '3 - On', label: 'On', cls: 'vm-green', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-4V3H8v4H6v7.5L9.5 18v3h5v-3l3.5-3.5V7h-2z"/></svg>' },
+        { opt: '4 - Off', label: 'Off', cls: 'vm-red', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-2.18l4 4H16v3.18l1.61 1.61L18 14.5V7h-2zM4.27 3L3 4.27l3 3V14.5L9.5 18v3h5v-3l1.73-1.73L19.73 20 21 18.73 4.27 3z"/></svg>' },
+      ];
+
+      const hwOverrideHtml = supportsIsland
+        ? `
+        <div class="vm-card">
+          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${liveVebusText}</strong> · ESS Min SoC: <strong>${essMinSoc}</strong></div></div></div>
+          <div class="vm-grid">
+            ${victronModes.map((m) => {
+              const isActive = victronMode === m.opt;
+              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${m.opt}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${m.label}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+            }).join('')}
+          </div>
+          ${hasEssMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Pause GridIQ Dispatcher to hold a manual storm-prep reserve.">
+            <div class="vm-soc-info">
+              <div class="vm-soc-title"><span>Victron ESS Minimum SoC (Reg 2901)</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
+              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher paused — chosen 5% hardware floor is held until resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Pause Dispatcher to lock a manual 5% floor.'}</div>
+            </div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+          </div>` : ''}
+        </div>
+        `
+        : (hasEssMinSoc ? `
+        <div class="vm-card">
+          <div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="vm-soc-info">
+              <div class="vm-soc-title"><span>Battery Minimum Reserve SoC Override</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
+              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher paused — chosen hardware reserve SoC is held until resumed.' : 'Managed automatically by GridIQ. Pause Dispatcher to lock a manual reserve floor.'}</div>
+            </div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Battery Minimum Reserve SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+          </div>
+        </div>
+        ` : '');
+
+      const systemActions = [
+        { btnKey: 'btn_dispatch_now', svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated inverter commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
+        { btnKey: 'btn_calc_target', svc: 'pyscript.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
+        { btnKey: 'btn_find_kernel', svc: 'pyscript.find_best_kernel', label: 'Find Kernel', color: '#CE93D8', tip: 'Runs the flat-export solar spreading optimizer.', svg: '<svg viewBox="0 0 24 24"><path d="M3 17h2c2.5 0 3.5-8 7-8s4.5 8 7 8h2v2h-2c-3.8 0-4.8-8-7-8s-3.2 8-7 8H3v-2z"/></svg>' },
+        { btnKey: 'btn_run_tariff_sim', svc: 'pyscript.run_comprehensive_tariff_simulation', label: 'Run Tariff Sim', color: '#00E676', tip: 'Re-runs the 48-hour dynamic programming simulation across all 3 tariff tracks.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
+      ];
+
+      const battCap = this._num('battery_capacity', 77);
+      const minSoc = this._num('min_target_soc', 20);
+      const chargeRate = this._num('max_charge_rate', 20);
+      const freeCap = this._num('free_energy_cap', 16);
+      const idleBuf = this._num('idle_export_buffer', 100);
+      const solarDerate = this._num('solar_derate', 80);
+
+      const peakBuy = this._num('peak_buy_price', 0.3426);
+      const offpeakBuy = this._num('offpeak_buy_price', 0.066);
+      const flatExp = this._num('flat_export_price', 0.12);
+      const standing = this._num('standing_charge', 0.5075);
+      const arbMargin = this._num('arbitrage_margin', 10);
+      const wearCost = this._num('battery_wear_cost', 0.02);
+      const rte = this._num('round_trip_efficiency', 0.9);
+
+      const learnedCapSt = this._st('learned_battery_capacity');
+      const learnedCapRaw = learnedCapSt ? parseFloat(learnedCapSt.state) : NaN;
+      const hasLearnedCap = Boolean(
+        learnedCapSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedCapSt.state)) &&
+        Number.isFinite(learnedCapRaw)
+      );
+      const capSamples = Number(this._attr('learned_battery_capacity', 'samples_count', 0)) || 0;
+      const segDir = String(this._attr('learned_battery_capacity', 'active_segment_direction', 'idle'));
+
+      const learnedRteSt = this._st('learned_battery_rte');
+      const learnedRteRaw = learnedRteSt ? parseFloat(learnedRteSt.state) : NaN;
+      const hasLearnedRte = Boolean(
+        learnedRteSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedRteSt.state)) &&
+        Number.isFinite(learnedRteRaw)
+      );
+      const rteSamples = Number(this._attr('learned_battery_rte', 'samples_count', 0)) || 0;
+      const loopTracking = Boolean(this._attr('learned_battery_rte', 'closed_loop_tracking', false));
+
+      const applyLearnedState = this._st('apply_learned_battery');
+      const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
+      const applyLearnedOn = this._isOn('apply_learned_battery');
+
+      const confBias = this._num('confidence_bias', 50);
+      const optExp = this._num('opt_weight_export', 4.0);
+      const optSoc = this._num('opt_weight_soc', 1.0);
+
+      return `
+        <div class="sec-head">Master Control</div>
+        <div class="ctrl-grid-3">
+          <div class="toggle-card ${dispatcherOn ? 'on-green' : 'on-red'}" data-toggle="dispatcher_enable">
+            <div><div class="ctrl-title">GridIQ Dispatcher</div><div class="ctrl-sub">${dispatcherOn ? 'Live & Automating' : 'Killed (Manual Mode)'}</div></div>
+            <div class="switch ${dispatcherOn ? 'checked' : ''}"></div>
+          </div>
+          ${hasOffGridSwitch ? `<div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
+            <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
+            <div class="switch ${offGridOn ? 'checked' : ''}"></div>
+          </div>` : ''}
+          ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before Agile export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to arrive at target SoC 1 hour before window end, holding for cell balancing."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread + 1h Balance Hold' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
+          <div class="ctrl-box no-mb">
+            <label class="ctrl-label">Active Tariff Strategy</label>
+            <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${opt}" ${opt === currentStrat ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+          </div>
+        </div>
+
+        ${hwOverrideHtml}
+
+        <div class="sec-head">Hardware & Limits</div>
+        <div class="sliders-grid-3">
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Size</span><span class="slider-val green" data-fmt="kwh">${battCap.toFixed(0)} kWh</span></div><input type="range" min="10" max="150" step="1" value="${battCap}" data-slider="battery_capacity" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red" data-fmt="pct">${minSoc.toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${minSoc}" data-slider="min_target_soc" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="2" max="25" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Forecast Derate</span><span class="slider-val amber" data-fmt="pct">${solarDerate.toFixed(0)}%</span></div><input type="range" min="50" max="100" step="5" value="${solarDerate}" data-slider="solar_derate" /></div>
+        </div>
+
+        <div class="sec-head">Battery Health & Learning</div>
+        <div class="ctrl-grid-3">
+          <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
+            <div class="stat-label">LEARNED USABLE CAPACITY</div>
+            <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${segDir}` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+            <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
+            <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
+            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+          </div>
+          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity and round-trip efficiency into the 48h simulator, overnight target planner, and runway guard.">
+            <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
+            <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
+          </div>` : ''}
+        </div>
+
+        <div class="sec-head">Tariffs & Market</div>
+        <div class="sliders-grid-3">
+          ${this._renderPenceStepper({ key: 'peak_buy_price', label: 'Peak Buy Price', valueGbp: peakBuy, colorClass: 'red', unit: '/kWh', maxP: 150, stepBtn: 0.1 })}
+          ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
+          ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
+          ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
+          ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Round-Trip Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
+        </div>
+
+        <div class="sec-head">Planner Tuning & Spread Optimizer</div>
+        <div class="sliders-grid-3">
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Charge Confidence Bias</span><span class="slider-val teal" data-fmt="raw">${confBias.toFixed(0)}</span></div><input type="range" min="0" max="100" step="5" value="${confBias}" data-slider="confidence_bias" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Optimizer Export Penalty</span><span class="slider-val red" data-fmt="dec">${optExp.toFixed(1)}</span></div><input type="range" min="0" max="20" step="0.5" value="${optExp}" data-slider="opt_weight_export" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Optimizer Min SoC Priority</span><span class="slider-val green" data-fmt="dec">${optSoc.toFixed(1)}</span></div><input type="range" min="0" max="20" step="0.5" value="${optSoc}" data-slider="opt_weight_soc" /></div>
+        </div>
+
+        <div class="sec-head">System Actions</div>
+        <div class="actions-row-5">
+          ${systemActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
+        </div>
+      `;
+    }
+
+    _ensureShell(forceShell = false) {
+      const title = this._config.title || 'GridIQ';
+      const solcastEnabled = this._isSolcastEnabled();
+      if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
+
+      const nextKey = `${title}|${solcastEnabled ? 1 : 0}`;
+      if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
+        this._shellKey = nextKey;
+        this.shadowRoot.innerHTML = `
+          <style>${this._sharedStyles()}${this._demandTileStyles()}</style>
+          <div class="card">
+            <div class="header">
+              <div class="brand"><div class="brand-badge">IQ</div><span>${title}</span></div>
+              <div class="tabs">
+                <button class="tab-btn" data-tab="live">Live</button>
+                <button class="tab-btn" data-tab="agenda">Agenda</button>
+                <button class="tab-btn" data-tab="rates">Rates</button>
+                ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
+                <button class="tab-btn" data-tab="controls">Controls</button>
+              </div>
+            </div>
+            <div class="card-body"></div>
+          </div>
+        `;
+        this._bindShellPointerGuard();
+        this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            if (this._activeTab === btn.dataset.tab) return;
+            this._activeTab = btn.dataset.tab;
+            this._lastWatchedSig = '';
+            this._lastLiveFastSig = '';
+            this._render();
+          });
+        });
+      }
+
+      this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
+      });
+    }
+
+    _render(forceShell = false) {
+      if (!this.shadowRoot) return;
+      this._ensureShell(forceShell);
+
+      const bodyEl = this.shadowRoot.querySelector('.card-body');
+      if (!bodyEl) return;
+
+      let bodyHtml = '';
+      if (this._activeTab === 'live') bodyHtml = this._renderLiveTab();
+      else if (this._activeTab === 'agenda') bodyHtml = this._renderAgendaTab();
+      else if (this._activeTab === 'rates') bodyHtml = this._renderRatesTab();
+      else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
+      else bodyHtml = this._renderControlsTab();
+
+      bodyEl.innerHTML = bodyHtml;
+
+      if (this._activeTab === 'live' && this._pendingShimmerRates) {
+        this._syncSpinnerRate(bodyEl.querySelector('[data-live="solar-spinner"]'), this._pendingShimmerRates.solar);
+        this._syncSpinnerRate(bodyEl.querySelector('[data-live="demand-spinner"]'), this._pendingShimmerRates.demand);
+      }
+
+      this._bindBodyEvents(bodyEl);
+    }
+
+    _bindBodyEvents(bodyEl) {
+      bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
+        this._activeTab = el.dataset.nav;
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-action="toggle-dispatcher"]').forEach((el) => el.addEventListener('click', () => this._toggleEntity('dispatcher_enable')));
+      bodyEl.querySelectorAll('[data-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._agendaHorizon = btn.dataset.horizon; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-track]').forEach((btn) => btn.addEventListener('click', () => { this._agendaTrack = btn.dataset.track; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-agenda-row]').forEach((tr) => tr.addEventListener('click', () => {
+        const k = tr.dataset.agendaRow;
+        this._agendaSelectedIdx = this._agendaSelectedIdx === k ? '' : k;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
+      bodyEl.querySelectorAll('[data-victron-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('victron_mode', btn.dataset.victronMode)));
+      this._bindCommonEvents(bodyEl);
+    }
+  }
+
+  if (!customElements.get('gridiq-card')) {
+    customElements.define('gridiq-card', GridIQCard);
+  }
+}
