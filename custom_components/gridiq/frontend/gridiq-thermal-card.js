@@ -59,13 +59,14 @@ export function registerThermalCard(shared) {
             'mpc_master_switch', 'decay_cal_armed', 'cal_test_active',
           ]
         : [
+            'indoor_temp', 'outdoor_temp', 'predicted_hp',
             'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule', 'solar_cal_armed',
             'hp_room_mod', 'eddi_boost_target', 'target_temp_offpeak', 'target_temp_day',
             'target_temp_cooling', 'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output',
             'dhw_setpoint', 'dhw_volume', 'solar_cal_alpha', 'tau_history', 'solar_gain_history',
           ];
       const roomIds = this._thermalSubTab === 'overview' ? (this._config.rooms || []).map((r) => r.entity) : [];
-      const minuteBucket = this._thermalSubTab === 'overview' ? Math.floor(Date.now() / 60000) : 0;
+      const minuteBucket = Math.floor(Date.now() / 60000);
       const sig = `${this._thermalSubTab}||m:${minuteBucket}||${this._computeWatchedSignature(keys, roomIds)}`;
 
       if (sig !== this._lastWatchedSig) {
@@ -74,7 +75,7 @@ export function registerThermalCard(shared) {
       }
     }
 
-    getCardSize() { return 7; }
+    getCardSize() { return 6; }
     getGridOptions() { return { columns: 12, min_columns: 6 }; }
 
     async _fetchThermalHistory(force = false) {
@@ -113,7 +114,7 @@ export function registerThermalCard(shared) {
 
         this._thermalHistLastFetchMs = Date.now();
         this._thermalHistFetching = false;
-        if (this._thermalSubTab === 'overview' && !this._isSliding && !this._isPointerDown) {
+        if (this._thermalSubTab === 'tuning' && !this._isSliding && !this._isPointerDown) {
           this._lastWatchedSig = '';
           this._handleHassRender();
         }
@@ -298,31 +299,28 @@ export function registerThermalCard(shared) {
       const tempDiff = indoorAvg - activeTarget;
       return `
         ${tAlerts.length ? `<div class="alerts-stack">${tAlerts.join('')}</div>` : ''}
-        <div class="live-layout">
-          <div class="live-left">
-            <div class="hero-card">
-              <div class="hero-top">
-                <div><div class="hero-eyebrow">INDOOR THERMAL MASS (T_IN)</div><div class="hero-soc">${indoorAvg.toFixed(1)}°C <span class="hero-kwh">/ Target ${activeTarget.toFixed(1)}°C</span></div></div>
-                <div class="hero-pills">
-                  <span class="var-pill ${Math.abs(tempDiff) <= 0.4 ? 'var-ahead' : 'var-neutral'}">${tempDiff > 0 ? '+' : ''}${tempDiff.toFixed(1)}°C vs Target</span>
-                  <div class="status-pill ${hpKw > 0.08 ? 'pill-amber' : 'pill-green'}"><span class="pill-pulse"></span>${hpKw > 0.08 ? `Running · ${hpKw.toFixed(2)} kW` : 'Standby'}</div>
-                </div>
-              </div>
-              <div class="hero-footer" style="margin-top:12px;">
-                <span>Mode: <strong>${activeMode}</strong></span>
-                <span>Outdoor: <strong>${outdoorTemp.toFixed(1)}°C</strong></span>
-                <span>Unit: <strong>${hpModel}</strong>${copA7W35 ? ` (COP ${Number(copA7W35).toFixed(1)})` : ''}</span>
+        <div class="overview-cockpit">
+          <div class="hero-card">
+            <div class="hero-top">
+              <div><div class="hero-eyebrow">INDOOR THERMAL MASS (T_IN)</div><div class="hero-soc">${indoorAvg.toFixed(1)}°C <span class="hero-kwh">/ Target ${activeTarget.toFixed(1)}°C</span></div></div>
+              <div class="hero-pills">
+                <span class="var-pill ${Math.abs(tempDiff) <= 0.4 ? 'var-ahead' : 'var-neutral'}">${tempDiff > 0 ? '+' : ''}${tempDiff.toFixed(1)}°C vs Target</span>
+                <div class="status-pill ${hpKw > 0.08 ? 'pill-amber' : 'pill-green'}"><span class="pill-pulse"></span>${hpKw > 0.08 ? `Running · ${hpKw.toFixed(2)} kW` : 'Standby'}</div>
               </div>
             </div>
-            <div class="stats-grid">
-              <div class="stat-tile" data-tip="Predicted electrical energy required by the heat pump today across off-peak and peak windows."><div class="stat-label">TODAY HP FORECAST</div><div class="stat-val amber">${predTotalKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div></div>
-              <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by GridIQ DHW Optimizer."><div class="stat-label">DHW OPTIMIZER</div><div class="stat-val blue">${dhwCost}</div><div class="stat-sub">${dhwStrat.replace(' (Off-Peak Tariff)', '').replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''}${dhwCylTemp > 0 ? ` (${dhwCylTemp.toFixed(0)}°C)` : ''}</div></div>
-              <div class="stat-tile" data-tip="Measured Heat Transfer Coefficient (W/K) and building Time Constant (Tau)."><div class="stat-label">ENVELOPE LOSS & TAU</div><div class="stat-val purple">${htc.toFixed(0)} W/K</div><div class="stat-sub">Design: ${designHtc.toFixed(0)} W/K · Tau: <strong>${tau.toFixed(0)}h</strong></div></div>
-              <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts per kW of PV generation)."><div class="stat-label">PASSIVE SOLAR GAIN</div><div class="stat-val green">${solarGain.toFixed(0)} W/kW</div><div class="stat-sub">Calibrator: <strong>${calStatus}</strong></div></div>
+            <div class="hero-footer" style="margin-top:12px;">
+              <span>Mode: <strong>${activeMode}</strong></span>
+              <span>Outdoor: <strong>${outdoorTemp.toFixed(1)}°C</strong></span>
+              <span>Unit: <strong>${hpModel}</strong>${copA7W35 ? ` (COP ${Number(copA7W35).toFixed(1)})` : ''}</span>
             </div>
-            ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
           </div>
-          <div class="live-right">${this._buildThermalChartsSvg()}</div>
+          <div class="stats-grid">
+            <div class="stat-tile" data-tip="Predicted electrical energy required by the heat pump today across off-peak and peak windows."><div class="stat-label">TODAY HP FORECAST</div><div class="stat-val amber">${predTotalKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div></div>
+            <div class="stat-tile" data-tip="Cheapest daily domestic hot water heating slot chosen by GridIQ DHW Optimizer."><div class="stat-label">DHW OPTIMIZER</div><div class="stat-val blue">${dhwCost}</div><div class="stat-sub">${dhwStrat.replace(' (Off-Peak Tariff)', '').replace(' (Night Tariff)', '').replace(' (Day / Battery)', '')}${dhwTime ? ` @ ${dhwTime.slice(0, 5)}` : ''}${dhwCylTemp > 0 ? ` (${dhwCylTemp.toFixed(0)}°C)` : ''}</div></div>
+            <div class="stat-tile" data-tip="Measured Heat Transfer Coefficient (W/K) and building Time Constant (Tau)."><div class="stat-label">ENVELOPE LOSS & TAU</div><div class="stat-val purple">${htc.toFixed(0)} W/K</div><div class="stat-sub">Design: ${designHtc.toFixed(0)} W/K · Tau: <strong>${tau.toFixed(0)}h</strong></div></div>
+            <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts per kW of PV generation)."><div class="stat-label">PASSIVE SOLAR GAIN</div><div class="stat-val green">${solarGain.toFixed(0)} W/kW</div><div class="stat-sub">Calibrator: <strong>${calStatus}</strong></div></div>
+          </div>
+          ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
         </div>
       `;
     }
@@ -365,6 +363,10 @@ export function registerThermalCard(shared) {
       ];
 
       return `
+        <div class="thermal-charts-stack">
+          ${this._buildThermalChartsSvg()}
+        </div>
+
         <div class="sec-head">Thermal & DHW Master Switches</div>
         <div class="ctrl-grid-3">
           <div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">MPC AI Flow Control</div><div class="ctrl-sub">${mpcOn ? 'Active (Modulating Flow)' : 'Disabled (Auto)'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div>
@@ -417,12 +419,164 @@ export function registerThermalCard(shared) {
       `;
     }
 
+    _thermalStyles() {
+      return `
+        :host {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          overflow: hidden;
+        }
+        .card {
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          overflow-x: hidden;
+          container-type: inline-size;
+          container-name: gridiq-thermal-card;
+        }
+        .header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: nowrap;
+        }
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+          white-space: nowrap;
+        }
+        .tabs {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          flex-wrap: nowrap;
+          min-width: 0;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .tabs::-webkit-scrollbar {
+          display: none;
+        }
+        .tab-btn {
+          padding: 5px 10px;
+          font-size: 12px;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        .card-body,
+        .overview-cockpit,
+        .thermal-charts-stack,
+        .hero-card,
+        .stats-grid,
+        .stat-tile,
+        .chart-card,
+        .ctrl-grid-3,
+        .sliders-grid-3,
+        .toggle-card,
+        .ctrl-box,
+        .alert,
+        .alert-body {
+          min-width: 0;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+        .overview-cockpit {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .thermal-charts-stack {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 14px;
+        }
+        .stats-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .hero-top,
+        .hero-pills,
+        .hero-footer,
+        .chart-header,
+        .chart-legend,
+        .room-strip {
+          flex-wrap: wrap;
+        }
+        .alert-title,
+        .alert-sub,
+        .stat-sub {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .traj-svg,
+        .pace-svg {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          height: auto;
+        }
+        .table-wrap {
+          max-width: 100%;
+          overflow-x: auto;
+          -webkit-overflow-scrolling: touch;
+        }
+        @container gridiq-thermal-card (max-width: 780px) {
+          .thermal-charts-stack {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @container gridiq-thermal-card (max-width: 520px) {
+          .card {
+            padding: 12px;
+          }
+          .brand span {
+            font-size: 15px;
+          }
+          .tab-btn {
+            padding: 5px 8px;
+            font-size: 11.5px;
+          }
+          .hero-soc {
+            font-size: 26px;
+          }
+          .stat-val {
+            font-size: 19px;
+          }
+          .stats-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+          }
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .stat-tile {
+            padding: 10px;
+          }
+        }
+        @container gridiq-thermal-card (max-width: 360px) {
+          .stats-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+      `;
+    }
+
     _ensureShell(forceShell = false) {
       const title = this._config.title || 'GridIQ Thermal';
       if (forceShell || this._shellKey !== title || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = title;
         this.shadowRoot.innerHTML = `
-          <style>${this._sharedStyles()}</style>
+          <style>${this._sharedStyles()}${this._thermalStyles()}</style>
           <div class="card">
             <div class="header">
               <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${title}</span></div>
