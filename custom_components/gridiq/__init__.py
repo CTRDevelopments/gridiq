@@ -17,7 +17,11 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
-from .adapters.registry import get_active_capabilities, resolve_charger_adapter
+from .adapters.registry import (
+    get_active_capabilities,
+    resolve_charger_adapter,
+    resolve_heatpump_adapter,
+)
 from .const import (
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
@@ -26,6 +30,7 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DIVERTER_BOOST_ENTITY,
     CONF_EDDI_POWER,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
@@ -51,6 +56,10 @@ from .const import (
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_THERMAL_POWER,
+    CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
@@ -119,6 +128,11 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_PHASE_L2: "phase_l2",
     CONF_PHASE_L3: "phase_l3",
     CONF_HEAT_PUMP_POWER: "heat_pump_power",
+    CONF_HP_THERMAL_POWER: "hp_thermal_power",
+    CONF_HP_FLOW_TEMP: "hp_flow_temp",
+    CONF_HP_CLIMATE_ENTITY: "hp_climate_entity",
+    CONF_HP_WATER_HEATER_ENTITY: "hp_water_heater_entity",
+    CONF_DIVERTER_BOOST_ENTITY: "diverter_boost_entity",
     CONF_EV_POWER: "ev_power",
     CONF_EDDI_POWER: "eddi_power",
     CONF_NET_COST_TODAY: "net_cost_today",
@@ -421,6 +435,8 @@ def _ws_get_config(
         or cfg.get(CONF_HEATPUMP_MODEL)
         or DEFAULT_HEATPUMP_MODEL
     )
+    active_hp_adapter = resolve_heatpump_adapter(cfg)
+    active_hp_caps = active_hp_adapter.effective_capabilities(cfg)
     active_charger_id = resolve_charger_adapter(cfg).adapter_id
 
     connection.send_result(
@@ -433,6 +449,11 @@ def _ws_get_config(
             "hardware_capabilities": get_active_capabilities(hass, cfg),
             "offpeak_windows": get_offpeak_windows(coordinator),
             "heatpump_profile": get_profile_summary(active_hp_model),
+            "heatpump_meta": {
+                "backend": active_hp_adapter.adapter_id,
+                "adapter_name": active_hp_adapter.display_name,
+                "capabilities": active_hp_caps.to_dict(),
+            },
             "ev_meta": {
                 "charger_backend": active_charger_id,
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
