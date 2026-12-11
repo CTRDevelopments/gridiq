@@ -12,15 +12,19 @@ from homeassistant.helpers import selector
 
 from .adapters.registry import (
     detect_default_charger_adapter_id,
+    detect_default_heatpump_adapter_id,
     detect_default_inverter_adapter_id,
     get_charger_adapter,
     get_charger_select_options,
+    get_heatpump_adapter,
+    get_heatpump_select_options,
     get_inverter_adapter,
     get_inverter_select_options,
     get_vehicle_adapter,
     get_vehicle_select_options,
     has_any_detected_ev_charger,
     resolve_charger_adapter,
+    resolve_heatpump_adapter,
     resolve_inverter_adapter,
     resolve_vehicle_adapter,
 )
@@ -45,6 +49,7 @@ from .const import (
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_DIVERTER_BOOST_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EDDI_POWER,
     CONF_ENABLE_EV,
@@ -107,8 +112,17 @@ from .const import (
     CONF_GX_SLAVE_ID,
     CONF_GX_VEBUS_MODE_ENTITY,
     CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_BACKEND,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_COOLING_ENABLED,
+    CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_HEATING_CURVE_ENTITY,
+    CONF_HP_THERMAL_POWER,
+    CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
@@ -155,6 +169,9 @@ from .const import (
     EV_CONTROL_SUPPLIER_SMART,
     EV_WIRING_AC_IN,
     EV_WIRING_AC_OUT,
+    HEATPUMP_BACKEND_GENERIC,
+    HEATPUMP_BACKEND_MONITOR,
+    HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
@@ -252,6 +269,7 @@ _REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
 _TRANSIENT_KEYS: tuple[str, ...] = (
     "rediscover_victron_gx",
     "rediscover_octopus",
+    "rediscover_heatpump",
     "rediscover_ev",
 )
 
@@ -731,6 +749,11 @@ def _offpeak_remove_schema(windows: list[dict[str, Any]]) -> vol.Schema:
 def _thermal_schema(
     defaults: dict[str, Any], *, is_options: bool = False
 ) -> vol.Schema:
+    """Adapter-scoped Heat Pump, Thermal Telemetry, Cooling, and Diverter schema."""
+    hp_adapter = resolve_heatpump_adapter(defaults)
+    hp_backend = str(defaults.get(CONF_HEATPUMP_BACKEND) or hp_adapter.adapter_id)
+    default_cooling = hp_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD
+
     schema: dict[Any, Any] = {}
     if is_options:
         schema[
@@ -738,9 +761,21 @@ def _thermal_schema(
                 CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
             )
         ] = selector.BooleanSelector()
+        schema[vol.Optional("rediscover_heatpump", default=False)] = (
+            selector.BooleanSelector()
+        )
 
     schema.update(
         {
+            vol.Required(
+                CONF_HEATPUMP_BACKEND,
+                default=hp_backend,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_heatpump_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
             vol.Required(
                 CONF_HEATPUMP_MODEL,
                 default=defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL),
@@ -767,17 +802,73 @@ def _thermal_schema(
                 description=_opt_suggested(defaults, CONF_HEAT_PUMP_POWER),
             ): _entity_sel("sensor", "power"),
             vol.Optional(
+                CONF_HP_THERMAL_POWER,
+                description=_opt_suggested(defaults, CONF_HP_THERMAL_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_HP_FLOW_TEMP,
+                description=_opt_suggested(defaults, CONF_HP_FLOW_TEMP),
+            ): _entity_sel("sensor", "temperature"),
+            vol.Optional(
                 CONF_DHW_CYLINDER_TEMP,
                 description=_opt_suggested(defaults, CONF_DHW_CYLINDER_TEMP),
             ): _entity_sel("sensor", "temperature"),
-            vol.Optional(
-                CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
-            ): selector.TextSelector(),
-            vol.Optional(
-                CONF_ROOM_TEMP_SENSORS, default=defaults.get(CONF_ROOM_TEMP_SENSORS, [])
-            ): _entity_sel("sensor", "temperature", multiple=True),
         }
     )
+
+    if hp_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
+        schema[
+            vol.Optional(
+                CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
+            )
+        ] = selector.TextSelector()
+    elif hp_backend == HEATPUMP_BACKEND_GENERIC:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_HP_CLIMATE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_CLIMATE_ENTITY),
+                ): _entity_sel("climate"),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "climate"]),
+                vol.Optional(
+                    CONF_HP_HEATING_CURVE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_HEATING_CURVE_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_HP_WATER_HEATER_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_WATER_HEATER_ENTITY),
+                ): _entity_sel("water_heater"),
+                vol.Optional(
+                    CONF_HP_DHW_BOOST_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_DHW_BOOST_ENTITY),
+                ): _entity_sel(["button", "switch", "select", "script"]),
+            }
+        )
+
+    schema[
+        vol.Optional(
+            CONF_HP_COOLING_ENABLED,
+            default=bool(defaults.get(CONF_HP_COOLING_ENABLED, default_cooling)),
+        )
+    ] = selector.BooleanSelector()
+
+    if hp_backend != HEATPUMP_BACKEND_MONITOR:
+        schema[
+            vol.Optional(
+                CONF_DIVERTER_BOOST_ENTITY,
+                description=_opt_suggested(defaults, CONF_DIVERTER_BOOST_ENTITY),
+            )
+        ] = _entity_sel(["button", "switch", "select", "script"])
+
+    schema[
+        vol.Optional(
+            CONF_ROOM_TEMP_SENSORS, default=defaults.get(CONF_ROOM_TEMP_SENSORS, [])
+        )
+    ] = _entity_sel("sensor", "temperature", multiple=True)
+
     return vol.Schema(schema)
 
 
@@ -1161,6 +1252,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         ]
         self._gx_detected_count: int = 0
         self._octopus_detected_count: int = 0
+        self._hp_detected_count: int = 0
         self._ev_detected_count: int = 0
         self._override_gx_entities: bool = False
 
@@ -1361,16 +1453,55 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_thermal(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Step 5 (Conditional): Heat pump thermal modeling & weather forecast."""
+        """Step 5 (Conditional): Heat pump adapter, performance profile & thermal sensors."""
         if user_input is not None:
+            prev_backend = str(
+                self._data.get(CONF_HEATPUMP_BACKEND)
+                or detect_default_heatpump_adapter_id(self.hass)
+            )
+            new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
             self._data.update(user_input)
+
+            if new_backend != prev_backend:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                for k, v in found.items():
+                    if not self._data.get(k):
+                        self._data[k] = v
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(self._data, is_options=False),
+                    description_placeholders={
+                        "thermal_hint": f"Updated fields for {get_heatpump_adapter(new_backend).display_name}."
+                    },
+                )
+
             if self._data.get(CONF_ENABLE_EV):
                 return await self.async_step_ev()
             return self._create_gridiq_entry()
 
+        if self._hp_detected_count == 0:
+            default_hp = str(
+                self._data.get(CONF_HEATPUMP_BACKEND)
+                or detect_default_heatpump_adapter_id(self.hass)
+            )
+            self._data.setdefault(CONF_HEATPUMP_BACKEND, default_hp)
+            found = get_heatpump_adapter(default_hp).discover(self.hass)
+            self._hp_detected_count = len(found)
+            for k, v in found.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        thermal_hint = (
+            f"Auto-detected {self._hp_detected_count} heat pump / thermal entities for "
+            f"{get_heatpump_adapter(self._data.get(CONF_HEATPUMP_BACKEND)).display_name}."
+            if self._hp_detected_count > 0
+            else "Select your heat pump control backend, performance profile, and thermal telemetry entities."
+        )
+
         return self.async_show_form(
             step_id="thermal",
             data_schema=_thermal_schema(self._data, is_options=False),
+            description_placeholders={"thermal_hint": thermal_hint},
         )
 
     async def async_step_ev(
@@ -1743,19 +1874,65 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_thermal(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
+        """Heat Pump adapter, performance profile, thermal telemetry, cooling & diverter."""
         current = self._current_config()
         if user_input is not None:
-            self._store_step(
-                user_input,
-                (
-                    CONF_WEATHER_ENTITY,
-                    CONF_INDOOR_TEMP,
-                    CONF_OUTDOOR_TEMP,
-                    CONF_HEAT_PUMP_POWER,
-                    CONF_DHW_CYLINDER_TEMP,
-                    CONF_EBUSD_PREFIX,
-                ),
+            prev_adapter = resolve_heatpump_adapter(current)
+            prev_backend = str(
+                current.get(CONF_HEATPUMP_BACKEND) or prev_adapter.adapter_id
             )
+            new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
+            rediscover_hp = bool(user_input.get("rediscover_heatpump", False))
+
+            visible_optional: list[str] = [
+                CONF_WEATHER_ENTITY,
+                CONF_INDOOR_TEMP,
+                CONF_OUTDOOR_TEMP,
+                CONF_HEAT_PUMP_POWER,
+                CONF_HP_THERMAL_POWER,
+                CONF_HP_FLOW_TEMP,
+                CONF_DHW_CYLINDER_TEMP,
+            ]
+            if prev_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
+                visible_optional.append(CONF_EBUSD_PREFIX)
+            elif prev_backend == HEATPUMP_BACKEND_GENERIC:
+                visible_optional.extend(
+                    (
+                        CONF_HP_CLIMATE_ENTITY,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_HEATING_CURVE_ENTITY,
+                        CONF_HP_WATER_HEATER_ENTITY,
+                        CONF_HP_DHW_BOOST_ENTITY,
+                    )
+                )
+            if prev_backend != HEATPUMP_BACKEND_MONITOR:
+                visible_optional.append(CONF_DIVERTER_BOOST_ENTITY)
+
+            self._store_step(user_input, tuple(visible_optional))
+
+            if rediscover_hp:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                self._updated.update(found)
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
+            if new_backend != prev_backend:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                merged_pre = self._current_config()
+                for k, v in found.items():
+                    if not merged_pre.get(k):
+                        self._updated[k] = v
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
             return await self.async_step_section_saved()
 
         return self.async_show_form(
