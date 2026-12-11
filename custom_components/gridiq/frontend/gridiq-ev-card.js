@@ -441,7 +441,7 @@ export function registerEvCard(shared) {
       }).join('');
 
       return `
-        <div class="chart-card">
+        <div class="chart-card" style="margin-top:12px;">
           <div class="chart-header">
             <span class="chart-title">${isThree ? '3-Phase' : 'Supply'} Load &amp; EV Headroom</span>
             <div class="chart-legend">
@@ -658,7 +658,6 @@ export function registerEvCard(shared) {
             ` : ''}
 
             ${this._renderTimelineSvg(attrs)}
-            ${this._renderPhaseHeadroom(attrs)}
           </div>
         </div>
       `;
@@ -765,6 +764,8 @@ export function registerEvCard(shared) {
         <div class="sec-head">Connected Fleet Profiles</div>
         ${fleetCardsHtml}
 
+        ${this._renderPhaseHeadroom(attrs)}
+
         <div class="sec-head">Charging Limits &amp; Protections</div>
         <div class="sliders-grid-3">
           ${supportsCurrentMod ? `
@@ -825,6 +826,146 @@ export function registerEvCard(shared) {
 
     _evStyles() {
       return `
+        :host {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          overflow: hidden;
+        }
+        .card {
+          width: 100%;
+          max-width: 100%;
+          box-sizing: border-box;
+          overflow-x: hidden;
+          container-type: inline-size;
+          container-name: gridiq-ev-card;
+        }
+        .header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: nowrap;
+        }
+        .brand {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+          white-space: nowrap;
+        }
+        .tabs {
+          display: flex;
+          align-items: center;
+          gap: 2px;
+          flex-wrap: nowrap;
+          min-width: 0;
+          overflow-x: auto;
+          scrollbar-width: none;
+        }
+        .tabs::-webkit-scrollbar {
+          display: none;
+        }
+        .tab-btn {
+          padding: 5px 10px;
+          font-size: 12px;
+          white-space: nowrap;
+          flex-shrink: 0;
+        }
+        #ev-body,
+        .live-layout,
+        .live-left,
+        .live-right,
+        .hero-card,
+        .stats-grid,
+        .stat-tile,
+        .brain-card,
+        .brain-text,
+        .vm-card,
+        .chart-card,
+        .ctrl-grid-3,
+        .sliders-grid-3,
+        .toggle-card,
+        .ctrl-box,
+        .alert,
+        .alert-body {
+          min-width: 0;
+          max-width: 100%;
+          box-sizing: border-box;
+        }
+        .live-layout {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .stats-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .hero-top,
+        .hero-pills,
+        .hero-footer,
+        .chart-header,
+        .chart-title-wrap,
+        .chart-legend,
+        .diag-strip {
+          flex-wrap: wrap;
+        }
+        .brain-title,
+        .brain-sub,
+        .alert-title,
+        .alert-sub,
+        .stat-sub {
+          white-space: normal;
+          overflow-wrap: anywhere;
+        }
+        .traj-svg {
+          display: block;
+          width: 100%;
+          max-width: 100%;
+          height: auto;
+        }
+        @container gridiq-ev-card (max-width: 780px) {
+          .live-layout {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @container gridiq-ev-card (max-width: 520px) {
+          .card {
+            padding: 12px;
+          }
+          .brand span {
+            font-size: 15px;
+          }
+          .tab-btn {
+            padding: 5px 8px;
+            font-size: 11.5px;
+          }
+          .hero-soc {
+            font-size: 26px;
+          }
+          .stat-val {
+            font-size: 19px;
+          }
+          .stats-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 8px;
+          }
+          .ctrl-grid-3,
+          .sliders-grid-3 {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .stat-tile {
+            padding: 10px;
+          }
+        }
+        @container gridiq-ev-card (max-width: 360px) {
+          .stats-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
         .ev-hero-charging {
           border-color: rgba(0, 230, 118, 0.55);
           box-shadow: 0 0 22px rgba(0, 230, 118, 0.14);
