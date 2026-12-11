@@ -22,6 +22,11 @@ EV_BACKEND_VICTRON_GX = "victron_gx"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 
+# Heat Pump Control Backends
+HEATPUMP_BACKEND_VAILLANT_EBUSD = "vaillant_ebusd"
+HEATPUMP_BACKEND_GENERIC = "generic_ha"
+HEATPUMP_BACKEND_MONITOR = "monitor"
+
 EV_WIRING_AC_OUT = "ac_out"
 EV_WIRING_AC_IN = "ac_in"
 
@@ -131,13 +136,23 @@ CONF_MODE_OPT_FORCE_CHARGE = "mode_opt_force_charge"
 CONF_MODE_OPT_FORCE_DISCHARGE = "mode_opt_force_discharge"
 
 # Thermal & Heat Pump Module
+CONF_HEATPUMP_BACKEND = "heatpump_backend"
 CONF_HEATPUMP_MODEL = "heatpump_model"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_INDOOR_TEMP = "indoor_temp"
 CONF_OUTDOOR_TEMP = "outdoor_temp"
 CONF_HEAT_PUMP_POWER = "heat_pump_power"
+CONF_HP_THERMAL_POWER = "hp_thermal_power"
+CONF_HP_FLOW_TEMP = "hp_flow_temp"
 CONF_DHW_CYLINDER_TEMP = "dhw_cylinder_temp"
 CONF_EBUSD_PREFIX = "ebusd_prefix"
+CONF_HP_CLIMATE_ENTITY = "hp_climate_entity"
+CONF_HP_FLOW_SETPOINT_ENTITY = "hp_flow_setpoint_entity"
+CONF_HP_HEATING_CURVE_ENTITY = "hp_heating_curve_entity"
+CONF_HP_WATER_HEATER_ENTITY = "hp_water_heater_entity"
+CONF_HP_DHW_BOOST_ENTITY = "hp_dhw_boost_entity"
+CONF_HP_COOLING_ENABLED = "hp_cooling_enabled"
+CONF_DIVERTER_BOOST_ENTITY = "diverter_boost_entity"
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
 
 # EV Charging & Multi-Vehicle Module
