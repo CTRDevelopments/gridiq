@@ -58,6 +58,32 @@ class VehicleLocationState(StrEnum):
     UNKNOWN = "unknown"
 
 
+class HeatPumpOperatingMode(StrEnum):
+    """Canonical operating states reported by a heat pump integration."""
+
+    HEATING = "heating"
+    DHW = "dhw"
+    COOLING = "cooling"
+    DEFROST = "defrost"
+    STANDBY = "standby"
+    OFF = "off"
+    UNKNOWN = "unknown"
+
+
+class HeatPumpIntentType(StrEnum):
+    """Hardware-agnostic control intents for a heat pump / DHW / diverter system."""
+
+    SET_FLOW_TEMP = "set_flow_temp"
+    SET_ROOM_TEMP = "set_room_temp"
+    SET_HEATING_CURVE = "set_heating_curve"
+    SET_ROOM_MODULATION = "set_room_modulation"
+    BOOST_DHW = "boost_dhw"
+    SET_DHW_TEMP = "set_dhw_temp"
+    BOOST_DIVERTER = "boost_diverter"
+    PAUSE_HEATING = "pause_heating"
+    RESUME_AUTO = "resume_auto"
+
+
 @dataclass(frozen=True)
 class InverterCapabilities:
     """Feature flags advertised by an inverter adapter."""
@@ -103,6 +129,26 @@ class VehicleCapabilities:
     supports_force_refresh: bool = False
     wake_settle_s: float = 0.0
     supports_custom_state_lists: bool = True
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize capabilities for WebSocket / frontend exposure."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class HeatPumpCapabilities:
+    """Feature flags advertised by a heat pump control adapter."""
+
+    supports_flow_temp_control: bool = False
+    supports_room_temp_control: bool = False
+    supports_heating_curve_write: bool = False
+    supports_room_modulation_select: bool = False
+    supports_dhw_boost: bool = False
+    supports_dhw_setpoint_write: bool = False
+    supports_cooling: bool = False
+    supports_diverter_boost: bool = False
+    supports_live_cop: bool = False
+    is_advisory_only: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize capabilities for WebSocket / frontend exposure."""
@@ -166,6 +212,21 @@ class VehicleTelemetry:
     has_refresh: bool = False
 
 
+@dataclass
+class HeatPumpTelemetry:
+    """Normalized live telemetry from any heat pump adapter."""
+
+    elec_power_kw: float = 0.0
+    thermal_output_kw: float | None = None
+    live_cop: float | None = None
+    indoor_temp_c: float | None = None
+    outdoor_temp_c: float | None = None
+    flow_temp_c: float | None = None
+    dhw_temp_c: float | None = None
+    operating_mode: HeatPumpOperatingMode = HeatPumpOperatingMode.UNKNOWN
+    raw_status: str = ""
+
+
 @dataclass(frozen=True)
 class InverterIntent:
     """Abstract dispatch command issued by GridIQ core engines to an inverter."""
@@ -184,6 +245,19 @@ class ChargerIntent:
     target_amps: int = 0
     display_enabled: bool | None = None
     manage_mode_manual: bool = True
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class HeatPumpIntent:
+    """Abstract control command issued by GridIQ thermal/DHW engines."""
+
+    intent: HeatPumpIntentType
+    target_temp_c: float | None = None
+    heating_curve: float | None = None
+    modulation_mode: str | None = None
+    duration_mins: int | None = None
+    diverter_target: str | None = None
     reason: str = ""
 
 
@@ -321,3 +395,43 @@ class BaseVehicleAdapter(ABC):
         reason: str = "manual",
     ) -> bool:
         """Execute wake and/or force-refresh actions for this vehicle."""
+
+
+class BaseHeatPumpAdapter(ABC):
+    """Contract implemented by every heat pump / DHW control adapter."""
+
+    adapter_id: str = ""
+    display_name: str = ""
+    platforms: tuple[str, ...] = ()
+    capabilities: HeatPumpCapabilities = HeatPumpCapabilities()
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Return True if this heat pump's underlying HA integration is present."""
+        return has_any_platform(hass, self.platforms)
+
+    def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
+        """Return runtime capabilities refined by the entities mapped in config."""
+        return self.capabilities
+
+    @abstractmethod
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return ordered Config Flow field keys applicable to this heat pump."""
+
+    @abstractmethod
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Return strictly verified entity suggestions for this heat pump brand."""
+
+    @abstractmethod
+    def read_telemetry(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> HeatPumpTelemetry:
+        """Read and normalize live heat pump power, temperatures, COP, and mode."""
+
+    @abstractmethod
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: HeatPumpIntent,
+    ) -> DispatchOutcome:
+        """Translate an abstract HeatPumpIntent into HA service calls."""
