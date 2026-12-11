@@ -79,6 +79,27 @@ export function registerEnergyCard(shared) {
       this._handleHassRender();
     }
 
+    _getInverterCapabilities() {
+      const fromDisp = this._attr('dispatcher_sensor', 'inverter_capabilities', null);
+      if (fromDisp && typeof fromDisp === 'object') return fromDisp;
+      const backend = this._getInverterBackend();
+      const isVictron = backend === 'victron_gx' || backend === 'victron_modbus';
+      return {
+        supports_island_mode: isVictron,
+        supports_min_soc_write: true,
+        supports_direct_export_kw: true,
+        supports_direct_charge_kw: true,
+      };
+    }
+
+    _getInverterBackend() {
+      return String(
+        this._attr('dispatcher_sensor', 'inverter_backend', '') ||
+        (this._wsMeta && this._wsMeta.inverter_backend) ||
+        'victron_gx'
+      );
+    }
+
     _getExtraLoadDefs() {
       const merged = [];
       const seen = new Set();
@@ -136,6 +157,7 @@ export function registerEnergyCard(shared) {
             'dispatcher_enable', 'free_energy_calendar', 'intelligent_dispatching', 'free_energy_cap',
             'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
             'predicted_hp', 'tariff_strategy', 'dispatcher_sensor', 'overnight_target', 'battery_capacity',
+            'ev_status_sensor',
           ],
           fastKeys: [
             'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'home_power',
@@ -152,7 +174,7 @@ export function registerEnergyCard(shared) {
 
       if (tab === 'agenda') {
         return {
-          structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy'],
+          structuralKeys: ['simulator_sensor', 'grid_switch_position', 'modbus_register', 'tariff_strategy', 'dispatcher_sensor'],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
@@ -200,7 +222,8 @@ export function registerEnergyCard(shared) {
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
           'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'arbitrage_margin', 'battery_wear_cost',
-          'round_trip_efficiency', 'confidence_bias', 'opt_weight_export', 'opt_weight_soc', 'simulator_sensor',
+          'round_trip_efficiency', 'confidence_bias', 'opt_weight_export', 'opt_weight_soc',
+          'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
         rawIds: [],
@@ -1160,6 +1183,8 @@ export function registerEnergyCard(shared) {
       const q = (key) => body.querySelector(`[data-live="${key}"]`);
       if (!q('solar-tile')) return;
 
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
       const variance = this._getBatteryVariance();
       const soc = variance.actualSoc;
       const capKwh = this._num('battery_capacity', 77);
@@ -1168,7 +1193,7 @@ export function registerEnergyCard(shared) {
       const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
 
       const gridPos = Math.round(this._num('grid_switch_position', 3));
-      const isOffGrid = gridPos === 2;
+      const isOffGrid = supportsIsland && gridPos === 2;
       const pvKw = Math.max(0, this._readKw('pv_power'));
       const battKw = this._readKw('battery_power');
       const gridKw = this._readKw('grid_power');
@@ -1963,8 +1988,8 @@ export function registerEnergyCard(shared) {
           : `<div class="stat-tile" data-tip="Half-hour slots with zero or negative (plunge) Agile import pricing."><div class="stat-label">PLUNGE / FREE SLOTS</div><div class="stat-val ${plungeCount > 0 ? 'cyan' : 'teal'}">${plungeCount}</div><div class="stat-sub">${plungeCount > 0 ? 'Negative / 0p import active' : 'No ≤0p slots listed'}</div></div>`;
 
       return `
-        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live Octopus rates.</div></div></div></div>` : ''}
-        ${!isPublished ? `<div class="alerts-stack"><div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Tomorrow's Agile Rates Not Yet Published</div><div class="alert-sub">Octopus typically publishes next-day Agile rates around 16:00. Displaying simulator fallback until published.</div></div></div></div>` : ''}
+        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
+        ${!isPublished ? `<div class="alerts-stack"><div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Tomorrow's Agile Rates Not Yet Published</div><div class="alert-sub">Next-day Agile rates typically publish around 16:00. Displaying simulator fallback until published.</div></div></div></div>` : ''}
 
         <div class="filter-bar">
           <div class="seg-group">
@@ -1995,7 +2020,7 @@ export function registerEnergyCard(shared) {
             <span class="rate-leg-item"><span class="rate-act-tag rate-act-peak">${RATE_BADGE_SVGS.peak}</span>Peak Top-Up</span>
             <span class="rate-leg-item"><span class="rate-act-tag rate-act-chg">${RATE_BADGE_SVGS.charge}</span>Charge</span>
           </span>
-          <span>Data: <strong>${testReplay ? 'Test Replay' : isPublished ? 'Live Octopus / Simulator' : 'Simulator Fallback'}</strong></span>
+          <span>Data: <strong>${testReplay ? 'Test Replay' : isPublished ? 'Live Tariff / Simulator' : 'Simulator Fallback'}</strong></span>
         </div>
       `;
     }
@@ -2137,6 +2162,8 @@ export function registerEnergyCard(shared) {
     }
 
     _renderLiveTab() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
       const variance = this._getBatteryVariance();
       const soc = variance.actualSoc;
       const capKwh = this._num('battery_capacity', 77);
@@ -2145,11 +2172,17 @@ export function registerEnergyCard(shared) {
       const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
 
       const gridPos = Math.round(this._num('grid_switch_position', 3));
-      const isOffGrid = gridPos === 2;
+      const isOffGrid = supportsIsland && gridPos === 2;
       const dispatcherLive = this._isOn('dispatcher_enable');
       const freeActive = this._isOn('free_energy_calendar');
-      const intDispatchActive = this._isOn('intelligent_dispatching');
+      const evSmartSlotActive = Boolean(this._attr('ev_status_sensor', 'smart_slot_active', false));
+      const smartSlotWholeHouse = Boolean(this._attr('ev_status_sensor', 'smart_slot_whole_house', true));
+      const intDispatchActive = this._isOn('intelligent_dispatching') || evSmartSlotActive;
       const freeCap = this._num('free_energy_cap', 0);
+
+      const hwApplied = this._attr('dispatcher_sensor', 'hardware_applied', true);
+      const reasonCode = String(this._attr('dispatcher_sensor', 'decision_reason_code', ''));
+      const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
 
       const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
       const l1Kw = Math.abs(this._readKw('phase_l1'));
@@ -2161,16 +2194,21 @@ export function registerEnergyCard(shared) {
 
       const alerts = [];
       if (this._st('dispatcher_enable') && !dispatcherLive) {
-        alerts.push(`<div class="alert alert-red" data-action="toggle-dispatcher"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Dispatcher Paused — Manual Override Active</div><div class="alert-sub">Automated export and off-grid switching are suspended. Click to resume.</div></div></div>`);
+        alerts.push(`<div class="alert alert-red" data-action="toggle-dispatcher"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Dispatcher Paused — Manual Override Active</div><div class="alert-sub">Automated export and inverter switching are suspended. Click to resume.</div></div></div>`);
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && decisionSummary) {
+        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${decisionSummary}</div></div></div>`);
       }
       if (freeActive) {
         alerts.push(`<div class="alert alert-cyan"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Free Energy Session Active</div><div class="alert-sub">${freeCap > 0 ? `Capped import active (${freeCap.toFixed(1)} kWh ceiling)` : 'Uncapped full-speed charging'}</div></div></div>`);
       }
       if (intDispatchActive) {
-        alerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Intelligent Octopus Slot Active</div><div class="alert-sub">On-Grid smart charge window running (100% target)</div></div></div>`);
+        const slotSub = smartSlotWholeHouse
+          ? 'Supplier smart charging slot active — whole-home cheap rate & battery coordination running.'
+          : 'Supplier EV-only smart charging slot active.';
+        alerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Supplier Smart Charging Slot Active</div><div class="alert-sub">${slotSub}</div></div></div>`);
       }
       if (highPhase) {
-        const phaseDetail = isThreePhase ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)` : `Total demand ${demand.totalKw.toFixed(1)}kW approaching 7.0 kW On-Grid guard`;
+        const phaseDetail = isThreePhase ? `L1: ${l1Kw.toFixed(1)}kW · L2: ${l2Kw.toFixed(1)}kW · L3: ${l3Kw.toFixed(1)}kW (7.0 kW On-Grid guard)` : `Total demand ${demand.totalKw.toFixed(1)}kW approaching 7.0 kW threshold`;
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">High Phase Load (${maxPhaseKw.toFixed(1)} kW)</div><div class="alert-sub">${phaseDetail}</div></div></div>`);
       }
 
@@ -2204,6 +2242,11 @@ export function registerEnergyCard(shared) {
       const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
       const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
       const tonightSoc = this._num('overnight_target', 0);
+
+      const brainSubParts = [];
+      if (decisionSummary && decisionSummary !== debugStatus) brainSubParts.push(decisionSummary);
+      if (runwayHrs !== null) brainSubParts.push(`Runway: ${runwayHrs}h to ${runwayTarget}`);
+      brainSubParts.push('Click for 48h schedule');
 
       const hasPlan = variance.planSocNow !== null;
       const varSign = variance.deltaPct > 0 ? '+' : '';
@@ -2290,7 +2333,7 @@ export function registerEnergyCard(shared) {
 
             <div class="brain-card" data-nav="agenda">
               <div class="brain-icon">🧠</div>
-              <div class="brain-text"><div class="brain-title">${debugStatus}</div><div class="brain-sub">${runwayHrs !== null ? `Runway: ${runwayHrs}h to ${runwayTarget} · ` : ''}Click to inspect full 48h schedule</div></div>
+              <div class="brain-text"><div class="brain-title">${debugStatus}</div><div class="brain-sub">${brainSubParts.join(' · ')}</div></div>
               <div class="brain-arrow">›</div>
             </div>
           </div>
@@ -2314,6 +2357,9 @@ export function registerEnergyCard(shared) {
       const activeRows = plan.filter((r) => r && (r.state === '📥' || r.state === '📤'));
 
       const minNet = Math.min(t1Net, t2Net, t3Net);
+      const invCaps = this._getInverterCapabilities();
+      const invBackend = this._getInverterBackend();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
       const gridPos = Math.round(this._num('grid_switch_position', 3));
       const modbusReg = this._str('modbus_register', '—');
       const lastCalc = this._attr('simulator_sensor', 'last_recalculated', '—');
@@ -2388,8 +2434,12 @@ export function registerEnergyCard(shared) {
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${this._agendaHorizon}.</td></tr>`;
 
+      const hwDiagHtml = supportsIsland
+        ? `<span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span><span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>`
+        : `<span>Inverter: <strong>${invBackend}</strong></span><span>Command: <strong>${modbusReg}</strong></span>`;
+
       return `
-        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live Victron peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
+        ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
 
         <div class="ledger-strip">
           <div class="ledger-box ${t1Net === minNet ? 'ledger-win' : ''}" data-track="t1"><div class="ledger-name">Go + Outgoing</div><div class="ledger-val">${this._formatSignedGBP(t1Net)}</div><div class="ledger-tag">${t1Net === minNet ? 'Optimal' : 'Baseline'}</div></div>
@@ -2417,8 +2467,7 @@ export function registerEnergyCard(shared) {
         </div>
 
         <div class="diag-strip">
-          <span>VE.Bus Reg 33: <strong>${gridPos} (${gridPos === 2 ? 'Off-Grid' : 'On-Grid'})</strong></span>
-          <span>Setpoint Reg 2700: <strong>${modbusReg}</strong></span>
+          ${hwDiagHtml}
           <span>Sim Run: <strong>${lastCalc}</strong></span>
           ${offpeakWinCount > 0 ? `<span>Off-Peak: <strong>${offpeakWinCount} win</strong></span>` : ''}
           ${isViewingActiveToday && actualSlotsUsed > 0 ? `<span>Metered: <strong class="cyan">${actualSlotsUsed} slots</strong></span>` : ''}
@@ -2448,7 +2497,11 @@ export function registerEnergyCard(shared) {
     }
 
     _renderControlsTab() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
       const dispatcherOn = this._isOn('dispatcher_enable');
+      const offGridState = this._st('off_grid_idle_enable');
+      const hasOffGridSwitch = supportsIsland && Boolean(offGridState && offGridState.state !== 'unavailable');
       const offGridOn = this._isOn('off_grid_idle_enable');
       const peakTopupState = this._st('peak_arbitrage_topup');
       const hasPeakTopup = Boolean(peakTopupState && peakTopupState.state !== 'unavailable');
@@ -2477,6 +2530,7 @@ export function registerEnergyCard(shared) {
       const liveVebusText = vebusLabels[gridPos] || `${gridPos}`;
 
       const essMinSocState = this._st('ess_min_soc');
+      const hasEssMinSoc = Boolean(essMinSocState && essMinSocState.state !== 'unavailable');
       const essMinSoc = essMinSocState && essMinSocState.state !== 'unknown' && essMinSocState.state !== 'unavailable' ? String(essMinSocState.state) : '10%';
       const essMinSocOptions = (essMinSocState && essMinSocState.attributes && essMinSocState.attributes.options) || Array.from({ length: 19 }, (_, i) => `${10 + i * 5}%`);
 
@@ -2487,8 +2541,39 @@ export function registerEnergyCard(shared) {
         { opt: '4 - Off', label: 'Off', cls: 'vm-red', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-2.18l4 4H16v3.18l1.61 1.61L18 14.5V7h-2zM4.27 3L3 4.27l3 3V14.5L9.5 18v3h5v-3l1.73-1.73L19.73 20 21 18.73 4.27 3z"/></svg>' },
       ];
 
+      const hwOverrideHtml = supportsIsland
+        ? `
+        <div class="vm-card">
+          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${liveVebusText}</strong> · ESS Min SoC: <strong>${essMinSoc}</strong></div></div></div>
+          <div class="vm-grid">
+            ${victronModes.map((m) => {
+              const isActive = victronMode === m.opt;
+              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${m.opt}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${m.label}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+            }).join('')}
+          </div>
+          ${hasEssMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Pause GridIQ Dispatcher to hold a manual storm-prep reserve.">
+            <div class="vm-soc-info">
+              <div class="vm-soc-title"><span>Victron ESS Minimum SoC (Reg 2901)</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
+              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher paused — chosen 5% hardware floor is held until resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Pause Dispatcher to lock a manual 5% floor.'}</div>
+            </div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+          </div>` : ''}
+        </div>
+        `
+        : (hasEssMinSoc ? `
+        <div class="vm-card">
+          <div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" style="margin-top:0;padding-top:0;border-top:none;">
+            <div class="vm-soc-info">
+              <div class="vm-soc-title"><span>Battery Minimum Reserve SoC Override</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
+              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher paused — chosen hardware reserve SoC is held until resumed.' : 'Managed automatically by GridIQ. Pause Dispatcher to lock a manual reserve floor.'}</div>
+            </div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Battery Minimum Reserve SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+          </div>
+        </div>
+        ` : '');
+
       const systemActions = [
-        { btnKey: 'btn_dispatch_now', svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated Modbus commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
+        { btnKey: 'btn_dispatch_now', svc: 'pyscript.calculate_realtime_export', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated inverter commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
         { btnKey: 'btn_calc_target', svc: 'pyscript.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
         { btnKey: 'btn_find_kernel', svc: 'pyscript.find_best_kernel', label: 'Find Kernel', color: '#CE93D8', tip: 'Runs the flat-export solar spreading optimizer.', svg: '<svg viewBox="0 0 24 24"><path d="M3 17h2c2.5 0 3.5-8 7-8s4.5 8 7 8h2v2h-2c-3.8 0-4.8-8-7-8s-3.2 8-7 8H3v-2z"/></svg>' },
         { btnKey: 'btn_run_tariff_sim', svc: 'pyscript.run_comprehensive_tariff_simulation', label: 'Run Tariff Sim', color: '#00E676', tip: 'Re-runs the 48-hour dynamic programming simulation across all 3 tariff tracks.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
@@ -2544,10 +2629,10 @@ export function registerEnergyCard(shared) {
             <div><div class="ctrl-title">GridIQ Dispatcher</div><div class="ctrl-sub">${dispatcherOn ? 'Live & Automating' : 'Killed (Manual Mode)'}</div></div>
             <div class="switch ${dispatcherOn ? 'checked' : ''}"></div>
           </div>
-          <div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
+          ${hasOffGridSwitch ? `<div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
             <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
             <div class="switch ${offGridOn ? 'checked' : ''}"></div>
-          </div>
+          </div>` : ''}
           ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before Agile export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to arrive at target SoC 1 hour before window end, holding for cell balancing."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread + 1h Balance Hold' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
@@ -2557,22 +2642,7 @@ export function registerEnergyCard(shared) {
           </div>
         </div>
 
-        <div class="vm-card">
-          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${liveVebusText}</strong> · ESS Min SoC: <strong>${essMinSoc}</strong></div></div></div>
-          <div class="vm-grid">
-            ${victronModes.map((m) => {
-              const isActive = victronMode === m.opt;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${m.opt}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${m.label}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
-            }).join('')}
-          </div>
-          <div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Pause GridIQ Dispatcher to hold a manual storm-prep reserve.">
-            <div class="vm-soc-info">
-              <div class="vm-soc-title"><span>Victron ESS Minimum SoC (Reg 2901)</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
-              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher paused — chosen 5% hardware floor is held until resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Pause Dispatcher to lock a manual 5% floor.'}</div>
-            </div>
-            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
-          </div>
-        </div>
+        ${hwOverrideHtml}
 
         <div class="sec-head">Hardware & Limits</div>
         <div class="sliders-grid-3">
