@@ -20,9 +20,15 @@ from homeassistant.helpers.event import (
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .adapters.registry import (
+    get_active_capabilities,
+    resolve_charger_adapter,
+    resolve_inverter_adapter,
+)
 from .const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
+    CONF_BATTERY_POWER,
     CONF_EDDI_POWER,
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
@@ -38,7 +44,9 @@ from .const import (
     CONF_EV_STATUS_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
+    CONF_GRID_IMPORT_POWER,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -52,6 +60,7 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PHASE_MODE,
+    CONF_PV_POWER,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
@@ -98,7 +107,11 @@ from .const import (
 )
 from .engines.heatpump_profiles import get_heatpump_profile
 from .engines.helpers import get_offpeak_windows, normalize_hhmm
-from .engines.inverter_adapter import get_inverter_backend
+from .engines.inverter_adapter import (
+    get_inverter_backend,
+    read_charger_telemetry,
+    read_inverter_telemetry,
+)
 from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -224,7 +237,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": True,
-            "off_grid_idle_enable": bool(self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+            "off_grid_idle_enable": bool(
+                self.supports_island_mode
+                and self.config.get(CONF_ENABLE_OFF_GRID_IDLE, False)
+            ),
             "peak_arbitrage_topup": False,
             "gentle_offpeak_charging": True,
             "apply_learned_battery": False,
@@ -326,6 +342,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Calculated outputs exposed to sensor.py
         self.data: dict[str, Any] = {
+            "hardware_capabilities": get_active_capabilities(hass, self.config),
             "target_export_kw": 0.0,
             "target_export_attrs": {"debug_status": "Initializing"},
             "modbus_export_register": "0",
@@ -435,6 +452,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return get_inverter_backend(self)
 
     @property
+    def supports_island_mode(self) -> bool:
+        """Return True if the active inverter adapter supports off-grid islanding."""
+        return bool(resolve_inverter_adapter(self.config).capabilities.supports_island_mode)
+
+    @property
+    def supports_display_lock(self) -> bool:
+        """Return True if the active EV charger adapter supports touchscreen display lock."""
+        return bool(resolve_charger_adapter(self.config).capabilities.supports_display_lock)
+
+    @property
     def is_three_phase(self) -> bool:
         """Return True if configured for three-phase supply."""
         return self.config.get(CONF_PHASE_MODE) == PHASE_THREE
@@ -516,36 +543,29 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return raw / 1000.0 if abs(raw) > 50.0 else raw
 
     def get_power_kw(self, conf_key: str, default: float = 0.0) -> float:
-        """Read a mapped power sensor in kW (auto-summing L1+L2+L3 for 3-phase totals)."""
-        if conf_key == CONF_HOME_POWER and self.is_three_phase:
-            if any(
-                self.get_entity_id(k) for k in (CONF_PHASE_L1, CONF_PHASE_L2, CONF_PHASE_L3)
-            ):
-                l1 = self._read_single_power_kw(CONF_PHASE_L1, 0.0)
-                l2 = self._read_single_power_kw(CONF_PHASE_L2, 0.0)
-                l3 = self._read_single_power_kw(CONF_PHASE_L3, 0.0)
-                total = round(l1 + l2 + l3, 3)
-                self.data["total_home_power_kw"] = total
-                return total
+        """Read a mapped power sensor in kW via active hardware adapters where applicable."""
+        if conf_key in (
+            CONF_HOME_POWER,
+            CONF_GRID_POWER,
+            CONF_BATTERY_POWER,
+            CONF_PV_POWER,
+        ):
+            inv_tel = read_inverter_telemetry(self)
+            self.data["total_home_power_kw"] = round(inv_tel.home_power_kw, 3)
+            self.data["total_grid_power_kw"] = round(inv_tel.grid_power_kw, 3)
+            if conf_key == CONF_HOME_POWER:
+                return inv_tel.home_power_kw
+            if conf_key == CONF_GRID_POWER:
+                return inv_tel.grid_power_kw
+            if conf_key == CONF_BATTERY_POWER:
+                return inv_tel.battery_power_kw
+            if conf_key == CONF_PV_POWER:
+                return inv_tel.pv_power_kw
 
-        if conf_key == CONF_GRID_POWER and self.is_three_phase:
-            if any(
-                self.get_entity_id(k)
-                for k in (CONF_GRID_POWER_L1, CONF_GRID_POWER_L2, CONF_GRID_POWER_L3)
-            ):
-                g1 = self._read_single_power_kw(CONF_GRID_POWER_L1, 0.0)
-                g2 = self._read_single_power_kw(CONF_GRID_POWER_L2, 0.0)
-                g3 = self._read_single_power_kw(CONF_GRID_POWER_L3, 0.0)
-                total = round(g1 + g2 + g3, 3)
-                self.data["total_grid_power_kw"] = total
-                return total
+        if conf_key == CONF_EV_POWER:
+            return read_charger_telemetry(self).power_kw
 
-        val = self._read_single_power_kw(conf_key, default)
-        if conf_key == CONF_HOME_POWER:
-            self.data["total_home_power_kw"] = round(val, 3)
-        elif conf_key == CONF_GRID_POWER:
-            self.data["total_grid_power_kw"] = round(val, 3)
-        return val
+        return self._read_single_power_kw(conf_key, default)
 
     def get_energy_kwh(self, conf_key: str) -> float | None:
         """Read an energy meter in kWh, falling back to GridIQ's native daily grid integrators."""
@@ -637,15 +657,22 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def get_max_phase_kw(self) -> tuple[float, dict[str, float]]:
         """Return peak single-phase load (kW) for both 1-phase and 3-phase homes."""
+        inv_tel = read_inverter_telemetry(self)
         if self.is_three_phase:
+            if inv_tel.load_phases_kw:
+                phases = {
+                    ph: round(abs(float(val)), 2)
+                    for ph, val in inv_tel.load_phases_kw.items()
+                }
+                return max(phases.values(), default=0.0), phases
             l1 = abs(self.get_power_kw(CONF_PHASE_L1, 0.0))
             l2 = abs(self.get_power_kw(CONF_PHASE_L2, 0.0))
             l3 = abs(self.get_power_kw(CONF_PHASE_L3, 0.0))
             return max(l1, l2, l3), {"L1": round(l1, 2), "L2": round(l2, 2), "L3": round(l3, 2)}
 
         total_kw = max(
-            abs(self.get_power_kw(CONF_HOME_POWER, 0.0)),
-            abs(self.get_power_kw(CONF_GRID_POWER, 0.0)),
+            abs(inv_tel.home_power_kw),
+            abs(inv_tel.grid_power_kw),
         )
         return total_kw, {"L1": round(total_kw, 2)}
 
@@ -885,6 +912,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def async_setup_listeners(self) -> None:
         """Register state triggers and clock-aligned cron intervals."""
         self.async_unload_listeners()
+        self.data["hardware_capabilities"] = get_active_capabilities(self.hass, self.config)
 
         # 1a. Instant dispatch & billing rate triggers on discrete tariff/slot changes
         tariff_eids = [
@@ -921,7 +949,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        # 1c. Native grid energy integrator & billing listener on live Grid Power (1-phase or L1/L2/L3)
+        # 1c. Native grid energy integrator & billing listener (1-phase, split import/export, or 3-phase)
         if self.is_three_phase:
             grid_power_eids = [
                 eid
@@ -935,8 +963,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if not grid_power_eids and self.get_entity_id(CONF_GRID_POWER):
                 grid_power_eids = [str(self.get_entity_id(CONF_GRID_POWER))]
         else:
-            single_grid_eid = self.get_entity_id(CONF_GRID_POWER)
-            grid_power_eids = [single_grid_eid] if single_grid_eid else []
+            grid_power_eids = [
+                eid
+                for eid in (
+                    self.get_entity_id(CONF_GRID_POWER),
+                    self.get_entity_id(CONF_GRID_IMPORT_POWER),
+                    self.get_entity_id(CONF_GRID_EXPORT_POWER),
+                )
+                if eid
+            ]
 
         if grid_power_eids:
             self._unsubs.append(
@@ -1524,7 +1559,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data(self.data)
 
     async def async_run_dispatcher(self) -> None:
-        """Execute real-time battery export & VE.Bus switching engine."""
+        """Execute real-time battery export & inverter control engine."""
         async with self._dispatch_lock:
             try:
                 from .engines.dispatcher import async_execute_dispatch
@@ -1535,7 +1570,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.async_set_updated_data(self.data)
 
     async def async_preconnect_if_needed(self) -> None:
-        """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
+        """Pre-connect On-Grid 90s before a scheduled charge/export half-hour slot."""
         async with self._dispatch_lock:
             try:
                 from .engines.dispatcher import async_preconnect_grid
