@@ -1,5 +1,5 @@
 /**
- * GridIQ Energy, Thermal & EV Controller Suite (v2.4.0 / Modular Loader)
+ * GridIQ Energy, Thermal & EV Controller Suite (v2.5.0 / Modular Loader)
  * Dynamically loads shared base utilities and individual card modules with
  * synchronized cache-busting query strings.
  */
@@ -21,7 +21,7 @@ const GRIDIQ_CARD_DEFS = [
   {
     type: 'gridiq-ev-card',
     name: 'GridIQ EV Charging Controller',
-    description: 'Smart multi-EV charger, Octopus IOG tracker, solar excess & Modbus Display Lock card.',
+    description: 'Smart multi-EV charger, supplier smart-slot tracker, solar excess & load protection card.',
     preview: true,
   },
 ];
