@@ -158,20 +158,20 @@ export const GRIDIQ_DEFAULTS = {
 };
 
 const ENTITY_FALLBACK_SUFFIXES = {
-  ev_automation_enable: ['switch.', '_ev_automation_enable'],
-  ev_display_control: ['switch.', '_evcs_display_control'],
-  ev_allow_iog_solar: ['switch.', '_ev_allow_solar_on_iog_car'],
-  ev_mode: ['select.', '_ev_charge_mode'],
-  ev_vehicle_override: ['select.', '_ev_vehicle_selection'],
-  ev_boost_amps: ['number.', '_ev_boost_charge_current'],
-  ev_solar_buffer_soc: ['number.', '_ev_solar_house_battery_buffer'],
-  ev_phase_limit_kw: ['number.', '_ev_per_phase_overload_limit'],
-  ev1_target_soc: ['number.', '_ev_vehicle_1_target_soc'],
-  ev2_target_soc: ['number.', '_ev_vehicle_2_target_soc'],
-  ev_status_sensor: ['sensor.', '_ev_charging_status'],
-  ev_detected_vehicle: ['sensor.', '_ev_detected_vehicle'],
-  ev_session_cost: ['sensor.', '_ev_session_cost'],
-  ev_iog_smart_hours: ['sensor.', '_ev_iog_smart_hours_used'],
+  ev_automation_enable: ['switch.', ['_ev_automation_enable']],
+  ev_display_control: ['switch.', ['_evcs_display_control']],
+  ev_allow_iog_solar: ['switch.', ['_ev_allow_solar_on_smart_tariff_car', '_ev_allow_solar_on_iog_car']],
+  ev_mode: ['select.', ['_ev_charge_mode']],
+  ev_vehicle_override: ['select.', ['_ev_vehicle_selection']],
+  ev_boost_amps: ['number.', ['_ev_boost_charge_current']],
+  ev_solar_buffer_soc: ['number.', ['_ev_solar_house_battery_buffer']],
+  ev_phase_limit_kw: ['number.', ['_ev_per_phase_overload_limit']],
+  ev1_target_soc: ['number.', ['_ev_vehicle_1_target_soc']],
+  ev2_target_soc: ['number.', ['_ev_vehicle_2_target_soc']],
+  ev_status_sensor: ['sensor.', ['_ev_charging_status']],
+  ev_detected_vehicle: ['sensor.', ['_ev_detected_vehicle']],
+  ev_session_cost: ['sensor.', ['_ev_session_cost']],
+  ev_iog_smart_hours: ['sensor.', ['_ev_iog_smart_hours_used']],
 };
 
 export const HOUR_NAMES = [
@@ -264,15 +264,19 @@ export class GridIQBaseElement extends HTMLElement {
     const spec = ENTITY_FALLBACK_SUFFIXES[key];
     if (!spec || !this._hass || !this._hass.states) return '';
 
-    const [prefix, suffix] = spec;
+    const [prefix, rawSuffixes] = spec;
+    const suffixes = Array.isArray(rawSuffixes) ? rawSuffixes : [rawSuffixes];
     const allIds = Object.keys(this._hass.states);
-    const match =
-      allIds.find((id) => id.startsWith(prefix) && id.includes('gridiq') && id.endsWith(suffix)) ||
-      allIds.find((id) => id.startsWith(prefix) && id.endsWith(suffix));
 
-    if (match) {
-      this._config.entities[key] = match;
-      return match;
+    for (let i = 0; i < suffixes.length; i++) {
+      const suffix = suffixes[i];
+      const match =
+        allIds.find((id) => id.startsWith(prefix) && id.includes('gridiq') && id.endsWith(suffix)) ||
+        allIds.find((id) => id.startsWith(prefix) && id.endsWith(suffix));
+      if (match) {
+        this._config.entities[key] = match;
+        return match;
+      }
     }
     return '';
   }
@@ -588,13 +592,14 @@ export class GridIQBaseElement extends HTMLElement {
       :host {
         display: block;
         width: 100%;
+        max-width: 100%;
         height: auto;
         margin-bottom: 16px;
         container-type: inline-size;
         font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
         color: var(--primary-text-color, #f1f3f5);
       }
-      * { box-sizing: border-box; }
+      *, *::before, *::after { box-sizing: border-box; }
       .card {
         background: var(--ha-card-background, var(--card-background-color, #16181d));
         border: 1px solid rgba(255, 255, 255, 0.08);
@@ -602,7 +607,28 @@ export class GridIQBaseElement extends HTMLElement {
         padding: 18px 20px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
         width: 100%;
+        max-width: 100%;
         height: auto;
+        overflow-x: hidden;
+      }
+      .card-body,
+      .live-layout,
+      .live-left,
+      .live-right,
+      .hero-card,
+      .stats-grid,
+      .stats-grid-4,
+      .stat-tile,
+      .cal-strip,
+      .brain-card,
+      .chart-card,
+      .vm-card,
+      .toggle-card,
+      .ctrl-box,
+      .ledger-strip,
+      .ledger-box {
+        min-width: 0;
+        max-width: 100%;
       }
       .header {
         display: flex;
@@ -619,6 +645,7 @@ export class GridIQBaseElement extends HTMLElement {
         font-size: 19px;
         font-weight: 700;
         letter-spacing: -0.3px;
+        min-width: 0;
       }
       .brand-badge {
         width: 30px;
@@ -631,6 +658,7 @@ export class GridIQBaseElement extends HTMLElement {
         font-size: 14px;
         font-weight: 800;
         color: #fff;
+        flex-shrink: 0;
       }
       .brand-badge-thermal {
         background: linear-gradient(135deg, #FF7043, #FFB300);
@@ -645,6 +673,7 @@ export class GridIQBaseElement extends HTMLElement {
         border-radius: 10px;
         gap: 2px;
         flex-wrap: wrap;
+        max-width: 100%;
       }
       .tab-btn {
         background: transparent;
@@ -705,10 +734,10 @@ export class GridIQBaseElement extends HTMLElement {
       .var-neutral { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); }
 
       /* Responsive Wide Layout */
-      .live-layout { display: grid; grid-template-columns: 1fr; gap: 14px; }
+      .live-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
       .live-right { display: flex; flex-direction: column; gap: 12px; }
       @container (min-width: 740px) {
-        .live-layout { grid-template-columns: 1fr 1.18fr; align-items: stretch; }
+        .live-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr); align-items: stretch; }
       }
       .solar-controls-stack { display: flex; flex-direction: column; gap: 10px; }
 
@@ -722,10 +751,12 @@ export class GridIQBaseElement extends HTMLElement {
         border-radius: 12px;
         border: 1px solid rgba(255,255,255,0.12);
         cursor: pointer;
+        min-width: 0;
       }
+      .alert-body { min-width: 0; }
       .alert-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
       .alert-title { font-size: 13px; font-weight: 600; }
-      .alert-sub { font-size: 11.5px; opacity: 0.78; margin-top: 2px; }
+      .alert-sub { font-size: 11.5px; opacity: 0.78; margin-top: 2px; word-break: break-word; }
       .alert-red { background: rgba(211, 47, 47, 0.16); border-color: rgba(244, 67, 54, 0.6); }
       .alert-red .alert-dot { background: #FF5252; box-shadow: 0 0 8px #FF5252; }
       .alert-cyan { background: rgba(2, 136, 209, 0.16); border-color: rgba(41, 182, 246, 0.6); }
@@ -747,7 +778,7 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .hero-offgrid { border-color: rgba(171, 71, 188, 0.65); box-shadow: 0 0 20px rgba(171, 71, 188, 0.18); }
       .hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; flex-wrap: wrap; }
-      .hero-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .hero-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
       .hero-eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 0.8px; opacity: 0.55; }
       .hero-soc { font-size: 32px; font-weight: 700; letter-spacing: -0.6px; margin-top: 2px; }
       .hero-kwh { font-size: 14px; font-weight: 400; opacity: 0.6; }
@@ -802,7 +833,7 @@ export class GridIQBaseElement extends HTMLElement {
         font-size: 11.5px;
         opacity: 0.82;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: 6px 10px;
       }
       .tick-legend { display: inline-flex; align-items: center; gap: 5px; }
       .tick-swatch { display: inline-block; width: 3px; height: 11px; border-radius: 2px; }
@@ -908,7 +939,7 @@ export class GridIQBaseElement extends HTMLElement {
       .cal-mon { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.72; }
       .cal-div { width: 2px; height: 34px; border-radius: 2px; background: rgba(66, 165, 245, 0.55); flex-shrink: 0; }
       .cal-strip-live .cal-div { background: #00E5FF; }
-      .cal-body { flex: 1; min-width: 0; }
+      .cal-body { flex: 1; min-width: 0; overflow: hidden; }
       .cal-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .cal-title { font-size: 12.5px; font-weight: 600; }
       .cal-sub { font-size: 11px; opacity: 0.7; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -917,10 +948,10 @@ export class GridIQBaseElement extends HTMLElement {
       .cal-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; }
 
       /* 2x2 & 4-Up Stat Tiles */
-      .stats-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 12px; }
-      .stats-grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; margin-bottom: 12px; }
+      .stats-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+      .stats-grid-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
       @container (min-width: 640px) {
-        .stats-grid-4 { grid-template-columns: repeat(4, 1fr); }
+        .stats-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       }
       .stat-tile {
         position: relative;
@@ -932,7 +963,7 @@ export class GridIQBaseElement extends HTMLElement {
       .tile-purple { border-color: rgba(171, 71, 188, 0.5); background: rgba(171, 71, 188, 0.07); }
       .stat-label { font-size: 10px; font-weight: 700; letter-spacing: 0.7px; opacity: 0.55; }
       .stat-val { font-size: 19px; font-weight: 700; margin: 4px 0 3px 0; }
-      .stat-sub { font-size: 11.5px; opacity: 0.72; line-height: 1.3; }
+      .stat-sub { font-size: 11.5px; opacity: 0.72; line-height: 1.3; word-break: break-word; }
 
       /* Room Zone Strip */
       .room-strip { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -963,11 +994,11 @@ export class GridIQBaseElement extends HTMLElement {
         transition: background 0.2s;
       }
       .brain-card:hover { background: rgba(255, 255, 255, 0.07); }
-      .brain-icon { font-size: 20px; }
-      .brain-text { flex: 1; }
-      .brain-title { font-size: 13.5px; font-weight: 600; }
-      .brain-sub { font-size: 11.5px; opacity: 0.68; margin-top: 2px; }
-      .brain-arrow { font-size: 20px; opacity: 0.5; }
+      .brain-icon { font-size: 20px; flex-shrink: 0; }
+      .brain-text { flex: 1; min-width: 0; }
+      .brain-title { font-size: 13.5px; font-weight: 600; word-break: break-word; }
+      .brain-sub { font-size: 11.5px; opacity: 0.68; margin-top: 2px; word-break: break-word; }
+      .brain-arrow { font-size: 20px; opacity: 0.5; flex-shrink: 0; }
 
       /* Proportional SVG Charts */
       .chart-card {
@@ -984,7 +1015,7 @@ export class GridIQBaseElement extends HTMLElement {
         gap: 6px;
         margin-bottom: 8px;
       }
-      .chart-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .chart-title-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
       .pace-pills { display: flex; gap: 6px; flex-wrap: wrap; }
       .chart-title { font-size: 12.5px; font-weight: 600; opacity: 0.9; }
       .chart-legend { display: flex; gap: 9px; font-size: 10px; opacity: 0.78; flex-wrap: wrap; }
@@ -1010,7 +1041,7 @@ export class GridIQBaseElement extends HTMLElement {
       @container (min-width: 540px) { .rates-cols { column-count: 3; } }
       .rate-row {
         display: grid;
-        grid-template-columns: 44px 1fr;
+        grid-template-columns: 44px minmax(0, 1fr);
         align-items: center;
         background: rgba(255, 255, 255, 0.025);
         border: 1px solid rgba(255, 255, 255, 0.06);
@@ -1080,7 +1111,7 @@ export class GridIQBaseElement extends HTMLElement {
       .rate-leg-item { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
 
       /* Agenda & Tables */
-      .ledger-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+      .ledger-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
       .ledger-box {
         background: rgba(255, 255, 255, 0.03);
         border: 1px solid rgba(255, 255, 255, 0.07);
@@ -1105,7 +1136,7 @@ export class GridIQBaseElement extends HTMLElement {
         cursor: pointer;
       }
       .seg-btn.active { background: rgba(255,255,255,0.14); color: #fff; }
-      .table-wrap { width: 100%; overflow-x: hidden; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
+      .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
       .agenda-table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
       .agenda-table th {
         text-align: left;
@@ -1291,7 +1322,7 @@ export class GridIQBaseElement extends HTMLElement {
         font-size: 12.5px;
       }
 
-      .stepper { display: grid; grid-template-columns: 32px 1fr 32px; gap: 6px; align-items: center; }
+      .stepper { display: grid; grid-template-columns: 32px minmax(0, 1fr) 32px; gap: 6px; align-items: center; }
       .step-btn {
         height: 32px;
         border-radius: 8px;
@@ -1339,7 +1370,7 @@ export class GridIQBaseElement extends HTMLElement {
       .vm-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap; }
       .vm-title { font-size: 13px; font-weight: 600; }
       .vm-sub { font-size: 11.5px; opacity: 0.7; margin-top: 2px; }
-      .vm-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+      .vm-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
       .vm-tile {
         display: flex;
         flex-direction: column;
@@ -1387,9 +1418,9 @@ export class GridIQBaseElement extends HTMLElement {
       .vm-soc-pill-manual { background: rgba(255, 179, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.55); }
       .vm-soc-ctrl { min-width: 115px; }
 
-      .slider-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+      .slider-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; }
       .slider-top .ctrl-label { margin-bottom: 0; }
-      .slider-val { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .slider-val { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
       input[type="range"] { width: 100%; accent-color: #29B6F6; cursor: pointer; }
       .actions-row-5 { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; }
       .act-btn {
@@ -1410,6 +1441,17 @@ export class GridIQBaseElement extends HTMLElement {
       .act-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.24); }
       .act-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; flex-shrink: 0; }
       .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: #69F0AE; }
+
+      /* Mobile / Narrow Viewport Safeguards */
+      @container (max-width: 440px) {
+        .card { padding: 14px 12px; border-radius: 14px; }
+        .tab-btn { padding: 6px 10px; font-size: 12px; }
+        .hero-soc { font-size: 26px; }
+        .stats-grid { grid-template-columns: minmax(0, 1fr); }
+        .ledger-strip { grid-template-columns: minmax(0, 1fr); }
+        .vm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .cal-sub { white-space: normal; word-break: break-word; }
+      }
 
       /* Colors */
       .amber { color: #FFC107; }
