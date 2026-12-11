@@ -30,6 +30,8 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     default_on: bool = False
     requires_hp: bool = False
     requires_ev: bool = False
+    requires_island_mode: bool = False
+    requires_display_lock: bool = False
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
     trigger_ev: bool = False
@@ -50,6 +52,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:transmission-tower-off",
         control_key="off_grid_idle_enable",
         default_on=False,
+        requires_island_mode=True,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
@@ -103,11 +106,12 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         control_key="ev_display_control",
         default_on=True,
         requires_ev=True,
+        requires_display_lock=True,
         trigger_ev=True,
     ),
     GridIQSwitchDescription(
         key="ev_allow_iog_solar",
-        name="EV Allow Solar on IOG Car",
+        name="EV Allow Solar on Smart-Tariff Car",
         icon="mdi:solar-power-variant",
         control_key="ev_allow_iog_solar",
         default_on=True,
@@ -171,6 +175,8 @@ async def async_setup_entry(
         for desc in SWITCHES
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        and (not desc.requires_display_lock or coordinator.supports_display_lock)
     ]
     async_add_entities(entities)
 
@@ -200,6 +206,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         """Keep EVCS Display Control synced with live Modbus Reg 5050 read-back."""
         if (
             self.entity_description.key == "ev_display_control"
+            and self.coordinator.supports_display_lock
             and time.monotonic() >= self._display_hold_until
         ):
             live_disp = read_evcs_display_control(self.coordinator)
@@ -211,7 +218,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
     async def async_added_to_hass(self) -> None:
         """Restore previous switch state on Home Assistant restart."""
         await super().async_added_to_hass()
-        if self.entity_description.key == "ev_display_control":
+        if (
+            self.entity_description.key == "ev_display_control"
+            and self.coordinator.supports_display_lock
+        ):
             live_disp = read_evcs_display_control(self.coordinator)
             if live_disp is not None:
                 self._attr_is_on = live_disp
@@ -228,7 +238,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self._attr_is_on = True
         self.coordinator.controls[self.entity_description.control_key] = True
 
-        if self.entity_description.key == "ev_display_control":
+        if (
+            self.entity_description.key == "ev_display_control"
+            and self.coordinator.supports_display_lock
+        ):
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
 
@@ -245,12 +258,18 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self._attr_is_on = False
         self.coordinator.controls[self.entity_description.control_key] = False
 
-        if self.entity_description.key == "ev_display_control":
+        if (
+            self.entity_description.key == "ev_display_control"
+            and self.coordinator.supports_display_lock
+        ):
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, False)
-        elif self.entity_description.key == "ev_automation_enable":
+        elif (
+            self.entity_description.key == "ev_automation_enable"
+            and self.coordinator.supports_display_lock
+        ):
             # EV Big Red Button OFF: unlock physical touchscreen (Reg 5050 -> 1)
-            # so manual Victron app & display control works immediately (no battery effect).
+            # so manual charger app & display control works immediately.
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
             self.coordinator.controls["ev_display_control"] = True
