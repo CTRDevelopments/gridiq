@@ -38,6 +38,7 @@ from .const import (
     DEFAULT_HP_MAX_OUTPUT_KW,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
     DEFAULT_MAX_CHARGE_RATE_KW,
+    DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_MIN_TARGET_SOC,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_OPT_WEIGHT_EXPORT,
@@ -66,6 +67,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
     trigger_ev: bool = False
+    trigger_thermal: bool = False
 
 
 NUMBERS: tuple[GridIQNumberDescription, ...] = (
@@ -92,6 +94,20 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="min_target_soc",
         default_value=DEFAULT_MIN_TARGET_SOC,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
+        key="max_grid_charge_soc",
+        name="Max Grid Charge SoC",
+        icon="mdi:battery-charging-90",
+        native_min_value=80.0,
+        native_max_value=100.0,
+        native_step=1.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="max_grid_charge_soc",
+        default_value=DEFAULT_MAX_GRID_CHARGE_SOC,
+        trigger_simulation=True,
         trigger_dispatch=True,
     ),
     GridIQNumberDescription(
@@ -484,6 +500,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         control_key="design_htc",
         default_value=DEFAULT_DESIGN_HTC,
         requires_hp=True,
+        trigger_thermal=True,
     ),
 )
 
@@ -539,6 +556,11 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
         self._attr_native_value = float(value)
         self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
         self.async_write_ha_state()
+        if self.entity_description.trigger_thermal and self.coordinator.heat_pump_enabled:
+            await self.coordinator.async_predict_heatpump_load()
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
+            return
         if self.entity_description.trigger_simulation:
             await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
