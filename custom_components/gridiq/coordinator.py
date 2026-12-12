@@ -1189,6 +1189,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        # Daily 16:30 fallback retry if Octopus published next-day Agile rates late
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_kraken_retry_jobs, hour=16, minute=30, second=0
+            )
+        )
+
         # Dynamic Pre-Off-Peak (-15 min) & Post-Off-Peak (+6 min) triggers
         offpeak_windows = get_offpeak_windows(self)
         pre_times: set[tuple[int, int]] = set()
@@ -1389,6 +1396,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.hass.async_create_task(self._async_kraken_publish_cycle())
 
     @callback
+    def _handle_kraken_retry_jobs(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_kraken_retry_cycle())
+
+    @callback
     def _handle_morning_jobs(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_morning_cycle())
 
@@ -1455,6 +1466,34 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.data.get("simulator_attrs", {}).get("test_override_active", False):
             return
         _LOGGER.info("GridIQ 16:08 Tariff Refresh: fetching confirmed next-day Kraken rates")
+        await self.async_refresh_tariffs(force=True)
+        await self.async_calculate_overnight_target()
+        await self.async_run_tariff_simulation()
+        await self.async_run_dispatcher()
+        self.async_set_updated_data(self.data)
+
+    async def _async_kraken_retry_cycle(self) -> None:
+        """Retry Kraken fetch at 16:30 only if any dynamic tariff still lacks tomorrow's rates."""
+        if self.data.get("simulator_attrs", {}).get("test_override_active", False):
+            return
+        comps = self.data.get("tariff_comparisons") or {}
+        missing_tomorrow = False
+        for comp in comps.values():
+            if not isinstance(comp, dict):
+                continue
+            if comp.get("import_is_dynamic") and not any(
+                (comp.get("confirmed_import_mask") or [])[48:96]
+            ):
+                missing_tomorrow = True
+                break
+            if comp.get("export_is_dynamic") and not any(
+                (comp.get("confirmed_export_mask") or [])[48:96]
+            ):
+                missing_tomorrow = True
+                break
+        if not missing_tomorrow:
+            return
+        _LOGGER.info("GridIQ 16:30 Retry: next-day dynamic rates still pending; re-fetching Kraken")
         await self.async_refresh_tariffs(force=True)
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
