@@ -14,7 +14,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DEFAULT_WEEKLY_BALANCE_ENABLED, DOMAIN
+from .const import (
+    DEFAULT_MANUAL_RATE_OVERRIDE,
+    DEFAULT_WEEKLY_BALANCE_ENABLED,
+    DOMAIN,
+)
 from .coordinator import GridIQCoordinator
 from .engines.inverter_adapter import (
     read_evcs_display_control,
@@ -32,6 +36,8 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_ev: bool = False
     requires_island_mode: bool = False
     requires_display_lock: bool = False
+    trigger_billing: bool = False
+    trigger_overnight: bool = False
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
     trigger_ev: bool = False
@@ -79,6 +85,18 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:battery-check",
         control_key="weekly_balance_enabled",
         default_on=DEFAULT_WEEKLY_BALANCE_ENABLED,
+        trigger_overnight=True,
+        trigger_simulation=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="manual_rate_override",
+        name="Manual Active Rate Override",
+        icon="mdi:cash-edit",
+        control_key="manual_rate_override",
+        default_on=DEFAULT_MANUAL_RATE_OVERRIDE,
+        trigger_billing=True,
+        trigger_overnight=True,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
@@ -88,6 +106,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:battery-sync",
         control_key="apply_learned_battery",
         default_on=False,
+        trigger_overnight=True,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
@@ -242,6 +261,21 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self._attr_is_on = last_state.state == STATE_ON
         self.coordinator.controls[self.entity_description.control_key] = self._attr_is_on
 
+    async def _async_apply_post_toggle(self) -> None:
+        """Run downstream billing, planner, simulation, and dispatch hooks."""
+        desc = self.entity_description
+        if desc.trigger_billing:
+            self.coordinator._billing_rates_cache = None
+            await self.coordinator.async_update_billing(settle_previous_rates=True)
+        if desc.trigger_overnight:
+            await self.coordinator.async_calculate_overnight_target()
+        if desc.trigger_simulation:
+            await self.coordinator.async_run_tariff_simulation()
+        if desc.trigger_dispatch:
+            await self.coordinator.async_run_dispatcher()
+        if desc.trigger_ev:
+            await self.coordinator.async_run_ev_controller()
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         self._attr_is_on = True
@@ -255,12 +289,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await write_evcs_display_control(self.coordinator, True)
 
         self.async_write_ha_state()
-        if self.entity_description.trigger_simulation:
-            await self.coordinator.async_run_tariff_simulation()
-        if self.entity_description.trigger_dispatch:
-            await self.coordinator.async_run_dispatcher()
-        if self.entity_description.trigger_ev:
-            await self.coordinator.async_run_ev_controller()
+        await self._async_apply_post_toggle()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
@@ -277,16 +306,9 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self.entity_description.key == "ev_automation_enable"
             and self.coordinator.supports_display_lock
         ):
-            # EV Big Red Button OFF: unlock physical touchscreen (Reg 5050 -> 1)
-            # so manual charger app & display control works immediately.
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
             self.coordinator.controls["ev_display_control"] = True
 
         self.async_write_ha_state()
-        if self.entity_description.trigger_simulation:
-            await self.coordinator.async_run_tariff_simulation()
-        if self.entity_description.trigger_dispatch:
-            await self.coordinator.async_run_dispatcher()
-        if self.entity_description.trigger_ev:
-            await self.coordinator.async_run_ev_controller()
+        await self._async_apply_post_toggle()
