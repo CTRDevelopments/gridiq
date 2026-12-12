@@ -20,12 +20,19 @@ from .helpers import (
     get_active_offpeak_span,
     get_next_offpeak_start,
     get_offpeak_windows,
+    is_dt_in_offpeak,
 )
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+_FIXED_DHW_SLOTS: dict[str, tuple[int, float, str]] = {
+    "Morning (06:00)": (6, 2.8, "Heat Pump (Scheduled 06:00)"),
+    "Midday (13:00)": (13, 4.0, "Heat Pump (Scheduled 13:00)"),
+    "Evening (17:00)": (17, 3.2, "Heat Pump (Scheduled 17:00)"),
+}
 
 
 def _resolve_offpeak_dhw_start(
@@ -54,7 +61,7 @@ def _resolve_offpeak_dhw_start(
 
 
 async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
-    """Compare Heat Pump Night, Heat Pump Day, and optional Solar Diverter DHW costs."""
+    """Compare Heat Pump / Diverter DHW costs or model an autonomous DHW timer schedule."""
     controls = coordinator.controls
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
@@ -63,13 +70,46 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL))
     )
 
+    schedule_mode = str(controls.get("hp_dhw_schedule", "Auto (Optimizer)"))
     vol_liters = float(controls.get("dhw_volume", 300.0))
     target_temp = float(controls.get("dhw_setpoint", 50.0))
-    current_temp = (
-        telemetry.dhw_temp_c
-        if telemetry.dhw_temp_c is not None
-        else coordinator.get_float(CONF_DHW_CYLINDER_TEMP, 35.0)
+
+    has_cylinder_sensor = telemetry.dhw_temp_c is not None
+    if has_cylinder_sensor and telemetry.dhw_temp_c is not None:
+        current_temp = telemetry.dhw_temp_c
+    else:
+        fallback_temp = min(35.0, max(20.0, target_temp - 15.0))
+        current_temp = (
+            coordinator.get_float(CONF_DHW_CYLINDER_TEMP, fallback_temp)
+            if coordinator.get_entity_id(CONF_DHW_CYLINDER_TEMP)
+            else fallback_temp
+        )
+
+    diverter_available = caps.supports_diverter_boost or bool(
+        coordinator.config.get(CONF_EDDI_POWER)
     )
+    prev_attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+
+    # Separate / gas / immersion-only water heating: exclude DHW from heat pump load
+    if schedule_mode == "None / Separate":
+        attrs: dict[str, Any] = {
+            "winning_strategy": "None / Separate Water Heater",
+            "target_start_time": "",
+            "thermal_energy_req_kwh": 0.0,
+            "expected_elec_kwh": 0.0,
+            "expected_duration_mins": 0,
+            "cylinder_temp_c": round(current_temp, 1) if has_cylinder_sensor else None,
+            "has_cylinder_sensor": has_cylinder_sensor,
+            "cylinder_temp_modelled": not has_cylinder_sensor,
+            "dhw_schedule_mode": schedule_mode,
+            "diverter_available": diverter_available,
+            "heatpump_backend": adapter.adapter_id,
+            "supports_dhw_boost": caps.supports_dhw_boost,
+        }
+        coordinator.data["dhw_result"] = "£0.00"
+        coordinator.data["dhw_result_attrs"] = attrs
+        return
+
     hp_power_kw = max(
         1.0,
         float(controls.get("hp_max_output", profile.max_output_kw))
@@ -94,41 +134,61 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
     cop_night = 2.5
     cop_day = 4.0
     offpeak_start_str = _resolve_offpeak_dhw_start(coordinator, duration_mins)
+    now = dt_util.now().replace(tzinfo=None)
+    offpeak_windows = get_offpeak_windows(coordinator)
 
-    options: dict[str, dict[str, Any]] = {
-        "Heat Pump (Off-Peak Tariff)": {
-            "cost": (thermal_kwh / cop_night) * buy_gbp,
+    if schedule_mode == "Off-Peak (Night)":
+        elec_kwh = thermal_kwh / cop_night
+        winner = "Heat Pump (Scheduled Off-Peak)"
+        win_data = {
+            "cost": elec_kwh * buy_gbp,
             "time": offpeak_start_str,
-            "elec_kwh": thermal_kwh / cop_night,
-        },
-        "Heat Pump (Day / Battery)": {
-            "cost": (thermal_kwh / cop_day) * exp_gbp,
-            "time": "13:00:00",
-            "elec_kwh": thermal_kwh / cop_day,
-        },
-    }
-
-    diverter_available = caps.supports_diverter_boost or bool(
-        coordinator.config.get(CONF_EDDI_POWER)
-    )
-    if diverter_available:
-        options["Solar Diverter (Eddi)"] = {
-            "cost": thermal_kwh * exp_gbp,
-            "time": "10:00:00",
-            "elec_kwh": 0.0,
+            "elec_kwh": elec_kwh,
         }
+    elif schedule_mode in _FIXED_DHW_SLOTS:
+        slot_hr, slot_cop, slot_label = _FIXED_DHW_SLOTS[schedule_mode]
+        slot_dt = now.replace(hour=slot_hr, minute=0, second=0, microsecond=0)
+        slot_rate = buy_gbp if is_dt_in_offpeak(slot_dt, offpeak_windows) else exp_gbp
+        elec_kwh = thermal_kwh / slot_cop
+        winner = slot_label
+        win_data = {
+            "cost": elec_kwh * slot_rate,
+            "time": f"{slot_hr:02d}:00:00",
+            "elec_kwh": elec_kwh,
+        }
+    else:
+        options: dict[str, dict[str, Any]] = {
+            "Heat Pump (Off-Peak Tariff)": {
+                "cost": (thermal_kwh / cop_night) * buy_gbp,
+                "time": offpeak_start_str,
+                "elec_kwh": thermal_kwh / cop_night,
+            },
+            "Heat Pump (Day / Battery)": {
+                "cost": (thermal_kwh / cop_day) * exp_gbp,
+                "time": "13:00:00",
+                "elec_kwh": thermal_kwh / cop_day,
+            },
+        }
+        if diverter_available:
+            options["Solar Diverter (Eddi)"] = {
+                "cost": thermal_kwh * exp_gbp,
+                "time": "10:00:00",
+                "elec_kwh": 0.0,
+            }
 
-    winner = min(options.keys(), key=lambda k: options[k]["cost"])
-    win_data = options[winner]
+        winner = min(options.keys(), key=lambda k: options[k]["cost"])
+        win_data = options[winner]
 
-    prev_attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
-    attrs: dict[str, Any] = {
+    attrs = {
         "winning_strategy": winner,
         "target_start_time": win_data["time"],
         "thermal_energy_req_kwh": round(thermal_kwh, 2),
         "expected_elec_kwh": round(win_data["elec_kwh"], 3),
         "expected_duration_mins": duration_mins,
         "cylinder_temp_c": round(current_temp, 1),
+        "has_cylinder_sensor": has_cylinder_sensor,
+        "cylinder_temp_modelled": not has_cylinder_sensor,
+        "dhw_schedule_mode": schedule_mode,
         "diverter_available": diverter_available,
         "heatpump_backend": adapter.adapter_id,
         "supports_dhw_boost": caps.supports_dhw_boost,
