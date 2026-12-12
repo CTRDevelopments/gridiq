@@ -14,6 +14,7 @@ from ..adapters.base import (
     InverterIntent,
     InverterIntentType,
 )
+from ..adapters.tariffs.base_tariff import ResolvedTariffRates
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_BATTERY_SOC,
@@ -25,6 +26,7 @@ from ..const import (
     CONF_SOLCAST_TOMORROW,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
@@ -100,6 +102,74 @@ def _snap_soc_5pct(soc_pct: float) -> int:
     return _snap_soc(soc_pct, step_pct=5)
 
 
+def _get_active_sim_schedules(
+    sim_attrs: dict[str, Any],
+) -> tuple[list[Any], list[Any], list[Any], list[Any], list[Any]]:
+    """Return (export_sched, charge_sched, soc_traj, plan_today, plan_tomorrow)."""
+    exp_sched = list(
+        sim_attrs.get("active_export_sched") or sim_attrs.get("t3_export_sched") or []
+    )
+    chg_sched = list(
+        sim_attrs.get("active_charge_sched") or sim_attrs.get("t3_charge_sched") or []
+    )
+    soc_traj = list(sim_attrs.get("active_soc") or sim_attrs.get("t3_soc") or [])
+    plan_today = list(sim_attrs.get("active_plan") or sim_attrs.get("t3_plan") or [])
+    plan_tomorrow = list(
+        sim_attrs.get("active_plan_tomorrow") or sim_attrs.get("t3_plan_tomorrow") or []
+    )
+    return exp_sched, chg_sched, soc_traj, plan_today, plan_tomorrow
+
+
+def _get_active_tariff_rates(coordinator: GridIQCoordinator) -> ResolvedTariffRates | None:
+    """Return the active pairing's ResolvedTariffRates if available."""
+    raw = coordinator.data.get("active_tariff_rates")
+    return raw if isinstance(raw, ResolvedTariffRates) else None
+
+
+def _get_tariff_offpeak_span(
+    coordinator: GridIQCoordinator, now: datetime.datetime
+) -> tuple[bool, tuple[datetime.datetime, datetime.datetime] | None, datetime.datetime | None]:
+    """Return (is_offpeak_now, active_span, next_offpeak_start) using active tariff or config windows."""
+    rates = _get_active_tariff_rates(coordinator)
+    if (
+        rates is not None
+        and rates.pairing_id != "custom_manual"
+        and not rates.import_is_dynamic
+        and len(rates.offpeak_mask) >= 96
+    ):
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        slot_idx = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
+        mask = rates.offpeak_mask
+
+        if mask[slot_idx]:
+            s_i = slot_idx
+            while s_i > 0 and mask[s_i - 1]:
+                s_i -= 1
+            e_i = slot_idx + 1
+            while e_i < 96 and mask[e_i]:
+                e_i += 1
+            span_start = midnight + datetime.timedelta(minutes=30 * s_i)
+            span_end = midnight + datetime.timedelta(minutes=30 * e_i)
+            next_start = None
+            for k in range(e_i, 96):
+                if mask[k]:
+                    next_start = midnight + datetime.timedelta(minutes=30 * k)
+                    break
+            return True, (span_start, span_end), next_start
+
+        next_start = None
+        for k in range(slot_idx + 1, 96):
+            if mask[k]:
+                next_start = midnight + datetime.timedelta(minutes=30 * k)
+                break
+        return False, None, next_start
+
+    windows = get_offpeak_windows(coordinator)
+    active_span = get_active_offpeak_span(now, windows)
+    next_start = get_next_offpeak_start(now, windows, max_lookahead_hours=48)
+    return active_span is not None, active_span, next_start
+
+
 def _get_upcoming_on_grid_reason(
     coordinator: GridIQCoordinator,
     now: datetime.datetime,
@@ -121,47 +191,33 @@ def _get_upcoming_on_grid_reason(
     if next_slot_floor <= current_slot_floor:
         return ""
 
-    # 2. Upcoming configured off-peak charging window
-    offpeak_windows = get_offpeak_windows(coordinator)
-    if (not is_dt_in_offpeak(current_slot_floor, offpeak_windows)) and is_dt_in_offpeak(
-        next_slot_floor, offpeak_windows
-    ):
+    # 2. Upcoming off-peak window (from active tariff pairing or configured windows)
+    now_op, _, _ = _get_tariff_offpeak_span(coordinator, current_slot_floor)
+    next_op, _, _ = _get_tariff_offpeak_span(coordinator, next_slot_floor)
+    if (not now_op) and next_op:
         return f"Pre-Connect: Off-Peak Window Starting ({next_slot_floor.strftime('%H:%M')})"
 
-    # 3. Upcoming Agile export or daytime peak charge slot (skip during replay tests)
+    # 3. Upcoming DP-scheduled export or charge slot (skip during replay tests)
     sim_attrs = coordinator.data.get("simulator_attrs", {})
     if sim_attrs.get("test_override_active", False):
         return ""
 
-    controls = coordinator.controls
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
-    use_agile = (
-        "Agile Output" in active_strategy
-        or "Agile Export" in active_strategy
-        or "Pure Agile" in active_strategy
-    )
-    if not use_agile:
-        return ""
-
-    is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-    exp_key = "t2_export_sched" if is_pure_agile else "t3_export_sched"
-    chg_key = "t2_charge_sched" if is_pure_agile else "t3_charge_sched"
+    exp_sched, chg_sched, _, _, _ = _get_active_sim_schedules(sim_attrs)
     next_slot_ms = int(next_slot_dt.timestamp() * 1000)
 
-    for pt in sim_attrs.get(exp_key, []):
+    for pt in exp_sched:
         if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) <= -0.5:
             return (
                 f"Pre-Connect: Scheduled {abs(float(pt[1])):.1f}kW Export "
                 f"at {next_slot_floor.strftime('%H:%M')}"
             )
 
-    if is_pure_agile or bool(controls.get("peak_arbitrage_topup", False)):
-        for pt in sim_attrs.get(chg_key, []):
-            if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) >= 0.5:
-                return (
-                    f"Pre-Connect: Scheduled {float(pt[1]):.1f}kW Charge "
-                    f"at {next_slot_floor.strftime('%H:%M')}"
-                )
+    for pt in chg_sched:
+        if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) >= 0.5:
+            return (
+                f"Pre-Connect: Scheduled {float(pt[1]):.1f}kW Charge "
+                f"at {next_slot_floor.strftime('%H:%M')}"
+            )
 
     return ""
 
@@ -240,21 +296,10 @@ def _describe_active_charge_horizon(
 def _describe_next_scheduled_slot(
     coordinator: GridIQCoordinator, now: datetime.datetime
 ) -> str:
-    """Return a concise description of the next planned export/charge slot or off-peak window."""
+    """Return a concise description of the next DP-planned export/charge slot or off-peak window."""
     sim_attrs = coordinator.data.get("simulator_attrs", {})
-    controls = coordinator.controls
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
-    use_agile = (
-        "Agile Output" in active_strategy
-        or "Agile Export" in active_strategy
-        or "Pure Agile" in active_strategy
-    )
-
-    if use_agile and not sim_attrs.get("test_override_active", False):
-        is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-        plan_key = "t2_plan" if is_pure_agile else "t3_plan"
-        today_rows = list(sim_attrs.get(plan_key, []) or [])
-        tomorrow_rows = list(sim_attrs.get(f"{plan_key}_tomorrow", []) or [])
+    if not sim_attrs.get("test_override_active", False):
+        _, _, _, today_rows, tomorrow_rows = _get_active_sim_schedules(sim_attrs)
         midnight_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
         now_ms = int(now.timestamp() * 1000)
 
@@ -278,9 +323,10 @@ def _describe_next_scheduled_slot(
                 exp_p = float(row.get("export_p") or 0.0)
                 return f"next export {kw:.1f} kW at {time_lbl} ({exp_p:.1f}p)"
             if state_icon == "📥" and kw > 0.1 and time_lbl:
-                return f"next charge {kw:.1f} kW at {time_lbl}"
+                imp_p = float(row.get("import_p") or 0.0)
+                return f"next charge {kw:.1f} kW at {time_lbl} ({imp_p:.1f}p)"
 
-    next_op = get_next_offpeak_start(now, get_offpeak_windows(coordinator), max_lookahead_hours=48)
+    _, _, next_op = _get_tariff_offpeak_span(coordinator, now)
     if next_op is not None:
         return f"Off-Peak at {next_op.strftime('%H:%M')}"
     return ""
@@ -468,8 +514,6 @@ async def async_write_manual_vebus_mode(
             coordinator, mode_int, f"Manual Override ({mode_label})"
         )
 
-        # Pause automated dispatching without running Safe Park so the 5-min loop
-        # does not overwrite the user's manual VE.Bus selection.
         coordinator.controls["dispatcher_enable"] = False
         coordinator.controls["ess_mode"] = "Stop"
         coordinator._kill_switch_parked = True
@@ -570,11 +614,12 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
-    """Evaluate operating mode, tariffs, battery state, EV draw, and phase loads."""
+    """Evaluate operating mode, unified DP schedule, battery state, EV draw, and phase loads."""
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
     today_date = now.date()
+    slot_idx_now = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
 
     controls = coordinator.controls
     adapter = get_active_inverter_adapter(coordinator)
@@ -583,8 +628,18 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     is_victron = backend in _VICTRON_BACKENDS
     soc_step = caps.min_soc_step_pct
 
+    sim_attrs = coordinator.data.get("simulator_attrs", {})
+    active_rates = _get_active_tariff_rates(coordinator)
+    active_strategy = str(
+        sim_attrs.get("active_pairing_label")
+        or (active_rates.label if active_rates else "")
+        or controls.get("tariff_strategy", "Intelligent Octopus Go + Agile Outgoing")
+    )
+
     terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
+    max_grid_charge_soc = float(
+        controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC)
+    )
     prev_floor_pct = float(
         coordinator.data.get("target_export_attrs", {}).get(
             "dynamic_reserve_floor_pct", terminal_floor_pct
@@ -594,7 +649,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     dispatcher_enabled = bool(controls.get("dispatcher_enable", True))
     ess_mode = str(controls.get("ess_mode", "Auto"))
 
-    # If the user re-enabled the Dispatcher switch directly while parked in Stop, resume Auto
     if (
         dispatcher_enabled
         and ess_mode == "Stop"
@@ -659,7 +713,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         return
 
-    # Dispatcher is active — clear manual park state so next Stop triggers a clean Safe Park
     coordinator._kill_switch_parked = False
     coordinator._manual_override_note = ""
 
@@ -674,6 +727,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         if inv_tel.battery_soc_pct is not None
         else coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     )
+    if current_soc_pct >= 99.5:
+        coordinator.storage.data["last_full_soc_ts"] = now.isoformat()
+
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
@@ -868,21 +924,41 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         caps.supports_island_mode and controls.get("off_grid_idle_enable", False)
     )
 
-    use_agile_export = (
-        "Agile Output" in active_strategy
-        or "Agile Export" in active_strategy
-        or "Pure Agile" in active_strategy
-    )
-
-    buy_price = float(controls.get("offpeak_buy_price", 0.066))
-    sell_price = float(controls.get("flat_export_price", 0.12))
-    buy_price_p = buy_price * 100.0 if buy_price < 1.0 else buy_price
-    sell_price_p = sell_price * 100.0 if sell_price < 1.0 else sell_price
+    if active_rates is not None and active_rates.import_p and active_rates.export_p:
+        buy_price_p = min(active_rates.import_p[:48])
+        sell_price_p = max(active_rates.export_p[:48])
+    else:
+        buy_price = float(controls.get("offpeak_buy_price", 0.066))
+        sell_price = float(controls.get("flat_export_price", 0.12))
+        buy_price_p = buy_price * 100.0 if buy_price < 1.0 else buy_price
+        sell_price_p = sell_price * 100.0 if sell_price < 1.0 else sell_price
 
     idle_buffer_w = float(controls.get("idle_export_buffer", 100.0))
     idle_buffer_kw = idle_buffer_w / 1000.0
 
-    offpeak_windows = get_offpeak_windows(coordinator)
+    # Extract active DP schedules (used across every tariff pairing)
+    export_schedule, charge_schedule, planned_soc_trajectory, plan_today, plan_tomorrow = (
+        _get_active_sim_schedules(sim_attrs)
+    )
+    has_dp_plan = bool(export_schedule) and not bool(
+        sim_attrs.get("test_override_active", False)
+    )
+
+    # Locate current 30-min slot inside DP charge schedule & agenda rows
+    dp_chg_kw = 0.0
+    dp_chg_idx: int | None = None
+    dp_slot_row: dict[str, Any] | None = None
+    if has_dp_plan:
+        for idx, pt in enumerate(charge_schedule):
+            st_ms = pt[0]
+            if st_ms <= now_ms < st_ms + 1800000:
+                dp_chg_kw = max(0.0, float(pt[1]))
+                dp_chg_idx = idx
+                if idx < len(plan_today):
+                    dp_slot_row = plan_today[idx]
+                elif (idx - len(plan_today)) < len(plan_tomorrow):
+                    dp_slot_row = plan_tomorrow[idx - len(plan_today)]
+                break
 
     # -------------------------------------------------------------------------
     # BRANCH 1: FORCE CHARGE & SMART-SLOT GUARDRAILS (ALWAYS ON-GRID)
@@ -905,14 +981,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 free_start_dt = st_dt
                 free_end_dt = et_dt
 
-    active_offpeak_span = get_active_offpeak_span(now, offpeak_windows)
-    is_native_offpeak = active_offpeak_span is not None
+    is_native_offpeak, active_offpeak_span, next_native_offpeak = _get_tariff_offpeak_span(
+        coordinator, now
+    )
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
         is_scheduled_offpeak = is_native_offpeak or coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
     else:
         is_scheduled_offpeak = is_native_offpeak
 
-    # Supplier-agnostic bonus slot detection (Octopus IOG sensor OR E.ON passive wallbox slot)
     smart_slot_whole_house = bool(
         coordinator.config.get(
             CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
@@ -1054,12 +1130,27 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1B: Scheduled Off-Peak Window (Gentle Bulk Ramping + Final 1h Cell-Balancing Hold)
-    if is_scheduled_offpeak:
-        raw_target_soc = max(
-            DEFAULT_HARDWARE_MIN_SOC,
-            min(float(coordinator.data.get("overnight_target_soc", 95.0)), 100.0),
+    # 1B: Scheduled Off-Peak Window (DP-Guided Target + Gentle Ramping + 1h Balance Hold)
+    dp_in_offpeak_hold = bool(dp_slot_row and dp_slot_row.get("offpeak_hold"))
+    dp_wants_offpeak_charge = (not has_dp_plan) or (dp_chg_kw >= 0.5) or dp_in_offpeak_hold
+    if is_scheduled_offpeak and (dp_wants_offpeak_charge or is_ev_actively_charging):
+        # Determine target SoC from DP block peak limit when available, else overnight_target_soc
+        raw_target_soc = float(
+            coordinator.data.get("overnight_target_soc", max_grid_charge_soc)
         )
+        if has_dp_plan and isinstance(dp_slot_row, dict):
+            raw_lim = dp_slot_row.get("limit")
+            if raw_lim not in ("", None):
+                try:
+                    raw_target_soc = float(raw_lim)
+                except (ValueError, TypeError):
+                    pass
+        raw_target_soc = max(DEFAULT_HARDWARE_MIN_SOC, min(raw_target_soc, 100.0))
+
+        # If DP wants 0 kW charge during off-peak while EV is charging, hold current SoC so EV draws grid
+        if has_dp_plan and (not dp_wants_offpeak_charge) and is_ev_actively_charging:
+            raw_target_soc = max(terminal_floor_pct, current_soc_pct)
+
         snapped_target_soc = _snap_soc(raw_target_soc, step_pct=soc_step)
         vebus_ok, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging"
@@ -1076,13 +1167,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         hold_end_label = active_offpeak_span[1].strftime("%H:%M") if active_offpeak_span else ""
         bulk_end_label = ""
 
-        # When EV is actively charging on AC-Out during Off-Peak, hold/charge directly to
-        # snapped_target_soc so the house battery fills without draining into the EV.
         if (
             active_offpeak_span is not None
             and gentle_offpeak_enabled
             and caps.supports_direct_charge_kw
             and not is_ev_actively_charging
+            and dp_wants_offpeak_charge
         ):
             win_start, win_end = active_offpeak_span
             total_win_hrs = (win_end - win_start).total_seconds() / 3600.0
@@ -1141,14 +1231,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             already_at_target = current_soc_pct >= (snapped_target_soc - 0.5)
             intent_type = (
                 InverterIntentType.HOLD_BATTERY
-                if (in_balancing_hold and already_at_target)
+                if ((in_balancing_hold or not dp_wants_offpeak_charge) and already_at_target)
                 else InverterIntentType.FORCE_CHARGE
             )
             summary = (
                 f"On-Grid, off-peak balancing hold at {snapped_target_soc}%{until_end_suffix}."
                 if in_balancing_hold
                 else (
-                    f"On-Grid, off-peak charging to {snapped_target_soc}%{until_end_suffix} (EV active {ev_power_kw:.1f} kW)."
+                    f"On-Grid, off-peak holding/charging to {snapped_target_soc}%{until_end_suffix} (EV active {ev_power_kw:.1f} kW)."
                     if is_ev_actively_charging
                     else f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%{until_end_suffix}."
                 )
@@ -1245,64 +1335,48 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1D: Scheduled Daytime Charge (Hybrid Peak Arbitrage Top-Up or Pure Agile JIT)
-    sim_attrs = coordinator.data.get("simulator_attrs", {})
-    if use_agile_export:
-        is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-        allow_daytime_chg = is_pure_agile or bool(controls.get("peak_arbitrage_topup", False))
-        if allow_daytime_chg and not sim_attrs.get("test_override_active", False):
-            chg_key = "t2_charge_sched" if is_pure_agile else "t3_charge_sched"
-            plan_key = "t2_plan" if is_pure_agile else "t3_plan"
-            plan_tom_key = f"{plan_key}_tomorrow"
-            chg_sched = sim_attrs.get(chg_key, [])
-            plan_today = sim_attrs.get(plan_key, [])
-            plan_tomorrow = sim_attrs.get(plan_tom_key, [])
-
-            sched_chg_kw = 0.0
-            current_chg_idx: int | None = None
-            slot_limit_soc = 100.0 if is_pure_agile else 95.0
-            for idx, pt in enumerate(chg_sched):
-                st_ms = pt[0]
-                if st_ms <= now_ms < st_ms + 1800000:
-                    sched_chg_kw = max(0.0, float(pt[1]))
-                    current_chg_idx = idx
-                    slot_row = None
-                    if idx < len(plan_today):
-                        slot_row = plan_today[idx]
-                    elif (idx - len(plan_today)) < len(plan_tomorrow):
-                        slot_row = plan_tomorrow[idx - len(plan_today)]
-                    if isinstance(slot_row, dict):
-                        raw_lim = slot_row.get("limit")
-                        if raw_lim not in ("", None):
-                            try:
-                                slot_limit_soc = float(raw_lim)
-                            except (ValueError, TypeError):
-                                pass
-                    break
+    # 1D: DP-Scheduled Charge Outside Fixed Off-Peak (Agile Cheap/Plunge, Cosy Dip, or Peak Top-Up)
+    if has_dp_plan and dp_chg_kw >= 0.5:
+        is_peak_topup_row = bool(dp_slot_row and dp_slot_row.get("peak_charge"))
+        allow_this_chg = (not is_peak_topup_row) or bool(
+            controls.get("peak_arbitrage_topup", False)
+        )
+        if allow_this_chg:
+            slot_limit_soc = max_grid_charge_soc
+            if isinstance(dp_slot_row, dict):
+                raw_lim = dp_slot_row.get("limit")
+                if raw_lim not in ("", None):
+                    try:
+                        slot_limit_soc = float(raw_lim)
+                    except (ValueError, TypeError):
+                        pass
+                if float(dp_slot_row.get("import_p") or 1.0) <= 0.0:
+                    slot_limit_soc = 100.0
 
             snapped_limit_soc = _snap_soc(
                 min(100.0, max(terminal_floor_pct, slot_limit_soc)),
                 step_pct=soc_step,
             )
-            if sched_chg_kw >= 0.5 and current_soc_pct < (snapped_limit_soc - 0.5):
+            if current_soc_pct < (snapped_limit_soc - 0.5):
                 chg_horizon_phrase = (
-                    _describe_active_charge_horizon(chg_sched, current_chg_idx, sched_chg_kw)
-                    if current_chg_idx is not None
+                    _describe_active_charge_horizon(charge_schedule, dp_chg_idx, dp_chg_kw)
+                    if dp_chg_idx is not None
                     else ""
                 )
+                chg_label = "Peak Arbitrage Charge" if is_peak_topup_row else "Scheduled DP Charge"
                 vebus_ok, from_offgrid = await _set_vebus_grid_mode(
                     coordinator,
                     VEBUS_ON_GRID,
-                    f"Scheduled Peak Arbitrage Top-Up ({sched_chg_kw:.1f}kW -> {snapped_limit_soc}%)",
+                    f"{chg_label} ({dp_chg_kw:.1f}kW -> {snapped_limit_soc}%)",
                 )
                 vebus_err = (
-                    f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Peak Top-Up."
+                    f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for {chg_label}."
                     if not vebus_ok
                     else ""
                 )
                 coordinator.data["target_export_kw"] = 0.0
                 if is_phase_overloaded:
-                    summary = f"On-Grid, peak top-up paused (phase overload {max_phase_kw:.1f} kW)."
+                    summary = f"On-Grid, scheduled charge paused (phase overload {max_phase_kw:.1f} kW)."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1321,13 +1395,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
-                        "export_mode": "Peak Charge Paused",
+                        "export_mode": "Charge Paused (Overload)",
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                     }
-                elif sched_chg_kw >= max_charge_rate_kw * 0.8 or not caps.supports_direct_charge_kw:
-                    summary = f"On-Grid, peak arbitrage top-up charging to {snapped_limit_soc}%{chg_horizon_phrase}."
+                elif dp_chg_kw >= max_charge_rate_kw * 0.8 or not caps.supports_direct_charge_kw:
+                    summary = f"On-Grid, {chg_label.lower()} to {snapped_limit_soc}%{chg_horizon_phrase}."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1346,17 +1420,17 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
-                        "export_mode": "Peak Arbitrage Charge",
+                        "export_mode": chg_label,
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-                        "scheduled_charge_kw": round(sched_chg_kw, 1),
+                        "scheduled_charge_kw": round(dp_chg_kw, 1),
                     }
                 else:
                     target_imp_kw = round(
-                        min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, sched_chg_kw), 2
+                        min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, dp_chg_kw), 2
                     )
-                    summary = f"On-Grid, peak arbitrage top-up at {target_imp_kw:.1f} kW → {snapped_limit_soc}%{chg_horizon_phrase}."
+                    summary = f"On-Grid, {chg_label.lower()} at {target_imp_kw:.1f} kW → {snapped_limit_soc}%{chg_horizon_phrase}."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1375,7 +1449,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
-                        "export_mode": "Peak Arbitrage Charge",
+                        "export_mode": chg_label,
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
@@ -1390,9 +1464,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 return
 
     # -------------------------------------------------------------------------
-    # BRANCH 2: DYNAMIC RESERVE RUNWAY ENGINE (NATIVE OFF-PEAK WINDOWS)
+    # BRANCH 2: DYNAMIC RESERVE RUNWAY ENGINE
     # -------------------------------------------------------------------------
-    next_native_offpeak = get_next_offpeak_start(now, offpeak_windows, max_lookahead_hours=48)
     sched_next = parse_local_naive(coordinator.get_attr(CONF_OFFPEAK_SCHEDULE, "next_event"))
 
     candidates: list[tuple[datetime.datetime, str]] = []
@@ -1463,26 +1536,26 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
 
     # -------------------------------------------------------------------------
-    # BRANCH 3: EXPORT ENGINE (AGILE TRAJECTORY VS FLAT SPREAD)
+    # BRANCH 3: EXPORT ENGINE (UNIFIED 48H DP SCHEDULE WITH FLAT FALLBACK)
     # -------------------------------------------------------------------------
     target_export_kw = 0.0
     debug_status = "Preserving Battery"
     next_slot_txt = _describe_next_scheduled_slot(coordinator, now)
     next_suffix = f" · {next_slot_txt}" if next_slot_txt else ""
     decision_summary = f"On-Grid, holding battery for upcoming household demand{next_suffix}."
-    current_slot_export_p = 0.0
+
+    if active_rates is not None and len(active_rates.export_p) > slot_idx_now:
+        current_slot_export_p = float(active_rates.export_p[slot_idx_now])
+    else:
+        exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        slot_dt_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+        current_slot_export_p = exp_lookup.get(slot_dt_floor, sell_price_p)
+
     surplus_kwh = 0.0
     planned_target_soc_pct: float | None = None
     is_idle_anti_import_state = False
 
-    if use_agile_export:
-        is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-        sched_key = "t2_export_sched" if is_pure_agile else "t3_export_sched"
-        soc_key = "t2_soc" if is_pure_agile else "t3_soc"
-
-        export_schedule = sim_attrs.get(sched_key, [])
-        planned_soc_trajectory = sim_attrs.get(soc_key, [])
-
+    if has_dp_plan:
         planned_export_kw = 0.0
         current_export_idx: int | None = None
         slot_end_ms = now_ms + 1800000
@@ -1506,11 +1579,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     planned_target_soc_pct = s0 + (prog * (s1 - s0))
                 break
 
-        exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
-        slot_dt_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
-        current_slot_export_p = exp_lookup.get(slot_dt_floor, sell_price_p)
-
-        if planned_target_soc_pct is not None and not sim_attrs.get("test_override_active", False):
+        if planned_target_soc_pct is not None:
             soc_drift = abs(current_soc_pct - planned_target_soc_pct)
             if soc_drift >= REPLAN_DRIFT_THRESHOLD_PCT:
                 coordinator.request_drift_replan(
@@ -1518,7 +1587,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 )
 
         target_export_kw = planned_export_kw
-        debug_status = "Optimal Schedule"
+        debug_status = "Optimal 48h DP Schedule"
         decision_summary = (
             f"On-Grid, holding — current slot ({current_slot_export_p:.1f}p) not selected for export{next_suffix}."
         )
@@ -1568,41 +1637,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 else "Self-Use (Idle)"
             )
             decision_summary = (
-                f"On-Grid, holding — waiting for higher-value export slot "
+                f"On-Grid, holding — waiting for optimal export slot "
                 f"(current {current_slot_export_p:.1f}p, SoC {current_soc_pct:.1f}%){next_suffix}."
             )
     else:
-        current_slot_export_p = sell_price_p
-        if now >= horizon_dt:
-            vebus_ok, _ = await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, "Past Horizon")
-            summary = "On-Grid, past horizon (0 kW export)."
-            outcome = await _dispatch_inverter_intent(
-                coordinator,
-                InverterIntent(
-                    intent=InverterIntentType.SELF_USE,
-                    target_power_kw=0.0,
-                    target_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
-                    reason=summary,
-                ),
-                signed_export_kw=0.0,
-                min_soc_pct=DEFAULT_HARDWARE_MIN_SOC,
-            )
-            attrs = {
-                "last_calculated": str(now),
-                "inverter_backend": backend,
-                "inverter_capabilities": caps.to_dict(),
-                "ess_mode": "Auto",
-                "debug_status": summary,
-                "grid_connection_mode": "On-Grid",
-                "dynamic_reserve_floor_pct": round(dynamic_floor_pct, 1),
-                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-            }
-            coordinator.data["target_export_kw"] = 0.0
-            coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-                attrs, outcome, default_summary=summary, vebus_ok=vebus_ok
-            )
-            return
-
+        # Fallback before first DP simulation finishes
         surplus_kwh = max(
             0.0, current_soc_kwh - ((dynamic_floor_pct / 100.0) * battery_size_kwh)
         )
@@ -1671,7 +1710,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             f"On-Grid, holding battery ({current_soc_pct:.1f}% at {dynamic_floor_pct:.1f}% runway floor){next_suffix}."
         )
 
-    # Universal Passive EV Export Freeze (triggered strictly by live ev_power_kw >= 0.5 kW)
     if is_ev_actively_charging:
         target_export_kw = 0.0
         is_idle_anti_import_state = False
@@ -1730,7 +1768,6 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     final_export_kw = round(max(0.0, min(target_export_kw, DEFAULT_MAX_EXPORT_RATE_KW)), 2)
 
-    # Select abstract InverterIntent based on island state & export target
     if desired_vebus_mode == VEBUS_OFF_GRID and caps.supports_island_mode:
         final_intent = InverterIntent(
             intent=InverterIntentType.ISLAND_OFF_GRID,
@@ -1784,7 +1821,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             else (
                 "Off-Grid Islanded"
                 if desired_vebus_mode == VEBUS_OFF_GRID
-                else ("Dynamic Agile Prioritized" if use_agile_export else "Flat Spread")
+                else ("48h DP Optimized" if has_dp_plan else "Flat Spread")
             )
         ),
         "grid_connection_mode": (
