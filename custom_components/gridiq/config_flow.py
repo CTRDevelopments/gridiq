@@ -32,6 +32,7 @@ from .adapters.tariffs import (
     DEFAULT_ACTIVE_TARIFF_PAIRING,
     DEFAULT_COMPARE_TARIFF_PAIRINGS,
     get_dno_region_select_options,
+    get_pairing,
     get_pairing_select_options,
 )
 from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
@@ -278,6 +279,12 @@ _REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_VEBUS_MODE_ENTITY,
+)
+
+_CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (
+    CONF_AGILE_IMPORT_RATES,
+    CONF_AGILE_EXPORT_RATES,
+    CONF_OFFPEAK_SCHEDULE,
 )
 
 _TRANSIENT_KEYS: tuple[str, ...] = (
@@ -583,6 +590,10 @@ def _tariffs_schema(
 ) -> vol.Schema:
     """Multi-supplier tariff catalog, UK postcode/DNO region, solar forecasts & smart-slot rules."""
     pairing_opts = get_pairing_select_options()
+    active_pid = str(
+        defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING
+    )
+    is_custom_tariff = get_pairing(active_pid).is_custom
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
         default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
@@ -611,10 +622,7 @@ def _tariffs_schema(
             ),
             vol.Required(
                 CONF_ACTIVE_TARIFF_PAIRING,
-                default=str(
-                    defaults.get(CONF_ACTIVE_TARIFF_PAIRING)
-                    or DEFAULT_ACTIVE_TARIFF_PAIRING
-                ),
+                default=active_pid,
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=pairing_opts,
@@ -682,19 +690,31 @@ def _tariffs_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
-            # Optional HA Rate Sensor Overrides & Supplier Smart Slots
-            vol.Optional(
-                CONF_AGILE_IMPORT_RATES,
-                description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
-            ): _entity_sel(["sensor", "event"]),
-            vol.Optional(
-                CONF_AGILE_EXPORT_RATES,
-                description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
-            ): _entity_sel(["sensor", "event"]),
-            vol.Optional(
-                CONF_OFFPEAK_SCHEDULE,
-                description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
-            ): _entity_sel(["schedule", "binary_sensor"]),
+        }
+    )
+
+    # Manual rate & schedule sensors are only shown for Custom Tariff setups
+    if is_custom_tariff:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_AGILE_IMPORT_RATES,
+                    description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
+                ): _entity_sel(["sensor", "event"]),
+                vol.Optional(
+                    CONF_AGILE_EXPORT_RATES,
+                    description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
+                ): _entity_sel(["sensor", "event"]),
+                vol.Optional(
+                    CONF_OFFPEAK_SCHEDULE,
+                    description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
+                ): _entity_sel(["schedule", "binary_sensor"]),
+            }
+        )
+
+    # Account-specific smart slots (e.g. BottlecapDave IOG), Free Energy & optional overrides
+    schema.update(
+        {
             vol.Optional(
                 CONF_INTELLIGENT_DISPATCHING,
                 description=_opt_suggested(defaults, CONF_INTELLIGENT_DISPATCHING),
@@ -1410,6 +1430,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Step 3: UK tariff region/catalog, solar forecasts, smart slots, and load exclusions."""
         if user_input is not None:
+            prev_is_custom = get_pairing(
+                str(
+                    self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            ).is_custom
             clean = dict(user_input)
             postcode = str(clean.get(CONF_TARIFF_POSTCODE) or "").strip()
             if postcode:
@@ -1417,20 +1443,56 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if resolved:
                     clean[CONF_TARIFF_REGION] = resolved
             self._data.update(clean)
-            return await self.async_step_offpeak_periods()
 
+            new_is_custom = get_pairing(
+                str(
+                    self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            ).is_custom
+
+            if new_is_custom and not prev_is_custom:
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(self._data, is_options=False),
+                    description_placeholders={
+                        "octopus_hint": "Custom Tariff selected — map any optional dynamic rate or off-peak schedule sensors below before defining off-peak periods."
+                    },
+                )
+
+            if not new_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    self._data.pop(k, None)
+
+            if new_is_custom:
+                return await self.async_step_offpeak_periods()
+            if self._data.get(CONF_ENABLE_HEAT_PUMP):
+                return await self.async_step_thermal()
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
+            return self._create_gridiq_entry()
+
+        active_is_custom = get_pairing(
+            str(
+                self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                or DEFAULT_ACTIVE_TARIFF_PAIRING
+            )
+        ).is_custom
         if self._octopus_detected_count == 0 and has_octopus_energy_integration(self.hass):
             octo = discover_octopus_energy_entities(self.hass)
+            if not active_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    octo.pop(k, None)
             self._octopus_detected_count = len(octo)
             for k, v in octo.items():
                 if not self._data.get(k):
                     self._data[k] = v
 
         octopus_hint = (
-            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches regional rates automatically. "
-            f"Also auto-detected {self._octopus_detected_count} tariff & smart-slot entities below."
+            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches regional rates and off-peak windows automatically. "
+            f"Also auto-detected {self._octopus_detected_count} smart-slot / calendar entities below."
             if self._octopus_detected_count > 0
-            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional solar/smart-slot sensors."
+            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional solar or supplier smart-slot sensors."
         )
 
         return self.async_show_form(
@@ -1442,7 +1504,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_offpeak_periods(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Step 4: Manage self-contained off-peak periods."""
+        """Step 4 (Custom Tariff Only): Manage manual off-peak periods."""
         if user_input is not None:
             action = user_input.get("period_action", "done")
             if action == "add":
@@ -1701,13 +1763,14 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Top-level configuration hub menu (native clickable buttons)."""
-        menu_options = [
-            "inverter",
-            "tariffs",
-            "offpeak_periods",
-            "thermal",
-            "ev",
-        ]
+        active_pid = str(
+            self._current_config().get(CONF_ACTIVE_TARIFF_PAIRING)
+            or DEFAULT_ACTIVE_TARIFF_PAIRING
+        )
+        menu_options = ["inverter", "tariffs"]
+        if get_pairing(active_pid).is_custom:
+            menu_options.append("offpeak_periods")
+        menu_options.extend(["thermal", "ev"])
         if self._updated:
             menu_options.append("save_and_close")
 
@@ -1837,27 +1900,42 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             rediscover_octo = bool(user_input.get("rediscover_octopus", False))
             prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
+            prev_is_custom = get_pairing(
+                str(
+                    current.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            ).is_custom
+            new_is_custom = get_pairing(
+                str(
+                    user_input.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            ).is_custom
 
-            self._store_step(
-                user_input,
-                (
-                    CONF_TARIFF_POSTCODE,
-                    CONF_SOLCAST_TODAY,
-                    CONF_SOLCAST_TOMORROW,
-                    CONF_AGILE_IMPORT_RATES,
-                    CONF_AGILE_EXPORT_RATES,
-                    CONF_OFFPEAK_SCHEDULE,
-                    CONF_INTELLIGENT_DISPATCHING,
-                    CONF_FREE_ENERGY_CALENDAR,
-                    CONF_ACTUAL_SPEND_TODAY,
-                    CONF_ACTUAL_REBATE_TODAY,
-                    CONF_NET_COST_TODAY,
-                    CONF_EDDI_POWER,
-                ),
-            )
+            visible_optional: list[str] = [
+                CONF_TARIFF_POSTCODE,
+                CONF_SOLCAST_TODAY,
+                CONF_SOLCAST_TOMORROW,
+                CONF_INTELLIGENT_DISPATCHING,
+                CONF_FREE_ENERGY_CALENDAR,
+                CONF_ACTUAL_SPEND_TODAY,
+                CONF_ACTUAL_REBATE_TODAY,
+                CONF_NET_COST_TODAY,
+                CONF_EDDI_POWER,
+            ]
+            if prev_is_custom:
+                visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
+
+            self._store_step(user_input, tuple(visible_optional))
             self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
                 user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
             )
+
+            # Clear legacy Agile rate & schedule sensor bindings on built-in Kraken tariffs
+            if not new_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    self._updated[k] = None
 
             if new_postcode and (new_postcode != prev_postcode or rediscover_octo):
                 resolved_dno = await async_resolve_postcode_to_dno(
@@ -1868,6 +1946,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             if rediscover_octo:
                 octo = discover_octopus_energy_entities(self.hass)
+                if not new_is_custom:
+                    for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                        octo.pop(k, None)
                 self._updated.update(octo)
                 return self.async_show_form(
                     step_id="tariffs",
@@ -1875,6 +1956,15 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         self._current_config(), is_options=True
                     ),
                 )
+
+            if new_is_custom != prev_is_custom:
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
             return await self.async_step_section_saved()
 
         return self.async_show_form(
@@ -1885,7 +1975,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_offpeak_periods(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Manage off-peak charging windows."""
+        """Manage manual off-peak charging windows (Custom Tariff only)."""
         windows = self._ensure_offpeak_loaded()
         if user_input is not None:
             action = user_input.get("period_action", "done")
@@ -2139,5 +2229,5 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="ev",
-            data_schema=_ev_schema(current, is_options=True),
+            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
         )
