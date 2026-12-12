@@ -2,7 +2,7 @@
  * GridIQ Main Energy Controller Card (custom:gridiq-card)
  * Tabs: Live | Agenda | Rates | [Solar] | Controls
  * Multi-supplier 48h DP tariff comparisons, Today/Tomorrow/48h horizon,
- * active-account rate priority (BottlecapDave / Kraken / Manual Override).
+ * active-account rate priority, Option A Daily Energy Pace, and Adapter Health monitor.
  */
 
 export function registerEnergyCard(shared) {
@@ -51,6 +51,7 @@ export function registerEnergyCard(shared) {
   class GridIQCard extends GridIQBaseElement {
     constructor() {
       super();
+      this._adapterScope = null; // Energy card rolls up Inverter, EV & Thermal warnings
       this._activeTab = 'live';
       this._agendaHorizon = 'Today'; // 'Today' | 'Tomorrow' | '48h'
       this._selectedPairingId = '';
@@ -113,6 +114,7 @@ export function registerEnergyCard(shared) {
     set hass(hass) {
       this._hass = hass;
       this._fetchIntegrationConfig();
+      this._fetchAdapterEvents(false, null, 'dispatcher_sensor');
       this._fetchTariffPlans();
       this._fetchHourlySolar();
       this._fetchTodayHistory();
@@ -178,8 +180,7 @@ export function registerEnergyCard(shared) {
         ? this._tariffPlansData.comparison_summaries
         : null;
       const fromAttr = this._attr('simulator_sensor', 'comparison_summaries', null);
-      const list = (fromPlans && fromPlans.length) ? fromPlans : (Array.isArray(fromAttr) ? fromAttr : []);
-      return list;
+      return (fromPlans && fromPlans.length) ? fromPlans : (Array.isArray(fromAttr) ? fromAttr : []);
     }
 
     _getSelectedPairingId() {
@@ -368,6 +369,8 @@ export function registerEnergyCard(shared) {
     }
 
     _getTabWatchedConfig(tab) {
+      const acSig = this._getAdapterHealthSig('dispatcher_sensor');
+
       if (tab === 'live') {
         const isThreePhase = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.three_phase) : true;
         const maxPhaseKw = isThreePhase
@@ -394,7 +397,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|tp:${this._tariffPlansLastFetchMs}`,
+          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
         };
       }
 
@@ -411,7 +414,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}`,
         };
       }
 
@@ -419,13 +422,13 @@ export function registerEnergyCard(shared) {
         const slotBucket = Math.floor(Date.now() / 1800000);
         return {
           structuralKeys: [
-            'simulator_sensor', 'agile_export_rates', 'agile_import_rates',
+            'simulator_sensor', 'dispatcher_sensor', 'agile_export_rates', 'agile_import_rates',
             'tariff_strategy', 'peak_buy_price', 'round_trip_efficiency', 'arbitrage_margin',
           ],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}`,
+          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}`,
         };
       }
 
@@ -434,7 +437,7 @@ export function registerEnergyCard(shared) {
         const prefix = baseEid.endsWith('_today') ? baseEid.slice(0, -6) : 'sensor.solcast_pv_forecast_forecast';
         return {
           structuralKeys: [
-            'solcast_today', 'solcast_tomorrow', 'solar_damping_status',
+            'dispatcher_sensor', 'solcast_today', 'solcast_tomorrow', 'solar_damping_status',
             'damping_write_enable', 'damping_history', 'damping_delta_scale', 'pv_daily',
           ],
           fastKeys: [],
@@ -443,7 +446,7 @@ export function registerEnergyCard(shared) {
             `${prefix}_day_3`, `${prefix}_day_4`, `${prefix}_day_5`, `${prefix}_day_6`, `${prefix}_day_7`,
           ],
           fastRawIds: [],
-          extra: '',
+          extra: `ac:${acSig}`,
         };
       }
 
@@ -463,7 +466,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: '',
+        extra: `ac:${acSig}`,
       };
     }
 
@@ -936,6 +939,8 @@ export function registerEnergyCard(shared) {
         .brain-card,
         .brain-text,
         .pace-drawer,
+        .pace-grid,
+        .pace-cell,
         .chart-card,
         .vm-card,
         .toggle-card,
@@ -1104,7 +1109,6 @@ export function registerEnergyCard(shared) {
         .filter-bar,
         .chart-header,
         .chart-title-wrap,
-        .pace-pills,
         .chart-legend {
           flex-wrap: wrap;
         }
@@ -1163,6 +1167,8 @@ export function registerEnergyCard(shared) {
           overflow: hidden;
           text-overflow: ellipsis;
         }
+
+        /* Option A: Daily Energy Pace 3-Column Mini Strip Drawer */
         .pace-drawer {
           margin-top: 12px;
           border-radius: 14px;
@@ -1173,43 +1179,113 @@ export function registerEnergyCard(shared) {
         .pace-drawer-toggle {
           width: 100%;
           display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 8px;
-          padding: 10px 13px;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 9px;
+          padding: 11px 13px;
           background: transparent;
           border: none;
           color: inherit;
           font: inherit;
           cursor: pointer;
           text-align: left;
-          flex-wrap: wrap;
         }
         .pace-drawer-toggle:hover {
           background: rgba(255, 255, 255, 0.03);
         }
-        .pace-drawer-left {
+        .pace-drawer-head {
           display: flex;
           align-items: center;
+          justify-content: space-between;
           gap: 8px;
-          flex-wrap: wrap;
-          min-width: 0;
-          flex: 1;
+          width: 100%;
         }
         .pace-drawer-title {
           font-size: 12.5px;
           font-weight: 700;
-          color: rgba(255, 255, 255, 0.9);
+          color: rgba(255, 255, 255, 0.92);
+          white-space: nowrap;
+        }
+        .pace-drawer-meta {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.55);
           white-space: nowrap;
         }
         .pace-drawer-chev {
-          font-size: 13px;
-          color: rgba(255, 255, 255, 0.55);
+          font-size: 12px;
+          color: rgba(255, 255, 255, 0.65);
           transition: transform 0.2s ease;
-          flex-shrink: 0;
+          display: inline-block;
         }
         .pace-drawer.open .pace-drawer-chev {
           transform: rotate(180deg);
+        }
+        .pace-grid {
+          display: grid;
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 8px;
+          width: 100%;
+        }
+        .pace-grid.pace-grid-2 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .pace-cell {
+          display: flex;
+          flex-direction: column;
+          gap: 3px;
+          padding: 8px 10px;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.035);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-left-width: 3px;
+        }
+        .pace-cell-good {
+          border-left-color: #00E676;
+          background: rgba(0, 230, 118, 0.055);
+        }
+        .pace-cell-bad {
+          border-left-color: #FF5252;
+          background: rgba(255, 82, 82, 0.06);
+        }
+        .pace-cell-hp {
+          border-left-color: #FF7043;
+          background: rgba(255, 112, 67, 0.06);
+        }
+        .pace-cell-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 4px;
+        }
+        .pace-cell-lbl {
+          font-size: 9.5px;
+          font-weight: 700;
+          letter-spacing: 0.55px;
+          text-transform: uppercase;
+          color: rgba(255, 255, 255, 0.62);
+          white-space: nowrap;
+        }
+        .pace-cell-delta {
+          font-size: 10.5px;
+          font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          white-space: nowrap;
+        }
+        .pace-cell-val {
+          font-size: 14.5px;
+          font-weight: 800;
+          font-variant-numeric: tabular-nums;
+          color: #FFFFFF;
+          line-height: 1.2;
+          white-space: nowrap;
+        }
+        .pace-cell-val .pace-of {
+          font-size: 11.5px;
+          font-weight: 500;
+          color: rgba(255, 255, 255, 0.54);
         }
         .pace-drawer-body {
           padding: 0 12px 12px;
@@ -1285,11 +1361,19 @@ export function registerEnergyCard(shared) {
           .stat-tile {
             padding: 10px;
           }
+          .pace-cell {
+            padding: 7px 8px;
+          }
+          .pace-cell-val {
+            font-size: 13px;
+          }
         }
         @container gridiq-card (max-width: 360px) {
           .stats-grid,
           .stats-grid-4,
-          .tariff-compare-grid {
+          .tariff-compare-grid,
+          .pace-grid,
+          .pace-grid.pace-grid-2 {
             grid-template-columns: minmax(0, 1fr);
           }
         }
@@ -1819,13 +1903,18 @@ export function registerEnergyCard(shared) {
       const hasHpFeature = this._wsMeta && this._wsMeta.features ? Boolean(this._wsMeta.features.heat_pump) : true;
       const hasHpData = hasHpFeature && (Boolean(this._st('heat_pump_power')) || predHpArr.some((v) => v !== null) || actHpArr.some((v) => v > 0.005));
 
-      let actUsageToNow = 0, predUsageToNow = 0, predSolarToNow = 0, actHpToNow = 0;
+      let actUsageToNow = 0, predUsageToNow = 0, predSolarToNow = 0, actHpToNow = 0, predHpToNow = 0;
+      let hasPredHpHourly = false;
       for (let h = 0; h <= curHr; h++) {
         const f = h === curHr ? hrFrac : 1;
         actUsageToNow += actUsageArr[h] || 0;
         predUsageToNow += (predUsageArr[h] || 0) * f;
         predSolarToNow += (predSolarArr[h] || 0) * f;
         actHpToNow += actHpArr[h] || 0;
+        if (predHpArr[h] !== null) {
+          hasPredHpHourly = true;
+          predHpToNow += predHpArr[h] * f;
+        }
       }
 
       const actSolarToNow = this._getPvDailyKwh();
@@ -1834,6 +1923,8 @@ export function registerEnergyCard(shared) {
       const predHpAttrTotal = this._num('predicted_hp', 0);
       const predHpSumToday = predHpArr.reduce((acc, v) => acc + (v !== null ? v : 0), 0);
       const predHpTotal = predHpAttrTotal > 0 ? predHpAttrTotal : predHpSumToday;
+      const hpTarget = hasPredHpHourly ? predHpToNow : predHpTotal;
+      const hpDelta = hasPredHpHourly ? actHpToNow - predHpToNow : null;
 
       return {
         curHr,
@@ -1852,16 +1943,12 @@ export function registerEnergyCard(shared) {
         predSolarToNow,
         solarDelta,
         actHpToNow,
+        predHpToNow,
         predHpTotal,
+        hpTarget,
+        hpDelta,
+        hasPredHpHourly,
       };
-    }
-
-    _renderPaceDrawerPillsHtml(pace) {
-      return `
-        <span class="var-pill ${pace.usageDelta <= 0.15 ? 'var-ahead' : 'var-behind'}">Load: ${pace.actUsageToNow.toFixed(1)}/${pace.predUsageToNow.toFixed(1)} kWh (${pace.usageDelta > 0 ? '+' : ''}${pace.usageDelta.toFixed(1)})</span>
-        <span class="var-pill ${pace.solarDelta >= -0.15 ? 'var-ahead' : 'var-behind'}">PV: ${pace.actSolarToNow.toFixed(1)}/${pace.predSolarToNow.toFixed(1)} kWh (${pace.solarDelta > 0 ? '+' : ''}${pace.solarDelta.toFixed(1)})</span>
-        ${pace.hasHpData ? `<span class="var-pill var-hp">HP: ${pace.actHpToNow.toFixed(1)}/${pace.predHpTotal.toFixed(1)} kWh</span>` : ''}
-      `;
     }
 
     _updateLiveInPlace() {
@@ -2040,7 +2127,6 @@ export function registerEnergyCard(shared) {
         if (ev) addEvent(ev.start, ev.end, ev.summary || 'Free Energy Session');
       });
 
-      // Merge companion BottlecapDave event.*_octoplus_power_up_events for multi-hour Happy Hours
       const calEid = String((this._config && this._config.entities && this._config.entities.free_energy_calendar) || '');
       if (this._hass && calEid.startsWith('calendar.')) {
         const base = calEid.slice('calendar.'.length);
@@ -2071,7 +2157,6 @@ export function registerEnergyCard(shared) {
       const nextFuture = parsed.find((e) => !isToday(e.st)) || null;
       const isCalOn = calState.state === 'on';
 
-      // Nothing booked within the next 7 days — hide completely to keep Live tab clean
       if (!liveEv && !isCalOn && todayEvs.length === 0 && !nextFuture) {
         return '';
       }
@@ -2597,14 +2682,49 @@ export function registerEnergyCard(shared) {
     _renderEnergyPaceDrawer() {
       const pace = this._getEnergyPaceSummary();
       const isOpen = Boolean(this._paceDrawerOpen);
+      const loadGood = pace.usageDelta <= 0.15;
+      const pvGood = pace.solarDelta >= -0.15;
+      const fmtDelta = (v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}`;
+
+      let hpCellHtml = '';
+      if (pace.hasHpData) {
+        const hpDeltaTxt = pace.hpDelta !== null ? fmtDelta(pace.hpDelta) : `Day ${pace.predHpTotal.toFixed(0)}`;
+        const hpDeltaCls = pace.hpDelta !== null ? (pace.hpDelta <= 0.25 ? 'green' : 'red') : 'amber';
+        hpCellHtml = `
+          <div class="pace-cell pace-cell-hp">
+            <div class="pace-cell-top">
+              <span class="pace-cell-lbl">Heat Pump</span>
+              <span class="pace-cell-delta ${hpDeltaCls}">${hpDeltaTxt}</span>
+            </div>
+            <div class="pace-cell-val">${pace.actHpToNow.toFixed(1)} <span class="pace-of">/ ${pace.hpTarget.toFixed(1)}</span></div>
+          </div>
+        `;
+      }
+
       return `
         <div class="pace-drawer ${isOpen ? 'open' : ''}">
           <button type="button" class="pace-drawer-toggle" data-action="toggle-pace-drawer" aria-expanded="${isOpen ? 'true' : 'false'}">
-            <div class="pace-drawer-left">
+            <div class="pace-drawer-head">
               <span class="pace-drawer-title">Daily Energy Pace</span>
-              <div class="pace-pills" data-live="pace-pills">${this._renderPaceDrawerPillsHtml(pace)}</div>
+              <span class="pace-drawer-meta"><span>Actual / Forecast · kWh</span><span class="pace-drawer-chev">▾</span></span>
             </div>
-            <span class="pace-drawer-chev">▾</span>
+            <div class="pace-grid ${pace.hasHpData ? '' : 'pace-grid-2'}">
+              <div class="pace-cell ${loadGood ? 'pace-cell-good' : 'pace-cell-bad'}">
+                <div class="pace-cell-top">
+                  <span class="pace-cell-lbl">Load</span>
+                  <span class="pace-cell-delta ${loadGood ? 'green' : 'red'}">${fmtDelta(pace.usageDelta)}</span>
+                </div>
+                <div class="pace-cell-val">${pace.actUsageToNow.toFixed(1)} <span class="pace-of">/ ${pace.predUsageToNow.toFixed(1)}</span></div>
+              </div>
+              <div class="pace-cell ${pvGood ? 'pace-cell-good' : 'pace-cell-bad'}">
+                <div class="pace-cell-top">
+                  <span class="pace-cell-lbl">Solar</span>
+                  <span class="pace-cell-delta ${pvGood ? 'green' : 'red'}">${fmtDelta(pace.solarDelta)}</span>
+                </div>
+                <div class="pace-cell-val">${pace.actSolarToNow.toFixed(1)} <span class="pace-of">/ ${pace.predSolarToNow.toFixed(1)}</span></div>
+              </div>
+              ${hpCellHtml}
+            </div>
           </button>
           ${isOpen ? `<div class="pace-drawer-body">${this._buildEnergyPaceChartInnerHtml(pace)}</div>` : ''}
         </div>
@@ -3686,6 +3806,8 @@ export function registerEnergyCard(shared) {
         <div class="actions-row-5">
           ${systemActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
         </div>
+
+        ${this._renderAdapterLogDrawer(null)}
       `;
     }
 
@@ -3723,6 +3845,9 @@ export function registerEnergyCard(shared) {
             if (this._activeTab === 'agenda' || this._activeTab === 'rates') {
               this._fetchTariffPlans();
             }
+            if (this._activeTab === 'controls') {
+              this._fetchAdapterEvents(false, null, 'dispatcher_sensor');
+            }
             this._render();
           });
         });
@@ -3747,7 +3872,7 @@ export function registerEnergyCard(shared) {
       else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
       else bodyHtml = this._renderControlsTab();
 
-      bodyEl.innerHTML = bodyHtml;
+      bodyEl.innerHTML = `${this._renderAdapterWarningBanner(null)}${bodyHtml}`;
 
       if (this._activeTab === 'live' && this._pendingShimmerRates) {
         this._syncSpinnerRate(bodyEl.querySelector('[data-live="solar-spinner"]'), this._pendingShimmerRates.solar);
