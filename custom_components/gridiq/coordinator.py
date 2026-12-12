@@ -75,6 +75,7 @@ from .const import (
     CONF_PV_POWER,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
+    CONF_STANDING_CHARGE_SENSOR,
     CONF_TARIFF_REGION,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     DEFAULT_BATTERY_SIZE_KWH,
@@ -93,6 +94,7 @@ from .const import (
     DEFAULT_HEATING_CURVE,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_MIN_TARGET_SOC,
@@ -143,11 +145,11 @@ _RATE_ARRIVAL_DEBOUNCE_S = 10.0
 def _extract_tomorrow_rates_signature(
     state_obj: State | None,
 ) -> tuple[str, int, float] | None:
-    """Fingerprint tomorrow's Agile slots so routine 30-min rollovers do not trigger replans."""
+    """Fingerprint tomorrow's Agile/account slots so routine rollovers do not trigger replans."""
     if state_obj is None:
         return None
     attrs = state_obj.attributes or {}
-    raw = attrs.get("rates") or attrs.get("all_rates") or attrs.get("data")
+    raw = attrs.get("rates") or attrs.get("all_rates") or attrs.get("results") or attrs.get("data")
     if not isinstance(raw, list) or not raw:
         return None
 
@@ -272,6 +274,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "peak_arbitrage_topup": False,
             "gentle_offpeak_charging": True,
             "weekly_balance_enabled": DEFAULT_WEEKLY_BALANCE_ENABLED,
+            "manual_rate_override": DEFAULT_MANUAL_RATE_OVERRIDE,
             "apply_learned_battery": False,
             "hp_quarantine": True,
             "mpc_master_switch": False,
@@ -813,7 +816,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return True
 
     def _schedule_rate_arrival_replan(self, source_eid: str, tomorrow_date_str: str) -> None:
-        """Debounce tomorrow Agile rate arrival so import+export updates coalesce into one replan."""
+        """Debounce tomorrow Agile/account rate arrival so import+export updates coalesce."""
         if self._rate_arrival_unsub is not None:
             self._rate_arrival_unsub()
             self._rate_arrival_unsub = None
@@ -1008,6 +1011,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
                 self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
                 self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
+                self.get_entity_id(CONF_STANDING_CHARGE_SENSOR),
             )
             if eid
         ]
@@ -1065,14 +1069,19 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        agile_rate_eids = [
-            eid
-            for eid in (
-                self.get_entity_id(CONF_AGILE_EXPORT_RATES),
-                self.get_entity_id(CONF_AGILE_IMPORT_RATES),
-            )
-            if eid
-        ]
+        # Watch account rate sensors AND companion BottlecapDave next_day_rates event entities
+        agile_rate_eids: list[str] = []
+        for conf_k in (CONF_AGILE_EXPORT_RATES, CONF_AGILE_IMPORT_RATES):
+            eid = self.get_entity_id(conf_k)
+            if not eid:
+                continue
+            if eid not in agile_rate_eids:
+                agile_rate_eids.append(eid)
+            if "_current_day_rates" in eid:
+                next_eid = eid.replace("_current_day_rates", "_next_day_rates")
+                if self.hass.states.get(next_eid) is not None and next_eid not in agile_rate_eids:
+                    agile_rate_eids.append(next_eid)
+
         self._seen_tomorrow_rate_sigs.clear()
         for eid in agile_rate_eids:
             sig = _extract_tomorrow_rates_signature(self.hass.states.get(eid))
@@ -1286,6 +1295,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         if old_state is not None and old_state.state == new_state.state:
             return
+        self._billing_rates_cache = None
         self.hass.async_create_task(self._async_tariff_change_cycle())
 
     @callback
@@ -1451,10 +1461,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.data.get("simulator_attrs", {}).get("test_override_active", False):
             return
         _LOGGER.info(
-            "GridIQ Agile rates arrived for %s (%s); refreshing overnight target and 48h plan",
+            "GridIQ account/Agile rates arrived for %s (%s); refreshing overnight target and 48h plan",
             tomorrow_date_str,
             source_eid,
         )
+        self._billing_rates_cache = None
         await self.async_refresh_tariffs(force=True)
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
