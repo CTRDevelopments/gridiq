@@ -199,7 +199,7 @@ def discover_iog_smart_charge_switch(hass: HomeAssistant) -> str | None:
 
 
 def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
-    """Scan Home Assistant for optional dynamic rate & supplier slot entities."""
+    """Scan Home Assistant for optional dynamic rate, smart-slot & Power Up calendar entities."""
     candidates = collect_platform_candidates(hass, _OCTOPUS_PLATFORMS)
     discovered: dict[str, str] = {}
 
@@ -287,21 +287,45 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
         if iog_dispatch:
             discovered[CONF_INTELLIGENT_DISPATCHING] = iog_dispatch
 
+    # Prefer Octoplus Power Up (v19+ replacement) over legacy Free Electricity,
+    # and explicitly exclude Power Down / Saving Sessions calendars.
+    cal_candidates: list[tuple[int, str]] = []
     for st in hass.states.async_all("calendar"):
         blob = f"{st.entity_id} {st.name or ''}".lower()
         if any(
+            bad in blob
+            for bad in ("power_down", "power down", "saving_session", "saving session")
+        ):
+            continue
+
+        score = 0
+        if "octoplus_power_up" in blob or "power_up" in blob or "power up" in blob:
+            score += 40
+        if any(
             tok in blob
             for tok in (
-                "free_energy",
                 "free_electricity",
-                "free energy",
                 "free electricity",
-                "octoplus",
-                "octopus",
+                "free_energy",
+                "free energy",
+                "happy_hour",
+                "happy hour",
             )
         ):
-            discovered[CONF_FREE_ENERGY_CALENDAR] = st.entity_id
-            break
+            score += 25
+
+        if score == 0:
+            continue
+
+        if "octopus_energy" in st.entity_id.lower():
+            score += 10
+        if st.state not in ("unknown", "unavailable"):
+            score += 5
+        cal_candidates.append((score, st.entity_id))
+
+    if cal_candidates:
+        cal_candidates.sort(key=lambda item: item[0], reverse=True)
+        discovered[CONF_FREE_ENERGY_CALENDAR] = cal_candidates[0][1]
 
     return discovered
 
