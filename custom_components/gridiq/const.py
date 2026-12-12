@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.6.0-beta.6"
+VERSION = "0.6.0-beta.7"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -91,6 +91,13 @@ CONF_PHASE_L3 = "phase_l3"
 CONF_GRID_POWER_L1 = "grid_power_l1"
 CONF_GRID_POWER_L2 = "grid_power_l2"
 CONF_GRID_POWER_L3 = "grid_power_l3"
+
+# Multi-Supplier Tariff Engine & Region Auto-Fetch
+CONF_TARIFF_POSTCODE = "tariff_postcode"
+CONF_TARIFF_REGION = "tariff_region"
+CONF_ACTIVE_TARIFF_PAIRING = "active_tariff_pairing"
+CONF_COMPARE_TARIFF_PAIRINGS = "compare_tariff_pairings"
+CONF_ENABLE_AGILE_FORECAST = "enable_agile_forecast"
 
 # Tariffs, Forecasts & Supplier Smart-Slot Interface
 CONF_SOLCAST_TODAY = "solcast_today"
@@ -199,6 +206,11 @@ CONF_EV2_PLUGGED_STATES = "ev2_plugged_states"
 CONF_EV2_UNPLUGGED_STATES = "ev2_unplugged_states"
 
 # Defaults & Safety Limits
+DEFAULT_TARIFF_REGION = "C"
+DEFAULT_ENABLE_AGILE_FORECAST = False
+DEFAULT_MAX_GRID_CHARGE_SOC = 95.0
+DEFAULT_WEEKLY_BALANCE_ENABLED = True
+
 DEFAULT_OFFPEAK_WINDOWS: list[dict[str, object]] = [
     {"start": "23:30", "end": "05:30", "days": list(WEEKDAY_KEYS)}
 ]
