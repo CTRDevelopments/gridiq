@@ -123,6 +123,7 @@ from .const import (
     SOLCAST_POLL_HOURLY_DAYLIGHT,
     VERSION,
 )
+from .engines.conflict_monitor import AdapterConflictMonitor
 from .engines.heatpump_profiles import get_heatpump_profile
 from .engines.helpers import get_offpeak_windows, normalize_hhmm
 from .engines.inverter_adapter import (
@@ -380,6 +381,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Calculated outputs exposed to sensor.py & WebSocket endpoints
         self.data: dict[str, Any] = {
             "hardware_capabilities": get_active_capabilities(hass, self.config),
+            "adapter_health": {
+                "active_count": 0,
+                "ev_active_count": 0,
+                "thermal_active_count": 0,
+                "total_24h_count": 0,
+                "watched_count": 0,
+                "active_warnings": [],
+                "latest_event_ts": 0,
+            },
             "tariff_comparisons": {},
             "active_tariff_rates": None,
             "target_export_kw": 0.0,
@@ -466,6 +476,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_session_cost_gbp": 0.0,
             "ev_iog_smart_hours": 0.0,
         }
+
+        # Warn-only adapter conflict & one-way write-verification monitor
+        self.conflict_monitor = AdapterConflictMonitor(self)
 
     @property
     def config(self) -> dict[str, Any]:
@@ -1275,8 +1288,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
+        # Arm warn-only adapter conflict & one-way write verification listeners
+        self.conflict_monitor.async_setup()
+
     def async_unload_listeners(self) -> None:
         """Clean up all active event and timer subscriptions."""
+        self.conflict_monitor.async_unload()
         while self._unsubs:
             unsub = self._unsubs.pop()
             unsub()
@@ -1286,6 +1303,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._rate_arrival_unsub is not None:
             self._rate_arrival_unsub()
             self._rate_arrival_unsub = None
+
+    async def async_reapply_adapter(self, adapter: str | None = None) -> None:
+        """Immediately re-run dispatch for the specified adapter (or all enabled adapters)."""
+        target = (adapter or "").strip().lower()
+        if target in ("", "inverter"):
+            await self.async_run_dispatcher()
+        if target in ("", "ev") and self.ev_enabled:
+            await self.async_run_ev_controller()
+        if target in ("", "thermal") and self.heat_pump_enabled:
+            await self.async_run_mpc_loop()
+            await self.async_optimize_dhw()
+        self.conflict_monitor._publish_summary()
 
     @callback
     def _handle_tariff_state_trigger(self, event: Event) -> None:
@@ -1521,6 +1550,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_midnight_cycle(self) -> None:
         self._integrate_pv_energy_sample()
+        self.conflict_monitor._publish_summary()
         await self.async_refresh_tariffs(force=True)
         await self.async_update_billing()
         if self.solcast_enabled:
