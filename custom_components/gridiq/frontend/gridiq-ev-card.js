@@ -3,7 +3,7 @@
  * Multi-vehicle EV dashboard: live charger telemetry, continuous vehicle detection,
  * geofence away veto, plug-in wake/refresh triggers, supplier smart-slot tracker &
  * dispatch timeline, battery-buffered solar excess, configurable Boost Now rate,
- * 3-phase overload guard, and capability-gated Display Lock.
+ * 3-phase overload guard, capability-gated Display Lock, and EV Adapter Health monitor.
  */
 
 const EV_WATCHED_KEYS = [
@@ -108,6 +108,7 @@ export function registerEvCard(shared) {
   class GridIQEvCard extends GridIQBaseElement {
     constructor() {
       super();
+      this._adapterScope = 'ev';
       this._activeTab = 'live';
     }
 
@@ -136,6 +137,7 @@ export function registerEvCard(shared) {
       };
       this._wsLoaded = false;
       this._wsLoading = false;
+      this._adapterEventsSig = '';
       this._lastWatchedSig = '';
       if (this._hass) {
         this._fetchIntegrationConfig();
@@ -148,11 +150,13 @@ export function registerEvCard(shared) {
       if (!this._wsLoaded && !this._wsLoading) {
         this._fetchIntegrationConfig();
       }
+      this._fetchAdapterEvents(false, 'ev', 'ev_status_sensor');
       if (this._isSliding || this._isPointerDown || this._isEditingInput()) {
         this._pendingHassRender = true;
         return;
       }
-      const sig = this._computeWatchedSignature(EV_WATCHED_KEYS);
+      const acSig = this._getAdapterHealthSig('ev_status_sensor');
+      const sig = `${this._activeTab}|ac:${acSig}|${this._computeWatchedSignature(EV_WATCHED_KEYS)}`;
       if (sig === this._lastWatchedSig && this._shellKey) return;
       this._lastWatchedSig = sig;
       this._render();
@@ -817,6 +821,8 @@ export function registerEvCard(shared) {
           </button>
         </div>
 
+        ${this._renderAdapterLogDrawer('ev')}
+
         <div class="diag-strip">
           <span>Backend: <strong>${escHtml(attrs.ev_backend || 'victron_gx')}</strong> · Wiring: <strong>${escHtml(this._getWiringLabel(attrs))}</strong> · Supply: <strong>${evPhases}-Phase</strong></span>
           <span>Updated: ${attrs.last_updated ? escHtml(attrs.last_updated.slice(11, 19)) : '—'}${lastRefreshStr}</span>
@@ -1137,6 +1143,10 @@ export function registerEvCard(shared) {
       this.shadowRoot.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._activeTab = btn.dataset.tab;
+          this._lastWatchedSig = '';
+          if (this._activeTab === 'fleet') {
+            this._fetchAdapterEvents(false, 'ev', 'ev_status_sensor');
+          }
           this._render(true);
         });
       });
@@ -1154,6 +1164,10 @@ export function registerEvCard(shared) {
       bodyEl.querySelectorAll('[data-tab-jump]').forEach((el) => {
         el.addEventListener('click', () => {
           this._activeTab = el.dataset.tabJump;
+          this._lastWatchedSig = '';
+          if (this._activeTab === 'fleet') {
+            this._fetchAdapterEvents(false, 'ev', 'ev_status_sensor');
+          }
           this._render(true);
         });
       });
@@ -1187,12 +1201,13 @@ export function registerEvCard(shared) {
         ? this._isOn('ev_automation_enable')
         : (attrs.ev_automation_enabled !== false);
 
+      const bannerHtml = this._renderAdapterWarningBanner('ev');
       const alertsHtml = this._renderAlerts(attrs, evAutoOn);
       const tabHtml = this._activeTab === 'fleet'
         ? this._renderFleetTab(attrs, evAutoOn)
         : this._renderLiveTab(attrs, evAutoOn);
 
-      bodyEl.innerHTML = `${alertsHtml}${tabHtml}`;
+      bodyEl.innerHTML = `${bannerHtml}${alertsHtml}${tabHtml}`;
       this._bindEvEvents(bodyEl);
     }
   }
