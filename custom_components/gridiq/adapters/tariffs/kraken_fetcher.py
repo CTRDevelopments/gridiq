@@ -26,6 +26,7 @@ from ...engines.helpers import (
     extract_rates_lookup,
     get_offpeak_windows,
     is_dt_in_offpeak,
+    read_standing_charge_p,
 )
 from .base_tariff import (
     UK_DNO_REGIONS,
@@ -134,9 +135,11 @@ async def _async_fetch_kraken_product_list(
     *,
     force: bool = False,
 ) -> list[dict[str, Any]]:
-    """Fetch and cache the active residential product list from a Kraken API endpoint."""
-    now_ts = dt_util.utcnow().timestamp()
-    entry = cache_bucket.get(base_url)
+    """Fetch and cache currently available residential products from a Kraken API endpoint."""
+    now_utc = dt_util.utcnow()
+    now_ts = now_utc.timestamp()
+    cache_key = f"v2::{base_url}"
+    entry = cache_bucket.get(cache_key)
     if (
         not force
         and isinstance(entry, dict)
@@ -145,10 +148,15 @@ async def _async_fetch_kraken_product_list(
     ):
         return entry["products"]
 
+    avail_iso = now_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    brand_param = "&brand=OCTOPUS_ENERGY" if base_url == OCTOPUS_KRAKEN_URL else ""
+    next_url: str | None = (
+        f"{base_url}?is_business=false&available_at={avail_iso}{brand_param}&page_size=200"
+    )
+
     products: list[dict[str, Any]] = []
-    next_url: str | None = f"{base_url}?is_business=false&page_size=200"
     pages = 0
-    while next_url and pages < 3:
+    while next_url and pages < 4:
         payload = await _async_get_json(session, next_url)
         if not isinstance(payload, dict):
             break
@@ -172,8 +180,29 @@ async def _async_fetch_kraken_product_list(
         next_url = payload.get("next")
         pages += 1
 
+    # Fallback without available_at if a non-Octopus Kraken host rejects that query param
+    if not products:
+        fallback_url = f"{base_url}?is_business=false&page_size=200"
+        payload = await _async_get_json(session, fallback_url)
+        if isinstance(payload, dict) and isinstance(payload.get("results"), list):
+            for item in payload["results"]:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("is_business") or item.get("is_prepay"):
+                    continue
+                code = str(item.get("code") or "").strip()
+                if code:
+                    products.append(
+                        {
+                            "code": code,
+                            "direction": str(item.get("direction") or "").upper(),
+                            "available_from": item.get("available_from"),
+                            "available_to": item.get("available_to"),
+                        }
+                    )
+
     if products:
-        cache_bucket[base_url] = {
+        cache_bucket[cache_key] = {
             "fetched_ts": now_ts,
             "products": products,
         }
@@ -209,7 +238,6 @@ def _match_kraken_product_code(
                 dt_to = dt_util.parse_datetime(str(avail_to))
                 if dt_to is not None and dt_to < now_utc:
                     continue
-            # Exclude Agile Outgoing when looking for Agile Import
             if pfx_u == "AGILE-" and "OUTGOING" in code:
                 continue
             matches.append((str(item.get("available_from") or ""), str(item["code"])))
@@ -249,7 +277,6 @@ async def _async_fetch_product_rates(
         and isinstance(existing, dict)
         and (now_ts - float(existing.get("fetched_ts", 0))) < ttl
     ):
-        # For dynamic tariffs, allow an early refresh after 16:05 local if tomorrow is still missing
         if spec.tariff_type == TariffType.DYNAMIC:
             local_now = dt_util.now()
             tom_str = (local_now + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
@@ -317,11 +344,10 @@ async def _async_fetch_product_rates(
         else []
     )
 
-    # Flat tariffs often have a single open-ended entry before period_from; retry unfiltered
-    if not raw_results and spec.tariff_type == TariffType.FLAT:
+    if not raw_results and spec.tariff_type != TariffType.DYNAMIC:
         fallback_url = (
             f"{spec.kraken_base_url}{product_code}/electricity-tariffs/"
-            f"{tariff_code}/standard-unit-rates/?page_size=10"
+            f"{tariff_code}/standard-unit-rates/?page_size=20"
         )
         fb_payload = await _async_get_json(session, fallback_url)
         if isinstance(fb_payload, dict) and isinstance(fb_payload.get("results"), list):
@@ -571,7 +597,7 @@ def _infer_offpeak_mask_from_rates(
     rates: list[float],
     start_sim_dt: datetime.datetime,
 ) -> list[bool]:
-    """Derive off-peak slot flags from product bands or live Kraken ToU step rates."""
+    """Derive off-peak slot flags from product bands or live Kraken/HA ToU step rates."""
     if spec.tariff_type == TariffType.FLAT:
         return [False] * len(rates)
 
@@ -580,14 +606,12 @@ def _infer_offpeak_mask_from_rates(
         q25 = sorted_r[max(0, int(len(sorted_r) * 0.25) - 1)] if sorted_r else 10.0
         return [r <= 0.0 or r <= q25 for r in rates]
 
-    # For ToU tariffs, check if Kraken returned clear multi-tier pricing
     min_r = min(rates) if rates else 0.0
     max_r = max(rates) if rates else 0.0
     if (max_r - min_r) >= 2.0:
         cutoff = min_r + (max_r - min_r) * 0.25
         return [r <= cutoff for r in rates]
 
-    # Otherwise fall back to catalog band schedule
     _, fb_op = _build_fallback_slots(spec, start_sim_dt, len(rates))
     return fb_op
 
@@ -599,27 +623,29 @@ def resolve_pairing_rates(
     *,
     region: str = "C",
     enable_agile_forecast: bool = False,
+    is_active_pairing: bool = False,
     num_slots: int = 96,
 ) -> ResolvedTariffRates:
-    """Resolve 48h half-hourly import/export rates for any pairing with confirmed-first priority."""
+    """Resolve 48h half-hourly import/export rates with active-account sensor & Kraken priority."""
     pairing = get_pairing(pairing_id)
     norm_region = _normalize_region(region)
     controls = coordinator.controls
 
+    peak_raw = float(controls.get("peak_buy_price", DEFAULT_PEAK_BUY_GBP))
+    op_raw = float(controls.get("offpeak_buy_price", DEFAULT_OFFPEAK_BUY_GBP))
+    exp_raw = float(controls.get("flat_export_price", DEFAULT_FLAT_EXPORT_GBP))
+    sc_raw = float(controls.get("standing_charge", DEFAULT_STANDING_CHARGE_GBP))
+    manual_peak_p = peak_raw * 100.0 if peak_raw < 2.0 else peak_raw
+    manual_op_p = op_raw * 100.0 if op_raw < 2.0 else op_raw
+    manual_exp_p = exp_raw * 100.0 if exp_raw < 2.0 else exp_raw
+    manual_sc_p = sc_raw * 100.0 if sc_raw < 5.0 else sc_raw
+
     # 1. Custom / Manual / HA-Sensor pairing
     if pairing.is_custom:
-        peak_raw = float(controls.get("peak_buy_price", DEFAULT_PEAK_BUY_GBP))
-        op_raw = float(controls.get("offpeak_buy_price", DEFAULT_OFFPEAK_BUY_GBP))
-        exp_raw = float(controls.get("flat_export_price", DEFAULT_FLAT_EXPORT_GBP))
-        sc_raw = float(controls.get("standing_charge", DEFAULT_STANDING_CHARGE_GBP))
-        peak_p = peak_raw * 100.0 if peak_raw < 2.0 else peak_raw
-        op_p = op_raw * 100.0 if op_raw < 2.0 else op_raw
-        exp_p = exp_raw * 100.0 if exp_raw < 2.0 else exp_raw
-        sc_p = sc_raw * 100.0 if sc_raw < 5.0 else sc_raw
-
         offpeak_windows = get_offpeak_windows(coordinator)
         ha_imp = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
         ha_exp = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        ha_sc = read_standing_charge_p(coordinator)
 
         imp_out: list[float] = []
         exp_out: list[float] = []
@@ -634,15 +660,21 @@ def resolve_pairing_rates(
             if slot_dt in ha_imp:
                 imp_out.append(float(ha_imp[slot_dt]))
                 conf_imp.append(True)
+            elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_imp:
+                imp_out.append(float(ha_imp[slot_dt - datetime.timedelta(days=1)]))
+                conf_imp.append(True)
             else:
-                imp_out.append(op_p if is_op else peak_p)
+                imp_out.append(manual_op_p if is_op else manual_peak_p)
                 conf_imp.append(not bool(ha_imp))
 
             if slot_dt in ha_exp:
                 exp_out.append(float(ha_exp[slot_dt]))
                 conf_exp.append(True)
+            elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_exp:
+                exp_out.append(float(ha_exp[slot_dt - datetime.timedelta(days=1)]))
+                conf_exp.append(True)
             else:
-                exp_out.append(exp_p)
+                exp_out.append(manual_exp_p)
                 conf_exp.append(not bool(ha_exp))
 
         return ResolvedTariffRates(
@@ -653,7 +685,7 @@ def resolve_pairing_rates(
             region=norm_region,
             import_p=imp_out,
             export_p=exp_out,
-            standing_charge_p=round(sc_p, 2),
+            standing_charge_p=round(ha_sc if ha_sc is not None else manual_sc_p, 2),
             offpeak_mask=op_mask,
             confirmed_import_mask=conf_imp,
             confirmed_export_mask=conf_exp,
@@ -680,16 +712,20 @@ def resolve_pairing_rates(
         exp_rec, start_sim_dt, num_slots
     )
 
-    # Local HA Agile sensors override/supplement confirmed dynamic slots when mapped
+    # Active pairing can pull exact account-specific rates (e.g. BottlecapDave Loyal IOG 6.6p)
     ha_imp_lookup = (
         extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
-        if imp_spec.product_id == "octopus_agile_import"
+        if is_active_pairing
         else {}
     )
     ha_exp_lookup = (
         extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
-        if exp_spec.product_id == "octopus_agile_export"
+        if is_active_pairing
         else {}
+    )
+    ha_standing_p = read_standing_charge_p(coordinator) if is_active_pairing else None
+    use_manual_override = bool(
+        is_active_pairing and controls.get("manual_rate_override", False)
     )
 
     forecast_imp = (
@@ -702,14 +738,16 @@ def resolve_pairing_rates(
         else [None] * num_slots
     )
 
-    fb_imp, _ = _build_fallback_slots(imp_spec, start_sim_dt, num_slots)
+    fb_imp, fb_op_mask = _build_fallback_slots(imp_spec, start_sim_dt, num_slots)
     fb_exp, _ = _build_fallback_slots(exp_spec, start_sim_dt, num_slots)
 
-    # Stitch IMPORT leg: Confirmed (HA sensor / Kraken) -> Agile Forecast -> Repeat Today -> Fallback
+    # Stitch IMPORT leg:
+    # Active HA account sensor -> Manual Override (if ON) -> Kraken Live -> Agile Forecast -> Repeat -> Fallback
     final_imp: list[float] = []
     conf_imp_mask: list[bool] = []
     used_kraken_imp = False
     used_ha_imp = False
+    used_manual_imp = False
     forecast_slots_count = 0
 
     for idx in range(num_slots):
@@ -718,6 +756,21 @@ def resolve_pairing_rates(
             final_imp.append(round(float(ha_imp_lookup[slot_dt]), 3))
             conf_imp_mask.append(True)
             used_ha_imp = True
+        elif (
+            idx >= 48
+            and imp_spec.tariff_type != TariffType.DYNAMIC
+            and (slot_dt - datetime.timedelta(days=1)) in ha_imp_lookup
+        ):
+            # Fixed ToU account rates (e.g. BottlecapDave Loyal IOG) repeat reliably onto tomorrow
+            final_imp.append(
+                round(float(ha_imp_lookup[slot_dt - datetime.timedelta(days=1)]), 3)
+            )
+            conf_imp_mask.append(True)
+            used_ha_imp = True
+        elif use_manual_override and imp_spec.tariff_type != TariffType.DYNAMIC:
+            final_imp.append(round(manual_op_p if fb_op_mask[idx] else manual_peak_p, 3))
+            conf_imp_mask.append(True)
+            used_manual_imp = True
         elif kraken_imp[idx] is not None:
             final_imp.append(round(float(kraken_imp[idx]), 3))
             conf_imp_mask.append(True)
@@ -733,11 +786,13 @@ def resolve_pairing_rates(
             final_imp.append(fb_imp[idx])
             conf_imp_mask.append(False)
 
-    # Stitch EXPORT leg: Confirmed (HA sensor / Kraken) -> Repeat Today -> Fallback
+    # Stitch EXPORT leg:
+    # Active HA account sensor -> Manual Override (flat exports only) -> Kraken Live -> Repeat -> Fallback
     final_exp: list[float] = []
     conf_exp_mask: list[bool] = []
     used_kraken_exp = False
     used_ha_exp = False
+    used_manual_exp = False
 
     for idx in range(num_slots):
         slot_dt = start_sim_dt + datetime.timedelta(minutes=30 * idx)
@@ -745,6 +800,20 @@ def resolve_pairing_rates(
             final_exp.append(round(float(ha_exp_lookup[slot_dt]), 3))
             conf_exp_mask.append(True)
             used_ha_exp = True
+        elif (
+            idx >= 48
+            and exp_spec.tariff_type != TariffType.DYNAMIC
+            and (slot_dt - datetime.timedelta(days=1)) in ha_exp_lookup
+        ):
+            final_exp.append(
+                round(float(ha_exp_lookup[slot_dt - datetime.timedelta(days=1)]), 3)
+            )
+            conf_exp_mask.append(True)
+            used_ha_exp = True
+        elif use_manual_override and exp_spec.tariff_type == TariffType.FLAT:
+            final_exp.append(round(manual_exp_p, 3))
+            conf_exp_mask.append(True)
+            used_manual_exp = True
         elif kraken_exp[idx] is not None:
             final_exp.append(round(float(kraken_exp[idx]), 3))
             conf_exp_mask.append(True)
@@ -758,22 +827,36 @@ def resolve_pairing_rates(
 
     imp_source = (
         "ha_sensor"
-        if used_ha_imp and not used_kraken_imp
+        if used_ha_imp
         else (
-            "kraken_live"
-            if used_kraken_imp
-            else ("agile_forecast" if forecast_slots_count > 0 else "fallback")
+            "manual"
+            if used_manual_imp
+            else (
+                "kraken_live"
+                if used_kraken_imp
+                else ("agile_forecast" if forecast_slots_count > 0 else "fallback")
+            )
         )
     )
     exp_source = (
         "ha_sensor"
-        if used_ha_exp and not used_kraken_exp
-        else ("kraken_live" if used_kraken_exp else "fallback")
+        if used_ha_exp
+        else (
+            "manual"
+            if used_manual_exp
+            else ("kraken_live" if used_kraken_exp else "fallback")
+        )
     )
 
-    standing_p = (
-        kraken_sc if kraken_sc is not None else imp_spec.default_standing_p
-    )
+    if ha_standing_p is not None:
+        standing_p = ha_standing_p
+    elif use_manual_override:
+        standing_p = manual_sc_p
+    elif kraken_sc is not None:
+        standing_p = kraken_sc
+    else:
+        standing_p = imp_spec.default_standing_p
+
     offpeak_mask = _infer_offpeak_mask_from_rates(imp_spec, final_imp, start_sim_dt)
 
     return ResolvedTariffRates(
