@@ -87,6 +87,7 @@ from .const import (
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
     CONF_TARIFF_POSTCODE,
     CONF_TARIFF_REGION,
     DEFAULT_DESIGN_HTC,
@@ -137,6 +138,7 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_SOLCAST_TOMORROW: "solcast_tomorrow",
     CONF_AGILE_IMPORT_RATES: "agile_import_rates",
     CONF_AGILE_EXPORT_RATES: "agile_export_rates",
+    CONF_STANDING_CHARGE_SENSOR: "standing_charge_sensor",
     CONF_PHASE_L1: "phase_l1",
     CONF_PHASE_L2: "phase_l2",
     CONF_PHASE_L3: "phase_l3",
@@ -211,6 +213,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "peak_arbitrage_topup": "peak_arbitrage_topup",
     "gentle_offpeak_charging": "gentle_offpeak_charging",
     "weekly_balance_enabled": "weekly_balance_enabled",
+    "manual_rate_override": "manual_rate_override",
     "apply_learned_battery": "apply_learned_battery",
     "solcast_api_write": "damping_write_enable",
     "hp_battery_quarantine": "hp_quarantine",
@@ -381,7 +384,6 @@ def _ws_get_config(
 
     entities: dict[str, str] = {}
 
-    # 1. Native integration entities resolved live from Home Assistant Entity Registry
     ent_reg = er.async_get(hass)
     prefix = f"{coordinator.entry.entry_id}_"
     for reg_entry in er.async_entries_for_config_entry(ent_reg, coordinator.entry.entry_id):
@@ -392,7 +394,6 @@ def _ws_get_config(
             if card_key:
                 entities[card_key] = reg_entry.entity_id
 
-    # 2. User-selected entities & explicit external overrides from Config Flow / Options Flow
     cfg = coordinator.config
     skip_raw_totals: set[str] = set()
     if coordinator.is_three_phase:
@@ -420,7 +421,6 @@ def _ws_get_config(
     ):
         entities["grid_switch_position"] = str(cfg[CONF_GX_VEBUS_MODE_ENTITY])
 
-    # 3. Room temperature sensors configured in Thermal step
     rooms: list[dict[str, str]] = []
     for room_eid in cfg.get(CONF_ROOM_TEMP_SENSORS, []) or []:
         st = hass.states.get(room_eid)
@@ -475,10 +475,14 @@ def _ws_get_config(
                 "postcode": str(cfg.get(CONF_TARIFF_POSTCODE) or ""),
                 "active_pairing_id": active_pairing.pairing_id,
                 "active_pairing_label": active_pairing.label,
+                "is_custom_tariff": active_pairing.is_custom,
                 "compare_pairing_ids": compare_ids,
                 "agile_forecast_enabled": bool(
                     cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
                 ),
+                "has_account_import_sensor": bool(cfg.get(CONF_AGILE_IMPORT_RATES)),
+                "has_account_export_sensor": bool(cfg.get(CONF_AGILE_EXPORT_RATES)),
+                "has_standing_charge_sensor": bool(cfg.get(CONF_STANDING_CHARGE_SENSOR)),
             },
             "heatpump_profile": get_profile_summary(active_hp_model),
             "heatpump_meta": {
@@ -765,11 +769,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 seed_days=seed_days,
                 recalculate_now=True,
             )
-            _LOGGER.info(
-                "Seeded GridIQ 24h load profile across %d historical days (total=%.1f kWh/day)",
-                seed_days,
-                sum(profile),
-            )
 
     async def handle_seed_calibration_history(call: ServiceCall) -> None:
         """One-off migration: import legacy Tau and Solar Gain runs into GridIQ storage."""
@@ -839,12 +838,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 return
 
             await coordinator.storage.async_save()
-            _LOGGER.info(
-                "Seeded GridIQ calibration history (%d Tau runs, %d Solar Gain runs)",
-                imported_tau,
-                imported_solar,
-            )
-
             if coordinator.heat_pump_enabled:
                 await coordinator.async_predict_heatpump_load()
             coordinator.async_set_updated_data(coordinator.data)
