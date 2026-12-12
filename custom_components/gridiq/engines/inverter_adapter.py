@@ -468,7 +468,7 @@ async def async_execute_inverter_intent(
         coordinator.hass, coordinator.config, intent
     )
 
-    if outcome.applied and outcome.reason_code != "advisory_only":
+    if getattr(outcome, "applied", False) and getattr(outcome, "reason_code", "") != "advisory_only":
         min_soc_val = next(
             (
                 v
@@ -490,8 +490,9 @@ async def async_execute_inverter_intent(
                 coordinator, CONF_MIN_SOC_ENTITY, float(min_soc_val), adapter="inverter"
             )
 
+        raw_intent = getattr(intent, "intent", "")
         intent_key = str(
-            getattr(intent.intent, "value", getattr(intent.intent, "name", intent.intent))
+            getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
         ).strip().lower()
         target_kw = getattr(intent, "target_power_kw", None)
 
@@ -565,9 +566,10 @@ async def async_execute_charger_intent(
         coordinator.hass, coordinator.config, intent
     )
 
-    if outcome.applied and outcome.reason_code != "advisory_only":
+    if getattr(outcome, "applied", False) and getattr(outcome, "reason_code", "") != "advisory_only":
+        raw_intent = getattr(intent, "intent", "")
         intent_key = str(
-            getattr(intent.intent, "value", getattr(intent.intent, "name", intent.intent))
+            getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
         ).strip().lower()
         target_amps = next(
             (
@@ -582,9 +584,19 @@ async def async_execute_charger_intent(
             None,
         )
         target_mode = getattr(intent, "mode", None) or getattr(intent, "charger_mode", None)
-        display_enabled = getattr(intent, "display_enabled", None)
+        display_enabled = next(
+            (
+                v
+                for v in (
+                    getattr(intent, "display_enabled", None),
+                    getattr(intent, "enabled", None),
+                )
+                if v is not None
+            ),
+            None,
+        )
 
-        if intent_key in ("start_charge", "start", "charge"):
+        if intent_key in ("start_charge", "start", "charge", "charge_now", "enable"):
             _record_expected_write(
                 coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, True, adapter="ev"
             )
@@ -592,7 +604,7 @@ async def async_execute_charger_intent(
                 _record_expected_write(
                     coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(target_amps), adapter="ev"
                 )
-        elif intent_key in ("stop_charge", "stop", "pause"):
+        elif intent_key in ("stop_charge", "stop", "pause", "disable"):
             _record_expected_write(
                 coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, False, adapter="ev"
             )
@@ -604,52 +616,14 @@ async def async_execute_charger_intent(
             _record_expected_write(
                 coordinator, CONF_EV_MODE_ENTITY, str(target_mode), adapter="ev"
             )
-        elif intent_key in ("set_display_lock", "display_lock") and display_enabled is not None:
+        elif (
+            intent_key in ("set_display_lock", "display_lock", "set_display_control", "display_control")
+            and display_enabled is not None
+        ):
             _record_expected_write(
                 coordinator,
                 CONF_EV_DISPLAY_CONTROL_SENSOR,
                 bool(display_enabled),
-                adapter="ev",
-            )
-
-    return outcome
-
-
-async def async_execute_charger_intent(
-    coordinator: GridIQCoordinator, intent: ChargerIntent
-) -> DispatchOutcome:
-    """Execute an abstract ChargerIntent via the active EV charger adapter and record expectation."""
-    adapter = get_active_charger_adapter(coordinator)
-    outcome = await adapter.async_execute_intent(
-        coordinator.hass, coordinator.config, intent
-    )
-
-    if outcome.applied and outcome.reason_code != "advisory_only":
-        if intent.intent == ChargerIntentType.START_CHARGE:
-            _record_expected_write(
-                coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, True, adapter="ev"
-            )
-            if getattr(intent, "amps", None) is not None:
-                _record_expected_write(
-                    coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(intent.amps), adapter="ev"
-                )
-        elif intent.intent == ChargerIntentType.STOP_CHARGE:
-            _record_expected_write(
-                coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, False, adapter="ev"
-            )
-        elif intent.intent == ChargerIntentType.SET_CURRENT and getattr(intent, "amps", None) is not None:
-            _record_expected_write(
-                coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(intent.amps), adapter="ev"
-            )
-        elif intent.intent == ChargerIntentType.SET_MODE and getattr(intent, "mode", None):
-            _record_expected_write(
-                coordinator, CONF_EV_MODE_ENTITY, str(intent.mode), adapter="ev"
-            )
-        elif intent.intent == ChargerIntentType.SET_DISPLAY_LOCK and intent.display_enabled is not None:
-            _record_expected_write(
-                coordinator,
-                CONF_EV_DISPLAY_CONTROL_SENSOR,
-                bool(intent.display_enabled),
                 adapter="ev",
             )
 
