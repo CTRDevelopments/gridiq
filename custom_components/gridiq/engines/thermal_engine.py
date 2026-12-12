@@ -9,13 +9,21 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
-from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
+from ..adapters.base import (
+    HeatPumpCapabilities,
+    HeatPumpIntent,
+    HeatPumpIntentType,
+    HeatPumpTelemetry,
+)
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
+    CONF_HEAT_PUMP_POWER,
+    CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OFFPEAK_SCHEDULE,
     CONF_OUTDOOR_TEMP,
     CONF_WEATHER_ENTITY,
+    DEFAULT_DESIGN_HTC,
     DEFAULT_HEATPUMP_MODEL,
 )
 from .heatpump_profiles import (
@@ -61,8 +69,93 @@ def _is_slot_offpeak(
     return external_offpeak_now
 
 
+def _resolve_effective_htc(
+    coordinator: GridIQCoordinator, caps: HeatPumpCapabilities
+) -> float:
+    """Use Design HTC immediately in Monitor-Only / uncalibrated mode; preserve calibrated HTC."""
+    raw_design = coordinator.controls.get("design_htc")
+    stored_htc = coordinator.storage.data.get("home_htc")
+    has_measured = bool(
+        coordinator.storage.data.get("htc_calibrated")
+        or coordinator.storage.data.get("htc_runs")
+    )
+    if caps.is_advisory_only:
+        htc = float(
+            raw_design if raw_design is not None else (stored_htc or DEFAULT_DESIGN_HTC)
+        )
+    elif has_measured and stored_htc is not None:
+        htc = float(stored_htc)
+    elif raw_design is not None and (
+        stored_htc is None or abs(float(raw_design) - DEFAULT_DESIGN_HTC) > 0.1
+    ):
+        htc = float(raw_design)
+    else:
+        htc = float(
+            stored_htc if stored_htc is not None else (raw_design or DEFAULT_DESIGN_HTC)
+        )
+    return max(20.0, htc)
+
+
+def _read_weather_temp(
+    coordinator: GridIQCoordinator, weather_eid: str | None
+) -> float | None:
+    """Read live outdoor temperature attribute from the configured weather entity."""
+    if not weather_eid:
+        return None
+    st = coordinator.hass.states.get(weather_eid)
+    if st is None:
+        return None
+    raw = st.attributes.get("temperature")
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except (ValueError, TypeError):
+        return None
+
+
+def _build_sensor_fidelity(
+    coordinator: GridIQCoordinator, telemetry: HeatPumpTelemetry
+) -> dict[str, Any]:
+    """Summarize which live telemetry sensors are actively enhancing prediction fidelity."""
+    has_outdoor = telemetry.outdoor_temp_c is not None
+    has_indoor = telemetry.indoor_temp_c is not None
+    has_power = bool(coordinator.get_entity_id(CONF_HEAT_PUMP_POWER))
+    has_flow = telemetry.flow_temp_c is not None
+    has_dhw = telemetry.dhw_temp_c is not None
+    has_thermal = bool(
+        coordinator.get_entity_id(CONF_HP_THERMAL_POWER)
+        and telemetry.thermal_output_kw is not None
+    )
+
+    flags = {
+        "outdoor_temp": has_outdoor,
+        "indoor_temp": has_indoor,
+        "hp_power": has_power,
+        "flow_temp": has_flow,
+        "dhw_temp": has_dhw,
+        "thermal_power": has_thermal,
+    }
+    active_count = sum(1 for v in flags.values() if v)
+    if active_count >= 6:
+        level = "Full"
+    elif active_count >= 4:
+        level = "High"
+    elif active_count >= 2:
+        level = "Standard"
+    else:
+        level = "Basic"
+
+    return {
+        **flags,
+        "active_count": active_count,
+        "total_count": len(flags),
+        "level": level,
+    }
+
+
 async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
-    """Predict 24-hour heat pump electrical demand from weather & thermal envelope."""
+    """Predict 24-hour heat pump electrical demand from weather, sensors & thermal envelope."""
     weather_eid = coordinator.get_entity_id(CONF_WEATHER_ENTITY)
     if not weather_eid:
         return
@@ -84,13 +177,18 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    fidelity = _build_sensor_fidelity(coordinator, telemetry)
 
     offpeak_windows = get_offpeak_windows(coordinator)
     profile = get_heatpump_profile(str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL)))
 
-    htc = float(coordinator.storage.data.get("home_htc", controls.get("design_htc", 350.0)))
+    htc = _resolve_effective_htc(coordinator, caps)
     tau = max(10.0, float(coordinator.storage.data.get("home_tau", 94.0)))
     gamma = float(coordinator.storage.data.get("solar_gain_gamma", 330.0))
+
+    if caps.is_advisory_only:
+        coordinator.data["home_htc"] = round(htc, 1)
+        coordinator.data["home_thermal_mass"] = round((tau * htc) / 1000.0, 2)
 
     if profile.is_custom:
         hp_max_kw = float(controls.get("hp_max_output", profile.max_output_kw))
@@ -115,22 +213,49 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     curve = float(controls.get("hp_heating_curve", 0.40))
     summer_cutoff = float(controls.get("hp_summer_cutoff", 17.0))
 
-    live_oat = (
-        telemetry.outdoor_temp_c
-        if telemetry.outdoor_temp_c is not None
-        else coordinator.get_float(CONF_OUTDOOR_TEMP, 12.0)
-    )
-    live_t_in = (
-        telemetry.indoor_temp_c
-        if telemetry.indoor_temp_c is not None
-        else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
-    )
-    solcast_matrix = extract_solcast_matrix(coordinator)
-
     now = dt_util.now().replace(tzinfo=None)
     today_str = now.strftime("%Y-%m-%d")
     midnight_today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     start_hour_dt = now.replace(minute=0, second=0, microsecond=0)
+
+    is_now_offpeak = _is_slot_offpeak(
+        now,
+        offpeak_windows,
+        external_offpeak_now=(
+            coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
+            if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE)
+            else False
+        ),
+    )
+    current_target_temp = t_offpeak if is_now_offpeak else t_standard
+
+    # Progressive Outdoor Temp fallback: live sensor -> weather live temp -> 1st forecast -> 12°C
+    weather_live_oat = _read_weather_temp(coordinator, weather_eid)
+    first_fc_oat: float | None = None
+    if hourly_forecasts and isinstance(hourly_forecasts[0], dict):
+        raw_fc = hourly_forecasts[0].get("temperature")
+        if raw_fc is not None:
+            try:
+                first_fc_oat = float(raw_fc)
+            except (ValueError, TypeError):
+                pass
+
+    if telemetry.outdoor_temp_c is not None:
+        live_oat = telemetry.outdoor_temp_c
+    elif weather_live_oat is not None:
+        live_oat = weather_live_oat
+    elif first_fc_oat is not None:
+        live_oat = first_fc_oat
+    else:
+        live_oat = 12.0
+
+    # Progressive Indoor Temp fallback: live sensor -> active target setpoint
+    if telemetry.indoor_temp_c is not None:
+        live_t_in = telemetry.indoor_temp_c
+    else:
+        live_t_in = current_target_temp
+
+    solcast_matrix = extract_solcast_matrix(coordinator)
 
     # Restore today's earlier hours from persistent storage first (survives HA restarts),
     # then merge any live in-memory rows before recomputing now.hour onward.
@@ -164,6 +289,10 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
                 slot["temp_out"] = float(fc.get("temperature", live_oat))
                 slot["condition"] = str(fc.get("condition", "cloudy"))
 
+    # Anchor current hour to measured outdoor temp sensor when available
+    if telemetry.outdoor_temp_c is not None and rolling:
+        rolling[0]["temp_out"] = telemetry.outdoor_temp_c
+
     last_temp = live_oat
     for slot in rolling:
         if slot["temp_out"] is None:
@@ -185,6 +314,8 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
     sim_t_in = live_t_in
     cooling_active = profile.supports_cooling and caps.supports_cooling
+    current_hour_iso = start_hour_dt.isoformat()
+    current_hour_pred_kw = standby_kw
 
     for slot in rolling:
         temp_out = float(slot["temp_out"])
@@ -192,6 +323,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         dt_str = str(slot["datetime"])
         slot_dt = datetime.datetime.fromisoformat(dt_str)
         hr = slot_dt.hour
+        is_current_hour = dt_str == current_hour_iso
 
         op_first = _is_slot_offpeak(slot_dt, offpeak_windows)
         op_second = _is_slot_offpeak(slot_dt + datetime.timedelta(minutes=30), offpeak_windows)
@@ -227,6 +359,14 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         if is_heating:
             mode = "heating"
             hourly_flow = max(20.0, flow_req)
+            # Anchor current hour COP lookup to measured flow temp when available & active
+            if (
+                is_current_hour
+                and telemetry.flow_temp_c is not None
+                and (telemetry.elec_power_kw >= 0.12 or telemetry.flow_temp_c > live_t_in + 2.0)
+            ):
+                hourly_flow = max(20.0, min(60.0, round(telemetry.flow_temp_c, 1)))
+
             eff = get_profile_cop(profile, temp_out, hourly_flow)
             min_therm_kw = min_comp_kw * eff
             q_loss_w = htc * (coasting_t_in - temp_out)
@@ -273,6 +413,9 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             space_kwh = standby_kw
 
         elec_kwh = space_kwh + (dhw_elec_kwh if hr == dhw_hour else 0.0)
+        if is_current_hour:
+            current_hour_pred_kw = round(elec_kwh, 2)
+
         master_cache[dt_str] = {
             "datetime": dt_str,
             "temp_out": round(temp_out, 1),
@@ -326,12 +469,19 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "min_elec_w": round(min_comp_kw * 1000.0),
         "refrigerant": profile.refrigerant,
         "cop_a7_w35": round(get_profile_cop(profile, 7.0, 35.0), 2),
+        "effective_htc_w_k": round(htc, 1),
+        "effective_indoor_temp_c": round(live_t_in, 1),
+        "effective_outdoor_temp_c": round(live_oat, 1),
+        "indoor_temp_modelled": telemetry.indoor_temp_c is None,
+        "outdoor_temp_modelled": telemetry.outdoor_temp_c is None,
+        "current_hour_pred_kw": current_hour_pred_kw,
         "live_elec_kw": telemetry.elec_power_kw,
         "live_thermal_kw": telemetry.thermal_output_kw,
         "live_cop": telemetry.live_cop,
         "live_flow_temp_c": telemetry.flow_temp_c,
         "live_dhw_temp_c": telemetry.dhw_temp_c,
         "operating_mode": telemetry.operating_mode.value,
+        "sensor_fidelity": fidelity,
         "today_peak_kwh": round(peak_kwh, 1),
         "today_offpeak_kwh": round(offpeak_kwh, 1),
         "hourly_data": timeline,
@@ -344,6 +494,7 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    fidelity = _build_sensor_fidelity(coordinator, telemetry)
 
     t_offpeak = float(controls.get("target_temp_offpeak", 21.5))
     t_day = float(controls.get("target_temp_day", 21.0))
@@ -368,6 +519,7 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         "live_cop": telemetry.live_cop,
         "live_flow_temp_c": telemetry.flow_temp_c,
         "operating_mode": telemetry.operating_mode.value,
+        "sensor_fidelity": fidelity,
     }
     coordinator.data["active_target_temp"] = t_target
 
@@ -375,7 +527,9 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         target_attrs["hardware_applied"] = False
         target_attrs["decision_reason_code"] = "advisory_only"
         target_attrs["decision_summary"] = (
-            "Monitor-Only mode — forecasting heat pump load & protecting battery runway."
+            f"Autonomous / Monitor-Only ({fidelity['level']} fidelity: "
+            f"{fidelity['active_count']}/{fidelity['total_count']} sensors) — "
+            "forecasting heat pump load & protecting battery runway."
         )
         coordinator.data["active_target_attrs"] = target_attrs
         return
@@ -404,14 +558,17 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     t_in = (
         telemetry.indoor_temp_c
         if telemetry.indoor_temp_c is not None
-        else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+        else coordinator.get_float(CONF_INDOOR_TEMP, t_target)
     )
     t_out = (
         telemetry.outdoor_temp_c
         if telemetry.outdoor_temp_c is not None
-        else coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+        else (
+            _read_weather_temp(coordinator, coordinator.get_entity_id(CONF_WEATHER_ENTITY))
+            or coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+        )
     )
-    htc = float(coordinator.storage.data.get("home_htc", 350.0))
+    htc = _resolve_effective_htc(coordinator, caps)
     k_emit = 800.0
 
     if caps.supports_flow_temp_control:
