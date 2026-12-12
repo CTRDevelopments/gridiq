@@ -22,16 +22,25 @@ from .adapters.registry import (
     resolve_charger_adapter,
     resolve_heatpump_adapter,
 )
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_COMPARE_TARIFF_PAIRINGS,
+    UK_DNO_REGIONS,
+    get_pairing,
+)
 from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_EDDI_POWER,
+    CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_LIMIT_ENTITY,
@@ -78,11 +87,15 @@ from .const import (
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_TARIFF_POSTCODE,
+    CONF_TARIFF_REGION,
     DEFAULT_DESIGN_HTC,
+    DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_SMART_SLOT_CAP_HOURS,
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
+    DEFAULT_TARIFF_REGION,
     DOMAIN,
     EV_WIRING_AC_OUT,
     FRONTEND_SCRIPT_URL,
@@ -197,6 +210,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "off_grid_idle": "off_grid_idle_enable",
     "peak_arbitrage_topup": "peak_arbitrage_topup",
     "gentle_offpeak_charging": "gentle_offpeak_charging",
+    "weekly_balance_enabled": "weekly_balance_enabled",
     "apply_learned_battery": "apply_learned_battery",
     "solcast_api_write": "damping_write_enable",
     "hp_battery_quarantine": "hp_quarantine",
@@ -211,6 +225,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Numbers
     "battery_size": "battery_capacity",
     "end_of_day_min_soc": "min_target_soc",
+    "max_grid_charge_soc": "max_grid_charge_soc",
     "max_charge_rate": "max_charge_rate",
     "free_energy_import_cap": "free_energy_cap",
     "idle_export_buffer": "idle_export_buffer",
@@ -273,6 +288,7 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "dispatch_now",
     "calculate_overnight_target",
     "run_tariff_simulation",
+    "refresh_tariffs",
     "find_best_kernel",
     "tune_solcast",
     "predict_heatpump_load",
@@ -366,7 +382,6 @@ def _ws_get_config(
     entities: dict[str, str] = {}
 
     # 1. Native integration entities resolved live from Home Assistant Entity Registry
-    #    (Populated first so explicit external billing overrides in Options Flow take precedence)
     ent_reg = er.async_get(hass)
     prefix = f"{coordinator.entry.entry_id}_"
     for reg_entry in er.async_entries_for_config_entry(ent_reg, coordinator.entry.entry_id):
@@ -387,7 +402,6 @@ def _ws_get_config(
         or cfg.get(CONF_GRID_IMPORT_POWER)
         or cfg.get(CONF_GRID_EXPORT_POWER)
     ):
-        # Preserve GridIQ's normalized total_grid_power sensor when grid polarity is inverted or split
         skip_raw_totals.add(CONF_GRID_POWER)
 
     for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
@@ -399,8 +413,6 @@ def _ws_get_config(
         if val:
             entities[card_key] = str(val)
 
-    # When Victron GX native select entity is used without a separate numeric sensor,
-    # expose it as grid_switch_position so cards read live On-Grid / Off-Grid state directly
     if (
         coordinator.supports_island_mode
         and not entities.get("grid_switch_position")
@@ -440,6 +452,14 @@ def _ws_get_config(
     active_hp_caps = active_hp_adapter.effective_capabilities(cfg)
     active_charger_id = resolve_charger_adapter(cfg).adapter_id
 
+    region_code = str(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION).strip().upper()
+    active_pairing = get_pairing(
+        str(cfg.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+    )
+    compare_ids = list(
+        cfg.get(CONF_COMPARE_TARIFF_PAIRINGS) or DEFAULT_COMPARE_TARIFF_PAIRINGS
+    )
+
     connection.send_result(
         msg["id"],
         {
@@ -449,6 +469,17 @@ def _ws_get_config(
             "inverter_backend": coordinator.inverter_backend,
             "hardware_capabilities": get_active_capabilities(hass, cfg),
             "offpeak_windows": get_offpeak_windows(coordinator),
+            "tariff_meta": {
+                "region": region_code,
+                "region_name": UK_DNO_REGIONS.get(region_code, region_code),
+                "postcode": str(cfg.get(CONF_TARIFF_POSTCODE) or ""),
+                "active_pairing_id": active_pairing.pairing_id,
+                "active_pairing_label": active_pairing.label,
+                "compare_pairing_ids": compare_ids,
+                "agile_forecast_enabled": bool(
+                    cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
+                ),
+            },
             "heatpump_profile": get_profile_summary(active_hp_model),
             "heatpump_meta": {
                 "backend": active_hp_adapter.adapter_id,
@@ -494,6 +525,64 @@ def _ws_get_config(
             "solcast_poll_interval": coordinator.solcast_poll_interval,
             "damping_factors": list(raw_factors) if raw_factors else [1.0] * 24,
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_tariff_plans",
+        vol.Optional("entry_id"): str,
+        vol.Optional("pairing_id"): str,
+    }
+)
+@callback
+def _ws_get_tariff_plans(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return full 48-hour DP simulation plans & rate curves for all selected tariff pairings."""
+    coordinators = _get_active_coordinators(hass)
+    if not coordinators:
+        connection.send_error(msg["id"], "not_found", "No active GridIQ entry found")
+        return
+
+    req_id = msg.get("entry_id")
+    coordinator = coordinators.get(req_id) if req_id else next(iter(coordinators.values()))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", f"GridIQ entry {req_id} not found")
+        return
+
+    sim_attrs = coordinator.data.get("simulator_attrs", {}) or {}
+    all_comps = coordinator.data.get("tariff_comparisons", {}) or {}
+    req_pid = msg.get("pairing_id")
+    if req_pid:
+        comparisons = {req_pid: all_comps[req_pid]} if req_pid in all_comps else {}
+    else:
+        comparisons = all_comps
+
+    region_code = str(
+        sim_attrs.get("tariff_region")
+        or coordinator.config.get(CONF_TARIFF_REGION)
+        or DEFAULT_TARIFF_REGION
+    ).strip().upper()
+
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": coordinator.entry.entry_id,
+            "region": region_code,
+            "region_name": UK_DNO_REGIONS.get(region_code, region_code),
+            "agile_forecast_enabled": bool(sim_attrs.get("agile_forecast_enabled", False)),
+            "last_recalculated": str(sim_attrs.get("last_recalculated") or ""),
+            "active_pairing_id": str(
+                sim_attrs.get("active_pairing_id") or DEFAULT_ACTIVE_TARIFF_PAIRING
+            ),
+            "best_today_pairing_id": str(sim_attrs.get("best_today_pairing_id") or ""),
+            "best_48h_pairing_id": str(sim_attrs.get("best_48h_pairing_id") or ""),
+            "comparison_summaries": list(sim_attrs.get("comparison_summaries") or []),
+            "comparisons": comparisons,
         },
     )
 
@@ -545,6 +634,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not hass.data[DOMAIN].get("_ws_registered"):
         websocket_api.async_register_command(hass, _ws_get_config)
+        websocket_api.async_register_command(hass, _ws_get_tariff_plans)
         hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -575,6 +665,14 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 override_export_rates=call.data.get("override_export_rates"),
                 test_spike_preset=bool(call.data.get("test_spike_preset", False)),
             )
+
+    async def handle_refresh_tariffs(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_refresh_tariffs(force=True)
+            await coordinator.async_update_billing()
+            await coordinator.async_calculate_overnight_target()
+            await coordinator.async_run_tariff_simulation()
+            await coordinator.async_run_dispatcher()
 
     async def handle_kernel(call: ServiceCall) -> None:
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
@@ -755,6 +853,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "dispatch_now": (handle_dispatch, None),
         "calculate_overnight_target": (handle_overnight, None),
         "run_tariff_simulation": (handle_tariff_sim, None),
+        "refresh_tariffs": (handle_refresh_tariffs, None),
         "find_best_kernel": (handle_kernel, None),
         "tune_solcast": (handle_damping, None),
         "predict_heatpump_load": (handle_hp_predict, None),
