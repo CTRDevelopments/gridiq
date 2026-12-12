@@ -289,7 +289,8 @@ export function registerEnergyCard(shared) {
       }
       const fromAttr = this._attr('dispatcher_sensor', 'ess_mode', '');
       if (fromAttr) return String(fromAttr);
-      if (this._st('dispatcher_enable') && !this._isOn('dispatcher_enable')) return 'Stop';
+      const dispSt = this._st('dispatcher_enable');
+      if (dispSt && String(dispSt.state).toLowerCase() === 'off') return 'Stop';
       return 'Auto';
     }
 
@@ -3180,6 +3181,10 @@ export function registerEnergyCard(shared) {
 
       const gridPos = this._getGridModeInt();
       const isOffGrid = supportsIsland && gridPos === 2;
+      const dispSwitchSt = this._st('dispatcher_enable');
+      const hasValidDispSwitch = Boolean(
+        dispSwitchSt && !['unknown', 'unavailable'].includes(String(dispSwitchSt.state).toLowerCase())
+      );
       const dispatcherLive = this._isOn('dispatcher_enable');
       const activeMode = this._getActiveEssMode();
       const freeActive = this._isOn('free_energy_calendar');
@@ -3201,7 +3206,7 @@ export function registerEnergyCard(shared) {
       const highPhase = maxPhaseKw > 5.5;
 
       const alerts = [];
-      if ((this._st('dispatcher_enable') && !dispatcherLive) || activeMode === 'Stop') {
+      if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here or select Auto to resume.</div></div></div>`);
       } else if (hwApplied === false && reasonCode !== 'advisory_only' && decisionSummary) {
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${decisionSummary}</div></div></div>`);
@@ -3894,12 +3899,19 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-action="resume-auto"]').forEach((el) => el.addEventListener('click', () => {
         if (this._st('ess_mode')) this._setSelect('ess_mode', 'Auto');
-        else this._toggleEntity('dispatcher_enable');
+        const dispSt = this._st('dispatcher_enable');
+        if (dispSt && String(dispSt.state).toLowerCase() === 'off') {
+          this._toggleEntity('dispatcher_enable');
+        }
       }));
       bodyEl.querySelectorAll('[data-ess-mode]').forEach((btn) => btn.addEventListener('click', () => {
         const mode = btn.dataset.essMode;
         if (this._st('ess_mode')) {
           this._setSelect('ess_mode', mode);
+          const dispSt = this._st('dispatcher_enable');
+          if (dispSt && mode === 'Auto' && String(dispSt.state).toLowerCase() === 'off') {
+            this._toggleEntity('dispatcher_enable');
+          }
         } else if (mode === 'Stop' && this._isOn('dispatcher_enable')) {
           this._toggleEntity('dispatcher_enable');
         } else if (mode === 'Auto' && !this._isOn('dispatcher_enable')) {
