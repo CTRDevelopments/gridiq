@@ -28,6 +28,13 @@ from .adapters.registry import (
     resolve_inverter_adapter,
     resolve_vehicle_adapter,
 )
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_COMPARE_TARIFF_PAIRINGS,
+    get_dno_region_select_options,
+    get_pairing_select_options,
+)
+from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
 from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_ADAPTER,
     CONF_VEHICLE_CONTROL,
@@ -40,6 +47,7 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
     CONF_AGILE_EXPORT_RATES,
@@ -47,11 +55,13 @@ from .const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EDDI_POWER,
+    CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
@@ -152,9 +162,12 @@ from .const import (
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_TARIFF_POSTCODE,
+    CONF_TARIFF_REGION,
     CONF_VEBUS_SLAVE_ID,
     CONF_WEATHER_ENTITY,
     CONF_WORK_MODE_ENTITY,
+    DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
     DEFAULT_HEATPUMP_MODEL,
@@ -162,6 +175,7 @@ from .const import (
     DEFAULT_SMART_SLOT_CAP_HOURS,
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
+    DEFAULT_TARIFF_REGION,
     DOMAIN,
     EV_BACKEND_ADVISORY,
     EV_BACKEND_VICTRON_GX,
@@ -429,7 +443,6 @@ def _unified_inverter_schema(
             selector.BooleanSelector()
         )
 
-    # Core Battery & Solar Telemetry
     schema.update(
         {
             _req_or_opt(CONF_BATTERY_SOC): _entity_sel("sensor", "battery"),
@@ -451,7 +464,6 @@ def _unified_inverter_schema(
         }
     )
 
-    # Grid & Household Load Telemetry (Single-Phase vs Three-Phase)
     if is_three:
         schema.update(
             {
@@ -515,7 +527,6 @@ def _unified_inverter_schema(
                 )
             ] = selector.BooleanSelector()
 
-    # Brand-Specific Controls
     if backend == INVERTER_BACKEND_VICTRON_GX:
         schema.update(
             {
@@ -549,7 +560,6 @@ def _unified_inverter_schema(
             }
         )
     else:
-        # Generic Home Assistant Inverter (Entities / Advisory)
         schema.update(
             {
                 _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
@@ -571,7 +581,12 @@ def _unified_inverter_schema(
 def _tariffs_schema(
     defaults: dict[str, Any], *, is_options: bool = False
 ) -> vol.Schema:
-    """Whole-house tariffs, solar forecasts, supplier smart-slot rules, and load exclusions."""
+    """Multi-supplier tariff catalog, UK postcode/DNO region, solar forecasts & smart-slot rules."""
+    pairing_opts = get_pairing_select_options()
+    default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
+    if default_compare is None:
+        default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
+
     schema: dict[Any, Any] = {}
     if is_options:
         schema[vol.Optional("rediscover_octopus", default=False)] = (
@@ -580,6 +595,51 @@ def _tariffs_schema(
 
     schema.update(
         {
+            # Multi-Supplier Tariff Engine & Region Auto-Fetch
+            vol.Optional(
+                CONF_TARIFF_POSTCODE,
+                description=_opt_suggested(defaults, CONF_TARIFF_POSTCODE),
+            ): selector.TextSelector(),
+            vol.Required(
+                CONF_TARIFF_REGION,
+                default=str(defaults.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_dno_region_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_ACTIVE_TARIFF_PAIRING,
+                default=str(
+                    defaults.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=pairing_opts,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_COMPARE_TARIFF_PAIRINGS,
+                default=list(default_compare),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=pairing_opts,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_ENABLE_AGILE_FORECAST,
+                default=bool(
+                    defaults.get(
+                        CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            # Solar Forecasts & Polling
             vol.Optional(
                 CONF_SOLCAST_TODAY,
                 description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
@@ -622,6 +682,7 @@ def _tariffs_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            # Optional HA Rate Sensor Overrides & Supplier Smart Slots
             vol.Optional(
                 CONF_AGILE_IMPORT_RATES,
                 description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
@@ -1026,7 +1087,6 @@ def _ev_schema(
             }
         )
 
-    # Optional Supplier Smart Charge Pause Switch
     schema[
         vol.Optional(
             CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
@@ -1348,9 +1408,15 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Step 3: Tariffs, solar forecasts, supplier smart-slot settings, and load exclusions."""
+        """Step 3: UK tariff region/catalog, solar forecasts, smart slots, and load exclusions."""
         if user_input is not None:
-            self._data.update(user_input)
+            clean = dict(user_input)
+            postcode = str(clean.get(CONF_TARIFF_POSTCODE) or "").strip()
+            if postcode:
+                resolved = await async_resolve_postcode_to_dno(self.hass, postcode)
+                if resolved:
+                    clean[CONF_TARIFF_REGION] = resolved
+            self._data.update(clean)
             return await self.async_step_offpeak_periods()
 
         if self._octopus_detected_count == 0 and has_octopus_energy_integration(self.hass):
@@ -1361,9 +1427,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._data[k] = v
 
         octopus_hint = (
-            f"Auto-detected {self._octopus_detected_count} tariff & smart-slot entities below."
+            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches regional rates automatically. "
+            f"Also auto-detected {self._octopus_detected_count} tariff & smart-slot entities below."
             if self._octopus_detected_count > 0
-            else "Map your solar forecast, tariff rate or smart-slot sensors (Octopus IOG, E.ON Next Drive Smart, etc.), and non-battery loads."
+            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional solar/smart-slot sensors."
         )
 
         return self.async_show_form(
@@ -1531,7 +1598,6 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     clean[amp_key] = int(clean[amp_key])
             self._data.update(clean)
 
-            # Refresh form in-place if user changed charger type, phases, or vehicle make
             if (
                 new_charger != prev_charger
                 or new_ev_phase != prev_ev_phase
@@ -1720,7 +1786,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             self._store_step(user_input, tuple(visible_optional))
 
-            # Clear legacy manual daily grid meters so built-in GridIQ integrators run cleanly
             self._updated[CONF_GRID_IMPORT_DAILY] = None
             self._updated[CONF_GRID_EXPORT_DAILY] = None
 
@@ -1766,13 +1831,17 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Whole-house tariffs, forecasts, supplier smart-slot settings, and diverter exclusions."""
+        """Multi-supplier tariffs, UK postcode/DNO region, forecasts, smart slots & diverter."""
         current = self._current_config()
         if user_input is not None:
             rediscover_octo = bool(user_input.get("rediscover_octopus", False))
+            prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
+            new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
+
             self._store_step(
                 user_input,
                 (
+                    CONF_TARIFF_POSTCODE,
                     CONF_SOLCAST_TODAY,
                     CONF_SOLCAST_TOMORROW,
                     CONF_AGILE_IMPORT_RATES,
@@ -1786,6 +1855,17 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     CONF_EDDI_POWER,
                 ),
             )
+            self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
+                user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
+            )
+
+            if new_postcode and (new_postcode != prev_postcode or rediscover_octo):
+                resolved_dno = await async_resolve_postcode_to_dno(
+                    self.hass, new_postcode
+                )
+                if resolved_dno:
+                    self._updated[CONF_TARIFF_REGION] = resolved_dno
+
             if rediscover_octo:
                 octo = discover_octopus_energy_entities(self.hass)
                 self._updated.update(octo)
@@ -2014,7 +2094,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 if self._updated.get(int_key) is not None:
                     self._updated[int_key] = int(self._updated[int_key])
 
-            # One-click auto-populate selected EV charger + detected vehicles in-place
             if rediscover_ev:
                 self._updated.update(discover_charger_entities(self.hass, new_backend))
                 self._updated.update(discover_ev_vehicles(self.hass))
@@ -2025,7 +2104,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            # Refresh form in-place if EV charger, phase count, or vehicle make changed
             if (
                 new_backend != prev_backend
                 or new_phase != prev_phase
@@ -2061,5 +2139,5 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="ev",
-            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
+            data_schema=_ev_schema(current, is_options=True),
         )
