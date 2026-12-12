@@ -352,6 +352,24 @@ def _resolve_target_coordinators(
     return list(coordinators.values())
 
 
+def _resolve_ws_coordinator(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> GridIQCoordinator | None:
+    """Resolve a single coordinator for a WebSocket call, sending an error if missing."""
+    coordinators = _get_active_coordinators(hass)
+    if not coordinators:
+        connection.send_error(msg["id"], "not_found", "No active GridIQ entry found")
+        return None
+    req_id = msg.get("entry_id")
+    coordinator = coordinators.get(req_id) if req_id else next(iter(coordinators.values()))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", f"GridIQ entry {req_id} not found")
+        return None
+    return coordinator
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "gridiq/get_config",
@@ -468,6 +486,7 @@ def _ws_get_config(
             "rooms": rooms,
             "inverter_backend": coordinator.inverter_backend,
             "hardware_capabilities": get_active_capabilities(hass, cfg),
+            "adapter_health": coordinator.conflict_monitor.get_payload(),
             "offpeak_windows": get_offpeak_windows(coordinator),
             "tariff_meta": {
                 "region": region_code,
@@ -547,15 +566,8 @@ def _ws_get_tariff_plans(
     msg: dict[str, Any],
 ) -> None:
     """Return full 48-hour DP simulation plans & rate curves for all selected tariff pairings."""
-    coordinators = _get_active_coordinators(hass)
-    if not coordinators:
-        connection.send_error(msg["id"], "not_found", "No active GridIQ entry found")
-        return
-
-    req_id = msg.get("entry_id")
-    coordinator = coordinators.get(req_id) if req_id else next(iter(coordinators.values()))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", f"GridIQ entry {req_id} not found")
         return
 
     sim_attrs = coordinator.data.get("simulator_attrs", {}) or {}
@@ -589,6 +601,106 @@ def _ws_get_tariff_plans(
             "comparisons": comparisons,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_adapter_events",
+        vol.Optional("entry_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@callback
+def _ws_get_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return active adapter conflict warnings and rolling 24h event log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_filter = msg.get("adapter") or None
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_filter)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/dismiss_adapter_events",
+        vol.Optional("entry_id"): str,
+        vol.Optional("event_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_dismiss_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Dismiss active adapter warning(s) while preserving them in the 24h log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_filter = msg.get("adapter") or None
+    event_id = msg.get("event_id") or None
+    dismissed = await coordinator.conflict_monitor.async_dismiss(
+        event_id=event_id,
+        adapter=adapter_filter,
+    )
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_filter)
+    payload["dismissed"] = dismissed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/reapply_adapter",
+        vol.Optional("entry_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_reapply_adapter(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Immediately re-run GridIQ dispatch for an adapter (or all adapters)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_target = msg.get("adapter") or None
+    await coordinator.async_reapply_adapter(adapter_target)
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_target)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/clear_adapter_events",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_clear_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear the rolling 24-hour adapter event log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    removed = await coordinator.conflict_monitor.async_clear_log()
+    payload = coordinator.conflict_monitor.get_payload()
+    payload["cleared"] = removed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
@@ -639,6 +751,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data[DOMAIN].get("_ws_registered"):
         websocket_api.async_register_command(hass, _ws_get_config)
         websocket_api.async_register_command(hass, _ws_get_tariff_plans)
+        websocket_api.async_register_command(hass, _ws_get_adapter_events)
+        websocket_api.async_register_command(hass, _ws_dismiss_adapter_events)
+        websocket_api.async_register_command(hass, _ws_reapply_adapter)
+        websocket_api.async_register_command(hass, _ws_clear_adapter_events)
         hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
