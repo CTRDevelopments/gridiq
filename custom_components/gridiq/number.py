@@ -64,6 +64,8 @@ class GridIQNumberDescription(NumberEntityDescription):
     default_value: float
     requires_hp: bool = False
     requires_ev: bool = False
+    trigger_billing: bool = False
+    trigger_overnight: bool = False
     trigger_dispatch: bool = False
     trigger_simulation: bool = False
     trigger_ev: bool = False
@@ -94,6 +96,8 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="min_target_soc",
         default_value=DEFAULT_MIN_TARGET_SOC,
+        trigger_overnight=True,
+        trigger_simulation=True,
         trigger_dispatch=True,
     ),
     GridIQNumberDescription(
@@ -107,6 +111,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="max_grid_charge_soc",
         default_value=DEFAULT_MAX_GRID_CHARGE_SOC,
+        trigger_overnight=True,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
@@ -172,6 +177,9 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.BOX,
         control_key="peak_buy_price",
         default_value=DEFAULT_PEAK_BUY_GBP,
+        trigger_billing=True,
+        trigger_overnight=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="offpeak_buy_price",
@@ -184,6 +192,9 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.BOX,
         control_key="offpeak_buy_price",
         default_value=DEFAULT_OFFPEAK_BUY_GBP,
+        trigger_billing=True,
+        trigger_overnight=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="flat_export_rebate",
@@ -196,6 +207,9 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.BOX,
         control_key="flat_export_price",
         default_value=DEFAULT_FLAT_EXPORT_GBP,
+        trigger_billing=True,
+        trigger_overnight=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="standing_charge",
@@ -208,6 +222,8 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.BOX,
         control_key="standing_charge",
         default_value=DEFAULT_STANDING_CHARGE_GBP,
+        trigger_billing=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="minimum_profit_margin",
@@ -220,6 +236,8 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="arbitrage_margin",
         default_value=DEFAULT_ARBITRAGE_MARGIN_PCT,
+        trigger_overnight=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="battery_wear_cost",
@@ -232,6 +250,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.BOX,
         control_key="battery_wear_cost",
         default_value=DEFAULT_BATTERY_WEAR_COST_GBP,
+        trigger_overnight=True,
         trigger_simulation=True,
     ),
     GridIQNumberDescription(
@@ -244,6 +263,8 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="round_trip_efficiency",
         default_value=DEFAULT_ROUND_TRIP_EFF,
+        trigger_overnight=True,
+        trigger_simulation=True,
     ),
     GridIQNumberDescription(
         key="charge_confidence_bias",
@@ -556,14 +577,20 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
         self._attr_native_value = float(value)
         self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
         self.async_write_ha_state()
-        if self.entity_description.trigger_thermal and self.coordinator.heat_pump_enabled:
+        desc = self.entity_description
+        if desc.trigger_thermal and self.coordinator.heat_pump_enabled:
             await self.coordinator.async_predict_heatpump_load()
             await self.coordinator.async_calculate_overnight_target()
             await self.coordinator.async_run_tariff_simulation()
             return
-        if self.entity_description.trigger_simulation:
+        if desc.trigger_billing:
+            self.coordinator._billing_rates_cache = None
+            await self.coordinator.async_update_billing(settle_previous_rates=True)
+        if desc.trigger_overnight:
+            await self.coordinator.async_calculate_overnight_target()
+        if desc.trigger_simulation:
             await self.coordinator.async_run_tariff_simulation()
-        if self.entity_description.trigger_dispatch:
+        if desc.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
-        if self.entity_description.trigger_ev and self.coordinator.ev_enabled:
+        if desc.trigger_ev and self.coordinator.ev_enabled:
             await self.coordinator.async_run_ev_controller()
