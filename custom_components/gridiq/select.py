@@ -12,7 +12,13 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .adapters.registry import resolve_inverter_adapter
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRINGS,
+    get_pairing,
+)
 from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EV1_NAME,
     CONF_EV1_PLUGGED_ENTITY,
     CONF_EV1_SOC_ENTITY,
@@ -26,13 +32,14 @@ from .const import (
     DOMAIN,
     EV_MODES,
     ROOM_MOD_MODES,
-    STRATEGIES,
 )
 from .coordinator import GridIQCoordinator
 from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_profile
 
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+TARIFF_PAIRING_LABELS: list[str] = [p.label for p in TARIFF_PAIRINGS]
+_LABEL_TO_PAIRING_ID: dict[str, str] = {p.label: p.pairing_id for p in TARIFF_PAIRINGS}
 HP_DHW_SCHEDULES: list[str] = [
     "Auto (Optimizer)",
     "Off-Peak (Night)",
@@ -70,11 +77,11 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
     ),
     GridIQSelectDescription(
         key="tariff_strategy",
-        name="Active Tariff Strategy",
+        name="Active Tariff Pairing",
         icon="mdi:strategy",
-        options=STRATEGIES,
+        options=TARIFF_PAIRING_LABELS,
         control_key="tariff_strategy",
-        default_option=STRATEGIES[0],
+        default_option=get_pairing(DEFAULT_ACTIVE_TARIFF_PAIRING).label,
         trigger_dispatch=True,
     ),
     GridIQSelectDescription(
@@ -264,6 +271,18 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         await super().async_added_to_hass()
         opts = self.options
 
+        if self.entity_description.key == "tariff_strategy":
+            configured_pid = (
+                self.coordinator.entry.options.get(CONF_ACTIVE_TARIFF_PAIRING)
+                or self.coordinator.entry.data.get(CONF_ACTIVE_TARIFF_PAIRING)
+            )
+            if configured_pid:
+                pairing = get_pairing(str(configured_pid))
+                self._fallback_option = pairing.label
+                self.coordinator.controls["tariff_strategy"] = pairing.label
+                self.coordinator.controls["active_tariff_pairing_override"] = None
+                return
+
         if self.entity_description.key == "heatpump_model":
             configured = self.coordinator.config.get(CONF_HEATPUMP_MODEL)
             if configured in opts:
@@ -281,6 +300,10 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
+        if self.entity_description.key == "tariff_strategy":
+            restored_pid = _LABEL_TO_PAIRING_ID.get(self._fallback_option)
+            if restored_pid:
+                self.coordinator.controls["active_tariff_pairing_override"] = restored_pid
         if self.entity_description.key == "ess_mode":
             if self._fallback_option == "Stop":
                 self.coordinator.controls["dispatcher_enable"] = False
@@ -301,6 +324,18 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
                 self.coordinator.controls["dispatcher_enable"] = True
 
         self.async_write_ha_state()
+
+        if self.entity_description.key == "tariff_strategy":
+            chosen_pid = _LABEL_TO_PAIRING_ID.get(option)
+            if chosen_pid:
+                self.coordinator.controls["active_tariff_pairing_override"] = chosen_pid
+                self.coordinator._billing_rates_cache = None
+                await self.coordinator.async_refresh_tariffs(force=False)
+                await self.coordinator.async_update_billing(settle_previous_rates=True)
+                await self.coordinator.async_calculate_overnight_target()
+                await self.coordinator.async_run_tariff_simulation()
+                await self.coordinator.async_run_dispatcher()
+            return
 
         if self.entity_description.key == "heatpump_model":
             self._apply_heatpump_profile_specs(option)
