@@ -679,19 +679,45 @@ class AdapterConflictMonitor:
         }
 
     def _publish_summary(self) -> None:
-        """Push lightweight health counters onto coordinator.data so cards react instantly."""
+        """Push lightweight health counters onto coordinator.data so all 3 cards react instantly."""
         payload = self.get_payload()
+        latest_ts = (
+            payload["events_24h"][0].get("last_seen_ts", 0)
+            if payload["events_24h"]
+            else 0
+        )
+        ev_active = sum(
+            1 for ev in payload["active_warnings"] if ev.get("adapter") == "ev"
+        )
+        hp_active = sum(
+            1 for ev in payload["active_warnings"] if ev.get("adapter") == "thermal"
+        )
+
         self._coordinator.data["adapter_health"] = {
             "active_count": payload["active_count"],
+            "ev_active_count": ev_active,
+            "thermal_active_count": hp_active,
             "total_24h_count": payload["total_24h_count"],
             "watched_count": payload["watched_count"],
             "active_warnings": payload["active_warnings"][:10],
-            "latest_event_ts": (
-                payload["events_24h"][0].get("last_seen_ts", 0)
-                if payload["events_24h"]
-                else 0
-            ),
+            "latest_event_ts": latest_ts,
         }
+
+        # Stamp health revision onto each card's primary watched sensor attributes
+        # so HA pushes immediate updates to Energy, EV, and Thermal cards.
+        for attr_key, scoped_count in (
+            ("target_export_attrs", payload["active_count"]),
+            ("ev_status_attrs", ev_active),
+            ("active_target_attrs", hp_active),
+        ):
+            cur = self._coordinator.data.get(attr_key)
+            if isinstance(cur, dict):
+                updated = dict(cur)
+                updated["adapter_active_warnings"] = scoped_count
+                updated["adapter_log_count_24h"] = payload["total_24h_count"]
+                updated["adapter_health_ts"] = latest_ts
+                self._coordinator.data[attr_key] = updated
+
         if hasattr(self._coordinator, "async_set_updated_data"):
             self._coordinator.async_set_updated_data(self._coordinator.data)
 
