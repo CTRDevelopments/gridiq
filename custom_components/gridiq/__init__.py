@@ -250,6 +250,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ess_min_soc": "ess_min_soc",
     "heatpump_model": "heatpump_model",
     "hp_room_temp_mod": "hp_room_mod",
+    "hp_dhw_schedule": "hp_dhw_schedule",
     "eddi_boost_target": "eddi_boost_target",
     # EV Selects
     "ev_mode": "ev_mode",
