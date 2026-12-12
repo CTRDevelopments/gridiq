@@ -1,6 +1,7 @@
 /**
  * GridIQ Standalone Thermal & Heat Pump Card (custom:gridiq-thermal-card)
  * Tabs: Overview | Tuning | Calibration
+ * Includes Thermal-scoped Adapter Conflict banner and 24-hour Adapter Health Log.
  */
 
 export function registerThermalCard(shared) {
@@ -9,6 +10,7 @@ export function registerThermalCard(shared) {
   class GridIQThermalCard extends GridIQBaseElement {
     constructor() {
       super();
+      this._adapterScope = 'thermal';
       this._thermalSubTab = 'overview';
       this._actualOutdoorPts = [];
       this._thermalHistLastFetchMs = 0;
@@ -32,6 +34,7 @@ export function registerThermalCard(shared) {
       this._wsLoaded = false;
       this._wsRetries = 0;
       this._wsError = null;
+      this._adapterEventsSig = '';
       this._thermalHistLastFetchMs = 0;
       this._lastWatchedSig = '';
       this._shellKey = '';
@@ -41,6 +44,7 @@ export function registerThermalCard(shared) {
     set hass(hass) {
       this._hass = hass;
       this._fetchIntegrationConfig();
+      this._fetchAdapterEvents(false, 'thermal', 'active_target_temp');
       this._fetchThermalHistory();
       this._handleHassRender();
     }
@@ -219,7 +223,8 @@ export function registerThermalCard(shared) {
 
       const roomIds = this._thermalSubTab === 'overview' ? (this._config.rooms || []).map((r) => r.entity) : [];
       const minuteBucket = Math.floor(Date.now() / 60000);
-      const sig = `${this._thermalSubTab}||m:${minuteBucket}||${this._computeWatchedSignature(keys, roomIds)}`;
+      const acSig = this._getAdapterHealthSig('active_target_temp');
+      const sig = `${this._thermalSubTab}||m:${minuteBucket}|ac:${acSig}||${this._computeWatchedSignature(keys, roomIds)}`;
 
       if (sig !== this._lastWatchedSig) {
         this._lastWatchedSig = sig;
@@ -694,6 +699,8 @@ export function registerThermalCard(shared) {
         <div class="actions-row-5">
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
         </div>
+
+        ${this._renderAdapterLogDrawer('thermal')}
       `;
     }
 
@@ -1040,6 +1047,9 @@ export function registerThermalCard(shared) {
             if (this._thermalSubTab === btn.dataset.thermalSub) return;
             this._thermalSubTab = btn.dataset.thermalSub;
             this._lastWatchedSig = '';
+            if (this._thermalSubTab === 'tuning') {
+              this._fetchAdapterEvents(false, 'thermal', 'active_target_temp');
+            }
             this._render();
           });
         });
@@ -1062,7 +1072,7 @@ export function registerThermalCard(shared) {
       else if (this._thermalSubTab === 'tuning') html = this._renderTuningTab();
       else html = this._renderCalibrationTab();
 
-      bodyEl.innerHTML = html;
+      bodyEl.innerHTML = `${this._renderAdapterWarningBanner('thermal')}${html}`;
       this._bindCommonEvents(bodyEl);
     }
   }
