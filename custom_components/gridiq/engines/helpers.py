@@ -481,28 +481,46 @@ def read_standing_charge_p(coordinator: GridIQCoordinator) -> float | None:
 def extract_free_energy_sessions(
     coordinator: GridIQCoordinator,
 ) -> list[tuple[datetime.datetime, datetime.datetime]]:
-    """Extract active/upcoming Free Energy windows from the mapped calendar entity."""
-    sessions: list[tuple[datetime.datetime, datetime.datetime]] = []
-    raw_sess = coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "sessions", None)
-    if isinstance(raw_sess, str):
-        try:
-            raw_sess = json.loads(raw_sess)
-        except ValueError:
-            raw_sess = None
+    """Extract all active/upcoming Free Energy / Power Up windows from calendar + event entities."""
+    seen: set[tuple[datetime.datetime, datetime.datetime]] = set()
 
-    if isinstance(raw_sess, list):
-        for item in raw_sess:
+    def _ingest_list(raw_list: Any) -> None:
+        if isinstance(raw_list, str):
+            try:
+                raw_list = json.loads(raw_list)
+            except ValueError:
+                return
+        if not isinstance(raw_list, list):
+            return
+        for item in raw_list:
             if not isinstance(item, dict):
                 continue
-            st = parse_local_naive(item.get("start"))
-            et = parse_local_naive(item.get("end"))
+            st = parse_local_naive(item.get("start") or item.get("start_time"))
+            et = parse_local_naive(item.get("end") or item.get("end_time"))
             if st and et and st < et:
-                sessions.append((st, et))
+                seen.add((st, et))
 
-    if not sessions:
-        st = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "start_time"))
-        et = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "end_time"))
-        if st and et and st < et:
-            sessions.append((st, et))
+    # 1. Calendar entity attributes (standard HA + custom calendars)
+    _ingest_list(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "sessions", None))
+    _ingest_list(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "events", None))
+    st_single = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "start_time"))
+    et_single = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "end_time"))
+    if st_single and et_single and st_single < et_single:
+        seen.add((st_single, et_single))
 
-    return sessions
+    # 2. Companion BottlecapDave event.*_octoplus_power_up_events (catches stacked Happy Hours)
+    cal_eid = coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR) or ""
+    if cal_eid.startswith("calendar."):
+        base = cal_eid[len("calendar.") :]
+        companion_eids = [f"event.{base}_events"]
+        if "octoplus_free_electricity_session" in base:
+            companion_eids.append(
+                f"event.{base.replace('octoplus_free_electricity_session', 'octoplus_power_up')}_events"
+            )
+        for comp_eid in companion_eids:
+            comp_st = coordinator.hass.states.get(comp_eid)
+            if comp_st is not None:
+                _ingest_list(comp_st.attributes.get("events"))
+                _ingest_list(comp_st.attributes.get("sessions"))
+
+    return sorted(seen, key=lambda span: span[0])
