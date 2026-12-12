@@ -1,4 +1,4 @@
-"""Generic Home Assistant and Monitor-Only heat pump adapters for GridIQ."""
+"""Generic Home Assistant and Autonomous / Monitor-Only heat pump adapters for GridIQ."""
 
 from __future__ import annotations
 
@@ -201,7 +201,15 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                         suggestions[CONF_HP_FLOW_TEMP] = eid
                     elif (
                         CONF_DHW_CYLINDER_TEMP not in suggestions
-                        and any(tok in low for tok in ("domestic_hot_water", "dhw_temp", "tank_temp", "cylinder_temp"))
+                        and any(
+                            tok in low
+                            for tok in (
+                                "domestic_hot_water",
+                                "dhw_temp",
+                                "tank_temp",
+                                "cylinder_temp",
+                            )
+                        )
                     ):
                         suggestions[CONF_DHW_CYLINDER_TEMP] = eid
                     elif (
@@ -457,7 +465,8 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 return DispatchOutcome(
                     applied=True,
                     reason_code="ha_auto_resumed",
-                    decision_summary=intent.reason or "Returned heat pump climate entity to automatic operation.",
+                    decision_summary=intent.reason
+                    or "Returned heat pump climate entity to automatic operation.",
                 )
 
             if intent.intent == HeatPumpIntentType.SET_HEATING_CURVE:
@@ -530,7 +539,13 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                                 for o in opts
                                 if any(
                                     tok in str(o).lower()
-                                    for tok in ("boost", "performance", "high_demand", "manual", "on")
+                                    for tok in (
+                                        "boost",
+                                        "performance",
+                                        "high_demand",
+                                        "manual",
+                                        "on",
+                                    )
                                 )
                             ),
                             None,
@@ -554,7 +569,13 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                             for op in op_list
                             if any(
                                 tok in str(op).lower()
-                                for tok in ("boost", "performance", "high_demand", "heat_pump", "on")
+                                for tok in (
+                                    "boost",
+                                    "performance",
+                                    "high_demand",
+                                    "heat_pump",
+                                    "on",
+                                )
                             )
                         ),
                         None,
@@ -577,7 +598,8 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 return DispatchOutcome(
                     applied=True,
                     reason_code="ha_dhw_boosted",
-                    decision_summary=intent.reason or "Triggered DHW boost via Home Assistant entity.",
+                    decision_summary=intent.reason
+                    or "Triggered DHW boost via Home Assistant entity.",
                 )
 
             if intent.intent == HeatPumpIntentType.SET_DHW_TEMP:
@@ -630,10 +652,10 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
 
 
 class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
-    """Read-only heat pump adapter for forecasting & Battery HP Quarantine without writes."""
+    """Read-only adapter for autonomous heat pumps: forecasts demand & protects battery runway."""
 
     adapter_id = HEATPUMP_BACKEND_MONITOR
-    display_name = "Monitor-Only (Forecast & Battery Quarantine)"
+    display_name = "Autonomous / Monitor-Only (No Control — Forecast & Battery Quarantine)"
     platforms = ()
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=False,
@@ -664,7 +686,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
         )
 
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
-        """Return telemetry-only Config Flow field keys for Monitor-Only setups."""
+        """Return telemetry-only Config Flow field keys for Autonomous / Monitor-Only setups."""
         return (
             CONF_HEATPUMP_MODEL,
             CONF_WEATHER_ENTITY,
@@ -689,9 +711,9 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
         config: dict[str, Any],
         intent: HeatPumpIntent,
     ) -> DispatchOutcome:
-        """Refuse all hardware writes cleanly in Monitor-Only mode."""
+        """Refuse all hardware writes cleanly in Autonomous / Monitor-Only mode."""
         return DispatchOutcome(
             applied=False,
             reason_code="advisory_only",
-            decision_summary="Monitor-Only mode active — forecasting and battery quarantine running without heat pump writes.",
+            decision_summary="Autonomous / Monitor-Only mode active — forecasting and battery quarantine running without heat pump writes.",
         )
