@@ -7,21 +7,29 @@ from typing import TYPE_CHECKING
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
-    CONF_AGILE_EXPORT_RATES,
+    CONF_ENABLE_AGILE_FORECAST,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_TARIFF_REGION,
     DEFAULT_BATTERY_WEAR_COST_GBP,
+    DEFAULT_ENABLE_AGILE_FORECAST,
+    DEFAULT_MAX_GRID_CHARGE_SOC,
+    DEFAULT_TARIFF_REGION,
+    DEFAULT_WEEKLY_BALANCE_ENABLED,
 )
 from .battery_learner import get_effective_battery_params
 from .helpers import (
-    extract_rates_lookup,
     extract_solcast_hourly,
     get_active_offpeak_span,
     get_next_offpeak_start,
     get_offpeak_windows,
-    is_dt_in_offpeak,
     parse_local_naive,
+)
+from .simulator import (
+    _is_solar_balanced_recently,
+    _resolve_active_and_compare_pairings,
 )
 
 if TYPE_CHECKING:
@@ -31,7 +39,9 @@ if TYPE_CHECKING:
 async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     """Calculate required off-peak charge target (%) for the active/upcoming off-peak window."""
     now = dt_util.now().replace(tzinfo=None)
+    start_sim_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
     controls = coordinator.controls
+    cfg = coordinator.config
     offpeak_windows = get_offpeak_windows(coordinator)
 
     battery_size_kwh, efficiency = get_effective_battery_params(coordinator)
@@ -39,19 +49,49 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     floor_kwh = (floor_pct / 100.0) * battery_size_kwh
     bias_fraction = float(controls.get("confidence_bias", 50.0)) / 100.0
 
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
-    is_agile_mode = "Agile" in active_strategy
+    max_grid_soc = max(
+        floor_pct + 5.0,
+        min(100.0, float(controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC))),
+    )
+    weekly_balance_enabled = bool(
+        controls.get("weekly_balance_enabled", DEFAULT_WEEKLY_BALANCE_ENABLED)
+    )
+    solar_balanced_recently = _is_solar_balanced_recently(coordinator, now)
 
-    buy_raw = float(controls.get("offpeak_buy_price", 0.066))
-    sell_raw = float(controls.get("flat_export_price", 0.12))
+    active_pairing_id, _ = _resolve_active_and_compare_pairings(coordinator)
+    region = str(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
+    enable_agile_forecast = bool(
+        cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
+    )
+
+    active_rates = resolve_pairing_rates(
+        coordinator,
+        active_pairing_id,
+        start_sim_dt,
+        region=region,
+        enable_agile_forecast=enable_agile_forecast,
+        num_slots=96,
+    )
+
+    is_dynamic_export = active_rates.export_is_dynamic
     wear_raw = float(controls.get("battery_wear_cost", DEFAULT_BATTERY_WEAR_COST_GBP))
-    buy_price_p = buy_raw * 100.0 if buy_raw < 1.0 else buy_raw
-    sell_price_p = sell_raw * 100.0 if sell_raw < 1.0 else sell_raw
     wear_cost_p = wear_raw * 100.0 if wear_raw < 1.0 else wear_raw
     margin_mult = 1.0 + (float(controls.get("arbitrage_margin", 10.0)) / 100.0)
 
-    is_flat_arb_profitable = sell_price_p > (buy_price_p * margin_mult + wear_cost_p)
-    break_even_export_p = (buy_price_p / efficiency) * margin_mult + wear_cost_p
+    # Derive cheap import and flat export reference rates from the active pairing
+    today_imp = active_rates.import_p[:48]
+    offpeak_rates = [
+        active_rates.import_p[i] for i in range(48) if active_rates.offpeak_mask[i]
+    ]
+    buy_price_p = (
+        min(offpeak_rates)
+        if offpeak_rates
+        else (min(today_imp) if today_imp else 7.0)
+    )
+    sell_price_p = max(active_rates.export_p[:48]) if active_rates.export_p else 12.0
+
+    break_even_export_p = (max(0.0, buy_price_p) / efficiency) * margin_mult + wear_cost_p
+    is_flat_arb_profitable = sell_price_p >= break_even_export_p
 
     base_load = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
     hp_load_map: dict[tuple[datetime.date, int], float] = {}
@@ -71,8 +111,6 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     if sum(pv_tomorrow) == 0.0:
         pv_tomorrow = list(pv_today)
 
-    export_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
-
     # Resolve the active or next upcoming off-peak charging window
     active_span = get_active_offpeak_span(now, offpeak_windows)
     if active_span is not None:
@@ -87,9 +125,9 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
                 else (next_start + datetime.timedelta(hours=6))
             )
         else:
-            base = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if now.hour >= 6:
-                base += datetime.timedelta(days=1)
+            base = start_sim_dt + (
+                datetime.timedelta(days=1) if now.hour >= 6 else datetime.timedelta(0)
+            )
             charge_end_dt = base + datetime.timedelta(hours=5, minutes=30)
 
     next_recharge_dt = get_next_offpeak_start(
@@ -98,11 +136,15 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     if next_recharge_dt is None or next_recharge_dt <= charge_end_dt:
         next_recharge_dt = charge_end_dt + datetime.timedelta(hours=18)
 
-    # Sunday BMS 100% balancing calibration target; 95% on all other days
+    # Solar-aware Sunday 100% balance vs configurable Max Grid Charge SoC
     target_day = charge_end_dt.date()
-    arb_target_soc = 100.0 if target_day.weekday() == 6 else 95.0
+    sunday_balance_active = (
+        target_day.weekday() == 6
+        and weekly_balance_enabled
+        and (not solar_balanced_recently)
+    )
+    arb_target_soc = 100.0 if sunday_balance_active else max_grid_soc
 
-    # Build 30-minute slots from charge_end_dt -> next_recharge_dt
     total_mins = max(30, int((next_recharge_dt - charge_end_dt).total_seconds() // 60))
     num_slots = max(1, (total_mins + 29) // 30)
 
@@ -124,13 +166,17 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         min_acc = min(min_acc, current_acc)
         max_acc = max(max_acc, current_acc)
 
-        if is_agile_mode and not is_dt_in_offpeak(slot_dt, offpeak_windows):
-            rate = export_lookup.get(slot_dt)
-            if rate is None:
-                # Mirror simulator.py fallback when tomorrow's 16:00 rates aren't published yet
-                rate = export_lookup.get(slot_dt - datetime.timedelta(days=1), 0.0)
-            if float(rate) >= break_even_export_p:
-                has_profitable_exp = True
+        slot_offset = int((slot_dt - start_sim_dt).total_seconds() // 1800)
+        if 0 <= slot_offset < 96:
+            exp_rate = active_rates.export_p[slot_offset]
+            is_op_slot = active_rates.offpeak_mask[slot_offset]
+        else:
+            fallback_idx = (slot_dt.hour * 2) + (slot_dt.minute // 30)
+            exp_rate = active_rates.export_p[fallback_idx]
+            is_op_slot = active_rates.offpeak_mask[fallback_idx]
+
+        if (not is_op_slot) and float(exp_rate) >= break_even_export_p:
+            has_profitable_exp = True
 
     strat_a = (
         max(floor_kwh, min(floor_kwh - min_acc, battery_size_kwh)) / battery_size_kwh
@@ -138,24 +184,26 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     strat_b = (
         max(floor_kwh, min(battery_size_kwh - max_acc, battery_size_kwh)) / battery_size_kwh
     ) * 100.0
-    blended = (strat_a * (1.0 - bias_fraction)) + (strat_b * bias_fraction)
+    blended = min(max_grid_soc, (strat_a * (1.0 - bias_fraction)) + (strat_b * bias_fraction))
 
-    if not is_agile_mode:
+    if sunday_balance_active:
+        active_arb = has_profitable_exp or is_flat_arb_profitable
+        active_final = 100.0
+    elif is_dynamic_export:
+        active_arb = has_profitable_exp
+        active_final = max(blended, arb_target_soc) if active_arb else blended
+    else:
         active_arb = is_flat_arb_profitable
         active_final = max(blended, arb_target_soc) if active_arb else blended
-    elif has_profitable_exp:
-        active_arb = True
-        active_final = max(blended, arb_target_soc)
-    else:
-        active_arb = False
-        active_final = blended
 
     day_tag = "Tomorrow" if target_day > now.date() else "Today"
-    if is_agile_mode:
+    if sunday_balance_active:
+        strat_name = "Weekly Cell Balance (100%)"
+    elif is_dynamic_export:
         strat_name = (
-            f"Agile Peak Arbitrage ({round(active_final):.0f}%)"
+            f"Dynamic Arbitrage ({round(active_final):.0f}%)"
             if active_arb
-            else f"Agile Solar Void ({day_tag})"
+            else f"Solar Void ({day_tag})"
         )
     elif active_arb:
         strat_name = f"Arbitrage ({round(active_final):.0f}%)"
@@ -166,11 +214,17 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     coordinator.data["is_arbitrage_profitable"] = active_arb
     coordinator.data["overnight_target_attrs"] = {
         "last_calculated": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "active_pairing_id": active_pairing_id,
+        "active_pairing_label": active_rates.label,
         "active_strategy": strat_name,
         "target_window_end": charge_end_dt.strftime("%a %H:%M"),
         "next_recharge_start": next_recharge_dt.strftime("%a %H:%M"),
-        "is_agile_mode": is_agile_mode,
+        "is_agile_mode": is_dynamic_export,
         "is_arbitrage_profitable": active_arb,
+        "max_grid_charge_soc": round(max_grid_soc, 1),
+        "weekly_balance_enabled": weekly_balance_enabled,
+        "solar_balanced_recently": solar_balanced_recently,
+        "sunday_balance_active": sunday_balance_active,
         "effective_break_even_export_p": round(break_even_export_p, 2),
         "strategy_a_lean_pct": round(strat_a, 1),
         "strategy_b_conservative_pct": round(strat_b, 1),
