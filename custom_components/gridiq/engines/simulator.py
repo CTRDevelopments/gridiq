@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 from functools import partial
 import logging
-import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -98,13 +97,11 @@ def _resolve_active_and_compare_pairings(
     cfg = coordinator.config
     raw_active = str(cfg.get("active_tariff_pairing") or "").strip()
 
-    # Backwards-compatible mapping from legacy tariff_strategy select if not explicitly set
     if not raw_active or raw_active not in TARIFF_PAIRING_MAP:
         strat = str(coordinator.controls.get("tariff_strategy", ""))
         if strat in TARIFF_PAIRING_MAP:
             raw_active = strat
         else:
-            # Match by pairing display label if tariff_strategy stores full label
             by_label = next(
                 (pid for pid, p in TARIFF_PAIRING_MAP.items() if p.label == strat),
                 None,
@@ -135,7 +132,6 @@ def _resolve_active_and_compare_pairings(
         if pid not in ordered:
             ordered.append(pid)
 
-    # Cap at 8 pairings to keep simulation runtime fast and UI scannable
     return active_id, ordered[:8]
 
 
@@ -676,11 +672,18 @@ def _solve_single_pairing_dp(
     has_actual_billing = (actual_spend_today_gbp > 0.0) or (actual_rebate_today_gbp > 0.0)
     actual_net_spend_pence = (actual_spend_today_gbp - actual_rebate_today_gbp) * 100.0
 
-    # Derive effective cheap & peak reference prices for this pairing
+    # Derive true cheap & peak reference prices for this pairing
     sorted_imp = sorted(import_p[:48]) if len(import_p) >= 48 else sorted(import_p)
     q25_imp_p = sorted_imp[max(0, int(len(sorted_imp) * 0.25) - 1)] if sorted_imp else 10.0
     min_imp_p = sorted_imp[0] if sorted_imp else 7.0
     max_imp_p = sorted_imp[-1] if sorted_imp else 28.0
+
+    # For fixed ToU tariffs (including short 3–5h windows like Flux/Go), use the true off-peak rate
+    op_imp_rates = [import_p[i] for i in range(48) if offpeak_mask[i]]
+    if (not import_is_dynamic) and op_imp_rates:
+        cheap_ref_imp_p = sum(op_imp_rates) / len(op_imp_rates)
+    else:
+        cheap_ref_imp_p = q25_imp_p
 
     # Apply smart slots ONLY to pairings whose import tariff supports supplier smart slots
     intel_mask = [
@@ -701,7 +704,9 @@ def _solve_single_pairing_dp(
         for i in range(96)
     ]
 
-    # Solar-aware Sunday 100% Balance Window selection (only if needed & Sunday is in 48h)
+    # Solar-aware Sunday 100% Balance Window selection:
+    # Target the end of Sunday's FIRST contiguous off-peak block (>=1.5h) so the battery
+    # finishes balancing by Sunday morning and stays free to export all day/evening Sunday.
     balance_slots = [False] * 96
     balance_target_slot = -1
     if weekly_balance_needed:
@@ -715,22 +720,35 @@ def _solve_single_pairing_dp(
             if min_allowed >= d_end:
                 continue
 
-            # Prefer off-peak slots on Sunday; on dynamic tariffs pick the 6 cheapest slots
-            op_candidates = [
-                s for s in range(min_allowed, d_end) if offpeak_mask[s]
-            ]
-            if op_candidates:
-                for s in op_candidates:
-                    balance_slots[s] = True
-                balance_target_slot = op_candidates[-1]
-            else:
-                cheap_ranked = sorted(
-                    range(min_allowed, d_end), key=lambda s: eff_import_p[s]
-                )[:6]
-                if cheap_ranked:
-                    for s in cheap_ranked:
+            if not import_is_dynamic:
+                runs: list[list[int]] = []
+                cur_run: list[int] = []
+                for s in range(min_allowed, d_end):
+                    if offpeak_mask[s]:
+                        cur_run.append(s)
+                    elif cur_run:
+                        runs.append(cur_run)
+                        cur_run = []
+                if cur_run:
+                    runs.append(cur_run)
+
+                # Pick first contiguous off-peak block of at least 1.5h (3 slots)
+                chosen_run = next((r for r in runs if len(r) >= 3), None)
+                if chosen_run:
+                    for s in chosen_run:
                         balance_slots[s] = True
-                    balance_target_slot = max(cheap_ranked)
+                    balance_target_slot = chosen_run[-1]
+            else:
+                # Dynamic Agile: pick 6 cheapest slots before 18:00 so balance finishes before peak export
+                pre_peak_end = min(d_end, d_start + 36)
+                if min_allowed < pre_peak_end:
+                    cheap_ranked = sorted(
+                        range(min_allowed, pre_peak_end), key=lambda s: eff_import_p[s]
+                    )[:6]
+                    if cheap_ranked:
+                        for s in cheap_ranked:
+                            balance_slots[s] = True
+                        balance_target_slot = max(cheap_ranked)
             break
 
     # Hardware-scaled DP discretization (2% SoC resolution, 51 states)
@@ -753,10 +771,10 @@ def _solve_single_pairing_dp(
     )
 
     margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
-    break_even_export_p = (max(0.0, q25_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
+    break_even_export_p = (max(0.0, cheap_ref_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
     peak_charge_trigger_p = (max(0.0, max_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
     export_margin_hurdle_p = (
-        max(0.0, q25_imp_p) / efficiency_loss
+        max(0.0, cheap_ref_imp_p) / efficiency_loss
     ) * (max(0.0, arbitrage_margin_pct) / 100.0)
 
     def simulate_free_slot_step(
@@ -813,7 +831,6 @@ def _solve_single_pairing_dp(
 
         return new_soc, grid_imp, grid_exp, actual_chg
 
-    # Precompute future maximum export rate across the entire remaining 48h horizon
     future_max_exp = [0.0] * 96
     running_max = 0.0
     for t in range(95, -1, -1):
@@ -822,7 +839,7 @@ def _solve_single_pairing_dp(
             running_max = export_p[t]
 
     # Terminal SoC valuation at slot 96 (prevents end-of-horizon dumping)
-    terminal_kwh_value_p = max(0.0, (max(0.0, q25_imp_p) / efficiency_loss) - wear_cost_p)
+    terminal_kwh_value_p = max(0.0, (max(0.0, cheap_ref_imp_p) / efficiency_loss) - wear_cost_p)
     v_curr = [0.0] * num_states
     for s in range(num_states):
         soc_val = s * state_step
@@ -854,42 +871,39 @@ def _solve_single_pairing_dp(
         pv = solar_horizon[t] * frac_rem
         ld = load_horizon[t] * frac_rem
 
-        # Determine eligible grid-charge ceiling for this slot
         if is_free or is_intel or is_plunge or is_bal:
             grid_cap_kwh = cap_kwh
         else:
             grid_cap_kwh = max_grid_charge_kwh
 
-        # Determine eligible voluntary actions at slot t
         if is_free:
             current_actions = [0.0]
         else:
             cand: list[float] = [0.0]
 
-            # Voluntary grid charging
             allow_charge = False
-            is_voluntary_peak_charge = False
             if is_intel or is_plunge or is_op or is_bal or import_is_dynamic:
                 allow_charge = True
             elif peak_arbitrage_enabled:
                 slot_peak_trigger = (p_imp / eff) * margin_mult + wear_cost_p
                 if future_max_exp[t] >= slot_peak_trigger and p_exp < slot_peak_trigger:
                     allow_charge = True
-                    is_voluntary_peak_charge = True
 
             if allow_charge:
                 cand.extend(chg_actions)
 
-            # Voluntary grid export (never export during free/smart/plunge slots or negative export)
             if (not is_intel) and (not is_plunge) and p_exp > max(0.2, wear_cost_p):
                 cand.extend(exp_actions)
 
             current_actions = cand
 
-        # Small time-preference nudge (0.05p/kWh) to charge closer to use / avoid needless early cycling
         jit_nudge_p = 0.05 * (96 - t) / 96.0
         bal_end_here = t == balance_target_slot
-        peak_eff_p = (p_imp * margin_mult) if (not is_free and not is_op and not is_intel and not import_is_dynamic) else p_imp
+        peak_eff_p = (
+            (p_imp * margin_mult)
+            if (not is_free and not is_op and not is_intel and not import_is_dynamic)
+            else p_imp
+        )
 
         for s_idx in range(num_states):
             soc = s_idx * state_step
@@ -929,13 +943,11 @@ def _solve_single_pairing_dp(
 
                     net = pv - ld
                     if net > 0.0:
-                        # Solar PV always charges freely up to 100% capacity
                         sol_bat = min(net, cap_kwh - new_soc)
                         new_soc += sol_bat
                         grid_exp += net - sol_bat
                     else:
                         deficit = -net
-                        # During voluntary grid charge, serve house directly from grid to avoid battery double-cycling
                         if act < 0.0:
                             grid_imp += deficit
                         else:
@@ -943,7 +955,6 @@ def _solve_single_pairing_dp(
                             new_soc -= bat_house
                             grid_imp += deficit - bat_house
 
-                # DP economic objective (includes wear, profit margin hurdle, floor & Sunday balance)
                 wear_pen = (act_dis + bat_house) * wear_cost_p
                 exp_hurdle = act_dis * export_margin_hurdle_p
                 floor_pen = max(0.0, floor_kwh - new_soc) * 500.0
@@ -953,7 +964,9 @@ def _solve_single_pairing_dp(
                     else 0.0
                 )
 
-                if voluntary_chg_grid_kwh > 0.0 and not (is_op or is_intel or is_plunge or is_bal or import_is_dynamic):
+                if voluntary_chg_grid_kwh > 0.0 and not (
+                    is_op or is_intel or is_plunge or is_bal or import_is_dynamic
+                ):
                     invol_imp = max(0.0, grid_imp - voluntary_chg_grid_kwh)
                     dp_cost = (
                         (invol_imp * p_imp)
@@ -1096,13 +1109,11 @@ def _solve_single_pairing_dp(
             b_end = i
             total_slots = b_end - b_start
 
-            # Only reshape contiguous equal-rate blocks >= 3.0h where DP chose to charge
             if total_slots < 6:
                 continue
             if not any(plan_chg_kw[k] >= 0.5 for k in range(b_start, b_end)):
                 continue
 
-            # Preserve the exact end-of-block SoC target DP selected
             block_target_kwh = max(dp_end_soc_kwh[k] for k in range(b_start, b_end))
             eff_hold = hold_slots_cfg if total_slots >= 6 else 0
             bulk_end = max(b_start + 1, b_end - eff_hold)
@@ -1146,7 +1157,6 @@ def _solve_single_pairing_dp(
         p_exp = export_p[idx]
         is_plunge = p_imp <= 0.0
 
-        # Active pairing past slots: use metered ground truth
         if snap_live and idx < t_now and idx < 48 and actual_slots[idx].get("has_data"):
             rec = actual_slots[idx]
             act_imp_kwh = float(rec.get("import_kwh", 0.0))
@@ -1264,13 +1274,11 @@ def _solve_single_pairing_dp(
                 cap_kwh if (is_intel or is_plunge or is_bal) else max_grid_charge_kwh
             )
 
-            # Apply gentle off-peak ramping inside smoothed blocks
             if idx in block_targets_kwh:
                 tgt_kwh = min(grid_cap_kwh, block_targets_kwh[idx])
                 if in_hold:
                     chg_kw = max_charge_rate_kw if soc_curr < tgt_kwh - 0.05 else 0.0
                 else:
-                    # Count remaining bulk slots in this gentle block
                     rem_bulk = 1
                     k_scan = idx + 1
                     while k_scan < 96 and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
@@ -1406,7 +1414,6 @@ def _solve_single_pairing_dp(
         if idx == 47:
             soc_end_today_kwh = soc_curr
 
-    # Ground-truth anchoring on active pairing if slot actuals are incomplete
     adjusted = list(raw_costs_p)
     if (
         snap_live
@@ -1576,7 +1583,6 @@ def _execute_multi_tariff_worker(
     )
     active_res = comparisons[active_pairing_id]
 
-    # Compact summaries for HA sensor attributes (avoids HA 16KB Recorder attribute bloat)
     summaries: list[dict[str, Any]] = []
     for pid, res in comparisons.items():
         summaries.append(
@@ -1638,7 +1644,6 @@ async def async_run_simulation(
     region = str(cfg.get("tariff_region") or "C")
     enable_agile_forecast = bool(cfg.get("enable_agile_forecast", False))
 
-    # Resolve 96-slot rates for every active + comparison pairing
     resolved_map: dict[str, ResolvedTariffRates] = {}
     for pid in pairing_ids:
         resolved_map[pid] = resolve_pairing_rates(
@@ -1647,10 +1652,10 @@ async def async_run_simulation(
             start_sim_dt,
             region=region,
             enable_agile_forecast=enable_agile_forecast,
+            is_active_pairing=(pid == active_pairing_id),
             num_slots=96,
         )
 
-    # Apply offline spike replay override to active pairing (and Agile export pairings)
     if test_override_active:
         preset_map = dict(SPIKE_REPLAY_EXPORT_PRESET) if test_spike_preset else {}
         if isinstance(override_export_rates, dict):
@@ -1868,11 +1873,9 @@ async def async_run_simulation(
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
     active_res: dict[str, Any] = sim["active_res"]
 
-    # Store full multi-tariff plans in memory for WebSocket card queries (zero Recorder bloat)
     coordinator.data["tariff_comparisons"] = comparisons
     coordinator.data["active_tariff_rates"] = active_rates
 
-    # Backward-compatible track aliases for legacy sensors / dispatcher during transition
     t1_res = (
         comparisons.get("octopus_iog__outgoing_fixed")
         or comparisons.get("octopus_go__outgoing_fixed")
@@ -1898,6 +1901,8 @@ async def async_run_simulation(
         "weekly_balance_scheduled": active_res["weekly_balance_active"],
         "active_pairing_id": active_pairing_id,
         "active_pairing_label": active_res["label"],
+        "active_import_source": active_rates.import_source,
+        "active_export_source": active_rates.export_source,
         "best_today_pairing_id": sim["best_today_pairing_id"],
         "best_48h_pairing_id": sim["best_48h_pairing_id"],
         "comparison_summaries": sim["comparison_summaries"],
@@ -1915,7 +1920,6 @@ async def async_run_simulation(
         "gentle_offpeak_enabled": gentle_offpeak_enabled,
         "offpeak_hold_hours": DEFAULT_OFFPEAK_HOLD_HOURS,
         "active_track_actual_slots_used": active_res["actual_slots_used"],
-        # Active pairing schedules (directly consumed by dispatcher.py)
         "active_soc": active_res["soc"],
         "active_power": active_res["power"],
         "active_cost_running": active_res["cost_running"],
@@ -1923,7 +1927,6 @@ async def async_run_simulation(
         "active_plan_tomorrow": active_res["plan_tomorrow"],
         "active_charge_sched": active_res["charge_sched"],
         "active_export_sched": active_res["export_sched"],
-        # Legacy compatibility fields
         "igo_outgoing_octopus_net_pounds": t1_res["today_net_gbp"],
         "agile_import_output_net_pounds": t2_res["today_net_gbp"],
         "igo_agile_output_hybrid_net_pounds": t3_res["today_net_gbp"],
