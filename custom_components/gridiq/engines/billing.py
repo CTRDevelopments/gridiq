@@ -8,15 +8,27 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.tariffs.base_tariff import ResolvedTariffRates
+from ..adapters.tariffs.catalog import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRING_MAP,
+    get_pairing,
+)
+from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
     CONF_BATTERY_SOC,
+    CONF_ENABLE_AGILE_FORECAST,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
+    CONF_TARIFF_REGION,
+    DEFAULT_ENABLE_AGILE_FORECAST,
+    DEFAULT_TARIFF_REGION,
 )
 from .helpers import (
     extract_free_energy_sessions,
@@ -71,39 +83,73 @@ def _to_gbp_rate(raw_value: float, pence_threshold: float = 1.0) -> float:
     return (raw_value / 100.0) if abs(raw_value) >= pence_threshold else raw_value
 
 
+def _resolve_active_pairing_id(coordinator: GridIQCoordinator) -> str:
+    """Resolve active pairing ID from config or legacy tariff_strategy select."""
+    cfg_pid = str(coordinator.config.get(CONF_ACTIVE_TARIFF_PAIRING) or "").strip()
+    if cfg_pid in TARIFF_PAIRING_MAP:
+        return cfg_pid
+
+    strat = str(coordinator.controls.get("tariff_strategy", ""))
+    if strat in TARIFF_PAIRING_MAP:
+        return strat
+    by_label = next(
+        (pid for pid, p in TARIFF_PAIRING_MAP.items() if p.label == strat),
+        None,
+    )
+    if by_label:
+        return by_label
+    if "Pure Agile" in strat or "Agile Import" in strat:
+        return "octopus_agile__agile_out"
+    if "Agile" in strat:
+        return "octopus_iog__agile_out"
+    if "Outgoing" in strat:
+        return "octopus_iog__outgoing_fixed"
+    return DEFAULT_ACTIVE_TARIFF_PAIRING
+
+
+def _get_cached_today_rates(
+    coordinator: GridIQCoordinator, now_naive: datetime.datetime
+) -> ResolvedTariffRates:
+    """Return today's resolved rates for the active pairing with O(1) memoization."""
+    date_str = now_naive.strftime("%Y-%m-%d")
+    pairing_id = _resolve_active_pairing_id(coordinator)
+    region = str(coordinator.config.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
+    enable_fc = bool(
+        coordinator.config.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
+    )
+    cache_sig = (date_str, pairing_id, region, enable_fc)
+
+    cached = getattr(coordinator, "_billing_rates_cache", None)
+    if (
+        isinstance(cached, tuple)
+        and len(cached) == 2
+        and cached[0] == cache_sig
+        and isinstance(cached[1], ResolvedTariffRates)
+    ):
+        return cached[1]
+
+    start_sim_dt = now_naive.replace(hour=0, minute=0, second=0, microsecond=0)
+    resolved = resolve_pairing_rates(
+        coordinator,
+        pairing_id,
+        start_sim_dt,
+        region=region,
+        enable_agile_forecast=enable_fc,
+        num_slots=96,
+    )
+    coordinator._billing_rates_cache = (cache_sig, resolved)
+    return resolved
+
+
 def _resolve_active_rates(
     coordinator: GridIQCoordinator, now_naive: datetime.datetime
-) -> tuple[float, str, float, str]:
-    """Return (import_rate_gbp, import_mode, export_rate_gbp, export_mode)."""
+) -> tuple[float, str, float, str, float, str]:
+    """Return (import_gbp, import_mode, export_gbp, export_mode, standing_gbp, pairing_label)."""
     controls = coordinator.controls
-    active_strategy = str(controls.get("tariff_strategy", "Go + Agile Export (Hybrid)"))
-    slot_dt_floor = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
+    pairing_id = _resolve_active_pairing_id(coordinator)
+    pairing = get_pairing(pairing_id)
     today_date = now_naive.date()
-
-    # --- 1. Active Export Rate ---
-    flat_export_raw = float(controls.get("flat_export_price", 0.12))
-    flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
-    use_agile_export = (
-        "Agile Output" in active_strategy
-        or "Agile Export" in active_strategy
-        or "Pure Agile" in active_strategy
-    )
-
-    if use_agile_export:
-        exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
-        if slot_dt_floor in exp_lookup:
-            export_rate_gbp = float(exp_lookup[slot_dt_floor]) / 100.0
-            export_mode = "Agile Export"
-        else:
-            export_rate_gbp = flat_export_gbp
-            export_mode = "Flat Export (Agile Feed Fallback)"
-    else:
-        export_rate_gbp = flat_export_gbp
-        export_mode = "Flat Export"
-
-    # --- 2. Active Import Rate ---
-    peak_gbp = _to_gbp_rate(float(controls.get("peak_buy_price", 0.24)), pence_threshold=1.0)
-    offpeak_gbp = _to_gbp_rate(float(controls.get("offpeak_buy_price", 0.066)), pence_threshold=1.0)
+    slot_idx = min(47, max(0, (now_naive.hour * 2) + (now_naive.minute // 30)))
 
     is_in_free_window = False
     for st_dt, et_dt in extract_free_energy_sessions(coordinator):
@@ -111,29 +157,90 @@ def _resolve_active_rates(
             is_in_free_window = True
             break
 
+    is_intelligent_slot = bool(
+        coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+        or coordinator.data.get("smart_slot_active", False)
+    )
+
+    # Path 1: Multi-supplier catalog pairing (Octopus / EDF / E.ON Next)
+    if not pairing.is_custom:
+        rates = _get_cached_today_rates(coordinator, now_naive)
+        export_rate_gbp = rates.export_p[slot_idx] / 100.0
+        export_mode = (
+            "Agile Export"
+            if rates.export_is_dynamic
+            else pairing.short_label.split("+")[-1].strip()
+        )
+        standing_gbp = (
+            rates.standing_charge_p / 100.0
+            if rates.standing_charge_p > 0.0
+            else _to_gbp_rate(float(controls.get("standing_charge", 0.5075)), 5.0)
+        )
+
+        is_op_slot = bool(rates.offpeak_mask[slot_idx])
+        if is_in_free_window:
+            import_rate_gbp = 0.0
+            import_mode = "Free Energy"
+        elif (
+            rates.supports_smart_slots
+            and is_intelligent_slot
+            and (not is_op_slot)
+        ):
+            cheap_p = min(rates.import_p[:48]) if rates.import_p else 7.0
+            import_rate_gbp = cheap_p / 100.0
+            import_mode = "Intelligent Smart Slot"
+        elif is_op_slot:
+            import_rate_gbp = rates.import_p[slot_idx] / 100.0
+            import_mode = (
+                "Agile Import" if rates.import_is_dynamic else "Scheduled Off-Peak"
+            )
+        else:
+            import_rate_gbp = rates.import_p[slot_idx] / 100.0
+            import_mode = "Agile Import" if rates.import_is_dynamic else "Peak"
+
+        return (
+            round(import_rate_gbp, 4),
+            import_mode,
+            round(export_rate_gbp, 4),
+            export_mode,
+            round(standing_gbp, 4),
+            pairing.label,
+        )
+
+    # Path 2: Custom / Manual / HA Sensor-Fed pairing
+    active_strategy = str(controls.get("tariff_strategy", ""))
+    slot_dt_floor = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
+    standing_raw = float(controls.get("standing_charge", 0.5075))
+    standing_gbp = _to_gbp_rate(standing_raw, pence_threshold=5.0)
+
+    flat_export_raw = float(controls.get("flat_export_price", 0.12))
+    flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
+    exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+    if slot_dt_floor in exp_lookup:
+        export_rate_gbp = float(exp_lookup[slot_dt_floor]) / 100.0
+        export_mode = "Sensor Export"
+    else:
+        export_rate_gbp = flat_export_gbp
+        export_mode = "Flat Export"
+
+    peak_gbp = _to_gbp_rate(float(controls.get("peak_buy_price", 0.24)), pence_threshold=1.0)
+    offpeak_gbp = _to_gbp_rate(float(controls.get("offpeak_buy_price", 0.066)), pence_threshold=1.0)
+
     is_native_offpeak = is_dt_in_offpeak(now_naive, get_offpeak_windows(coordinator))
     if coordinator.get_entity_id(CONF_OFFPEAK_SCHEDULE):
         is_scheduled_offpeak = is_native_offpeak or coordinator.is_on(CONF_OFFPEAK_SCHEDULE)
     else:
         is_scheduled_offpeak = is_native_offpeak
 
-    is_intelligent_slot = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
-    is_pure_agile = "Pure Agile" in active_strategy or "Agile Import" in active_strategy
-
+    imp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
     if is_in_free_window:
         import_rate_gbp = 0.0
         import_mode = "Free Energy"
-    elif is_pure_agile:
-        imp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
-        if slot_dt_floor in imp_lookup:
-            import_rate_gbp = float(imp_lookup[slot_dt_floor]) / 100.0
-            import_mode = "Agile Import"
-        elif is_scheduled_offpeak or is_intelligent_slot:
-            import_rate_gbp = offpeak_gbp
-            import_mode = "Off-Peak (Agile Fallback)"
-        else:
-            import_rate_gbp = peak_gbp
-            import_mode = "Peak (Agile Fallback)"
+    elif slot_dt_floor in imp_lookup and (
+        "Agile Import" in active_strategy or "Pure Agile" in active_strategy or not is_scheduled_offpeak
+    ):
+        import_rate_gbp = float(imp_lookup[slot_dt_floor]) / 100.0
+        import_mode = "Sensor Import"
     elif is_scheduled_offpeak:
         import_rate_gbp = offpeak_gbp
         import_mode = "Scheduled Off-Peak"
@@ -149,6 +256,8 @@ def _resolve_active_rates(
         import_mode,
         round(export_rate_gbp, 4),
         export_mode,
+        round(standing_gbp, 4),
+        pairing.label,
     )
 
 
@@ -163,7 +272,6 @@ def _trapezoid_split_kwh(p0_kw: float, p1_kw: float, dt_hrs: float) -> tuple[flo
     if p0_kw <= 0.0 and p1_kw <= 0.0:
         return 0.0, (abs(p0_kw + p1_kw) * 0.5) * dt_hrs
 
-    # Zero-crossing within interval: split cleanly into two triangles
     denom = abs(p0_kw) + abs(p1_kw)
     if denom <= 1e-9:
         return 0.0, 0.0
@@ -185,7 +293,6 @@ def _consume_meter_delta(billing: dict, wm_key: str, curr_kwh: float | None) -> 
 
     prev_raw = billing.get(wm_key)
     if prev_raw is None:
-        # First sample ever: establish watermark without charging retroactive lump sums
         billing[wm_key] = round(curr_kwh, 5)
         return 0.0
 
@@ -197,7 +304,6 @@ def _consume_meter_delta(billing: dict, wm_key: str, curr_kwh: float | None) -> 
         return delta if delta < _MAX_SINGLE_METER_STEP_KWH else 0.0
 
     if curr_kwh < prev_kwh:
-        # Daily meter reset detected (e.g. midnight rollover from 12.4 -> 0.00 or 0.02)
         return curr_kwh if 0.0 < curr_kwh <= _MAX_RESET_FIRST_STEP_KWH else 0.0
 
     return 0.0
@@ -230,8 +336,6 @@ def _ensure_today_bucket(
             "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
         }
 
-    # Intentionally preserve last_import_meter_kwh & last_export_meter_kwh across midnight
-    # so a meter that resets a few seconds after 00:00 cannot trigger a false step spike.
     billing["date"] = date_str
     billing["standing_charge_gbp"] = round(standing_gbp, 4)
     billing["import_cost_gbp"] = 0.0
@@ -254,16 +358,16 @@ def update_billing_in_memory(
         now = dt_util.now().replace(tzinfo=None)
 
     date_str = now.strftime("%Y-%m-%d")
-    controls = coordinator.controls
 
-    standing_raw = float(controls.get("standing_charge", 0.5075))
-    standing_gbp = _to_gbp_rate(standing_raw, pence_threshold=5.0)
+    (
+        new_import_rate,
+        new_import_mode,
+        new_export_rate,
+        new_export_mode,
+        standing_gbp,
+        pairing_label,
+    ) = _resolve_active_rates(coordinator, now)
 
-    new_import_rate, new_import_mode, new_export_rate, new_export_mode = _resolve_active_rates(
-        coordinator, now
-    )
-
-    # When called right on a tariff flip, settle the trailing window using the outgoing rate
     if settle_previous_rates and getattr(coordinator, "_last_billing_import_rate", None) is not None:
         eff_import_rate = float(coordinator._last_billing_import_rate)
         eff_import_mode = str(getattr(coordinator, "_last_billing_import_mode", new_import_mode))
@@ -288,7 +392,6 @@ def update_billing_in_memory(
     delta_import_kwh = 0.0
     delta_export_kwh = 0.0
 
-    # --- Path A: Exact Meter Deltas (when configured) ---
     if has_import_meter:
         curr_imp = coordinator.get_energy_kwh(CONF_GRID_IMPORT_DAILY)
         delta_import_kwh = _consume_meter_delta(billing, "last_import_meter_kwh", curr_imp)
@@ -297,7 +400,6 @@ def update_billing_in_memory(
         curr_exp = coordinator.get_energy_kwh(CONF_GRID_EXPORT_DAILY)
         delta_export_kwh = _consume_meter_delta(billing, "last_export_meter_kwh", curr_exp)
 
-    # --- Path B: Event-Driven Trapezoidal Integration Fallback ---
     if not has_import_meter or not has_export_meter:
         curr_grid_kw = coordinator.get_power_kw(CONF_GRID_POWER, 0.0)
         last_ts = getattr(coordinator, "_last_billing_power_ts", None)
@@ -317,7 +419,6 @@ def update_billing_in_memory(
         coordinator._last_billing_power_ts = now
         coordinator._last_billing_power_kw = curr_grid_kw
 
-    # --- Determine Half-Hour Slot Index (0..47) ---
     now_slot_idx = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
     if settle_previous_rates and (now.minute % 30 == 0) and now.second < 30:
         prev_dt = now - datetime.timedelta(seconds=max(1, now.second + 1))
@@ -339,6 +440,8 @@ def update_billing_in_memory(
 
     curr_soc = coordinator.get_float(CONF_BATTERY_SOC, -1.0)
     if 0.0 <= curr_soc <= 100.0:
+        if curr_soc >= 99.5:
+            coordinator.storage.data["last_full_soc_ts"] = now.isoformat()
         soc_rounded = round(curr_soc, 1)
         if slot_rec.get("start_soc") is None:
             slot_rec["start_soc"] = soc_rounded
@@ -354,7 +457,6 @@ def update_billing_in_memory(
                 if float(next_rec.get("import_kwh", 0.0)) <= 0.0:
                     next_rec["import_rate_p"] = round(new_import_rate * 100.0, 2)
 
-    # --- Apply Energy & Cost Deltas ---
     if delta_import_kwh > 0.0:
         imp_cost_delta = delta_import_kwh * eff_import_rate
         billing["import_kwh"] = round(float(billing.get("import_kwh", 0.0)) + delta_import_kwh, 5)
@@ -392,7 +494,6 @@ def update_billing_in_memory(
         slot_rec["export_kwh"] = round(float(slot_rec.get("export_kwh", 0.0)) + delta_export_kwh, 5)
         slot_rec["export_gbp"] = round(float(slot_rec.get("export_gbp", 0.0)) + exp_rebate_delta, 6)
 
-    # --- Publish Live Sensor Values & Attributes ---
     total_spend_gbp = float(billing.get("import_cost_gbp", 0.0)) + standing_gbp
     total_rebate_gbp = float(billing.get("rebate_gbp", 0.0))
     net_cost_gbp = total_spend_gbp - total_rebate_gbp
@@ -405,6 +506,7 @@ def update_billing_in_memory(
     coordinator.data["active_import_rate_attrs"] = {
         "rate_p_kwh": round(new_import_rate * 100.0, 2),
         "tariff_mode": new_import_mode,
+        "active_pairing_label": pairing_label,
         "last_updated": now.isoformat(),
     }
 
@@ -412,12 +514,14 @@ def update_billing_in_memory(
     coordinator.data["active_export_rate_attrs"] = {
         "rate_p_kwh": round(new_export_rate * 100.0, 2),
         "export_mode": new_export_mode,
+        "active_pairing_label": pairing_label,
         "last_updated": now.isoformat(),
     }
 
     coordinator.data["daily_electricity_spend_gbp"] = round(total_spend_gbp, 2)
     coordinator.data["daily_electricity_spend_attrs"] = {
         "import_source": import_source,
+        "active_pairing_label": pairing_label,
         "import_cost_gbp": round(float(billing.get("import_cost_gbp", 0.0)), 4),
         "standing_charge_gbp": round(standing_gbp, 4),
         "import_kwh": round(float(billing.get("import_kwh", 0.0)), 3),
@@ -431,6 +535,7 @@ def update_billing_in_memory(
     coordinator.data["daily_electricity_rebate_gbp"] = round(total_rebate_gbp, 2)
     coordinator.data["daily_electricity_rebate_attrs"] = {
         "export_source": export_source,
+        "active_pairing_label": pairing_label,
         "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
         "active_export_rate_gbp": new_export_rate,
         "yesterday_rebate_gbp": yesterday.get("rebate_gbp"),
@@ -439,6 +544,7 @@ def update_billing_in_memory(
 
     coordinator.data["daily_net_electricity_cost_gbp"] = round(net_cost_gbp, 2)
     coordinator.data["daily_net_electricity_cost_attrs"] = {
+        "active_pairing_label": pairing_label,
         "daily_spend_gbp": round(total_spend_gbp, 2),
         "daily_rebate_gbp": round(total_rebate_gbp, 2),
         "import_source": import_source,
