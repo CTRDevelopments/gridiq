@@ -33,6 +33,14 @@ from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_prof
 
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+HP_DHW_SCHEDULES: list[str] = [
+    "Auto (Optimizer)",
+    "Off-Peak (Night)",
+    "Morning (06:00)",
+    "Midday (13:00)",
+    "Evening (17:00)",
+    "None / Separate",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -47,6 +55,7 @@ class GridIQSelectDescription(SelectEntityDescription):
     requires_min_soc_write: bool = False
     trigger_dispatch: bool = False
     trigger_ev: bool = False
+    trigger_thermal: bool = False
 
 
 SELECTS: tuple[GridIQSelectDescription, ...] = (
@@ -125,6 +134,17 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="hp_room_mod",
         default_option=ROOM_MOD_MODES[0],
         requires_hp=True,
+        trigger_thermal=True,
+    ),
+    GridIQSelectDescription(
+        key="hp_dhw_schedule",
+        name="DHW Schedule Mode",
+        icon="mdi:water-boiler-auto",
+        options=HP_DHW_SCHEDULES,
+        control_key="hp_dhw_schedule",
+        default_option=HP_DHW_SCHEDULES[0],
+        requires_hp=True,
+        trigger_thermal=True,
     ),
     GridIQSelectDescription(
         key="eddi_boost_target",
@@ -310,6 +330,13 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             from .engines.dispatcher import async_write_manual_min_soc
 
             await async_write_manual_min_soc(self.coordinator, soc_pct)
+            return
+
+        if self.entity_description.trigger_thermal:
+            await self.coordinator.async_optimize_dhw()
+            await self.coordinator.async_predict_heatpump_load()
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
             return
 
         if self.entity_description.trigger_dispatch:
