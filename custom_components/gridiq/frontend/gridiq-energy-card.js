@@ -1,7 +1,8 @@
 /**
  * GridIQ Main Energy Controller Card (custom:gridiq-card)
  * Tabs: Live | Agenda | Rates | [Solar] | Controls
- * Multi-supplier 48h DP tariff comparisons, Today/Tomorrow/48h horizon & Kraken live rates.
+ * Multi-supplier 48h DP tariff comparisons, Today/Tomorrow/48h horizon,
+ * active-account rate priority (BottlecapDave / Kraken / Manual Override).
  */
 
 export function registerEnergyCard(shared) {
@@ -204,7 +205,6 @@ export function registerEnergyCard(shared) {
       const comps = (this._tariffPlansData && this._tariffPlansData.comparisons) || {};
       if (pid && comps[pid]) return comps[pid];
 
-      // Graceful fallback to active pairing schedules inside simulator_sensor attributes
       const activeId = this._getActivePairingId();
       const activeLabel = String(
         this._attr('simulator_sensor', 'active_pairing_label', '') ||
@@ -450,12 +450,13 @@ export function registerEnergyCard(shared) {
       return {
         structuralKeys: [
           'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
-          'weekly_balance_enabled', 'max_grid_charge_soc',
+          'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'hp_quarantine', 'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
           'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
-          'flat_export_price', 'standing_charge', 'arbitrage_margin', 'battery_wear_cost',
+          'flat_export_price', 'standing_charge', 'standing_charge_sensor',
+          'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
           'round_trip_efficiency', 'confidence_bias', 'opt_weight_export', 'opt_weight_soc',
           'simulator_sensor', 'dispatcher_sensor',
         ],
@@ -956,7 +957,6 @@ export function registerEnergyCard(shared) {
         .stats-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-        /* Multi-supplier ranked tariff comparison grid */
         .tariff-compare-grid {
           display: grid;
           grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
@@ -2756,6 +2756,14 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _formatRateSourceLabel(src) {
+      if (src === 'ha_sensor') return 'HA Account Sensor';
+      if (src === 'kraken_live') return 'Kraken Live API';
+      if (src === 'agile_forecast') return 'Kraken + Agile Forecast';
+      if (src === 'manual') return 'Manual Override';
+      return 'Catalog Fallback';
+    }
+
     _renderRatesTab() {
       const mode = this._ratesMode;
       const horizon = this._ratesHorizon;
@@ -2796,15 +2804,7 @@ export function registerEnergyCard(shared) {
         : slots;
 
       const srcLabel = mode === 'export' ? (selectedPlan.export_source || 'fallback') : (selectedPlan.import_source || 'fallback');
-      const srcReadable = srcLabel === 'kraken_live'
-        ? 'Kraken Live API'
-        : srcLabel === 'ha_sensor'
-          ? 'HA Tariff Sensor'
-          : srcLabel === 'agile_forecast'
-            ? 'Kraken + Agile Forecast'
-            : srcLabel === 'manual'
-              ? 'Manual / Custom'
-              : 'Catalog Fallback';
+      const srcReadable = this._formatRateSourceLabel(srcLabel);
 
       const renderPillRow = (s) => {
         const isNow = (isToday || horizon === '48h') && s.rawIdx === currentSlotIdx;
@@ -3212,7 +3212,7 @@ export function registerEnergyCard(shared) {
       const selectedId = selectedPlan.pairing_id || activeId;
       const summaries = this._getComparisonSummaries();
 
-      const horizon = this._agendaHorizon; // 'Today' | 'Tomorrow' | '48h'
+      const horizon = this._agendaHorizon;
       const isTomorrow = horizon === 'Tomorrow';
       const is48h = horizon === '48h';
       const isViewingActive = !testReplay && selectedId === activeId;
@@ -3229,7 +3229,6 @@ export function registerEnergyCard(shared) {
         return Number(s.today_net_gbp || 0);
       };
 
-      // Pin Active tariff first, then sort challengers cheapest-to-priciest for active horizon
       const sortedSummaries = [...summaries].sort((a, b) => {
         if (a.pairing_id === activeId) return -1;
         if (b.pairing_id === activeId) return 1;
@@ -3454,6 +3453,27 @@ export function registerEnergyCard(shared) {
         'E.ON Next Drive Smart + Flex Export',
       ];
 
+      const activePairingId = this._getActivePairingId();
+      const isCustomTariff =
+        activePairingId === 'custom_manual' ||
+        currentStrat.includes('Custom Tariff') ||
+        Boolean(this._wsMeta && this._wsMeta.tariff_meta && this._wsMeta.tariff_meta.is_custom_tariff);
+
+      const manualOvrState = this._st('manual_rate_override');
+      const hasManualOvrSwitch = Boolean(manualOvrState && manualOvrState.state !== 'unavailable');
+      const manualOvrOn = this._isOn('manual_rate_override');
+      const showManualRateSteppers = isCustomTariff || manualOvrOn;
+
+      const activeImpSrc = this._formatRateSourceLabel(
+        String(this._attr('simulator_sensor', 'active_import_source', 'kraken_live'))
+      );
+      const activeExpSrc = this._formatRateSourceLabel(
+        String(this._attr('simulator_sensor', 'active_export_source', 'kraken_live'))
+      );
+      const activeSrcSummary = activeImpSrc === activeExpSrc
+        ? `Auto (${activeImpSrc})`
+        : `Auto (Imp: ${activeImpSrc} · Exp: ${activeExpSrc})`;
+
       const victronMode = this._str('victron_mode', '3 - On');
       const gridPos = this._getGridModeInt();
       const vebusLabels = { 1: '1 - Charger Only', 2: '2 - Inverter Only', 3: '3 - On', 4: '4 - Off' };
@@ -3567,7 +3587,7 @@ export function registerEnergyCard(shared) {
           </div>` : ''}
           ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to arrive at the DP target 1 hour before window end, holding for cell balancing."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread + 1h Balance Hold' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : ''}
-          ${hasWeeklyBal ? `<div class="toggle-card ${weeklyBalOn ? 'on-green' : ''}" data-toggle="weekly_balance_enabled" data-tip="Targets 100% cell balancing on Sunday (cheapest slot/window). Automatically skipped if solar PV already reached ≥99.5% within the past 6 days."><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${weeklyBalOn ? (solarBalancedRecent ? 'Solar Balanced (Skip Armed)' : 'Sunday 100% Balance Armed') : 'Disabled (Respect Grid Cap)'}</div></div><div class="switch ${weeklyBalOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasWeeklyBal ? `<div class="toggle-card ${weeklyBalOn ? 'on-green' : ''}" data-toggle="weekly_balance_enabled" data-tip="Targets 100% cell balancing on Sunday morning (cheapest window). Automatically skipped if solar PV already reached ≥99.5% within the past 6 days."><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${weeklyBalOn ? (solarBalancedRecent ? 'Solar Balanced (Skip Armed)' : 'Sunday 100% Balance Armed') : 'Disabled (Respect Grid Cap)'}</div></div><div class="switch ${weeklyBalOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
           <div class="ctrl-box no-mb">
             <label class="ctrl-label">Active Tariff Pairing</label>
@@ -3606,16 +3626,30 @@ export function registerEnergyCard(shared) {
           </div>` : ''}
         </div>
 
-        <div class="sec-head">Tariffs & Market (Custom Fallback & Economics)</div>
+        <div class="sec-head">Battery Economics</div>
         <div class="sliders-grid-3">
-          ${this._renderPenceStepper({ key: 'peak_buy_price', label: 'Peak Buy Price', valueGbp: peakBuy, colorClass: 'red', unit: '/kWh', maxP: 150, stepBtn: 0.1 })}
-          ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
-          ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
-          ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
           ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Round-Trip Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
         </div>
+
+        <div class="sec-head">${isCustomTariff ? 'Custom Tariff Prices' : 'Active Tariff Rate Source'}</div>
+        ${!isCustomTariff && hasManualOvrSwitch ? `
+          <div class="ctrl-grid-3" style="margin-bottom:${showManualRateSteppers ? '10px' : '0'};">
+            <div class="toggle-card ${manualOvrOn ? 'on-amber' : ''}" data-toggle="manual_rate_override" data-tip="Normally OFF so GridIQ uses your mapped BottlecapDave account sensors or live Kraken regional rates. Switch ON only if you want to manually override ToU/flat active prices (e.g. a Loyal rate without BottlecapDave).">
+              <div><div class="ctrl-title">Manual Active Rate Override</div><div class="ctrl-sub">${manualOvrOn ? 'Manual override ON — editing active prices below' : activeSrcSummary}</div></div>
+              <div class="switch ${manualOvrOn ? 'checked' : ''}"></div>
+            </div>
+          </div>
+        ` : ''}
+        ${showManualRateSteppers ? `
+          <div class="sliders-grid-3">
+            ${this._renderPenceStepper({ key: 'peak_buy_price', label: 'Peak Buy Price', valueGbp: peakBuy, colorClass: 'red', unit: '/kWh', maxP: 150, stepBtn: 0.1 })}
+            ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
+            ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
+            ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
+          </div>
+        ` : ''}
 
         <div class="sec-head">Planner Tuning & Spread Optimizer</div>
         <div class="sliders-grid-3">
