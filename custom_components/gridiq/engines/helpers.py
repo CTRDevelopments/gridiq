@@ -8,7 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.tariffs.base_tariff import TariffType
+from ..adapters.tariffs.catalog import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRING_MAP,
+    get_pairing,
+    get_product,
+)
 from ..const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OFFPEAK_WINDOWS,
     CONF_SOLCAST_TODAY,
@@ -49,6 +57,45 @@ def _hhmm_to_minutes(hhmm: str) -> int:
     return int(h_str) * 60 + int(m_str)
 
 
+def _slot_to_hhmm(slot_idx: int) -> str:
+    """Convert a half-hour slot index (0..48) to 'HH:MM' (48 wraps cleanly to '00:00')."""
+    mins = (slot_idx % 48) * 30
+    return f"{mins // 60:02d}:{mins % 60:02d}"
+
+
+def _mask_48_to_windows(mask_48: list[bool]) -> list[dict[str, Any]]:
+    """Convert a 48-slot daily boolean off-peak mask into merged HH:MM window dicts."""
+    if not mask_48 or len(mask_48) < 48 or not any(mask_48[:48]):
+        return []
+    if all(mask_48[:48]):
+        return []
+
+    runs: list[tuple[int, int]] = []
+    idx = 0
+    while idx < 48:
+        if not mask_48[idx]:
+            idx += 1
+            continue
+        start = idx
+        while idx < 48 and mask_48[idx]:
+            idx += 1
+        runs.append((start, idx))
+
+    # Merge midnight wrap-around blocks (e.g. 23:30–00:00 + 00:00–05:30 -> 23:30–05:30)
+    if len(runs) >= 2 and runs[0][0] == 0 and runs[-1][1] == 48:
+        merged_wrap = (runs[-1][0], runs[0][1])
+        runs = [merged_wrap, *runs[1:-1]]
+
+    return [
+        {
+            "start": _slot_to_hhmm(s),
+            "end": _slot_to_hhmm(e),
+            "days": list(WEEKDAY_KEYS),
+        }
+        for s, e in runs
+    ]
+
+
 def normalize_offpeak_windows(raw_windows: Any) -> list[dict[str, Any]]:
     """Validate and normalize configured off-peak periods."""
     if raw_windows is None:
@@ -80,9 +127,47 @@ def normalize_offpeak_windows(raw_windows: Any) -> list[dict[str, Any]]:
 
 
 def get_offpeak_windows(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
-    """Return the user's configured off-peak windows (defaulting to 23:30–05:30 daily)."""
-    raw = coordinator.config.get(CONF_OFFPEAK_WINDOWS)
-    return normalize_offpeak_windows(raw)
+    """Return off-peak windows from the active catalog tariff (or manual config for Custom)."""
+    raw_pid = str(coordinator.config.get(CONF_ACTIVE_TARIFF_PAIRING) or "").strip()
+    if not raw_pid or raw_pid not in TARIFF_PAIRING_MAP:
+        strat = str(coordinator.controls.get("tariff_strategy", ""))
+        by_label = next(
+            (pid for pid, p in TARIFF_PAIRING_MAP.items() if p.label == strat),
+            None,
+        )
+        raw_pid = by_label or DEFAULT_ACTIVE_TARIFF_PAIRING
+
+    pairing = get_pairing(raw_pid)
+    if pairing.is_custom:
+        return normalize_offpeak_windows(coordinator.config.get(CONF_OFFPEAK_WINDOWS))
+
+    imp_spec = get_product(pairing.import_product_id)
+    if imp_spec.tariff_type in (TariffType.DYNAMIC, TariffType.FLAT):
+        return []
+
+    # Prefer live Kraken-resolved off-peak mask when available for the active pairing
+    active_rates = coordinator.data.get("active_tariff_rates")
+    if (
+        active_rates is not None
+        and getattr(active_rates, "pairing_id", None) == pairing.pairing_id
+        and not getattr(active_rates, "import_is_dynamic", False)
+    ):
+        mask = getattr(active_rates, "offpeak_mask", None)
+        if isinstance(mask, list) and len(mask) >= 48:
+            live_windows = _mask_48_to_windows(mask[:48])
+            if live_windows:
+                return live_windows
+
+    # Fall back cleanly to the catalog tariff's canonical off-peak bands before first fetch
+    return [
+        {
+            "start": normalize_hhmm(band.start_hhmm),
+            "end": normalize_hhmm(band.end_hhmm),
+            "days": list(WEEKDAY_KEYS),
+        }
+        for band in imp_spec.fallback_bands
+        if band.is_offpeak
+    ]
 
 
 def _expand_window_spans(
@@ -143,7 +228,6 @@ def is_dt_in_offpeak(
             if today_day in days and start_min <= cur_min < end_min:
                 return True
         else:
-            # Overnight wrap-around window (e.g., 23:30 -> 05:30)
             if (today_day in days and cur_min >= start_min) or (
                 yest_day in days and cur_min < end_min
             ):
@@ -242,7 +326,6 @@ def extract_solcast_hourly(
                 if dt_obj is not None and 0 <= dt_obj.hour < 24:
                     hourly[dt_obj.hour] += float(slot.get("pv_estimate", 0.0) or 0.0) / 2.0
 
-    # Apply learned local damping multipliers when API write-back is disabled
     if apply_local_damping and not coordinator.controls.get("damping_write_enable", False):
         factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
         if isinstance(factors, list) and len(factors) == 24:
