@@ -35,6 +35,7 @@ from .helpers import (
     extract_rates_lookup,
     get_offpeak_windows,
     is_dt_in_offpeak,
+    read_standing_charge_p,
 )
 
 if TYPE_CHECKING:
@@ -110,14 +111,27 @@ def _resolve_active_pairing_id(coordinator: GridIQCoordinator) -> str:
 def _get_cached_today_rates(
     coordinator: GridIQCoordinator, now_naive: datetime.datetime
 ) -> ResolvedTariffRates:
-    """Return today's resolved rates for the active pairing with O(1) memoization."""
+    """Return today's resolved active-account rates with 5-min/override-aware memoization."""
     date_str = now_naive.strftime("%Y-%m-%d")
+    slot_bucket = (now_naive.hour * 2) + (now_naive.minute // 30)
     pairing_id = _resolve_active_pairing_id(coordinator)
     region = str(coordinator.config.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
     enable_fc = bool(
         coordinator.config.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
     )
-    cache_sig = (date_str, pairing_id, region, enable_fc)
+    controls = coordinator.controls
+    manual_ovr = bool(controls.get("manual_rate_override", False))
+    manual_sig = (
+        (
+            round(float(controls.get("peak_buy_price", 0.3426)), 4),
+            round(float(controls.get("offpeak_buy_price", 0.066)), 4),
+            round(float(controls.get("flat_export_price", 0.12)), 4),
+            round(float(controls.get("standing_charge", 0.5075)), 4),
+        )
+        if manual_ovr
+        else None
+    )
+    cache_sig = (date_str, slot_bucket, pairing_id, region, enable_fc, manual_ovr, manual_sig)
 
     cached = getattr(coordinator, "_billing_rates_cache", None)
     if (
@@ -135,6 +149,7 @@ def _get_cached_today_rates(
         start_sim_dt,
         region=region,
         enable_agile_forecast=enable_fc,
+        is_active_pairing=True,
         num_slots=96,
     )
     coordinator._billing_rates_cache = (cache_sig, resolved)
@@ -162,7 +177,7 @@ def _resolve_active_rates(
         or coordinator.data.get("smart_slot_active", False)
     )
 
-    # Path 1: Multi-supplier catalog pairing (Octopus / EDF / E.ON Next)
+    # Path 1: Multi-supplier catalog pairing (with BottlecapDave / Manual Override support)
     if not pairing.is_custom:
         rates = _get_cached_today_rates(coordinator, now_naive)
         export_rate_gbp = rates.export_p[slot_idx] / 100.0
@@ -210,8 +225,12 @@ def _resolve_active_rates(
     # Path 2: Custom / Manual / HA Sensor-Fed pairing
     active_strategy = str(controls.get("tariff_strategy", ""))
     slot_dt_floor = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
-    standing_raw = float(controls.get("standing_charge", 0.5075))
-    standing_gbp = _to_gbp_rate(standing_raw, pence_threshold=5.0)
+    ha_sc_p = read_standing_charge_p(coordinator)
+    if ha_sc_p is not None:
+        standing_gbp = ha_sc_p / 100.0
+    else:
+        standing_raw = float(controls.get("standing_charge", 0.5075))
+        standing_gbp = _to_gbp_rate(standing_raw, pence_threshold=5.0)
 
     flat_export_raw = float(controls.get("flat_export_price", 0.12))
     flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
