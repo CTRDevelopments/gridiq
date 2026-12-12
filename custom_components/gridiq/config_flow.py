@@ -163,6 +163,7 @@ from .const import (
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
     CONF_TARIFF_POSTCODE,
     CONF_TARIFF_REGION,
     CONF_VEBUS_SLAVE_ID,
@@ -281,11 +282,7 @@ _REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
     CONF_GX_VEBUS_MODE_ENTITY,
 )
 
-_CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (
-    CONF_AGILE_IMPORT_RATES,
-    CONF_AGILE_EXPORT_RATES,
-    CONF_OFFPEAK_SCHEDULE,
-)
+_CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
 
 _TRANSIENT_KEYS: tuple[str, ...] = (
     "rediscover_victron_gx",
@@ -314,6 +311,19 @@ def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
     if val in (None, ""):
         return None
     return {"suggested_value": val}
+
+
+def _discover_standing_charge_entity(hass: HomeAssistant) -> str | None:
+    """Find BottlecapDave Octopus Energy electricity standing charge sensor if installed."""
+    for eid in sorted(hass.states.async_entity_ids("sensor")):
+        low = eid.lower()
+        if (
+            "octopus_energy_electricity_" in low
+            and "current_standing_charge" in low
+            and "export" not in low
+        ):
+            return eid
+    return None
 
 
 def _resolve_slot_vehicle_adapter_id(
@@ -588,7 +598,7 @@ def _unified_inverter_schema(
 def _tariffs_schema(
     defaults: dict[str, Any], *, is_options: bool = False
 ) -> vol.Schema:
-    """Multi-supplier tariff catalog, UK postcode/DNO region, solar forecasts & smart-slot rules."""
+    """Multi-supplier tariff catalog, UK postcode/DNO region, active account rate sensors & forecasts."""
     pairing_opts = get_pairing_select_options()
     active_pid = str(
         defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING
@@ -690,27 +700,30 @@ def _tariffs_schema(
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
+            # Optional Active-Account Rate Sensors (e.g. BottlecapDave for Loyal/Fixed rates)
+            vol.Optional(
+                CONF_AGILE_IMPORT_RATES,
+                description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
+            ): _entity_sel(["sensor", "event"]),
+            vol.Optional(
+                CONF_AGILE_EXPORT_RATES,
+                description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
+            ): _entity_sel(["sensor", "event"]),
+            vol.Optional(
+                CONF_STANDING_CHARGE_SENSOR,
+                description=_opt_suggested(defaults, CONF_STANDING_CHARGE_SENSOR),
+            ): _entity_sel("sensor"),
         }
     )
 
-    # Manual rate & schedule sensors are only shown for Custom Tariff setups
+    # External Off-Peak Schedule binary sensor is only needed for Custom Tariff setups
     if is_custom_tariff:
-        schema.update(
-            {
-                vol.Optional(
-                    CONF_AGILE_IMPORT_RATES,
-                    description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
-                ): _entity_sel(["sensor", "event"]),
-                vol.Optional(
-                    CONF_AGILE_EXPORT_RATES,
-                    description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
-                ): _entity_sel(["sensor", "event"]),
-                vol.Optional(
-                    CONF_OFFPEAK_SCHEDULE,
-                    description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
-                ): _entity_sel(["schedule", "binary_sensor"]),
-            }
-        )
+        schema[
+            vol.Optional(
+                CONF_OFFPEAK_SCHEDULE,
+                description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
+            )
+        ] = _entity_sel(["schedule", "binary_sensor"])
 
     # Account-specific smart slots (e.g. BottlecapDave IOG), Free Energy & optional overrides
     schema.update(
@@ -1428,7 +1441,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Step 3: UK tariff region/catalog, solar forecasts, smart slots, and load exclusions."""
+        """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
             prev_is_custom = get_pairing(
                 str(
@@ -1456,7 +1469,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     step_id="tariffs",
                     data_schema=_tariffs_schema(self._data, is_options=False),
                     description_placeholders={
-                        "octopus_hint": "Custom Tariff selected — map any optional dynamic rate or off-peak schedule sensors below before defining off-peak periods."
+                        "octopus_hint": "Custom Tariff selected — map any optional off-peak schedule sensor below before defining manual off-peak periods."
                     },
                 )
 
@@ -1480,6 +1493,9 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         ).is_custom
         if self._octopus_detected_count == 0 and has_octopus_energy_integration(self.hass):
             octo = discover_octopus_energy_entities(self.hass)
+            sc_eid = _discover_standing_charge_entity(self.hass)
+            if sc_eid:
+                octo[CONF_STANDING_CHARGE_SENSOR] = sc_eid
             if not active_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
                     octo.pop(k, None)
@@ -1489,10 +1505,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     self._data[k] = v
 
         octopus_hint = (
-            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches regional rates and off-peak windows automatically. "
-            f"Also auto-detected {self._octopus_detected_count} smart-slot / calendar entities below."
+            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches comparison tariffs from Kraken automatically. "
+            f"Auto-detected {self._octopus_detected_count} account rate & smart-slot entities below for exact billing (e.g. Loyal/retention rates)."
             if self._octopus_detected_count > 0
-            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional solar or supplier smart-slot sensors."
+            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional account rate or smart-slot sensors."
         )
 
         return self.async_show_form(
@@ -1894,7 +1910,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_tariffs(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Multi-supplier tariffs, UK postcode/DNO region, forecasts, smart slots & diverter."""
+        """Multi-supplier tariffs, UK postcode/DNO region, account rate sensors & forecasts."""
         current = self._current_config()
         if user_input is not None:
             rediscover_octo = bool(user_input.get("rediscover_octopus", False))
@@ -1917,6 +1933,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_TARIFF_POSTCODE,
                 CONF_SOLCAST_TODAY,
                 CONF_SOLCAST_TOMORROW,
+                CONF_AGILE_IMPORT_RATES,
+                CONF_AGILE_EXPORT_RATES,
+                CONF_STANDING_CHARGE_SENSOR,
                 CONF_INTELLIGENT_DISPATCHING,
                 CONF_FREE_ENERGY_CALENDAR,
                 CONF_ACTUAL_SPEND_TODAY,
@@ -1932,7 +1951,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
             )
 
-            # Clear legacy Agile rate & schedule sensor bindings on built-in Kraken tariffs
             if not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
                     self._updated[k] = None
@@ -1946,6 +1964,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             if rediscover_octo:
                 octo = discover_octopus_energy_entities(self.hass)
+                sc_eid = _discover_standing_charge_entity(self.hass)
+                if sc_eid:
+                    octo[CONF_STANDING_CHARGE_SENSOR] = sc_eid
                 if not new_is_custom:
                     for k in _CUSTOM_ONLY_TARIFF_KEYS:
                         octo.pop(k, None)
