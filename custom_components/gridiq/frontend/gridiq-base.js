@@ -1,6 +1,7 @@
 /**
  * GridIQ Shared Frontend Base Module
- * Exports entity defaults, icon constants, shared CSS, and GridIQBaseElement.
+ * Exports entity defaults, icon constants, shared CSS, adapter conflict banner/24h log,
+ * and GridIQBaseElement.
  */
 
 export const GRIDIQ_DEFAULTS = {
@@ -26,6 +27,7 @@ export const GRIDIQ_DEFAULTS = {
     solar_damping_status: 'sensor.adaptivedamping',
     agile_import_rates: '',
     agile_export_rates: '',
+    standing_charge_sensor: '',
     phase_l1: 'sensor.home_power_consumption_l1',
     phase_l2: 'sensor.home_power_consumption_l2',
     phase_l3: 'sensor.home_power_consumption_l3',
@@ -50,9 +52,12 @@ export const GRIDIQ_DEFAULTS = {
 
     // Master & Inverter Controls
     dispatcher_enable: 'input_boolean.input_boolean_enable_victron_dispatcher',
+    ess_mode: '',
     off_grid_idle_enable: 'input_boolean.off_grid_during_idle',
     peak_arbitrage_topup: '',
     gentle_offpeak_charging: '',
+    weekly_balance_enabled: '',
+    manual_rate_override: '',
     apply_learned_battery: '',
     hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
     tariff_strategy: 'input_select.active_tariff_strategy',
@@ -62,6 +67,7 @@ export const GRIDIQ_DEFAULTS = {
     // Hardware & Tariff Limits
     free_energy_cap: 'input_number.free_energy_import_cap_kwh',
     min_target_soc: 'input_number.end_of_day_target_soc',
+    max_grid_charge_soc: '',
     max_charge_rate: 'input_number.battery_charging_rate_kw',
     idle_export_buffer: 'input_number.agile_idle_export_buffer',
     solar_derate: 'input_number.solar_forecast_derate_pct',
@@ -202,8 +208,21 @@ export const WINDOW_BADGE_SVGS = {
   peak: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
 };
 
+const ADAPTER_LABELS = {
+  inverter: 'Inverter',
+  ev: 'EV Charger',
+  thermal: 'Heat Pump',
+};
+
+const CONFLICT_KIND_META = {
+  external_change: { label: 'External Change', cls: 'ac-kind-warn' },
+  tug_of_war: { label: 'Tug-of-War', cls: 'ac-kind-crit' },
+  not_received: { label: 'Not Received', cls: 'ac-kind-warn' },
+  reverted: { label: 'Reverted', cls: 'ac-kind-warn' },
+};
+
 // =============================================================================
-// SHARED BASE CLASS (AUTO-DISCOVERY, PER-TAB FILTERING & PERSISTENT SHELL)
+// SHARED BASE CLASS (AUTO-DISCOVERY, ADAPTER CONFLICT MONITOR & PERSISTENT SHELL)
 // =============================================================================
 export class GridIQBaseElement extends HTMLElement {
   constructor() {
@@ -228,6 +247,15 @@ export class GridIQBaseElement extends HTMLElement {
     this._wsMeta = {};
     this._wsError = null;
     this._wsRetries = 0;
+
+    // Shared Adapter Conflict & 24h Log state
+    this._adapterEventsData = null;
+    this._adapterEventsSig = '';
+    this._adapterEventsFetching = false;
+    this._adapterEventsLastFetchMs = 0;
+    this._adapterBannerExpanded = false;
+    this._adapterLogOpen = false;
+    this._adapterScope = null; // null = all (Energy card), 'ev', or 'thermal'
 
     this._onPointerRelease = () => {
       if (!this._isPointerDown) return;
@@ -255,6 +283,15 @@ export class GridIQBaseElement extends HTMLElement {
     this.shadowRoot.addEventListener('pointerdown', () => {
       this._isPointerDown = true;
     });
+  }
+
+  _escHtml(raw) {
+    return String(raw == null ? '' : raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   _resolveEntityId(key) {
@@ -322,6 +359,10 @@ export class GridIQBaseElement extends HTMLElement {
         this._nativeMode = true;
         this._wsError = null;
         this._wsMeta = res;
+        if (res.adapter_health && typeof res.adapter_health === 'object') {
+          this._adapterEventsData = res.adapter_health;
+          this._adapterEventsLastFetchMs = Date.now();
+        }
         this._config = {
           ...this._config,
           entities: {
@@ -367,6 +408,273 @@ export class GridIQBaseElement extends HTMLElement {
     }
     this._lastWatchedSig = '';
     this._render(true);
+  }
+
+  // ---------------------------------------------------------------------------
+  // SHARED ADAPTER CONFLICT MONITOR & 24-HOUR LOG (ENERGY / EV / THERMAL)
+  // ---------------------------------------------------------------------------
+  _getAdapterHealthSig(watchSensorKey = 'dispatcher_sensor') {
+    const ts = this._attr(watchSensorKey, 'adapter_health_ts', 0) || 0;
+    const act = this._attr(watchSensorKey, 'adapter_active_warnings', 0) || 0;
+    const tot = this._attr(watchSensorKey, 'adapter_log_count_24h', 0) || 0;
+    const localCount = this._adapterEventsData ? (this._adapterEventsData.active_count || 0) : 0;
+    return `${ts}:${act}:${tot}:${localCount}:${this._adapterBannerExpanded ? 1 : 0}:${this._adapterLogOpen ? 1 : 0}`;
+  }
+
+  async _fetchAdapterEvents(force = false, scope = null, watchSensorKey = 'dispatcher_sensor') {
+    if (!this._hass || this._wsLoading || !this._nativeMode) return;
+    if (!force && this._adapterEventsFetching) return;
+
+    const effScope = scope !== undefined ? scope : this._adapterScope;
+    const revSig = `${this._attr(watchSensorKey, 'adapter_health_ts', 0)}|${this._attr(watchSensorKey, 'adapter_active_warnings', 0)}|${this._attr(watchSensorKey, 'adapter_log_count_24h', 0)}`;
+    const nowMs = Date.now();
+    if (
+      !force &&
+      this._adapterEventsData &&
+      this._adapterEventsSig === revSig &&
+      nowMs - this._adapterEventsLastFetchMs < 60000
+    ) {
+      return;
+    }
+
+    this._adapterEventsFetching = true;
+    try {
+      const msg = { type: 'gridiq/get_adapter_events' };
+      if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+      if (effScope) msg.adapter = effScope;
+      const res = await this._hass.callWS(msg);
+      if (res && typeof res === 'object') {
+        this._adapterEventsData = res;
+        this._adapterEventsSig = revSig;
+        this._adapterEventsLastFetchMs = Date.now();
+        if (!this._isSliding && !this._isPointerDown) {
+          this._lastWatchedSig = '';
+          this._handleHassRender();
+        }
+      }
+    } catch (e) {
+      this._adapterEventsLastFetchMs = Date.now();
+    } finally {
+      this._adapterEventsFetching = false;
+    }
+  }
+
+  _getScopedAdapterData(scope = null) {
+    const raw = this._adapterEventsData || (this._wsMeta && this._wsMeta.adapter_health) || null;
+    if (!raw || typeof raw !== 'object') {
+      return { active: [], events24h: [], watchedCount: 0 };
+    }
+    const filterFn = (ev) => Boolean(ev && (!scope || ev.adapter === scope));
+    const events24h = (Array.isArray(raw.events_24h) ? raw.events_24h : []).filter(filterFn);
+    const activeFromList = events24h.filter((ev) => ev.status === 'active');
+    const active = activeFromList.length
+      ? activeFromList
+      : (Array.isArray(raw.active_warnings) ? raw.active_warnings : []).filter(filterFn);
+    return {
+      active,
+      events24h,
+      watchedCount: Number(raw.watched_count || 0),
+    };
+  }
+
+  _renderAdapterWarningBanner(scope = null) {
+    const { active } = this._getScopedAdapterData(scope);
+    if (!active.length) return '';
+
+    const hasCritical = active.some((ev) => ev.severity === 'critical' || ev.kind === 'tug_of_war');
+    const expanded = Boolean(this._adapterBannerExpanded);
+
+    let headline = '';
+    let subline = '';
+    if (active.length === 1) {
+      const ev = active[0];
+      const adapterName = ADAPTER_LABELS[ev.adapter] || ev.adapter || 'Adapter';
+      const kindMeta = CONFLICT_KIND_META[ev.kind] || { label: 'Setting Conflict' };
+      const cntTxt = Number(ev.count || 1) > 1 ? ` (×${ev.count})` : '';
+      headline = `${this._escHtml(adapterName)} · ${this._escHtml(kindMeta.label)}${cntTxt}: ${this._escHtml(ev.entity_label)}`;
+      subline = `${this._escHtml(ev.expected)} → ${this._escHtml(ev.actual)} · ${this._escHtml(ev.source)}`;
+    } else {
+      const names = [...new Set(active.map((ev) => ADAPTER_LABELS[ev.adapter] || ev.adapter))];
+      headline = `${active.length} Adapter Warning${active.length === 1 ? '' : 's'} Active`;
+      subline = `Affected: ${this._escHtml(names.join(', '))} · Click to inspect or dismiss`;
+    }
+
+    const detailsHtml = expanded
+      ? `
+        <div class="ac-details">
+          ${active.map((ev) => {
+            const adapterName = ADAPTER_LABELS[ev.adapter] || ev.adapter || 'Adapter';
+            const kindMeta = CONFLICT_KIND_META[ev.kind] || { label: 'Conflict', cls: 'ac-kind-warn' };
+            const cnt = Number(ev.count || 1);
+            const timeStr = cnt > 1 && ev.first_seen && ev.last_seen && ev.first_seen !== ev.last_seen
+              ? `${this._escHtml(ev.first_seen)}–${this._escHtml(ev.last_seen)} · ×${cnt}`
+              : `${this._escHtml(ev.last_seen || ev.first_seen || '')}${cnt > 1 ? ` · ×${cnt}` : ''}`;
+            return `
+              <div class="ac-item">
+                <div class="ac-item-top">
+                  <div class="ac-item-tags">
+                    <span class="ac-tag-adapter">${this._escHtml(adapterName)}</span>
+                    <span class="ac-tag-kind ${kindMeta.cls}">${this._escHtml(kindMeta.label)}</span>
+                    <span class="ac-item-label">${this._escHtml(ev.entity_label)}</span>
+                  </div>
+                  <span class="ac-item-time">${timeStr}</span>
+                </div>
+                <div class="ac-item-meta">
+                  <span>GridIQ: <strong>${this._escHtml(ev.expected)}</strong> → Live: <strong>${this._escHtml(ev.actual)}</strong></span>
+                  <span>Source: <strong>${this._escHtml(ev.source)}</strong></span>
+                </div>
+                <div class="ac-item-entity">${this._escHtml(ev.entity_id)}</div>
+                <div class="ac-item-actions">
+                  <button type="button" class="ac-btn ac-btn-primary" data-ac-reapply="${this._escHtml(ev.adapter || '')}">Re-apply GridIQ Now</button>
+                  <button type="button" class="ac-btn" data-ac-dismiss="${this._escHtml(ev.id || '')}" data-ac-scope="${this._escHtml(scope || '')}">Dismiss Warning</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+          ${active.length > 1 ? `
+            <div class="ac-footer-actions">
+              <button type="button" class="ac-btn ac-btn-primary" data-ac-reapply="${this._escHtml(scope || '')}">Re-apply All</button>
+              <button type="button" class="ac-btn" data-ac-dismiss-all="${this._escHtml(scope || '')}">Dismiss All Warnings</button>
+            </div>
+          ` : ''}
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="ac-banner ${hasCritical ? 'ac-crit' : 'ac-warn'} ${expanded ? 'open' : ''}">
+        <button type="button" class="ac-head" data-ac-toggle-banner aria-expanded="${expanded ? 'true' : 'false'}">
+          <div class="ac-dot"></div>
+          <div class="ac-head-text">
+            <div class="ac-title">${headline}</div>
+            <div class="ac-sub">${subline}</div>
+          </div>
+          <span class="ac-chev-pill">${expanded ? 'Hide ▴' : 'Inspect ▾'}</span>
+        </button>
+        ${detailsHtml}
+      </div>
+    `;
+  }
+
+  _renderAdapterLogDrawer(scope = null) {
+    if (!this._nativeMode) return '';
+    const { active, events24h, watchedCount } = this._getScopedAdapterData(scope);
+    const isOpen = Boolean(this._adapterLogOpen);
+
+    let statusPillHtml = '';
+    if (active.length > 0) {
+      statusPillHtml = `<span class="var-pill var-behind">${active.length} Active</span>`;
+    } else if (events24h.length > 0) {
+      statusPillHtml = `<span class="var-pill var-amber">${events24h.length} in 24h</span>`;
+    } else {
+      statusPillHtml = '<span class="var-pill var-ahead">Healthy · 0 events</span>';
+    }
+
+    const bodyHtml = isOpen
+      ? `
+        <div class="ac-log-body">
+          ${events24h.length ? `
+            <div class="ac-log-list">
+              ${events24h.map((ev) => {
+                const adapterName = ADAPTER_LABELS[ev.adapter] || ev.adapter || 'Adapter';
+                const kindMeta = CONFLICT_KIND_META[ev.kind] || { label: 'Conflict', cls: 'ac-kind-warn' };
+                const cnt = Number(ev.count || 1);
+                const statusTxt = ev.status === 'active'
+                  ? 'Active'
+                  : (ev.status === 'resolved' ? `Resolved${ev.resolved_at ? ` ${ev.resolved_at}` : ''}` : 'Dismissed');
+                const statusCls = ev.status === 'active'
+                  ? 'ac-st-active'
+                  : (ev.status === 'resolved' ? 'ac-st-resolved' : 'ac-st-dismissed');
+                const timeStr = cnt > 1 && ev.first_seen && ev.last_seen && ev.first_seen !== ev.last_seen
+                  ? `${this._escHtml(ev.first_seen)}–${this._escHtml(ev.last_seen)} · ×${cnt}`
+                  : `${this._escHtml(ev.last_seen || ev.first_seen || '')}${cnt > 1 ? ` · ×${cnt}` : ''}`;
+                return `
+                  <div class="ac-log-row">
+                    <div class="ac-log-row-top">
+                      <div class="ac-item-tags">
+                        <span class="ac-tag-adapter">${this._escHtml(adapterName)}</span>
+                        <span class="ac-tag-kind ${kindMeta.cls}">${this._escHtml(kindMeta.label)}</span>
+                        <span class="ac-item-label">${this._escHtml(ev.entity_label)}</span>
+                      </div>
+                      <div class="ac-item-tags">
+                        <span class="ac-status-pill ${statusCls}">${this._escHtml(statusTxt)}</span>
+                        <span class="ac-item-time">${timeStr}</span>
+                      </div>
+                    </div>
+                    <div class="ac-item-meta">
+                      <span>${this._escHtml(ev.expected)} → <strong>${this._escHtml(ev.actual)}</strong></span>
+                      <span>${this._escHtml(ev.source)}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `<div class="ac-log-empty">All ${watchedCount} monitored adapter control${watchedCount === 1 ? '' : 's'} matched GridIQ over the last 24 hours.</div>`}
+          <div class="ac-log-footer">
+            <span class="ac-log-count">Monitoring <strong>${watchedCount}</strong> control entit${watchedCount === 1 ? 'y' : 'ies'} (warn-only)</span>
+            <div class="ac-log-btns">
+              <button type="button" class="ac-btn" data-ac-refresh="${this._escHtml(scope || '')}">Refresh</button>
+              ${events24h.length ? '<button type="button" class="ac-btn" data-ac-clear-log>Clear 24h Log</button>' : ''}
+            </div>
+          </div>
+        </div>
+      `
+      : '';
+
+    return `
+      <div class="ac-log-drawer ${isOpen ? 'open' : ''}">
+        <button type="button" class="ac-log-toggle" data-ac-toggle-log aria-expanded="${isOpen ? 'true' : 'false'}">
+          <div class="ac-log-left">
+            <span class="ac-log-title">Adapter Health &amp; 24h Log</span>
+            ${statusPillHtml}
+          </div>
+          <span class="ac-log-chev">${isOpen ? '▴' : '▾'}</span>
+        </button>
+        ${bodyHtml}
+      </div>
+    `;
+  }
+
+  async _handleAdapterAction(action, param = '', scope = '') {
+    if (!this._hass) return;
+    const entryId = this._wsMeta && this._wsMeta.entry_id ? this._wsMeta.entry_id : undefined;
+    try {
+      let res = null;
+      if (action === 'dismiss') {
+        const msg = { type: 'gridiq/dismiss_adapter_events' };
+        if (entryId) msg.entry_id = entryId;
+        if (param) msg.event_id = param;
+        if (scope) msg.adapter = scope;
+        res = await this._hass.callWS(msg);
+      } else if (action === 'dismiss_all') {
+        const msg = { type: 'gridiq/dismiss_adapter_events' };
+        if (entryId) msg.entry_id = entryId;
+        if (param) msg.adapter = param;
+        res = await this._hass.callWS(msg);
+        this._adapterBannerExpanded = false;
+      } else if (action === 'reapply') {
+        const msg = { type: 'gridiq/reapply_adapter' };
+        if (entryId) msg.entry_id = entryId;
+        if (param) msg.adapter = param;
+        res = await this._hass.callWS(msg);
+      } else if (action === 'clear_log') {
+        const msg = { type: 'gridiq/clear_adapter_events' };
+        if (entryId) msg.entry_id = entryId;
+        res = await this._hass.callWS(msg);
+        this._adapterBannerExpanded = false;
+      } else if (action === 'refresh') {
+        await this._fetchAdapterEvents(true, param || this._adapterScope);
+        return;
+      }
+      if (res && typeof res === 'object') {
+        this._adapterEventsData = res;
+        this._adapterEventsLastFetchMs = Date.now();
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    } catch (err) {
+      console.warn('[GridIQ] Adapter monitor action failed:', action, err);
+    }
   }
 
   _st(key) {
@@ -481,6 +789,62 @@ export class GridIQBaseElement extends HTMLElement {
 
   _bindCommonEvents(scopeEl) {
     const root = scopeEl || this.shadowRoot;
+
+    // Shared Adapter Conflict Banner & 24h Log handlers
+    root.querySelectorAll('[data-ac-toggle-banner]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._adapterBannerExpanded = !this._adapterBannerExpanded;
+        this._lastWatchedSig = '';
+        this._render();
+      });
+    });
+    root.querySelectorAll('[data-ac-toggle-log]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this._adapterLogOpen = !this._adapterLogOpen;
+        if (this._adapterLogOpen) this._fetchAdapterEvents(true, this._adapterScope);
+        this._lastWatchedSig = '';
+        this._render();
+      });
+    });
+    root.querySelectorAll('[data-ac-dismiss]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleAdapterAction('dismiss', btn.dataset.acDismiss, btn.dataset.acScope || '');
+      });
+    });
+    root.querySelectorAll('[data-ac-dismiss-all]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleAdapterAction('dismiss_all', btn.dataset.acDismissAll || '');
+      });
+    });
+    root.querySelectorAll('[data-ac-reapply]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const orig = btn.textContent;
+        btn.textContent = 'Sending…';
+        btn.disabled = true;
+        this._handleAdapterAction('reapply', btn.dataset.acReapply || '').finally(() => {
+          if (btn.isConnected) {
+            btn.textContent = orig;
+            btn.disabled = false;
+          }
+        });
+      });
+    });
+    root.querySelectorAll('[data-ac-clear-log]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleAdapterAction('clear_log');
+      });
+    });
+    root.querySelectorAll('[data-ac-refresh]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleAdapterAction('refresh', btn.dataset.acRefresh || '');
+      });
+    });
+
     root.querySelectorAll('[data-toggle]').forEach((el) => {
       el.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -586,7 +950,6 @@ export class GridIQBaseElement extends HTMLElement {
       el.addEventListener('click', () => this._navigatePath(el.dataset.openPath));
     });
   }
-
   _sharedStyles() {
     return `
       :host {
@@ -626,7 +989,9 @@ export class GridIQBaseElement extends HTMLElement {
       .toggle-card,
       .ctrl-box,
       .ledger-strip,
-      .ledger-box {
+      .ledger-box,
+      .ac-banner,
+      .ac-log-drawer {
         min-width: 0;
         max-width: 100%;
       }
@@ -715,6 +1080,274 @@ export class GridIQBaseElement extends HTMLElement {
         pointer-events: none;
         box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
       }
+
+      /* Shared Adapter Conflict Warning Banner & 24h Log Drawer */
+      .ac-banner {
+        border-radius: 13px;
+        margin-bottom: 12px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 167, 38, 0.55);
+        background: rgba(230, 81, 0, 0.14);
+      }
+      .ac-banner.ac-crit {
+        border-color: rgba(244, 67, 54, 0.72);
+        background: rgba(211, 47, 47, 0.16);
+      }
+      .ac-head {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 13px;
+        background: transparent;
+        border: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .ac-head:hover { background: rgba(255, 255, 255, 0.04); }
+      .ac-dot {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #FFA726;
+        box-shadow: 0 0 8px rgba(255, 167, 38, 0.85);
+        flex-shrink: 0;
+      }
+      .ac-banner.ac-crit .ac-dot {
+        background: #FF5252;
+        box-shadow: 0 0 9px rgba(255, 82, 82, 0.9);
+      }
+      .ac-head-text { flex: 1; min-width: 0; }
+      .ac-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        line-height: 1.3;
+        color: #fff;
+        overflow-wrap: anywhere;
+      }
+      .ac-sub {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.78);
+        margin-top: 2px;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
+      }
+      .ac-chev-pill {
+        font-size: 10.5px;
+        font-weight: 700;
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.1);
+        color: #fff;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .ac-details {
+        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        padding: 10px 13px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        background: rgba(0, 0, 0, 0.18);
+      }
+      .ac-item {
+        padding: 9px 11px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .ac-item-top,
+      .ac-log-row-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .ac-item-tags {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+      .ac-tag-adapter {
+        font-size: 9.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(41, 182, 246, 0.18);
+        color: #81D4FA;
+        border: 1px solid rgba(41, 182, 246, 0.35);
+      }
+      .ac-tag-kind {
+        font-size: 9.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+        padding: 2px 6px;
+        border-radius: 5px;
+      }
+      .ac-kind-warn {
+        background: rgba(255, 179, 0, 0.2);
+        color: #FFE082;
+        border: 1px solid rgba(255, 179, 0, 0.42);
+      }
+      .ac-kind-crit {
+        background: rgba(255, 82, 82, 0.22);
+        color: #FF8A80;
+        border: 1px solid rgba(255, 82, 82, 0.5);
+      }
+      .ac-item-label {
+        font-size: 12px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.94);
+      }
+      .ac-item-time {
+        font-size: 10.5px;
+        font-variant-numeric: tabular-nums;
+        color: rgba(255, 255, 255, 0.58);
+        white-space: nowrap;
+      }
+      .ac-item-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        flex-wrap: wrap;
+        font-size: 11.5px;
+        color: rgba(255, 255, 255, 0.8);
+      }
+      .ac-item-entity {
+        font-size: 10.5px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        color: rgba(255, 255, 255, 0.48);
+        overflow-wrap: anywhere;
+      }
+      .ac-item-actions,
+      .ac-footer-actions,
+      .ac-log-btns {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+        margin-top: 3px;
+      }
+      .ac-footer-actions {
+        padding-top: 4px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .ac-btn {
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        color: #fff;
+        padding: 6px 10px;
+        border-radius: 8px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s, border-color 0.15s;
+      }
+      .ac-btn:hover { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.3); }
+      .ac-btn:disabled { opacity: 0.55; cursor: default; }
+      .ac-btn-primary {
+        background: rgba(41, 182, 246, 0.22);
+        border-color: rgba(41, 182, 246, 0.55);
+        color: #E1F5FE;
+      }
+      .ac-btn-primary:hover { background: rgba(41, 182, 246, 0.34); border-color: #29B6F6; }
+
+      .ac-log-drawer {
+        margin-top: 14px;
+        border-radius: 13px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .ac-log-toggle {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 13px;
+        background: transparent;
+        border: none;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        text-align: left;
+      }
+      .ac-log-toggle:hover { background: rgba(255, 255, 255, 0.035); }
+      .ac-log-left {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        min-width: 0;
+      }
+      .ac-log-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: rgba(255, 255, 255, 0.9);
+      }
+      .ac-log-chev {
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.55);
+        flex-shrink: 0;
+      }
+      .ac-log-body {
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+        padding: 10px 13px 12px;
+      }
+      .ac-log-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        max-height: 290px;
+        overflow-y: auto;
+      }
+      .ac-log-row {
+        padding: 8px 10px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .ac-status-pill {
+        font-size: 9.5px;
+        font-weight: 700;
+        padding: 1.5px 6px;
+        border-radius: 999px;
+      }
+      .ac-st-active { background: rgba(255, 82, 82, 0.2); color: #FF8A80; }
+      .ac-st-resolved { background: rgba(0, 230, 118, 0.16); color: #69F0AE; }
+      .ac-st-dismissed { background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.65); }
+      .ac-log-empty {
+        font-size: 11.5px;
+        color: rgba(255, 255, 255, 0.68);
+        padding: 4px 2px 8px;
+      }
+      .ac-log-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .ac-log-count { font-size: 11px; color: rgba(255, 255, 255, 0.58); }
 
       /* Pills & Variance */
       .var-pill {
@@ -900,12 +1533,7 @@ export class GridIQBaseElement extends HTMLElement {
         border-radius: 13px;
         padding: 9px 13px;
         margin-bottom: 12px;
-        cursor: pointer;
         transition: background 0.2s, border-color 0.2s;
-      }
-      .cal-strip:hover {
-        background: rgba(255, 255, 255, 0.06);
-        border-color: rgba(41, 182, 246, 0.45);
       }
       .cal-strip-live {
         background: rgba(0, 229, 255, 0.09);
