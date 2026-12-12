@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.6.0-beta.7"
+VERSION = "0.6.0-beta.8"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -105,6 +105,7 @@ CONF_SOLCAST_TOMORROW = "solcast_tomorrow"
 CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"
 CONF_AGILE_IMPORT_RATES = "agile_import_rates"
 CONF_AGILE_EXPORT_RATES = "agile_export_rates"
+CONF_STANDING_CHARGE_SENSOR = "standing_charge_sensor"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
 CONF_OFFPEAK_WINDOWS = "offpeak_windows"
 CONF_INTELLIGENT_DISPATCHING = "intelligent_dispatching"
@@ -208,6 +209,7 @@ CONF_EV2_UNPLUGGED_STATES = "ev2_unplugged_states"
 # Defaults & Safety Limits
 DEFAULT_TARIFF_REGION = "C"
 DEFAULT_ENABLE_AGILE_FORECAST = False
+DEFAULT_MANUAL_RATE_OVERRIDE = False
 DEFAULT_MAX_GRID_CHARGE_SOC = 95.0
 DEFAULT_WEEKLY_BALANCE_ENABLED = True
 
