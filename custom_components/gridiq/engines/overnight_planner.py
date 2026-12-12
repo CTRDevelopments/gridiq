@@ -70,6 +70,7 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         start_sim_dt,
         region=region,
         enable_agile_forecast=enable_agile_forecast,
+        is_active_pairing=True,
         num_slots=96,
     )
 
@@ -78,7 +79,6 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     wear_cost_p = wear_raw * 100.0 if wear_raw < 1.0 else wear_raw
     margin_mult = 1.0 + (float(controls.get("arbitrage_margin", 10.0)) / 100.0)
 
-    # Derive cheap import and flat export reference rates from the active pairing
     today_imp = active_rates.import_p[:48]
     offpeak_rates = [
         active_rates.import_p[i] for i in range(48) if active_rates.offpeak_mask[i]
@@ -111,7 +111,6 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     if sum(pv_tomorrow) == 0.0:
         pv_tomorrow = list(pv_today)
 
-    # Resolve the active or next upcoming off-peak charging window
     active_span = get_active_offpeak_span(now, offpeak_windows)
     if active_span is not None:
         _, charge_end_dt = active_span
@@ -136,7 +135,6 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     if next_recharge_dt is None or next_recharge_dt <= charge_end_dt:
         next_recharge_dt = charge_end_dt + datetime.timedelta(hours=18)
 
-    # Solar-aware Sunday 100% balance vs configurable Max Grid Charge SoC
     target_day = charge_end_dt.date()
     sunday_balance_active = (
         target_day.weekday() == 6
