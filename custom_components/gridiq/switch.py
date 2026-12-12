@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DEFAULT_WEEKLY_BALANCE_ENABLED, DOMAIN
 from .coordinator import GridIQCoordinator
 from .engines.inverter_adapter import (
     read_evcs_display_control,
@@ -70,6 +70,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:battery-charging-low",
         control_key="gentle_offpeak_charging",
         default_on=True,
+        trigger_simulation=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="weekly_balance_enabled",
+        name="Weekly 100% Balance Charge",
+        icon="mdi:battery-check",
+        control_key="weekly_balance_enabled",
+        default_on=DEFAULT_WEEKLY_BALANCE_ENABLED,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
