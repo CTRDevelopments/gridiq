@@ -2024,21 +2024,43 @@ export function registerEnergyCard(shared) {
       const fmtHM = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
       const parsed = [];
+      const seenKeys = new Set();
+      const addEvent = (rawSt, rawEt, title) => {
+        if (!rawSt || !rawEt) return;
+        const st = new Date(String(rawSt).includes('T') ? rawSt : String(rawSt).replace(' ', 'T'));
+        const et = new Date(String(rawEt).includes('T') ? rawEt : String(rawEt).replace(' ', 'T'));
+        if (Number.isNaN(st.getTime()) || Number.isNaN(et.getTime()) || et.getTime() <= nowMs) return;
+        const key = `${st.getTime()}_${et.getTime()}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        parsed.push({ st, et, title: String(title || 'Free Energy Session') });
+      };
+
       (this._calEvents || []).forEach((ev) => {
-        if (!ev || !ev.start || !ev.end) return;
-        const st = new Date(ev.start);
-        const et = new Date(ev.end);
-        if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
-          parsed.push({ st, et, title: String(ev.summary || 'Free Energy Session') });
-        }
+        if (ev) addEvent(ev.start, ev.end, ev.summary || 'Free Energy Session');
       });
 
-      if (!parsed.length && calState.attributes && calState.attributes.start_time && calState.attributes.end_time) {
-        const st = new Date(String(calState.attributes.start_time).replace(' ', 'T'));
-        const et = new Date(String(calState.attributes.end_time).replace(' ', 'T'));
-        if (!Number.isNaN(st.getTime()) && !Number.isNaN(et.getTime()) && et.getTime() > nowMs) {
-          parsed.push({ st, et, title: String(calState.attributes.message || 'Free Energy Session') });
+      // Merge companion BottlecapDave event.*_octoplus_power_up_events for multi-hour Happy Hours
+      const calEid = String((this._config && this._config.entities && this._config.entities.free_energy_calendar) || '');
+      if (this._hass && calEid.startsWith('calendar.')) {
+        const base = calEid.slice('calendar.'.length);
+        const compEids = [`event.${base}_events`];
+        if (base.includes('octoplus_free_electricity_session')) {
+          compEids.push(`event.${base.replace('octoplus_free_electricity_session', 'octoplus_power_up')}_events`);
         }
+        compEids.forEach((eid) => {
+          const evState = this._hass.states[eid];
+          const list = evState && evState.attributes && (evState.attributes.events || evState.attributes.sessions);
+          if (Array.isArray(list)) {
+            list.forEach((item) => {
+              if (item) addEvent(item.start || item.start_time, item.end || item.end_time, 'Power Up / Free Energy');
+            });
+          }
+        });
+      }
+
+      if (calState.attributes && calState.attributes.start_time && calState.attributes.end_time) {
+        addEvent(calState.attributes.start_time, calState.attributes.end_time, calState.attributes.message || 'Free Energy Session');
       }
 
       parsed.sort((a, b) => a.st.getTime() - b.st.getTime());
@@ -2049,15 +2071,22 @@ export function registerEnergyCard(shared) {
       const nextFuture = parsed.find((e) => !isToday(e.st)) || null;
       const isCalOn = calState.state === 'on';
 
-      if (!liveEv && !isCalOn && todayEvs.length === 0) {
-        const compactLabel = nextFuture
-          ? `Next Free Energy: ${nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} ${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)}`
-          : 'No Free Energy sessions booked · Tap to open Calendar';
+      // Nothing booked within the next 7 days — hide completely to keep Live tab clean
+      if (!liveEv && !isCalOn && todayEvs.length === 0 && !nextFuture) {
+        return '';
+      }
+
+      const freeCap = this._num('free_energy_cap', 0);
+      const capLabel = freeCap > 0 ? `${freeCap.toFixed(1)} kWh cap` : 'uncapped';
+
+      if (!liveEv && !isCalOn && todayEvs.length === 0 && nextFuture) {
+        const dayStr = nextFuture.st.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+        const sameDayCount = parsed.filter((e) => e.st.toDateString() === nextFuture.st.toDateString()).length;
+        const extraStr = sameDayCount > 1 ? ` (+${sameDayCount - 1} more)` : '';
         return `
-          <div class="cal-strip cal-strip-compact" data-open-path="/calendar" data-tip="Opens Home Assistant Calendar to view or schedule Free Electricity sessions.">
-            <span class="cal-compact-date">${dow.toUpperCase()} ${todayD} ${mon}</span>
-            <span class="cal-compact-text">${compactLabel}</span>
-            <span style="font-size:16px;line-height:1;opacity:0.65;">›</span>
+          <div class="cal-strip cal-strip-compact" style="cursor:default;">
+            <span class="cal-compact-date">${dayStr.toUpperCase()}</span>
+            <span class="cal-compact-text">Next Free Energy: <strong>${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)}</strong>${extraStr} · ${capLabel}</span>
           </div>
         `;
       }
@@ -2070,17 +2099,16 @@ export function registerEnergyCard(shared) {
         stripCls = 'cal-strip-live';
         const win = liveEv ? `${fmtHM(liveEv.st)}–${fmtHM(liveEv.et)}` : 'Active now';
         titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? liveEv.title : 'Free Energy Session'}</span>`;
-        subText = `${win} · Force charging active · Click to view Calendar`;
+        subText = `${win} · Auto-charging active (${capLabel})`;
       } else {
         stripCls = 'cal-strip-today';
-        const first = todayEvs[0];
-        const extra = todayEvs.length > 1 ? ` (+${todayEvs.length - 1} more)` : '';
-        titleHtml = `<span class="blue">Today · ${first.title}</span><span class="var-pill var-cyan">${fmtHM(first.st)}–${fmtHM(first.et)}${extra}</span>`;
-        subText = 'GridIQ will pre-connect and charge automatically · Click to open Calendar';
+        const windowsStr = todayEvs.map((e) => `${fmtHM(e.st)}–${fmtHM(e.et)}`).join(' & ');
+        titleHtml = `<span class="blue">Today · Free Energy</span><span class="var-pill var-cyan">${windowsStr}</span>`;
+        subText = `GridIQ will pre-connect and charge automatically (${capLabel})`;
       }
 
       return `
-        <div class="cal-strip ${stripCls}" data-open-path="/calendar" data-tip="Opens Home Assistant Calendar to view or schedule Free Electricity sessions.">
+        <div class="cal-strip ${stripCls}" style="cursor:default;">
           <div class="cal-date-box">
             <span class="cal-dow">${dow}</span>
             <span class="cal-day">${todayD}</span>
@@ -2090,10 +2118,6 @@ export function registerEnergyCard(shared) {
           <div class="cal-body">
             <div class="cal-title-row"><span class="cal-title">${titleHtml}</span></div>
             <div class="cal-sub">${subText}</div>
-          </div>
-          <div class="cal-right">
-            <span class="cal-icon"><svg viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2z"/></svg></span>
-            <span style="font-size:18px;line-height:1;">›</span>
           </div>
         </div>
       `;
