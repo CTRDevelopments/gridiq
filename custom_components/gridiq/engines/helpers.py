@@ -21,6 +21,7 @@ from ..const import (
     CONF_OFFPEAK_WINDOWS,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
     DEFAULT_OFFPEAK_WINDOWS,
     WEEKDAY_KEYS,
 )
@@ -81,7 +82,6 @@ def _mask_48_to_windows(mask_48: list[bool]) -> list[dict[str, Any]]:
             idx += 1
         runs.append((start, idx))
 
-    # Merge midnight wrap-around blocks (e.g. 23:30–00:00 + 00:00–05:30 -> 23:30–05:30)
     if len(runs) >= 2 and runs[0][0] == 0 and runs[-1][1] == 48:
         merged_wrap = (runs[-1][0], runs[0][1])
         runs = [merged_wrap, *runs[1:-1]]
@@ -145,7 +145,6 @@ def get_offpeak_windows(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
     if imp_spec.tariff_type in (TariffType.DYNAMIC, TariffType.FLAT):
         return []
 
-    # Prefer live Kraken-resolved off-peak mask when available for the active pairing
     active_rates = coordinator.data.get("active_tariff_rates")
     if (
         active_rates is not None
@@ -158,7 +157,6 @@ def get_offpeak_windows(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
             if live_windows:
                 return live_windows
 
-    # Fall back cleanly to the catalog tariff's canonical off-peak bands before first fetch
     return [
         {
             "start": normalize_hhmm(band.start_hhmm),
@@ -373,25 +371,111 @@ def extract_solcast_matrix(coordinator: GridIQCoordinator) -> dict[str, float]:
     return matrix
 
 
-def extract_rates_lookup(
-    coordinator: GridIQCoordinator, conf_key: str
-) -> dict[datetime.datetime, float]:
-    """Parse half-hourly rate slots into {local_naive_dt: pence_inc_vat}."""
+def _parse_rates_from_state(state_obj: Any) -> dict[datetime.datetime, float]:
+    """Parse half-hourly rate slots from an HA State object into {local_naive_dt: pence_inc_vat}."""
     lookup: dict[datetime.datetime, float] = {}
-    raw_slots = coordinator.get_attr(conf_key, "results", None)
-    if not raw_slots:
-        raw_slots = coordinator.get_attr(conf_key, "rates", [])
-    if not isinstance(raw_slots, list):
+    if state_obj is None:
         return lookup
 
+    attrs = getattr(state_obj, "attributes", None) or {}
+    raw_slots = (
+        attrs.get("rates")
+        or attrs.get("all_rates")
+        or attrs.get("results")
+        or attrs.get("data")
+    )
+    if not isinstance(raw_slots, list) or not raw_slots:
+        return lookup
+
+    parsed_pairs: list[tuple[datetime.datetime, float]] = []
     for slot in raw_slots:
         if not isinstance(slot, dict):
             continue
-        dt_obj = parse_local_naive(slot.get("valid_from") or slot.get("start"))
-        if dt_obj is not None:
-            key = dt_obj.replace(second=0, microsecond=0)
-            lookup[key] = float(slot.get("value_inc_vat", 0.0) or 0.0)
+        start_raw = slot.get("start") or slot.get("valid_from") or slot.get("from")
+        val_raw = slot.get("value_inc_vat")
+        if val_raw is None:
+            val_raw = slot.get("value")
+        if val_raw is None:
+            val_raw = slot.get("rate")
+        if not start_raw or val_raw is None:
+            continue
+        dt_obj = parse_local_naive(start_raw)
+        if dt_obj is None:
+            continue
+        try:
+            num_val = float(val_raw)
+        except (ValueError, TypeError):
+            continue
+        key = dt_obj.replace(minute=(dt_obj.minute // 30) * 30, second=0, microsecond=0)
+        parsed_pairs.append((key, num_val))
+
+    if not parsed_pairs:
+        return lookup
+
+    # Auto-detect GBP/kWh (BottlecapDave Octopus Energy uses £/kWh, e.g. 0.066) vs pence/kWh
+    unit = str(attrs.get("unit_of_measurement", "")).strip().lower()
+    max_abs = max(abs(v) for _, v in parsed_pairs)
+    is_gbp = (
+        "gbp" in unit
+        or "£" in unit
+        or (not ("p/" in unit or unit == "p") and max_abs <= 2.5)
+    )
+    scale = 100.0 if is_gbp else 1.0
+
+    for key, val in parsed_pairs:
+        lookup[key] = round(val * scale, 4)
     return lookup
+
+
+def extract_rates_lookup(
+    coordinator: GridIQCoordinator, conf_key: str
+) -> dict[datetime.datetime, float]:
+    """Parse half-hourly rate slots (pence/kWh), auto-merging BottlecapDave next_day_rates."""
+    eid = coordinator.get_entity_id(conf_key)
+    if not eid:
+        return {}
+
+    lookup = _parse_rates_from_state(coordinator.hass.states.get(eid))
+
+    # Automatically merge companion BottlecapDave next_day_rates / current_day_rates event entity
+    companion_eids: list[str] = []
+    if "_current_day_rates" in eid:
+        companion_eids.append(eid.replace("_current_day_rates", "_next_day_rates"))
+    elif "_next_day_rates" in eid:
+        companion_eids.append(eid.replace("_next_day_rates", "_current_day_rates"))
+    elif "_current_rate" in eid:
+        base_suffix = eid.split(".", 1)[-1].replace("_current_rate", "")
+        companion_eids.append(f"event.{base_suffix}_current_day_rates")
+        companion_eids.append(f"event.{base_suffix}_next_day_rates")
+
+    for comp_eid in companion_eids:
+        st = coordinator.hass.states.get(comp_eid)
+        if st is not None:
+            comp_map = _parse_rates_from_state(st)
+            for k, v in comp_map.items():
+                lookup.setdefault(k, v)
+
+    return lookup
+
+
+def read_standing_charge_p(coordinator: GridIQCoordinator) -> float | None:
+    """Read optional HA account standing charge sensor normalized to pence/day."""
+    eid = coordinator.get_entity_id(CONF_STANDING_CHARGE_SENSOR)
+    if not eid:
+        return None
+    st = coordinator.hass.states.get(eid)
+    if st is None or st.state in ("unknown", "unavailable", None, ""):
+        return None
+    try:
+        raw = float(str(st.state).replace("£", "").replace("p", "").strip())
+    except (ValueError, TypeError):
+        return None
+    if raw < 0.0:
+        return None
+    unit = str(st.attributes.get("unit_of_measurement", "")).strip().lower()
+    if "gbp" in unit or "£" in unit or (not ("p/" in unit or unit == "p") and raw < 5.0):
+        return round(raw * 100.0, 3)
+    return round(raw, 3)
 
 
 def extract_free_energy_sessions(
