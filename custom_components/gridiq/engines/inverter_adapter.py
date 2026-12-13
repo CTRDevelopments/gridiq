@@ -25,6 +25,11 @@ from ..adapters.discovery import (
     match_best_entity,
 )
 from ..adapters.inverters.base_ha_entity import BaseHAEntityInverterAdapter
+from ..adapters.inverters.solax_modbus import (
+    _MODE1_OPTIONS,
+    _WORK_MODE_OPTIONS,
+    resolve_select_option,
+)
 from ..adapters.inverters.victron_gx import snap_victron_min_soc
 from ..adapters.registry import (
     discover_all_vehicles,
@@ -84,8 +89,17 @@ from ..const import (
     CONF_INTELLIGENT_DISPATCHING,
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
     CONF_MIN_SOC_ENTITY,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_WORK_MODE_ENTITY,
     EV_BACKEND_VICTRON_GX,
+    INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
+    SOLAX_CTRL_MODE1,
+    SOLAX_CTRL_SOFAR_PASSIVE,
 )
 
 if TYPE_CHECKING:
@@ -140,13 +154,230 @@ def _record_vebus_expected(
         )
 
 
+def _pre_record_solax_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected SolaX Modbus writes (Mode 1 RAM, Sofar Passive, or Work Mode)."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+    method = (
+        adapter._effective_control_method(cfg)
+        if hasattr(adapter, "_effective_control_method")
+        else ""
+    )
+
+    if method == SOLAX_CTRL_MODE1:
+        rc_mode_eid = str(cfg.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
+        if intent_key in ("self_use", "safe_park", "idle", "normal"):
+            desired_key, target_w = "disabled", 0.0
+        elif intent_key in ("hold_battery", "hold"):
+            desired_key = (
+                "no_discharge"
+                if (
+                    rc_mode_eid
+                    and resolve_select_option(
+                        hass, rc_mode_eid, _MODE1_OPTIONS["no_discharge"]
+                    )
+                )
+                else "battery_control"
+            )
+            target_w = 0.0
+        elif intent_key in ("force_charge", "charge"):
+            desired_key = "battery_control"
+            target_w = abs(float(target_kw or 0.0)) * 1000.0
+        elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+            desired_key = "grid_control"
+            target_w = -abs(float(target_kw or 0.0)) * 1000.0
+        else:
+            desired_key, target_w = "disabled", 0.0
+
+        if rc_mode_eid:
+            opt = resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS[desired_key])
+            if opt:
+                _record_expected_write(
+                    coordinator, CONF_SOLAX_RC_MODE_ENTITY, opt, adapter="inverter"
+                )
+        if desired_key != "disabled":
+            _record_expected_write(
+                coordinator,
+                CONF_SOLAX_RC_POWER_ENTITY,
+                float(round(target_w)),
+                adapter="inverter",
+            )
+        elif cfg.get(CONF_WORK_MODE_ENTITY):
+            su_opt = resolve_select_option(
+                hass, str(cfg[CONF_WORK_MODE_ENTITY]), _WORK_MODE_OPTIONS["self_use"]
+            )
+            if su_opt:
+                _record_expected_write(
+                    coordinator, CONF_WORK_MODE_ENTITY, su_opt, adapter="inverter"
+                )
+
+        if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+            clamped = float(max(10, min(100, int(round(float(min_soc_val))))))
+            _record_expected_write(
+                coordinator, CONF_MIN_SOC_ENTITY, clamped, adapter="inverter"
+            )
+        return
+
+    if method == SOLAX_CTRL_SOFAR_PASSIVE:
+        wm_eid = str(cfg.get(CONF_WORK_MODE_ENTITY) or "")
+        if intent_key in ("self_use", "safe_park", "idle", "normal"):
+            if wm_eid:
+                su_opt = resolve_select_option(
+                    hass, wm_eid, _WORK_MODE_OPTIONS["self_use"]
+                )
+                if su_opt:
+                    _record_expected_write(
+                        coordinator, CONF_WORK_MODE_ENTITY, su_opt, adapter="inverter"
+                    )
+            if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+                clamped = float(max(10, min(100, int(round(float(min_soc_val))))))
+                _record_expected_write(
+                    coordinator, CONF_MIN_SOC_ENTITY, clamped, adapter="inverter"
+                )
+            return
+
+        if wm_eid:
+            pas_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["passive"])
+            if pas_opt:
+                _record_expected_write(
+                    coordinator, CONF_WORK_MODE_ENTITY, pas_opt, adapter="inverter"
+                )
+
+        pwr_w = abs(float(target_kw or 0.0)) * 1000.0
+        if intent_key in ("hold_battery", "hold"):
+            desired_grid_w, min_batt_w, max_batt_w = 0.0, 0.0, 10000.0
+        elif intent_key in ("force_charge", "charge"):
+            desired_grid_w = 0.0
+            max_batt_w = max(500.0, pwr_w)
+            min_batt_w = max(0.0, max_batt_w - 500.0)
+        elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+            desired_grid_w = -max(500.0, pwr_w)
+            max_batt_w = 0.0
+            min_batt_w = -max(500.0, pwr_w)
+        else:
+            desired_grid_w, min_batt_w, max_batt_w = 0.0, -10000.0, 10000.0
+
+        _record_expected_write(
+            coordinator,
+            CONF_SOLAX_PASSIVE_GRID_ENTITY,
+            float(round(desired_grid_w)),
+            adapter="inverter",
+        )
+        _record_expected_write(
+            coordinator,
+            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+            float(round(max_batt_w)),
+            adapter="inverter",
+        )
+        _record_expected_write(
+            coordinator,
+            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+            float(round(min_batt_w)),
+            adapter="inverter",
+        )
+        return
+
+    # Standard Work Mode + Min SoC + Rate Limits
+    wm_eid = str(cfg.get(CONF_WORK_MODE_ENTITY) or "")
+    mode_map = {
+        "self_use": "self_use",
+        "safe_park": "self_use",
+        "idle": "self_use",
+        "normal": "self_use",
+        "hold_battery": "hold",
+        "hold": "hold",
+        "force_charge": "force_charge",
+        "charge": "force_charge",
+        "force_export": "force_export",
+        "export": "force_export",
+        "force_discharge": "force_export",
+        "discharge": "force_export",
+    }
+    mode_key = mode_map.get(intent_key, "self_use")
+    if wm_eid:
+        opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[mode_key])
+        if opt:
+            _record_expected_write(
+                coordinator, CONF_WORK_MODE_ENTITY, opt, adapter="inverter"
+            )
+
+    if intent_key in ("hold_battery", "hold") and cfg.get(CONF_MIN_SOC_ENTITY):
+        hold_soc = float(min_soc_val) if min_soc_val is not None else 100.0
+        _record_expected_write(
+            coordinator,
+            CONF_MIN_SOC_ENTITY,
+            float(max(10, min(100, int(round(hold_soc))))),
+            adapter="inverter",
+        )
+    elif min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+        _record_expected_write(
+            coordinator,
+            CONF_MIN_SOC_ENTITY,
+            float(max(10, min(100, int(round(float(min_soc_val)))))),
+            adapter="inverter",
+        )
+
+    if (
+        intent_key in ("force_charge", "charge")
+        and target_kw is not None
+        and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY)
+    ):
+        chg_eid = str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY])
+        st = hass.states.get(chg_eid)
+        unit = str((st.attributes if st else {}).get("unit_of_measurement", "")).lower()
+        if unit == "w":
+            _record_expected_write(
+                coordinator,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                float(round(abs(float(target_kw)) * 1000.0)),
+                adapter="inverter",
+            )
+        elif unit == "kw":
+            _record_expected_write(
+                coordinator,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                round(abs(float(target_kw)), 2),
+                adapter="inverter",
+            )
+
+    if (
+        intent_key in ("force_export", "export", "force_discharge", "discharge")
+        and target_kw is not None
+        and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY)
+    ):
+        dis_eid = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+        st = hass.states.get(dis_eid)
+        unit = str((st.attributes if st else {}).get("unit_of_measurement", "")).lower()
+        if unit == "w":
+            _record_expected_write(
+                coordinator,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+                float(round(abs(float(target_kw)) * 1000.0)),
+                adapter="inverter",
+            )
+        elif unit == "kw":
+            _record_expected_write(
+                coordinator,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+                round(abs(float(target_kw)), 2),
+                adapter="inverter",
+            )
+
+
 def _pre_record_inverter_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
     intent: InverterIntent,
 ) -> None:
     """Pre-record expected inverter writes BEFORE awaiting service calls to avoid state_changed races."""
-    if getattr(adapter, "adapter_id", "") == "advisory":
+    adapter_id = getattr(adapter, "adapter_id", "")
+    if adapter_id == "advisory":
         return
 
     raw_intent = getattr(intent, "intent", "")
@@ -154,7 +385,7 @@ def _pre_record_inverter_intent(
         getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
     ).strip().lower()
     target_kw = getattr(intent, "target_power_kw", None)
-    is_victron_gx = getattr(adapter, "adapter_id", "") == INVERTER_BACKEND_VICTRON_GX
+    is_victron_gx = adapter_id == INVERTER_BACKEND_VICTRON_GX
 
     min_soc_val = next(
         (
@@ -169,6 +400,11 @@ def _pre_record_inverter_intent(
         ),
         None,
     )
+
+    if adapter_id == INVERTER_BACKEND_SOLAX_MODBUS:
+        _pre_record_solax_intent(coordinator, adapter, intent_key, target_kw, min_soc_val)
+        return
+
     if min_soc_val is None and intent_key in ("hold_battery", "hold") and is_victron_gx:
         min_soc_val = 100.0
 
@@ -637,7 +873,7 @@ def get_active_charger_adapter(coordinator: GridIQCoordinator) -> BaseChargerAda
 
 
 def get_inverter_backend(coordinator: GridIQCoordinator) -> str:
-    """Return active inverter adapter_id ('victron_gx', 'victron_modbus', or 'generic_manual')."""
+    """Return active inverter adapter_id ('victron_gx', 'solax_modbus', 'victron_modbus', or 'generic_manual')."""
     return get_active_inverter_adapter(coordinator).adapter_id
 
 
