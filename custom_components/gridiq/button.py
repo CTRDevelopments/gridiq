@@ -38,12 +38,6 @@ BUTTONS: tuple[GridIQButtonDescription, ...] = (
         action_fn=lambda c: c.async_calculate_overnight_target(),
     ),
     GridIQButtonDescription(
-        key="find_kernel",
-        name="Find Best Solar Kernel",
-        icon="mdi:chart-timeline-variant-shimmer",
-        action_fn=lambda c: c.async_find_best_kernel(),
-    ),
-    GridIQButtonDescription(
         key="tune_solcast",
         name="Tune Solcast Damping",
         icon="mdi:weather-sunny-alert",
