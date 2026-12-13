@@ -43,6 +43,11 @@ GridIQ instead solves battery scheduling as a **global 48-hour Dynamic Programmi
 - **Zero Fragile Thresholds to Babysit:** You never have to hand-tune price cutoffs when tariffs or seasons change, and you can compare multiple UK tariff pairings side-by-side under the exact same DP math.
 - **Full Transparency:** Every scheduled slot in the **Agenda** tab exposes a plain-English **"Why"** explanation showing the exact break-even math, wear threshold, or runway protection behind the optimizer's choice.
 
+<p align="center">
+  <img src="docs/images/dp-cross-day-foresight.png" alt="GridIQ 48-Hour Dynamic Programming Cross-Day Carryover Across Tariffs" width="480" />
+  <br />
+  <em>Live 48-hour DP comparison across six UK tariffs: GridIQ automatically holds +9.7 kWh (EDF GoElectric), +14.7 kWh (Cosy Octopus), and +35.3 kWh (Agile Octopus) into tomorrow where Day-2 rates justify carryover, while exporting into the 16:00 peak on Intelligent Octopus Go (-£0.43 net today).</em>
+</p>
 ## Supported Hardware Backends
 
 ### Inverters & Battery Storage
