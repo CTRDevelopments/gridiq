@@ -14,7 +14,7 @@
 
 ## Key Features
 
-- **Modular Hardware Adapters & Zero-Touch Discovery:** Native adapters for **Victron GX** (`victron_gx` / `victron_mqtt`), **Victron Modbus TCP**, and **Generic Home Assistant Inverters** (supporting split grid sensors, polarity inversion, and custom work-mode entities), plus an **Advisory / Read-Only** mode.
+- **Modular Hardware Adapters & Zero-Touch Discovery:** Native zero-touch adapters for **Victron GX** (`victron_gx` / `victron_mqtt`), **SolaX Power Modbus** (SolaX, Solis, Growatt, Sofar, Qcells, Swatten), **Victron Modbus TCP**, and **Generic Home Assistant Inverters** (supporting split grid sensors, polarity inversion, and custom work-mode entities), plus an **Advisory / Read-Only** mode.
 - **Multi-Vehicle EV Charging Controller (`custom:gridiq-ev-card`):** Manages **Victron EVCS** (with capability-gated Reg 5050 Display Lock) and **Generic Home Assistant EV Chargers** across up to two vehicles (Tesla, Porsche Connect, or Generic EV) plus Guest override. Includes continuous vehicle detection, geofence Away veto, plug-in wake/refresh triggers, battery-buffered Solar Excess, configurable Boost Now current, 3-phase overload headroom throttling, AC-In / AC-Out wiring awareness, and supplier-agnostic smart-slot coordination.
 - **Multi-Supplier 48-Hour Tariff Optimizer:** Runs unified 48-hour Dynamic Programming across your active tariff and comparison portfolio (Octopus Intelligent Go, Agile Octopus, Cosy Octopus, Outgoing Fixed/Agile, EDF GoElectric, E.ON Next Drive Smart, and Custom Tariffs) using your UK postcode / DNO region, live Kraken unit rates, optional `agileforecast.co.uk` unconfirmed slot stitching, and active Home Assistant account sensor priority.
 - **Automatic Tariff Windows & Custom Off-Peak Manager:** Built-in UK catalog tariffs resolve their off-peak periods automatically from live Kraken or account rates with zero scheduling setup. Selecting **Custom Tariff** unlocks a built-in multi-period **Off-Peak Tariff Periods** manager (with day-of-week rules and overnight wrap-around) plus optional external schedule sensor support.
@@ -48,25 +48,47 @@ GridIQ instead solves battery scheduling as a **global 48-hour Dynamic Programmi
   <br />
   <em>Live 48-hour DP comparison across six UK tariffs: GridIQ automatically holds +9.7 kWh (EDF GoElectric), +14.7 kWh (Cosy Octopus), and +35.3 kWh (Agile Octopus) into tomorrow where Day-2 rates justify carryover, while exporting into the 16:00 peak on Intelligent Octopus Go (-£0.43 net today).</em>
 </p>
-## Supported Hardware Backends
+
+---
+
+## Supported Hardware & Compatible Integrations
+
+GridIQ works out of the box with dedicated zero-touch adapters for major local integrations, plus flexible generic adapters for any hardware exposed to Home Assistant.
 
 ### Inverters & Battery Storage
 
-| Backend | Control Method | Setup Experience |
+| Adapter / Integration | Compatible Hardware | Control Method & Setup |
 | :--- | :--- | :--- |
-| **Victron GX Integration (Recommended)** | Native HA `number` & `select` entities (`victron_gx` / `victron_mqtt`) | **Zero-touch auto-detect** — binds telemetry, 3-phase families, and ESS controls |
-| **Victron GX / Cerbo (Modbus TCP)** | Direct holding register writes (`2700` Grid Setpoint, `2901` Min SoC, `33` VE.Bus Switch) | Select telemetry sensors + Modbus hub & slave IDs (`100` / `227`) |
-| **Generic Home Assistant Inverter** | Native HA `switch`, `number`, and `select` entities (e.g., SolarEdge, GivEnergy, FoxESS, Sunsynk, Huawei, Solis) | Supports split import/export grid sensors, polarity inversion, and custom mode entities |
-| **Advisory / Read-Only** | None (Read-Only) | Runs the 48-hour optimizer, billing ledger, and dashboard without inverter writes |
+| **Victron GX Integration *(Recommended)*** | Victron MultiPlus / Quattro / Cerbo GX (`victron_gx` / `victron_mqtt`) | **Zero-touch auto-detect** — binds telemetry, 3-phase families, ESS Grid Setpoint, Min SoC, and VE.Bus Mode |
+| **[SolaX Power Modbus](https://github.com/wills106/homeassistant-solax-modbus)** | **SolaX** (Gen2–Gen5), **Solis** (RHI), **Growatt** (SPH/SPA/TL-XH), **Sofar** (HYD), **Qcells**, **Swatten** | **Zero-touch auto-detect** — automatically selects RAM-only Mode 1 Remote Control (zero EEPROM wear), Sofar Passive Mode, or Work Mode + Min SoC, with automatic grid polarity handling |
+| **Victron GX / Cerbo (Modbus TCP)** | Victron GX via HA core `modbus` | Direct holding register writes (`2700` Grid Setpoint, `2901` Min SoC, `33` VE.Bus Switch) |
+| **Generic Home Assistant Inverter** | Any HA-integrated inverter (e.g., FoxESS, GivEnergy, SolarEdge, Sunsynk, Huawei, Fronius, Sigenergy) | Standard HA `select`, `number`, and `switch` entities; supports split Import/Export grid sensors, polarity inversion, and derived home load |
+| **Advisory / Read-Only** | Any battery/solar system | Leave control entities blank to run the 48h DP optimizer, billing ledger, and dashboards with zero hardware writes |
 
 > **Victron ESS Requirement:** Set your GX ESS Mode to **Optimized (without BatteryLife)**. If *Optimized (with BatteryLife)* is active, Venus OS ignores external writes to ESS Minimum SoC and follows its internal Active SoC Limit instead.
 
-### EV Chargers & Heat Pumps
+### EV Chargers & Vehicles *(Optional Module)*
 
-| Domain | Supported Adapters | Highlights |
+| Category | Supported Adapters / Integrations | Capabilities |
 | :--- | :--- | :--- |
-| **EV Chargers** | **Victron EVCS (GX)**, **Generic HA EV Charger**, **Advisory** | Current modulation, 3-phase overload guard, supplier smart-slot coordination, capability-gated Display Lock (Reg 5050), Tesla / Porsche Connect / Generic EV profiles |
-| **Heat Pumps** | **Vaillant (eBUSd / MQTT)**, **Generic HA Heat Pump**, **Autonomous / Monitor-Only** | 48-point EN 14511 COP curves, Battery HP Quarantine, Live Measured COP, 6-sensor Prediction Fidelity meter, MPC flow/room control, DHW scheduling |
+| **EV Chargers** | **Victron EVCS** (`victron_gx` / `victron_mqtt`), **Generic HA EV Charger** (e.g., OCPP, myenergi Zappi, Easee, Ohme, Wallbox, Hypervolt), **Advisory** | Start/stop, dynamic amp modulation, AC-In / AC-Out wiring awareness, 3-phase overload headroom throttling, custom status CSV matching, capability-gated **EVCS Display Lock (Reg 5050)** |
+| **Vehicles (Up to 2 + Guest)** | **Tesla** (Tesla Custom / Teslemetry / Tessie / Fleet), **Porsche Connect**, **Generic EV** (any HA car integration) | Auto-detection, SoC targets, **geofence Away veto** (`device_tracker`), plug-in Wake / Refresh triggers, per-vehicle Supplier Smart vs. GridIQ Smart control ownership |
+
+### Heat Pumps, Thermal & Solar Diverters *(Optional Module)*
+
+| Category | Supported Adapters / Integrations | Capabilities |
+| :--- | :--- | :--- |
+| **Heat Pumps** | **Vaillant (eBUSd / MQTT)**, **Generic HA Heat Pump** (e.g., myVAILLANT, MELCloud, Daikin, Nibe, Samsung), **Autonomous / Monitor-Only** | 48-point EN 14511 COP/EER profiles, Battery HP Quarantine, Live Measured COP, 6-sensor **Prediction Fidelity** meter, 15-min MPC flow/room control, DHW scheduling & overnight calibration tests |
+| **Solar Diverters & Weather** | **myenergi Eddi** / immersion switches & scripts; any HA `weather` entity (e.g., **Open-Meteo**, **Met Office**, **Met.no**) | Subtracts diverter spikes from base load, triggers cheap/excess hot water boosts, and feeds hourly temperature forecasts into thermal modeling |
+
+### Tariffs, Solar Forecasts & Energy Data Integrations
+
+| Integration / Source | Role in GridIQ | Required? |
+| :--- | :--- | :--- |
+| **Built-In UK Tariff Engine (Public Kraken API)** | Resolves UK postcode to DNO region (A–P) and fetches live regional rates automatically for **Octopus** (IOG, Agile, Cosy, Flux, Outgoing), **EDF GoElectric**, and **E.ON Next Drive Smart** — no API key needed | **Built-in** *(or use Custom Tariff for non-UK / manual setups)* |
+| **[Octopus Energy (BottlecapDave)](https://github.com/BottlecapDave/HomeAssistant-OctopusEnergy)** | **Auto-detected:** supplies exact account import/export rates (including Loyal/retention tariffs), standing charge, **Intelligent Go dispatching** smart slots, smart-charge pause switch, and **Octoplus Power Up / Free Electricity** calendars | Optional *(Recommended for Octopus accounts)* |
+| **[Solcast PV Forecast (BJReplay)](https://github.com/BJReplay/ha-solcast-solar)** | Provides half-hourly Today/Tomorrow PV forecasts, 7-day solar outlook, and optional local shading factor sync via `solcast_solar.set_dampening` | Optional *(Strongly recommended for solar)* |
+| **[Agile Forecast](https://agileforecast.co.uk)** | Built-in optional toggle to stitch predicted regional Days 2–3 Agile Import slots (`EST`) before official 16:00 publication | Optional |
 
 ---
 
