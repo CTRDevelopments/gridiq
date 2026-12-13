@@ -1,4 +1,4 @@
-"""Porsche Connect vehicle adapter for GridIQ."""
+"""Porsche Connect & My Porsche Connect vehicle adapter for GridIQ."""
 
 from __future__ import annotations
 
@@ -28,11 +28,15 @@ from .base_vehicle import (
     group_candidates_by_device,
 )
 
-_PORSCHE_PLATFORMS: tuple[str, ...] = ("porscheconnect", "porsche_connect")
+_PORSCHE_PLATFORMS: tuple[str, ...] = (
+    "porscheconnect",
+    "myporscheconnect",
+    "porsche_connect",
+)
 
 
 class PorscheVehicleAdapter(BaseHAVehicleAdapter):
-    """Vehicle adapter for Porsche Connect EVs (Taycan, Macan EV, E-Hybrid)."""
+    """Vehicle adapter for Porsche Connect / My Porsche EVs (Taycan, Macan EV, E-Hybrid)."""
 
     adapter_id = VEHICLE_ADAPTER_PORSCHE
     display_name = "Porsche Connect"
@@ -70,7 +74,7 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
     )
 
     def discover(self, hass: HomeAssistant) -> list[dict[str, Any]]:
-        """Discover all Porsche Connect vehicles present in Home Assistant."""
+        """Discover all Porsche Connect / My Porsche vehicles present in Home Assistant."""
         candidates = collect_platform_candidates(hass, _PORSCHE_PLATFORMS)
         if not candidates:
             return []
@@ -85,9 +89,10 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
                     "plug_state",
                     "plugged_in",
                     "charging_status",
+                    "charging_state",
                     "charger",
                 ),
-                prefer=("plug", "charging_status"),
+                prefer=("plug", "charging_status", "charging_state"),
                 prefer_domains=("binary_sensor", "sensor"),
                 exclude=(
                     "door",
@@ -98,6 +103,9 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
                     "rate",
                     "power",
                     "ends",
+                    "mode",
+                    "profile",
+                    "timer",
                 ),
                 device_classes=("plug",),
             )
@@ -106,7 +114,16 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
                 domain="sensor",
                 include_any=("state_of_charge", "battery", "soc"),
                 prefer=("state_of_charge", "battery"),
-                exclude=("range", "target", "limit", "charging", "status"),
+                exclude=(
+                    "range",
+                    "target",
+                    "limit",
+                    "charging",
+                    "status",
+                    "voltage",
+                    "health",
+                    "temp",
+                ),
                 device_classes=("battery",),
             )
             if not plugged and not soc:
@@ -115,7 +132,15 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
             tracker = match_best_entity(
                 dev_cands,
                 domain="device_tracker",
-                include_any=("location", "tracker", "taycan", "macan", "porsche"),
+                include_any=(
+                    "location",
+                    "tracker",
+                    "taycan",
+                    "macan",
+                    "cayenne",
+                    "panamera",
+                    "porsche",
+                ),
                 prefer=("location",),
                 exclude=("destination", "route"),
             )
