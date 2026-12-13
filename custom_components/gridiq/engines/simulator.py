@@ -1364,6 +1364,12 @@ def _solve_single_pairing_dp(
         if idx < 48 and st_lbl == "📥" and (is_op or is_bal):
             today_charge_target_soc = max(today_charge_target_soc, end_soc_pct)
 
+        block_target_pct = (
+            int(round((block_targets_kwh[idx] / cap_kwh) * 100.0))
+            if idx in block_targets_kwh
+            else None
+        )
+
         if is_free:
             w_type = "free"
             limit_val: int | str = 100 if chg_kw_act >= 0.5 else ""
@@ -1386,7 +1392,7 @@ def _solve_single_pairing_dp(
             reason_txt = f"Daytime peak arbitrage top-up ({chg_kw_act:.1f} kW @ {p_imp:.1f}p) ahead of ≥{peak_charge_trigger_p:.1f}p export"
         elif is_op and chg_kw_act >= 0.5:
             w_type = "offpeak"
-            limit_val = int(round(end_soc_pct))
+            limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = (
                 f"1h cell-balancing hold ({chg_kw_act:.1f} kW float @ {p_imp:.1f}p)"
                 if in_hold
@@ -1394,12 +1400,16 @@ def _solve_single_pairing_dp(
             )
         elif st_lbl == "📥":
             w_type = "offpeak"
-            limit_val = int(round(end_soc_pct))
+            limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = f"Optimal low-cost slot charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
         elif st_lbl == "📤":
             w_type = "peak"
             limit_val = ""
             reason_txt = f"Optimal 48h DP export ({exp_kw_act:.1f} kW @ {p_exp:.1f}p/kWh, incl. {wear_cost_p:.1f}p wear)"
+        elif in_hold and block_target_pct is not None:
+            w_type = "offpeak"
+            limit_val = block_target_pct
+            reason_txt = f"1h off-peak balance hold at {block_target_pct}% (@ {p_imp:.1f}p)"
         else:
             w_type = "offpeak" if is_op else "peak"
             limit_val = ""
@@ -1416,7 +1426,7 @@ def _solve_single_pairing_dp(
                 "limit": limit_val,
                 "window_type": w_type,
                 "peak_charge": is_peak_topup,
-                "offpeak_hold": bool(in_hold and st_lbl == "📥"),
+                "offpeak_hold": bool(in_hold),
                 "confirmed_imp": bool(confirmed_imp[idx]),
                 "confirmed_exp": bool(confirmed_exp[idx]),
                 "reason": reason_txt,
