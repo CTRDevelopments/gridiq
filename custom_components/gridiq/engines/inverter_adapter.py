@@ -25,6 +25,7 @@ from ..adapters.discovery import (
     match_best_entity,
 )
 from ..adapters.inverters.base_ha_entity import BaseHAEntityInverterAdapter
+from ..adapters.inverters.victron_gx import snap_victron_min_soc
 from ..adapters.registry import (
     discover_all_vehicles,
     get_charger_adapter,
@@ -123,6 +124,199 @@ def _record_expected_write(
         expected=expected,
         adapter=adapter,
     )
+
+
+def _record_vebus_expected(
+    coordinator: GridIQCoordinator, expected: Any
+) -> None:
+    """Record VE.Bus mode expectation on the writable GX select (never double-watch read-only sensor)."""
+    if coordinator.config.get(CONF_GX_VEBUS_MODE_ENTITY):
+        _record_expected_write(
+            coordinator, CONF_GX_VEBUS_MODE_ENTITY, expected, adapter="inverter"
+        )
+    else:
+        _record_expected_write(
+            coordinator, CONF_GRID_SWITCH_POSITION, expected, adapter="inverter"
+        )
+
+
+def _pre_record_inverter_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+) -> None:
+    """Pre-record expected inverter writes BEFORE awaiting service calls to avoid state_changed races."""
+    if getattr(adapter, "adapter_id", "") == "advisory":
+        return
+
+    raw_intent = getattr(intent, "intent", "")
+    intent_key = str(
+        getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
+    ).strip().lower()
+    target_kw = getattr(intent, "target_power_kw", None)
+    is_victron_gx = getattr(adapter, "adapter_id", "") == INVERTER_BACKEND_VICTRON_GX
+
+    min_soc_val = next(
+        (
+            v
+            for v in (
+                getattr(intent, "min_soc_pct", None),
+                getattr(intent, "min_soc", None),
+                getattr(intent, "reserve_soc_pct", None),
+                getattr(intent, "target_soc_pct", None),
+            )
+            if v is not None
+        ),
+        None,
+    )
+    if min_soc_val is None and intent_key in ("hold_battery", "hold") and is_victron_gx:
+        min_soc_val = 100.0
+
+    if min_soc_val is not None:
+        if coordinator.config.get(CONF_GX_MIN_SOC_ENTITY):
+            expected_soc = (
+                float(snap_victron_min_soc(float(min_soc_val)))
+                if is_victron_gx
+                else float(min_soc_val)
+            )
+            _record_expected_write(
+                coordinator, CONF_GX_MIN_SOC_ENTITY, expected_soc, adapter="inverter"
+            )
+        elif coordinator.config.get(CONF_MIN_SOC_ENTITY):
+            _record_expected_write(
+                coordinator, CONF_MIN_SOC_ENTITY, float(min_soc_val), adapter="inverter"
+            )
+
+    if intent_key in ("island_off_grid", "off_grid", "inverter_only", "island"):
+        _record_expected_write(
+            coordinator, CONF_GX_GRID_SETPOINT_ENTITY, 0.0, adapter="inverter"
+        )
+        _record_vebus_expected(coordinator, "inverter_only")
+        return
+
+    if intent_key in ("connect_on_grid", "on_grid", "grid_connect"):
+        _record_vebus_expected(coordinator, "on")
+        return
+
+    if is_victron_gx and coordinator.config.get(CONF_GX_VEBUS_MODE_ENTITY):
+        _record_vebus_expected(coordinator, "on")
+
+    if intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        exp_w = -int(round(abs(float(target_kw or 0.0)) * 1000.0))
+        _record_expected_write(
+            coordinator, CONF_GX_GRID_SETPOINT_ENTITY, float(exp_w), adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, True, adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter"
+        )
+        if target_kw is not None:
+            _record_expected_write(
+                coordinator,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+                abs(float(target_kw)) * 1000.0,
+                adapter="inverter",
+            )
+    elif intent_key in ("force_charge", "charge"):
+        chg_w = int(round(abs(float(target_kw or 0.0)) * 1000.0))
+        _record_expected_write(
+            coordinator, CONF_GX_GRID_SETPOINT_ENTITY, float(chg_w), adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, True, adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter"
+        )
+        if target_kw is not None:
+            _record_expected_write(
+                coordinator,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                abs(float(target_kw)) * 1000.0,
+                adapter="inverter",
+            )
+    elif intent_key in ("self_use", "safe_park", "hold_battery", "hold", "idle", "normal"):
+        _record_expected_write(
+            coordinator, CONF_GX_GRID_SETPOINT_ENTITY, 0.0, adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter"
+        )
+        _record_expected_write(
+            coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter"
+        )
+
+
+def _pre_record_charger_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseChargerAdapter,
+    intent: ChargerIntent,
+) -> None:
+    """Pre-record expected EV charger writes BEFORE awaiting service calls."""
+    if getattr(adapter, "adapter_id", "") == "advisory":
+        return
+
+    raw_intent = getattr(intent, "intent", "")
+    intent_key = str(
+        getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
+    ).strip().lower()
+    target_amps = next(
+        (
+            v
+            for v in (
+                getattr(intent, "amps", None),
+                getattr(intent, "target_amps", None),
+                getattr(intent, "current_amps", None),
+            )
+            if v is not None
+        ),
+        None,
+    )
+    target_mode = getattr(intent, "mode", None) or getattr(intent, "charger_mode", None)
+    display_enabled = next(
+        (
+            v
+            for v in (
+                getattr(intent, "display_enabled", None),
+                getattr(intent, "enabled", None),
+            )
+            if v is not None
+        ),
+        None,
+    )
+
+    if intent_key in ("start_charge", "start", "charge", "charge_now", "enable"):
+        _record_expected_write(
+            coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, True, adapter="ev"
+        )
+        if target_amps is not None:
+            _record_expected_write(
+                coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(target_amps), adapter="ev"
+            )
+    elif intent_key in ("stop_charge", "stop", "pause", "disable"):
+        _record_expected_write(
+            coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, False, adapter="ev"
+        )
+    elif intent_key in ("set_current", "set_amps", "set_current_limit") and target_amps is not None:
+        _record_expected_write(
+            coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(target_amps), adapter="ev"
+        )
+    elif intent_key in ("set_mode", "mode") and target_mode:
+        _record_expected_write(
+            coordinator, CONF_EV_MODE_ENTITY, str(target_mode), adapter="ev"
+        )
+    elif (
+        intent_key in ("set_display_lock", "display_lock", "set_display_control", "display_control")
+        and display_enabled is not None
+    ):
+        _record_expected_write(
+            coordinator,
+            CONF_EV_DISPLAY_CONTROL_SENSOR,
+            bool(display_enabled),
+            adapter="ev",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -462,172 +656,23 @@ def read_charger_telemetry(coordinator: GridIQCoordinator) -> ChargerTelemetry:
 async def async_execute_inverter_intent(
     coordinator: GridIQCoordinator, intent: InverterIntent
 ) -> DispatchOutcome:
-    """Execute an abstract InverterIntent via the active inverter adapter and record expectation."""
+    """Execute an abstract InverterIntent via the active inverter adapter and pre-record expectation."""
     adapter = get_active_inverter_adapter(coordinator)
-    outcome = await adapter.async_execute_intent(
+    _pre_record_inverter_intent(coordinator, adapter, intent)
+    return await adapter.async_execute_intent(
         coordinator.hass, coordinator.config, intent
     )
-
-    if getattr(outcome, "applied", False) and getattr(outcome, "reason_code", "") != "advisory_only":
-        min_soc_val = next(
-            (
-                v
-                for v in (
-                    getattr(intent, "min_soc_pct", None),
-                    getattr(intent, "min_soc", None),
-                    getattr(intent, "reserve_soc_pct", None),
-                    getattr(intent, "target_soc_pct", None),
-                )
-                if v is not None
-            ),
-            None,
-        )
-        if min_soc_val is not None:
-            _record_expected_write(
-                coordinator, CONF_GX_MIN_SOC_ENTITY, float(min_soc_val), adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_MIN_SOC_ENTITY, float(min_soc_val), adapter="inverter"
-            )
-
-        raw_intent = getattr(intent, "intent", "")
-        intent_key = str(
-            getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
-        ).strip().lower()
-        target_kw = getattr(intent, "target_power_kw", None)
-
-        if intent_key in ("island_off_grid", "off_grid", "inverter_only", "island"):
-            _record_expected_write(
-                coordinator, CONF_GX_VEBUS_MODE_ENTITY, "inverter_only", adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_GRID_SWITCH_POSITION, "inverter_only", adapter="inverter"
-            )
-        elif intent_key in ("connect_on_grid", "on_grid", "grid_connect"):
-            _record_expected_write(
-                coordinator, CONF_GX_VEBUS_MODE_ENTITY, "on", adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_GRID_SWITCH_POSITION, "on", adapter="inverter"
-            )
-        elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
-            exp_w = -int(round(float(target_kw or 0.0) * 1000.0))
-            _record_expected_write(
-                coordinator, CONF_GX_GRID_SETPOINT_ENTITY, float(exp_w), adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, True, adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter"
-            )
-            if target_kw is not None:
-                _record_expected_write(
-                    coordinator,
-                    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
-                    float(target_kw) * 1000.0,
-                    adapter="inverter",
-                )
-        elif intent_key in ("force_charge", "charge"):
-            chg_w = int(round(float(target_kw or 0.0) * 1000.0))
-            _record_expected_write(
-                coordinator, CONF_GX_GRID_SETPOINT_ENTITY, float(chg_w), adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, True, adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter"
-            )
-            if target_kw is not None:
-                _record_expected_write(
-                    coordinator,
-                    CONF_CHARGE_POWER_LIMIT_ENTITY,
-                    float(target_kw) * 1000.0,
-                    adapter="inverter",
-                )
-        elif intent_key in ("self_use", "hold", "idle", "normal"):
-            _record_expected_write(
-                coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter"
-            )
-
-    return outcome
 
 
 async def async_execute_charger_intent(
     coordinator: GridIQCoordinator, intent: ChargerIntent
 ) -> DispatchOutcome:
-    """Execute an abstract ChargerIntent via the active EV charger adapter and record expectation."""
+    """Execute an abstract ChargerIntent via the active EV charger adapter and pre-record expectation."""
     adapter = get_active_charger_adapter(coordinator)
-    outcome = await adapter.async_execute_intent(
+    _pre_record_charger_intent(coordinator, adapter, intent)
+    return await adapter.async_execute_intent(
         coordinator.hass, coordinator.config, intent
     )
-
-    if getattr(outcome, "applied", False) and getattr(outcome, "reason_code", "") != "advisory_only":
-        raw_intent = getattr(intent, "intent", "")
-        intent_key = str(
-            getattr(raw_intent, "value", getattr(raw_intent, "name", raw_intent))
-        ).strip().lower()
-        target_amps = next(
-            (
-                v
-                for v in (
-                    getattr(intent, "amps", None),
-                    getattr(intent, "target_amps", None),
-                    getattr(intent, "current_amps", None),
-                )
-                if v is not None
-            ),
-            None,
-        )
-        target_mode = getattr(intent, "mode", None) or getattr(intent, "charger_mode", None)
-        display_enabled = next(
-            (
-                v
-                for v in (
-                    getattr(intent, "display_enabled", None),
-                    getattr(intent, "enabled", None),
-                )
-                if v is not None
-            ),
-            None,
-        )
-
-        if intent_key in ("start_charge", "start", "charge", "charge_now", "enable"):
-            _record_expected_write(
-                coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, True, adapter="ev"
-            )
-            if target_amps is not None:
-                _record_expected_write(
-                    coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(target_amps), adapter="ev"
-                )
-        elif intent_key in ("stop_charge", "stop", "pause", "disable"):
-            _record_expected_write(
-                coordinator, CONF_EV_CHARGE_SWITCH_ENTITY, False, adapter="ev"
-            )
-        elif intent_key in ("set_current", "set_amps", "set_current_limit") and target_amps is not None:
-            _record_expected_write(
-                coordinator, CONF_EV_CURRENT_LIMIT_ENTITY, float(target_amps), adapter="ev"
-            )
-        elif intent_key in ("set_mode", "mode") and target_mode:
-            _record_expected_write(
-                coordinator, CONF_EV_MODE_ENTITY, str(target_mode), adapter="ev"
-            )
-        elif (
-            intent_key in ("set_display_lock", "display_lock", "set_display_control", "display_control")
-            and display_enabled is not None
-        ):
-            _record_expected_write(
-                coordinator,
-                CONF_EV_DISPLAY_CONTROL_SENSOR,
-                bool(display_enabled),
-                adapter="ev",
-            )
-
-    return outcome
 
 
 # ---------------------------------------------------------------------------
@@ -689,14 +734,12 @@ async def write_ess_grid_setpoint(
     adapter = get_active_inverter_adapter(coordinator)
     if hasattr(adapter, "async_write_grid_setpoint"):
         signed_grid_w = float(-int(round(target_export_kw * 1000.0)))
-        ok = await adapter.async_write_grid_setpoint(
+        _record_expected_write(
+            coordinator, CONF_GX_GRID_SETPOINT_ENTITY, signed_grid_w, adapter="inverter"
+        )
+        return await adapter.async_write_grid_setpoint(
             coordinator.hass, coordinator.config, signed_grid_w
         )
-        if ok:
-            _record_expected_write(
-                coordinator, CONF_GX_GRID_SETPOINT_ENTITY, signed_grid_w, adapter="inverter"
-            )
-        return ok
 
     if target_export_kw > 0.05:
         intent = InverterIntent(
@@ -721,28 +764,26 @@ async def write_ess_min_soc(
     """Write ESS Minimum SoC (%) via active inverter adapter."""
     adapter = get_active_inverter_adapter(coordinator)
     if hasattr(adapter, "async_write_min_soc"):
-        ok = await adapter.async_write_min_soc(
-            coordinator.hass, coordinator.config, float(snapped_soc_pct)
+        expected_soc = float(snap_victron_min_soc(float(snapped_soc_pct)))
+        _record_expected_write(
+            coordinator, CONF_GX_MIN_SOC_ENTITY, expected_soc, adapter="inverter"
         )
-        if ok:
-            _record_expected_write(
-                coordinator, CONF_GX_MIN_SOC_ENTITY, float(snapped_soc_pct), adapter="inverter"
-            )
-        return ok
+        return await adapter.async_write_min_soc(
+            coordinator.hass, coordinator.config, expected_soc
+        )
 
     min_soc_eid = coordinator.config.get(CONF_MIN_SOC_ENTITY)
     if not min_soc_eid or not isinstance(adapter, BaseHAEntityInverterAdapter):
         return True
+    _record_expected_write(
+        coordinator, CONF_MIN_SOC_ENTITY, float(snapped_soc_pct), adapter="inverter"
+    )
     ok, _ = await adapter._async_set_number(
         coordinator.hass,
         str(min_soc_eid),
         float(snapped_soc_pct),
         tolerance=0.5,
     )
-    if ok:
-        _record_expected_write(
-            coordinator, CONF_MIN_SOC_ENTITY, float(snapped_soc_pct), adapter="inverter"
-        )
     return ok
 
 
@@ -754,15 +795,8 @@ async def write_vebus_mode(
     if not adapter.capabilities.supports_island_mode:
         return True
     if hasattr(adapter, "async_write_vebus_mode"):
-        ok = await adapter.async_write_vebus_mode(
+        _record_vebus_expected(coordinator, int(desired_mode))
+        return await adapter.async_write_vebus_mode(
             coordinator.hass, coordinator.config, int(desired_mode)
         )
-        if ok:
-            _record_expected_write(
-                coordinator, CONF_GX_VEBUS_MODE_ENTITY, int(desired_mode), adapter="inverter"
-            )
-            _record_expected_write(
-                coordinator, CONF_GRID_SWITCH_POSITION, int(desired_mode), adapter="inverter"
-            )
-        return ok
     return True
