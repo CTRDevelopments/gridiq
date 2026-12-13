@@ -16,10 +16,10 @@
 
 - **Modular Hardware Adapters & Zero-Touch Discovery:** Native adapters for **Victron GX** (`victron_gx` / `victron_mqtt`), **Victron Modbus TCP**, and **Generic Home Assistant Inverters** (supporting split grid sensors, polarity inversion, and custom work-mode entities), plus an **Advisory / Read-Only** mode.
 - **Multi-Vehicle EV Charging Controller (`custom:gridiq-ev-card`):** Manages **Victron EVCS** (with capability-gated Reg 5050 Display Lock) and **Generic Home Assistant EV Chargers** across up to two vehicles (Tesla, Porsche Connect, or Generic EV) plus Guest override. Includes continuous vehicle detection, geofence Away veto, plug-in wake/refresh triggers, battery-buffered Solar Excess, configurable Boost Now current, 3-phase overload headroom throttling, AC-In / AC-Out wiring awareness, and supplier-agnostic smart-slot coordination.
-- **Multi-Supplier 48-Hour Tariff Optimizer:** Runs unified 48-hour Dynamic Programming across your active tariff and comparison portfolio (Octopus Intelligent Go, Agile Octopus, Cosy Octopus, Outgoing Fixed/Agile, EDF GoElectric, E.ON Next Drive Smart, and Custom Tariffs) using your UK DNO region, live Kraken unit rates, optional `agileforecast.co.uk` unconfirmed slot stitching, and active Home Assistant account sensor priority.
+- **Multi-Supplier 48-Hour Tariff Optimizer:** Runs unified 48-hour Dynamic Programming across your active tariff and comparison portfolio (Octopus Intelligent Go, Agile Octopus, Cosy Octopus, Outgoing Fixed/Agile, EDF GoElectric, E.ON Next Drive Smart, and Custom Tariffs) using your UK postcode / DNO region, live Kraken unit rates, optional `agileforecast.co.uk` unconfirmed slot stitching, and active Home Assistant account sensor priority.
+- **Automatic Tariff Windows & Custom Off-Peak Manager:** Built-in UK catalog tariffs resolve their off-peak periods automatically from live Kraken or account rates with zero scheduling setup. Selecting **Custom Tariff** unlocks a built-in multi-period **Off-Peak Tariff Periods** manager (with day-of-week rules and overnight wrap-around) plus optional external schedule sensor support.
 - **Adapter Conflict & Write-Verification Monitor:** Continuously verifies that GridIQ commands land on your inverter, EV charger, and heat pump. Immediately detects external changes (attributing `HA User`, `HA Automation`, or `External App / Device Hardware`), dropped writes (`Not Received`), device reverts, and repeated `Tug-of-War` fights — surfacing scoped sticky banners with one-tap **Re-apply GridIQ Now**, a 24-hour log drawer, and automatic mirroring into Home Assistant's **Activity / Logbook**.
 - **Automatic Three-Phase & Daily Grid Energy Sensors:** On three-phase supplies, GridIQ natively sums `L1 + L2 + L3` into **Total Home Demand Power** and **Total Grid Power** sensors and integrates **Daily Grid Import** and **Daily Grid Export** energy (compatible with Home Assistant's Energy Dashboard).
-- **Self-Contained Multi-Period Off-Peak Scheduling:** Configure unlimited off-peak tariff windows with day-of-week rules and overnight wrap-around directly inside the integration setup.
 - **Gentle Off-Peak Charging, Max Grid Cap & Weekly Cell Balancing:** Spreads bulk overnight charging smoothly to reach target SoC 1 hour before off-peak ends (`HOLD` absorption window), enforces a configurable **Max Grid Charge SoC** (automatically unlocking 100% for Solar PV and ≤0p plunge slots), and schedules optional Sunday 100% BMS balancing (auto-skipped if solar already reached ≥99.5% within 6 days).
 - **Passive Battery Capacity & RTE Learner:** Continuously learns real-world usable battery capacity (kWh) and Round-Trip Efficiency (%) during normal cycling, with an optional toggle to feed learned values into the 48-hour optimizer.
 - **Battery Wear Cost Guardrail:** Factors configurable per-kWh degradation cost (`p/kWh`) into discharge decisions so GridIQ never cycles the battery for marginal spreads.
@@ -39,7 +39,7 @@
 | :--- | :--- | :--- |
 | **Victron GX Integration (Recommended)** | Native HA `number` & `select` entities (`victron_gx` / `victron_mqtt`) | **Zero-touch auto-detect** — binds telemetry, 3-phase families, and ESS controls |
 | **Victron GX / Cerbo (Modbus TCP)** | Direct holding register writes (`2700` Grid Setpoint, `2901` Min SoC, `33` VE.Bus Switch) | Select telemetry sensors + Modbus hub & slave IDs (`100` / `227`) |
-| **Generic Home Assistant Inverter** | Native HA `switch`, `number`, and `select` entities (e.g. SolarEdge, GivEnergy, FoxESS, Sunsynk, Huawei, Solis) | Supports split import/export grid sensors, polarity inversion, and custom mode entities |
+| **Generic Home Assistant Inverter** | Native HA `switch`, `number`, and `select` entities (e.g., SolarEdge, GivEnergy, FoxESS, Sunsynk, Huawei, Solis) | Supports split import/export grid sensors, polarity inversion, and custom mode entities |
 | **Advisory / Read-Only** | None (Read-Only) | Runs the 48-hour optimizer, billing ledger, and dashboard without inverter writes |
 
 > **Victron ESS Requirement:** Set your GX ESS Mode to **Optimized (without BatteryLife)**. If *Optimized (with BatteryLife)* is active, Venus OS ignores external writes to ESS Minimum SoC and follows its internal Active SoC Limit instead.
@@ -71,7 +71,7 @@
 | :---: | :---: |
 | ![Solar Damping](docs/images/solar-damping.png) | ![Thermal Card](docs/images/thermal-card.png) |
 
-| Adapter Conflict & Write-Verification Banner | Unified 5-Section Configuration Hub |
+| Adapter Conflict & Write-Verification Banner | Unified Configuration Hub |
 | :---: | :---: |
 | ![Adapter Conflict Monitor](docs/images/adapter-conflict-banner.png) | ![Configuration Hub](docs/images/config-hub-menu.png) |
 
@@ -97,7 +97,7 @@
 3. Enter `https://github.com/CTRDevelopments/gridiq` with category **Integration**, then click **Add**.
 4. Install **GridIQ Energy Controller**, restart Home Assistant, and add the integration under **Settings → Devices & services**.
 
-> **Reconfiguring Later:** Open **Settings → Devices & services → GridIQ → Configure** to access the five-section configuration hub (*Inverter, Battery & Grid*, *Tariffs, Forecasts & Load Exclusions*, *Off-Peak Tariff Periods*, *EV Charging & Vehicles*, and *Heat Pump & Thermal Modeling*).
+> **Reconfiguring Later:** Open **Settings → Devices & services → GridIQ → Configure** to access the configuration hub (*Inverter, Battery & Grid*, *Tariffs, Forecasts & Load Exclusions*, *Heat Pump & Thermal Modeling*, and *EV Charging & Vehicles*, plus *Off-Peak Tariff Periods* when **Custom Tariff** is selected).
 
 ---
 
