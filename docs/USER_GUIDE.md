@@ -11,7 +11,7 @@ GridIQ coordinates battery storage, solar PV forecasting, multi-supplier dynamic
 3. **Choose your Inverter Platform & Supply Topology (Step 1):**
    - **Victron GX Integration (Zero-Touch Auto-Detect — Recommended):** If Home Assistant's built-in **Victron GX** (`victron_gx` / `victron_mqtt`) integration is installed, GridIQ pre-selects it automatically and discovers your battery, solar, grid, consistent 3-phase load family, and writable ESS control entities (`Grid Setpoint`, `ESS Minimum SoC Limit`, and `VE.Bus Inverter Mode`). Leave **Review or override auto-detected Victron GX entities** **OFF** to skip manual mapping, or turn it **ON** to inspect or swap individual entities.
    - **Victron GX / Cerbo (Direct Modbus TCP):** Select your telemetry sensors plus your Modbus hub name and slave IDs (default GX `100`, VE.Bus `227`).
-   - **Generic Home Assistant Inverter:** Works with any HA-integrated inverter (e.g., SolarEdge, GivEnergy, FoxESS, Sunsynk, Huawei, Solis) using standard `switch`, `number`, and `select` entities, including optional **split Import/Export grid sensors** and **grid power polarity inversion**.
+   - **Generic Home Assistant Inverter:** Works with any HA-integrated inverter (e.g., SolarEdge, GivEnergy, FoxESS, Sunsynk, Huawei, Solis) using standard `switch`, `number`, and `select` entities, including optional **split Import/Export grid sensors** and **grid/battery power polarity inversion**.
    - **Advisory / Read-Only:** Runs the 48-hour optimizer, native billing ledger, and dashboard without sending inverter writes.
    - **Single-Phase vs. Three-Phase Supply:** Choose **Three-Phase Supply (L1 / L2 / L3)** if you have per-phase grid and load sensors — GridIQ automatically sums `L1 + L2 + L3` into native **Total Grid Power** and **Total Home Demand Power** sensors and enforces per-phase overload protection.
 
@@ -20,30 +20,30 @@ GridIQ coordinates battery storage, solar PV forecasting, multi-supplier dynamic
 ![Inverter, Battery & Grid Setup](images/setup-inverter-gx.png)
 
 4. **Configure Multi-Supplier Tariffs, Forecasts & Load Exclusions:**
-   - Select your **UK DNO Region** (or postcode) so GridIQ fetches live regional Octopus Kraken unit rates automatically.
+   - Enter your **UK Postcode** (auto-resolves your DNO region) or pick your **UK DNO Region** manually so GridIQ fetches live regional Octopus Kraken unit rates automatically.
    - Choose your **Active Tariff Pairing** (e.g., Intelligent Octopus Go + Agile Outgoing, Agile Octopus, Cosy Octopus, EDF GoElectric, E.ON Next Drive Smart, or Custom Tariff) and select any additional pairings to compare side-by-side in the 48-hour simulator.
    - Optionally enable **Agile Forecast (`agileforecast.co.uk`)** to stitch predicted next-day Agile slots before official 16:00 publication.
-   - Map optional **Home Assistant account rate sensors** (e.g., BottlecapDave Octopus Energy import/export/standing charge sensors — GridIQ always prioritizes your live account sensors over catalog rates), Solcast today/tomorrow forecast sensors, Intelligent Dispatching / Free Energy (Power Up) calendar triggers, and EV / heat pump / solar diverter (Eddi) power sensors so discretionary loads are subtracted from your learned household baseline.
+   - Map optional **Home Assistant account rate sensors** (e.g., BottlecapDave Octopus Energy import/export/standing charge sensors — GridIQ always prioritizes your live account sensors over catalog rates), Solcast today/tomorrow forecast sensors, Intelligent Dispatching / Free Energy (Power Up) calendar triggers, and solar diverter (Eddi) power sensors so discretionary loads are subtracted from your learned household baseline.
    - Tune supplier smart-slot behaviour (**Daily Smart-Slot Cap Hours** where `0 = Unlimited`, **Whole-House Cheap Rate**, and **Passive Wallbox** mode).
 
-5. **Configure your Off-Peak Tariff Periods:**
-   - GridIQ includes a built-in **Off-Peak Tariff Periods** manager directly inside the setup flow (defaulting to `23:30–05:30` every day) so you do not need external Home Assistant `schedule` or `input_datetime` helpers.
-   - Add as many daily, weekday, or weekend windows as your tariff includes (overnight wrap-around such as `23:30–05:30` is handled automatically), then click **Submit**.
+5. **Configure Off-Peak Tariff Periods *(Custom Tariff Only)*:**
+   - For all built-in UK catalog tariffs (Octopus IOG / Cosy / Agile, EDF GoElectric, E.ON Next Drive, etc.), GridIQ derives off-peak windows automatically from live Kraken or account rates and skips this step automatically.
+   - If you select **Custom Tariff**, GridIQ unlocks an optional external Off-Peak Schedule sensor field on the Tariffs page and opens the built-in **Off-Peak Tariff Periods** manager (defaulting to `23:30–05:30` every day) so you can add unlimited daily, weekday, or weekend windows with automatic overnight wrap-around — no external Home Assistant helpers required.
 
 ![Off-Peak Tariff Periods Configuration](images/config-offpeak-periods.png)
 
-6. **Configure EV Charging & Vehicles *(Optional)*:**
+6. **Configure Heat Pump & Thermal Modeling *(Optional)*:**
+   - Select your Heat Pump adapter (**Vaillant (eBUSd / MQTT)**, **Generic Home Assistant Heat Pump**, or **Autonomous / Monitor-Only** for forecasting & battery quarantine without controller writes) and choose your heat pump model profile.
+   - Map as many optional sensors as you have (**Outdoor Temp**, **Indoor Temp**, **HP Power Meter**, **Flow Temp**, **Cylinder Temp**, and **Thermal Output**) — GridIQ tracks your live **Prediction Fidelity** score (`Basic` → `Full`) on the Thermal card.
+
+7. **Configure EV Charging & Vehicles *(Optional)*:**
    - Choose your EV charger adapter (**Victron EVCS (GX)**, **Generic Home Assistant EV Charger**, or **Advisory**), supply phase (`Single-Phase` / `Three-Phase`), and **Wiring Position** (`AC-Out Essential` vs. `AC-In Grid Side`).
    - Map up to **two vehicles** (selecting **Tesla**, **Porsche Connect**, or **Generic EV** for scoped auto-discovery) with optional plug-in sensor, SoC sensor, **Location Tracker** (for geofence Away veto), and **Wake / Refresh** button entities.
-   - Set each vehicle's control authority (**Supplier Smart** for tariff-linked cars like Intelligent Go vs. **GridIQ Smart** for full GridIQ scheduling).
+   - Set each vehicle's control authority (**Supplier Smart** for tariff-linked cars like Intelligent Go / E.ON Next Drive Smart vs. **GridIQ Smart** for full GridIQ scheduling).
 
-7. **Configure Heat Pump & Thermal Modeling *(Optional)*:**
-   - Select your Heat Pump adapter (**Vaillant (eBUSd / MQTT)**, **Generic Home Assistant Heat Pump**, or **Autonomous / Monitor-Only** for forecast & battery quarantine without controller writes).
-   - Map as many optional sensors as you have (**Outdoor Temp**, **Indoor Temp**, **HP Power Meter**, **Flow Temp**, **Cylinder Temp**, and **Thermal Output**) — GridIQ shows your live **Prediction Fidelity** score (`Basic` → `Full`) on the Thermal card.
-
-8. **Reconfiguring Later (5-Section Configuration Hub):**
-   - Open **Settings → Devices & services → GridIQ → Configure** to jump directly to any of the five sections: **Inverter, Battery & Grid**, **Tariffs, Forecasts & Load Exclusions**, **Off-Peak Tariff Periods**, **EV Charging & Vehicles**, or **Heat Pump & Thermal Modeling**.
-   - On **Inverter, Battery & Grid** or **EV Charging & Vehicles**, toggle the **Auto-populate** switch ON and click **Submit** at any time to re-scan and fill detected entities in place.
+8. **Reconfiguring Later (Configuration Hub):**
+   - Open **Settings → Devices & services → GridIQ → Configure** to jump directly to any section: **Inverter, Battery & Grid**, **Tariffs, Forecasts & Load Exclusions**, **Heat Pump & Thermal Modeling**, or **EV Charging & Vehicles** (plus **Off-Peak Tariff Periods** when **Custom Tariff** is active).
+   - On **Inverter, Battery & Grid**, **Tariffs**, **Heat Pump**, or **EV Charging & Vehicles**, toggle the **Auto-populate** switch ON and click **Submit** at any time to re-scan and fill detected entities in place.
    - After submitting any section, choose **Return to Configuration Menu** to edit another page in the same session, or **Save & close** to apply all staged changes.
 
 ![GridIQ Configuration Hub Menu](images/config-hub-menu.png)
