@@ -550,13 +550,17 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
             await self.async_write_grid_setpoint(hass, config, 0.0)
+            details: dict[str, Any] = {"vebus_mode": 2, "grid_setpoint_w": 0}
+            if intent.target_soc_pct is not None and config.get(CONF_GX_MIN_SOC_ENTITY):
+                if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
+                    details["min_soc_pct"] = snap_victron_min_soc(intent.target_soc_pct)
             ok = await self.async_write_vebus_mode(hass, config, 2)
             if ok:
                 return DispatchOutcome(
                     applied=True,
                     reason_code="islanded_off_grid",
                     decision_summary=intent.reason or "Islanded off-grid (VE.Bus Inverter Only, 0 W)",
-                    details={"vebus_mode": 2, "grid_setpoint_w": 0},
+                    details=details,
                 )
             return DispatchOutcome(
                 applied=False,
