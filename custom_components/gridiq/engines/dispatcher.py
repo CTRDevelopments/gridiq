@@ -119,6 +119,58 @@ def _get_active_sim_schedules(
     return exp_sched, chg_sched, soc_traj, plan_today, plan_tomorrow
 
 
+def _resolve_charge_block_target_soc(
+    plan_rows: list[Any],
+    start_idx: int | None,
+    fallback_soc: float,
+    *,
+    only_offpeak_block: bool = False,
+) -> float:
+    """Walk contiguous DP charge/hold slots from start_idx to find the block target SoC (%)."""
+    if start_idx is None or start_idx < 0 or start_idx >= len(plan_rows):
+        return fallback_soc
+
+    best_soc: float | None = None
+    last_idx = start_idx
+    for k in range(start_idx, len(plan_rows)):
+        row = plan_rows[k]
+        if not isinstance(row, dict):
+            break
+        state_icon = str(row.get("state") or "")
+        is_hold = bool(row.get("offpeak_hold"))
+        win_type = str(row.get("window_type") or "")
+
+        if k > start_idx:
+            if only_offpeak_block and win_type not in ("offpeak", "free", "intelligent"):
+                break
+            if state_icon != "📥" and not is_hold:
+                break
+
+        raw_lim = row.get("limit")
+        if raw_lim not in ("", None):
+            try:
+                lim_val = float(raw_lim)
+                if best_soc is None or lim_val > best_soc:
+                    best_soc = lim_val
+            except (ValueError, TypeError):
+                pass
+        last_idx = k
+
+    # Also check the starting SoC of the slot immediately after the contiguous charge block
+    next_idx = last_idx + 1
+    if next_idx < len(plan_rows) and isinstance(plan_rows[next_idx], dict):
+        next_soc = plan_rows[next_idx].get("soc")
+        if next_soc is not None:
+            try:
+                ns = float(next_soc)
+                if best_soc is None or ns > best_soc:
+                    best_soc = ns
+            except (ValueError, TypeError):
+                pass
+
+    return best_soc if best_soc is not None else fallback_soc
+
+
 def _get_active_tariff_rates(coordinator: GridIQCoordinator) -> ResolvedTariffRates | None:
     """Return the active pairing's ResolvedTariffRates if available."""
     raw = coordinator.data.get("active_tariff_rates")
@@ -1133,17 +1185,17 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     dp_in_offpeak_hold = bool(dp_slot_row and dp_slot_row.get("offpeak_hold"))
     dp_wants_offpeak_charge = (not has_dp_plan) or (dp_chg_kw >= 0.5) or dp_in_offpeak_hold
     if is_scheduled_offpeak and (dp_wants_offpeak_charge or is_ev_actively_charging):
-        # Determine target SoC from DP block peak limit when available, else overnight_target_soc
+        # Determine target SoC across the entire contiguous off-peak charge/hold block
         raw_target_soc = float(
             coordinator.data.get("overnight_target_soc", max_grid_charge_soc)
         )
-        if has_dp_plan and isinstance(dp_slot_row, dict):
-            raw_lim = dp_slot_row.get("limit")
-            if raw_lim not in ("", None):
-                try:
-                    raw_target_soc = float(raw_lim)
-                except (ValueError, TypeError):
-                    pass
+        if has_dp_plan:
+            raw_target_soc = _resolve_charge_block_target_soc(
+                [*plan_today, *plan_tomorrow],
+                dp_chg_idx,
+                raw_target_soc,
+                only_offpeak_block=True,
+            )
         raw_target_soc = max(DEFAULT_HARDWARE_MIN_SOC, min(raw_target_soc, 100.0))
 
         # If DP wants 0 kW charge during off-peak while EV is charging, hold current SoC so EV draws grid
@@ -1188,11 +1240,15 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 )
                 batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
                 house_kw_now = max(0.0, inv_tel.home_power_kw)
-                desired_grid_kw = batt_ac_kw + house_kw_now if is_victron else batt_ac_kw
-                if desired_grid_kw < max_charge_rate_kw * 0.88:
+                if batt_ac_kw < max_charge_rate_kw * 0.88:
+                    desired_grid_kw = (
+                        (batt_ac_kw + house_kw_now) if is_victron else batt_ac_kw
+                    )
                     use_gentle_throttle = True
                     target_imp_kw = round(
-                        min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, max(2.0, desired_grid_kw)),
+                        min(MAX_CAPPED_IMPORT_KW, max(2.0, desired_grid_kw))
+                        if is_victron
+                        else min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, max(2.0, desired_grid_kw)),
                         2,
                     )
 
@@ -1341,16 +1397,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             controls.get("peak_arbitrage_topup", False)
         )
         if allow_this_chg:
-            slot_limit_soc = max_grid_charge_soc
-            if isinstance(dp_slot_row, dict):
-                raw_lim = dp_slot_row.get("limit")
-                if raw_lim not in ("", None):
-                    try:
-                        slot_limit_soc = float(raw_lim)
-                    except (ValueError, TypeError):
-                        pass
-                if float(dp_slot_row.get("import_p") or 1.0) <= 0.0:
-                    slot_limit_soc = 100.0
+            slot_limit_soc = _resolve_charge_block_target_soc(
+                [*plan_today, *plan_tomorrow],
+                dp_chg_idx,
+                max_grid_charge_soc,
+                only_offpeak_block=False,
+            )
+            if isinstance(dp_slot_row, dict) and float(dp_slot_row.get("import_p") or 1.0) <= 0.0:
+                slot_limit_soc = 100.0
 
             snapped_limit_soc = _snap_soc(
                 min(100.0, max(terminal_floor_pct, slot_limit_soc)),
