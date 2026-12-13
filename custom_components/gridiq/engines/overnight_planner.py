@@ -47,7 +47,7 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     battery_size_kwh, efficiency = get_effective_battery_params(coordinator)
     floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_size_kwh
-    bias_fraction = float(controls.get("confidence_bias", 50.0)) / 100.0
+    solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
 
     max_grid_soc = max(
         floor_pct + 5.0,
@@ -176,23 +176,25 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         if (not is_op_slot) and float(exp_rate) >= break_even_export_p:
             has_profitable_exp = True
 
+    # Minimum SoC required to cover demand without dipping below floor_kwh under chosen P10/P50/P90 PV
     strat_a = (
         max(floor_kwh, min(floor_kwh - min_acc, battery_size_kwh)) / battery_size_kwh
     ) * 100.0
+    # Maximum SoC that still leaves headroom to absorb midday solar surplus without spilling
     strat_b = (
         max(floor_kwh, min(battery_size_kwh - max_acc, battery_size_kwh)) / battery_size_kwh
     ) * 100.0
-    blended = min(max_grid_soc, (strat_a * (1.0 - bias_fraction)) + (strat_b * bias_fraction))
+    solar_void_target = min(max_grid_soc, strat_a)
 
     if sunday_balance_active:
         active_arb = has_profitable_exp or is_flat_arb_profitable
         active_final = 100.0
     elif is_dynamic_export:
         active_arb = has_profitable_exp
-        active_final = max(blended, arb_target_soc) if active_arb else blended
+        active_final = max(solar_void_target, arb_target_soc) if active_arb else solar_void_target
     else:
         active_arb = is_flat_arb_profitable
-        active_final = max(blended, arb_target_soc) if active_arb else blended
+        active_final = max(solar_void_target, arb_target_soc) if active_arb else solar_void_target
 
     day_tag = "Tomorrow" if target_day > now.date() else "Today"
     if sunday_balance_active:
@@ -215,6 +217,7 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         "active_pairing_id": active_pairing_id,
         "active_pairing_label": active_rates.label,
         "active_strategy": strat_name,
+        "solar_forecast_estimate": solar_estimate_mode,
         "target_window_end": charge_end_dt.strftime("%a %H:%M"),
         "next_recharge_start": next_recharge_dt.strftime("%a %H:%M"),
         "is_agile_mode": is_dynamic_export,
@@ -225,6 +228,6 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         "sunday_balance_active": sunday_balance_active,
         "effective_break_even_export_p": round(break_even_export_p, 2),
         "strategy_a_lean_pct": round(strat_a, 1),
-        "strategy_b_conservative_pct": round(strat_b, 1),
-        "blended_soc_pct": round(blended, 1),
+        "strategy_b_solar_void_cap_pct": round(strat_b, 1),
+        "blended_soc_pct": round(solar_void_target, 1),
     }
