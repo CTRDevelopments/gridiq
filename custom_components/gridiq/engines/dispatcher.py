@@ -43,7 +43,6 @@ from .helpers import (
     get_active_offpeak_span,
     get_next_offpeak_start,
     get_offpeak_windows,
-    is_dt_in_offpeak,
     parse_local_naive,
 )
 from .inverter_adapter import (
@@ -1503,7 +1502,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     row.get("elec_demand_kwh", 0.0)
                 )
 
-    solar_derate_pct = float(controls.get("solar_derate", 80.0)) / 100.0
+    solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
     total_remaining_demand_kwh = 0.0
     total_remaining_pv_kwh = 0.0
     total_remaining_hp_load = 0.0
@@ -1526,7 +1525,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             total_remaining_pv_kwh += pv_arr[h] * fraction
         cursor_dt = seg_end
 
-    credited_solar_kwh = total_remaining_pv_kwh * solar_derate_pct
+    # Credited solar already reflects the selected Solcast P10/P50/P90 band and local shading damping
+    credited_solar_kwh = total_remaining_pv_kwh
     unserved_demand_kwh = max(0.0, total_remaining_demand_kwh - credited_solar_kwh)
     battery_energy_required_kwh = unserved_demand_kwh / battery_efficiency
 
@@ -1645,12 +1645,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         surplus_kwh = max(
             0.0, current_soc_kwh - ((dynamic_floor_pct / 100.0) * battery_size_kwh)
         )
-        background_rate_kw = (surplus_kwh / hours_to_recharge) if surplus_kwh > 0 else 0.0
-        spread_hourly = coordinator.data.get("solar_spreading_attrs", {}).get(
-            "hourly_rates", [0.0] * 24
-        )
-        spread_kw = float(spread_hourly[current_hour]) if len(spread_hourly) == 24 else 0.0
-        target_export_kw = background_rate_kw + spread_kw
+        target_export_kw = (surplus_kwh / hours_to_recharge) if surplus_kwh > 0 else 0.0
 
         if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
             target_export_kw = idle_buffer_kw if is_victron else 0.0
@@ -1838,6 +1833,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "runway_horizon_target": recharge_label,
         "remaining_house_demand_kwh": round(total_remaining_demand_kwh, 2),
         "credited_solar_kwh": round(credited_solar_kwh, 2),
+        "solar_forecast_estimate": solar_estimate_mode,
         "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
         "debug_hp_quarantine_active": enable_hp_quarantine,
         "ev_export_freeze_active": is_ev_actively_charging,
