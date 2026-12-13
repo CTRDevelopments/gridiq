@@ -72,7 +72,7 @@ GridIQ works out of the box with dedicated zero-touch adapters for major local i
 | Category | Supported Adapters / Integrations | Capabilities |
 | :--- | :--- | :--- |
 | **EV Chargers** | **Victron EVCS** (`victron_gx` / `victron_mqtt`), **Generic HA EV Charger** (e.g., OCPP, myenergi Zappi, Easee, Ohme, Wallbox, Hypervolt), **Advisory** | Start/stop, dynamic amp modulation, AC-In / AC-Out wiring awareness, 3-phase overload headroom throttling, custom status CSV matching, capability-gated **EVCS Display Lock (Reg 5050)** |
-| **Vehicles (Up to 2 + Guest)** | **Tesla** (Tesla Custom / Teslemetry / Tessie / Fleet), **Porsche Connect**, **Generic EV** (any HA car integration) | Auto-detection, SoC targets, **geofence Away veto** (`device_tracker`), plug-in Wake / Refresh triggers, per-vehicle Supplier Smart vs. GridIQ Smart control ownership |
+| **Vehicles (Up to 2 + Guest)** | **Tesla** ([Tesla Custom](https://github.com/alandtse/tesla) / [Teslemetry](https://www.home-assistant.io/integrations/teslemetry/) / [Tessie](https://www.home-assistant.io/integrations/tessie/) / [Tesla Fleet](https://www.home-assistant.io/integrations/tesla_fleet/)), **[Porsche Connect](https://github.com/CJNE/ha-porscheconnect)** (and [My Porsche Connect](https://github.com/bartolije/ha-porscheconnect)), **Generic EV** (any HA car integration) | Auto-detection, SoC targets, **geofence Away veto** (`device_tracker`), plug-in Wake / Refresh triggers, per-vehicle Supplier Smart vs. GridIQ Smart control ownership |
 
 ### Heat Pumps, Thermal & Solar Diverters *(Optional Module)*
 
