@@ -15,7 +15,14 @@ PHASE_THREE = "three_phase"
 # Inverter / ESS Control Backends
 INVERTER_BACKEND_VICTRON_GX = "victron_gx"
 INVERTER_BACKEND_MODBUS = "victron_modbus"
+INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
 INVERTER_BACKEND_GENERIC = "generic_manual"
+
+# SolaX Modbus Control Mechanisms
+SOLAX_CTRL_AUTO = "auto"
+SOLAX_CTRL_MODE1 = "mode1_remotecontrol"
+SOLAX_CTRL_SOFAR_PASSIVE = "sofar_passive"
+SOLAX_CTRL_WORK_MODE = "work_mode"
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
@@ -130,6 +137,17 @@ CONF_MODBUS_HUB = "modbus_hub"
 CONF_GX_SLAVE_ID = "gx_slave_id"
 CONF_VEBUS_SLAVE_ID = "vebus_slave_id"
 CONF_GRID_SWITCH_POSITION = "grid_switch_position"
+
+# SolaX Power Modbus Control Entities (SolaX, Solis, Growatt, Sofar, Qcells)
+CONF_SOLAX_CONTROL_METHOD = "solax_control_method"
+CONF_SOLAX_RC_MODE_ENTITY = "solax_rc_mode_entity"
+CONF_SOLAX_RC_POWER_ENTITY = "solax_rc_power_entity"
+CONF_SOLAX_RC_DURATION_ENTITY = "solax_rc_duration_entity"
+CONF_SOLAX_RC_TRIGGER_ENTITY = "solax_rc_trigger_entity"
+CONF_SOLAX_PASSIVE_GRID_ENTITY = "solax_passive_grid_entity"
+CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY = "solax_passive_max_batt_entity"
+CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY = "solax_passive_min_batt_entity"
+CONF_SOLAX_PASSIVE_UPDATE_ENTITY = "solax_passive_update_entity"
 
 # Generic / Entity-Driven Inverter Control Entities & Mode Option Mappings
 CONF_WORK_MODE_ENTITY = "work_mode_entity"
