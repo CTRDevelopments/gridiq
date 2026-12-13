@@ -232,7 +232,6 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "max_charge_rate": "max_charge_rate",
     "free_energy_import_cap": "free_energy_cap",
     "idle_export_buffer": "idle_export_buffer",
-    "solar_forecast_derate": "solar_derate",
     "peak_buy_price": "peak_buy_price",
     "offpeak_buy_price": "offpeak_buy_price",
     "flat_export_rebate": "flat_export_price",
@@ -240,9 +239,6 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "minimum_profit_margin": "arbitrage_margin",
     "battery_wear_cost": "battery_wear_cost",
     "round_trip_efficiency": "round_trip_efficiency",
-    "charge_confidence_bias": "confidence_bias",
-    "optimizer_export_penalty": "opt_weight_export",
-    "optimizer_min_soc_priority": "opt_weight_soc",
     "damping_history_days": "damping_history",
     "damping_delta_scale": "damping_delta_scale",
     "target_temp_offpeak": "target_temp_offpeak",
@@ -264,6 +260,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Selects
     "ess_mode": "ess_mode",
     "tariff_strategy": "tariff_strategy",
+    "solar_forecast_estimate": "solar_forecast_estimate",
     "victron_mode": "victron_mode",
     "ess_min_soc": "ess_min_soc",
     "heatpump_model": "heatpump_model",
@@ -276,7 +273,6 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Buttons
     "dispatch_now": "btn_dispatch_now",
     "calc_target": "btn_calc_target",
-    "find_kernel": "btn_find_kernel",
     "tune_solcast": "btn_tune_solcast",
     "run_tariff_sim": "btn_run_tariff_sim",
     "predict_hp": "btn_predict_hp",
@@ -292,7 +288,6 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "calculate_overnight_target",
     "run_tariff_simulation",
     "refresh_tariffs",
-    "find_best_kernel",
     "tune_solcast",
     "predict_heatpump_load",
     "optimize_dhw",
@@ -800,10 +795,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
             await coordinator.async_run_tariff_simulation()
             await coordinator.async_run_dispatcher()
 
-    async def handle_kernel(call: ServiceCall) -> None:
-        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
-            await coordinator.async_find_best_kernel()
-
     async def handle_damping(call: ServiceCall) -> None:
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
             await coordinator.async_update_solar_damping()
@@ -969,7 +960,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "calculate_overnight_target": (handle_overnight, None),
         "run_tariff_simulation": (handle_tariff_sim, None),
         "refresh_tariffs": (handle_refresh_tariffs, None),
-        "find_best_kernel": (handle_kernel, None),
         "tune_solcast": (handle_damping, None),
         "predict_heatpump_load": (handle_hp_predict, None),
         "optimize_dhw": (handle_dhw_sim, None),
