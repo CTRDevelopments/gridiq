@@ -160,6 +160,15 @@ from .const import (
     CONF_SMART_SLOT_CAP_HOURS,
     CONF_SMART_SLOT_PASSIVE_WALLBOX,
     CONF_SMART_SLOT_WHOLE_HOUSE,
+    CONF_SOLAX_CONTROL_METHOD,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -190,9 +199,14 @@ from .const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
+    INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     PHASE_SINGLE,
     PHASE_THREE,
+    SOLAX_CTRL_AUTO,
+    SOLAX_CTRL_MODE1,
+    SOLAX_CTRL_SOFAR_PASSIVE,
+    SOLAX_CTRL_WORK_MODE,
     SOLCAST_POLL_2H_DAYLIGHT,
     SOLCAST_POLL_30M,
     SOLCAST_POLL_4H_DAYLIGHT,
@@ -231,6 +245,25 @@ _DAY_OPTIONS = [
 _PHASE_OPTIONS = [
     {"value": PHASE_SINGLE, "label": "Single-Phase Supply"},
     {"value": PHASE_THREE, "label": "Three-Phase Supply (L1 / L2 / L3)"},
+]
+
+_SOLAX_CONTROL_METHOD_OPTIONS = [
+    {
+        "value": SOLAX_CTRL_AUTO,
+        "label": "Auto-Detect Best Method (RAM Preferred)",
+    },
+    {
+        "value": SOLAX_CTRL_MODE1,
+        "label": "SolaX Mode 1 Remote Control (RAM — Gen4+)",
+    },
+    {
+        "value": SOLAX_CTRL_SOFAR_PASSIVE,
+        "label": "Sofar HYD Passive Mode",
+    },
+    {
+        "value": SOLAX_CTRL_WORK_MODE,
+        "label": "Standard Work Mode + Min SoC (Solis / Growatt / Gen2–3)",
+    },
 ]
 
 _EV_WIRING_OPTIONS = [
@@ -280,6 +313,21 @@ _REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_VEBUS_MODE_ENTITY,
+)
+
+_SOLAX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
 )
 
 _CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
@@ -368,6 +416,9 @@ def _validate_inverter_required_fields(
         if backend_id == INVERTER_BACKEND_GENERIC:
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
+        elif backend_id == INVERTER_BACKEND_SOLAX_MODBUS:
+            if not has_signed_grid:
+                errors[CONF_GRID_POWER] = "required_entity"
         else:
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
@@ -434,6 +485,8 @@ def _unified_inverter_schema(
     caps = adapter.capabilities
     is_three = defaults.get(CONF_PHASE_MODE) == PHASE_THREE
     is_generic = backend == INVERTER_BACKEND_GENERIC
+    is_solax = backend == INVERTER_BACKEND_SOLAX_MODBUS
+    show_polarity = is_generic or is_solax
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -466,7 +519,7 @@ def _unified_inverter_schema(
             _req_or_opt(CONF_BATTERY_POWER): _entity_sel("sensor", "power"),
         }
     )
-    if is_generic:
+    if show_polarity:
         schema[
             vol.Optional(
                 CONF_INVERT_BATTERY_POWER,
@@ -489,7 +542,7 @@ def _unified_inverter_schema(
                 _req_or_opt(CONF_GRID_POWER_L3): _entity_sel("sensor", "power"),
             }
         )
-        if is_generic:
+        if show_polarity:
             schema[
                 vol.Optional(
                     CONF_INVERT_GRID_POWER,
@@ -510,6 +563,17 @@ def _unified_inverter_schema(
                     _opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
                     _opt(CONF_GRID_IMPORT_POWER): _entity_sel("sensor", "power"),
                     _opt(CONF_GRID_EXPORT_POWER): _entity_sel("sensor", "power"),
+                    vol.Optional(
+                        CONF_INVERT_GRID_POWER,
+                        default=bool(defaults.get(CONF_INVERT_GRID_POWER, False)),
+                    ): selector.BooleanSelector(),
+                    _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
+                }
+            )
+        elif is_solax:
+            schema.update(
+                {
+                    _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
                     vol.Optional(
                         CONF_INVERT_GRID_POWER,
                         default=bool(defaults.get(CONF_INVERT_GRID_POWER, False)),
@@ -551,6 +615,32 @@ def _unified_inverter_schema(
                 _opt(CONF_GX_MIN_SOC_ENTITY): _entity_sel("number"),
                 _opt(CONF_GX_VEBUS_MODE_ENTITY): _entity_sel("select"),
                 _opt(CONF_GRID_SWITCH_POSITION): _entity_sel(["sensor", "select"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOLAX_MODBUS:
+        schema.update(
+            {
+                vol.Required(
+                    CONF_SOLAX_CONTROL_METHOD,
+                    default=defaults.get(CONF_SOLAX_CONTROL_METHOD, SOLAX_CTRL_AUTO),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_SOLAX_CONTROL_METHOD_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                _opt(CONF_SOLAX_RC_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SOLAX_RC_POWER_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_RC_DURATION_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_RC_TRIGGER_ENTITY): _entity_sel("button"),
+                _opt(CONF_SOLAX_PASSIVE_GRID_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_UPDATE_ENTITY): _entity_sel("button"),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
             }
         )
     elif backend == INVERTER_BACKEND_MODBUS:
@@ -1356,6 +1446,32 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return False
         return all(self._data.get(k) for k in _REQUIRED_GX_CONTROL_KEYS)
 
+    def _has_all_required_solax_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_SOLAX_MODBUS, phase_mode
+        ):
+            return False
+        has_mode1 = all(
+            self._data.get(k)
+            for k in (
+                CONF_SOLAX_RC_MODE_ENTITY,
+                CONF_SOLAX_RC_POWER_ENTITY,
+                CONF_SOLAX_RC_TRIGGER_ENTITY,
+            )
+        )
+        has_passive = all(
+            self._data.get(k)
+            for k in (
+                CONF_SOLAX_PASSIVE_GRID_ENTITY,
+                CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+            )
+        )
+        has_work_mode = bool(self._data.get(CONF_WORK_MODE_ENTITY))
+        return has_mode1 or has_passive or has_work_mode
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: Choose inverter system, supply topology, and optional modules."""
         default_backend = detect_default_inverter_adapter_id(self.hass)
@@ -1373,13 +1489,18 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             discovered = discover_inverter_entities(self.hass, selected_backend)
             self._gx_detected_count = len(discovered)
             for k, v in discovered.items():
-                if not self._data.get(k):
+                if k not in self._data or self._data.get(k) in (None, ""):
                     self._data[k] = v
 
-            if (
-                selected_backend == INVERTER_BACKEND_VICTRON_GX
-                and not self._override_gx_entities
-                and self._has_all_required_gx_entities()
+            if not self._override_gx_entities and (
+                (
+                    selected_backend == INVERTER_BACKEND_VICTRON_GX
+                    and self._has_all_required_gx_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_SOLAX_MODBUS
+                    and self._has_all_required_solax_entities()
+                )
             ):
                 return await self.async_step_tariffs()
 
@@ -1847,6 +1968,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             if prev_backend == INVERTER_BACKEND_VICTRON_GX:
                 visible_optional.extend(_REQUIRED_GX_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SOLAX_MODBUS:
+                visible_optional.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:
                 visible_optional.extend(
                     (
@@ -1882,7 +2005,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 discovered = discover_inverter_entities(self.hass, new_backend)
                 merged_pre = self._current_config()
                 for k, v in discovered.items():
-                    if not merged_pre.get(k):
+                    if k not in merged_pre or merged_pre.get(k) in (None, ""):
                         self._updated[k] = v
                 return self.async_show_form(
                     step_id="inverter",
