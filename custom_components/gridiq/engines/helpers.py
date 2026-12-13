@@ -301,19 +301,48 @@ def parse_local_naive(val: Any) -> datetime.datetime | None:
     return None
 
 
+def resolve_solcast_estimate_key(raw_mode: Any) -> str:
+    """Map UI Solar Forecast Estimate selection to the matching Solcast attribute key."""
+    txt = str(raw_mode or "").strip().lower()
+    if "p10" in txt or "10" in txt or "conservative" in txt:
+        return "pv_estimate10"
+    if "p90" in txt or "90" in txt or "optimistic" in txt:
+        return "pv_estimate90"
+    return "pv_estimate"
+
+
+def _read_solcast_slot_value(slot: dict[str, Any], estimate_key: str) -> float:
+    """Read the chosen Solcast estimate band (P10/P50/P90), falling back to P50 pv_estimate."""
+    raw = slot.get(estimate_key)
+    if raw is None:
+        raw = slot.get("pv_estimate", 0.0)
+    try:
+        return max(0.0, float(raw or 0.0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def extract_solcast_hourly(
     coordinator: GridIQCoordinator,
     conf_key: str = CONF_SOLCAST_TODAY,
     apply_local_damping: bool = True,
+    estimate_mode: str | None = None,
 ) -> list[float]:
-    """Extract 24 hourly PV kWh estimates from Solcast sensor attributes."""
+    """Extract 24 hourly PV kWh estimates from Solcast using the selected P10/P50/P90 band."""
+    mode = (
+        estimate_mode
+        if estimate_mode is not None
+        else coordinator.controls.get("solar_forecast_estimate", "P50 (Expected)")
+    )
+    est_key = resolve_solcast_estimate_key(mode)
+
     hourly = [0.0] * 24
     raw_hourly = coordinator.get_attr(conf_key, "detailedHourly", None)
     if isinstance(raw_hourly, list) and raw_hourly:
         for h in range(min(24, len(raw_hourly))):
             slot = raw_hourly[h]
             if isinstance(slot, dict):
-                hourly[h] = float(slot.get("pv_estimate", 0.0) or 0.0)
+                hourly[h] = _read_solcast_slot_value(slot, est_key)
     else:
         raw_half = coordinator.get_attr(conf_key, "detailedForecast", None)
         if isinstance(raw_half, list) and raw_half:
@@ -322,7 +351,7 @@ def extract_solcast_hourly(
                     continue
                 dt_obj = parse_local_naive(slot.get("period_start"))
                 if dt_obj is not None and 0 <= dt_obj.hour < 24:
-                    hourly[dt_obj.hour] += float(slot.get("pv_estimate", 0.0) or 0.0) / 2.0
+                    hourly[dt_obj.hour] += _read_solcast_slot_value(slot, est_key) / 2.0
 
     if apply_local_damping and not coordinator.controls.get("damping_write_enable", False):
         factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
@@ -332,8 +361,18 @@ def extract_solcast_hourly(
     return hourly
 
 
-def extract_solcast_matrix(coordinator: GridIQCoordinator) -> dict[str, float]:
+def extract_solcast_matrix(
+    coordinator: GridIQCoordinator,
+    estimate_mode: str | None = None,
+) -> dict[str, float]:
     """Build an ISO-hour keyed map of PV generation (kW) across Today and Tomorrow."""
+    mode = (
+        estimate_mode
+        if estimate_mode is not None
+        else coordinator.controls.get("solar_forecast_estimate", "P50 (Expected)")
+    )
+    est_key = resolve_solcast_estimate_key(mode)
+
     matrix: dict[str, float] = {}
     factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
     apply_local = not coordinator.controls.get("damping_write_enable", False)
@@ -348,7 +387,7 @@ def extract_solcast_matrix(coordinator: GridIQCoordinator) -> dict[str, float]:
                 if dt_obj is None:
                     continue
                 hr_key = dt_obj.replace(minute=0, second=0, microsecond=0).isoformat()
-                val = float(slot.get("pv_estimate", 0.0) or 0.0) / 2.0
+                val = _read_solcast_slot_value(slot, est_key) / 2.0
                 if apply_local and len(factors) == 24:
                     val *= float(factors[dt_obj.hour])
                 matrix[hr_key] = matrix.get(hr_key, 0.0) + val
@@ -363,7 +402,7 @@ def extract_solcast_matrix(coordinator: GridIQCoordinator) -> dict[str, float]:
                 if dt_obj is None:
                     continue
                 hr_key = dt_obj.replace(minute=0, second=0, microsecond=0).isoformat()
-                val = float(slot.get("pv_estimate", 0.0) or 0.0)
+                val = _read_solcast_slot_value(slot, est_key)
                 if apply_local and len(factors) == 24:
                     val *= float(factors[dt_obj.hour])
                 matrix[hr_key] = val
