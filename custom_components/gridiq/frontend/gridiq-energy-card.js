@@ -17,6 +17,12 @@ export function registerEnergyCard(shared) {
 
   const EXTRA_LOAD_PALETTE = ['#AB47BC', '#26C6DA', '#EC407A', '#FFEE58', '#8D6E63'];
 
+  const SOLAR_ESTIMATE_OPTIONS = [
+    'P10 (Conservative)',
+    'P50 (Expected)',
+    'P90 (Optimistic)',
+  ];
+
   const ESS_MODE_TILES = [
     {
       value: 'Auto',
@@ -369,6 +375,17 @@ export function registerEnergyCard(shared) {
       return [...new Set([`${prefix}_remaining_today`, baseEid.replace('_forecast_today', '_forecast_remaining_today')])];
     }
 
+    _getSolarEstimateSelectMeta() {
+      const st = this._st('solar_forecast_estimate');
+      const current = st && st.state && !['unknown', 'unavailable'].includes(String(st.state))
+        ? String(st.state)
+        : 'P50 (Expected)';
+      const options = (st && st.attributes && Array.isArray(st.attributes.options) && st.attributes.options.length)
+        ? st.attributes.options
+        : SOLAR_ESTIMATE_OPTIONS;
+      return { exists: Boolean(st), current, options };
+    }
+
     _getTabWatchedConfig(tab) {
       const acSig = this._getAdapterHealthSig('dispatcher_sensor');
 
@@ -385,7 +402,7 @@ export function registerEnergyCard(shared) {
           structuralKeys: [
             'dispatcher_enable', 'ess_mode', 'free_energy_calendar', 'intelligent_dispatching', 'free_energy_cap',
             'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
-            'predicted_hp', 'tariff_strategy', 'dispatcher_sensor', 'overnight_target',
+            'predicted_hp', 'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'overnight_target',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
             'ev_status_sensor',
           ],
@@ -407,7 +424,7 @@ export function registerEnergyCard(shared) {
         return {
           structuralKeys: [
             'simulator_sensor', 'grid_switch_position', 'modbus_register',
-            'tariff_strategy', 'dispatcher_sensor', 'battery_soc', 'grid_power',
+            'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'battery_soc', 'grid_power',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
             'daily_usage_hourly', 'solcast_today', 'predicted_hp', 'pv_daily',
             'solar_damping_status', 'heat_pump_power',
@@ -439,7 +456,7 @@ export function registerEnergyCard(shared) {
         return {
           structuralKeys: [
             'dispatcher_sensor', 'solcast_today', 'solcast_tomorrow', 'solar_damping_status',
-            'damping_write_enable', 'damping_history', 'damping_delta_scale', 'pv_daily',
+            'solar_forecast_estimate', 'damping_write_enable', 'damping_history', 'damping_delta_scale', 'pv_daily',
           ],
           fastKeys: [],
           rawIds: [
@@ -456,13 +473,12 @@ export function registerEnergyCard(shared) {
           'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
-          'hp_quarantine', 'tariff_strategy', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
+          'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
-          'idle_export_buffer', 'solar_derate', 'peak_buy_price', 'offpeak_buy_price',
+          'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
           'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
-          'round_trip_efficiency', 'confidence_bias', 'opt_weight_export', 'opt_weight_soc',
-          'simulator_sensor', 'dispatcher_sensor',
+          'round_trip_efficiency', 'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
         rawIds: [],
@@ -3120,6 +3136,7 @@ export function registerEnergyCard(shared) {
       const dampingWriteOn = this._isOn('damping_write_enable');
       const dampHist = this._num('damping_history', 10);
       const dampScale = this._num('damping_delta_scale', 0.33);
+      const solarEst = this._getSolarEstimateSelectMeta();
       const pollKey = (this._wsMeta && this._wsMeta.solcast_poll_interval) || 'disabled';
       const pollLabel = SOLCAST_POLL_LABELS[pollKey] || pollKey;
       const pvDaily = this._getPvDailyKwh();
@@ -3144,15 +3161,19 @@ export function registerEnergyCard(shared) {
               <div class="stat-tile"><div class="stat-label">PEAK SHADING FACTOR</div><div class="stat-val cyan">${minFactor.toFixed(3)}</div><div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'}</div></div>
             </div>
 
-            <div class="sec-head">Solcast Damping Controls</div>
+            <div class="sec-head">Solcast Forecast & Damping Controls</div>
             <div class="solar-controls-stack">
+              <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
+                <label class="ctrl-label">Solar Forecast Estimate</label>
+                <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+              </div>
               <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
                 <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
                 <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
               </div>
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
-              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="pyscript.adaptivedamping_update" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors from completed PV history immediately.">
+              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors from completed PV history immediately.">
                 <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
                 <span class="act-lbl">Tune Solcast</span>
               </button>
@@ -3602,6 +3623,8 @@ export function registerEnergyCard(shared) {
         'E.ON Next Drive Smart + Flex Export',
       ];
 
+      const solarEst = this._getSolarEstimateSelectMeta();
+
       const activePairingId = this._getActivePairingId();
       const isCustomTariff =
         activePairingId === 'custom_manual' ||
@@ -3685,7 +3708,6 @@ export function registerEnergyCard(shared) {
       const chargeRate = this._num('max_charge_rate', 20);
       const freeCap = this._num('free_energy_cap', 16);
       const idleBuf = this._num('idle_export_buffer', 100);
-      const solarDerate = this._num('solar_derate', 80);
 
       const peakBuy = this._num('peak_buy_price', 0.3426);
       const offpeakBuy = this._num('offpeak_buy_price', 0.066);
@@ -3719,10 +3741,6 @@ export function registerEnergyCard(shared) {
       const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
       const applyLearnedOn = this._isOn('apply_learned_battery');
 
-      const confBias = this._num('confidence_bias', 50);
-      const optExp = this._num('opt_weight_export', 4.0);
-      const optSoc = this._num('opt_weight_soc', 1.0);
-
       return `
         <div class="sec-head">Master Control</div>
         <div class="ctrl-grid-3">
@@ -3742,6 +3760,10 @@ export function registerEnergyCard(shared) {
             <label class="ctrl-label">Active Tariff Pairing</label>
             <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${opt}" ${opt === currentStrat ? 'selected' : ''}>${opt}</option>`).join('')}</select>
           </div>
+          <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
+            <label class="ctrl-label">Solar Forecast Estimate</label>
+            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+          </div>
         </div>
 
         ${hwOverrideHtml}
@@ -3754,7 +3776,6 @@ export function registerEnergyCard(shared) {
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="2" max="25" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Forecast Derate</span><span class="slider-val amber" data-fmt="pct">${solarDerate.toFixed(0)}%</span></div><input type="range" min="50" max="100" step="5" value="${solarDerate}" data-slider="solar_derate" /></div>
         </div>
 
         <div class="sec-head">Battery Health & Learning</div>
@@ -3799,13 +3820,6 @@ export function registerEnergyCard(shared) {
             ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
           </div>
         ` : ''}
-
-        <div class="sec-head">Planner Tuning & Spread Optimizer</div>
-        <div class="sliders-grid-3">
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Charge Confidence Bias</span><span class="slider-val teal" data-fmt="raw">${confBias.toFixed(0)}</span></div><input type="range" min="0" max="100" step="5" value="${confBias}" data-slider="confidence_bias" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Optimizer Export Penalty</span><span class="slider-val red" data-fmt="dec">${optExp.toFixed(1)}</span></div><input type="range" min="0" max="20" step="0.5" value="${optExp}" data-slider="opt_weight_export" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Optimizer Min SoC Priority</span><span class="slider-val green" data-fmt="dec">${optSoc.toFixed(1)}</span></div><input type="range" min="0" max="20" step="0.5" value="${optSoc}" data-slider="opt_weight_soc" /></div>
-        </div>
 
         <div class="sec-head">System Actions</div>
         <div class="actions-row-5">
