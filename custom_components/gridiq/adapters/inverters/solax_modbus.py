@@ -1,0 +1,984 @@
+"""SolaX Power Modbus inverter adapter for GridIQ (SolaX, Solis, Growatt, Sofar, Qcells)."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+from ...const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_GRID_POWER,
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
+    CONF_HOME_POWER,
+    CONF_INVERT_BATTERY_POWER,
+    CONF_INVERT_GRID_POWER,
+    CONF_MIN_SOC_ENTITY,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+    CONF_PHASE_MODE,
+    CONF_PV_DAILY,
+    CONF_PV_POWER,
+    CONF_SOLAX_CONTROL_METHOD,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    INVERTER_BACKEND_SOLAX_MODBUS,
+    PHASE_THREE,
+    SOLAX_CTRL_AUTO,
+    SOLAX_CTRL_MODE1,
+    SOLAX_CTRL_SOFAR_PASSIVE,
+    SOLAX_CTRL_WORK_MODE,
+)
+from ..base import (
+    DispatchOutcome,
+    InverterCapabilities,
+    InverterIntent,
+    InverterIntentType,
+    InverterTelemetry,
+)
+from ..discovery import (
+    collect_platform_candidates,
+    match_best_entity,
+    match_three_phase_family,
+    read_str,
+)
+from .base_ha_entity import BaseHAEntityInverterAdapter
+
+_LOGGER = logging.getLogger(__name__)
+
+_SOLAX_PLATFORMS: tuple[str, ...] = ("solax_modbus",)
+_EV_EXCLUDE: tuple[str, ...] = (
+    "ev",
+    "evcs",
+    "evcharger",
+    "ev_charger",
+    "wallbox",
+)
+
+# Autorepeat duration (seconds) spans two 5-min GridIQ ticks while failing safe if HA stops.
+_MODE1_AUTOREPEAT_SECONDS: float = 600.0
+
+# Canonical keyword matchers against live HA select options across SolaX / Solis / Growatt / Sofar
+_MODE1_OPTIONS: dict[str, tuple[str, ...]] = {
+    "disabled": ("disabled", "disable"),
+    "grid_control": ("enabled grid control", "grid control"),
+    "battery_control": ("enabled battery control", "battery control"),
+    "no_discharge": ("enabled no discharge", "no discharge"),
+    "self_use": ("enabled self use", "self use"),
+    "feedin": ("enabled feedin priority", "feedin priority"),
+}
+
+_WORK_MODE_OPTIONS: dict[str, tuple[str, ...]] = {
+    "self_use": (
+        "self use",
+        "self-use",
+        "self use mode",
+        "load first",
+        "auto mode",
+        "general",
+    ),
+    "hold": (
+        "back up mode",
+        "backup mode",
+        "backup/reserve",
+        "backup",
+        "reserve",
+        "feedin priority",
+        "feed-in priority",
+    ),
+    "force_charge": (
+        "force time use",
+        "battery first",
+        "timed charge/discharge",
+        "force charge",
+        "manual",
+    ),
+    "force_export": (
+        "feedin priority",
+        "feed-in priority",
+        "grid first",
+        "force discharge",
+        "export first",
+    ),
+    "passive": (
+        "passive mode",
+        "passive",
+    ),
+}
+
+
+def resolve_select_option(
+    hass: HomeAssistant, entity_id: str, candidates: tuple[str, ...]
+) -> str | None:
+    """Match a desired logical mode against a select entity's live options list."""
+    st = hass.states.get(entity_id)
+    options = (
+        list(st.attributes.get("options") or [])
+        if (st is not None and st.attributes)
+        else []
+    )
+    if not options:
+        return None
+
+    # Exact case-insensitive match first
+    for want in candidates:
+        for opt in options:
+            if str(opt).strip().lower() == want:
+                return str(opt)
+
+    # Substring match fallback (e.g. "Self-Use - No Timed Charge/Discharge")
+    for want in candidates:
+        for opt in options:
+            opt_norm = str(opt).strip().lower()
+            if want in opt_norm:
+                return str(opt)
+    return None
+
+
+def _needs_grid_polarity_invert(entity_id: str | None) -> bool:
+    """SolaX measured_power / feedin_power is +export/-import; GridIQ expects +import/-export."""
+    if not entity_id:
+        return False
+    low = entity_id.lower()
+    if "measured_power" in low or "feedin" in low or "feed_in" in low:
+        return True
+    return False
+
+
+class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
+    """Inverter adapter for wills106/homeassistant-solax-modbus (SolaX, Solis, Growatt, Sofar)."""
+
+    adapter_id = INVERTER_BACKEND_SOLAX_MODBUS
+    display_name = "SolaX Modbus (SolaX, Solis, Growatt, Sofar)"
+    platforms = _SOLAX_PLATFORMS
+
+    capabilities = InverterCapabilities(
+        supports_direct_export_kw=True,
+        supports_direct_charge_kw=True,
+        supports_hold_mode=True,
+        supports_min_soc_write=True,
+        supports_island_mode=False,
+        supports_three_phase=True,
+        supports_split_grid_sensors=False,
+        requires_keepalive_refresh=True,
+        min_soc_step_pct=1,
+    )
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Return SolaX Modbus telemetry and control configuration keys."""
+        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
+        keys: list[str] = [
+            CONF_BATTERY_SOC,
+            CONF_BATTERY_POWER,
+            CONF_INVERT_BATTERY_POWER,
+            CONF_PV_POWER,
+            CONF_PV_DAILY,
+        ]
+        if is_three:
+            keys.extend(
+                (
+                    CONF_GRID_POWER_L1,
+                    CONF_GRID_POWER_L2,
+                    CONF_GRID_POWER_L3,
+                    CONF_INVERT_GRID_POWER,
+                    CONF_PHASE_L1,
+                    CONF_PHASE_L2,
+                    CONF_PHASE_L3,
+                )
+            )
+        else:
+            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
+
+        keys.extend(
+            (
+                CONF_SOLAX_CONTROL_METHOD,
+                CONF_SOLAX_RC_MODE_ENTITY,
+                CONF_SOLAX_RC_POWER_ENTITY,
+                CONF_SOLAX_RC_DURATION_ENTITY,
+                CONF_SOLAX_RC_TRIGGER_ENTITY,
+                CONF_SOLAX_PASSIVE_GRID_ENTITY,
+                CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+                CONF_WORK_MODE_ENTITY,
+                CONF_MIN_SOC_ENTITY,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            )
+        )
+        return tuple(keys)
+
+    def _effective_control_method(self, config: dict[str, Any]) -> str:
+        """Resolve active control mechanism: Mode 1 RAM > Sofar Passive > Work Mode."""
+        configured = str(config.get(CONF_SOLAX_CONTROL_METHOD) or SOLAX_CTRL_AUTO)
+        if configured in (
+            SOLAX_CTRL_MODE1,
+            SOLAX_CTRL_SOFAR_PASSIVE,
+            SOLAX_CTRL_WORK_MODE,
+        ):
+            return configured
+
+        if (
+            config.get(CONF_SOLAX_RC_MODE_ENTITY)
+            and config.get(CONF_SOLAX_RC_POWER_ENTITY)
+            and config.get(CONF_SOLAX_RC_TRIGGER_ENTITY)
+        ):
+            return SOLAX_CTRL_MODE1
+
+        if (
+            config.get(CONF_SOLAX_PASSIVE_GRID_ENTITY)
+            and config.get(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY)
+            and config.get(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY)
+            and config.get(CONF_SOLAX_PASSIVE_UPDATE_ENTITY)
+        ):
+            return SOLAX_CTRL_SOFAR_PASSIVE
+
+        return SOLAX_CTRL_WORK_MODE
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Auto-discover solax_modbus telemetry, Mode 1 RAM controls, Sofar Passive, and Work Mode."""
+        candidates = collect_platform_candidates(hass, _SOLAX_PLATFORMS)
+        if not candidates:
+            return {}
+
+        discovered: dict[str, Any] = {}
+
+        # 1. Battery SoC (%) and Battery Power (W)
+        soc_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "battery_capacity",
+                "battery_soc",
+                "soc",
+                "state_of_charge",
+            ),
+            prefer=("battery_capacity", "battery_soc", "pm_"),
+            exclude=(
+                "minimum",
+                "min_soc",
+                "discharge",
+                "charge_limit",
+                "target",
+                "kwh",
+                "remaining",
+                "voltage",
+                "temp",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("battery",),
+        )
+        if soc_eid:
+            discovered[CONF_BATTERY_SOC] = soc_eid
+
+        batt_pwr_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "battery_power_charge",
+                "battery_power",
+                "battery_charge_power",
+            ),
+            prefer=("battery_power_charge", "pm_battery_power_charge", "battery_power"),
+            exclude=(
+                "voltage",
+                "current",
+                "temp",
+                "soc",
+                "energy",
+                "yield",
+                "max",
+                "min",
+                "limit",
+                "passive",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("power",),
+            require_power=True,
+        )
+        if batt_pwr_eid:
+            discovered[CONF_BATTERY_POWER] = batt_pwr_eid
+            discovered[CONF_INVERT_BATTERY_POWER] = False
+
+        # 2. Solar PV Live Power (W) and Daily PV Energy (kWh)
+        pv_pwr_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "pv_power_total",
+                "pm_total_pv_power",
+                "pv_power",
+                "solar_power",
+                "total_pv_power",
+            ),
+            prefer=("pm_total_pv_power", "pv_power_total", "total"),
+            exclude=(
+                "pv_power_1",
+                "pv_power_2",
+                "pv_power_3",
+                "pv_power_4",
+                "voltage",
+                "current",
+                "energy",
+                "yield",
+                "today",
+                "daily",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("power",),
+            require_power=True,
+        )
+        if pv_pwr_eid:
+            discovered[CONF_PV_POWER] = pv_pwr_eid
+
+        pv_daily_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "today_s_solar_energy",
+                "today_s_yield",
+                "solar_energy_today",
+                "pv_energy_today",
+                "yield_today",
+                "daily_solar",
+            ),
+            prefer=("today_s_solar_energy", "today_s_yield", "today"),
+            exclude=(
+                "yesterday",
+                "month",
+                "year",
+                "total_solar",
+                "lifetime",
+                "import",
+                "export",
+                "power",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("energy",),
+            require_energy=True,
+        )
+        if pv_daily_eid:
+            discovered[CONF_PV_DAILY] = pv_daily_eid
+
+        # 3. Grid Power (Single-phase + 3-phase family) with polarity auto-detection
+        grid_pwr_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "measured_power",
+                "grid_power",
+                "feedin_power",
+                "active_grid_power",
+            ),
+            prefer=("measured_power", "grid_power", "feedin_power"),
+            exclude=(
+                "l1",
+                "l2",
+                "l3",
+                "r",
+                "s",
+                "t",
+                "energy",
+                "import_energy",
+                "export_energy",
+                "today",
+                "total_import",
+                "total_export",
+                "limit",
+                "setpoint",
+                "passive",
+                "remotecontrol",
+                "voltage",
+                "current",
+                "frequency",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("power",),
+            require_power=True,
+        )
+        if grid_pwr_eid:
+            discovered[CONF_GRID_POWER] = grid_pwr_eid
+            discovered[CONF_INVERT_GRID_POWER] = _needs_grid_polarity_invert(grid_pwr_eid)
+
+        grid_phase_map = match_three_phase_family(
+            candidates,
+            families=(
+                ("measured_power", "feedin_power", "grid_power"),
+                ("grid", "meter"),
+            ),
+            prefer=("measured_power", "grid_power", "power"),
+            exclude=(
+                "energy",
+                "voltage",
+                "current",
+                "frequency",
+                "house_load",
+                "consumption",
+                "inverter",
+                "pv",
+                "battery",
+                *_EV_EXCLUDE,
+            ),
+            require_power=True,
+        )
+        for phase_tok, conf_key in (
+            ("l1", CONF_GRID_POWER_L1),
+            ("l2", CONF_GRID_POWER_L2),
+            ("l3", CONF_GRID_POWER_L3),
+        ):
+            if grid_phase_map.get(phase_tok):
+                discovered[conf_key] = grid_phase_map[phase_tok]
+        if grid_phase_map.get("l1") and CONF_INVERT_GRID_POWER not in discovered:
+            discovered[CONF_INVERT_GRID_POWER] = _needs_grid_polarity_invert(
+                grid_phase_map["l1"]
+            )
+
+        # 4. Home Load Power (Single-phase + 3-phase family)
+        home_pwr_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "pm_total_house_load",
+                "house_load",
+                "load_power",
+                "consumption_power",
+                "ac_load",
+            ),
+            prefer=("pm_total_house_load", "house_load", "load_power"),
+            exclude=(
+                "l1",
+                "l2",
+                "l3",
+                "energy",
+                "today",
+                "daily",
+                "backup",
+                "eps",
+                "grid",
+                "pv",
+                "battery",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("power",),
+            require_power=True,
+        )
+        if home_pwr_eid:
+            discovered[CONF_HOME_POWER] = home_pwr_eid
+
+        load_phase_map = match_three_phase_family(
+            candidates,
+            families=(
+                ("house_load", "load_power", "consumption"),
+                ("pm_activepower", "inverter_power"),
+            ),
+            prefer=("house_load", "load_power", "power"),
+            exclude=(
+                "energy",
+                "voltage",
+                "current",
+                "frequency",
+                "grid",
+                "measured",
+                "pv",
+                "battery",
+                *_EV_EXCLUDE,
+            ),
+            require_power=True,
+        )
+        for phase_tok, conf_key in (
+            ("l1", CONF_PHASE_L1),
+            ("l2", CONF_PHASE_L2),
+            ("l3", CONF_PHASE_L3),
+        ):
+            if load_phase_map.get(phase_tok):
+                discovered[conf_key] = load_phase_map[phase_tok]
+
+        # 5A. SolaX Gen4+ Mode 1 Remote Control (autorepeat — strictly exclude _direct)
+        rc_mode_eid = match_best_entity(
+            candidates,
+            domain="select",
+            include_any=("remotecontrol_power_control", "remote_control_power_control"),
+            prefer=("remotecontrol_power_control",),
+            exclude=("direct", "mode_8", "mode8", *_EV_EXCLUDE),
+        )
+        if rc_mode_eid:
+            discovered[CONF_SOLAX_RC_MODE_ENTITY] = rc_mode_eid
+
+        rc_power_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=("remotecontrol_active_power", "remote_control_active_power"),
+            prefer=("remotecontrol_active_power",),
+            exclude=("direct", "reactive", "limit", *_EV_EXCLUDE),
+        )
+        if rc_power_eid:
+            discovered[CONF_SOLAX_RC_POWER_ENTITY] = rc_power_eid
+
+        rc_dur_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=(
+                "remotecontrol_autorepeat_duration",
+                "remote_control_autorepeat_duration",
+            ),
+            prefer=("autorepeat_duration",),
+            exclude=("direct", *_EV_EXCLUDE),
+        )
+        if rc_dur_eid:
+            discovered[CONF_SOLAX_RC_DURATION_ENTITY] = rc_dur_eid
+
+        rc_trig_eid = match_best_entity(
+            candidates,
+            domain="button",
+            include_any=("remotecontrol_trigger", "remote_control_trigger"),
+            prefer=("remotecontrol_trigger",),
+            exclude=("direct", *_EV_EXCLUDE),
+        )
+        if rc_trig_eid:
+            discovered[CONF_SOLAX_RC_TRIGGER_ENTITY] = rc_trig_eid
+
+        # 5B. Sofar HYD Passive Mode entities
+        passive_grid_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=("passive_desired_grid_power", "desired_grid_power"),
+            prefer=("passive_desired_grid_power",),
+            exclude=("timeout", *_EV_EXCLUDE),
+        )
+        if passive_grid_eid:
+            discovered[CONF_SOLAX_PASSIVE_GRID_ENTITY] = passive_grid_eid
+
+        passive_max_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=("passive_max_battery_power", "passive_maximum_battery_power"),
+            prefer=("passive_max",),
+            exclude=("timeout", *_EV_EXCLUDE),
+        )
+        if passive_max_eid:
+            discovered[CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY] = passive_max_eid
+
+        passive_min_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=("passive_min_battery_power", "passive_minimum_battery_power"),
+            prefer=("passive_min",),
+            exclude=("timeout", *_EV_EXCLUDE),
+        )
+        if passive_min_eid:
+            discovered[CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY] = passive_min_eid
+
+        passive_btn_eid = match_best_entity(
+            candidates,
+            domain="button",
+            include_any=(
+                "passive_update_battery_charge_discharge",
+                "passive_update_battery",
+            ),
+            prefer=("passive_update_battery",),
+            exclude=("timeout", *_EV_EXCLUDE),
+        )
+        if passive_btn_eid:
+            discovered[CONF_SOLAX_PASSIVE_UPDATE_ENTITY] = passive_btn_eid
+
+        # 5C. Standard Work Mode, Min SoC, and Charge/Discharge Rate Limits
+        work_mode_eid = match_best_entity(
+            candidates,
+            domain="select",
+            include_any=(
+                "charger_use_mode",
+                "energy_storage_mode",
+                "storage_mode_control",
+                "energy_storage_control_switch",
+                "work_mode",
+            ),
+            prefer=(
+                "charger_use_mode",
+                "energy_storage_mode",
+                "storage_mode_control",
+                "energy_storage_control_switch",
+            ),
+            exclude=("remotecontrol", "eps", "timeout", "lock", *_EV_EXCLUDE),
+        )
+        if work_mode_eid:
+            discovered[CONF_WORK_MODE_ENTITY] = work_mode_eid
+
+        min_soc_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=(
+                "selfuse_discharge_min_soc",
+                "battery_minimum_capacity",
+                "discharge_min_soc",
+                "overdischarge_soc",
+                "min_soc",
+            ),
+            prefer=(
+                "selfuse_discharge_min_soc",
+                "battery_minimum_capacity",
+                "overdischarge_soc",
+            ),
+            exclude=("backup", "eps", "force", "charge", "voltage", *_EV_EXCLUDE),
+        )
+        if min_soc_eid:
+            discovered[CONF_MIN_SOC_ENTITY] = min_soc_eid
+
+        chg_lim_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=(
+                "battery_charge_max_power",
+                "max_charge_power",
+                "battery_charge_max_current",
+                "charge_rate",
+            ),
+            prefer=("battery_charge_max_power", "battery_charge_max_current"),
+            exclude=("passive", "remotecontrol", "grid", *_EV_EXCLUDE),
+        )
+        if chg_lim_eid:
+            discovered[CONF_CHARGE_POWER_LIMIT_ENTITY] = chg_lim_eid
+
+        dis_lim_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=(
+                "battery_discharge_max_power",
+                "max_discharge_power",
+                "battery_discharge_max_current",
+                "discharge_rate",
+            ),
+            prefer=("battery_discharge_max_power", "battery_discharge_max_current"),
+            exclude=("passive", "remotecontrol", "grid", *_EV_EXCLUDE),
+        )
+        if dis_lim_eid:
+            discovered[CONF_DISCHARGE_POWER_LIMIT_ENTITY] = dis_lim_eid
+
+        discovered[CONF_SOLAX_CONTROL_METHOD] = SOLAX_CTRL_AUTO
+        return discovered
+
+    def read_telemetry(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> InverterTelemetry:
+        """Read normalized SolaX Modbus telemetry with active control mode diagnostics."""
+        telemetry = super().read_telemetry(hass, config)
+        method = self._effective_control_method(config)
+        if method == SOLAX_CTRL_MODE1 and config.get(CONF_SOLAX_RC_MODE_ENTITY):
+            rc_state = read_str(hass, config.get(CONF_SOLAX_RC_MODE_ENTITY))
+            wm_state = read_str(hass, config.get(CONF_WORK_MODE_ENTITY))
+            telemetry.raw_mode = (
+                f"RC: {rc_state}"
+                if rc_state and rc_state.lower() != "disabled"
+                else (wm_state or rc_state)
+            )
+        else:
+            telemetry.raw_mode = read_str(hass, config.get(CONF_WORK_MODE_ENTITY))
+
+        telemetry.grid_connected = "off-grid" not in telemetry.raw_mode.lower()
+        return telemetry
+
+    async def _async_press_button(self, hass: HomeAssistant, entity_id: str) -> bool:
+        """Press an HA button entity to commit buffered SolaX / Sofar Modbus writes."""
+        try:
+            await hass.services.async_call(
+                "button",
+                "press",
+                {"entity_id": entity_id},
+                blocking=True,
+            )
+            return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("SolaX Modbus button press failed (%s): %s", entity_id, err)
+            return False
+
+    async def _async_write_min_soc(
+        self, hass: HomeAssistant, config: dict[str, Any], soc_pct: float
+    ) -> bool:
+        """Write Min SoC (%) only when value differs (protects EEPROM on older inverters)."""
+        min_soc_eid = config.get(CONF_MIN_SOC_ENTITY)
+        if not min_soc_eid:
+            return False
+        clamped = float(max(10, min(100, int(round(soc_pct)))))
+        ok, _ = await self._async_set_number(
+            hass, str(min_soc_eid), clamped, step_override=1.0, tolerance=0.5
+        )
+        return ok
+
+    # ------------------------------------------------------------------
+    # Path A: SolaX Gen4+ Mode 1 Remote Control (RAM-only, zero EEPROM wear)
+    # ------------------------------------------------------------------
+    async def _async_execute_mode1(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> DispatchOutcome:
+        rc_mode_eid = str(config.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
+        rc_pwr_eid = str(config.get(CONF_SOLAX_RC_POWER_ENTITY) or "")
+        rc_dur_eid = str(config.get(CONF_SOLAX_RC_DURATION_ENTITY) or "")
+        rc_trig_eid = str(config.get(CONF_SOLAX_RC_TRIGGER_ENTITY) or "")
+
+        if not (rc_mode_eid and rc_pwr_eid and rc_trig_eid):
+            return DispatchOutcome(
+                applied=False,
+                reason_code="solax_mode1_unconfigured",
+                decision_summary="SolaX Mode 1 entities missing — map Power Control, Active Power, and Trigger.",
+            )
+
+        actions: list[str] = []
+
+        # Map intent -> (logical Mode 1 option, active_power_w)
+        if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
+            desired_key = "disabled"
+            target_w = 0.0
+        elif intent.intent == InverterIntentType.HOLD_BATTERY:
+            desired_key = (
+                "no_discharge"
+                if resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS["no_discharge"])
+                else "battery_control"
+            )
+            target_w = 0.0
+        elif intent.intent == InverterIntentType.FORCE_CHARGE:
+            desired_key = "battery_control"
+            target_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            desired_key = "grid_control"
+            target_w = -abs(float(intent.target_power_kw or 0.0)) * 1000.0
+        else:
+            desired_key = "disabled"
+            target_w = 0.0
+
+        opt = resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS[desired_key])
+        if not opt:
+            return DispatchOutcome(
+                applied=False,
+                reason_code="solax_mode1_option_missing",
+                decision_summary=f"Option for '{desired_key}' not found on {rc_mode_eid}.",
+            )
+
+        ok_mode, _ = await self._async_set_select(hass, rc_mode_eid, opt)
+        if ok_mode:
+            actions.append(f"rc_mode={opt}")
+
+        if desired_key != "disabled":
+            ok_pwr, _ = await self._async_set_number(
+                hass, rc_pwr_eid, round(target_w), step_override=10.0, tolerance=25.0
+            )
+            if ok_pwr:
+                actions.append(f"active_power={int(round(target_w))}W")
+            if rc_dur_eid:
+                ok_dur, _ = await self._async_set_number(
+                    hass,
+                    rc_dur_eid,
+                    _MODE1_AUTOREPEAT_SECONDS,
+                    step_override=1.0,
+                    tolerance=30.0,
+                )
+                if ok_dur:
+                    actions.append(f"autorepeat={int(_MODE1_AUTOREPEAT_SECONDS)}s")
+        else:
+            # Ensure built-in Self-Use work mode is active when releasing Mode 1
+            wm_eid = config.get(CONF_WORK_MODE_ENTITY)
+            if wm_eid:
+                su_opt = resolve_select_option(hass, str(wm_eid), _WORK_MODE_OPTIONS["self_use"])
+                if su_opt:
+                    await self._async_set_select(hass, str(wm_eid), su_opt)
+
+        ok_trig = await self._async_press_button(hass, rc_trig_eid)
+        if ok_trig:
+            actions.append("triggered")
+
+        if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+            if await self._async_write_min_soc(hass, config, intent.target_soc_pct):
+                actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
+
+        applied = bool(ok_mode and ok_trig)
+        return DispatchOutcome(
+            applied=applied,
+            reason_code=f"solax_mode1_{desired_key}" if applied else "solax_mode1_failed",
+            decision_summary=intent.reason or f"SolaX Mode 1 ({', '.join(actions)})",
+            details={"control_method": SOLAX_CTRL_MODE1, "actions": actions},
+        )
+
+    # ------------------------------------------------------------------
+    # Path B: Sofar HYD Passive Mode (Desired Grid + Min/Max Batt + Commit Button)
+    # ------------------------------------------------------------------
+    async def _async_execute_sofar_passive(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> DispatchOutcome:
+        wm_eid = str(config.get(CONF_WORK_MODE_ENTITY) or "")
+        grid_eid = str(config.get(CONF_SOLAX_PASSIVE_GRID_ENTITY) or "")
+        max_b_eid = str(config.get(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY) or "")
+        min_b_eid = str(config.get(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY) or "")
+        btn_eid = str(config.get(CONF_SOLAX_PASSIVE_UPDATE_ENTITY) or "")
+
+        actions: list[str] = []
+
+        if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
+            if wm_eid:
+                su_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+                if su_opt:
+                    ok, _ = await self._async_set_select(hass, wm_eid, su_opt)
+                    if ok:
+                        actions.append(f"mode={su_opt}")
+                    if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+                        await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                    return DispatchOutcome(
+                        applied=ok,
+                        reason_code="sofar_self_use" if ok else "sofar_mode_failed",
+                        decision_summary=intent.reason or f"Sofar Self-Use ({', '.join(actions)})",
+                        details={"control_method": SOLAX_CTRL_SOFAR_PASSIVE, "actions": actions},
+                    )
+
+        if wm_eid:
+            pas_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["passive"])
+            if pas_opt:
+                ok_m, _ = await self._async_set_select(hass, wm_eid, pas_opt)
+                if ok_m:
+                    actions.append(f"mode={pas_opt}")
+
+        pwr_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0
+        if intent.intent == InverterIntentType.HOLD_BATTERY:
+            # Prevent battery discharge: Desired Grid 0W, Min Batt 0W, Max Batt +10kW (PV can charge)
+            desired_grid_w, min_batt_w, max_batt_w = 0.0, 0.0, 10000.0
+        elif intent.intent == InverterIntentType.FORCE_CHARGE:
+            desired_grid_w = 0.0
+            max_batt_w = max(500.0, pwr_w)
+            min_batt_w = max(0.0, max_batt_w - 500.0)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            desired_grid_w = -max(500.0, pwr_w)
+            max_batt_w = 0.0
+            min_batt_w = -max(500.0, pwr_w)
+        else:
+            desired_grid_w, min_batt_w, max_batt_w = 0.0, -10000.0, 10000.0
+
+        ok_g, _ = await self._async_set_number(hass, grid_eid, round(desired_grid_w), tolerance=25.0)
+        ok_hi, _ = await self._async_set_number(hass, max_b_eid, round(max_batt_w), tolerance=25.0)
+        ok_lo, _ = await self._async_set_number(hass, min_b_eid, round(min_batt_w), tolerance=25.0)
+        ok_btn = await self._async_press_button(hass, btn_eid)
+
+        actions.extend(
+            (
+                f"grid={int(round(desired_grid_w))}W",
+                f"batt=[{int(round(min_batt_w))}..{int(round(max_batt_w))}]W",
+                "committed" if ok_btn else "commit_failed",
+            )
+        )
+        applied = bool(ok_g and ok_hi and ok_lo and ok_btn)
+        return DispatchOutcome(
+            applied=applied,
+            reason_code="sofar_passive_applied" if applied else "sofar_passive_failed",
+            decision_summary=intent.reason or f"Sofar Passive ({', '.join(actions)})",
+            details={"control_method": SOLAX_CTRL_SOFAR_PASSIVE, "actions": actions},
+        )
+
+    # ------------------------------------------------------------------
+    # Path C: Standard Work Mode + Min SoC + Rate Limits (SolaX Gen2/3, Solis, Growatt)
+    # ------------------------------------------------------------------
+    async def _async_execute_work_mode(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> DispatchOutcome:
+        wm_eid = str(config.get(CONF_WORK_MODE_ENTITY) or "")
+        actions: list[str] = []
+
+        intent_map = {
+            InverterIntentType.SELF_USE: "self_use",
+            InverterIntentType.SAFE_PARK: "self_use",
+            InverterIntentType.HOLD_BATTERY: "hold",
+            InverterIntentType.FORCE_CHARGE: "force_charge",
+            InverterIntentType.FORCE_EXPORT: "force_export",
+        }
+        mode_key = intent_map.get(intent.intent, "self_use")
+        applied = False
+
+        if wm_eid:
+            opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[mode_key])
+            if opt:
+                ok, _ = await self._async_set_select(hass, wm_eid, opt)
+                if ok:
+                    applied = True
+                    actions.append(f"mode={opt}")
+
+        if intent.intent == InverterIntentType.HOLD_BATTERY:
+            hold_soc = intent.target_soc_pct if intent.target_soc_pct is not None else 100.0
+            if await self._async_write_min_soc(hass, config, hold_soc):
+                applied = True
+                actions.append(f"min_soc={int(round(hold_soc))}%")
+        elif intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+            if await self._async_write_min_soc(hass, config, intent.target_soc_pct):
+                applied = True
+                actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
+
+        if intent.intent == InverterIntentType.FORCE_CHARGE and config.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+            chg_eid = str(config[CONF_CHARGE_POWER_LIMIT_ENTITY])
+            chg_st = hass.states.get(chg_eid)
+            unit = str((chg_st.attributes if chg_st else {}).get("unit_of_measurement", "")).lower()
+            if unit == "w":
+                ok_lim, _ = await self._async_set_number(
+                    hass, chg_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+                )
+                if ok_lim:
+                    actions.append(f"chg_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
+            elif unit == "kw":
+                ok_lim, _ = await self._async_set_number(
+                    hass, chg_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
+                )
+                if ok_lim:
+                    actions.append(f"chg_limit={abs(intent.target_power_kw):.1f}kW")
+
+        if intent.intent == InverterIntentType.FORCE_EXPORT and config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            dis_eid = str(config[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+            dis_st = hass.states.get(dis_eid)
+            unit = str((dis_st.attributes if dis_st else {}).get("unit_of_measurement", "")).lower()
+            if unit == "w":
+                ok_lim, _ = await self._async_set_number(
+                    hass, dis_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+                )
+                if ok_lim:
+                    actions.append(f"dis_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
+            elif unit == "kw":
+                ok_lim, _ = await self._async_set_number(
+                    hass, dis_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
+                )
+                if ok_lim:
+                    actions.append(f"dis_limit={abs(intent.target_power_kw):.1f}kW")
+
+        return DispatchOutcome(
+            applied=applied,
+            reason_code=f"solax_workmode_{mode_key}" if applied else "solax_workmode_failed",
+            decision_summary=intent.reason or f"SolaX Work Mode ({', '.join(actions)})",
+            details={"control_method": SOLAX_CTRL_WORK_MODE, "actions": actions},
+        )
+
+    async def async_execute_intent(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> DispatchOutcome:
+        """Execute GridIQ InverterIntent via Mode 1 RAM, Sofar Passive, or Work Mode."""
+        method = self._effective_control_method(config)
+        if method == SOLAX_CTRL_MODE1:
+            return await self._async_execute_mode1(hass, config, intent)
+        if method == SOLAX_CTRL_SOFAR_PASSIVE:
+            return await self._async_execute_sofar_passive(hass, config, intent)
+        return await self._async_execute_work_mode(hass, config, intent)
