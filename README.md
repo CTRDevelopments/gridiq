@@ -31,6 +31,18 @@
 
 ---
 
+## How GridIQ Plans: 48-Hour Dynamic Programming
+
+Most home battery controllers rely on **rule-based triggers** (charge below X p, export above Y p) or **greedy heuristics** (rank individual slots in isolation and fill them one by one). Those approaches work on simple flat tariffs, but break down on dynamic half-hourly pricing, variable solar forecasts, and multi-day weather swings—often exporting too early before a bigger spike, over-charging overnight ahead of a sunny morning, or cycling the battery for marginal spreads that do not cover conversion losses and cell wear.
+
+GridIQ instead solves battery scheduling as a **global 48-hour Dynamic Programming (DP) optimization problem**:
+
+- **Backwards Optimal Path Search (96 Half-Hour Slots):** Across every 30-minute slot for Today and Tomorrow, GridIQ evaluates every feasible battery state-of-charge (SoC) transition—Charge, Hold, Self-Use, and Export—and works backwards from the 48-hour horizon to select the **mathematically lowest net-cost trajectory**.
+- **True Cross-Day Foresight:** Rather than treating midnight as a hard reset, the solver prices energy carried from Day 1 into Day 2. If tomorrow looks cloudy or expensive, GridIQ automatically holds extra charge tonight; if tomorrow has strong solar or cheap plunge rates, it sells surplus energy at tonight's peak instead.
+- **Physics & Economics Built Into Every Decision:** Every candidate transition natively incorporates live round-trip efficiency (RTE), configurable **Battery Wear Cost (`p/kWh`)**, inverter power limits, dynamic runway floors, and heat pump / household demand—preventing pointless micro-cycling automatically.
+- **Zero Fragile Thresholds to Babysit:** You never have to hand-tune price cutoffs when tariffs or seasons change, and you can compare multiple UK tariff pairings side-by-side under the exact same DP math.
+- **Full Transparency:** Every scheduled slot in the **Agenda** tab exposes a plain-English **"Why"** explanation showing the exact break-even math, wear threshold, or runway protection behind the optimizer's choice.
+
 ## Supported Hardware Backends
 
 ### Inverters & Battery Storage
