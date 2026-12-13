@@ -38,6 +38,11 @@ from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_prof
 
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+SOLAR_FORECAST_ESTIMATES: list[str] = [
+    "P10 (Conservative)",
+    "P50 (Expected)",
+    "P90 (Optimistic)",
+]
 TARIFF_PAIRING_LABELS: list[str] = [p.label for p in TARIFF_PAIRINGS]
 _LABEL_TO_PAIRING_ID: dict[str, str] = {p.label: p.pairing_id for p in TARIFF_PAIRINGS}
 HP_DHW_SCHEDULES: list[str] = [
@@ -83,6 +88,14 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="tariff_strategy",
         default_option=get_pairing(DEFAULT_ACTIVE_TARIFF_PAIRING).label,
         trigger_dispatch=True,
+    ),
+    GridIQSelectDescription(
+        key="solar_forecast_estimate",
+        name="Solar Forecast Estimate",
+        icon="mdi:weather-sunny",
+        options=SOLAR_FORECAST_ESTIMATES,
+        control_key="solar_forecast_estimate",
+        default_option="P50 (Expected)",
     ),
     GridIQSelectDescription(
         key="victron_mode",
@@ -324,6 +337,16 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
                 self.coordinator.controls["dispatcher_enable"] = True
 
         self.async_write_ha_state()
+
+        if self.entity_description.key == "solar_forecast_estimate":
+            if self.coordinator.heat_pump_enabled:
+                await self.coordinator.async_predict_heatpump_load()
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
+            await self.coordinator.async_run_dispatcher()
+            if self.coordinator.ev_enabled:
+                await self.coordinator.async_run_ev_controller()
+            return
 
         if self.entity_description.key == "tariff_strategy":
             chosen_pid = _LABEL_TO_PAIRING_ID.get(option)
