@@ -31,6 +31,7 @@ from ..const import (
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_OFFPEAK_HOLD_HOURS,
+    DEFAULT_SOLAR_FORECAST_ESTIMATE,
 )
 from .battery_learner import get_effective_battery_params
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
@@ -681,7 +682,7 @@ def _solve_single_pairing_dp(
     min_imp_p = sorted_imp[0] if sorted_imp else 7.0
     max_imp_p = sorted_imp[-1] if sorted_imp else 28.0
 
-    # For fixed ToU tariffs (including short 3–5h windows like Flux/Go), use the true off-peak rate
+    # For fixed ToU tariffs (including short 3-5h windows like Flux/Go), use the true off-peak rate
     op_imp_rates = [import_p[i] for i in range(48) if offpeak_mask[i]]
     if (not import_is_dynamic) and op_imp_rates:
         cheap_ref_imp_p = sum(op_imp_rates) / len(op_imp_rates)
@@ -1479,6 +1480,12 @@ def _solve_single_pairing_dp(
     tomorrow_net_gbp = round(cum_trow_gbp + standing_gbp, 2)
     total_48h_net_gbp = round(today_net_gbp + tomorrow_net_gbp, 2)
 
+    end_of_day_soc_pct = round(max(0.0, min(100.0, (soc_end_today_kwh / cap_kwh) * 100.0)), 1)
+    end_of_48h_soc_pct = round(max(0.0, min(100.0, (soc_curr / cap_kwh) * 100.0)), 1)
+    today_soc_vals = [float(pt[1]) for pt in soc_series[:48]] + [end_of_day_soc_pct]
+    min_soc_today_pct = round(min(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
+    max_soc_today_pct = round(max(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
+
     carryover_kwh = round(max(0.0, soc_end_today_kwh - floor_kwh), 1)
     carryover_note = ""
     if carryover_kwh >= 3.0 and (
@@ -1505,6 +1512,10 @@ def _solve_single_pairing_dp(
         "today_net_gbp": today_net_gbp,
         "tomorrow_net_gbp": tomorrow_net_gbp,
         "total_48h_net_gbp": total_48h_net_gbp,
+        "end_of_day_soc_pct": end_of_day_soc_pct,
+        "end_of_48h_soc_pct": end_of_48h_soc_pct,
+        "min_soc_today_pct": min_soc_today_pct,
+        "max_soc_today_pct": max_soc_today_pct,
         "carryover_kwh": carryover_kwh,
         "carryover_note": carryover_note,
         "weekly_balance_active": balance_target_slot >= 0,
@@ -1708,7 +1719,9 @@ async def async_run_simulation(
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
-    solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
+    solar_estimate_mode = str(
+        controls.get("solar_forecast_estimate", DEFAULT_SOLAR_FORECAST_ESTIMATE)
+    )
 
     floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_cap_kwh
@@ -1894,6 +1907,19 @@ async def async_run_simulation(
 
     coordinator.data["tariff_comparisons"] = comparisons
     coordinator.data["active_tariff_rates"] = active_rates
+    coordinator.data["soc_forecast_pct"] = active_res["end_of_day_soc_pct"]
+    coordinator.data["soc_forecast_attrs"] = {
+        "source": "48h_dp_simulator",
+        "active_pairing_id": active_pairing_id,
+        "active_pairing_label": active_res["label"],
+        "solar_forecast_estimate": solar_estimate_mode,
+        "end_of_day_soc_pct": active_res["end_of_day_soc_pct"],
+        "end_of_48h_soc_pct": active_res["end_of_48h_soc_pct"],
+        "min_soc_today_pct": active_res["min_soc_today_pct"],
+        "max_soc_today_pct": active_res["max_soc_today_pct"],
+        "carryover_kwh": active_res["carryover_kwh"],
+        "last_recalculated": now.strftime("%H:%M"),
+    }
 
     t1_res = (
         comparisons.get("octopus_iog__outgoing_fixed")
@@ -1930,6 +1956,8 @@ async def async_run_simulation(
         "effective_battery_capacity_kwh": round(battery_cap_kwh, 2),
         "effective_round_trip_efficiency": round(efficiency, 4),
         "midnight_start_soc_pct": round(midnight_start_pct, 1),
+        "end_of_day_soc_pct": active_res["end_of_day_soc_pct"],
+        "end_of_48h_soc_pct": active_res["end_of_48h_soc_pct"],
         "has_tomorrow_export_rates": active_rates.has_tomorrow_export_confirmed,
         "has_tomorrow_import_rates": active_rates.has_tomorrow_import_confirmed,
         "free_energy_sessions_count": len(free_sessions),
