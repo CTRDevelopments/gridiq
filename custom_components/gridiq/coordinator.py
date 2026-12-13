@@ -100,6 +100,7 @@ from .const import (
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
+    DEFAULT_SOLAR_FORECAST_ESTIMATE,
     DEFAULT_STANDING_CHARGE_GBP,
     DEFAULT_SUMMER_CUTOFF,
     DEFAULT_TARGET_TEMP_COOLING,
@@ -295,7 +296,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Core Selects & Numbers
             "tariff_strategy": init_pairing.label,
             "active_tariff_pairing_override": None,
-            "solar_forecast_estimate": "P50 (Expected)",
+            "solar_forecast_estimate": DEFAULT_SOLAR_FORECAST_ESTIMATE,
             "victron_mode": "3 - On",
             "ess_min_soc": "10%",
             "heatpump_model": hp_profile.name,
@@ -396,12 +397,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "is_arbitrage_profitable": False,
             "simulator_state": "Pending",
             "simulator_attrs": {},
-            "optimizer_best_kernel": "Default",
-            "optimizer_attrs": {},
             "soc_forecast_pct": 50.0,
             "soc_forecast_attrs": {},
-            "solar_spreading_kw": 0.0,
-            "solar_spreading_attrs": {},
             "adaptivedamping_status": "Ready" if self.solcast_enabled else "Disabled",
             "adaptivedamping_attrs": {
                 "factors": list(stored_damping_factors) if stored_damping_factors else [1.0] * 24,
@@ -1553,7 +1550,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self.data)
 
     async def _async_morning_cycle(self) -> None:
-        await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
         self.async_set_updated_data(self.data)
 
@@ -1564,7 +1560,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_refresh_tariffs(force=False)
         if self.heat_pump_enabled:
             await self.async_predict_heatpump_load()
-        await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
         await self.async_run_dispatcher()
         self.async_set_updated_data(self.data)
@@ -1593,7 +1588,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_predict_heatpump_load()
             await self.async_optimize_dhw()
         await self.async_calculate_overnight_target()
-        await self.async_find_best_kernel()
         await self.async_run_tariff_simulation()
         await self.async_run_dispatcher()
         if self.ev_enabled:
@@ -1826,16 +1820,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except ImportError:
                 _LOGGER.debug("GridIQ tariff simulator engine module not yet installed")
             self.async_set_updated_data(self.data)
-
-    async def async_find_best_kernel(self) -> None:
-        """Execute flat-export solar spreading kernel optimizer."""
-        try:
-            from .engines.spread_optimizer import async_optimize_kernel
-
-            await async_optimize_kernel(self)
-        except ImportError:
-            _LOGGER.debug("GridIQ spread optimizer engine module not yet installed")
-        self.async_set_updated_data(self.data)
 
     async def async_update_solar_damping(self) -> None:
         """Recalculate hourly Solcast damping multipliers."""
