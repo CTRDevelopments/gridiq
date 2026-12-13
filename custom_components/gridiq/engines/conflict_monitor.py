@@ -31,6 +31,11 @@ from ..const import (
     CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_MIN_SOC_ENTITY,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
     CONF_WORK_MODE_ENTITY,
     DOMAIN,
     EV_CONTROL_SUPPLIER_SMART,
@@ -72,11 +77,18 @@ _BOOL_FALSE = frozenset({"off", "false", "0", "no", "disabled", "inactive"})
 
 # (config_key, adapter_group, human_label, value_kind, tolerance, settle_sec, unit)
 _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
-    # Inverter / ESS
+    # Inverter / ESS — Victron GX & Generic
     (CONF_GX_GRID_SETPOINT_ENTITY, "inverter", "ESS Grid Setpoint", "number", 75.0, 20.0, "W"),
     (CONF_GX_MIN_SOC_ENTITY, "inverter", "ESS Minimum SoC", "number", 2.5, 20.0, "%"),
     (CONF_GX_VEBUS_MODE_ENTITY, "inverter", "VE.Bus Mode", "vebus", 0.0, 25.0, ""),
     (CONF_GRID_SWITCH_POSITION, "inverter", "VE.Bus Switch Position", "vebus", 0.0, 25.0, ""),
+    # Inverter / ESS — SolaX Modbus (Mode 1 RAM & Sofar Passive)
+    (CONF_SOLAX_RC_MODE_ENTITY, "inverter", "SolaX Remote Control Mode", "text", 0.0, 30.0, ""),
+    (CONF_SOLAX_RC_POWER_ENTITY, "inverter", "SolaX Remote Active Power", "number", 75.0, 30.0, "W"),
+    (CONF_SOLAX_PASSIVE_GRID_ENTITY, "inverter", "Sofar Passive Grid Power", "number", 75.0, 30.0, "W"),
+    (CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY, "inverter", "Sofar Passive Max Battery", "number", 75.0, 30.0, "W"),
+    (CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY, "inverter", "Sofar Passive Min Battery", "number", 75.0, 30.0, "W"),
+    # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),
     (CONF_CHARGE_POWER_LIMIT_ENTITY, "inverter", "Charge Power Limit", "number", 75.0, 35.0, ""),
@@ -281,7 +293,6 @@ class AdapterConflictMonitor:
         ctx = context or Context()
         now_ts = time.monotonic()
         self._own_contexts[ctx.id] = now_ts
-        # Prune stale context IDs
         stale = [
             cid
             for cid, ts in self._own_contexts.items()
@@ -432,7 +443,6 @@ class AdapterConflictMonitor:
 
         exp = self._expectations.get(entity_id)
         if exp is None:
-            # GridIQ has not yet asserted a target on this entity since startup
             return
 
         now_mono = time.monotonic()
@@ -461,11 +471,9 @@ class AdapterConflictMonitor:
                 )
             return
 
-        # Ignore our own tagged service calls moving during grace
         if is_own_ctx:
             return
 
-        # Ignore intentional user pause / supplier-managed EV / monitor-only HP
         if self._is_adapter_guard_suppressed(meta.adapter):
             return
 
@@ -532,7 +540,6 @@ class AdapterConflictMonitor:
 
         exp.fail_streak += 1
         is_unavail = cur_raw.lower() in _UNAVAILABLE_STATES
-        # Raise immediately if entity is unavailable; otherwise require 2 consecutive unapplied writes
         if not is_unavail and exp.fail_streak < 2:
             _LOGGER.debug(
                 "GridIQ write verification: %s still %s (expected %s); awaiting next retry before warning",
@@ -703,8 +710,6 @@ class AdapterConflictMonitor:
             "latest_event_ts": latest_ts,
         }
 
-        # Stamp health revision onto each card's primary watched sensor attributes
-        # so HA pushes immediate updates to Energy, EV, and Thermal cards.
         for attr_key, scoped_count in (
             ("target_export_attrs", payload["active_count"]),
             ("ev_status_attrs", ev_active),
