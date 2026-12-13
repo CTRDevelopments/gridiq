@@ -112,7 +112,7 @@ calculate_overnight_target:
 
 run_tariff_simulation:
   name: Run Tariff Simulation
-  description: Run the 48-hour 3-track dynamic programming tariff simulator.
+  description: Run the 48-hour unified multi-tariff dynamic programming simulator.
   fields:
     entry_id:
       name: GridIQ Hub
@@ -134,9 +134,9 @@ run_tariff_simulation:
       selector:
         object: {}
 
-find_best_kernel:
-  name: Find Best Spread Kernel
-  description: Run the flat-export solar spreading optimizer.
+refresh_tariffs:
+  name: Refresh Tariffs
+  description: Force-refresh regional Kraken rates and recalculate billing, overnight target, 48h DP plan, and dispatch.
   fields:
     entry_id:
       name: GridIQ Hub
@@ -188,6 +188,35 @@ boost_dhw:
       selector:
         config_entry:
           integration: gridiq
+
+run_ev_controller:
+  name: Run EV Controller
+  description: Evaluate connected EVs, solar excess, tariff windows, and phase headroom immediately.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+refresh_ev_vehicles:
+  name: Refresh EV Vehicles
+  description: Trigger configured EV vehicle wake and data-refresh buttons.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    only_home:
+      name: Only Home Vehicles
+      description: Restrict refresh triggers to vehicles currently reported at home.
+      required: false
+      default: false
+      selector:
+        boolean: {}
 
 seed_load_profile:
   name: Seed Load Profile (Migration Helper)
