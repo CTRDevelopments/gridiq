@@ -119,13 +119,6 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         attrs_key="simulator_attrs",
     ),
     GridIQSensorDescription(
-        key="optimizer_results",
-        name="Solar Spread Optimizer",
-        icon="mdi:chart-gantt",
-        value_key="optimizer_best_kernel",
-        attrs_key="optimizer_attrs",
-    ),
-    GridIQSensorDescription(
         key="soc_forecast",
         name="SoC Trajectory Forecast",
         icon="mdi:battery-clock",
@@ -370,6 +363,13 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
     _attr_has_entity_name = True
     _unrecorded_attributes = frozenset(
         {
+            "active_soc",
+            "active_power",
+            "active_cost_running",
+            "active_plan",
+            "active_plan_tomorrow",
+            "active_charge_sched",
+            "active_export_sched",
             "t1_soc",
             "t1_power",
             "t1_cost_running",
