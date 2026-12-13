@@ -18,6 +18,8 @@ from ..const import (
     CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INVERTER_BACKEND,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
     EV_BACKEND_GENERIC,
     EV_BACKEND_VICTRON_GX,
     HEATPUMP_BACKEND_GENERIC,
@@ -25,6 +27,7 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
+    INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
 )
 from .base import (
@@ -39,6 +42,7 @@ from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
 from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.solax_modbus import SolaxModbusInverterAdapter
 from .inverters.victron_gx import VictronGXInverterAdapter
 from .inverters.victron_modbus import VictronModbusInverterAdapter
 from .vehicles.base_vehicle import (
@@ -53,9 +57,10 @@ from .vehicles.porsche import PorscheVehicleAdapter
 from .vehicles.tesla import TeslaVehicleAdapter
 
 # Ordered lists control dropdown presentation order in Setup Wizard & Options Flow.
-# Generic / advisory fallbacks always appear last.
+# Zero-touch integrations appear first; generic / advisory fallbacks always appear last.
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
+    SolaxModbusInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )
@@ -133,6 +138,15 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_VICTRON_GX]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_SOLAX_RC_MODE_ENTITY,
+            CONF_SOLAX_PASSIVE_GRID_ENTITY,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_SOLAX_MODBUS]
 
     return _INVERTER_MAP[INVERTER_BACKEND_MODBUS]
 
