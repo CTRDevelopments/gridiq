@@ -17,18 +17,32 @@ from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 
+from .adapters.registry import (
+    get_active_capabilities,
+    resolve_charger_adapter,
+    resolve_heatpump_adapter,
+)
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_COMPARE_TARIFF_PAIRINGS,
+    UK_DNO_REGIONS,
+    get_pairing,
+)
 from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
     CONF_AGILE_EXPORT_RATES,
     CONF_AGILE_IMPORT_RATES,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DIVERTER_BOOST_ENTITY,
     CONF_EDDI_POWER,
+    CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
-    CONF_EV_CHARGER_BACKEND,
     CONF_EV_CURRENT_LIMIT_ENTITY,
     CONF_EV_DISPLAY_CONTROL_SENSOR,
     CONF_EV_MODE_ENTITY,
@@ -42,16 +56,23 @@ from .const import (
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
+    CONF_GRID_IMPORT_POWER,
     CONF_GRID_POWER,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_VEBUS_MODE_ENTITY,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_THERMAL_POWER,
+    CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_INVERT_GRID_POWER,
     CONF_NET_COST_TODAY,
     CONF_OFFPEAK_SCHEDULE,
     CONF_OUTDOOR_TEMP,
@@ -61,12 +82,22 @@ from .const import (
     CONF_PV_DAILY,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
+    CONF_SMART_SLOT_CAP_HOURS,
+    CONF_SMART_SLOT_PASSIVE_WALLBOX,
+    CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
+    CONF_TARIFF_POSTCODE,
+    CONF_TARIFF_REGION,
     DEFAULT_DESIGN_HTC,
+    DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_HEATPUMP_MODEL,
+    DEFAULT_SMART_SLOT_CAP_HOURS,
+    DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+    DEFAULT_SMART_SLOT_WHOLE_HOUSE,
+    DEFAULT_TARIFF_REGION,
     DOMAIN,
-    EV_BACKEND_VICTRON_GX,
     EV_WIRING_AC_OUT,
     FRONTEND_SCRIPT_URL,
     PHASE_THREE,
@@ -107,10 +138,16 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_SOLCAST_TOMORROW: "solcast_tomorrow",
     CONF_AGILE_IMPORT_RATES: "agile_import_rates",
     CONF_AGILE_EXPORT_RATES: "agile_export_rates",
+    CONF_STANDING_CHARGE_SENSOR: "standing_charge_sensor",
     CONF_PHASE_L1: "phase_l1",
     CONF_PHASE_L2: "phase_l2",
     CONF_PHASE_L3: "phase_l3",
     CONF_HEAT_PUMP_POWER: "heat_pump_power",
+    CONF_HP_THERMAL_POWER: "hp_thermal_power",
+    CONF_HP_FLOW_TEMP: "hp_flow_temp",
+    CONF_HP_CLIMATE_ENTITY: "hp_climate_entity",
+    CONF_HP_WATER_HEATER_ENTITY: "hp_water_heater_entity",
+    CONF_DIVERTER_BOOST_ENTITY: "diverter_boost_entity",
     CONF_EV_POWER: "ev_power",
     CONF_EDDI_POWER: "eddi_power",
     CONF_NET_COST_TODAY: "net_cost_today",
@@ -175,6 +212,8 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "off_grid_idle": "off_grid_idle_enable",
     "peak_arbitrage_topup": "peak_arbitrage_topup",
     "gentle_offpeak_charging": "gentle_offpeak_charging",
+    "weekly_balance_enabled": "weekly_balance_enabled",
+    "manual_rate_override": "manual_rate_override",
     "apply_learned_battery": "apply_learned_battery",
     "solcast_api_write": "damping_write_enable",
     "hp_battery_quarantine": "hp_quarantine",
@@ -189,6 +228,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Numbers
     "battery_size": "battery_capacity",
     "end_of_day_min_soc": "min_target_soc",
+    "max_grid_charge_soc": "max_grid_charge_soc",
     "max_charge_rate": "max_charge_rate",
     "free_energy_import_cap": "free_energy_cap",
     "idle_export_buffer": "idle_export_buffer",
@@ -222,11 +262,13 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev1_target_soc": "ev1_target_soc",
     "ev2_target_soc": "ev2_target_soc",
     # Selects
+    "ess_mode": "ess_mode",
     "tariff_strategy": "tariff_strategy",
     "victron_mode": "victron_mode",
     "ess_min_soc": "ess_min_soc",
     "heatpump_model": "heatpump_model",
     "hp_room_temp_mod": "hp_room_mod",
+    "hp_dhw_schedule": "hp_dhw_schedule",
     "eddi_boost_target": "eddi_boost_target",
     # EV Selects
     "ev_mode": "ev_mode",
@@ -249,6 +291,7 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "dispatch_now",
     "calculate_overnight_target",
     "run_tariff_simulation",
+    "refresh_tariffs",
     "find_best_kernel",
     "tune_solcast",
     "predict_heatpump_load",
@@ -309,6 +352,24 @@ def _resolve_target_coordinators(
     return list(coordinators.values())
 
 
+def _resolve_ws_coordinator(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> GridIQCoordinator | None:
+    """Resolve a single coordinator for a WebSocket call, sending an error if missing."""
+    coordinators = _get_active_coordinators(hass)
+    if not coordinators:
+        connection.send_error(msg["id"], "not_found", "No active GridIQ entry found")
+        return None
+    req_id = msg.get("entry_id")
+    coordinator = coordinators.get(req_id) if req_id else next(iter(coordinators.values()))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", f"GridIQ entry {req_id} not found")
+        return None
+    return coordinator
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "gridiq/get_config",
@@ -321,7 +382,7 @@ def _ws_get_config(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Return dynamic entity mappings and storage telemetry to GridIQ cards."""
+    """Return dynamic entity mappings, hardware capabilities, and storage telemetry to GridIQ cards."""
     domain_data = hass.data.get(DOMAIN, {})
     coordinators = _get_active_coordinators(hass)
     if not coordinators:
@@ -341,8 +402,6 @@ def _ws_get_config(
 
     entities: dict[str, str] = {}
 
-    # 1. Native integration entities resolved live from Home Assistant Entity Registry
-    #    (Populated first so explicit external billing overrides in Options Flow take precedence)
     ent_reg = er.async_get(hass)
     prefix = f"{coordinator.entry.entry_id}_"
     for reg_entry in er.async_entries_for_config_entry(ent_reg, coordinator.entry.entry_id):
@@ -353,24 +412,33 @@ def _ws_get_config(
             if card_key:
                 entities[card_key] = reg_entry.entity_id
 
-    # 2. User-selected entities & explicit external overrides from Config Flow / Options Flow
     cfg = coordinator.config
-    skip_three_phase_totals = (
-        {CONF_HOME_POWER, CONF_GRID_POWER} if coordinator.is_three_phase else set()
-    )
+    skip_raw_totals: set[str] = set()
+    if coordinator.is_three_phase:
+        skip_raw_totals.update((CONF_HOME_POWER, CONF_GRID_POWER))
+    if (
+        cfg.get(CONF_INVERT_GRID_POWER)
+        or cfg.get(CONF_GRID_IMPORT_POWER)
+        or cfg.get(CONF_GRID_EXPORT_POWER)
+    ):
+        skip_raw_totals.add(CONF_GRID_POWER)
+
     for conf_key, card_key in _CONFIG_TO_CARD_KEYS.items():
-        if conf_key in skip_three_phase_totals and entities.get(card_key):
+        if conf_key in skip_raw_totals and entities.get(card_key):
+            continue
+        if conf_key == CONF_GRID_SWITCH_POSITION and not coordinator.supports_island_mode:
             continue
         val = cfg.get(conf_key)
         if val:
             entities[card_key] = str(val)
 
-    # When Victron GX native select entity is used without a separate numeric sensor,
-    # expose it as grid_switch_position so cards read live On-Grid / Off-Grid state directly
-    if not entities.get("grid_switch_position") and cfg.get(CONF_GX_VEBUS_MODE_ENTITY):
+    if (
+        coordinator.supports_island_mode
+        and not entities.get("grid_switch_position")
+        and cfg.get(CONF_GX_VEBUS_MODE_ENTITY)
+    ):
         entities["grid_switch_position"] = str(cfg[CONF_GX_VEBUS_MODE_ENTITY])
 
-    # 3. Room temperature sensors configured in Thermal step
     rooms: list[dict[str, str]] = []
     for room_eid in cfg.get(CONF_ROOM_TEMP_SENSORS, []) or []:
         st = hass.states.get(room_eid)
@@ -398,6 +466,17 @@ def _ws_get_config(
         or cfg.get(CONF_HEATPUMP_MODEL)
         or DEFAULT_HEATPUMP_MODEL
     )
+    active_hp_adapter = resolve_heatpump_adapter(cfg)
+    active_hp_caps = active_hp_adapter.effective_capabilities(cfg)
+    active_charger_id = resolve_charger_adapter(cfg).adapter_id
+
+    region_code = str(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION).strip().upper()
+    active_pairing = get_pairing(
+        str(cfg.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+    )
+    compare_ids = list(
+        cfg.get(CONF_COMPARE_TARIFF_PAIRINGS) or DEFAULT_COMPARE_TARIFF_PAIRINGS
+    )
 
     connection.send_result(
         msg["id"],
@@ -406,18 +485,60 @@ def _ws_get_config(
             "entities": entities,
             "rooms": rooms,
             "inverter_backend": coordinator.inverter_backend,
+            "hardware_capabilities": get_active_capabilities(hass, cfg),
+            "adapter_health": coordinator.conflict_monitor.get_payload(),
             "offpeak_windows": get_offpeak_windows(coordinator),
+            "tariff_meta": {
+                "region": region_code,
+                "region_name": UK_DNO_REGIONS.get(region_code, region_code),
+                "postcode": str(cfg.get(CONF_TARIFF_POSTCODE) or ""),
+                "active_pairing_id": active_pairing.pairing_id,
+                "active_pairing_label": active_pairing.label,
+                "is_custom_tariff": active_pairing.is_custom,
+                "compare_pairing_ids": compare_ids,
+                "agile_forecast_enabled": bool(
+                    cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
+                ),
+                "has_account_import_sensor": bool(cfg.get(CONF_AGILE_IMPORT_RATES)),
+                "has_account_export_sensor": bool(cfg.get(CONF_AGILE_EXPORT_RATES)),
+                "has_standing_charge_sensor": bool(cfg.get(CONF_STANDING_CHARGE_SENSOR)),
+            },
             "heatpump_profile": get_profile_summary(active_hp_model),
+            "heatpump_meta": {
+                "backend": active_hp_adapter.adapter_id,
+                "adapter_name": active_hp_adapter.display_name,
+                "capabilities": active_hp_caps.to_dict(),
+            },
             "ev_meta": {
-                "charger_backend": str(cfg.get(CONF_EV_CHARGER_BACKEND, EV_BACKEND_VICTRON_GX)),
+                "charger_backend": active_charger_id,
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
                 "phase_mode": str(cfg.get(CONF_EV_PHASE_MODE, PHASE_THREE)),
+                "supports_display_lock": coordinator.supports_display_lock,
+            },
+            "smart_slot_meta": {
+                "cap_hours": float(
+                    cfg.get(CONF_SMART_SLOT_CAP_HOURS, DEFAULT_SMART_SLOT_CAP_HOURS)
+                ),
+                "whole_house": bool(
+                    cfg.get(CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE)
+                ),
+                "passive_wallbox": bool(
+                    cfg.get(
+                        CONF_SMART_SLOT_PASSIVE_WALLBOX,
+                        DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+                    )
+                ),
             },
             "features": {
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
                 "ev": coordinator.ev_enabled,
-                "off_grid_idle": bool(cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+                "off_grid_idle": bool(
+                    coordinator.supports_island_mode
+                    and cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)
+                ),
+                "supports_island_mode": coordinator.supports_island_mode,
+                "supports_display_lock": coordinator.supports_display_lock,
                 "solcast": coordinator.solcast_enabled,
             },
             "home_tau": float(storage_data.get("home_tau", 94.0)),
@@ -429,6 +550,157 @@ def _ws_get_config(
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_tariff_plans",
+        vol.Optional("entry_id"): str,
+        vol.Optional("pairing_id"): str,
+    }
+)
+@callback
+def _ws_get_tariff_plans(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return full 48-hour DP simulation plans & rate curves for all selected tariff pairings."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+
+    sim_attrs = coordinator.data.get("simulator_attrs", {}) or {}
+    all_comps = coordinator.data.get("tariff_comparisons", {}) or {}
+    req_pid = msg.get("pairing_id")
+    if req_pid:
+        comparisons = {req_pid: all_comps[req_pid]} if req_pid in all_comps else {}
+    else:
+        comparisons = all_comps
+
+    region_code = str(
+        sim_attrs.get("tariff_region")
+        or coordinator.config.get(CONF_TARIFF_REGION)
+        or DEFAULT_TARIFF_REGION
+    ).strip().upper()
+
+    connection.send_result(
+        msg["id"],
+        {
+            "entry_id": coordinator.entry.entry_id,
+            "region": region_code,
+            "region_name": UK_DNO_REGIONS.get(region_code, region_code),
+            "agile_forecast_enabled": bool(sim_attrs.get("agile_forecast_enabled", False)),
+            "last_recalculated": str(sim_attrs.get("last_recalculated") or ""),
+            "active_pairing_id": str(
+                sim_attrs.get("active_pairing_id") or DEFAULT_ACTIVE_TARIFF_PAIRING
+            ),
+            "best_today_pairing_id": str(sim_attrs.get("best_today_pairing_id") or ""),
+            "best_48h_pairing_id": str(sim_attrs.get("best_48h_pairing_id") or ""),
+            "comparison_summaries": list(sim_attrs.get("comparison_summaries") or []),
+            "comparisons": comparisons,
+        },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_adapter_events",
+        vol.Optional("entry_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@callback
+def _ws_get_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return active adapter conflict warnings and rolling 24h event log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_filter = msg.get("adapter") or None
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_filter)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/dismiss_adapter_events",
+        vol.Optional("entry_id"): str,
+        vol.Optional("event_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_dismiss_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Dismiss active adapter warning(s) while preserving them in the 24h log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_filter = msg.get("adapter") or None
+    event_id = msg.get("event_id") or None
+    dismissed = await coordinator.conflict_monitor.async_dismiss(
+        event_id=event_id,
+        adapter=adapter_filter,
+    )
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_filter)
+    payload["dismissed"] = dismissed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/reapply_adapter",
+        vol.Optional("entry_id"): str,
+        vol.Optional("adapter"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_reapply_adapter(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Immediately re-run GridIQ dispatch for an adapter (or all adapters)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    adapter_target = msg.get("adapter") or None
+    await coordinator.async_reapply_adapter(adapter_target)
+    payload = coordinator.conflict_monitor.get_payload(adapter=adapter_target)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/clear_adapter_events",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_clear_adapter_events(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear the rolling 24-hour adapter event log."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    removed = await coordinator.conflict_monitor.async_clear_log()
+    payload = coordinator.conflict_monitor.get_payload()
+    payload["cleared"] = removed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
 
 
 async def _async_register_frontend(hass: HomeAssistant) -> None:
@@ -478,10 +750,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not hass.data[DOMAIN].get("_ws_registered"):
         websocket_api.async_register_command(hass, _ws_get_config)
+        websocket_api.async_register_command(hass, _ws_get_tariff_plans)
+        websocket_api.async_register_command(hass, _ws_get_adapter_events)
+        websocket_api.async_register_command(hass, _ws_dismiss_adapter_events)
+        websocket_api.async_register_command(hass, _ws_reapply_adapter)
+        websocket_api.async_register_command(hass, _ws_clear_adapter_events)
         hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except Exception:
+        await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        hass.data[DOMAIN].pop(entry.entry_id, None)
+        raise
+
     coordinator.async_setup_listeners()
 
     _async_register_services(hass)
@@ -508,6 +791,14 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 override_export_rates=call.data.get("override_export_rates"),
                 test_spike_preset=bool(call.data.get("test_spike_preset", False)),
             )
+
+    async def handle_refresh_tariffs(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await coordinator.async_refresh_tariffs(force=True)
+            await coordinator.async_update_billing()
+            await coordinator.async_calculate_overnight_target()
+            await coordinator.async_run_tariff_simulation()
+            await coordinator.async_run_dispatcher()
 
     async def handle_kernel(call: ServiceCall) -> None:
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
@@ -600,11 +891,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 seed_days=seed_days,
                 recalculate_now=True,
             )
-            _LOGGER.info(
-                "Seeded GridIQ 24h load profile across %d historical days (total=%.1f kWh/day)",
-                seed_days,
-                sum(profile),
-            )
 
     async def handle_seed_calibration_history(call: ServiceCall) -> None:
         """One-off migration: import legacy Tau and Solar Gain runs into GridIQ storage."""
@@ -674,12 +960,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 return
 
             await coordinator.storage.async_save()
-            _LOGGER.info(
-                "Seeded GridIQ calibration history (%d Tau runs, %d Solar Gain runs)",
-                imported_tau,
-                imported_solar,
-            )
-
             if coordinator.heat_pump_enabled:
                 await coordinator.async_predict_heatpump_load()
             coordinator.async_set_updated_data(coordinator.data)
@@ -688,6 +968,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "dispatch_now": (handle_dispatch, None),
         "calculate_overnight_target": (handle_overnight, None),
         "run_tariff_simulation": (handle_tariff_sim, None),
+        "refresh_tariffs": (handle_refresh_tariffs, None),
         "find_best_kernel": (handle_kernel, None),
         "tune_solcast": (handle_damping, None),
         "predict_heatpump_load": (handle_hp_predict, None),

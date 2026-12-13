@@ -11,7 +11,14 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .adapters.registry import resolve_inverter_adapter
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRINGS,
+    get_pairing,
+)
 from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EV1_NAME,
     CONF_EV1_PLUGGED_ENTITY,
     CONF_EV1_SOC_ENTITY,
@@ -25,12 +32,22 @@ from .const import (
     DOMAIN,
     EV_MODES,
     ROOM_MOD_MODES,
-    STRATEGIES,
 )
 from .coordinator import GridIQCoordinator
 from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_profile
 
+ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+TARIFF_PAIRING_LABELS: list[str] = [p.label for p in TARIFF_PAIRINGS]
+_LABEL_TO_PAIRING_ID: dict[str, str] = {p.label: p.pairing_id for p in TARIFF_PAIRINGS}
+HP_DHW_SCHEDULES: list[str] = [
+    "Auto (Optimizer)",
+    "Off-Peak (Night)",
+    "Morning (06:00)",
+    "Midday (13:00)",
+    "Evening (17:00)",
+    "None / Separate",
+]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -41,18 +58,30 @@ class GridIQSelectDescription(SelectEntityDescription):
     default_option: str
     requires_hp: bool = False
     requires_ev: bool = False
+    requires_island_mode: bool = False
+    requires_min_soc_write: bool = False
     trigger_dispatch: bool = False
     trigger_ev: bool = False
+    trigger_thermal: bool = False
 
 
 SELECTS: tuple[GridIQSelectDescription, ...] = (
     GridIQSelectDescription(
+        key="ess_mode",
+        name="Operating Mode",
+        icon="mdi:tune-variant",
+        options=ESS_MODES,
+        control_key="ess_mode",
+        default_option="Auto",
+        trigger_dispatch=True,
+    ),
+    GridIQSelectDescription(
         key="tariff_strategy",
-        name="Active Tariff Strategy",
+        name="Active Tariff Pairing",
         icon="mdi:strategy",
-        options=STRATEGIES,
+        options=TARIFF_PAIRING_LABELS,
         control_key="tariff_strategy",
-        default_option=STRATEGIES[0],
+        default_option=get_pairing(DEFAULT_ACTIVE_TARIFF_PAIRING).label,
         trigger_dispatch=True,
     ),
     GridIQSelectDescription(
@@ -62,6 +91,7 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         options=["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"],
         control_key="victron_mode",
         default_option="3 - On",
+        requires_island_mode=True,
     ),
     GridIQSelectDescription(
         key="ess_min_soc",
@@ -70,6 +100,7 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         options=ESS_MIN_SOC_OPTIONS,
         control_key="ess_min_soc",
         default_option="10%",
+        requires_min_soc_write=True,
     ),
     # Conditional EV Charging Selects
     GridIQSelectDescription(
@@ -110,6 +141,17 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="hp_room_mod",
         default_option=ROOM_MOD_MODES[0],
         requires_hp=True,
+        trigger_thermal=True,
+    ),
+    GridIQSelectDescription(
+        key="hp_dhw_schedule",
+        name="DHW Schedule Mode",
+        icon="mdi:water-boiler-auto",
+        options=HP_DHW_SCHEDULES,
+        control_key="hp_dhw_schedule",
+        default_option=HP_DHW_SCHEDULES[0],
+        requires_hp=True,
+        trigger_thermal=True,
     ),
     GridIQSelectDescription(
         key="eddi_boost_target",
@@ -160,11 +202,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up GridIQ select entities."""
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    inv_caps = resolve_inverter_adapter(coordinator.config).capabilities
+
     entities = [
         GridIQSelect(coordinator, desc)
         for desc in SELECTS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        and (not desc.requires_min_soc_write or inv_caps.supports_min_soc_write)
     ]
     async_add_entities(entities)
 
@@ -184,6 +230,8 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
+        if description.key == "ess_min_soc" and not coordinator.supports_island_mode:
+            self._attr_name = "Battery Minimum Reserve SoC"
         self._fallback_option = str(
             coordinator.controls.get(description.control_key, description.default_option)
         )
@@ -223,6 +271,18 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         await super().async_added_to_hass()
         opts = self.options
 
+        if self.entity_description.key == "tariff_strategy":
+            configured_pid = (
+                self.coordinator.entry.options.get(CONF_ACTIVE_TARIFF_PAIRING)
+                or self.coordinator.entry.data.get(CONF_ACTIVE_TARIFF_PAIRING)
+            )
+            if configured_pid:
+                pairing = get_pairing(str(configured_pid))
+                self._fallback_option = pairing.label
+                self.coordinator.controls["tariff_strategy"] = pairing.label
+                self.coordinator.controls["active_tariff_pairing_override"] = None
+                return
+
         if self.entity_description.key == "heatpump_model":
             configured = self.coordinator.config.get(CONF_HEATPUMP_MODEL)
             if configured in opts:
@@ -240,6 +300,15 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
+        if self.entity_description.key == "tariff_strategy":
+            restored_pid = _LABEL_TO_PAIRING_ID.get(self._fallback_option)
+            if restored_pid:
+                self.coordinator.controls["active_tariff_pairing_override"] = restored_pid
+        if self.entity_description.key == "ess_mode":
+            if self._fallback_option == "Stop":
+                self.coordinator.controls["dispatcher_enable"] = False
+            else:
+                self.coordinator.controls["dispatcher_enable"] = True
         if self.entity_description.key == "heatpump_model":
             self._apply_heatpump_profile_specs(self._fallback_option)
 
@@ -247,7 +316,26 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         """Change the selected option and dispatch direct overrides when applicable."""
         self._fallback_option = option
         self.coordinator.controls[self.entity_description.control_key] = option
+
+        if self.entity_description.key == "ess_mode":
+            if option == "Stop":
+                self.coordinator.controls["dispatcher_enable"] = False
+            else:
+                self.coordinator.controls["dispatcher_enable"] = True
+
         self.async_write_ha_state()
+
+        if self.entity_description.key == "tariff_strategy":
+            chosen_pid = _LABEL_TO_PAIRING_ID.get(option)
+            if chosen_pid:
+                self.coordinator.controls["active_tariff_pairing_override"] = chosen_pid
+                self.coordinator._billing_rates_cache = None
+                await self.coordinator.async_refresh_tariffs(force=False)
+                await self.coordinator.async_update_billing(settle_previous_rates=True)
+                await self.coordinator.async_calculate_overnight_target()
+                await self.coordinator.async_run_tariff_simulation()
+                await self.coordinator.async_run_dispatcher()
+            return
 
         if self.entity_description.key == "heatpump_model":
             self._apply_heatpump_profile_specs(option)
@@ -258,6 +346,8 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             return
 
         if self.entity_description.key == "victron_mode":
+            if not self.coordinator.supports_island_mode:
+                return
             try:
                 mode_int = int(option.split("-", 1)[0].strip())
             except (ValueError, IndexError):
@@ -275,6 +365,13 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             from .engines.dispatcher import async_write_manual_min_soc
 
             await async_write_manual_min_soc(self.coordinator, soc_pct)
+            return
+
+        if self.entity_description.trigger_thermal:
+            await self.coordinator.async_optimize_dhw()
+            await self.coordinator.async_predict_heatpump_load()
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
             return
 
         if self.entity_description.trigger_dispatch:

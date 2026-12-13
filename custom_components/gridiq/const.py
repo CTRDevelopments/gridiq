@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.5.2"
+VERSION = "0.6.0"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -22,11 +22,23 @@ EV_BACKEND_VICTRON_GX = "victron_gx"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 
+# Heat Pump Control Backends
+HEATPUMP_BACKEND_VAILLANT_EBUSD = "vaillant_ebusd"
+HEATPUMP_BACKEND_GENERIC = "generic_ha"
+HEATPUMP_BACKEND_MONITOR = "monitor"
+
 EV_WIRING_AC_OUT = "ac_out"
 EV_WIRING_AC_IN = "ac_in"
 
+# Vehicle Control Modes (keep stored value 'octopus_iog' for rollback compatibility)
 EV_CONTROL_OCTOPUS_IOG = "octopus_iog"
+EV_CONTROL_SUPPLIER_SMART = EV_CONTROL_OCTOPUS_IOG
 EV_CONTROL_GRIDIQ = "gridiq_smart"
+
+# EV Vehicle Make / Profile Adapters
+VEHICLE_ADAPTER_TESLA = "tesla"
+VEHICLE_ADAPTER_PORSCHE = "porsche"
+VEHICLE_ADAPTER_GENERIC = "generic_ev"
 
 EV_MODES: list[str] = [
     "Auto",
@@ -60,6 +72,10 @@ CONF_BATTERY_POWER = "battery_power"
 CONF_PV_POWER = "pv_power"
 CONF_PV_DAILY = "pv_daily"
 CONF_GRID_POWER = "grid_power"
+CONF_GRID_IMPORT_POWER = "grid_import_power"
+CONF_GRID_EXPORT_POWER = "grid_export_power"
+CONF_INVERT_GRID_POWER = "invert_grid_power"
+CONF_INVERT_BATTERY_POWER = "invert_battery_power"
 CONF_GRID_IMPORT_DAILY = "grid_import_daily"
 CONF_GRID_EXPORT_DAILY = "grid_export_daily"
 CONF_HOME_POWER = "home_power"
@@ -76,16 +92,27 @@ CONF_GRID_POWER_L1 = "grid_power_l1"
 CONF_GRID_POWER_L2 = "grid_power_l2"
 CONF_GRID_POWER_L3 = "grid_power_l3"
 
-# Tariffs, Forecasts & Inverter Interface
+# Multi-Supplier Tariff Engine & Region Auto-Fetch
+CONF_TARIFF_POSTCODE = "tariff_postcode"
+CONF_TARIFF_REGION = "tariff_region"
+CONF_ACTIVE_TARIFF_PAIRING = "active_tariff_pairing"
+CONF_COMPARE_TARIFF_PAIRINGS = "compare_tariff_pairings"
+CONF_ENABLE_AGILE_FORECAST = "enable_agile_forecast"
+
+# Tariffs, Forecasts & Supplier Smart-Slot Interface
 CONF_SOLCAST_TODAY = "solcast_today"
 CONF_SOLCAST_TOMORROW = "solcast_tomorrow"
 CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"
 CONF_AGILE_IMPORT_RATES = "agile_import_rates"
 CONF_AGILE_EXPORT_RATES = "agile_export_rates"
+CONF_STANDING_CHARGE_SENSOR = "standing_charge_sensor"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
 CONF_OFFPEAK_WINDOWS = "offpeak_windows"
 CONF_INTELLIGENT_DISPATCHING = "intelligent_dispatching"
 CONF_INTELLIGENT_SMART_CHARGE_SWITCH = "intelligent_smart_charge_switch"
+CONF_SMART_SLOT_CAP_HOURS = "smart_slot_cap_hours"
+CONF_SMART_SLOT_WHOLE_HOUSE = "smart_slot_whole_house"
+CONF_SMART_SLOT_PASSIVE_WALLBOX = "smart_slot_passive_wallbox"
 CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
 CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
@@ -104,14 +131,36 @@ CONF_GX_SLAVE_ID = "gx_slave_id"
 CONF_VEBUS_SLAVE_ID = "vebus_slave_id"
 CONF_GRID_SWITCH_POSITION = "grid_switch_position"
 
+# Generic / Entity-Driven Inverter Control Entities & Mode Option Mappings
+CONF_WORK_MODE_ENTITY = "work_mode_entity"
+CONF_MIN_SOC_ENTITY = "min_soc_entity"
+CONF_CHARGE_POWER_LIMIT_ENTITY = "charge_power_limit_entity"
+CONF_DISCHARGE_POWER_LIMIT_ENTITY = "discharge_power_limit_entity"
+CONF_FORCE_CHARGE_SWITCH_ENTITY = "force_charge_switch_entity"
+CONF_FORCE_DISCHARGE_SWITCH_ENTITY = "force_discharge_switch_entity"
+CONF_MODE_OPT_SELF_USE = "mode_opt_self_use"
+CONF_MODE_OPT_HOLD = "mode_opt_hold"
+CONF_MODE_OPT_FORCE_CHARGE = "mode_opt_force_charge"
+CONF_MODE_OPT_FORCE_DISCHARGE = "mode_opt_force_discharge"
+
 # Thermal & Heat Pump Module
+CONF_HEATPUMP_BACKEND = "heatpump_backend"
 CONF_HEATPUMP_MODEL = "heatpump_model"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_INDOOR_TEMP = "indoor_temp"
 CONF_OUTDOOR_TEMP = "outdoor_temp"
 CONF_HEAT_PUMP_POWER = "heat_pump_power"
+CONF_HP_THERMAL_POWER = "hp_thermal_power"
+CONF_HP_FLOW_TEMP = "hp_flow_temp"
 CONF_DHW_CYLINDER_TEMP = "dhw_cylinder_temp"
 CONF_EBUSD_PREFIX = "ebusd_prefix"
+CONF_HP_CLIMATE_ENTITY = "hp_climate_entity"
+CONF_HP_FLOW_SETPOINT_ENTITY = "hp_flow_setpoint_entity"
+CONF_HP_HEATING_CURVE_ENTITY = "hp_heating_curve_entity"
+CONF_HP_WATER_HEATER_ENTITY = "hp_water_heater_entity"
+CONF_HP_DHW_BOOST_ENTITY = "hp_dhw_boost_entity"
+CONF_HP_COOLING_ENABLED = "hp_cooling_enabled"
+CONF_DIVERTER_BOOST_ENTITY = "diverter_boost_entity"
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
 
 # EV Charging & Multi-Vehicle Module
@@ -129,7 +178,11 @@ CONF_EV_MODE_ENTITY = "ev_mode_entity"
 CONF_EV_MODBUS_HUB = "ev_modbus_hub"
 CONF_EV_MODBUS_SLAVE_ID = "ev_modbus_slave_id"
 CONF_EV_DISPLAY_CONTROL_SENSOR = "ev_display_control_sensor"
+CONF_EV_CHARGER_CONNECTED_STATES = "ev_charger_connected_states"
+CONF_EV_CHARGER_CHARGING_STATES = "ev_charger_charging_states"
+CONF_EV_CHARGER_DISCONNECTED_STATES = "ev_charger_disconnected_states"
 
+CONF_EV1_ADAPTER = "ev1_adapter"
 CONF_EV1_NAME = "ev1_name"
 CONF_EV1_CONTROL = "ev1_control"
 CONF_EV1_PLUGGED_ENTITY = "ev1_plugged_entity"
@@ -138,7 +191,10 @@ CONF_EV1_TRACKER_ENTITY = "ev1_tracker_entity"
 CONF_EV1_WAKE_ENTITY = "ev1_wake_entity"
 CONF_EV1_REFRESH_ENTITY = "ev1_refresh_entity"
 CONF_EV1_MAX_AMPS = "ev1_max_amps"
+CONF_EV1_PLUGGED_STATES = "ev1_plugged_states"
+CONF_EV1_UNPLUGGED_STATES = "ev1_unplugged_states"
 
+CONF_EV2_ADAPTER = "ev2_adapter"
 CONF_EV2_NAME = "ev2_name"
 CONF_EV2_CONTROL = "ev2_control"
 CONF_EV2_PLUGGED_ENTITY = "ev2_plugged_entity"
@@ -147,8 +203,16 @@ CONF_EV2_TRACKER_ENTITY = "ev2_tracker_entity"
 CONF_EV2_WAKE_ENTITY = "ev2_wake_entity"
 CONF_EV2_REFRESH_ENTITY = "ev2_refresh_entity"
 CONF_EV2_MAX_AMPS = "ev2_max_amps"
+CONF_EV2_PLUGGED_STATES = "ev2_plugged_states"
+CONF_EV2_UNPLUGGED_STATES = "ev2_unplugged_states"
 
 # Defaults & Safety Limits
+DEFAULT_TARIFF_REGION = "C"
+DEFAULT_ENABLE_AGILE_FORECAST = False
+DEFAULT_MANUAL_RATE_OVERRIDE = False
+DEFAULT_MAX_GRID_CHARGE_SOC = 95.0
+DEFAULT_WEEKLY_BALANCE_ENABLED = True
+
 DEFAULT_OFFPEAK_WINDOWS: list[dict[str, object]] = [
     {"start": "23:30", "end": "05:30", "days": list(WEEKDAY_KEYS)}
 ]
@@ -196,6 +260,9 @@ DEFAULT_EV_BOOST_AMPS = 16
 DEFAULT_EV_SOLAR_BUFFER_SOC = 90.0
 DEFAULT_EV_TARGET_SOC = 80.0
 DEFAULT_EV_IOG_CAP_HOURS = 6.0
+DEFAULT_SMART_SLOT_CAP_HOURS = DEFAULT_EV_IOG_CAP_HOURS
+DEFAULT_SMART_SLOT_WHOLE_HOUSE = True
+DEFAULT_SMART_SLOT_PASSIVE_WALLBOX = True
 DEFAULT_EV_MODBUS_HUB = "victron_ev"
 DEFAULT_EV_MODBUS_SLAVE = 1
 

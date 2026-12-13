@@ -8,11 +8,20 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
+from ..adapters.tariffs.base_tariff import TariffType
+from ..adapters.tariffs.catalog import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRING_MAP,
+    get_pairing,
+    get_product,
+)
 from ..const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OFFPEAK_WINDOWS,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
     DEFAULT_OFFPEAK_WINDOWS,
     WEEKDAY_KEYS,
 )
@@ -49,6 +58,44 @@ def _hhmm_to_minutes(hhmm: str) -> int:
     return int(h_str) * 60 + int(m_str)
 
 
+def _slot_to_hhmm(slot_idx: int) -> str:
+    """Convert a half-hour slot index (0..48) to 'HH:MM' (48 wraps cleanly to '00:00')."""
+    mins = (slot_idx % 48) * 30
+    return f"{mins // 60:02d}:{mins % 60:02d}"
+
+
+def _mask_48_to_windows(mask_48: list[bool]) -> list[dict[str, Any]]:
+    """Convert a 48-slot daily boolean off-peak mask into merged HH:MM window dicts."""
+    if not mask_48 or len(mask_48) < 48 or not any(mask_48[:48]):
+        return []
+    if all(mask_48[:48]):
+        return []
+
+    runs: list[tuple[int, int]] = []
+    idx = 0
+    while idx < 48:
+        if not mask_48[idx]:
+            idx += 1
+            continue
+        start = idx
+        while idx < 48 and mask_48[idx]:
+            idx += 1
+        runs.append((start, idx))
+
+    if len(runs) >= 2 and runs[0][0] == 0 and runs[-1][1] == 48:
+        merged_wrap = (runs[-1][0], runs[0][1])
+        runs = [merged_wrap, *runs[1:-1]]
+
+    return [
+        {
+            "start": _slot_to_hhmm(s),
+            "end": _slot_to_hhmm(e),
+            "days": list(WEEKDAY_KEYS),
+        }
+        for s, e in runs
+    ]
+
+
 def normalize_offpeak_windows(raw_windows: Any) -> list[dict[str, Any]]:
     """Validate and normalize configured off-peak periods."""
     if raw_windows is None:
@@ -80,9 +127,45 @@ def normalize_offpeak_windows(raw_windows: Any) -> list[dict[str, Any]]:
 
 
 def get_offpeak_windows(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
-    """Return the user's configured off-peak windows (defaulting to 23:30–05:30 daily)."""
-    raw = coordinator.config.get(CONF_OFFPEAK_WINDOWS)
-    return normalize_offpeak_windows(raw)
+    """Return off-peak windows from the active catalog tariff (or manual config for Custom)."""
+    raw_pid = str(coordinator.config.get(CONF_ACTIVE_TARIFF_PAIRING) or "").strip()
+    if not raw_pid or raw_pid not in TARIFF_PAIRING_MAP:
+        strat = str(coordinator.controls.get("tariff_strategy", ""))
+        by_label = next(
+            (pid for pid, p in TARIFF_PAIRING_MAP.items() if p.label == strat),
+            None,
+        )
+        raw_pid = by_label or DEFAULT_ACTIVE_TARIFF_PAIRING
+
+    pairing = get_pairing(raw_pid)
+    if pairing.is_custom:
+        return normalize_offpeak_windows(coordinator.config.get(CONF_OFFPEAK_WINDOWS))
+
+    imp_spec = get_product(pairing.import_product_id)
+    if imp_spec.tariff_type in (TariffType.DYNAMIC, TariffType.FLAT):
+        return []
+
+    active_rates = coordinator.data.get("active_tariff_rates")
+    if (
+        active_rates is not None
+        and getattr(active_rates, "pairing_id", None) == pairing.pairing_id
+        and not getattr(active_rates, "import_is_dynamic", False)
+    ):
+        mask = getattr(active_rates, "offpeak_mask", None)
+        if isinstance(mask, list) and len(mask) >= 48:
+            live_windows = _mask_48_to_windows(mask[:48])
+            if live_windows:
+                return live_windows
+
+    return [
+        {
+            "start": normalize_hhmm(band.start_hhmm),
+            "end": normalize_hhmm(band.end_hhmm),
+            "days": list(WEEKDAY_KEYS),
+        }
+        for band in imp_spec.fallback_bands
+        if band.is_offpeak
+    ]
 
 
 def _expand_window_spans(
@@ -143,7 +226,6 @@ def is_dt_in_offpeak(
             if today_day in days and start_min <= cur_min < end_min:
                 return True
         else:
-            # Overnight wrap-around window (e.g., 23:30 -> 05:30)
             if (today_day in days and cur_min >= start_min) or (
                 yest_day in days and cur_min < end_min
             ):
@@ -242,7 +324,6 @@ def extract_solcast_hourly(
                 if dt_obj is not None and 0 <= dt_obj.hour < 24:
                     hourly[dt_obj.hour] += float(slot.get("pv_estimate", 0.0) or 0.0) / 2.0
 
-    # Apply learned local damping multipliers when API write-back is disabled
     if apply_local_damping and not coordinator.controls.get("damping_write_enable", False):
         factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
         if isinstance(factors, list) and len(factors) == 24:
@@ -290,52 +371,156 @@ def extract_solcast_matrix(coordinator: GridIQCoordinator) -> dict[str, float]:
     return matrix
 
 
-def extract_rates_lookup(
-    coordinator: GridIQCoordinator, conf_key: str
-) -> dict[datetime.datetime, float]:
-    """Parse half-hourly rate slots into {local_naive_dt: pence_inc_vat}."""
+def _parse_rates_from_state(state_obj: Any) -> dict[datetime.datetime, float]:
+    """Parse half-hourly rate slots from an HA State object into {local_naive_dt: pence_inc_vat}."""
     lookup: dict[datetime.datetime, float] = {}
-    raw_slots = coordinator.get_attr(conf_key, "results", None)
-    if not raw_slots:
-        raw_slots = coordinator.get_attr(conf_key, "rates", [])
-    if not isinstance(raw_slots, list):
+    if state_obj is None:
         return lookup
 
+    attrs = getattr(state_obj, "attributes", None) or {}
+    raw_slots = (
+        attrs.get("rates")
+        or attrs.get("all_rates")
+        or attrs.get("results")
+        or attrs.get("data")
+    )
+    if not isinstance(raw_slots, list) or not raw_slots:
+        return lookup
+
+    parsed_pairs: list[tuple[datetime.datetime, float]] = []
     for slot in raw_slots:
         if not isinstance(slot, dict):
             continue
-        dt_obj = parse_local_naive(slot.get("valid_from") or slot.get("start"))
-        if dt_obj is not None:
-            key = dt_obj.replace(second=0, microsecond=0)
-            lookup[key] = float(slot.get("value_inc_vat", 0.0) or 0.0)
+        start_raw = slot.get("start") or slot.get("valid_from") or slot.get("from")
+        val_raw = slot.get("value_inc_vat")
+        if val_raw is None:
+            val_raw = slot.get("value")
+        if val_raw is None:
+            val_raw = slot.get("rate")
+        if not start_raw or val_raw is None:
+            continue
+        dt_obj = parse_local_naive(start_raw)
+        if dt_obj is None:
+            continue
+        try:
+            num_val = float(val_raw)
+        except (ValueError, TypeError):
+            continue
+        key = dt_obj.replace(minute=(dt_obj.minute // 30) * 30, second=0, microsecond=0)
+        parsed_pairs.append((key, num_val))
+
+    if not parsed_pairs:
+        return lookup
+
+    # Auto-detect GBP/kWh (BottlecapDave Octopus Energy uses £/kWh, e.g. 0.066) vs pence/kWh
+    unit = str(attrs.get("unit_of_measurement", "")).strip().lower()
+    max_abs = max(abs(v) for _, v in parsed_pairs)
+    is_gbp = (
+        "gbp" in unit
+        or "£" in unit
+        or (not ("p/" in unit or unit == "p") and max_abs <= 2.5)
+    )
+    scale = 100.0 if is_gbp else 1.0
+
+    for key, val in parsed_pairs:
+        lookup[key] = round(val * scale, 4)
     return lookup
+
+
+def extract_rates_lookup(
+    coordinator: GridIQCoordinator, conf_key: str
+) -> dict[datetime.datetime, float]:
+    """Parse half-hourly rate slots (pence/kWh), auto-merging BottlecapDave next_day_rates."""
+    eid = coordinator.get_entity_id(conf_key)
+    if not eid:
+        return {}
+
+    lookup = _parse_rates_from_state(coordinator.hass.states.get(eid))
+
+    # Automatically merge companion BottlecapDave next_day_rates / current_day_rates event entity
+    companion_eids: list[str] = []
+    if "_current_day_rates" in eid:
+        companion_eids.append(eid.replace("_current_day_rates", "_next_day_rates"))
+    elif "_next_day_rates" in eid:
+        companion_eids.append(eid.replace("_next_day_rates", "_current_day_rates"))
+    elif "_current_rate" in eid:
+        base_suffix = eid.split(".", 1)[-1].replace("_current_rate", "")
+        companion_eids.append(f"event.{base_suffix}_current_day_rates")
+        companion_eids.append(f"event.{base_suffix}_next_day_rates")
+
+    for comp_eid in companion_eids:
+        st = coordinator.hass.states.get(comp_eid)
+        if st is not None:
+            comp_map = _parse_rates_from_state(st)
+            for k, v in comp_map.items():
+                lookup.setdefault(k, v)
+
+    return lookup
+
+
+def read_standing_charge_p(coordinator: GridIQCoordinator) -> float | None:
+    """Read optional HA account standing charge sensor normalized to pence/day."""
+    eid = coordinator.get_entity_id(CONF_STANDING_CHARGE_SENSOR)
+    if not eid:
+        return None
+    st = coordinator.hass.states.get(eid)
+    if st is None or st.state in ("unknown", "unavailable", None, ""):
+        return None
+    try:
+        raw = float(str(st.state).replace("£", "").replace("p", "").strip())
+    except (ValueError, TypeError):
+        return None
+    if raw < 0.0:
+        return None
+    unit = str(st.attributes.get("unit_of_measurement", "")).strip().lower()
+    if "gbp" in unit or "£" in unit or (not ("p/" in unit or unit == "p") and raw < 5.0):
+        return round(raw * 100.0, 3)
+    return round(raw, 3)
 
 
 def extract_free_energy_sessions(
     coordinator: GridIQCoordinator,
 ) -> list[tuple[datetime.datetime, datetime.datetime]]:
-    """Extract active/upcoming Free Energy windows from the mapped calendar entity."""
-    sessions: list[tuple[datetime.datetime, datetime.datetime]] = []
-    raw_sess = coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "sessions", None)
-    if isinstance(raw_sess, str):
-        try:
-            raw_sess = json.loads(raw_sess)
-        except ValueError:
-            raw_sess = None
+    """Extract all active/upcoming Free Energy / Power Up windows from calendar + event entities."""
+    seen: set[tuple[datetime.datetime, datetime.datetime]] = set()
 
-    if isinstance(raw_sess, list):
-        for item in raw_sess:
+    def _ingest_list(raw_list: Any) -> None:
+        if isinstance(raw_list, str):
+            try:
+                raw_list = json.loads(raw_list)
+            except ValueError:
+                return
+        if not isinstance(raw_list, list):
+            return
+        for item in raw_list:
             if not isinstance(item, dict):
                 continue
-            st = parse_local_naive(item.get("start"))
-            et = parse_local_naive(item.get("end"))
+            st = parse_local_naive(item.get("start") or item.get("start_time"))
+            et = parse_local_naive(item.get("end") or item.get("end_time"))
             if st and et and st < et:
-                sessions.append((st, et))
+                seen.add((st, et))
 
-    if not sessions:
-        st = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "start_time"))
-        et = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "end_time"))
-        if st and et and st < et:
-            sessions.append((st, et))
+    # 1. Calendar entity attributes (standard HA + custom calendars)
+    _ingest_list(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "sessions", None))
+    _ingest_list(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "events", None))
+    st_single = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "start_time"))
+    et_single = parse_local_naive(coordinator.get_attr(CONF_FREE_ENERGY_CALENDAR, "end_time"))
+    if st_single and et_single and st_single < et_single:
+        seen.add((st_single, et_single))
 
-    return sessions
+    # 2. Companion BottlecapDave event.*_octoplus_power_up_events (catches stacked Happy Hours)
+    cal_eid = coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR) or ""
+    if cal_eid.startswith("calendar."):
+        base = cal_eid[len("calendar.") :]
+        companion_eids = [f"event.{base}_events"]
+        if "octoplus_free_electricity_session" in base:
+            companion_eids.append(
+                f"event.{base.replace('octoplus_free_electricity_session', 'octoplus_power_up')}_events"
+            )
+        for comp_eid in companion_eids:
+            comp_st = coordinator.hass.states.get(comp_eid)
+            if comp_st is not None:
+                _ingest_list(comp_st.attributes.get("events"))
+                _ingest_list(comp_st.attributes.get("sessions"))
+
+    return sorted(seen, key=lambda span: span[0])
