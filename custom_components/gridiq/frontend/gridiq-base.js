@@ -61,6 +61,7 @@ export const GRIDIQ_DEFAULTS = {
     apply_learned_battery: '',
     hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
     tariff_strategy: 'input_select.active_tariff_strategy',
+    solar_forecast_estimate: '',
     victron_mode: 'input_select.victron_mode',
     ess_min_soc: 'input_select.victron_ess_min_soc',
 
@@ -70,7 +71,6 @@ export const GRIDIQ_DEFAULTS = {
     max_grid_charge_soc: '',
     max_charge_rate: 'input_number.battery_charging_rate_kw',
     idle_export_buffer: 'input_number.agile_idle_export_buffer',
-    solar_derate: 'input_number.solar_forecast_derate_pct',
     peak_buy_price: 'input_number.electricity_peak_cost',
     offpeak_buy_price: 'input_number.electricity_off_peak_cost',
     flat_export_price: 'input_number.electricity_export_rebate',
@@ -78,9 +78,6 @@ export const GRIDIQ_DEFAULTS = {
     arbitrage_margin: 'input_number.input_number_arbitrage_margin_pct',
     battery_wear_cost: '',
     round_trip_efficiency: 'input_number.battery_round_trip_efficiency',
-    confidence_bias: 'input_number.input_number_charge_confidence_bias',
-    opt_weight_export: 'input_number.optimizer_weight_peak_export',
-    opt_weight_soc: 'input_number.optimizer_weight_min_soc',
     damping_write_enable: 'input_boolean.adaptivedamping_write_enable',
     damping_history: 'input_number.adaptivedamping_history',
     damping_delta_scale: 'input_number.adaptivedamping_delta_scale',
@@ -164,6 +161,7 @@ export const GRIDIQ_DEFAULTS = {
 };
 
 const ENTITY_FALLBACK_SUFFIXES = {
+  solar_forecast_estimate: ['select.', ['_solar_forecast_estimate']],
   ev_automation_enable: ['switch.', ['_ev_automation_enable']],
   ev_display_control: ['switch.', ['_evcs_display_control']],
   ev_allow_iog_solar: ['switch.', ['_ev_allow_solar_on_smart_tariff_car', '_ev_allow_solar_on_iog_car']],
@@ -950,6 +948,7 @@ export class GridIQBaseElement extends HTMLElement {
       el.addEventListener('click', () => this._navigatePath(el.dataset.openPath));
     });
   }
+
   _sharedStyles() {
     return `
       :host {
