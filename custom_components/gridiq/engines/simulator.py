@@ -46,6 +46,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 FREE_ENERGY_SAFETY_MARGIN = 0.97
 SOLAR_BALANCE_SKIP_DAYS = 6.0
+# Convex I^2R thermal/conversion smoothing penalty (p/kWh at max export power).
+# Spreads flat-tariff export gently across hours while yielding to >=0.25p/kWh Agile spikes.
+EXPORT_QUADRATIC_LOSS_MAX_P_PER_KWH = 0.25
 
 SPIKE_REPLAY_EXPORT_PRESET: dict[str, float] = {
     "06:30": 31.97, "07:00": 23.35, "07:30": 35.28, "08:00": 31.99,
@@ -762,10 +765,11 @@ def _solve_single_pairing_dp(
             if max_charge_rate_kw * frac >= 0.5
         }
     )
+    # Finer low-C-rate export steps allow smooth linear spreading on flat export tariffs
     exp_actions = sorted(
         {
             round(max_export_rate_kw * frac, 2)
-            for frac in (0.25, 0.5, 0.75, 1.0)
+            for frac in (0.15, 0.30, 0.50, 0.75, 1.0)
             if max_export_rate_kw * frac >= 0.5
         }
     )
@@ -776,6 +780,7 @@ def _solve_single_pairing_dp(
     export_margin_hurdle_p = (
         max(0.0, cheap_ref_imp_p) / efficiency_loss
     ) * (max(0.0, arbitrage_margin_pct) / 100.0)
+    inv_max_exp_kw = 1.0 / max(0.5, max_export_rate_kw)
 
     def simulate_free_slot_step(
         soc_in: float, pv_kwh: float, ld_kwh: float, ov_hrs: float, cap_imp_kwh: float
@@ -867,6 +872,7 @@ def _solve_single_pairing_dp(
         is_plunge = p_imp <= 0.0
 
         slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else 0.5
+        inv_slot_hrs = 1.0 / max(0.05, slot_hrs)
         frac_rem = slot_hrs / 0.5
         pv = solar_horizon[t] * frac_rem
         ld = load_horizon[t] * frac_rem
@@ -957,6 +963,16 @@ def _solve_single_pairing_dp(
 
                 wear_pen = (act_dis + bat_house) * wear_cost_p
                 exp_hurdle = act_dis * export_margin_hurdle_p
+                # Quadratic I^2R thermal/conversion smoothing on voluntary battery export (strictly internal to DP)
+                if act_dis > 0.0:
+                    eff_exp_kw = act_dis * inv_slot_hrs
+                    rate_pen = (
+                        act_dis
+                        * EXPORT_QUADRATIC_LOSS_MAX_P_PER_KWH
+                        * min(1.0, eff_exp_kw * inv_max_exp_kw)
+                    )
+                else:
+                    rate_pen = 0.0
                 floor_pen = max(0.0, floor_kwh - new_soc) * 500.0
                 bal_pen = (
                     max(0.0, (cap_kwh * 0.995) - new_soc) * 80.0
@@ -974,6 +990,7 @@ def _solve_single_pairing_dp(
                         - (grid_exp * p_exp)
                         + wear_pen
                         + exp_hurdle
+                        + rate_pen
                         + floor_pen
                         + bal_pen
                     )
@@ -984,6 +1001,7 @@ def _solve_single_pairing_dp(
                         - (grid_exp * p_exp)
                         + wear_pen
                         + exp_hurdle
+                        + rate_pen
                         + floor_pen
                         + bal_pen
                     )
@@ -1690,6 +1708,7 @@ async def async_run_simulation(
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
+    solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
 
     floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_cap_kwh
@@ -1895,6 +1914,7 @@ async def async_run_simulation(
         "peak_arbitrage_enabled": peak_arbitrage_enabled,
         "tariff_region": region,
         "agile_forecast_enabled": enable_agile_forecast,
+        "solar_forecast_estimate": solar_estimate_mode,
         "max_grid_charge_soc": round(max_grid_soc, 1),
         "weekly_balance_enabled": weekly_balance_enabled,
         "solar_balanced_recently": solar_balanced_recently,
