@@ -185,7 +185,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "daily_grid_import": "grid_import_daily",
     "daily_grid_export": "grid_export_daily",
     "target_export_kw": "dispatcher_sensor",
-    "modbus_export_register": "modbus_register",
+    "inverter_dispatch_command": "dispatch_command",
     "grid_switch_debug": "grid_switch_debug",
     "overnight_target_soc": "overnight_target",
     "tariff_comparison_simulator": "simulator_sensor",
@@ -211,7 +211,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev_charging_status": "ev_status_sensor",
     "ev_detected_vehicle": "ev_detected_vehicle",
     "ev_session_cost": "ev_session_cost",
-    "ev_iog_smart_hours": "ev_iog_smart_hours",
+    "ev_smart_slot_hours": "ev_smart_slot_hours",
     # Switches
     "dispatcher": "dispatcher_enable",
     "off_grid_idle": "off_grid_idle_enable",
@@ -229,7 +229,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # EV Switches
     "ev_automation_enable": "ev_automation_enable",
     "ev_display_control": "ev_display_control",
-    "ev_allow_iog_solar": "ev_allow_iog_solar",
+    "ev_allow_smart_tariff_solar": "ev_allow_smart_tariff_solar",
     # Numbers
     "battery_size": "battery_capacity",
     "end_of_day_min_soc": "min_target_soc",
@@ -266,12 +266,12 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ess_mode": "ess_mode",
     "tariff_strategy": "tariff_strategy",
     "solar_forecast_estimate": "solar_forecast_estimate",
-    "victron_mode": "victron_mode",
-    "ess_min_soc": "ess_min_soc",
+    "inverter_grid_mode": "inverter_grid_mode",
+    "battery_min_soc": "battery_min_soc",
     "heatpump_model": "heatpump_model",
     "hp_room_temp_mod": "hp_room_mod",
     "hp_dhw_schedule": "hp_dhw_schedule",
-    "eddi_boost_target": "eddi_boost_target",
+    "diverter_boost_target": "diverter_boost_target",
     # EV Selects
     "ev_mode": "ev_mode",
     "ev_vehicle_override": "ev_vehicle_override",
@@ -852,9 +852,46 @@ async def _async_register_frontend(hass: HomeAssistant) -> None:
     )
 
 
+
+_LEGACY_UNIQUE_ID_MIGRATIONS: tuple[tuple[str, str, str], ...] = (
+    ("sensor", "modbus_export_register", "inverter_dispatch_command"),
+    ("sensor", "ev_iog_smart_hours", "ev_smart_slot_hours"),
+    ("select", "victron_mode", "inverter_grid_mode"),
+    ("select", "ess_min_soc", "battery_min_soc"),
+    ("select", "eddi_boost_target", "diverter_boost_target"),
+    ("switch", "ev_allow_iog_solar", "ev_allow_smart_tariff_solar"),
+)
+
+
+def _migrate_legacy_entity_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Migrate legacy brand-named entity unique_ids to manufacturer-agnostic keys in-place."""
+    ent_reg = er.async_get(hass)
+    if not hasattr(ent_reg, "async_get_entity_id") or not hasattr(ent_reg, "async_update_entity"):
+        return
+    for domain, old_suffix, new_suffix in _LEGACY_UNIQUE_ID_MIGRATIONS:
+        old_uid = f"{entry.entry_id}_{old_suffix}"
+        new_uid = f"{entry.entry_id}_{new_suffix}"
+        old_eid = ent_reg.async_get_entity_id(domain, DOMAIN, old_uid)
+        if not old_eid:
+            continue
+        if ent_reg.async_get_entity_id(domain, DOMAIN, new_uid):
+            continue
+        try:
+            ent_reg.async_update_entity(old_eid, new_unique_id=new_uid)
+            _LOGGER.info(
+                "GridIQ migrated legacy entity %s unique_id %s -> %s",
+                old_eid,
+                old_suffix,
+                new_suffix,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Skipping unique_id migration for %s: %s", old_eid, err)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up GridIQ Energy Controller from a config entry."""
     hass.data.setdefault(DOMAIN, {})
+    _migrate_legacy_entity_unique_ids(hass, entry)
 
     await _async_register_frontend(hass)
 
