@@ -127,6 +127,8 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         supports_three_phase=True,
         supports_split_grid_sensors=False,
         requires_keepalive_refresh=False,
+        grid_setpoint_includes_house_load=True,
+        supports_idle_anti_import_buffer=True,
         min_soc_step_pct=5,
     )
 
@@ -601,10 +603,11 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
             ok_sp = await self.async_write_grid_setpoint(hass, config, 0.0)
             if ok_sp:
                 actions.append("setpoint=0W")
-            hold_soc = intent.target_soc_pct if intent.target_soc_pct is not None else 100.0
-            ok_soc = await self.async_write_min_soc(hass, config, hold_soc)
-            if ok_soc:
-                actions.append(f"min_soc={snap_victron_min_soc(hold_soc)}%")
+            ok_soc = False
+            if intent.target_soc_pct is not None and config.get(CONF_GX_MIN_SOC_ENTITY):
+                ok_soc = await self.async_write_min_soc(hass, config, intent.target_soc_pct)
+                if ok_soc:
+                    actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
             return DispatchOutcome(
                 applied=ok_sp or ok_soc,
                 reason_code="hold_applied" if (ok_sp or ok_soc) else "hold_write_failed",
