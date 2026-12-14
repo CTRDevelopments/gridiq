@@ -234,7 +234,7 @@ async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
 async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
     """Trigger optional solar diverter immersion boost via the active adapter."""
     adapter = resolve_heatpump_adapter(coordinator.config)
-    target = str(coordinator.controls.get("eddi_boost_target", "Heater 1"))
+    target = str(coordinator.controls.get("diverter_boost_target", "Heater 1"))
 
     outcome = await adapter.async_execute_intent(
         coordinator.hass,
