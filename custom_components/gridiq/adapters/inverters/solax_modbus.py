@@ -950,12 +950,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                     applied = True
                     actions.append(f"mode={opt}")
 
-        if intent.intent == InverterIntentType.HOLD_BATTERY:
-            hold_soc = intent.target_soc_pct if intent.target_soc_pct is not None else 100.0
-            if await self._async_write_min_soc(hass, config, hold_soc):
-                applied = True
-                actions.append(f"min_soc={int(round(hold_soc))}%")
-        elif intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+        if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
             if await self._async_write_min_soc(hass, config, intent.target_soc_pct):
                 applied = True
                 actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
