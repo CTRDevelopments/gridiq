@@ -229,11 +229,24 @@ class HeatPumpTelemetry:
 
 @dataclass(frozen=True)
 class InverterIntent:
-    """Abstract dispatch command issued by GridIQ core engines to an inverter."""
+    """Abstract dispatch command issued by GridIQ core engines to an inverter.
+
+    Power semantics:
+    - target_power_kw=None means unthrottled / full rate (or leave limit unchanged).
+    - target_power_kw>0 means explicit charge or export rate in kW.
+    - max_charge_rate_kw supplies the configured full-rate wattage for adapters
+      that require an explicit numeric power target (e.g. SolaX Mode 1 / Sofar Passive).
+    - restore_* fields carry the user's pre-GridIQ baseline values to restore when
+      leaving a rate-limited slot or parking/unloading.
+    """
 
     intent: InverterIntentType
-    target_power_kw: float = 0.0
+    target_power_kw: float | None = None
     target_soc_pct: float | None = None
+    max_charge_rate_kw: float | None = None
+    restore_charge_limit: float | None = None
+    restore_discharge_limit: float | None = None
+    restore_work_mode: str | None = None
     reason: str = ""
 
 
@@ -258,6 +271,9 @@ class HeatPumpIntent:
     modulation_mode: str | None = None
     duration_mins: int | None = None
     diverter_target: str | None = None
+    restore_hvac_mode: str | None = None
+    restore_flow_temp_c: float | None = None
+    restore_heating_curve: float | None = None
     reason: str = ""
 
 
