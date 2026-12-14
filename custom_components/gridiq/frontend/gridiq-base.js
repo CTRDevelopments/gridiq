@@ -41,10 +41,10 @@ export const GRIDIQ_DEFAULTS = {
     active_export_rate: 'sensor.active_export_rate',
 
     // Dispatch & Tariff Engines
-    dispatcher_sensor: 'sensor.target_victron_export_kw',
-    overnight_target: 'sensor.overnight_target_soc',
-    simulator_sensor: 'sensor.tariff_comparison_simulator',
-    modbus_register: 'sensor.victron_modbus_export_register',
+    dispatcher_sensor: '',
+    overnight_target: '',
+    simulator_sensor: '',
+    dispatch_command: '',
     free_energy_calendar: 'calendar.free_energy',
     intelligent_dispatching: 'binary_sensor.octopus_energy_00000000_0002_4000_8020_0000000658a3_intelligent_dispatching',
     intelligent_smart_charge_switch: '',
@@ -62,8 +62,8 @@ export const GRIDIQ_DEFAULTS = {
     hp_quarantine: 'input_boolean.enable_heat_pump_quarantine',
     tariff_strategy: 'input_select.active_tariff_strategy',
     solar_forecast_estimate: '',
-    victron_mode: 'input_select.victron_mode',
-    ess_min_soc: 'input_select.victron_ess_min_soc',
+    inverter_grid_mode: '',
+    battery_min_soc: '',
 
     // Hardware & Tariff Limits
     free_energy_cap: 'input_number.free_energy_import_cap_kwh',
@@ -95,10 +95,10 @@ export const GRIDIQ_DEFAULTS = {
     ev_status_sensor: '',
     ev_detected_vehicle: '',
     ev_session_cost: '',
-    ev_iog_smart_hours: '',
+    ev_smart_slot_hours: '',
     ev_automation_enable: '',
     ev_display_control: '',
-    ev_allow_iog_solar: '',
+    ev_allow_smart_tariff_solar: '',
     ev_mode: '',
     ev_vehicle_override: '',
     ev_boost_amps: '',
@@ -130,7 +130,6 @@ export const GRIDIQ_DEFAULTS = {
     heatpump_model: '',
     mpc_master_switch: 'input_boolean.mpc_master_switch',
     dhw_auto_schedule: 'input_boolean.dhw_auto_schedule_enable',
-    eddi_watchdog: 'input_boolean.eddi_watchdog_active',
     solar_cal_armed: 'input_boolean.solar_calibration_armed',
     decay_cal_armed: 'input_boolean.thermal_decay_calibration_armed',
     cal_test_active: 'input_boolean.calibration_test_active',
@@ -147,7 +146,7 @@ export const GRIDIQ_DEFAULTS = {
     solar_cal_alpha: 'input_number.solar_calibrator_alpha',
     dhw_setpoint: 'input_number.domestic_hot_water_setpoint',
     dhw_volume: 'input_number.domestic_hot_water_volume',
-    eddi_boost_target: 'input_select.eddi_boost_target',
+    diverter_boost_target: '',
   },
   rooms: [
     { name: 'Lounge', entity: 'sensor.lounge_temperature_temperature' },
@@ -164,7 +163,7 @@ const ENTITY_FALLBACK_SUFFIXES = {
   solar_forecast_estimate: ['select.', ['_solar_forecast_estimate']],
   ev_automation_enable: ['switch.', ['_ev_automation_enable']],
   ev_display_control: ['switch.', ['_evcs_display_control']],
-  ev_allow_iog_solar: ['switch.', ['_ev_allow_solar_on_smart_tariff_car', '_ev_allow_solar_on_iog_car']],
+  ev_allow_smart_tariff_solar: ['switch.', ['_ev_allow_solar_on_smart_tariff_car', '_ev_allow_solar_on_iog_car']],
   ev_mode: ['select.', ['_ev_charge_mode']],
   ev_vehicle_override: ['select.', ['_ev_vehicle_selection']],
   ev_boost_amps: ['number.', ['_ev_boost_charge_current']],
@@ -175,7 +174,11 @@ const ENTITY_FALLBACK_SUFFIXES = {
   ev_status_sensor: ['sensor.', ['_ev_charging_status']],
   ev_detected_vehicle: ['sensor.', ['_ev_detected_vehicle']],
   ev_session_cost: ['sensor.', ['_ev_session_cost']],
-  ev_iog_smart_hours: ['sensor.', ['_ev_iog_smart_hours_used']],
+  ev_smart_slot_hours: ['sensor.', ['_ev_smart_slot_hours_used', '_ev_iog_smart_hours_used']],
+  dispatch_command: ['sensor.', ['_inverter_dispatch_command']],
+  inverter_grid_mode: ['select.', ['_inverter_grid_mode']],
+  battery_min_soc: ['select.', ['_battery_minimum_reserve_soc']],
+  diverter_boost_target: ['select.', ['_solar_diverter_boost_target']],
 };
 
 export const HOUR_NAMES = [
