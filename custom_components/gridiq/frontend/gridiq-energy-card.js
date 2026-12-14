@@ -1456,8 +1456,7 @@ export function registerEnergyCard(shared) {
         }
       `;
     }
-
-    _getSolarRemainingTodayKwh(pvDaily, forecastToday) {
+	_getSolarRemainingTodayKwh(pvDaily, forecastToday) {
       if (this._hass) {
         const remIds = this._getSolcastRemainingEntityIds();
         for (let i = 0; i < remIds.length; i++) {
@@ -1699,7 +1698,7 @@ export function registerEnergyCard(shared) {
         .filter((seg) => seg.kw >= 0.01)
         .map((seg) => {
           const pct = Math.max(3, (seg.kw / breakdown.barTotal) * 100);
-          return `<div class="demand-seg" style="width:${pct.toFixed(1)}%;background:${seg.color};" title="${seg.label}: ${seg.kw.toFixed(2)} kW"></div>`;
+          return `<div class="demand-seg" style="width:${pct.toFixed(1)}%;background:${seg.color};" title="${this._escHtml(seg.label)}: ${seg.kw.toFixed(2)} kW"></div>`;
         })
         .join('');
     }
@@ -1708,7 +1707,7 @@ export function registerEnergyCard(shared) {
       return breakdown.visibleLegend
         .map(
           (seg) =>
-            `<div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:${seg.color}"></i>${seg.label}</span><span class="demand-val">${this._formatDemandPartKw(seg.kw)}</span></div>`
+            `<div class="demand-row"><span class="demand-name"><i class="demand-dot" style="background:${seg.color}"></i>${this._escHtml(seg.label)}</span><span class="demand-val">${this._formatDemandPartKw(seg.kw)}</span></div>`
         )
         .join('');
     }
@@ -1859,7 +1858,7 @@ export function registerEnergyCard(shared) {
       if (this._getInverterBackend() === 'advisory') return '';
       const modeDesc =
         activeMode === 'Auto'
-          ? `GridIQ automating · ${activeStrat || 'Active Tariff Pairing'}`
+          ? `GridIQ automating · ${this._escHtml(activeStrat || 'Active Tariff Pairing')}`
           : activeMode === 'Force Charge'
             ? 'Manual override · force charging from grid to 100%'
             : activeMode === 'Force Export'
@@ -1871,13 +1870,13 @@ export function registerEnergyCard(shared) {
           <div class="vm-header">
             <div>
               <div class="vm-title">System Control Mode</div>
-              <div class="vm-sub">Active mode: <strong>${activeMode}</strong> · ${modeDesc}</div>
+              <div class="vm-sub">Active mode: <strong>${this._escHtml(activeMode)}</strong> · ${this._escHtml(modeDesc)}</div>
             </div>
           </div>
           <div class="vm-grid">
             ${ESS_MODE_TILES.map((m) => {
               const isActive = activeMode === m.value;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-ess-mode="${m.value}" data-tip="${m.tip}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${m.label}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-ess-mode="${this._escHtml(m.value)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
             }).join('')}
           </div>
         </div>
@@ -2188,7 +2187,7 @@ export function registerEnergyCard(shared) {
         return `
           <div class="cal-strip cal-strip-compact" style="cursor:default;">
             <span class="cal-compact-date">${dayStr.toUpperCase()}</span>
-            <span class="cal-compact-text">Next Free Energy: <strong>${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)}</strong>${extraStr} · ${capLabel}</span>
+            <span class="cal-compact-text">Next Free Energy: <strong>${fmtHM(nextFuture.st)}–${fmtHM(nextFuture.et)}</strong>${this._escHtml(extraStr)} · ${this._escHtml(capLabel)}</span>
           </div>
         `;
       }
@@ -2200,13 +2199,13 @@ export function registerEnergyCard(shared) {
       if (liveEv || isCalOn) {
         stripCls = 'cal-strip-live';
         const win = liveEv ? `${fmtHM(liveEv.st)}–${fmtHM(liveEv.et)}` : 'Active now';
-        titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? liveEv.title : 'Free Energy Session'}</span>`;
-        subText = `${win} · Auto-charging active (${capLabel})`;
+        titleHtml = `<span class="cal-live-dot"></span><span class="cyan">LIVE · ${liveEv ? this._escHtml(liveEv.title) : 'Free Energy Session'}</span>`;
+        subText = `${this._escHtml(win)} · Auto-charging active (${this._escHtml(capLabel)})`;
       } else {
         stripCls = 'cal-strip-today';
         const windowsStr = todayEvs.map((e) => `${fmtHM(e.st)}–${fmtHM(e.et)}`).join(' & ');
-        titleHtml = `<span class="blue">Today · Free Energy</span><span class="var-pill var-cyan">${windowsStr}</span>`;
-        subText = `GridIQ will pre-connect and charge automatically (${capLabel})`;
+        titleHtml = `<span class="blue">Today · Free Energy</span><span class="var-pill var-cyan">${this._escHtml(windowsStr)}</span>`;
+        subText = `GridIQ will pre-connect and charge automatically (${this._escHtml(capLabel)})`;
       }
 
       return `
@@ -2224,7 +2223,8 @@ export function registerEnergyCard(shared) {
         </div>
       `;
     }
-	// -------------------------------------------------------------------------
+
+    // -------------------------------------------------------------------------
     // SOLAR TAB: 7-DAY SOLCAST OUTLOOK
     // -------------------------------------------------------------------------
     _getSolcastWeekOutlook() {
@@ -2328,8 +2328,8 @@ export function registerEnergyCard(shared) {
           ? ` (P10–P90: ${d.p10.toFixed(1)}–${d.p90.toFixed(1)} kWh)`
           : '';
         const tipText = isToday
-          ? `Today (${d.dateShort}) — Forecast: ${d.kwh.toFixed(1)} kWh · Generated: ${pvDaily.toFixed(1)} kWh${remainingTodayKwh !== null ? ` · Remaining: ${remainingTodayKwh.toFixed(1)} kWh` : ''}${rangeTip}`
-          : `${d.label} ${d.dateShort} — Forecast: ${d.kwh.toFixed(1)} kWh${rangeTip}`;
+          ? `Today (${this._escHtml(d.dateShort)}) — Forecast: ${d.kwh.toFixed(1)} kWh · Generated: ${pvDaily.toFixed(1)} kWh${remainingTodayKwh !== null ? ` · Remaining: ${remainingTodayKwh.toFixed(1)} kWh` : ''}${this._escHtml(rangeTip)}`
+          : `${this._escHtml(d.label)} ${this._escHtml(d.dateShort)} — Forecast: ${d.kwh.toFixed(1)} kWh${this._escHtml(rangeTip)}`;
 
         let barBody = '';
         if (isToday) {
@@ -2350,8 +2350,8 @@ export function registerEnergyCard(shared) {
           <g>
             ${barBody}
             <text x="${cx.toFixed(1)}" y="${(topY - 5).toFixed(1)}" fill="${isPeak ? '#FFE082' : isToday ? '#FFC107' : 'rgba(255,255,255,0.85)'}" font-size="10.5" font-weight="700" text-anchor="middle">${d.kwh.toFixed(1)}</text>
-            <text x="${cx.toFixed(1)}" y="${H - 13}" fill="${isToday ? '#FFC107' : 'rgba(255,255,255,0.82)'}" font-size="10" font-weight="${isToday || isPeak ? '700' : '600'}" text-anchor="middle">${d.label}</text>
-            <text x="${cx.toFixed(1)}" y="${H - 3}" fill="rgba(255,255,255,0.42)" font-size="8.5" text-anchor="middle">${d.dateShort}</text>
+            <text x="${cx.toFixed(1)}" y="${H - 13}" fill="${isToday ? '#FFC107' : 'rgba(255,255,255,0.82)'}" font-size="10" font-weight="${isToday || isPeak ? '700' : '600'}" text-anchor="middle">${this._escHtml(d.label)}</text>
+            <text x="${cx.toFixed(1)}" y="${H - 3}" fill="rgba(255,255,255,0.42)" font-size="8.5" text-anchor="middle">${this._escHtml(d.dateShort)}</text>
           </g>
         `;
       }).join('');
@@ -2548,7 +2548,7 @@ export function registerEnergyCard(shared) {
         const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
         badgeHtml = `<span class="var-pill ${cls}">${lbl}: ${sign}${variance.deltaPct.toFixed(1)}% (${sign}${variance.deltaKwh.toFixed(1)} kWh)</span>`;
       } else if (selectedPlan && selectedPlan.carryover_note) {
-        badgeHtml = `<span class="var-pill var-cyan">${selectedPlan.carryover_note}</span>`;
+        badgeHtml = `<span class="var-pill var-cyan">${this._escHtml(selectedPlan.carryover_note)}</span>`;
       }
 
       const legendHtml = showActuals
@@ -2563,7 +2563,7 @@ export function registerEnergyCard(shared) {
           <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
         `;
 
-      const chartTitle = `${is48h ? '48-Hour' : '24-Hour'} Trajectory · ${selectedPlan.short_label || selectedPlan.label} (${horizon})`;
+      const chartTitle = `${is48h ? '48-Hour' : '24-Hour'} Trajectory · ${this._escHtml(selectedPlan.short_label || selectedPlan.label)} (${this._escHtml(horizon)})`;
 
       return `
         <div class="chart-card" style="margin-bottom:12px;">
@@ -2924,8 +2924,7 @@ export function registerEnergyCard(shared) {
       if (src === 'manual') return 'Manual Override';
       return 'Catalog Fallback';
     }
-
-    _renderRatesTab() {
+	_renderRatesTab() {
       const mode = this._ratesMode;
       const horizon = this._ratesHorizon;
       const isToday = horizon === 'Today';
@@ -2986,7 +2985,7 @@ export function registerEnergyCard(shared) {
 
         return `
           <div class="rate-row ${isNow ? 'rate-now' : ''} ${isPast ? 'rate-past' : ''} ${!s.confirmed ? 'rate-forecast' : ''}" title="${s.confirmed ? 'Confirmed rate' : 'Forecast / unconfirmed slot'}">
-            <span class="rate-time">${s.time}</span>
+            <span class="rate-time">${this._escHtml(s.time)}</span>
             <div class="rate-pill ${cls}"><span>${rateTxt}</span>${actBadge}</div>
           </div>
         `;
@@ -3001,12 +3000,12 @@ export function registerEnergyCard(shared) {
         ? `
           <div class="rates-pairing-bar">
             <select class="rates-pairing-select" data-rates-pairing aria-label="Tariff pairing for rates view">
-              ${summaries.map((s) => `<option value="${s.pairing_id}" ${s.pairing_id === selectedPlan.pairing_id ? 'selected' : ''}>${s.label}${s.is_active ? ' (Active)' : ''}</option>`).join('')}
+              ${summaries.map((s) => `<option value="${this._escHtml(s.pairing_id)}" ${s.pairing_id === selectedPlan.pairing_id ? 'selected' : ''}>${this._escHtml(s.label)}${s.is_active ? ' (Active)' : ''}</option>`).join('')}
             </select>
-            <span class="var-pill var-neutral">Region ${regionCode} · ${regionName}</span>
+            <span class="var-pill var-neutral">Region ${this._escHtml(regionCode)} · ${this._escHtml(regionName)}</span>
           </div>
         `
-        : `<div class="rates-pairing-bar"><span class="var-pill var-neutral">${selectedPlan.label}</span><span class="var-pill var-neutral">Region ${regionCode} · ${regionName}</span></div>`;
+        : `<div class="rates-pairing-bar"><span class="var-pill var-neutral">${this._escHtml(selectedPlan.label)}</span><span class="var-pill var-neutral">Region ${this._escHtml(regionCode)} · ${this._escHtml(regionName)}</span></div>`;
 
       return `
         ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
@@ -3028,8 +3027,8 @@ export function registerEnergyCard(shared) {
         </div>
 
         <div class="stats-grid-4">
-          <div class="stat-tile"><div class="stat-label">${isToday || horizon === '48h' ? 'CURRENT SLOT' : 'OPENING SLOT'}</div><div class="stat-val ${mode === 'export' ? 'green' : 'cyan'}">${currentSlot && currentSlot.rateP !== null ? `${currentSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${currentSlot ? `@ ${currentSlot.shortTime}` : 'Awaiting rates'}</div></div>
-          <div class="stat-tile"><div class="stat-label">${mode === 'export' ? 'PEAK EXPORT' : 'LOWEST IMPORT'}</div><div class="stat-val ${mode === 'export' ? 'purple' : 'green'}">${bestSlot ? `${bestSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${bestSlot ? `Best at <strong>${bestSlot.time}</strong>` : '—'}</div></div>
+          <div class="stat-tile"><div class="stat-label">${isToday || horizon === '48h' ? 'CURRENT SLOT' : 'OPENING SLOT'}</div><div class="stat-val ${mode === 'export' ? 'green' : 'cyan'}">${currentSlot && currentSlot.rateP !== null ? `${currentSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${currentSlot ? `@ ${this._escHtml(currentSlot.shortTime)}` : 'Awaiting rates'}</div></div>
+          <div class="stat-tile"><div class="stat-label">${mode === 'export' ? 'PEAK EXPORT' : 'LOWEST IMPORT'}</div><div class="stat-val ${mode === 'export' ? 'purple' : 'green'}">${bestSlot ? `${bestSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${bestSlot ? `Best at <strong>${this._escHtml(bestSlot.time)}</strong>` : '—'}</div></div>
           <div class="stat-tile"><div class="stat-label">${horizon === '48h' ? '48H AVERAGE' : 'DAY AVERAGE'}</div><div class="stat-val blue">${validSlots.length ? `${avgRate.toFixed(2)}p` : '—'}</div><div class="stat-sub">Across ${validSlots.length} half-hour slots</div></div>
           ${fourthTile}
         </div>
@@ -3150,10 +3149,10 @@ export function registerEnergyCard(shared) {
           <div class="live-left">
             <div class="hero-card">
               <div class="hero-top">
-                <div><div class="hero-eyebrow">SOLCAST ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${dampingStatus}</div></div>
+                <div><div class="hero-eyebrow">SOLCAST ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${this._escHtml(dampingStatus)}</div></div>
                 <div class="hero-pills"><div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'API Write ON' : 'Local Only'}</div></div>
               </div>
-              <div class="hero-footer" style="margin-top:12px;"><span>Forecast Poll: <strong>${pollLabel}</strong></span>${completedDays !== null ? `<span>History: <strong>${completedDays}d</strong></span>` : ''}</div>
+              <div class="hero-footer" style="margin-top:12px;"><span>Forecast Poll: <strong>${this._escHtml(pollLabel)}</strong></span>${completedDays !== null ? `<span>History: <strong>${this._escHtml(completedDays)}d</strong></span>` : ''}</div>
             </div>
 
             <div class="stats-grid">
@@ -3165,7 +3164,7 @@ export function registerEnergyCard(shared) {
             <div class="solar-controls-stack">
               <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
                 <label class="ctrl-label">Solar Forecast Estimate</label>
-                <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+                <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
               </div>
               <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
                 <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
@@ -3178,7 +3177,7 @@ export function registerEnergyCard(shared) {
                 <span class="act-lbl">Tune Solcast</span>
               </button>
             </div>
-            ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${String(lastUpdated)}</strong></span></div>` : ''}
+            ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${this._escHtml(lastUpdated)}</strong></span></div>` : ''}
           </div>
           <div class="live-right">${this._buildDampingFactorsSvg(factors)}${this._buildDampingChangesSvg(deltas)}</div>
         </div>
@@ -3230,7 +3229,7 @@ export function registerEnergyCard(shared) {
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here or select Auto to resume.</div></div></div>`);
       } else if (hwApplied === false && reasonCode !== 'advisory_only' && decisionSummary) {
-        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${decisionSummary}</div></div></div>`);
+        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
       }
       if (freeActive) {
         alerts.push(`<div class="alert alert-cyan"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Free Energy Session Active</div><div class="alert-sub">${freeCap > 0 ? `Capped import active (${freeCap.toFixed(1)} kWh ceiling)` : 'Uncapped full-speed charging'}</div></div></div>`);
@@ -3264,7 +3263,7 @@ export function registerEnergyCard(shared) {
         const impRaw = this._num('active_import_rate', 0);
         ledgerTipParts.push(`Import: ${(Math.abs(impRaw) > 0 && Math.abs(impRaw) < 1 ? impRaw * 100 : impRaw).toFixed(1)}p/kWh`);
       }
-      const ledgerTipAttr = ledgerTipParts.length ? ` data-tip="${ledgerTipParts.join(' · ')}"` : '';
+      const ledgerTipAttr = ledgerTipParts.length ? ` data-tip="${this._escHtml(ledgerTipParts.join(' · '))}"` : '';
 
       const activePairingLabel = String(
         this._attr('simulator_sensor', 'active_pairing_label', '') ||
@@ -3333,14 +3332,14 @@ export function registerEnergyCard(shared) {
           </div>
 
           <div class="stats-grid">
-            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${solarShimmer.tip}"` : ''}>
+            <div class="stat-tile${solarShimmer.active ? ' has-shimmer' : ''}" data-live="solar-tile"${this._formatShimmerStyleAttr(solarShimmer)}${solarShimmer.tip ? ` data-tip="${this._escHtml(solarShimmer.tip)}"` : ''}>
               <div class="shimmer-ring"><div class="shimmer-spinner" data-live="solar-spinner" style="--shim-delay:${solarShimmer.delaySec.toFixed(3)}s;"></div></div>
               <div class="stat-label">SOLAR</div>
               <div class="stat-val amber" data-live="solar-val">${this._formatPower(pvKw, 'kW')}</div>
               <div class="demand-bar" data-live="solar-bar">${this._renderSolarBarHtml(solar)}</div>
               <div class="demand-legend" data-live="solar-sub">${this._renderSolarLegendHtml(solar)}</div>
             </div>
-            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${demandShimmer.tip}"` : ''}>
+            <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${this._escHtml(demandShimmer.tip)}"` : ''}>
               <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
               <div class="stat-label">TOTAL DEMAND</div>
               <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
@@ -3363,7 +3362,7 @@ export function registerEnergyCard(shared) {
 
           <div class="brain-card" data-nav="agenda">
             <div class="brain-icon">🧠</div>
-            <div class="brain-text"><div class="brain-title" data-live="brain-title">${brain.headline}</div><div class="brain-sub" data-live="brain-sub">${brain.subline}</div></div>
+            <div class="brain-text"><div class="brain-title" data-live="brain-title">${this._escHtml(brain.headline)}</div><div class="brain-sub" data-live="brain-sub">${this._escHtml(brain.subline)}</div></div>
             <div class="brain-arrow">›</div>
           </div>
 
@@ -3434,13 +3433,13 @@ export function registerEnergyCard(shared) {
             }
 
             const carryHtml = horizon === 'Today' && s.carryover_note
-              ? `<div class="tc-carry">${s.carryover_note}</div>`
+              ? `<div class="tc-carry">${this._escHtml(s.carryover_note)}</div>`
               : '';
 
             return `
-              <button type="button" class="tariff-card ${isBest ? 'tc-best' : ''} ${isSel ? 'tc-selected' : ''}" data-pairing-id="${s.pairing_id}" data-tip="Click to inspect the ${horizon} battery trajectory and slot plan for ${s.label}.">
+              <button type="button" class="tariff-card ${isBest ? 'tc-best' : ''} ${isSel ? 'tc-selected' : ''}" data-pairing-id="${this._escHtml(s.pairing_id)}" data-tip="Click to inspect the ${this._escHtml(horizon)} battery trajectory and slot plan for ${this._escHtml(s.label)}.">
                 <div class="tc-top">
-                  <div class="tc-name">${s.label}</div>
+                  <div class="tc-name">${this._escHtml(s.label)}</div>
                   <div class="tc-badges">
                     ${isAct ? '<span class="tc-pill tc-pill-active">Active</span>' : ''}
                     ${isBest ? '<span class="tc-pill tc-pill-best">Best</span>' : ''}
@@ -3479,7 +3478,7 @@ export function registerEnergyCard(shared) {
             let prefixDivider = '';
             if (isViewingActive && !isTomorrow && !dividerInserted && !isActual && actualSlotsUsed > 0) {
               dividerInserted = true;
-              prefixDivider += `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live 48h DP Forecast from ${lastCalc} ▼</td></tr>`;
+              prefixDivider += `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live 48h DP Forecast from ${this._escHtml(lastCalc)} ▼</td></tr>`;
             }
             if (is48h && r._dayTag === 'Tomorrow' && !tomorrowDividerInserted) {
               tomorrowDividerInserted = true;
@@ -3526,15 +3525,15 @@ export function registerEnergyCard(shared) {
             const reasonTxt = r.reason ? String(r.reason) : '';
             const rowKey = `${horizon}_${selectedId}_${r.time}`;
             const isSelected = this._agendaSelectedIdx === rowKey;
-            const actTitle = reasonTxt ? ` title="${reasonTxt.replace(/"/g, '&quot;')}"` : '';
+            const actTitle = reasonTxt ? ` title="${this._escHtml(reasonTxt)}"` : '';
             const detailRow = isSelected && reasonTxt
-              ? `<tr class="row-why-banner"><td colspan="8">💡 ${reasonTxt}</td></tr>`
+              ? `<tr class="row-why-banner"><td colspan="8">💡 ${this._escHtml(reasonTxt)}</td></tr>`
               : '';
 
             const isUnconfirmed = (isCharge && r.confirmed_imp === false) || (!isCharge && r.confirmed_exp === false);
             const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}${isUnconfirmed ? '<span class="est-tag">EST</span>' : ''}`;
 
-            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${rowKey}"${actTitle}><td class="mono">${timeStr}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${meta.label}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${actLabel}</strong></td><td>${r.soc}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
+            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(meta.label)}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${horizon}.</td></tr>`;
 
@@ -3551,7 +3550,7 @@ export function registerEnergyCard(shared) {
             <button class="seg-btn ${horizon === 'Tomorrow' ? 'active' : ''}" data-horizon="Tomorrow">Tomorrow</button>
             <button class="seg-btn ${horizon === '48h' ? 'active' : ''}" data-horizon="48h">48h</button>
           </div>
-          <span class="agenda-freshness">DNO <strong>${regionCode}</strong> · Updated <strong>${lastCalc}</strong>${meteredSuffix}</span>
+          <span class="agenda-freshness">DNO <strong>${this._escHtml(regionCode)}</strong> · Updated <strong>${this._escHtml(lastCalc)}</strong>${this._escHtml(meteredSuffix)}</span>
         </div>
 
         ${this._buildTrajectorySvg(variance, horizon, selectedPlan)}
@@ -3666,11 +3665,11 @@ export function registerEnergyCard(shared) {
       const hwOverrideHtml = supportsIsland
         ? `
         <div class="vm-card">
-          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${victronMode}</strong> · Live VE.Bus: <strong>${liveVebusText}</strong> · ESS Min SoC: <strong>${essMinSoc}</strong> · Manual VE.Bus tap pauses Auto</div></div></div>
+          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${this._escHtml(victronMode)}</strong> · Live VE.Bus: <strong>${this._escHtml(liveVebusText)}</strong> · ESS Min SoC: <strong>${this._escHtml(essMinSoc)}</strong> · Manual VE.Bus tap pauses Auto</div></div></div>
           <div class="vm-grid">
             ${victronModes.map((m) => {
               const isActive = victronMode === m.opt;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${m.opt}" data-tip="${m.tip}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${m.label}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${this._escHtml(m.opt)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
             }).join('')}
           </div>
           ${hasEssMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Select Stop on Live tab to hold a manual storm-prep reserve.">
@@ -3678,7 +3677,7 @@ export function registerEnergyCard(shared) {
               <div class="vm-soc-title"><span>Victron ESS Minimum SoC (Reg 2901)</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
               <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher stopped — chosen 5% hardware floor is held until Auto is resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Tap Stop to lock a manual 5% floor.'}</div>
             </div>
-            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === essMinSoc ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
           </div>` : ''}
         </div>
         `
@@ -3689,7 +3688,7 @@ export function registerEnergyCard(shared) {
               <div class="vm-soc-title"><span>Battery Minimum Reserve SoC Override</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
               <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher stopped — chosen hardware reserve SoC is held until Auto is resumed.' : 'Managed automatically by GridIQ. Tap Stop to lock a manual reserve floor.'}</div>
             </div>
-            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Battery Minimum Reserve SoC">${essMinSocOptions.map((opt) => `<option value="${opt}" ${opt === essMinSoc ? 'selected' : ''}>${opt}</option>`).join('')}</select></div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Battery Minimum Reserve SoC">${essMinSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === essMinSoc ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
           </div>
         </div>
         ` : '');
@@ -3758,11 +3757,11 @@ export function registerEnergyCard(shared) {
           ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
           <div class="ctrl-box no-mb">
             <label class="ctrl-label">Active Tariff Pairing</label>
-            <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${opt}" ${opt === currentStrat ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+            <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === currentStrat ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
           <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
             <label class="ctrl-label">Solar Forecast Estimate</label>
-            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
         </div>
 
@@ -3783,7 +3782,7 @@ export function registerEnergyCard(shared) {
           <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
             <div class="stat-label">LEARNED USABLE CAPACITY</div>
             <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
-            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${segDir}` : ''}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
           </div>
           <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
             <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
@@ -3842,7 +3841,7 @@ export function registerEnergyCard(shared) {
           <style>${this._sharedStyles()}${this._demandTileStyles()}</style>
           <div class="card">
             <div class="header">
-              <div class="brand"><div class="brand-badge">IQ</div><span>${title}</span></div>
+              <div class="brand"><div class="brand-badge">IQ</div><span>${this._escHtml(title)}</span></div>
               <div class="tabs">
                 <button class="tab-btn" data-tab="live">Live</button>
                 <button class="tab-btn" data-tab="agenda">Agenda</button>
