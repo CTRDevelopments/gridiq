@@ -330,6 +330,12 @@ class BaseInverterAdapter(ABC):
             return round(float(val), 1)
         return None
 
+    def format_dispatch_display(
+        self, intent: InverterIntent, target_export_w: int
+    ) -> str:
+        """Return adapter-specific display string for the dispatch register sensor."""
+        return str(intent.intent.value)
+
     @abstractmethod
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return ordered shared Config Flow field keys applicable to this inverter."""
