@@ -425,6 +425,22 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             hass, entity_id, round(power_kw, 3), tolerance=0.05
         )
 
+    async def _async_restore_raw_limit(
+        self,
+        hass: HomeAssistant,
+        entity_id: str | None,
+        saved_raw_value: float | None,
+    ) -> tuple[bool, bool]:
+        """Restore a previously saved raw numeric power/current limit entity value."""
+        if not entity_id or saved_raw_value is None:
+            return False, False
+        st = hass.states.get(entity_id)
+        unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+        tol = 5.0 if unit == "w" else 0.05
+        return await self._async_set_number(
+            hass, entity_id, float(saved_raw_value), tolerance=tol
+        )
+
     def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
         """Return True if at least one writable control entity is configured."""
         return any(
@@ -475,6 +491,13 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         async def _apply_mode(target_intent: InverterIntentType) -> bool:
             if not work_mode_eid:
                 return False
+            if target_intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode:
+                ok, _ = await self._async_set_select(
+                    hass, work_mode_eid, intent.restore_work_mode
+                )
+                if ok:
+                    actions.append(f"mode={intent.restore_work_mode}")
+                    return True
             opt = self._resolve_mode_option(hass, config, work_mode_eid, target_intent)
             if not opt:
                 return False
@@ -494,6 +517,26 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
                 actions.append(f"min_soc={int(round(soc_pct))}%")
             return ok
 
+        async def _restore_charge_limit() -> bool:
+            if not chg_pwr_eid or intent.restore_charge_limit is None:
+                return False
+            ok, changed = await self._async_restore_raw_limit(
+                hass, chg_pwr_eid, intent.restore_charge_limit
+            )
+            if ok and changed:
+                actions.append(f"charge_limit_restored={intent.restore_charge_limit:g}")
+            return ok
+
+        async def _restore_discharge_limit() -> bool:
+            if not dis_pwr_eid or intent.restore_discharge_limit is None:
+                return False
+            ok, changed = await self._async_restore_raw_limit(
+                hass, dis_pwr_eid, intent.restore_discharge_limit
+            )
+            if ok and changed:
+                actions.append(f"discharge_limit_restored={intent.restore_discharge_limit:g}")
+            return ok
+
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if force_chg_sw:
                 ok, _ = await self._async_set_switch(hass, force_chg_sw, False)
@@ -501,6 +544,8 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             if force_dis_sw:
                 ok, _ = await self._async_set_switch(hass, force_dis_sw, False)
                 any_ok = any_ok or ok
+            any_ok = await _restore_charge_limit() or any_ok
+            any_ok = await _restore_discharge_limit() or any_ok
             any_ok = await _apply_mode(intent.intent) or any_ok
             any_ok = await _apply_min_soc(intent.target_soc_pct) or any_ok
             summary = intent.reason or (
@@ -520,6 +565,8 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             if force_dis_sw:
                 ok, _ = await self._async_set_switch(hass, force_dis_sw, False)
                 any_ok = any_ok or ok
+            await _restore_charge_limit()
+            await _restore_discharge_limit()
             mode_ok = await _apply_mode(InverterIntentType.HOLD_BATTERY)
             soc_ok = await _apply_min_soc(intent.target_soc_pct)
             any_ok = mode_ok or soc_ok
@@ -542,13 +589,18 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         if intent.intent == InverterIntentType.FORCE_CHARGE:
             if force_dis_sw:
                 await self._async_set_switch(hass, force_dis_sw, False)
-            if chg_pwr_eid and intent.target_power_kw > 0:
-                ok, _ = await self._async_write_power_number(
-                    hass, chg_pwr_eid, intent.target_power_kw
-                )
-                if ok:
-                    actions.append(f"charge={intent.target_power_kw:.2f}kW")
-                    any_ok = True
+            await _restore_discharge_limit()
+            if chg_pwr_eid:
+                if intent.target_power_kw is not None and intent.target_power_kw > 0:
+                    ok, _ = await self._async_write_power_number(
+                        hass, chg_pwr_eid, intent.target_power_kw
+                    )
+                    if ok:
+                        actions.append(f"charge={intent.target_power_kw:.2f}kW")
+                        any_ok = True
+                else:
+                    # Full-rate charge: restore saved baseline limit instead of writing 0
+                    any_ok = await _restore_charge_limit() or any_ok
             any_ok = await _apply_mode(InverterIntentType.FORCE_CHARGE) or any_ok
             if force_chg_sw:
                 ok, _ = await self._async_set_switch(hass, force_chg_sw, True)
@@ -574,14 +626,18 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         if intent.intent == InverterIntentType.FORCE_EXPORT:
             if force_chg_sw:
                 await self._async_set_switch(hass, force_chg_sw, False)
+            await _restore_charge_limit()
             any_ok = await _apply_min_soc(intent.target_soc_pct) or any_ok
-            if dis_pwr_eid and intent.target_power_kw > 0:
-                ok, _ = await self._async_write_power_number(
-                    hass, dis_pwr_eid, intent.target_power_kw
-                )
-                if ok:
-                    actions.append(f"export={intent.target_power_kw:.2f}kW")
-                    any_ok = True
+            if dis_pwr_eid:
+                if intent.target_power_kw is not None and intent.target_power_kw > 0:
+                    ok, _ = await self._async_write_power_number(
+                        hass, dis_pwr_eid, intent.target_power_kw
+                    )
+                    if ok:
+                        actions.append(f"export={intent.target_power_kw:.2f}kW")
+                        any_ok = True
+                else:
+                    any_ok = await _restore_discharge_limit() or any_ok
             any_ok = await _apply_mode(InverterIntentType.FORCE_EXPORT) or any_ok
             if force_dis_sw:
                 ok, _ = await self._async_set_switch(hass, force_dis_sw, True)
