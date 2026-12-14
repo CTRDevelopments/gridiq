@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .adapters.registry import resolve_inverter_adapter
+from .adapters.registry import resolve_heatpump_adapter, resolve_inverter_adapter
 from .adapters.tariffs import (
     DEFAULT_ACTIVE_TARIFF_PAIRING,
     TARIFF_PAIRINGS,
@@ -65,6 +65,7 @@ class GridIQSelectDescription(SelectEntityDescription):
     requires_ev: bool = False
     requires_island_mode: bool = False
     requires_min_soc_write: bool = False
+    requires_diverter: bool = False
     trigger_dispatch: bool = False
     trigger_ev: bool = False
     trigger_thermal: bool = False
@@ -98,20 +99,20 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         default_option="P50 (Expected)",
     ),
     GridIQSelectDescription(
-        key="victron_mode",
-        name="Victron Inverter Mode",
+        key="inverter_grid_mode",
+        name="Inverter Grid Mode",
         icon="mdi:power-plug",
         options=["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"],
-        control_key="victron_mode",
+        control_key="inverter_grid_mode",
         default_option="3 - On",
         requires_island_mode=True,
     ),
     GridIQSelectDescription(
-        key="ess_min_soc",
-        name="Victron ESS Minimum SoC",
+        key="battery_min_soc",
+        name="Battery Minimum Reserve SoC",
         icon="mdi:battery-lock",
         options=ESS_MIN_SOC_OPTIONS,
-        control_key="ess_min_soc",
+        control_key="battery_min_soc",
         default_option="10%",
         requires_min_soc_write=True,
     ),
@@ -167,13 +168,14 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         trigger_thermal=True,
     ),
     GridIQSelectDescription(
-        key="eddi_boost_target",
-        name="Eddi Boost Heater Element",
+        key="diverter_boost_target",
+        name="Solar Diverter Boost Target",
         icon="mdi:water-boiler",
         options=["Heater 1", "Heater 2"],
-        control_key="eddi_boost_target",
+        control_key="diverter_boost_target",
         default_option="Heater 1",
         requires_hp=True,
+        requires_diverter=True,
     ),
 )
 
@@ -216,6 +218,9 @@ async def async_setup_entry(
     """Set up GridIQ select entities."""
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     inv_caps = resolve_inverter_adapter(coordinator.config).capabilities
+    hp_caps = resolve_heatpump_adapter(coordinator.config).effective_capabilities(
+        coordinator.config
+    )
 
     entities = [
         GridIQSelect(coordinator, desc)
@@ -224,6 +229,7 @@ async def async_setup_entry(
         and (not desc.requires_ev or coordinator.ev_enabled)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
         and (not desc.requires_min_soc_write or inv_caps.supports_min_soc_write)
+        and (not desc.requires_diverter or hp_caps.supports_diverter_boost)
     ]
     async_add_entities(entities)
 
@@ -243,8 +249,6 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
-        if description.key == "ess_min_soc" and not coordinator.supports_island_mode:
-            self._attr_name = "Battery Minimum Reserve SoC"
         self._fallback_option = str(
             coordinator.controls.get(description.control_key, description.default_option)
         )
@@ -414,19 +418,19 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             await self.coordinator.async_run_tariff_simulation()
             return
 
-        if self.entity_description.key == "victron_mode":
+        if self.entity_description.key == "inverter_grid_mode":
             if not self.coordinator.supports_island_mode:
                 return
             try:
                 mode_int = int(option.split("-", 1)[0].strip())
             except (ValueError, IndexError):
                 return
-            from .engines.dispatcher import async_write_manual_vebus_mode
+            from .engines.dispatcher import async_write_manual_grid_mode
 
-            await async_write_manual_vebus_mode(self.coordinator, mode_int)
+            await async_write_manual_grid_mode(self.coordinator, mode_int)
             return
 
-        if self.entity_description.key == "ess_min_soc":
+        if self.entity_description.key == "battery_min_soc":
             try:
                 soc_pct = float(option.replace("%", "").strip())
             except ValueError:
