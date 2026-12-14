@@ -284,6 +284,44 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         await super().async_added_to_hass()
         opts = self.options
 
+        if self.entity_description.key == "ess_mode":
+            d_state = self.coordinator.storage.get_dispatch_state()
+            if d_state.get("persisted"):
+                saved_mode = str(d_state.get("ess_mode") or "Auto")
+                if saved_mode in opts:
+                    self._fallback_option = saved_mode
+                self.coordinator.controls["ess_mode"] = self._fallback_option
+                self.coordinator.controls["dispatcher_enable"] = (
+                    self._fallback_option != "Stop"
+                )
+                return
+
+            last_state = await self.async_get_last_state()
+            if last_state is not None and last_state.state in opts:
+                self._fallback_option = last_state.state
+            elif not self.coordinator.controls.get("dispatcher_enable", True):
+                self._fallback_option = "Stop"
+            elif self._fallback_option not in opts and opts:
+                self._fallback_option = opts[0]
+
+            # Respect dispatcher=off if switch restored first
+            if not self.coordinator.controls.get("dispatcher_enable", True):
+                self._fallback_option = "Stop"
+
+            self.coordinator.controls["ess_mode"] = self._fallback_option
+            if self._fallback_option == "Stop":
+                self.coordinator.controls["dispatcher_enable"] = False
+                self.coordinator._kill_switch_parked = True
+                self.coordinator.storage.update_dispatch_state(
+                    dispatcher_enable=False,
+                    ess_mode="Stop",
+                    kill_switch_parked=True,
+                )
+                await self.coordinator.storage.async_save()
+            else:
+                self.coordinator.controls["dispatcher_enable"] = True
+            return
+
         if self.entity_description.key == "tariff_strategy":
             configured_pid = (
                 self.coordinator.entry.options.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -317,11 +355,6 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             restored_pid = _LABEL_TO_PAIRING_ID.get(self._fallback_option)
             if restored_pid:
                 self.coordinator.controls["active_tariff_pairing_override"] = restored_pid
-        if self.entity_description.key == "ess_mode":
-            if self._fallback_option == "Stop":
-                self.coordinator.controls["dispatcher_enable"] = False
-            else:
-                self.coordinator.controls["dispatcher_enable"] = True
         if self.entity_description.key == "heatpump_model":
             self._apply_heatpump_profile_specs(self._fallback_option)
 
@@ -333,8 +366,21 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         if self.entity_description.key == "ess_mode":
             if option == "Stop":
                 self.coordinator.controls["dispatcher_enable"] = False
+                self.coordinator.storage.update_dispatch_state(
+                    dispatcher_enable=False,
+                    ess_mode="Stop",
+                )
             else:
                 self.coordinator.controls["dispatcher_enable"] = True
+                self.coordinator._kill_switch_parked = False
+                self.coordinator._manual_override_note = ""
+                self.coordinator.storage.update_dispatch_state(
+                    dispatcher_enable=True,
+                    ess_mode=option,
+                    kill_switch_parked=False,
+                    manual_override_note="",
+                )
+            await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
 
