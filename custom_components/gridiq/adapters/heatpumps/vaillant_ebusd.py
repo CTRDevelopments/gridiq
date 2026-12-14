@@ -222,10 +222,31 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 await self._async_mqtt_publish(
                     hass, f"{prefix}/bai/SetModeOverride", "auto"
                 )
+                if intent.restore_hvac_mode:
+                    mode_payload = str(intent.restore_hvac_mode).strip().lower()
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/720/Hc1ManualOPMode/set", mode_payload
+                    )
+                if intent.target_temp_c is not None:
+                    room_val = max(5.0, min(30.0, round(float(intent.target_temp_c), 1)))
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/720/Hc1DayTemp/set", f"{room_val:.1f}"
+                    )
+                if intent.restore_flow_temp_c is not None:
+                    flow_val = max(15.0, min(60.0, round(float(intent.restore_flow_temp_c), 1)))
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/bai/FlowTempDesired/set", f"{flow_val:.1f}"
+                    )
+                if intent.restore_heating_curve is not None:
+                    curve_val = max(0.1, min(1.5, round(float(intent.restore_heating_curve), 2)))
+                    await self._async_mqtt_publish(
+                        hass, f"{prefix}/720/Hc1HeatCurve/set", f"{curve_val:.2f}"
+                    )
                 return DispatchOutcome(
                     applied=True,
                     reason_code="ebusd_auto_resumed",
-                    decision_summary=intent.reason or "Returned Vaillant flow control to Auto.",
+                    decision_summary=intent.reason
+                    or "Returned Vaillant heat pump to saved automatic settings.",
                 )
 
             if intent.intent == HeatPumpIntentType.PAUSE_HEATING:
