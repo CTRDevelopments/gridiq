@@ -1059,8 +1059,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, *, is_removal: bool = False
     ) -> None:
         """Restore saved inverter and heat pump baselines on unload or integration removal."""
-        # Never overwrite a user's manual Stop / storm-prep override during routine reload/shutdown
-        if is_removal or not self._kill_switch_parked:
+        # Never overwrite a user's manual Stop / storm-prep override during reload or removal
+        if not self._kill_switch_parked:
             try:
                 from .engines.dispatcher import async_restore_inverter_baseline
 
@@ -1068,6 +1068,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self,
                     reason="GridIQ Removed" if is_removal else "GridIQ Unloaded",
                     clear_baseline=is_removal,
+                    only_modified=True,
                 )
             except ImportError:
                 _LOGGER.debug("Inverter restore hook not yet installed")
