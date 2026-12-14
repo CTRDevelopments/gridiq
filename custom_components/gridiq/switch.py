@@ -231,7 +231,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
 
     @property
     def is_on(self) -> bool | None:
-        """Keep EVCS Display Control synced with live Modbus Reg 5050 read-back."""
+        """Keep live switches synced with coordinator control state."""
         if (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
@@ -241,6 +241,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             if live_disp is not None:
                 self._attr_is_on = live_disp
                 self.coordinator.controls["ev_display_control"] = live_disp
+        elif self.entity_description.key == "dispatcher":
+            self._attr_is_on = bool(
+                self.coordinator.controls.get("dispatcher_enable", self._attr_is_on)
+            )
         return self._attr_is_on
 
     async def async_added_to_hass(self) -> None:
@@ -255,6 +259,28 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 self._attr_is_on = live_disp
                 self.coordinator.controls["ev_display_control"] = live_disp
                 return
+
+        if self.entity_description.key == "dispatcher":
+            d_state = self.coordinator.storage.get_dispatch_state()
+            if d_state.get("persisted"):
+                self._attr_is_on = bool(d_state.get("dispatcher_enable", True))
+                self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
+                return
+            last_state = await self.async_get_last_state()
+            if last_state is not None:
+                self._attr_is_on = last_state.state == STATE_ON
+                self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
+                if not self._attr_is_on:
+                    # Upgrade safety: already stopped before restart -> stay parked without writing
+                    self.coordinator.controls["ess_mode"] = "Stop"
+                    self.coordinator._kill_switch_parked = True
+                    self.coordinator.storage.update_dispatch_state(
+                        dispatcher_enable=False,
+                        ess_mode="Stop",
+                        kill_switch_parked=True,
+                    )
+                    await self.coordinator.storage.async_save()
+            return
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
@@ -281,7 +307,19 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self._attr_is_on = True
         self.coordinator.controls[self.entity_description.control_key] = True
 
-        if (
+        if self.entity_description.key == "dispatcher":
+            if str(self.coordinator.controls.get("ess_mode", "Auto")) == "Stop":
+                self.coordinator.controls["ess_mode"] = "Auto"
+            self.coordinator._kill_switch_parked = False
+            self.coordinator._manual_override_note = ""
+            self.coordinator.storage.update_dispatch_state(
+                dispatcher_enable=True,
+                ess_mode=str(self.coordinator.controls.get("ess_mode", "Auto")),
+                kill_switch_parked=False,
+                manual_override_note="",
+            )
+            await self.coordinator.storage.async_save()
+        elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
         ):
@@ -289,14 +327,31 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await write_evcs_display_control(self.coordinator, True)
 
         self.async_write_ha_state()
+
+        if self.entity_description.key == "mpc_master_switch":
+            await self.coordinator.async_run_mpc_loop()
+            return
+
         await self._async_apply_post_toggle()
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
+        was_on = bool(
+            self.coordinator.controls.get(
+                self.entity_description.control_key, self._attr_is_on
+            )
+        )
         self._attr_is_on = False
         self.coordinator.controls[self.entity_description.control_key] = False
 
-        if (
+        if self.entity_description.key == "dispatcher":
+            self.coordinator.controls["ess_mode"] = "Stop"
+            self.coordinator.storage.update_dispatch_state(
+                dispatcher_enable=False,
+                ess_mode="Stop",
+            )
+            await self.coordinator.storage.async_save()
+        elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
         ):
@@ -311,4 +366,17 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self.coordinator.controls["ev_display_control"] = True
 
         self.async_write_ha_state()
+
+        if self.entity_description.key == "mpc_master_switch":
+            if was_on or self.coordinator.storage.get_heatpump_baseline().get("mpc_has_written"):
+                await self.coordinator.async_handback_mpc()
+            return
+
+        if (
+            self.entity_description.key == "thermal_decay_armed"
+            and self.coordinator.storage.get_calibration_test().get("active")
+        ):
+            await self.coordinator.async_cancel_calibration_test(reason="disarmed")
+            return
+
         await self._async_apply_post_toggle()
