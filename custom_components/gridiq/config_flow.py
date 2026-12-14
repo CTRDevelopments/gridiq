@@ -60,7 +60,9 @@ from .const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_DIVERTER_BOOST_ENTITY,
+    CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
+    CONF_EBUSD_ROOM_SETPOINT_ENTITY,
     CONF_EDDI_POWER,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_EV,
@@ -663,6 +665,7 @@ def _unified_inverter_schema(
                         min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
                     )
                 ),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["sensor", "number", "input_number"]),
                 _opt(CONF_GRID_SWITCH_POSITION): _entity_sel("sensor"),
             }
         )
@@ -1001,11 +1004,29 @@ def _thermal_schema(
     )
 
     if hp_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
-        schema[
-            vol.Optional(
-                CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
-            )
-        ] = selector.TextSelector()
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EBUSD_OPERATING_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EBUSD_OPERATING_MODE_ENTITY),
+                ): _entity_sel(["select", "sensor"]),
+                vol.Optional(
+                    CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EBUSD_ROOM_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+                vol.Optional(
+                    CONF_HP_HEATING_CURVE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_HEATING_CURVE_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+            }
+        )
     elif hp_backend == HEATPUMP_BACKEND_GENERIC:
         schema.update(
             {
@@ -1968,6 +1989,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             if prev_backend == INVERTER_BACKEND_VICTRON_GX:
                 visible_optional.extend(_REQUIRED_GX_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_MODBUS:
+                visible_optional.append(CONF_MIN_SOC_ENTITY)
             elif prev_backend == INVERTER_BACKEND_SOLAX_MODBUS:
                 visible_optional.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:
@@ -2208,7 +2231,15 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_DHW_CYLINDER_TEMP,
             ]
             if prev_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
-                visible_optional.append(CONF_EBUSD_PREFIX)
+                visible_optional.extend(
+                    (
+                        CONF_EBUSD_PREFIX,
+                        CONF_EBUSD_OPERATING_MODE_ENTITY,
+                        CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_HEATING_CURVE_ENTITY,
+                    )
+                )
             elif prev_backend == HEATPUMP_BACKEND_GENERIC:
                 visible_optional.extend(
                     (
