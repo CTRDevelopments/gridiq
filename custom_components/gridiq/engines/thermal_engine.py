@@ -18,6 +18,9 @@ from ..adapters.base import (
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_HEAT_PUMP_POWER,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OFFPEAK_SCHEDULE,
@@ -25,6 +28,7 @@ from ..const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_DESIGN_HTC,
     DEFAULT_HEATPUMP_MODEL,
+    HEATPUMP_BACKEND_VAILLANT_EBUSD,
 )
 from .heatpump_profiles import (
     get_heatpump_profile,
@@ -42,6 +46,11 @@ if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+_DECAY_TEST_MAX_HOURS = 10.0
+_DECAY_TEST_DEFAULT_HOURS = 8.0
+_STEP_TEST_DURATION_HOURS = 2.0
+_EMITTER_TEST_DURATION_HOURS = 2.0
 
 
 def _fallback_solar_gain(hour: int, condition: str) -> float:
@@ -112,6 +121,101 @@ def _read_weather_temp(
         return float(raw)
     except (ValueError, TypeError):
         return None
+
+
+def _read_float_state(coordinator: GridIQCoordinator, entity_id: str | None) -> float | None:
+    """Safely read a numeric entity state or return None."""
+    if not entity_id:
+        return None
+    st = coordinator.hass.states.get(entity_id)
+    if st is None or st.state in ("unknown", "unavailable", "", None):
+        return None
+    try:
+        return float(str(st.state).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+def _snapshot_live_heatpump_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Capture the heat pump's current mode, setpoint, flow target, and curve before writing."""
+    cfg = coordinator.config
+    hass = coordinator.hass
+    adapter = resolve_heatpump_adapter(cfg)
+
+    snap: dict[str, Any] = {
+        "original_hvac_mode": None,
+        "original_target_temp": None,
+        "original_flow_setpoint": None,
+        "original_heating_curve": None,
+    }
+
+    clim_eid = str(cfg.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
+    if clim_eid:
+        st = hass.states.get(clim_eid)
+        if st is not None:
+            if st.state not in ("unknown", "unavailable", ""):
+                snap["original_hvac_mode"] = str(st.state)
+            raw_t = st.attributes.get("temperature")
+            if raw_t is not None:
+                try:
+                    snap["original_target_temp"] = round(float(raw_t), 1)
+                except (ValueError, TypeError):
+                    pass
+
+    flow_eid = str(cfg.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
+    if flow_eid:
+        st_f = hass.states.get(flow_eid)
+        if st_f is not None:
+            raw_f = (
+                st_f.attributes.get("temperature")
+                if flow_eid.startswith("climate.")
+                else st_f.state
+            )
+            if raw_f not in (None, "unknown", "unavailable", ""):
+                try:
+                    snap["original_flow_setpoint"] = round(float(raw_f), 1)
+                except (ValueError, TypeError):
+                    pass
+
+    curve_eid = str(cfg.get(CONF_HP_HEATING_CURVE_ENTITY) or "").strip()
+    if curve_eid:
+        val_c = _read_float_state(coordinator, curve_eid)
+        if val_c is not None:
+            snap["original_heating_curve"] = round(val_c, 2)
+
+    # For Vaillant eBUSd, also look for companion eBUSd room/mode/flow entities if present
+    if adapter.adapter_id == HEATPUMP_BACKEND_VAILLANT_EBUSD:
+        if snap["original_hvac_mode"] is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and ("hc1manualopmode" in low or "hc1opmode" in low):
+                    if st.state not in ("unknown", "unavailable", ""):
+                        snap["original_hvac_mode"] = str(st.state)
+                        break
+        if snap["original_hvac_mode"] is None:
+            snap["original_hvac_mode"] = "auto"
+
+        if snap["original_target_temp"] is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and "hc1daytemp" in low:
+                    try:
+                        snap["original_target_temp"] = round(float(st.state), 1)
+                        break
+                    except (ValueError, TypeError):
+                        pass
+
+        if snap["original_flow_setpoint"] is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and "flowtempdesired" in low:
+                    try:
+                        snap["original_flow_setpoint"] = round(float(st.state), 1)
+                        break
+                    except (ValueError, TypeError):
+                        pass
+
+    return snap
 
 
 def _build_sensor_fidelity(
@@ -488,6 +592,43 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     }
 
 
+async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
+    """One-shot handback restoring saved heat pump settings when MPC is turned off or unloaded."""
+    baseline = coordinator.storage.get_heatpump_baseline()
+    if not baseline.get("mpc_has_written"):
+        return
+
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    if not caps.is_advisory_only:
+        outcome = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.RESUME_AUTO,
+                target_temp_c=baseline.get("original_target_temp"),
+                restore_hvac_mode=baseline.get("original_hvac_mode"),
+                restore_flow_temp_c=baseline.get("original_flow_setpoint"),
+                restore_heating_curve=baseline.get("original_heating_curve"),
+                reason="MPC switched off — restored saved heat pump settings.",
+            ),
+        )
+        _LOGGER.info(
+            "GridIQ MPC handback complete (%s): %s",
+            adapter.adapter_id,
+            outcome.decision_summary,
+        )
+
+    coordinator.storage.clear_heatpump_baseline()
+    await coordinator.storage.async_save()
+
+    target_attrs = dict(coordinator.data.get("active_target_attrs", {}))
+    target_attrs["hardware_applied"] = False
+    target_attrs["decision_reason_code"] = "mpc_disabled"
+    target_attrs["decision_summary"] = "MPC control off — heat pump follows its native controller."
+    coordinator.data["active_target_attrs"] = target_attrs
+
+
 async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     """15-minute hardware-agnostic MPC flow / room temperature controller."""
     controls = coordinator.controls
@@ -523,6 +664,21 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     }
     coordinator.data["active_target_temp"] = t_target
 
+    # Belt-and-braces: finish any calibration test whose deadline has passed
+    cal = coordinator.storage.get_calibration_test()
+    if cal.get("active"):
+        ends_at = parse_local_naive(cal.get("ends_at"))
+        if ends_at is None or now >= ends_at:
+            await async_complete_active_calibration_test(coordinator)
+        else:
+            target_attrs["hardware_applied"] = False
+            target_attrs["decision_reason_code"] = "calibration_test_active"
+            target_attrs["decision_summary"] = (
+                f"Calibration test ({cal.get('test_type')}) active until {ends_at.strftime('%H:%M')} — MPC paused."
+            )
+            coordinator.data["active_target_attrs"] = target_attrs
+            return
+
     if caps.is_advisory_only:
         target_attrs["hardware_applied"] = False
         target_attrs["decision_reason_code"] = "advisory_only"
@@ -534,26 +690,24 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         coordinator.data["active_target_attrs"] = target_attrs
         return
 
+    # Write NOTHING while MPC is off (handback runs once when switched off via async_handback_mpc)
     if not controls.get("mpc_master_switch", False):
-        if caps.supports_flow_temp_control:
-            outcome = await adapter.async_execute_intent(
-                coordinator.hass,
-                coordinator.config,
-                HeatPumpIntent(
-                    intent=HeatPumpIntentType.RESUME_AUTO,
-                    target_temp_c=t_target,
-                    reason="MPC disabled — heat pump running in automatic mode.",
-                ),
-            )
-            target_attrs["hardware_applied"] = outcome.applied
-            target_attrs["decision_reason_code"] = outcome.reason_code
-            target_attrs["decision_summary"] = outcome.decision_summary
-        else:
-            target_attrs["hardware_applied"] = True
-            target_attrs["decision_reason_code"] = "mpc_disabled"
-            target_attrs["decision_summary"] = "MPC control paused — native thermostat active."
+        target_attrs["hardware_applied"] = False
+        target_attrs["decision_reason_code"] = "mpc_disabled"
+        target_attrs["decision_summary"] = (
+            "MPC control off — heat pump follows its native controller."
+        )
         coordinator.data["active_target_attrs"] = target_attrs
         return
+
+    # Snapshot original heat pump settings before GridIQ's first MPC write
+    hp_base = coordinator.storage.get_heatpump_baseline()
+    if not hp_base.get("mpc_has_written"):
+        snap = _snapshot_live_heatpump_state(coordinator)
+        hp_base.update(snap)
+        hp_base["mpc_has_written"] = True
+        hp_base["captured_at"] = now.isoformat()
+        await coordinator.storage.async_save()
 
     t_in = (
         telemetry.indoor_temp_c
@@ -616,10 +770,68 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     coordinator.data["active_target_attrs"] = target_attrs
 
 
+# -----------------------------------------------------------------------------
+# PERSISTENT, DEADLINE-GUARDED THERMAL CALIBRATION TESTS (DECAY, STEP, EMITTER)
+# -----------------------------------------------------------------------------
+async def _async_restore_calibration_hvac(
+    coordinator: GridIQCoordinator, cal_state: dict[str, Any], reason: str
+) -> None:
+    """Restore the exact pre-test HVAC mode, room setpoint, flow target, and curve."""
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+
+    if not caps.is_advisory_only:
+        restore_temp = cal_state.get("original_target_temp")
+        test_type = str(cal_state.get("test_type") or "")
+        # Fallback only if the adapter had no readable setpoint sensor (e.g. write-only MQTT eBUSd)
+        # and the test explicitly wrote an extreme setback (5°C) or boost (30°C) room setpoint.
+        if (
+            restore_temp is None
+            and adapter.adapter_id == HEATPUMP_BACKEND_VAILLANT_EBUSD
+            and test_type in ("decay", "step")
+        ):
+            restore_temp = float(coordinator.controls.get("target_temp_day", 21.0))
+
+        await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.RESUME_AUTO,
+                target_temp_c=restore_temp,
+                restore_hvac_mode=cal_state.get("original_hvac_mode"),
+                restore_flow_temp_c=cal_state.get("original_flow_setpoint"),
+                restore_heating_curve=cal_state.get("original_heating_curve"),
+                reason=reason,
+            ),
+        )
+
+    coordinator.cancel_calibration_deadline()
+    coordinator.storage.clear_calibration_test()
+    coordinator.storage.data.pop("decay_snapshot", None)
+    coordinator.controls["cal_test_active"] = False
+    coordinator.controls["decay_cal_armed"] = False
+    await coordinator.storage.async_save()
+
+
+def _compute_decay_deadline(
+    coordinator: GridIQCoordinator, now: datetime.datetime
+) -> datetime.datetime:
+    """Return mandatory end time for an overnight decay test (next sunrise or max 10h)."""
+    max_end = now + datetime.timedelta(hours=_DECAY_TEST_MAX_HOURS)
+    default_end = now + datetime.timedelta(hours=_DECAY_TEST_DEFAULT_HOURS)
+
+    sun = coordinator.hass.states.get("sun.sun")
+    if sun is not None:
+        next_rising = parse_local_naive(sun.attributes.get("next_rising"))
+        if next_rising is not None and next_rising > now + datetime.timedelta(minutes=30):
+            return min(next_rising, max_end)
+    return default_end
+
+
 async def async_begin_decay_test(
     coordinator: GridIQCoordinator, immediate: bool = False
 ) -> None:
-    """Arm or immediately begin overnight thermal decay test."""
+    """Arm or immediately begin a persisted, deadline-guarded overnight thermal decay test."""
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
     if caps.is_advisory_only or not (
@@ -631,29 +843,56 @@ async def async_begin_decay_test(
         )
         return
 
+    existing = coordinator.storage.get_calibration_test()
+    if existing.get("active"):
+        _LOGGER.warning(
+            "GridIQ calibration test '%s' already active (ends %s); ignoring duplicate start",
+            existing.get("test_type"),
+            existing.get("ends_at"),
+        )
+        return
+
     sun = coordinator.hass.states.get("sun.sun")
     if not immediate and sun and sun.state != "below_horizon":
         coordinator.controls["decay_cal_armed"] = True
         return
 
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ends_at = _compute_decay_deadline(coordinator, now)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    snap = _snapshot_live_heatpump_state(coordinator)
+
+    start_in = (
+        telemetry.indoor_temp_c
+        if telemetry.indoor_temp_c is not None
+        else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
+    )
+    start_out = (
+        telemetry.outdoor_temp_c
+        if telemetry.outdoor_temp_c is not None
+        else (
+            _read_weather_temp(coordinator, coordinator.get_entity_id(CONF_WEATHER_ENTITY))
+            or coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+        )
+    )
+
+    cal = coordinator.storage.get_calibration_test()
+    cal.update(
+        {
+            "active": True,
+            "test_type": "decay",
+            "started_at": now.isoformat(),
+            "ends_at": ends_at.isoformat(),
+            "start_indoor_temp": round(float(start_in), 2),
+            "start_outdoor_temp": round(float(start_out), 2),
+            **snap,
+        }
+    )
     coordinator.controls["decay_cal_armed"] = False
     coordinator.controls["cal_test_active"] = True
-    now = dt_util.now().replace(tzinfo=None)
-    coordinator.storage.data["decay_snapshot"] = {
-        "start_time": now.isoformat(),
-        "start_in": (
-            telemetry.indoor_temp_c
-            if telemetry.indoor_temp_c is not None
-            else coordinator.get_float(CONF_INDOOR_TEMP, 21.0)
-        ),
-        "start_out": (
-            telemetry.outdoor_temp_c
-            if telemetry.outdoor_temp_c is not None
-            else coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
-        ),
-    }
     await coordinator.storage.async_save()
+
+    coordinator.schedule_calibration_deadline((ends_at - now).total_seconds())
 
     await adapter.async_execute_intent(
         coordinator.hass,
@@ -661,28 +900,39 @@ async def async_begin_decay_test(
         HeatPumpIntent(
             intent=HeatPumpIntentType.PAUSE_HEATING,
             target_temp_c=5.0,
-            reason="Overnight Decay Test started — heating paused until sunrise.",
+            reason=f"Overnight Decay Test active until {ends_at.strftime('%H:%M')} — heating paused.",
         ),
     )
 
 
 async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
-    """Complete decay test at sunrise, solve for Tau, restore heating, and save average."""
-    coordinator.controls["cal_test_active"] = False
-    snap = coordinator.storage.data.get("decay_snapshot")
-    if not isinstance(snap, dict):
+    """Complete decay test, solve for Tau, and restore original pre-test heating settings."""
+    cal = coordinator.storage.get_calibration_test()
+    legacy_snap = coordinator.storage.data.get("decay_snapshot")
+
+    if not cal.get("active") and not isinstance(legacy_snap, dict):
+        coordinator.controls["cal_test_active"] = False
         return
 
+    saved = dict(cal)
     adapter = resolve_heatpump_adapter(coordinator.config)
-    caps = adapter.effective_capabilities(coordinator.config)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
 
-    now = dt_util.now().replace(tzinfo=None)
-    start_dt = parse_local_naive(snap.get("start_time")) or (
-        now - datetime.timedelta(hours=6)
+    start_raw = saved.get("started_at") or (
+        legacy_snap.get("start_time") if isinstance(legacy_snap, dict) else None
     )
-    start_in = float(snap.get("start_in", 21.0))
-    start_out = float(snap.get("start_out", 10.0))
+    start_dt = parse_local_naive(start_raw) or (now - datetime.timedelta(hours=6))
+    start_in = float(
+        saved.get("start_indoor_temp")
+        if saved.get("start_indoor_temp") is not None
+        else (legacy_snap.get("start_in", 21.0) if isinstance(legacy_snap, dict) else 21.0)
+    )
+    start_out = float(
+        saved.get("start_outdoor_temp")
+        if saved.get("start_outdoor_temp") is not None
+        else (legacy_snap.get("start_out", 10.0) if isinstance(legacy_snap, dict) else 10.0)
+    )
     end_in = (
         telemetry.indoor_temp_c
         if telemetry.indoor_temp_c is not None
@@ -691,7 +941,10 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
     end_out = (
         telemetry.outdoor_temp_c
         if telemetry.outdoor_temp_c is not None
-        else coordinator.get_float(CONF_OUTDOOR_TEMP, 8.0)
+        else (
+            _read_weather_temp(coordinator, coordinator.get_entity_id(CONF_WEATHER_ENTITY))
+            or coordinator.get_float(CONF_OUTDOOR_TEMP, 8.0)
+        )
     )
 
     dt_hrs = max(0.5, (now - start_dt).total_seconds() / 3600.0)
@@ -716,37 +969,17 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
     )
     valid = [float(r["tau"]) for r in runs if 10.0 <= float(r.get("tau", 0)) <= 250.0]
     rolling_tau = (sum(valid) / len(valid)) if valid else raw_tau
-
     coordinator.storage.append_tau_run(runs[-1], rolling_tau)
-    await coordinator.storage.async_save()
 
-    # Restore normal room setpoint / automatic heating at sunrise
-    day_target = float(coordinator.controls.get("target_temp_day", 21.0))
-    if not caps.is_advisory_only:
-        if caps.supports_room_temp_control:
-            await adapter.async_execute_intent(
-                coordinator.hass,
-                coordinator.config,
-                HeatPumpIntent(
-                    intent=HeatPumpIntentType.SET_ROOM_TEMP,
-                    target_temp_c=day_target,
-                    reason="Decay Test complete — restored normal daytime target.",
-                ),
-            )
-        if caps.supports_flow_temp_control:
-            await adapter.async_execute_intent(
-                coordinator.hass,
-                coordinator.config,
-                HeatPumpIntent(
-                    intent=HeatPumpIntentType.RESUME_AUTO,
-                    target_temp_c=day_target,
-                    reason="Decay Test complete — returned flow control to automatic.",
-                ),
-            )
+    await _async_restore_calibration_hvac(
+        coordinator,
+        saved,
+        reason="Decay Test complete — restored original pre-test heating settings.",
+    )
 
 
 async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
-    """Force heating boost to measure building thermal mass step response."""
+    """Force heating boost for 2 hours to measure thermal mass, then restore original settings."""
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
     if caps.is_advisory_only or not caps.supports_room_temp_control:
@@ -756,6 +989,37 @@ async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
         )
         return
 
+    existing = coordinator.storage.get_calibration_test()
+    if existing.get("active"):
+        _LOGGER.warning(
+            "GridIQ calibration test '%s' already active (ends %s); ignoring step test start",
+            existing.get("test_type"),
+            existing.get("ends_at"),
+        )
+        return
+
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ends_at = now + datetime.timedelta(hours=_STEP_TEST_DURATION_HOURS)
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    snap = _snapshot_live_heatpump_state(coordinator)
+
+    cal = coordinator.storage.get_calibration_test()
+    cal.update(
+        {
+            "active": True,
+            "test_type": "step",
+            "started_at": now.isoformat(),
+            "ends_at": ends_at.isoformat(),
+            "start_indoor_temp": telemetry.indoor_temp_c,
+            "start_outdoor_temp": telemetry.outdoor_temp_c,
+            **snap,
+        }
+    )
+    coordinator.controls["cal_test_active"] = True
+    await coordinator.storage.async_save()
+
+    coordinator.schedule_calibration_deadline((ends_at - now).total_seconds())
+
     await adapter.async_execute_intent(
         coordinator.hass,
         coordinator.config,
@@ -763,13 +1027,16 @@ async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
             intent=HeatPumpIntentType.SET_ROOM_TEMP,
             target_temp_c=30.0,
             modulation_mode="manual",
-            reason="Step Response calibration test — heating boost active.",
+            reason=(
+                f"Step Response calibration test active until {ends_at.strftime('%H:%M')} "
+                "— heating boost active."
+            ),
         ),
     )
 
 
 async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
-    """Hold 35C flow temperature to calibrate emitter output coefficient."""
+    """Hold 35C flow temperature for 2 hours to calibrate emitter output, then restore original settings."""
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
     if caps.is_advisory_only or not caps.supports_flow_temp_control:
@@ -779,6 +1046,37 @@ async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
         )
         return
 
+    existing = coordinator.storage.get_calibration_test()
+    if existing.get("active"):
+        _LOGGER.warning(
+            "GridIQ calibration test '%s' already active (ends %s); ignoring emitter test start",
+            existing.get("test_type"),
+            existing.get("ends_at"),
+        )
+        return
+
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ends_at = now + datetime.timedelta(hours=_EMITTER_TEST_DURATION_HOURS)
+    telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    snap = _snapshot_live_heatpump_state(coordinator)
+
+    cal = coordinator.storage.get_calibration_test()
+    cal.update(
+        {
+            "active": True,
+            "test_type": "emitter",
+            "started_at": now.isoformat(),
+            "ends_at": ends_at.isoformat(),
+            "start_indoor_temp": telemetry.indoor_temp_c,
+            "start_outdoor_temp": telemetry.outdoor_temp_c,
+            **snap,
+        }
+    )
+    coordinator.controls["cal_test_active"] = True
+    await coordinator.storage.async_save()
+
+    coordinator.schedule_calibration_deadline((ends_at - now).total_seconds())
+
     await adapter.async_execute_intent(
         coordinator.hass,
         coordinator.config,
@@ -786,6 +1084,88 @@ async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
             intent=HeatPumpIntentType.SET_FLOW_TEMP,
             target_temp_c=35.0,
             modulation_mode="manual",
-            reason="Emitter calibration test — holding 35.0°C flow temperature.",
+            reason=(
+                f"Emitter calibration test active until {ends_at.strftime('%H:%M')} "
+                "— holding 35.0°C flow temperature."
+            ),
         ),
+    )
+
+
+async def async_complete_active_calibration_test(coordinator: GridIQCoordinator) -> None:
+    """Finish whichever calibration test is currently active and restore pre-test settings."""
+    cal = coordinator.storage.get_calibration_test()
+    if not cal.get("active"):
+        coordinator.controls["cal_test_active"] = False
+        coordinator.cancel_calibration_deadline()
+        return
+
+    test_type = str(cal.get("test_type") or "decay")
+    if test_type == "decay":
+        await async_complete_decay_test(coordinator)
+        return
+
+    saved = dict(cal)
+    await _async_restore_calibration_hvac(
+        coordinator,
+        saved,
+        reason=f"{test_type.title()} calibration test complete — restored original pre-test heating settings.",
+    )
+
+
+async def async_cancel_calibration_test(
+    coordinator: GridIQCoordinator, reason: str = "cancelled"
+) -> None:
+    """Cancel an active calibration test immediately and restore saved pre-test heating settings."""
+    cal = coordinator.storage.get_calibration_test()
+    if not cal.get("active"):
+        coordinator.controls["cal_test_active"] = False
+        coordinator.cancel_calibration_deadline()
+        return
+
+    saved = dict(cal)
+    test_type = str(saved.get("test_type") or "calibration")
+    _LOGGER.info(
+        "GridIQ cancelling active %s calibration test (%s) and restoring pre-test HVAC settings",
+        test_type,
+        reason,
+    )
+    await _async_restore_calibration_hvac(
+        coordinator,
+        saved,
+        reason=f"{test_type.title()} test {reason} — restored original pre-test heating settings.",
+    )
+
+
+async def async_recover_calibration_test(coordinator: GridIQCoordinator) -> None:
+    """Recover or finish a persisted thermal calibration test after an HA restart."""
+    cal = coordinator.storage.get_calibration_test()
+    if not cal.get("active"):
+        coordinator.controls["cal_test_active"] = False
+        return
+
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ends_at = parse_local_naive(cal.get("ends_at"))
+    test_type = str(cal.get("test_type") or "decay")
+    sun = coordinator.hass.states.get("sun.sun")
+
+    if (
+        ends_at is None
+        or now >= ends_at
+        or (test_type == "decay" and sun is not None and sun.state == "above_horizon")
+    ):
+        _LOGGER.info(
+            "GridIQ startup recovery: %s calibration test deadline passed — completing and restoring heating",
+            test_type,
+        )
+        await async_complete_active_calibration_test(coordinator)
+        return
+
+    remaining_sec = max(1.0, (ends_at - now).total_seconds())
+    coordinator.controls["cal_test_active"] = True
+    coordinator.schedule_calibration_deadline(remaining_sec)
+    _LOGGER.info(
+        "GridIQ startup recovery: re-armed %s calibration test restore timer (%.0f min remaining)",
+        test_type,
+        remaining_sec / 60.0,
     )
