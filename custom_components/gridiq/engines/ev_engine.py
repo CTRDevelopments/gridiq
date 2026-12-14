@@ -503,7 +503,7 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     charger_max_amps = min(DEFAULT_EV_MAX_AMPS, charger_caps.max_amps)
 
     ev_auto_enabled = bool(coordinator.controls.get("ev_automation_enable", True))
-    allow_supplier_solar = bool(coordinator.controls.get("ev_allow_iog_solar", True))
+    allow_supplier_solar = bool(coordinator.controls.get("ev_allow_smart_tariff_solar", True))
     ev_mode = str(coordinator.controls.get("ev_mode") or "Auto")
     vehicle_override = str(coordinator.controls.get("ev_vehicle_override") or "Auto-Detect")
 
@@ -988,14 +988,13 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         "session_kwh": round(session_kwh, 2),
         "session_solar_pct": round(session_solar_pct, 0),
         "session_cost_gbp": round(rt["session_cost_gbp"], 2),
-        "iog_active": smart_slot_active,
         "smart_slot_active": smart_slot_active,
         "smart_slot_passive_mode": passive_wallbox_eligible,
         "smart_slot_whole_house": smart_slot_whole_house,
-        "iog_used_hours": smart_used_hours,
-        "iog_cap_hours": smart_slot_cap_hours,
-        "iog_cap_reached": smart_cap_reached,
-        "iog_smart_charge_paused_by_gridiq": bool(rt.get("iog_smart_charge_paused", False)),
+        "smart_slot_used_hours": smart_used_hours,
+        "smart_slot_cap_hours": smart_slot_cap_hours,
+        "smart_slot_cap_reached": smart_cap_reached,
+        "smart_slot_paused_by_gridiq": bool(rt.get("iog_smart_charge_paused", False)),
         "planned_dispatches": planned_dispatches,
         "completed_dispatches": completed_dispatches,
         "current_export_rate_p": current_export_rate_p,
@@ -1035,7 +1034,7 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     coordinator.data["ev_status_attrs"] = attrs
     coordinator.data["ev_detected_vehicle"] = detected_name
     coordinator.data["ev_session_cost_gbp"] = round(rt["session_cost_gbp"], 2)
-    coordinator.data["ev_iog_smart_hours"] = smart_used_hours
+    coordinator.data["ev_smart_slot_hours"] = smart_used_hours
     coordinator.data["smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_whole_house"] = smart_slot_whole_house
     coordinator.data["ev_grid_funded_ac_out"] = ev_grid_funded_ac_out
