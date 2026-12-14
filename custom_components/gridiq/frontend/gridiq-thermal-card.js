@@ -120,15 +120,15 @@ export function registerThermalCard(shared) {
       const fromAttr =
         this._attr('predicted_hp', 'sensor_fidelity', null) ||
         this._attr('active_target_temp', 'sensor_fidelity', null);
-      if (fromAttr && typeof fromAttr === 'object') return fromAttr;
+      const attrObj = fromAttr && typeof fromAttr === 'object' ? fromAttr : {};
 
       const flags = {
-        outdoor_temp: this._hasValidEntity('outdoor_temp'),
-        indoor_temp: this._hasValidEntity('indoor_temp'),
-        hp_power: this._hasValidEntity('heat_pump_power'),
-        flow_temp: this._hasValidEntity('hp_flow_temp'),
-        dhw_temp: this._hasValidEntity('dhw_cylinder_temp'),
-        thermal_power: this._hasValidEntity('hp_thermal_power'),
+        outdoor_temp: this._hasValidEntity('outdoor_temp') || Boolean(attrObj.outdoor_temp),
+        indoor_temp: this._hasValidEntity('indoor_temp') || Boolean(attrObj.indoor_temp),
+        hp_power: this._hasValidEntity('heat_pump_power') || Boolean(attrObj.hp_power),
+        flow_temp: this._hasValidEntity('hp_flow_temp') || Boolean(attrObj.flow_temp),
+        dhw_temp: this._hasValidEntity('dhw_cylinder_temp') || Boolean(attrObj.dhw_temp),
+        thermal_power: this._hasValidEntity('hp_thermal_power') || Boolean(attrObj.thermal_power),
       };
       const activeCount = Object.values(flags).filter(Boolean).length;
       const level = activeCount >= 6 ? 'Full' : activeCount >= 4 ? 'High' : activeCount >= 2 ? 'Standard' : 'Basic';
