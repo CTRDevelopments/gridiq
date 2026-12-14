@@ -454,8 +454,8 @@ async def _dispatch_inverter_intent(
     outcome = await async_execute_inverter_intent(coordinator, eff_intent)
     reg_display = adapter.format_dispatch_display(eff_intent, target_export_w)
 
-    coordinator.data["modbus_export_register"] = reg_display
-    coordinator.data["modbus_register_attrs"] = {
+    coordinator.data["inverter_dispatch_command"] = reg_display
+    coordinator.data["inverter_dispatch_attrs"] = {
         "inverter_backend": backend,
         "intent": eff_intent.intent.value,
         "applied": outcome.applied,
@@ -464,7 +464,6 @@ async def _dispatch_inverter_intent(
         "target_export_kw": signed_export_kw,
         "signed_grid_setpoint_w": -target_export_w,
         "target_min_soc_pct": snapped_soc_pct,
-        "modbus_min_soc_register": modbus_soc_val,
     }
 
     if (
@@ -472,7 +471,7 @@ async def _dispatch_inverter_intent(
         and 10 <= snapped_soc_pct <= 100
         and (snapped_soc_pct % 5 == 0)
     ):
-        coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
+        coordinator.controls["battery_min_soc"] = f"{snapped_soc_pct}%"
 
     return outcome
 
@@ -644,7 +643,7 @@ async def _set_vebus_grid_mode(
             prev_reason = reason
 
     if desired_mode in _VEBUS_MODE_OPTIONS:
-        coordinator.controls["victron_mode"] = _VEBUS_MODE_OPTIONS[desired_mode]
+        coordinator.controls["inverter_grid_mode"] = _VEBUS_MODE_OPTIONS[desired_mode]
 
     coordinator.data["grid_switch_debug"] = mode_label
     coordinator.data["grid_switch_debug_attrs"] = {
@@ -662,10 +661,10 @@ async def _set_vebus_grid_mode(
     return ok, transitioned_from_offgrid
 
 
-async def async_write_manual_vebus_mode(
+async def async_write_manual_grid_mode(
     coordinator: GridIQCoordinator, mode_int: int
 ) -> bool:
-    """Directly write VE.Bus mode and pause Auto Dispatch so the manual override is held across restarts."""
+    """Directly write inverter grid-relay mode and pause Auto Dispatch across restarts."""
     adapter = get_active_inverter_adapter(coordinator)
     if not adapter.capabilities.supports_island_mode:
         _LOGGER.info(
@@ -691,7 +690,7 @@ async def async_write_manual_vebus_mode(
         )
 
         msg = (
-            f"Manual Hardware Override: VE.Bus set to {mode_label} — "
+            f"Manual Hardware Override: Grid mode set to {mode_label} — "
             "Auto Dispatch paused (tap Auto to resume)."
         )
         coordinator.controls["dispatcher_enable"] = False
@@ -728,23 +727,21 @@ async def async_write_manual_min_soc(
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
     snapped_soc_pct = _snap_soc(soc_pct, step_pct=adapter.capabilities.min_soc_step_pct)
-    modbus_soc_val = snapped_soc_pct * 10
 
     async with coordinator._dispatch_lock:
         _LOGGER.info(
-            "GridIQ Manual Override (%s): Setting ESS Min SoC -> %d%%",
+            "GridIQ Manual Override (%s): Setting Battery Min Reserve SoC -> %d%%",
             backend,
             snapped_soc_pct,
         )
         ok = await write_ess_min_soc(coordinator, snapped_soc_pct)
         if 10 <= snapped_soc_pct <= 100 and (snapped_soc_pct % 5 == 0):
-            coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
+            coordinator.controls["battery_min_soc"] = f"{snapped_soc_pct}%"
 
-        reg_attrs = dict(coordinator.data.get("modbus_register_attrs", {}))
+        reg_attrs = dict(coordinator.data.get("inverter_dispatch_attrs", {}))
         reg_attrs["inverter_backend"] = backend
         reg_attrs["target_min_soc_pct"] = snapped_soc_pct
-        reg_attrs["modbus_min_soc_register"] = modbus_soc_val
-        coordinator.data["modbus_register_attrs"] = reg_attrs
+        coordinator.data["inverter_dispatch_attrs"] = reg_attrs
 
         if not coordinator.controls.get("dispatcher_enable", True):
             msg = (
@@ -893,7 +890,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         active_manual_soc = (
             f"{int(round(float(restored_soc)))}%"
             if restored_soc is not None
-            else str(controls.get("ess_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
+            else str(controls.get("battery_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
         )
         override_note = str(getattr(coordinator, "_manual_override_note", "") or "")
         park_msg = override_note or (
@@ -2135,3 +2132,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     if from_offgrid and final_export_kw > 0.1:
         coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+
+
+# Backwards-compatible alias
+async_write_manual_vebus_mode = async_write_manual_grid_mode
