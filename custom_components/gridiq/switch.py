@@ -138,10 +138,10 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_ev=True,
     ),
     GridIQSwitchDescription(
-        key="ev_allow_iog_solar",
+        key="ev_allow_smart_tariff_solar",
         name="EV Allow Solar on Smart-Tariff Car",
         icon="mdi:solar-power-variant",
-        control_key="ev_allow_iog_solar",
+        control_key="ev_allow_smart_tariff_solar",
         default_on=True,
         requires_ev=True,
         trigger_ev=True,
