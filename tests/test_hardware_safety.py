@@ -553,8 +553,8 @@ def test_engines_decoupled_from_brand_ids_and_frontend_escaped() -> None:
     js_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
 
     assert "_VICTRON_BACKENDS" not in disp_txt
-    assert "INVERTER_BACKEND_VICTRON_GX" not in disp_txt
-    assert "HEATPUMP_BACKEND_VAILLANT_EBUSD" not in therm_txt
+    assert "INVERTER_BACKEND_" not in disp_txt
+    assert "HEATPUMP_BACKEND_" not in therm_txt
 
     expected_opt = (
         '<option value="${this._escHtml(opt)}" '
@@ -563,3 +563,128 @@ def test_engines_decoupled_from_brand_ids_and_frontend_escaped() -> None:
     )
     assert expected_opt in js_txt
     assert "${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}" in js_txt
+
+
+# =============================================================================
+# 6. FINAL HARDENING: SOLAX HOLD GUARD, SAFE_PARK VE.BUS, VAILLANT VALUE VERIFY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_solax_hold_battery_skips_min_soc_when_none(fake_hass: Any) -> None:
+    """SolaX Work-Mode HOLD_BATTERY must not fall back to 100% when target_soc_pct is None."""
+    from custom_components.gridiq.adapters.inverters.solax_modbus import (
+        SolaxModbusInverterAdapter,
+    )
+    from custom_components.gridiq.const import (
+        CONF_SOLAX_CONTROL_METHOD,
+        CONF_WORK_MODE_ENTITY,
+        SOLAX_CTRL_WORK_MODE,
+    )
+
+    cfg = {
+        CONF_SOLAX_CONTROL_METHOD: SOLAX_CTRL_WORK_MODE,
+        CONF_WORK_MODE_ENTITY: "select.solax_work_mode",
+        CONF_MIN_SOC_ENTITY: "number.solax_min_soc",
+    }
+    fake_hass.states.set(
+        "select.solax_work_mode",
+        "Self Use Mode",
+        {"options": ["Self Use Mode", "Back Up Mode", "Force Time Use"]},
+    )
+    fake_hass.states.set("number.solax_min_soc", "unavailable", {"min": 10, "max": 100})
+
+    adapter = SolaxModbusInverterAdapter()
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.HOLD_BATTERY, target_soc_pct=None),
+    )
+
+    min_soc_calls = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.solax_min_soc"
+    ]
+    assert min_soc_calls == []
+
+
+@pytest.mark.asyncio
+async def test_victron_safe_park_does_not_overwrite_untouched_vebus_mode(
+    fake_hass: Any,
+) -> None:
+    """SAFE_PARK must not force VE.Bus to On if GridIQ never modified VE.Bus mode."""
+    from custom_components.gridiq.adapters.inverters.victron_gx import (
+        VictronGXInverterAdapter,
+    )
+
+    cfg = {
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("number.gx_grid_setpoint", "500", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "30", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "off",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+
+    adapter = VictronGXInverterAdapter()
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=20.0),
+    )
+
+    vebus_calls = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "select.gx_vebus_mode"
+    ]
+    assert vebus_calls == []
+
+
+@pytest.mark.asyncio
+async def test_vaillant_requires_mode_for_step_and_verifies_restored_values(
+    fake_hass: Any,
+) -> None:
+    """Vaillant refuses Step/Decay without readable mode and verifies readback values on restore."""
+    from custom_components.gridiq.adapters.base import (
+        HeatPumpIntent,
+        HeatPumpIntentType,
+    )
+
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+        CONF_EBUSD_PREFIX: "ebusd",
+        CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_hc1manualopmode",
+        CONF_EBUSD_ROOM_SETPOINT_ENTITY: "number.ebusd_hc1daytemp",
+    }
+    # Temp is readable, but mode is unavailable -> Step & Decay must refuse
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "unavailable")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
+
+    coord = _make_coordinator(fake_hass, cfg)
+    await async_step_response_test(coord)
+    await async_begin_decay_test(coord, immediate=True)
+    assert fake_hass.services.calls == []
+    assert coord.storage.get_calibration_test()["active"] is False
+
+    # Restore verification fails if readback still reports old values after MQTT publish
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "manual")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "30.0")
+
+    adapter = VaillantEBUSDHeatPumpAdapter()
+    intent = HeatPumpIntent(
+        intent=HeatPumpIntentType.RESUME_AUTO,
+        restore_hvac_mode="auto",
+        target_temp_c=20.5,
+    )
+    outcome_unverified = await adapter.async_execute_intent(fake_hass, cfg, intent)
+    assert outcome_unverified.applied is False
+    assert outcome_unverified.reason_code == "restore_verification_failed"
+
+    # Once eBUSd echoes restored values back, restore verifies cleanly
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "auto")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
+    outcome_ok = await adapter.async_execute_intent(fake_hass, cfg, intent)
+    assert outcome_ok.applied is True
