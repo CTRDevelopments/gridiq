@@ -527,6 +527,12 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
         """Update numeric value and notify coordinator."""
         self._attr_native_value = float(value)
         self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
+
+        if self.entity_description.key == "end_of_day_min_soc":
+            inv_base = self.coordinator.storage.get_inverter_baseline()
+            inv_base["user_min_soc_explicit"] = True
+            await self.coordinator.storage.async_save()
+
         self.async_write_ha_state()
         desc = self.entity_description
         if desc.trigger_thermal and self.coordinator.heat_pump_enabled:
