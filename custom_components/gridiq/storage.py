@@ -1,4 +1,4 @@
-"""Persistent storage manager for GridIQ profiles, damping, calibration, and adapter logs."""
+"""Persistent storage manager for GridIQ profiles, damping, calibration, baselines, and logs."""
 
 from __future__ import annotations
 
@@ -20,6 +20,58 @@ from .const import (
 _ADAPTER_LOG_MAX_AGE_SEC = 86400.0
 _ADAPTER_LOG_MAX_ITEMS = 100
 _TUG_OF_WAR_WINDOW_SEC = 900.0
+
+
+def _default_inverter_baseline() -> dict[str, Any]:
+    """Return empty persisted inverter hardware baseline snapshot."""
+    return {
+        "original_min_soc_pct": None,
+        "original_charge_limit": None,
+        "original_discharge_limit": None,
+        "original_work_mode": None,
+        "user_min_soc_explicit": False,
+        "active_control": False,
+        "captured_at": None,
+    }
+
+
+def _default_heatpump_baseline() -> dict[str, Any]:
+    """Return empty persisted heat pump MPC hardware baseline snapshot."""
+    return {
+        "original_hvac_mode": None,
+        "original_target_temp": None,
+        "original_flow_setpoint": None,
+        "original_heating_curve": None,
+        "mpc_has_written": False,
+        "captured_at": None,
+    }
+
+
+def _default_dispatch_state() -> dict[str, Any]:
+    """Return default persisted dispatcher operating mode and parked state."""
+    return {
+        "persisted": False,
+        "dispatcher_enable": True,
+        "ess_mode": "Auto",
+        "kill_switch_parked": False,
+        "manual_override_note": "",
+    }
+
+
+def _default_calibration_test() -> dict[str, Any]:
+    """Return default persisted thermal calibration test state."""
+    return {
+        "active": False,
+        "test_type": None,
+        "started_at": None,
+        "ends_at": None,
+        "start_indoor_temp": None,
+        "start_outdoor_temp": None,
+        "original_hvac_mode": None,
+        "original_target_temp": None,
+        "original_flow_setpoint": None,
+        "original_heating_curve": None,
+    }
 
 
 def _default_data() -> dict[str, Any]:
@@ -62,6 +114,15 @@ def _default_data() -> dict[str, Any]:
             "capacity_runs": [],
             "rte_runs": [],
         },
+        # Persisted Stop / Safe Park state so restarts never overwrite manual overrides
+        "dispatch_state": _default_dispatch_state(),
+        # Persisted original hardware settings captured before GridIQ's first write
+        "hardware_baselines": {
+            "inverter": _default_inverter_baseline(),
+            "heatpump": _default_heatpump_baseline(),
+        },
+        # Persisted thermal calibration test state & original HVAC snapshot
+        "calibration_test": _default_calibration_test(),
         # Rolling 24-hour adapter conflict & write-verification event log
         "adapter_events": [],
     }
@@ -81,6 +142,31 @@ class GridIQStorage:
         defaults = _default_data()
         if isinstance(stored, dict):
             defaults.update(stored)
+
+        # Ensure nested dictionaries retain all required keys after upgrades
+        ds = _default_dispatch_state()
+        if isinstance(defaults.get("dispatch_state"), dict):
+            ds.update(defaults["dispatch_state"])
+        defaults["dispatch_state"] = ds
+
+        hb_raw = defaults.get("hardware_baselines")
+        inv_base = _default_inverter_baseline()
+        hp_base = _default_heatpump_baseline()
+        if isinstance(hb_raw, dict):
+            if isinstance(hb_raw.get("inverter"), dict):
+                inv_base.update(hb_raw["inverter"])
+            if isinstance(hb_raw.get("heatpump"), dict):
+                hp_base.update(hb_raw["heatpump"])
+        defaults["hardware_baselines"] = {
+            "inverter": inv_base,
+            "heatpump": hp_base,
+        }
+
+        cal_state = _default_calibration_test()
+        if isinstance(defaults.get("calibration_test"), dict):
+            cal_state.update(defaults["calibration_test"])
+        defaults["calibration_test"] = cal_state
+
         self.data = defaults
         self.prune_adapter_events()
         return self.data
@@ -88,6 +174,78 @@ class GridIQStorage:
     async def async_save(self) -> None:
         """Persist current data to disk."""
         await self._store.async_save(self.data)
+
+    # -------------------------------------------------------------------------
+    # PERSISTED DISPATCH STATE, HARDWARE BASELINES & CALIBRATION SNAPSHOTS
+    # -------------------------------------------------------------------------
+    def get_dispatch_state(self) -> dict[str, Any]:
+        """Return persisted dispatcher operating mode and kill-switch park state."""
+        raw = self.data.get("dispatch_state")
+        if not isinstance(raw, dict):
+            raw = _default_dispatch_state()
+            self.data["dispatch_state"] = raw
+        return raw
+
+    def update_dispatch_state(
+        self,
+        *,
+        dispatcher_enable: bool | None = None,
+        ess_mode: str | None = None,
+        kill_switch_parked: bool | None = None,
+        manual_override_note: str | None = None,
+    ) -> dict[str, Any]:
+        """Update persisted dispatcher operating mode and park flag in memory."""
+        state = self.get_dispatch_state()
+        state["persisted"] = True
+        if dispatcher_enable is not None:
+            state["dispatcher_enable"] = bool(dispatcher_enable)
+        if ess_mode is not None:
+            state["ess_mode"] = str(ess_mode)
+        if kill_switch_parked is not None:
+            state["kill_switch_parked"] = bool(kill_switch_parked)
+        if manual_override_note is not None:
+            state["manual_override_note"] = str(manual_override_note)
+        return state
+
+    def get_inverter_baseline(self) -> dict[str, Any]:
+        """Return persisted original inverter reserve and power-limit snapshot."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        inv = hb.get("inverter")
+        if not isinstance(inv, dict):
+            inv = _default_inverter_baseline()
+            hb["inverter"] = inv
+        return inv
+
+    def clear_inverter_baseline(self) -> None:
+        """Clear persisted inverter hardware baseline after removal/restore."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        hb["inverter"] = _default_inverter_baseline()
+
+    def get_heatpump_baseline(self) -> dict[str, Any]:
+        """Return persisted original heat pump MPC snapshot."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        hp = hb.get("heatpump")
+        if not isinstance(hp, dict):
+            hp = _default_heatpump_baseline()
+            hb["heatpump"] = hp
+        return hp
+
+    def clear_heatpump_baseline(self) -> None:
+        """Clear persisted heat pump baseline after handback/removal."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        hb["heatpump"] = _default_heatpump_baseline()
+
+    def get_calibration_test(self) -> dict[str, Any]:
+        """Return persisted active calibration test metadata and original HVAC state."""
+        raw = self.data.get("calibration_test")
+        if not isinstance(raw, dict):
+            raw = _default_calibration_test()
+            self.data["calibration_test"] = raw
+        return raw
+
+    def clear_calibration_test(self) -> None:
+        """Reset persisted calibration test state after completion or cancellation."""
+        self.data["calibration_test"] = _default_calibration_test()
 
     # -------------------------------------------------------------------------
     # ROLLING 24-HOUR ADAPTER CONFLICT & WRITE-VERIFICATION LOG
