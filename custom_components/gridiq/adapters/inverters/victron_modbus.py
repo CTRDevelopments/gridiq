@@ -194,6 +194,10 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
             await self.async_write_grid_setpoint(hass, config, 0.0)
+            details: dict[str, Any] = {"vebus_mode": 2, "grid_setpoint_w": 0}
+            if intent.target_soc_pct is not None:
+                if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
+                    details["min_soc_pct"] = snap_victron_min_soc(intent.target_soc_pct)
             ok = await self.async_write_vebus_mode(hass, config, 2)
             return DispatchOutcome(
                 applied=ok,
@@ -203,7 +207,7 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
                     if ok
                     else "Modbus write failed switching VE.Bus to Inverter Only."
                 ),
-                details={"vebus_mode": 2, "grid_setpoint_w": 0},
+                details=details,
             )
 
         current_mode = self.read_vebus_mode(hass, config)
@@ -246,7 +250,11 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            charge_w = max(0.0, intent.target_power_kw * 1000.0)
+            charge_w = (
+                max(0.0, float(intent.target_power_kw) * 1000.0)
+                if intent.target_power_kw is not None
+                else 0.0
+            )
             ok_sp = await self.async_write_grid_setpoint(hass, config, charge_w)
             if ok_sp:
                 actions.append(f"setpoint=+{int(round(charge_w))}W")
@@ -261,7 +269,11 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            export_w = max(0.0, intent.target_power_kw * 1000.0)
+            export_w = (
+                max(0.0, float(intent.target_power_kw) * 1000.0)
+                if intent.target_power_kw is not None
+                else 0.0
+            )
             if intent.target_soc_pct is not None:
                 if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
