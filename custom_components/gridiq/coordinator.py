@@ -62,9 +62,14 @@ from .const import (
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
     CONF_GRID_POWER_L3,
+    CONF_DHW_CYLINDER_TEMP,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_THERMAL_POWER,
+    CONF_INDOOR_TEMP,
+    CONF_OUTDOOR_TEMP,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
     CONF_PHASE_L1,
@@ -1361,6 +1366,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, ["sun.sun"], self._handle_sun_trigger
                 )
             )
+            thermal_sensor_eids = [
+                eid
+                for eid in (
+                    self.get_entity_id(CONF_INDOOR_TEMP),
+                    self.get_entity_id(CONF_OUTDOOR_TEMP),
+                    self.get_entity_id(CONF_HP_FLOW_TEMP),
+                    self.get_entity_id(CONF_DHW_CYLINDER_TEMP),
+                    self.get_entity_id(CONF_HP_THERMAL_POWER),
+                )
+                if eid
+            ]
+            if thermal_sensor_eids:
+                self._unsubs.append(
+                    async_track_state_change_event(
+                        self.hass,
+                        thermal_sensor_eids,
+                        self._handle_thermal_sensor_ready,
+                    )
+                )
 
         # Arm warn-only adapter conflict & one-way write verification listeners
         self.conflict_monitor.async_setup()
@@ -1537,6 +1561,35 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_hourly_thermal(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self.async_predict_heatpump_load())
+
+    @callback
+    def _handle_thermal_sensor_ready(self, event: Event) -> None:
+        """Refresh thermal forecast once when a mapped sensor recovers from unknown/unavailable."""
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None or str(new_state.state).strip().lower() in (
+            "",
+            "unknown",
+            "unavailable",
+            "none",
+        ):
+            return
+        was_unavailable = old_state is None or str(old_state.state).strip().lower() in (
+            "",
+            "unknown",
+            "unavailable",
+            "none",
+        )
+        pred_attrs = self.data.get("predicted_hp_attrs") or {}
+        missing_in_pred = bool(
+            (self.get_entity_id(CONF_INDOOR_TEMP) and pred_attrs.get("indoor_temp_modelled"))
+            or (
+                self.get_entity_id(CONF_OUTDOOR_TEMP)
+                and pred_attrs.get("outdoor_temp_modelled")
+            )
+        )
+        if was_unavailable or missing_in_pred:
+            self.hass.async_create_task(self.async_predict_heatpump_load())
 
     @callback
     def _handle_sun_trigger(self, event: Event) -> None:
