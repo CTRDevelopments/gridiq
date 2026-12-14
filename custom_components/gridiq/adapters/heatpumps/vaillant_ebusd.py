@@ -11,12 +11,16 @@ from homeassistant.helpers import entity_registry as er
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
+    CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
+    CONF_EBUSD_ROOM_SETPOINT_ENTITY,
     CONF_EDDI_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HP_COOLING_ENABLED,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_FLOW_TEMP,
+    CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OUTDOOR_TEMP,
@@ -35,9 +39,25 @@ from .base_heatpump import (
     has_diverter_configured,
     has_live_cop_configured,
     is_cooling_configured,
+    read_entity_float,
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+_INVALID_STATES: frozenset[str] = frozenset({"", "unknown", "unavailable", "none"})
+
+
+def _read_available_str(hass: HomeAssistant, entity_id: str | None) -> str | None:
+    """Return stripped entity state if available and valid, else None."""
+    if not entity_id:
+        return None
+    st = hass.states.get(str(entity_id))
+    if st is None:
+        return None
+    raw = str(st.state).strip()
+    if raw.lower() in _INVALID_STATES:
+        return None
+    return raw
 
 
 class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
@@ -94,6 +114,10 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         return (
             CONF_HEATPUMP_MODEL,
             CONF_EBUSD_PREFIX,
+            CONF_EBUSD_OPERATING_MODE_ENTITY,
+            CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+            CONF_HP_FLOW_SETPOINT_ENTITY,
+            CONF_HP_HEATING_CURVE_ENTITY,
             CONF_WEATHER_ENTITY,
             CONF_INDOOR_TEMP,
             CONF_OUTDOOR_TEMP,
@@ -108,7 +132,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         )
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Discover verified eBUSd heat pump sensors and optional myenergi Eddi entities."""
+        """Discover verified eBUSd telemetry + readback entities and optional Eddi diverter."""
         suggestions: dict[str, Any] = {}
         ent_reg = er.async_get(hass)
 
@@ -119,32 +143,70 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             low = eid.lower()
             platform = (entry.platform or "").lower()
 
-            if eid.startswith("sensor.") and ("ebusd" in low or platform == "mqtt"):
+            if "ebusd" in low or platform == "mqtt":
                 if (
-                    CONF_DHW_CYLINDER_TEMP not in suggestions
+                    CONF_EBUSD_OPERATING_MODE_ENTITY not in suggestions
                     and "ebusd" in low
-                    and any(tok in low for tok in ("hwcstoragetemp", "hwctemp", "dhw_temp"))
+                    and eid.startswith(("select.", "sensor."))
+                    and any(
+                        tok in low
+                        for tok in ("hc1manualopmode", "hc1opmode", "setmodeoverride")
+                    )
                 ):
-                    suggestions[CONF_DHW_CYLINDER_TEMP] = eid
+                    suggestions[CONF_EBUSD_OPERATING_MODE_ENTITY] = eid
                 elif (
-                    CONF_HP_FLOW_TEMP not in suggestions
+                    CONF_EBUSD_ROOM_SETPOINT_ENTITY not in suggestions
                     and "ebusd" in low
-                    and any(tok in low for tok in ("flowtemp", "hc1actualflowtemp"))
-                    and "desired" not in low
+                    and eid.startswith(("number.", "input_number.", "sensor."))
+                    and any(tok in low for tok in ("hc1daytemp", "hc1roomtempdesired"))
                 ):
-                    suggestions[CONF_HP_FLOW_TEMP] = eid
+                    suggestions[CONF_EBUSD_ROOM_SETPOINT_ENTITY] = eid
                 elif (
-                    CONF_OUTDOOR_TEMP not in suggestions
+                    CONF_HP_FLOW_SETPOINT_ENTITY not in suggestions
                     and "ebusd" in low
-                    and any(tok in low for tok in ("outsidetemp", "outdoortemp", "displayedoutsidetemp"))
+                    and eid.startswith(("number.", "input_number.", "sensor."))
+                    and any(tok in low for tok in ("flowtempdesired", "hc1flowtempdesired"))
                 ):
-                    suggestions[CONF_OUTDOOR_TEMP] = eid
+                    suggestions[CONF_HP_FLOW_SETPOINT_ENTITY] = eid
                 elif (
-                    CONF_HP_THERMAL_POWER not in suggestions
+                    CONF_HP_HEATING_CURVE_ENTITY not in suggestions
                     and "ebusd" in low
-                    and any(tok in low for tok in ("currentyieldpower", "heatoutput", "thermal_power"))
+                    and eid.startswith(("number.", "input_number.", "sensor."))
+                    and any(tok in low for tok in ("hc1heatcurve", "heatcurve"))
                 ):
-                    suggestions[CONF_HP_THERMAL_POWER] = eid
+                    suggestions[CONF_HP_HEATING_CURVE_ENTITY] = eid
+                elif eid.startswith("sensor."):
+                    if (
+                        CONF_DHW_CYLINDER_TEMP not in suggestions
+                        and "ebusd" in low
+                        and any(tok in low for tok in ("hwcstoragetemp", "hwctemp", "dhw_temp"))
+                    ):
+                        suggestions[CONF_DHW_CYLINDER_TEMP] = eid
+                    elif (
+                        CONF_HP_FLOW_TEMP not in suggestions
+                        and "ebusd" in low
+                        and any(tok in low for tok in ("flowtemp", "hc1actualflowtemp"))
+                        and "desired" not in low
+                    ):
+                        suggestions[CONF_HP_FLOW_TEMP] = eid
+                    elif (
+                        CONF_OUTDOOR_TEMP not in suggestions
+                        and "ebusd" in low
+                        and any(
+                            tok in low
+                            for tok in ("outsidetemp", "outdoortemp", "displayedoutsidetemp")
+                        )
+                    ):
+                        suggestions[CONF_OUTDOOR_TEMP] = eid
+                    elif (
+                        CONF_HP_THERMAL_POWER not in suggestions
+                        and "ebusd" in low
+                        and any(
+                            tok in low
+                            for tok in ("currentyieldpower", "heatoutput", "thermal_power")
+                        )
+                    ):
+                        suggestions[CONF_HP_THERMAL_POWER] = eid
 
             # Optional decoupled myenergi Eddi solar diverter detection
             if platform == "myenergi" or "eddi" in low:
@@ -164,6 +226,86 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     suggestions[CONF_DIVERTER_BOOST_ENTITY] = eid
 
         return suggestions
+
+    def read_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Read live eBUSd operating mode, room setpoint, flow setpoint, and curve without guessing."""
+        mode_val = _read_available_str(hass, config.get(CONF_EBUSD_OPERATING_MODE_ENTITY))
+        if mode_val is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and ("hc1manualopmode" in low or "hc1opmode" in low):
+                    cand = _read_available_str(hass, st.entity_id)
+                    if cand is not None:
+                        mode_val = cand
+                        break
+
+        room_val = read_entity_float(hass, config.get(CONF_EBUSD_ROOM_SETPOINT_ENTITY))
+        if room_val is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and "hc1daytemp" in low:
+                    cand_f = read_entity_float(hass, st.entity_id)
+                    if cand_f is not None:
+                        room_val = cand_f
+                        break
+
+        flow_val = read_entity_float(hass, config.get(CONF_HP_FLOW_SETPOINT_ENTITY))
+        if flow_val is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and "flowtempdesired" in low:
+                    cand_f = read_entity_float(hass, st.entity_id)
+                    if cand_f is not None:
+                        flow_val = cand_f
+                        break
+
+        curve_val = read_entity_float(hass, config.get(CONF_HP_HEATING_CURVE_ENTITY))
+        if curve_val is None:
+            for st in hass.states.async_all():
+                low = st.entity_id.lower()
+                if "ebusd" in low and "hc1heatcurve" in low:
+                    cand_f = read_entity_float(hass, st.entity_id)
+                    if cand_f is not None:
+                        curve_val = cand_f
+                        break
+
+        return {
+            "original_hvac_mode": mode_val,
+            "original_target_temp": round(room_val, 1) if room_val is not None else None,
+            "original_flow_setpoint": round(flow_val, 1) if flow_val is not None else None,
+            "original_heating_curve": round(curve_val, 2) if curve_val is not None else None,
+        }
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: HeatPumpIntent
+    ) -> bool:
+        """Verify MQTT service and mapped eBUSd readback entities are available after restore."""
+        if not hass.services.has_service("mqtt", "publish"):
+            return False
+
+        mode_eid = config.get(CONF_EBUSD_OPERATING_MODE_ENTITY)
+        if intent.restore_hvac_mode and mode_eid:
+            if _read_available_str(hass, str(mode_eid)) is None:
+                return False
+
+        room_eid = config.get(CONF_EBUSD_ROOM_SETPOINT_ENTITY)
+        if intent.target_temp_c is not None and room_eid:
+            if read_entity_float(hass, str(room_eid)) is None:
+                return False
+
+        flow_eid = config.get(CONF_HP_FLOW_SETPOINT_ENTITY)
+        if intent.restore_flow_temp_c is not None and flow_eid:
+            if read_entity_float(hass, str(flow_eid)) is None:
+                return False
+
+        curve_eid = config.get(CONF_HP_HEATING_CURVE_ENTITY)
+        if intent.restore_heating_curve is not None and curve_eid:
+            if read_entity_float(hass, str(curve_eid)) is None:
+                return False
+
+        return True
 
     async def _async_mqtt_publish(
         self, hass: HomeAssistant, topic: str, payload: str
@@ -219,6 +361,12 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 )
 
             if intent.intent == HeatPumpIntentType.RESUME_AUTO:
+                if not self.verify_restored(hass, config, intent):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="restore_target_unavailable",
+                        decision_summary="Vaillant eBUSd readback entity or MQTT unavailable; retaining baseline for retry.",
+                    )
                 await self._async_mqtt_publish(
                     hass, f"{prefix}/bai/SetModeOverride", "auto"
                 )
