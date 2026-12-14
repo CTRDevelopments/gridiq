@@ -3781,7 +3781,7 @@ export function registerEnergyCard(shared) {
           </div>
           <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
             <label class="ctrl-label">Solar Forecast Estimate</label>
-            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
+            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
         </div>
 
@@ -3802,7 +3802,7 @@ export function registerEnergyCard(shared) {
           <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
             <div class="stat-label">LEARNED USABLE CAPACITY</div>
             <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
-            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${segDir}` : ''}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
           </div>
           <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
             <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
