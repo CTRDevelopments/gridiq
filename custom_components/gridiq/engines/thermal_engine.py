@@ -7,6 +7,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from ..adapters.base import (
@@ -47,6 +48,7 @@ _DECAY_TEST_MAX_HOURS = 10.0
 _DECAY_TEST_DEFAULT_HOURS = 8.0
 _STEP_TEST_DURATION_HOURS = 2.0
 _EMITTER_TEST_DURATION_HOURS = 2.0
+_RESTORE_RETRY_DELAY_SEC = 60.0
 
 
 def _fallback_solar_gain(hour: int, condition: str) -> float:
@@ -539,9 +541,25 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
             baseline["handback_pending"] = True
             await coordinator.storage.async_save()
             _LOGGER.warning(
-                "GridIQ MPC handback deferred (%s): %s — will retry automatically",
+                "GridIQ MPC handback deferred (%s): %s — retrying in %.0fs",
                 adapter.adapter_id,
                 outcome.decision_summary,
+                _RESTORE_RETRY_DELAY_SEC,
+            )
+            prev_unsub = getattr(coordinator, "_mpc_handback_retry_unsub", None)
+            if callable(prev_unsub):
+                prev_unsub()
+
+            def _retry_mpc_handback(_now: Any) -> None:
+                coordinator._mpc_handback_retry_unsub = None
+                if (
+                    not coordinator.controls.get("mpc_master_switch", False)
+                    and coordinator.storage.get_heatpump_baseline().get("handback_pending")
+                ):
+                    coordinator.hass.async_create_task(coordinator.async_handback_mpc())
+
+            coordinator._mpc_handback_retry_unsub = async_call_later(
+                coordinator.hass, _RESTORE_RETRY_DELAY_SEC, _retry_mpc_handback
             )
             target_attrs["hardware_applied"] = False
             target_attrs["decision_reason_code"] = outcome.reason_code
@@ -645,7 +663,10 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         if caps.supports_flow_temp_control:
             can_capture = snap.get("original_flow_setpoint") is not None
         elif caps.supports_room_temp_control:
-            can_capture = snap.get("original_target_temp") is not None
+            can_capture = (
+                snap.get("original_target_temp") is not None
+                and snap.get("original_hvac_mode") is not None
+            )
         else:
             can_capture = False
 
@@ -757,10 +778,12 @@ async def _async_restore_calibration_hvac(
             cal["ends_at"] = now.isoformat()
             coordinator.controls["cal_test_active"] = True
             await coordinator.storage.async_save()
+            coordinator.schedule_calibration_deadline(_RESTORE_RETRY_DELAY_SEC)
             _LOGGER.warning(
-                "GridIQ calibration HVAC restore deferred (%s): %s — retaining state for retry",
+                "GridIQ calibration HVAC restore deferred (%s): %s — retrying in %.0fs",
                 adapter.adapter_id,
                 outcome.decision_summary,
+                _RESTORE_RETRY_DELAY_SEC,
             )
             return
 
@@ -817,9 +840,9 @@ async def async_begin_decay_test(
         return
 
     snap = _snapshot_live_heatpump_state(coordinator)
-    if snap.get("original_target_temp") is None:
+    if snap.get("original_target_temp") is None or snap.get("original_hvac_mode") is None:
         _LOGGER.warning(
-            "GridIQ Decay Test refused (%s) — cannot read original room setpoint for safe restore",
+            "GridIQ Decay Test refused (%s) — cannot read original room setpoint/mode for safe restore",
             adapter.adapter_id,
         )
         return
@@ -972,9 +995,9 @@ async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
         return
 
     snap = _snapshot_live_heatpump_state(coordinator)
-    if snap.get("original_target_temp") is None:
+    if snap.get("original_target_temp") is None or snap.get("original_hvac_mode") is None:
         _LOGGER.warning(
-            "GridIQ Step Test refused (%s) — cannot read original room setpoint for safe restore",
+            "GridIQ Step Test refused (%s) — cannot read original room setpoint/mode for safe restore",
             adapter.adapter_id,
         )
         return
