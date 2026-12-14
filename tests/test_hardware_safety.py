@@ -1191,3 +1191,56 @@ def test_engines_decoupled_from_brand_ids_and_frontend_escaped() -> None:
     assert "this._escHtml(r.date || '—')" in thermal_js
     assert "this._escHtml(r.tau ?? '—')" in thermal_js
     assert "this._escHtml(r.measured_gamma ?? '—')" in thermal_js
+
+
+def test_all_native_entities_are_manufacturer_agnostic_and_migrate_legacy_ids(
+    fake_hass: Any,
+) -> None:
+    """No native entity key or display name may contain manufacturer/supplier brand names."""
+    import ast
+    import custom_components.gridiq as gridiq_init
+
+    cc_dir = Path(__file__).resolve().parent.parent / "custom_components" / "gridiq"
+    forbidden = ("victron", "modbus", "vaillant", "ebusd", "eddi", "octopus", "iog", "solax")
+    checked_count = 0
+
+    for fname in ("sensor.py", "select.py", "switch.py", "number.py", "button.py"):
+        tree = ast.parse((cc_dir / fname).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id.endswith("Description"):
+                kw = {
+                    k.arg: k.value.value
+                    for k in node.keywords
+                    if k.arg in ("key", "name") and isinstance(k.value, ast.Constant)
+                }
+                if kw:
+                    checked_count += 1
+                    blob = f"{kw.get('key', '')} {kw.get('name', '')}".lower()
+                    for brand in forbidden:
+                        assert brand not in blob, (
+                            f"Brand token {brand!r} found in {fname}: {kw!r}"
+                        )
+
+    assert checked_count >= 50
+
+    # Verify automatic legacy unique_id migration runs cleanly without duplicating entities
+    reg = fake_hass._entity_registry
+    migrated: dict[str, str] = {}
+    reg.entities["sensor.gridiq_victron_modbus_export_register"] = RegistryEntry(
+        entity_id="sensor.gridiq_victron_modbus_export_register",
+        platform="gridiq",
+        unique_id="test_hub_modbus_export_register",
+    )
+    reg.async_get_entity_id = lambda domain, platform, uid: next(
+        (eid for eid, e in reg.entities.items() if e.domain == domain and e.unique_id == uid),
+        None,
+    )
+    reg.async_update_entity = lambda eid, new_unique_id=None: migrated.__setitem__(
+        eid, str(new_unique_id)
+    )
+    entry = ConfigEntry(entry_id="test_hub", data={}, options={})
+    gridiq_init._migrate_legacy_entity_unique_ids(fake_hass, entry)
+    assert (
+        migrated["sensor.gridiq_victron_modbus_export_register"]
+        == "test_hub_inverter_dispatch_command"
+    )
