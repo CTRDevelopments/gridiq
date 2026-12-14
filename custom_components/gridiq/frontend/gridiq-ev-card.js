@@ -83,7 +83,8 @@ function escHtml(str) {
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function parseHhmmToMins(str) {
@@ -457,8 +458,7 @@ export function registerEvCard(shared) {
         </div>
       `;
     }
-
-    _renderLiveTab(attrs, evAutoOn) {
+	_renderLiveTab(attrs, evAutoOn) {
       const caps = this._getChargerCapabilities(attrs);
       const supportsDisp = Boolean(caps.supports_display_lock);
       const supportsCurrentMod = caps.supports_current_modulation !== false;
@@ -530,7 +530,7 @@ export function registerEvCard(shared) {
                   data-ev-mode="${escHtml(t.value)}"
                   data-tip="${escHtml(t.tip)}">
             <span class="vm-icon">${t.svg}</span>
-            <span class="vm-label">${t.label}</span>
+            <span class="vm-label">${escHtml(t.label)}</span>
             ${isActive ? '<span class="vm-badge">ACTIVE</span>' : ''}
           </button>
         `;
@@ -704,7 +704,7 @@ export function registerEvCard(shared) {
                 <div class="ev-veh-card-head">
                   <div>
                     <div class="ctrl-title">${escHtml(v.name)}</div>
-                    <div class="ctrl-sub">Max ${v.max_amps || 32}A (${(((v.max_amps || 32) * 230 * evPhases) / 1000).toFixed(1)} kW)</div>
+                    <div class="ctrl-sub">Max ${Number(v.max_amps || 32)}A (${(((Number(v.max_amps) || 32) * 230 * evPhases) / 1000).toFixed(1)} kW)</div>
                   </div>
                   <span class="var-pill ${isSupplier ? 'var-ahead' : 'var-cyan'}">${isSupplier ? 'Supplier Smart' : 'GridIQ Smart'}</span>
                 </div>
@@ -734,6 +734,10 @@ export function registerEvCard(shared) {
       const lastRefreshStr = attrs.last_vehicle_refresh
         ? ` · Last EV Poll: ${escHtml(String(attrs.last_vehicle_refresh).slice(11, 19))}`
         : '';
+
+      const refreshTip = hasAnyRefresh
+        ? 'Wake (if configured) and force fresh vehicle telemetry update from configured vehicle integrations'
+        : 'Map Wake or Refresh buttons in GridIQ Configure → EV Charging & Vehicles to enable';
 
       return `
         <div class="sec-head">Master EV Controls &amp; Security</div>
@@ -815,7 +819,7 @@ export function registerEvCard(shared) {
           </button>
 
           <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
-                  data-tip="${hasAnyRefresh ? 'Wake (if configured) and force fresh vehicle telemetry update from configured vehicle integrations' : 'Map Wake or Refresh buttons in GridIQ Configure → EV Charging &amp; Vehicles to enable'}">
+                  data-tip="${escHtml(refreshTip)}">
             <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
             <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
           </button>
@@ -825,7 +829,7 @@ export function registerEvCard(shared) {
 
         <div class="diag-strip">
           <span>Backend: <strong>${escHtml(attrs.ev_backend || 'victron_gx')}</strong> · Wiring: <strong>${escHtml(this._getWiringLabel(attrs))}</strong> · Supply: <strong>${evPhases}-Phase</strong></span>
-          <span>Updated: ${attrs.last_updated ? escHtml(attrs.last_updated.slice(11, 19)) : '—'}${lastRefreshStr}</span>
+          <span>Updated: ${attrs.last_updated ? escHtml(String(attrs.last_updated).slice(11, 19)) : '—'}${lastRefreshStr}</span>
         </div>
       `;
     }
