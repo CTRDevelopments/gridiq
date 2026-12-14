@@ -40,6 +40,7 @@ from .base_heatpump import (
     has_diverter_configured,
     has_live_cop_configured,
     is_cooling_configured,
+    read_entity_float,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,6 +154,97 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_DIVERTER_BOOST_ENTITY,
             CONF_ROOM_TEMP_SENSORS,
         )
+
+    def read_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Read live climate mode, room setpoint, flow setpoint, and heating curve."""
+        snap: dict[str, Any] = {
+            "original_hvac_mode": None,
+            "original_target_temp": None,
+            "original_flow_setpoint": None,
+            "original_heating_curve": None,
+        }
+        clim_eid = str(config.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
+        if clim_eid:
+            st = hass.states.get(clim_eid)
+            if st is not None and str(st.state).strip().lower() not in ("unknown", "unavailable", ""):
+                snap["original_hvac_mode"] = str(st.state)
+                raw_t = st.attributes.get("temperature")
+                if raw_t is not None:
+                    try:
+                        snap["original_target_temp"] = round(float(raw_t), 1)
+                    except (ValueError, TypeError):
+                        pass
+
+        flow_eid = str(config.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
+        if flow_eid:
+            st_f = hass.states.get(flow_eid)
+            if st_f is not None:
+                raw_f = (
+                    st_f.attributes.get("temperature")
+                    if flow_eid.startswith("climate.")
+                    else st_f.state
+                )
+                if raw_f not in (None, "unknown", "unavailable", ""):
+                    try:
+                        snap["original_flow_setpoint"] = round(float(raw_f), 1)
+                    except (ValueError, TypeError):
+                        pass
+
+        curve_eid = str(config.get(CONF_HP_HEATING_CURVE_ENTITY) or "").strip()
+        if curve_eid:
+            val_c = read_entity_float(hass, curve_eid)
+            if val_c is not None:
+                snap["original_heating_curve"] = round(val_c, 2)
+
+        return snap
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: HeatPumpIntent
+    ) -> bool:
+        """Verify target entities are available and reflect restored values."""
+        clim_eid = str(config.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
+        flow_eid = str(config.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
+        curve_eid = str(config.get(CONF_HP_HEATING_CURVE_ENTITY) or "").strip()
+
+        if flow_eid and intent.restore_flow_temp_c is not None:
+            st_f = hass.states.get(flow_eid)
+            if st_f is None or str(st_f.state).strip().lower() in ("unknown", "unavailable", ""):
+                return False
+            raw_f = (
+                st_f.attributes.get("temperature")
+                if flow_eid.startswith("climate.")
+                else st_f.state
+            )
+            try:
+                if raw_f is None or abs(float(raw_f) - float(intent.restore_flow_temp_c)) > 0.5:
+                    return False
+            except (ValueError, TypeError):
+                return False
+
+        if curve_eid and intent.restore_heating_curve is not None:
+            val_c = read_entity_float(hass, curve_eid)
+            if val_c is None or abs(val_c - float(intent.restore_heating_curve)) > 0.05:
+                return False
+
+        if clim_eid and (intent.target_temp_c is not None or intent.restore_hvac_mode):
+            st_c = hass.states.get(clim_eid)
+            if st_c is None or str(st_c.state).strip().lower() in ("unknown", "unavailable", ""):
+                return False
+            if intent.restore_hvac_mode:
+                if str(st_c.state).strip().lower() != str(intent.restore_hvac_mode).strip().lower():
+                    return False
+            if intent.target_temp_c is not None:
+                raw_t = st_c.attributes.get("temperature")
+                if raw_t is not None:
+                    try:
+                        if abs(float(raw_t) - float(intent.target_temp_c)) > 0.5:
+                            return False
+                    except (ValueError, TypeError):
+                        return False
+
+        return True
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
         """Conservatively discover entities from known HA heat pump & diverter platforms."""
@@ -426,6 +518,36 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 )
 
             if intent.intent == HeatPumpIntentType.RESUME_AUTO:
+                def _entity_available(eid: str) -> bool:
+                    st_obj = hass.states.get(eid)
+                    return (
+                        st_obj is not None
+                        and str(st_obj.state).strip().lower() not in ("unknown", "unavailable", "")
+                    )
+
+                if flow_eid and intent.restore_flow_temp_c is not None and not _entity_available(flow_eid):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="restore_target_unavailable",
+                        decision_summary=f"Flow entity {flow_eid} unavailable; retaining baseline for retry.",
+                    )
+                if curve_eid and intent.restore_heating_curve is not None and not _entity_available(curve_eid):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="restore_target_unavailable",
+                        decision_summary=f"Heating curve entity {curve_eid} unavailable; retaining baseline for retry.",
+                    )
+                if (
+                    clim_eid
+                    and (intent.target_temp_c is not None or intent.restore_hvac_mode)
+                    and not _entity_available(clim_eid)
+                ):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="restore_target_unavailable",
+                        decision_summary=f"Climate entity {clim_eid} unavailable; retaining baseline for retry.",
+                    )
+
                 acted = False
                 if flow_eid and intent.restore_flow_temp_c is not None:
                     domain = flow_eid.split(".", 1)[0]
@@ -470,7 +592,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                         else None
                     )
 
-                    # Restore saved temperature before turning off so the saved setpoint is preserved
+                    # Always restore saved temperature (including when hvac_mode was 'off') before setting mode
                     if intent.target_temp_c is not None:
                         written = _clamp_to_entity_bounds(
                             hass,
@@ -481,16 +603,13 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                             default_min=5.0,
                             default_max=30.0,
                         )
-                        if restore_mode != "off" or (
-                            clim_st is not None and str(clim_st.state).lower() != "off"
-                        ):
-                            await hass.services.async_call(
-                                "climate",
-                                "set_temperature",
-                                {"entity_id": clim_eid, "temperature": round(written, 1)},
-                                blocking=True,
-                            )
-                            acted = True
+                        await hass.services.async_call(
+                            "climate",
+                            "set_temperature",
+                            {"entity_id": clim_eid, "temperature": round(written, 1)},
+                            blocking=True,
+                        )
+                        acted = True
 
                     # Restore exact saved HVAC mode (including 'off'); never turn on a thermostat that was off
                     if restore_mode and (not avail_modes or restore_mode in avail_modes):
@@ -507,6 +626,12 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                         applied=False,
                         reason_code="no_restore_target",
                         decision_summary="No saved heat pump settings to restore.",
+                    )
+                if not self.verify_restored(hass, config, intent):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="restore_verification_failed",
+                        decision_summary="Heat pump restore readback did not match saved state; retaining baseline for retry.",
                     )
                 return DispatchOutcome(
                     applied=True,
