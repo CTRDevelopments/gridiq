@@ -10,7 +10,7 @@ const EV_WATCHED_KEYS = [
   'ev_status_sensor',
   'ev_detected_vehicle',
   'ev_session_cost',
-  'ev_iog_smart_hours',
+  'ev_smart_slot_hours',
   'ev_power',
   'ev_power_l1',
   'ev_power_l2',
@@ -23,7 +23,7 @@ const EV_WATCHED_KEYS = [
   'ev_display_control_sensor',
   'ev_automation_enable',
   'ev_display_control',
-  'ev_allow_iog_solar',
+  'ev_allow_smart_tariff_solar',
   'ev_mode',
   'ev_vehicle_override',
   'ev_boost_amps',
@@ -209,7 +209,7 @@ export function registerEvCard(shared) {
     _renderAlerts(attrs, evAutoOn) {
       const alerts = [];
       const supportsDisp = this._supportsDisplayLock(attrs);
-      const capHours = Number(attrs.iog_cap_hours ?? 6);
+      const capHours = Number(attrs.smart_slot_cap_hours ?? attrs.iog_cap_hours ?? 6);
 
       if (!evAutoOn) {
         alerts.push(`
@@ -248,13 +248,13 @@ export function registerEvCard(shared) {
         `);
       }
 
-      if (capHours > 0 && attrs.iog_cap_reached && attrs.detected_vehicle_control === 'octopus_iog') {
+      if (capHours > 0 && (attrs.smart_slot_cap_reached ?? attrs.iog_cap_reached) && attrs.detected_vehicle_control === 'octopus_iog') {
         alerts.push(`
           <div class="alert alert-amber">
             <span class="alert-dot"></span>
             <div class="alert-body">
               <div class="alert-title">Supplier Smart-Slot Daily Allowance Reached</div>
-              <div class="alert-sub">${Number(attrs.iog_used_hours || 0).toFixed(1)} / ${capHours.toFixed(0)} h used in current midday-to-midday window — holding outside off-peak to avoid peak billing.</div>
+              <div class="alert-sub">${Number(attrs.smart_slot_used_hours ?? attrs.iog_used_hours ?? 0).toFixed(1)} / ${capHours.toFixed(0)} h used in current midday-to-midday window — holding outside off-peak to avoid peak billing.</div>
             </div>
           </div>
         `);
@@ -389,7 +389,7 @@ export function registerEvCard(shared) {
               <span class="chart-title">24-Hour EV &amp; Tariff Schedule</span>
               ${smartSlotLive ? '<span class="var-pill var-ahead">Smart Slot Live</span>' : ''}
               ${passiveMode && !smartSlotLive ? '<span class="var-pill var-cyan">Passive Wallbox</span>' : ''}
-              ${attrs.iog_smart_charge_paused_by_gridiq ? '<span class="var-pill var-amber">Supplier Paused · Solar</span>' : ''}
+              ${(attrs.smart_slot_paused_by_gridiq ?? attrs.iog_smart_charge_paused_by_gridiq) ? '<span class="var-pill var-amber">Supplier Paused · Solar</span>' : ''}
             </div>
             <div class="chart-legend">
               <span class="leg"><i style="background:#00E676"></i>Smart Slots</span>
@@ -489,8 +489,8 @@ export function registerEvCard(shared) {
       const sessionGridPct = sessionKwh > 0.05 ? Math.max(0, 100 - sessionSolarPct) : 0;
       const sessionCost = Number(attrs.session_cost_gbp != null ? attrs.session_cost_gbp : this._num('ev_session_cost', 0));
 
-      const smartSlotUsed = Number(attrs.iog_used_hours != null ? attrs.iog_used_hours : this._num('ev_iog_smart_hours', 0));
-      const smartSlotCap = Number(attrs.iog_cap_hours !== undefined ? attrs.iog_cap_hours : 6);
+      const smartSlotUsed = Number(attrs.smart_slot_used_hours != null ? attrs.smart_slot_used_hours : (attrs.iog_used_hours != null ? attrs.iog_used_hours : this._num('ev_smart_slot_hours', 0)));
+      const smartSlotCap = Number(attrs.smart_slot_cap_hours !== undefined ? attrs.smart_slot_cap_hours : (attrs.iog_cap_hours !== undefined ? attrs.iog_cap_hours : 6));
       const passiveMode = Boolean(attrs.smart_slot_passive_mode);
       const smartSlotActive = Boolean(attrs.smart_slot_active ?? attrs.iog_active);
       const expP = Number(attrs.current_export_rate_p || 0);
@@ -674,7 +674,7 @@ export function registerEvCard(shared) {
 
       const evPhases = this._getEvPhases(attrs);
       const dispEnabled = this._isDisplayControlEnabled(attrs);
-      const allowIogSolar = this._isOn('ev_allow_iog_solar');
+      const allowSmartSolar = this._isOn('ev_allow_smart_tariff_solar');
 
       const boostAmps = Math.round(this._num('ev_boost_amps', 16));
       const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
@@ -760,12 +760,12 @@ export function registerEvCard(shared) {
             </div>
           ` : ''}
 
-          <div class="toggle-card ${allowIogSolar ? 'on-green' : ''}" role="switch" aria-checked="${allowIogSolar}" data-toggle="ev_allow_iog_solar">
+          <div class="toggle-card ${allowSmartSolar ? 'on-green' : ''}" role="switch" aria-checked="${allowSmartSolar}" data-toggle="ev_allow_smart_tariff_solar">
             <div>
               <div class="ctrl-title">Solar Excess on Smart-Tariff Car</div>
               <div class="ctrl-sub">Auto-pauses supplier smart charge switch during profitable solar</div>
             </div>
-            <div class="switch ${allowIogSolar ? 'checked' : ''}"></div>
+            <div class="switch ${allowSmartSolar ? 'checked' : ''}"></div>
           </div>
         </div>
 
