@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+import re
 from typing import Any
 
 import voluptuous as vol
@@ -15,7 +16,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers import (
+    config_validation as cv,
+    entity_registry as er,
+    service as ha_service,
+)
 
 from .adapters.registry import (
     get_active_capabilities,
@@ -299,11 +304,74 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "seed_calibration_history",
 )
 
+_SAFE_DATE_RE = re.compile(r"^[0-9A-Za-z_.: T+-]{1,32}$")
+_SAFE_CSV_NUMS_RE = re.compile(r"^[\[\]\s0-9.,+-]{1,300}$")
+_SAFE_HOUR_KEY_RE = re.compile(r"^(?:[01]?[0-9]|2[0-3])(?::00)?$")
+
+
+def _validate_safe_date(val: Any) -> str:
+    """Allow only compact plain-text date/timestamp strings (no HTML/markup)."""
+    txt = str(val).strip()
+    if not _SAFE_DATE_RE.match(txt):
+        raise vol.Invalid("Invalid date/timestamp format")
+    return txt
+
+
+def _hourly_seed_validator(min_val: float, max_val: float) -> vol.Any:
+    """Validate 24-hour numeric list, CSV numeric string, or {hour: float} map."""
+    num = vol.All(vol.Coerce(float), vol.Range(min=min_val, max=max_val))
+    hour_key = vol.Any(
+        vol.All(vol.Coerce(int), vol.Range(min=0, max=23)),
+        vol.All(cv.string, vol.Match(_SAFE_HOUR_KEY_RE)),
+    )
+    return vol.Any(
+        vol.All([num], vol.Length(min=24, max=24)),
+        vol.Schema({hour_key: num}),
+        vol.All(cv.string, vol.Match(_SAFE_CSV_NUMS_RE)),
+    )
+
+
+_TAU_RUN_SCHEMA = vol.Schema(
+    {
+        vol.Optional("date"): _validate_safe_date,
+        vol.Optional("timestamp"): _validate_safe_date,
+        vol.Required("tau"): vol.All(vol.Coerce(float), vol.Range(min=5.0, max=250.0)),
+        vol.Optional("start_temp"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=45.0)),
+        vol.Optional("end_temp"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=45.0)),
+        vol.Optional("indoor_start"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=45.0)),
+        vol.Optional("indoor_end"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=45.0)),
+        vol.Optional("outdoor_temp"): vol.All(vol.Coerce(float), vol.Range(min=-40.0, max=50.0)),
+        vol.Optional("avg_outdoor"): vol.All(vol.Coerce(float), vol.Range(min=-40.0, max=50.0)),
+        vol.Optional("duration_hrs"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=48.0)),
+        vol.Optional("hours"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=48.0)),
+        vol.Optional("drop_c"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=30.0)),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
+_SOLAR_GAIN_RUN_SCHEMA = vol.Schema(
+    {
+        vol.Optional("date"): _validate_safe_date,
+        vol.Optional("timestamp"): _validate_safe_date,
+        vol.Required("measured_gamma"): vol.All(
+            vol.Coerce(float), vol.Range(min=0.0, max=2000.0)
+        ),
+        vol.Optional("gamma"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=2000.0)),
+        vol.Optional("avg_pv_kw"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=100.0)),
+        vol.Optional("pv_kw"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=100.0)),
+        vol.Optional("indoor_delta"): vol.All(vol.Coerce(float), vol.Range(min=-20.0, max=20.0)),
+        vol.Optional("duration_hrs"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=24.0)),
+        vol.Optional("hours"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=24.0)),
+        vol.Optional("confidence"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
 SEED_MODELS_SCHEMA = vol.Schema(
     {
         vol.Optional("entry_id"): cv.string,
-        vol.Optional("solar_damping_factors"): object,
-        vol.Optional("hourly_load_profile"): object,
+        vol.Optional("solar_damping_factors"): _hourly_seed_validator(0.0, 1.0),
+        vol.Optional("hourly_load_profile"): _hourly_seed_validator(0.0, 25.0),
         vol.Optional("seed_days", default=7): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=30)
         ),
@@ -317,8 +385,56 @@ SEED_MODELS_SCHEMA = vol.Schema(
             vol.Coerce(float), vol.Range(min=20.0, max=1500.0)
         ),
         vol.Optional("recalculate_now", default=True): cv.boolean,
-    }
+    },
+    extra=vol.PREVENT_EXTRA,
 )
+
+SEED_LOAD_PROFILE_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("hourly_values"): vol.All(
+            [vol.All(vol.Coerce(float), vol.Range(min=0.0, max=25.0))],
+            vol.Length(min=24, max=24),
+        ),
+        vol.Optional("seed_days", default=7): vol.All(
+            vol.Coerce(int), vol.Range(min=1, max=30)
+        ),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
+SEED_CALIBRATION_HISTORY_SCHEMA = vol.Schema(
+    {
+        vol.Optional("entry_id"): cv.string,
+        vol.Optional("tau_runs"): vol.All([_TAU_RUN_SCHEMA], vol.Length(max=30)),
+        vol.Optional("solar_gain_runs"): vol.All(
+            [_SOLAR_GAIN_RUN_SCHEMA], vol.Length(max=30)
+        ),
+    },
+    extra=vol.PREVENT_EXTRA,
+)
+
+
+def _sanitize_legacy_runs(
+    raw_runs: Any, item_schema: vol.Schema
+) -> list[dict[str, Any]]:
+    """Validate and sanitize legacy calibration run dicts before storing."""
+    if not isinstance(raw_runs, list):
+        return []
+    cleaned: list[dict[str, Any]] = []
+    allowed_keys = {
+        k.schema if isinstance(k, vol.Marker) else k
+        for k in item_schema.schema
+    }
+    for item in raw_runs[-30:]:
+        if not isinstance(item, dict):
+            continue
+        filtered = {k: v for k, v in item.items() if k in allowed_keys and v is not None}
+        try:
+            cleaned.append(item_schema(filtered))
+        except vol.Invalid:
+            continue
+    return cleaned
 
 
 def _get_active_coordinators(hass: HomeAssistant) -> dict[str, GridIQCoordinator]:
@@ -472,6 +588,7 @@ def _ws_get_config(
     compare_ids = list(
         cfg.get(CONF_COMPARE_TARIFF_PAIRINGS) or DEFAULT_COMPARE_TARIFF_PAIRINGS
     )
+    cal_state = coordinator.storage.get_calibration_test()
 
     connection.send_result(
         msg["id"],
@@ -539,7 +656,11 @@ def _ws_get_config(
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
-            "cal_test_active": bool(coordinator.controls.get("cal_test_active", False)),
+            "cal_test_active": bool(
+                cal_state.get("active", coordinator.controls.get("cal_test_active", False))
+            ),
+            "cal_test_type": cal_state.get("test_type"),
+            "cal_test_ends_at": cal_state.get("ends_at"),
             "solcast_poll_interval": coordinator.solcast_poll_interval,
             "damping_factors": list(raw_factors) if raw_factors else [1.0] * 24,
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
@@ -823,7 +944,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
             )
 
     async def handle_seed_models(call: ServiceCall) -> None:
-        """Seed solar damping, hourly usage profile, thermal Tau, solar gain, and/or HTC."""
+        """Admin-only: seed solar damping, hourly load profile, Tau, solar gain, and/or HTC."""
         targets = _resolve_target_coordinators(hass, call.data.get("entry_id"))
         for coordinator in targets:
             try:
@@ -845,18 +966,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 )
 
     async def handle_seed_load_profile(call: ServiceCall) -> None:
-        """One-off migration: seed 24h baseline load profile from legacy helpers or YAML list."""
+        """Admin-only migration: seed 24h baseline load profile from legacy helpers or list."""
         raw_vals = call.data.get("hourly_values")
         seed_days = max(1, min(30, int(call.data.get("seed_days", 7))))
 
         profile: list[float] = []
         if isinstance(raw_vals, list) and len(raw_vals) == 24:
-            try:
-                profile = [max(0.0, round(float(v), 3)) for v in raw_vals]
-            except (ValueError, TypeError) as err:
-                raise HomeAssistantError(
-                    f"gridiq.seed_load_profile invalid hourly_values: {err}"
-                ) from err
+            profile = [max(0.0, min(25.0, round(float(v), 3))) for v in raw_vals]
         else:
             found = 0
             for hr_name in _LEGACY_HOUR_HELPER_NAMES:
@@ -864,7 +980,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 val = 1.0
                 if st is not None and st.state not in ("unknown", "unavailable", None):
                     try:
-                        val = max(0.0, round(float(st.state), 3))
+                        val = max(0.0, min(25.0, round(float(st.state), 3)))
                         found += 1
                     except (ValueError, TypeError):
                         pass
@@ -884,32 +1000,32 @@ def _async_register_services(hass: HomeAssistant) -> None:
             )
 
     async def handle_seed_calibration_history(call: ServiceCall) -> None:
-        """One-off migration: import legacy Tau and Solar Gain runs into GridIQ storage."""
+        """Admin-only migration: import validated Tau and Solar Gain runs into GridIQ storage."""
         tau_runs = call.data.get("tau_runs")
-        if not isinstance(tau_runs, list):
+        if tau_runs is None:
             st_tau = hass.states.get("sensor.home_tau_history")
             if st_tau is not None:
-                raw_tau = st_tau.attributes.get("runs")
-                if isinstance(raw_tau, list):
-                    tau_runs = raw_tau
+                tau_runs = _sanitize_legacy_runs(
+                    st_tau.attributes.get("runs"), _TAU_RUN_SCHEMA
+                )
 
         solar_runs = call.data.get("solar_gain_runs")
-        if not isinstance(solar_runs, list):
+        if solar_runs is None:
             st_sol = hass.states.get("sensor.home_solar_gain_history")
             if st_sol is not None:
-                raw_sol = st_sol.attributes.get("runs")
-                if isinstance(raw_sol, list):
-                    solar_runs = raw_sol
+                solar_runs = _sanitize_legacy_runs(
+                    st_sol.attributes.get("runs"), _SOLAR_GAIN_RUN_SCHEMA
+                )
 
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
             storage_data = coordinator.storage.data
             imported_tau = 0
             if isinstance(tau_runs, list) and tau_runs:
-                storage_data["tau_runs"] = list(tau_runs)
-                imported_tau = len(tau_runs)
+                storage_data["tau_runs"] = list(tau_runs[-30:])
+                imported_tau = len(storage_data["tau_runs"])
                 taus = [
                     float(r["tau"])
-                    for r in tau_runs
+                    for r in storage_data["tau_runs"]
                     if isinstance(r, dict) and r.get("tau") is not None
                 ]
                 if taus:
@@ -926,11 +1042,11 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
             imported_solar = 0
             if isinstance(solar_runs, list) and solar_runs:
-                storage_data["solar_gain_runs"] = list(solar_runs)
-                imported_solar = len(solar_runs)
+                storage_data["solar_gain_runs"] = list(solar_runs[-30:])
+                imported_solar = len(storage_data["solar_gain_runs"])
                 gammas = [
                     float(r["measured_gamma"])
-                    for r in solar_runs
+                    for r in storage_data["solar_gain_runs"]
                     if isinstance(r, dict) and r.get("measured_gamma") is not None
                 ]
                 if gammas:
@@ -938,15 +1054,10 @@ def _async_register_services(hass: HomeAssistant) -> None:
                     storage_data["solar_gain_gamma"] = avg_gamma
                     storage_data["solar_gain_coeff"] = avg_gamma
                     coordinator.data["solar_gain_coeff"] = avg_gamma
-                    for key in ("solar_gain_coeff", "solar_gain_coefficient"):
-                        if key in storage_data or key == "solar_gain_coeff":
-                            storage_data[key] = avg_gamma
-                        if key in coordinator.data:
-                            coordinator.data[key] = avg_gamma
 
             if imported_tau == 0 and imported_solar == 0:
                 _LOGGER.warning(
-                    "gridiq.seed_calibration_history found no runs in legacy sensors or action data"
+                    "gridiq.seed_calibration_history found no valid runs in legacy sensors or action data"
                 )
                 return
 
@@ -955,7 +1066,7 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 await coordinator.async_predict_heatpump_load()
             coordinator.async_set_updated_data(coordinator.data)
 
-    services: dict[str, tuple[Any, vol.Schema | None]] = {
+    standard_services: dict[str, tuple[Any, vol.Schema | None]] = {
         "dispatch_now": (handle_dispatch, None),
         "calculate_overnight_target": (handle_overnight, None),
         "run_tariff_simulation": (handle_tariff_sim, None),
@@ -966,12 +1077,22 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "boost_dhw": (handle_dhw_boost, None),
         "run_ev_controller": (handle_ev_run, None),
         "refresh_ev_vehicles": (handle_ev_refresh, None),
-        "seed_models": (handle_seed_models, SEED_MODELS_SCHEMA),
-        "seed_load_profile": (handle_seed_load_profile, None),
-        "seed_calibration_history": (handle_seed_calibration_history, None),
     }
-    for srv_name, (handler, schema) in services.items():
+    for srv_name, (handler, schema) in standard_services.items():
         hass.services.async_register(DOMAIN, srv_name, handler, schema=schema)
+
+    admin_services: dict[str, tuple[Any, vol.Schema]] = {
+        "seed_models": (handle_seed_models, SEED_MODELS_SCHEMA),
+        "seed_load_profile": (handle_seed_load_profile, SEED_LOAD_PROFILE_SCHEMA),
+        "seed_calibration_history": (
+            handle_seed_calibration_history,
+            SEED_CALIBRATION_HISTORY_SCHEMA,
+        ),
+    }
+    for srv_name, (handler, schema) in admin_services.items():
+        ha_service.async_register_admin_service(
+            hass, DOMAIN, srv_name, handler, schema=schema
+        )
 
     hass.data[DOMAIN]["_services_registered"] = True
 
@@ -982,9 +1103,12 @@ async def _async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a GridIQ config entry."""
+    """Unload a GridIQ config entry, restoring active hardware baselines first."""
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     coordinator.async_unload_listeners()
+
+    # Restore saved inverter/heat-pump settings when unloading an actively controlled hub
+    await coordinator.async_restore_hardware_on_unload(is_removal=False)
 
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
@@ -994,3 +1118,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 hass.services.async_remove(DOMAIN, srv_name)
             hass.data[DOMAIN]["_services_registered"] = False
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Restore any saved original hardware settings when the integration entry is removed."""
+    storage = GridIQStorage(hass)
+    await storage.async_load()
+    coordinator = GridIQCoordinator(hass, entry, storage)
+    try:
+        await coordinator.async_restore_hardware_on_unload(is_removal=True)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("GridIQ removal baseline restore encountered error: %s", err)
