@@ -132,6 +132,12 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         min_soc_step_pct=5,
     )
 
+    def format_dispatch_display(
+        self, intent: InverterIntent, target_export_w: int
+    ) -> str:
+        """Format live signed grid setpoint in Watts for the dispatch register sensor."""
+        return f"{-target_export_w}W"
+
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return Victron GX specific telemetry and ESS control keys."""
         is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
@@ -570,8 +576,11 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
                 decision_summary="Failed switching Victron VE.Bus to Inverter Only — check VE.Bus Mode entity.",
             )
 
-        # All grid-connected intents require VE.Bus mode = On (3) when configured
-        if config.get(CONF_GX_VEBUS_MODE_ENTITY):
+        # Active grid-connected intents require VE.Bus mode = On (3); SAFE_PARK leaves untouched VE.Bus alone
+        if (
+            intent.intent != InverterIntentType.SAFE_PARK
+            and config.get(CONF_GX_VEBUS_MODE_ENTITY)
+        ):
             current_mode = self.read_vebus_mode(hass, config)
             if current_mode != 3:
                 reconnected = await self.async_write_vebus_mode(hass, config, 3)
