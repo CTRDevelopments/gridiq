@@ -582,7 +582,7 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     offpeak_buy_rate_p = round(offpeak_rate_gbp * 100.0, 2)
     solar_profitable = export_rate_gbp <= (offpeak_rate_gbp + 0.002)
 
-    batt_soc = inv_tel.battery_soc_pct if inv_tel.battery_soc_pct is not None else 50.0
+    batt_soc = inv_tel.battery_soc_pct
     pv_kw = max(0.0, inv_tel.pv_power_kw)
     home_kw = max(0.0, inv_tel.home_power_kw)
 
@@ -731,7 +731,11 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     surplus_solar_kw = max(0.0, pv_kw - non_ev_total_kw)
     min_solar_kw = (charger_min_amps * _VOLTAGE_V * ev_phases) / 1000.0
     buf_threshold = (solar_buffer_soc - 2.0) if rt["solar_active"] else solar_buffer_soc
-    solar_ready = batt_soc >= buf_threshold and surplus_solar_kw >= (min_solar_kw * 0.9)
+    solar_ready = (
+        batt_soc is not None
+        and batt_soc >= buf_threshold
+        and surplus_solar_kw >= (min_solar_kw * 0.9)
+    )
     solar_amps = int((surplus_solar_kw * 1000.0) / (_VOLTAGE_V * ev_phases))
     if not charger_caps.supports_current_modulation:
         solar_amps = veh_max_amps
@@ -790,8 +794,9 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         else:
             rt["solar_active"] = False
             status_label = "Waiting for Solar"
+            batt_txt = f"now {batt_soc:.0f}%" if batt_soc is not None else "unavailable"
             reason = (
-                f"Need battery ≥ {solar_buffer_soc:.0f}% (now {batt_soc:.0f}%) "
+                f"Need battery ≥ {solar_buffer_soc:.0f}% ({batt_txt}) "
                 f"and ≥ {min_solar_kw:.1f} kW surplus PV."
             )
     else:
