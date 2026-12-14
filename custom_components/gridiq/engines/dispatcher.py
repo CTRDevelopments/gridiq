@@ -31,7 +31,6 @@ from ..const import (
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
-    INVERTER_BACKEND_MODBUS,
     VEBUS_OFF_GRID,
     VEBUS_ON_GRID,
 )
@@ -451,16 +450,9 @@ async def _dispatch_inverter_intent(
         modbus_soc_val = snapped_soc_pct * 10
 
     target_export_w = max(-32000, min(32000, int(round(signed_export_kw * 1000.0))))
-    modbus_export_val = (0 - target_export_w) % 65536
 
     outcome = await async_execute_inverter_intent(coordinator, eff_intent)
-
-    if backend == INVERTER_BACKEND_MODBUS:
-        reg_display = str(modbus_export_val)
-    elif adapter.capabilities.grid_setpoint_includes_house_load:
-        reg_display = f"{-target_export_w}W"
-    else:
-        reg_display = f"{eff_intent.intent.value}"
+    reg_display = adapter.format_dispatch_display(eff_intent, target_export_w)
 
     coordinator.data["modbus_export_register"] = reg_display
     coordinator.data["modbus_register_attrs"] = {
