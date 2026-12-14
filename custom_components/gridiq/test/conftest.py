@@ -1,0 +1,509 @@
+"""Pytest fixtures and lightweight Home Assistant test harness for GridIQ."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import datetime
+import sys
+import types
+from typing import Any
+
+try:
+    import pytest
+except ImportError:  # pragma: no cover
+    pytest = types.SimpleNamespace(
+        fixture=lambda fn: fn,
+        mark=types.SimpleNamespace(asyncio=lambda fn: fn),
+    )
+
+
+def _install_ha_stubs_if_needed() -> None:
+    """Install minimal Home Assistant and dependency stubs when running outside HA core."""
+    import enum as _enum
+
+    if not hasattr(_enum, "StrEnum"):
+        class StrEnum(str, _enum.Enum):
+            """Backport of Python 3.11+ StrEnum for older local test runners."""
+
+            def __str__(self) -> str:
+                return str(self.value)
+
+        _enum.StrEnum = StrEnum  # type: ignore[attr-defined]
+
+    if "voluptuous" not in sys.modules:
+        vol_mod = types.ModuleType("voluptuous")
+
+        class Invalid(Exception):
+            pass
+
+        class _Marker:
+            def __init__(
+                self, key: Any, default: Any = None, description: Any = None
+            ) -> None:
+                self.schema = key
+                self.default = default
+                self.description = description
+
+            def __hash__(self) -> int:
+                return hash(self.schema)
+
+            def __eq__(self, other: Any) -> bool:
+                return getattr(other, "schema", other) == self.schema
+
+        class Schema:
+            def __init__(self, schema: Any, extra: Any = None) -> None:
+                self.schema = schema
+
+            def __call__(self, data: Any) -> Any:
+                return data
+
+        vol_mod.Invalid = Invalid
+        vol_mod.Marker = _Marker
+        vol_mod.Schema = Schema
+        vol_mod.Optional = _Marker
+        vol_mod.Required = _Marker
+        vol_mod.All = lambda *a, **kw: (lambda v: v)
+        vol_mod.Any = lambda *a, **kw: (lambda v: v)
+        vol_mod.Coerce = lambda t: t
+        vol_mod.Range = lambda **kw: (lambda v: v)
+        vol_mod.Length = lambda **kw: (lambda v: v)
+        vol_mod.Match = lambda *a, **kw: (lambda v: v)
+        vol_mod.UNDEFINED = object()
+        vol_mod.PREVENT_EXTRA = "prevent"
+        sys.modules["voluptuous"] = vol_mod
+
+    if "aiohttp" not in sys.modules:
+        aio_pkg = types.ModuleType("aiohttp")
+        aio_pkg.ClientTimeout = lambda **kw: None
+        aio_pkg.ClientSession = type("ClientSession", (), {})
+        aio_pkg.ClientError = Exception
+        sys.modules["aiohttp"] = aio_pkg
+
+    if "homeassistant" in sys.modules:
+        return
+
+    ha = types.ModuleType("homeassistant")
+    sys.modules["homeassistant"] = ha
+
+    # homeassistant.const
+    const_mod = types.ModuleType("homeassistant.const")
+    const_mod.STATE_ON = "on"
+    const_mod.STATE_OFF = "off"
+    const_mod.PERCENTAGE = "%"
+
+    class _Platform:
+        SENSOR = "sensor"
+        SWITCH = "switch"
+        NUMBER = "number"
+        SELECT = "select"
+        BUTTON = "button"
+
+    class _UnitOfPower:
+        WATT = "W"
+        KILO_WATT = "kW"
+
+    class _UnitOfEnergy:
+        WATT_HOUR = "Wh"
+        KILO_WATT_HOUR = "kWh"
+
+    class _UnitOfTemperature:
+        CELSIUS = "°C"
+
+    class _UnitOfElectricCurrent:
+        AMPERE = "A"
+
+    class _UnitOfTime:
+        HOURS = "h"
+
+    const_mod.Platform = _Platform
+    const_mod.UnitOfPower = _UnitOfPower
+    const_mod.UnitOfEnergy = _UnitOfEnergy
+    const_mod.UnitOfTemperature = _UnitOfTemperature
+    const_mod.UnitOfElectricCurrent = _UnitOfElectricCurrent
+    const_mod.UnitOfTime = _UnitOfTime
+    sys.modules["homeassistant.const"] = const_mod
+
+    # homeassistant.util.dt
+    util_mod = types.ModuleType("homeassistant.util")
+    dt_mod = types.ModuleType("homeassistant.util.dt")
+    dt_mod.now = lambda: datetime.datetime(2026, 12, 14, 14, 0, 0)
+    dt_mod.utcnow = lambda: datetime.datetime(
+        2026, 12, 14, 14, 0, 0, tzinfo=datetime.timezone.utc
+    )
+    dt_mod.as_local = lambda d: d.replace(tzinfo=None) if getattr(d, "tzinfo", None) else d
+    dt_mod.as_utc = lambda d: d.replace(tzinfo=datetime.timezone.utc)
+    dt_mod.start_of_local_day = lambda d=None: (d or dt_mod.now()).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    def _parse_dt(val: str) -> datetime.datetime | None:
+        try:
+            return datetime.datetime.fromisoformat(val.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    dt_mod.parse_datetime = _parse_dt
+    util_mod.dt = dt_mod
+    sys.modules["homeassistant.util"] = util_mod
+    sys.modules["homeassistant.util.dt"] = dt_mod
+
+    # homeassistant.core
+    core_mod = types.ModuleType("homeassistant.core")
+
+    @dataclass
+    class State:
+        entity_id: str
+        state: str
+        attributes: dict[str, Any] = field(default_factory=dict)
+        last_changed: datetime.datetime = field(
+            default_factory=lambda: datetime.datetime(2026, 12, 14, 13, 0, 0)
+        )
+        last_updated: datetime.datetime = field(
+            default_factory=lambda: datetime.datetime(2026, 12, 14, 13, 0, 0)
+        )
+        context: Any = None
+
+    class Context:
+        def __init__(
+            self,
+            user_id: str | None = None,
+            parent_id: str | None = None,
+            context_id: str = "ctx_1",
+        ) -> None:
+            self.id = context_id
+            self.user_id = user_id
+            self.parent_id = parent_id
+
+    class Event:
+        def __init__(self, data: dict[str, Any], context: Context | None = None) -> None:
+            self.data = data
+            self.context = context
+
+    class HomeAssistant:
+        pass
+
+    class ServiceCall:
+        def __init__(self, data: dict[str, Any]) -> None:
+            self.data = data
+
+    core_mod.State = State
+    core_mod.Context = Context
+    core_mod.Event = Event
+    core_mod.HomeAssistant = HomeAssistant
+    core_mod.ServiceCall = ServiceCall
+    core_mod.callback = lambda fn: fn
+    sys.modules["homeassistant.core"] = core_mod
+
+    # homeassistant.exceptions
+    exc_mod = types.ModuleType("homeassistant.exceptions")
+
+    class HomeAssistantError(Exception):
+        pass
+
+    exc_mod.HomeAssistantError = HomeAssistantError
+    sys.modules["homeassistant.exceptions"] = exc_mod
+
+    # homeassistant.config_entries & data_entry_flow
+    ce_mod = types.ModuleType("homeassistant.config_entries")
+
+    class ConfigEntry:
+        def __init__(
+            self,
+            entry_id: str = "test_entry",
+            data: dict[str, Any] | None = None,
+            options: dict[str, Any] | None = None,
+        ) -> None:
+            self.entry_id = entry_id
+            self.data = dict(data or {})
+            self.options = dict(options or {})
+
+        def async_on_unload(self, cb: Any) -> None:
+            pass
+
+        def add_update_listener(self, cb: Any) -> Any:
+            return cb
+
+    class ConfigFlow:
+        def __init_subclass__(cls, **kwargs: Any) -> None:
+            pass
+
+    class OptionsFlow:
+        pass
+
+    ce_mod.ConfigEntry = ConfigEntry
+    ce_mod.ConfigFlow = ConfigFlow
+    ce_mod.OptionsFlow = OptionsFlow
+    sys.modules["homeassistant.config_entries"] = ce_mod
+
+    def_mod = types.ModuleType("homeassistant.data_entry_flow")
+    def_mod.FlowResult = dict
+    sys.modules["homeassistant.data_entry_flow"] = def_mod
+
+    # homeassistant.components.*
+    comp_mod = types.ModuleType("homeassistant.components")
+    ws_mod = types.ModuleType("homeassistant.components.websocket_api")
+    ws_mod.websocket_command = lambda schema: (lambda fn: fn)
+    ws_mod.async_response = lambda fn: fn
+    ws_mod.ActiveConnection = type("ActiveConnection", (), {})
+    ws_mod.async_register_command = lambda *a, **kw: None
+    fe_mod = types.ModuleType("homeassistant.components.frontend")
+    fe_mod.add_extra_js_url = lambda *a, **kw: None
+    http_mod = types.ModuleType("homeassistant.components.http")
+    http_mod.StaticPathConfig = lambda *a, **kw: None
+    sys.modules["homeassistant.components"] = comp_mod
+    sys.modules["homeassistant.components.websocket_api"] = ws_mod
+    sys.modules["homeassistant.components.frontend"] = fe_mod
+    sys.modules["homeassistant.components.http"] = http_mod
+
+    # homeassistant.helpers.*
+    helpers_mod = types.ModuleType("homeassistant.helpers")
+    sys.modules["homeassistant.helpers"] = helpers_mod
+
+    storage_mod = types.ModuleType("homeassistant.helpers.storage")
+
+    class Store:
+        def __init__(self, hass: Any, version: int, key: str) -> None:
+            self._data: dict[str, Any] | None = None
+
+        async def async_load(self) -> dict[str, Any] | None:
+            return self._data
+
+        async def async_save(self, data: dict[str, Any]) -> None:
+            self._data = data
+
+    storage_mod.Store = Store
+    sys.modules["homeassistant.helpers.storage"] = storage_mod
+
+    er_mod = types.ModuleType("homeassistant.helpers.entity_registry")
+
+    @dataclass
+    class RegistryEntry:
+        entity_id: str
+        platform: str = ""
+        unique_id: str = ""
+        disabled: bool = False
+        device_id: str | None = None
+        domain: str = ""
+        device_class: str | None = None
+        original_device_class: str | None = None
+        unit_of_measurement: str | None = None
+        name: str | None = None
+        original_name: str | None = None
+
+        def __post_init__(self) -> None:
+            if not self.domain and "." in self.entity_id:
+                self.domain = self.entity_id.split(".", 1)[0]
+
+    class EntityRegistry:
+        def __init__(self) -> None:
+            self.entities: dict[str, RegistryEntry] = {}
+
+        def async_get(self, entity_id: str) -> RegistryEntry | None:
+            return self.entities.get(entity_id)
+
+    _DEFAULT_ER = EntityRegistry()
+    er_mod.EntityRegistry = EntityRegistry
+    er_mod.RegistryEntry = RegistryEntry
+    er_mod.async_get = lambda hass: getattr(hass, "_entity_registry", _DEFAULT_ER)
+    er_mod.async_entries_for_config_entry = lambda reg, eid: []
+    sys.modules["homeassistant.helpers.entity_registry"] = er_mod
+
+    dr_mod = types.ModuleType("homeassistant.helpers.device_registry")
+
+    class DeviceInfo(dict):
+        pass
+
+    class DeviceRegistry:
+        def async_get(self, device_id: str) -> Any:
+            return None
+
+    dr_mod.DeviceInfo = DeviceInfo
+    dr_mod.async_get = lambda hass: DeviceRegistry()
+    sys.modules["homeassistant.helpers.device_registry"] = dr_mod
+
+    event_mod = types.ModuleType("homeassistant.helpers.event")
+    event_mod.async_call_later = lambda hass, delay, cb: (lambda: None)
+    event_mod.async_track_state_change_event = lambda hass, eids, cb: (lambda: None)
+    event_mod.async_track_time_change = lambda hass, cb, **kw: (lambda: None)
+    event_mod.async_track_time_interval = lambda hass, cb, interval: (lambda: None)
+    sys.modules["homeassistant.helpers.event"] = event_mod
+
+    duc_mod = types.ModuleType("homeassistant.helpers.update_coordinator")
+
+    class DataUpdateCoordinator:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return cls
+
+        def __init__(
+            self, hass: Any, logger: Any, name: str = "", update_interval: Any = None
+        ) -> None:
+            self.hass = hass
+            self.data: dict[str, Any] = {}
+
+        def async_set_updated_data(self, data: Any) -> None:
+            self.data = data
+
+    duc_mod.DataUpdateCoordinator = DataUpdateCoordinator
+    sys.modules["homeassistant.helpers.update_coordinator"] = duc_mod
+
+    sel_mod = types.ModuleType("homeassistant.helpers.selector")
+    for cls_name in (
+        "EntitySelector",
+        "EntitySelectorConfig",
+        "SelectSelector",
+        "SelectSelectorConfig",
+        "SelectSelectorMode",
+        "BooleanSelector",
+        "TextSelector",
+        "NumberSelector",
+        "NumberSelectorConfig",
+        "NumberSelectorMode",
+        "TimeSelector",
+    ):
+        setattr(
+            sel_mod,
+            cls_name,
+            type(
+                cls_name,
+                (),
+                {
+                    "__init__": lambda self, *a, **kw: None,
+                    "DROPDOWN": "dropdown",
+                    "LIST": "list",
+                    "BOX": "box",
+                },
+            ),
+        )
+    sys.modules["homeassistant.helpers.selector"] = sel_mod
+
+    aio_mod = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    aio_mod.async_get_clientsession = lambda hass: None
+    sys.modules["homeassistant.helpers.aiohttp_client"] = aio_mod
+
+    cv_mod = types.ModuleType("homeassistant.helpers.config_validation")
+    cv_mod.string = str
+    cv_mod.boolean = bool
+    sys.modules["homeassistant.helpers.config_validation"] = cv_mod
+
+    svc_mod = types.ModuleType("homeassistant.helpers.service")
+    svc_mod.async_register_admin_service = lambda *a, **kw: None
+    sys.modules["homeassistant.helpers.service"] = svc_mod
+
+
+_install_ha_stubs_if_needed()
+
+
+class FakeStates:
+    """In-memory Home Assistant state machine for deterministic tests."""
+
+    def __init__(self) -> None:
+        from homeassistant.core import State
+
+        self._State = State
+        self._states: dict[str, State] = {}
+
+    def set(
+        self,
+        entity_id: str,
+        state: Any,
+        attributes: dict[str, Any] | None = None,
+    ) -> None:
+        self._states[entity_id] = self._State(
+            entity_id=entity_id,
+            state=str(state),
+            attributes=dict(attributes or {}),
+        )
+
+    def get(self, entity_id: str | None) -> Any:
+        if not entity_id:
+            return None
+        return self._states.get(entity_id)
+
+    def async_all(self, domain: str | None = None) -> list[Any]:
+        if domain is None:
+            return list(self._states.values())
+        prefix = f"{domain}."
+        return [st for eid, st in self._states.items() if eid.startswith(prefix)]
+
+    def async_entity_ids(self, domain: str | None = None) -> list[str]:
+        return [st.entity_id for st in self.async_all(domain)]
+
+
+class FakeServices:
+    """In-memory Home Assistant service registry recording every service call."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self._available: set[tuple[str, str]] = {
+            ("number", "set_value"),
+            ("input_number", "set_value"),
+            ("select", "select_option"),
+            ("input_select", "select_option"),
+            ("switch", "turn_on"),
+            ("switch", "turn_off"),
+            ("button", "press"),
+            ("climate", "set_temperature"),
+            ("climate", "set_hvac_mode"),
+            ("water_heater", "set_temperature"),
+            ("water_heater", "set_operation_mode"),
+            ("modbus", "write_register"),
+            ("mqtt", "publish"),
+        }
+        self.on_call: Any = None
+
+    def set_available(self, domain: str, service: str, available: bool) -> None:
+        if available:
+            self._available.add((domain, service))
+        else:
+            self._available.discard((domain, service))
+
+    def has_service(self, domain: str, service: str) -> bool:
+        return (domain, service) in self._available
+
+    async def async_call(
+        self,
+        domain: str,
+        service: str,
+        service_data: dict[str, Any] | None = None,
+        blocking: bool = False,
+        return_response: bool = False,
+    ) -> Any:
+        payload = dict(service_data or {})
+        self.calls.append((domain, service, payload))
+        if callable(self.on_call):
+            return self.on_call(domain, service, payload)
+        return None
+
+
+class FakeConfigEntries:
+    """Minimal config_entries stub for adapter platform availability checks."""
+
+    def async_entries(self, domain: str | None = None) -> list[Any]:
+        return []
+
+
+class FakeHass:
+    """Minimal HomeAssistant stand-in for fast unit & integration tests."""
+
+    def __init__(self) -> None:
+        from homeassistant.helpers.entity_registry import EntityRegistry
+
+        self.states = FakeStates()
+        self.services = FakeServices()
+        self.config_entries = FakeConfigEntries()
+        self.data: dict[str, Any] = {}
+        self._entity_registry = EntityRegistry()
+        self._tasks: list[Any] = []
+
+    def async_create_task(self, coro: Any) -> Any:
+        self._tasks.append(coro)
+        return coro
+
+    async def async_add_executor_job(self, func: Any, *args: Any) -> Any:
+        return func(*args)
+
+
+@pytest.fixture
+def fake_hass() -> FakeHass:
+    """Return a clean FakeHass instance."""
+    return FakeHass()
