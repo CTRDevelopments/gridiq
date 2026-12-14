@@ -39,12 +39,7 @@ from ..base import (
     InverterIntentType,
     InverterTelemetry,
 )
-from ..discovery import (
-    collect_platform_candidates,
-    match_best_entity,
-    read_float,
-    read_str,
-)
+from ..discovery import collect_platform_candidates, match_best_entity, read_float, read_str
 from .base_ha_entity import BaseHAEntityInverterAdapter
 from .victron_gx import parse_vebus_mode_value, snap_victron_min_soc
 
@@ -71,6 +66,12 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         supports_idle_anti_import_buffer=True,
         min_soc_step_pct=5,
     )
+
+    def format_dispatch_display(
+        self, intent: InverterIntent, target_export_w: int
+    ) -> str:
+        """Format unsigned 16-bit Modbus Register 2700 value for the dispatch register sensor."""
+        return str((0 - target_export_w) % 65536)
 
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return Modbus TCP hub/slave parameters and telemetry fields."""
@@ -254,15 +255,16 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 details=details,
             )
 
-        current_mode = self.read_vebus_mode(hass, config)
-        if current_mode is not None and current_mode != 3:
-            if not await self.async_write_vebus_mode(hass, config, 3):
-                return DispatchOutcome(
-                    applied=False,
-                    reason_code="vebus_reconnect_failed",
-                    decision_summary="Holding 0 W — Modbus write failed switching VE.Bus back to On.",
-                )
-            actions.append("vebus=On")
+        if intent.intent != InverterIntentType.SAFE_PARK:
+            current_mode = self.read_vebus_mode(hass, config)
+            if current_mode is not None and current_mode != 3:
+                if not await self.async_write_vebus_mode(hass, config, 3):
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="vebus_reconnect_failed",
+                        decision_summary="Holding 0 W — Modbus write failed switching VE.Bus back to On.",
+                    )
+                actions.append("vebus=On")
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             ok_sp = await self.async_write_grid_setpoint(hass, config, 0.0)
