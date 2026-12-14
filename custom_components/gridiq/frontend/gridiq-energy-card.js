@@ -857,7 +857,9 @@ export function registerEnergyCard(shared) {
         this._attr('simulator_sensor', 't3_soc', []) ||
         [];
 
-      const actualSoc = Math.min(100, Math.max(0, this._num('battery_soc', 50)));
+      const rawSoc = this._num('battery_soc', NaN);
+      const hasValidSoc = Number.isFinite(rawSoc) && rawSoc >= 0 && rawSoc <= 100;
+      const actualSoc = hasValidSoc ? Math.min(100, Math.max(0, rawSoc)) : null;
       const capKwh = this._getEffectiveBatteryCapacityKwh();
       const nowMs = Date.now();
 
@@ -883,6 +885,10 @@ export function registerEnergyCard(shared) {
 
       if (planSocNow === null || !Number.isFinite(planSocNow)) {
         return { actualSoc, planSocNow: null, deltaPct: 0, deltaKwh: 0, status: 'neutral' };
+      }
+
+      if (actualSoc === null) {
+        return { actualSoc: null, planSocNow, deltaPct: 0, deltaKwh: 0, status: 'neutral' };
       }
 
       const deltaPct = actualSoc - planSocNow;
@@ -1977,10 +1983,11 @@ export function registerEnergyCard(shared) {
       const supportsIsland = Boolean(invCaps.supports_island_mode);
       const variance = this._getBatteryVariance();
       const soc = variance.actualSoc;
+      const hasSoc = soc !== null;
       const capKwh = this._getEffectiveBatteryCapacityKwh();
-      const storedKwh = (soc / 100) * capKwh;
+      const storedKwh = hasSoc ? (soc / 100) * capKwh : null;
       const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
-      const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
+      const usableKwh = hasSoc ? Math.max(0, ((soc - floorPct) / 100) * capKwh) : null;
 
       const gridPos = this._getGridModeInt();
       const isOffGrid = supportsIsland && gridPos === 2;
@@ -2002,42 +2009,48 @@ export function registerEnergyCard(shared) {
       if (eyebrowEl) eyebrowEl.innerHTML = `HOME BATTERY${battFlowLabel}`;
 
       const socEl = q('batt-soc');
-      if (socEl) socEl.innerHTML = `${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span>`;
+      if (socEl) {
+        socEl.innerHTML = hasSoc
+          ? `${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span>`
+          : `—% <span class="hero-kwh">/ — kWh</span>`;
+      }
 
       const fillEl = q('batt-bar-fill');
-      if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, soc))}%`;
+      if (fillEl) fillEl.style.width = `${hasSoc ? Math.min(100, Math.max(0, soc)) : 0}%`;
 
       const floorMarkerEl = q('batt-floor-marker');
       if (floorMarkerEl) floorMarkerEl.style.left = `${Math.min(98, Math.max(2, floorPct))}%`;
 
       const floorFooterEl = q('batt-floor-footer');
-      if (floorFooterEl) floorFooterEl.innerHTML = `<i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)`;
+      if (floorFooterEl) {
+        floorFooterEl.innerHTML = `<i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${hasSoc ? usableKwh.toFixed(1) : '—'} kWh usable)`;
+      }
 
       const varWrapEl = q('batt-var-wrap');
       const planMarkerEl = q('batt-plan-marker');
       const planFooterEl = q('batt-plan-footer');
-      if (variance.planSocNow !== null) {
-        const sign = variance.deltaPct > 0 ? '+' : '';
-        const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
-        const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
-        if (varWrapEl) {
+      const hasPlan = variance.planSocNow !== null;
+      const hasVariance = hasSoc && hasPlan;
+      if (varWrapEl) {
+        if (hasVariance) {
+          const sign = variance.deltaPct > 0 ? '+' : '';
+          const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
+          const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
           varWrapEl.style.display = '';
           varWrapEl.className = `var-pill ${cls}`;
           varWrapEl.setAttribute('data-tip', `Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%).`);
           varWrapEl.textContent = `${lbl} ${sign}${variance.deltaPct.toFixed(1)}%`;
+        } else {
+          varWrapEl.style.display = 'none';
         }
-        if (planMarkerEl) {
-          planMarkerEl.style.display = '';
-          planMarkerEl.style.left = `${Math.min(98, Math.max(2, variance.planSocNow))}%`;
-        }
-        if (planFooterEl) {
-          planFooterEl.style.display = '';
-          planFooterEl.innerHTML = `<i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${variance.planSocNow.toFixed(1)}%</strong>`;
-        }
-      } else {
-        if (varWrapEl) varWrapEl.style.display = 'none';
-        if (planMarkerEl) planMarkerEl.style.display = 'none';
-        if (planFooterEl) planFooterEl.style.display = 'none';
+      }
+      if (planMarkerEl) {
+        planMarkerEl.style.display = hasPlan ? '' : 'none';
+        if (hasPlan) planMarkerEl.style.left = `${Math.min(98, Math.max(2, variance.planSocNow))}%`;
+      }
+      if (planFooterEl) {
+        planFooterEl.style.display = hasPlan ? '' : 'none';
+        if (hasPlan) planFooterEl.innerHTML = `<i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${variance.planSocNow.toFixed(1)}%</strong>`;
       }
 
       const solar = this._getSolarBreakdown();
@@ -2510,7 +2523,7 @@ export function registerEnergyCard(shared) {
 
       let actualSocLineSvg = '';
       if (showActuals) {
-        const socSeries = [...this._actualSocPts, [nowMs, actualSoc]];
+        const socSeries = actualSoc !== null ? [...this._actualSocPts, [nowMs, actualSoc]] : [...this._actualSocPts];
         if (socSeries.length > 1) {
           const coords = socSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
           actualSocLineSvg = `<polyline points="${coords.join(' ')}" fill="none" stroke="#00E676" stroke-width="2.5" stroke-linejoin="round" />`;
@@ -2524,25 +2537,30 @@ export function registerEnergyCard(shared) {
 
       let nowSvg = '';
       if (showActuals) {
-        const nowX = xForTs(nowMs), nowY = yForSoc(actualSoc), nowExpY = yForKw(liveExportKw);
+        const nowX = xForTs(nowMs), nowExpY = yForKw(liveExportKw);
         const dotColor = variance.status === 'behind' ? '#FF5252' : '#00E676';
 
         let deltaLineSvg = '';
-        if (isViewingActive && variance.planSocNow !== null && Math.abs(variance.deltaPct) >= 0.3) {
-          const planY = yForSoc(variance.planSocNow);
-          deltaLineSvg = `<line x1="${nowX.toFixed(1)}" y1="${planY.toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${nowY.toFixed(1)}" stroke="${dotColor}" stroke-width="3.2" stroke-linecap="round" /><circle cx="${nowX.toFixed(1)}" cy="${planY.toFixed(1)}" r="2.8" fill="#B388FF" />`;
+        let liveSocDotSvg = '';
+        if (actualSoc !== null) {
+          const nowY = yForSoc(actualSoc);
+          if (isViewingActive && variance.planSocNow !== null && Math.abs(variance.deltaPct) >= 0.3) {
+            const planY = yForSoc(variance.planSocNow);
+            deltaLineSvg = `<line x1="${nowX.toFixed(1)}" y1="${planY.toFixed(1)}" x2="${nowX.toFixed(1)}" y2="${nowY.toFixed(1)}" stroke="${dotColor}" stroke-width="3.2" stroke-linecap="round" /><circle cx="${nowX.toFixed(1)}" cy="${planY.toFixed(1)}" r="2.8" fill="#B388FF" />`;
+          }
+          liveSocDotSvg = `<circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4.6" fill="${dotColor}" stroke="#111318" stroke-width="1.8" />`;
         }
 
         nowSvg = `
           <line x1="${nowX.toFixed(1)}" y1="${padT}" x2="${nowX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255, 214, 0, 0.5)" stroke-width="1.2" stroke-dasharray="2 2" />
           ${deltaLineSvg}
           ${liveExportKw > 0.05 ? `<circle cx="${nowX.toFixed(1)}" cy="${nowExpY.toFixed(1)}" r="3.6" fill="#FF7043" stroke="#111318" stroke-width="1.5" />` : ''}
-          <circle cx="${nowX.toFixed(1)}" cy="${nowY.toFixed(1)}" r="4.6" fill="${dotColor}" stroke="#111318" stroke-width="1.8" />
+          ${liveSocDotSvg}
         `;
       }
 
       let badgeHtml = '';
-      if (showActuals && isViewingActive && variance.planSocNow !== null) {
+      if (showActuals && isViewingActive && actualSoc !== null && variance.planSocNow !== null) {
         const sign = variance.deltaPct > 0 ? '+' : '';
         const cls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
         const lbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
@@ -3194,10 +3212,11 @@ export function registerEnergyCard(shared) {
       const supportsIsland = Boolean(invCaps.supports_island_mode);
       const variance = this._getBatteryVariance();
       const soc = variance.actualSoc;
+      const hasSoc = soc !== null;
       const capKwh = this._getEffectiveBatteryCapacityKwh();
-      const storedKwh = (soc / 100) * capKwh;
+      const storedKwh = hasSoc ? (soc / 100) * capKwh : null;
       const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
-      const usableKwh = Math.max(0, ((soc - floorPct) / 100) * capKwh);
+      const usableKwh = hasSoc ? Math.max(0, ((soc - floorPct) / 100) * capKwh) : null;
 
       const gridPos = this._getGridModeInt();
       const isOffGrid = supportsIsland && gridPos === 2;
@@ -3279,6 +3298,7 @@ export function registerEnergyCard(shared) {
       const brain = this._buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget);
 
       const hasPlan = variance.planSocNow !== null;
+      const hasVariance = hasSoc && hasPlan;
       const varSign = variance.deltaPct > 0 ? '+' : '';
       const varCls = variance.status === 'ahead' ? 'var-ahead' : variance.status === 'behind' ? 'var-behind' : 'var-neutral';
       const varLbl = variance.status === 'ahead' ? 'Ahead' : variance.status === 'behind' ? 'Behind' : 'On Plan';
@@ -3312,20 +3332,20 @@ export function registerEnergyCard(shared) {
             <div class="hero-top">
               <div>
                 <div class="hero-eyebrow" data-live="batt-eyebrow">HOME BATTERY${battFlowLabel}</div>
-                <div class="hero-soc" data-live="batt-soc">${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span></div>
+                <div class="hero-soc" data-live="batt-soc">${hasSoc ? `${soc.toFixed(1)}% <span class="hero-kwh">/ ${storedKwh.toFixed(1)} kWh</span>` : `—% <span class="hero-kwh">/ — kWh</span>`}</div>
               </div>
               <div class="hero-pills">
-                <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasPlan ? '' : 'display:none;'}"${hasPlan ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasPlan ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
+                <span class="var-pill ${varCls}" data-live="batt-var-wrap" style="${hasVariance ? '' : 'display:none;'}"${hasVariance ? ` data-tip="Live battery SoC vs. simulated plan (${variance.planSocNow.toFixed(1)}%)."` : ''}>${hasVariance ? `${varLbl} ${varSign}${variance.deltaPct.toFixed(1)}%` : ''}</span>
                 <div class="status-pill ${isOffGrid ? 'pill-purple' : 'pill-green'}"><span class="pill-pulse"></span>${isOffGrid ? 'Islanded • 0W' : 'On-Grid'}</div>
               </div>
             </div>
             <div class="bar-track" data-tip="Amber tick = Dynamic Reserve Floor (${floorPct.toFixed(1)}%). Purple tick = Simulated Plan SoC. Effective capacity: ${capKwh.toFixed(2)} kWh.">
-              <div class="bar-fill" data-live="batt-bar-fill" style="width:${Math.min(100, Math.max(0, soc))}%"></div>
+              <div class="bar-fill" data-live="batt-bar-fill" style="width:${hasSoc ? Math.min(100, Math.max(0, soc)) : 0}%"></div>
               <div class="bar-marker" data-live="batt-floor-marker" style="left:${Math.min(98, Math.max(2, floorPct))}%"></div>
               <div class="bar-plan-marker" data-live="batt-plan-marker" style="${hasPlan ? `left:${Math.min(98, Math.max(2, variance.planSocNow))}%` : 'display:none;'}"></div>
             </div>
             <div class="hero-footer">
-              <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${usableKwh.toFixed(1)} kWh usable)</span>
+              <span class="tick-legend" data-live="batt-floor-footer"><i class="tick-swatch" style="background:#FFB300"></i>Floor: <strong>${floorPct.toFixed(1)}%</strong> (${hasSoc ? usableKwh.toFixed(1) : '—'} kWh usable)</span>
               <span class="tick-legend" data-live="batt-plan-footer" style="${hasPlan ? '' : 'display:none;'}" data-tip="Purple vertical tick on the battery bar marks the simulated plan SoC right now."><i class="tick-swatch" style="background:#E040FB"></i>Plan: <strong>${hasPlan ? variance.planSocNow.toFixed(1) : '0.0'}%</strong></span>
               <span>Tonight: <strong>${tonightSoc.toFixed(0)}%</strong></span>
             </div>
@@ -3761,7 +3781,7 @@ export function registerEnergyCard(shared) {
           </div>
           <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
             <label class="ctrl-label">Solar Forecast Estimate</label>
-            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
+            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${opt}" ${opt === solarEst.current ? 'selected' : ''}>${opt}</option>`).join('')}</select>
           </div>
         </div>
 
@@ -3782,7 +3802,7 @@ export function registerEnergyCard(shared) {
           <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
             <div class="stat-label">LEARNED USABLE CAPACITY</div>
             <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
-            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${segDir}` : ''}</div>
           </div>
           <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
             <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
