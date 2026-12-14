@@ -423,7 +423,7 @@ export function registerEnergyCard(shared) {
         const minuteBucket = Math.floor(Date.now() / 60000);
         return {
           structuralKeys: [
-            'simulator_sensor', 'grid_switch_position', 'modbus_register',
+            'simulator_sensor', 'grid_switch_position', 'dispatch_command',
             'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'battery_soc', 'grid_power',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
             'daily_usage_hourly', 'solcast_today', 'predicted_hp', 'pv_daily',
@@ -473,7 +473,7 @@ export function registerEnergyCard(shared) {
           'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
-          'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'victron_mode', 'grid_switch_position', 'ess_min_soc',
+          'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
           'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
@@ -3665,50 +3665,50 @@ export function registerEnergyCard(shared) {
         ? `Auto (${activeImpSrc})`
         : `Auto (Imp: ${activeImpSrc} · Exp: ${activeExpSrc})`;
 
-      const victronMode = this._str('victron_mode', '3 - On');
+      const gridMode = this._str('inverter_grid_mode', '3 - On');
       const gridPos = this._getGridModeInt();
-      const vebusLabels = { 1: '1 - Charger Only', 2: '2 - Inverter Only', 3: '3 - On', 4: '4 - Off' };
-      const liveVebusText = vebusLabels[gridPos] || `${gridPos}`;
+      const gridModeLabels = { 1: '1 - Charger Only', 2: '2 - Inverter Only', 3: '3 - On', 4: '4 - Off' };
+      const liveGridModeText = gridModeLabels[gridPos] || `${gridPos}`;
 
-      const essMinSocState = this._st('ess_min_soc');
-      const hasEssMinSoc = Boolean(essMinSocState && essMinSocState.state !== 'unavailable');
-      const essMinSoc = essMinSocState && essMinSocState.state !== 'unknown' && essMinSocState.state !== 'unavailable' ? String(essMinSocState.state) : '10%';
-      const essMinSocOptions = (essMinSocState && essMinSocState.attributes && essMinSocState.attributes.options) || Array.from({ length: 19 }, (_, i) => `${10 + i * 5}%`);
+      const minSocState = this._st('battery_min_soc');
+      const hasMinSoc = Boolean(minSocState && minSocState.state !== 'unavailable');
+      const minSocVal = minSocState && minSocState.state !== 'unknown' && minSocState.state !== 'unavailable' ? String(minSocState.state) : '10%';
+      const minSocOptions = (minSocState && minSocState.attributes && minSocState.attributes.options) || Array.from({ length: 19 }, (_, i) => `${10 + i * 5}%`);
 
-      const victronModes = [
-        { opt: '1 - Charger Only', label: 'Charger', cls: 'vm-blue', tip: 'Direct VE.Bus override — pauses Auto Dispatch and holds Charger Only until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7h-1V5h-2v2h-2V5H9v2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-3 11v-4h-2l3-6v4h2l-3 6z"/></svg>' },
-        { opt: '2 - Inverter Only', label: 'Inverter', cls: 'vm-amber', tip: 'Direct VE.Bus override — pauses Auto Dispatch and holds Off-Grid Inverter Only until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>' },
-        { opt: '3 - On', label: 'On', cls: 'vm-green', tip: 'Direct VE.Bus override — pauses Auto Dispatch and holds On-Grid until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-4V3H8v4H6v7.5L9.5 18v3h5v-3l3.5-3.5V7h-2z"/></svg>' },
-        { opt: '4 - Off', label: 'Off', cls: 'vm-red', tip: 'Direct VE.Bus override — pauses Auto Dispatch and turns inverter Off until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-2.18l4 4H16v3.18l1.61 1.61L18 14.5V7h-2zM4.27 3L3 4.27l3 3V14.5L9.5 18v3h5v-3l1.73-1.73L19.73 20 21 18.73 4.27 3z"/></svg>' },
+      const gridModeTiles = [
+        { opt: '1 - Charger Only', label: 'Charger', cls: 'vm-blue', tip: 'Direct grid-relay override — pauses Auto Dispatch and holds Charger Only until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7h-1V5h-2v2h-2V5H9v2H8a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2zm-3 11v-4h-2l3-6v4h2l-3 6z"/></svg>' },
+        { opt: '2 - Inverter Only', label: 'Inverter', cls: 'vm-amber', tip: 'Direct grid-relay override — pauses Auto Dispatch and holds Off-Grid Inverter Only until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M7 2v11h3v9l7-12h-4l4-8z"/></svg>' },
+        { opt: '3 - On', label: 'On', cls: 'vm-green', tip: 'Direct grid-relay override — pauses Auto Dispatch and holds On-Grid until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-4V3H8v4H6v7.5L9.5 18v3h5v-3l3.5-3.5V7h-2z"/></svg>' },
+        { opt: '4 - Off', label: 'Off', cls: 'vm-red', tip: 'Direct grid-relay override — pauses Auto Dispatch and turns inverter Off until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-2.18l4 4H16v3.18l1.61 1.61L18 14.5V7h-2zM4.27 3L3 4.27l3 3V14.5L9.5 18v3h5v-3l1.73-1.73L19.73 20 21 18.73 4.27 3z"/></svg>' },
       ];
 
       const hwOverrideHtml = supportsIsland
         ? `
         <div class="vm-card">
-          <div class="vm-header"><div><div class="vm-title">Victron Inverter & ESS Hardware Override</div><div class="vm-sub">Inverter Mode: <strong>${this._escHtml(victronMode)}</strong> · Live VE.Bus: <strong>${this._escHtml(liveVebusText)}</strong> · ESS Min SoC: <strong>${this._escHtml(essMinSoc)}</strong> · Manual VE.Bus tap pauses Auto</div></div></div>
+          <div class="vm-header"><div><div class="vm-title">Inverter Grid & Reserve Override</div><div class="vm-sub">Grid Mode: <strong>${this._escHtml(gridMode)}</strong> · Live Relay: <strong>${this._escHtml(liveGridModeText)}</strong> · Min Reserve: <strong>${this._escHtml(minSocVal)}</strong> · Manual tap pauses Auto</div></div></div>
           <div class="vm-grid">
-            ${victronModes.map((m) => {
-              const isActive = victronMode === m.opt;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-victron-mode="${this._escHtml(m.opt)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+            ${gridModeTiles.map((m) => {
+              const isActive = gridMode === m.opt;
+              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-grid-mode="${this._escHtml(m.opt)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
             }).join('')}
           </div>
-          ${hasEssMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes Victron GX Register 2901 in strict 5% increments (unless grid fails). Select Stop on Live tab to hold a manual storm-prep reserve.">
+          ${hasMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes hardware battery minimum reserve SoC. Select Stop on Live tab to hold a manual storm-prep reserve.">
             <div class="vm-soc-info">
-              <div class="vm-soc-title"><span>Victron ESS Minimum SoC (Reg 2901)</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
-              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher stopped — chosen 5% hardware floor is held until Auto is resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Tap Stop to lock a manual 5% floor.'}</div>
+              <div class="vm-soc-title"><span>Battery Minimum Reserve SoC</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
+              <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher stopped — chosen hardware reserve floor is held until Auto is resumed (e.g. storm prep).' : 'Managed automatically every 5 min. Tap Stop to lock a manual reserve floor.'}</div>
             </div>
-            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Victron ESS Minimum SoC">${essMinSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === essMinSoc ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="battery_min_soc" aria-label="Battery Minimum Reserve SoC">${minSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === minSocVal ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
           </div>` : ''}
         </div>
         `
-        : (hasEssMinSoc ? `
+        : (hasMinSoc ? `
         <div class="vm-card">
           <div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" style="margin-top:0;padding-top:0;border-top:none;">
             <div class="vm-soc-info">
               <div class="vm-soc-title"><span>Battery Minimum Reserve SoC Override</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
               <div class="vm-soc-sub">${!dispatcherOn ? 'Dispatcher stopped — chosen hardware reserve SoC is held until Auto is resumed.' : 'Managed automatically by GridIQ. Tap Stop to lock a manual reserve floor.'}</div>
             </div>
-            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="ess_min_soc" aria-label="Battery Minimum Reserve SoC">${essMinSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === essMinSoc ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
+            <div class="vm-soc-ctrl"><select class="ctrl-select" data-select="battery_min_soc" aria-label="Battery Minimum Reserve SoC">${minSocOptions.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === minSocVal ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>
           </div>
         </div>
         ` : '');
@@ -3980,7 +3980,7 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
-      bodyEl.querySelectorAll('[data-victron-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('victron_mode', btn.dataset.victronMode)));
+      bodyEl.querySelectorAll('[data-grid-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('inverter_grid_mode', btn.dataset.gridMode)));
       this._bindCommonEvents(bodyEl);
     }
   }
