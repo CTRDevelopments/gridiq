@@ -17,6 +17,7 @@ from ...const import (
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_SLAVE_ID,
     CONF_HOME_POWER,
+    CONF_MIN_SOC_ENTITY,
     CONF_MODBUS_HUB,
     CONF_PHASE_L1,
     CONF_PHASE_L2,
@@ -38,7 +39,12 @@ from ..base import (
     InverterIntentType,
     InverterTelemetry,
 )
-from ..discovery import read_str
+from ..discovery import (
+    collect_platform_candidates,
+    match_best_entity,
+    read_float,
+    read_str,
+)
 from .base_ha_entity import BaseHAEntityInverterAdapter
 from .victron_gx import parse_vebus_mode_value, snap_victron_min_soc
 
@@ -61,6 +67,8 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         supports_three_phase=True,
         supports_split_grid_sensors=False,
         requires_keepalive_refresh=False,
+        grid_setpoint_includes_house_load=True,
+        supports_idle_anti_import_buffer=True,
         min_soc_step_pct=5,
     )
 
@@ -92,10 +100,46 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 CONF_MODBUS_HUB,
                 CONF_GX_SLAVE_ID,
                 CONF_VEBUS_SLAVE_ID,
+                CONF_MIN_SOC_ENTITY,
                 CONF_GRID_SWITCH_POSITION,
             )
         )
         return tuple(keys)
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Discover optional Modbus Reg 2901 Minimum SoC readback entity if configured in HA."""
+        candidates = collect_platform_candidates(hass, self.platforms)
+        if not candidates:
+            return {}
+        discovered: dict[str, Any] = {}
+        min_soc_eid = match_best_entity(
+            candidates,
+            domain=("sensor", "number", "input_number"),
+            include_any=("ess_minimum_soc", "minimum_soc", "min_soc", "2901"),
+            prefer=("victron", "ess", "minimum_soc", "2901"),
+            exclude=("ev", "evcs", "target", "battery_soc"),
+        )
+        if min_soc_eid:
+            discovered[CONF_MIN_SOC_ENTITY] = min_soc_eid
+        return discovered
+
+    def read_min_soc(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> float | None:
+        """Read current ESS Minimum SoC (%) from mapped Register 2901 sensor/number."""
+        eid = config.get(CONF_MIN_SOC_ENTITY)
+        if not eid:
+            return None
+        val = read_float(hass, str(eid))
+        if val is None:
+            return None
+        st = hass.states.get(str(eid))
+        unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip()
+        if unit != "%" and 100.0 < val <= 1000.0:
+            val = val / 10.0
+        if 0.0 <= val <= 100.0:
+            return round(float(val), 1)
+        return None
 
     def read_vebus_mode(self, hass: HomeAssistant, config: dict[str, Any]) -> int | None:
         """Read VE.Bus switch position (1..4) from configured Modbus readback sensor."""
@@ -236,12 +280,13 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent == InverterIntentType.HOLD_BATTERY:
             ok_sp = await self.async_write_grid_setpoint(hass, config, 0.0)
-            hold_soc = intent.target_soc_pct if intent.target_soc_pct is not None else 100.0
-            ok_soc = await self.async_write_min_soc(hass, config, hold_soc)
             if ok_sp:
                 actions.append("setpoint=0W")
-            if ok_soc:
-                actions.append(f"min_soc={snap_victron_min_soc(hold_soc)}%")
+            ok_soc = False
+            if intent.target_soc_pct is not None:
+                ok_soc = await self.async_write_min_soc(hass, config, intent.target_soc_pct)
+                if ok_soc:
+                    actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
             return DispatchOutcome(
                 applied=ok_sp or ok_soc,
                 reason_code="hold_applied" if (ok_sp or ok_soc) else "modbus_write_failed",
