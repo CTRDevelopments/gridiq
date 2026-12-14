@@ -1,7 +1,8 @@
-"""Comprehensive pytest suite for GridIQ v0.7.4 baseline, adapter & safety invariants."""
+"""Comprehensive pytest suite covering GridIQ hardware safety, baselines, restore & security invariants."""
 
 from __future__ import annotations
 
+import datetime
 from pathlib import Path
 import types
 from typing import Any
@@ -14,18 +15,32 @@ except ImportError:  # pragma: no cover
         mark=types.SimpleNamespace(asyncio=lambda fn: fn),
     )
 
+import voluptuous as vol
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.entity_registry import RegistryEntry
 
 from custom_components.gridiq.adapters.base import (
+    HeatPumpIntent,
+    HeatPumpIntentType,
     InverterIntent,
     InverterIntentType,
 )
 from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import (
     VaillantEBUSDHeatPumpAdapter,
 )
+from custom_components.gridiq.adapters.inverters.solax_modbus import (
+    SolaxModbusInverterAdapter,
+)
+from custom_components.gridiq.adapters.inverters.victron_gx import (
+    VictronGXInverterAdapter,
+)
 from custom_components.gridiq.adapters.inverters.victron_modbus import (
     VictronModbusInverterAdapter,
+)
+from custom_components.gridiq.config_flow import (
+    _thermal_schema,
+    _unified_inverter_schema,
 )
 from custom_components.gridiq.const import (
     CONF_BATTERY_POWER,
@@ -54,6 +69,7 @@ from custom_components.gridiq.const import (
     CONF_HOME_POWER,
     CONF_HP_CLIMATE_ENTITY,
     CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_HEATING_CURVE_ENTITY,
     CONF_INDOOR_TEMP,
     CONF_INVERTER_BACKEND,
     CONF_MIN_SOC_ENTITY,
@@ -61,14 +77,23 @@ from custom_components.gridiq.const import (
     CONF_OUTDOOR_TEMP,
     CONF_PV_DAILY,
     CONF_PV_POWER,
+    CONF_SOLAX_CONTROL_METHOD,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
     CONF_VEBUS_SLAVE_ID,
+    CONF_WORK_MODE_ENTITY,
     EV_BACKEND_GENERIC,
     EV_CONTROL_GRIDIQ,
     HEATPUMP_BACKEND_GENERIC,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     REG_MIN_SOC,
+    SOLAX_CTRL_MODE1,
+    SOLAX_CTRL_WORK_MODE,
 )
 from custom_components.gridiq.coordinator import GridIQCoordinator
 from custom_components.gridiq.engines.dispatcher import (
@@ -82,23 +107,49 @@ from custom_components.gridiq.engines.inverter_adapter import (
 )
 from custom_components.gridiq.engines.thermal_engine import (
     async_begin_decay_test,
+    async_cancel_calibration_test,
     async_complete_decay_test,
     async_emitter_test,
     async_handback_mpc,
+    async_recover_calibration_test,
     async_run_mpc,
     async_step_response_test,
 )
 from custom_components.gridiq.storage import GridIQStorage
 
 
-def _make_coordinator(hass: Any, config: dict[str, Any]) -> GridIQCoordinator:
-    storage = GridIQStorage(hass)
+def _make_coordinator(
+    hass: Any, config: dict[str, Any], storage: GridIQStorage | None = None
+) -> GridIQCoordinator:
+    store = storage if storage is not None else GridIQStorage(hass)
     entry = ConfigEntry(entry_id="test_hub", data=config, options={})
-    return GridIQCoordinator(hass, entry, storage)
+    return GridIQCoordinator(hass, entry, store)
+
+
+def _install_state_applying_services(hass: Any) -> None:
+    """Update FakeHass states when number/select/climate services are called."""
+
+    def _apply(domain: str, service: str, data: dict[str, Any]) -> None:
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        st = hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if service == "set_value":
+            hass.states.set(eid, data["value"], attrs)
+        elif service == "select_option":
+            hass.states.set(eid, data["option"], attrs)
+        elif service == "set_temperature":
+            attrs["temperature"] = data["temperature"]
+            hass.states.set(eid, st.state if st else "heat", attrs)
+        elif service == "set_hvac_mode":
+            hass.states.set(eid, data["hvac_mode"], attrs)
+
+    hass.services.on_call = _apply
 
 
 # =============================================================================
-# 1. VICTRON MODBUS READABLE MIN SOC & NEVER-WRITE-UNTIL-READ GUARD
+# 1. BATTERY RESERVE PROTECTION, UNREADABLE MIN SOC & MODBUS REG 2901
 # =============================================================================
 
 
@@ -175,9 +226,214 @@ async def test_dispatcher_never_writes_min_soc_until_original_is_read(fake_hass:
     assert len(min_soc_writes_after) >= 1
 
 
+@pytest.mark.asyncio
+async def test_unavailable_min_soc_on_first_dispatch_never_poisons_baseline(
+    fake_hass: Any,
+) -> None:
+    """An unavailable Min SoC on dispatch #1 must not write 10% and poison dispatch #2's baseline."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "70")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "unavailable", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    await async_execute_dispatch(coord)
+
+    min_soc_calls = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.gx_min_soc"
+    ]
+    assert min_soc_calls == []
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+
+    # Entity comes online at user's real 40% reserve -> dispatch #2 captures 40%, never 10%
+    fake_hass.states.set("number.gx_min_soc", "40", {"min": 10, "max": 100})
+    await async_execute_dispatch(coord)
+
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 40.0
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 40.0
+
+
+@pytest.mark.asyncio
+async def test_original_battery_reserve_never_lowered_and_restored_on_unload_and_removal(
+    fake_hass: Any,
+) -> None:
+    """User's pre-existing 40% reserve is never lowered to 10%/20% and is restored on unload/removal."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "40", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["min_target_soc"] = 20.0  # Default, not explicitly lowered
+    await async_execute_dispatch(coord)
+
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 40.0
+    assert float(fake_hass.states.get("number.gx_min_soc").state) >= 40.0
+
+    # Force Charge temporarily raises Min SoC to 100%
+    coord.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    # Active unload restores original 40%
+    await coord.async_restore_hardware_on_unload(is_removal=False)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 40.0
+
+    # Re-enter Force Charge then remove integration -> restores 40% and clears baseline
+    await async_execute_dispatch(coord)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+    await coord.async_restore_hardware_on_unload(is_removal=True)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 40.0
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_skips_with_zero_writes_when_battery_soc_unavailable(
+    fake_hass: Any,
+) -> None:
+    """Unavailable battery SoC must skip dispatch completely with zero inverter writes."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "unavailable")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "35", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+
+    coord = _make_coordinator(fake_hass, cfg)
+    await async_execute_dispatch(coord)
+
+    assert fake_hass.services.calls == []
+    assert coord.data["target_export_attrs"]["decision_reason_code"] == "battery_soc_unavailable"
+    assert coord.data["target_export_kw"] == 0.0
+
+
 # =============================================================================
-# 2. FRESH BASELINE ON RE-ACTIVATION & SAFE STOP / UNLOAD / REMOVAL
+# 2. STOP PERSISTENCE ACROSS RESTART, FRESH BASELINES & MODIFIED-ONLY RESTORE
 # =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_stop_mode_persists_across_restart_and_writes_nothing_at_startup(
+    fake_hass: Any,
+) -> None:
+    """Stop mode and manual storm-prep / VE.Bus Off must survive restarts with zero startup writes."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "75")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    storage = GridIQStorage(fake_hass)
+    coord1 = _make_coordinator(fake_hass, cfg, storage=storage)
+    await async_execute_dispatch(coord1)
+
+    # User selects Stop, then manually sets 80% storm reserve and VE.Bus = off
+    coord1.controls["dispatcher_enable"] = False
+    coord1.controls["ess_mode"] = "Stop"
+    await async_execute_dispatch(coord1)
+    fake_hass.states.set("number.gx_min_soc", "80", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "off",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+
+    # Simulate HA restart: new coordinator loads persisted storage from disk
+    fake_hass.services.calls.clear()
+    await storage.async_load()
+    coord2 = _make_coordinator(fake_hass, cfg, storage=storage)
+    assert coord2.controls["dispatcher_enable"] is False
+    assert coord2.controls["ess_mode"] == "Stop"
+    assert coord2._kill_switch_parked is True
+
+    await async_execute_dispatch(coord2)
+    assert fake_hass.services.calls == []
+    assert fake_hass.states.get("number.gx_min_soc").state == "80"
+    assert fake_hass.states.get("select.gx_vebus_mode").state == "off"
 
 
 @pytest.mark.asyncio
@@ -210,17 +466,7 @@ async def test_fresh_baseline_on_reactivation_and_stop_protects_manual_settings(
         "on",
         {"options": ["on", "off", "charger_only", "inverter_only"]},
     )
-
-    def _apply_call(domain: str, service: str, data: dict[str, Any]) -> None:
-        eid = data.get("entity_id")
-        if service == "set_value" and eid:
-            st = fake_hass.states.get(eid)
-            fake_hass.states.set(eid, data["value"], st.attributes if st else {})
-        elif service == "select_option" and eid:
-            st = fake_hass.states.get(eid)
-            fake_hass.states.set(eid, data["option"], st.attributes if st else {})
-
-    fake_hass.services.on_call = _apply_call
+    _install_state_applying_services(fake_hass)
     coord = _make_coordinator(fake_hass, cfg)
 
     # 1. Active dispatch captures original 20% baseline
@@ -273,10 +519,78 @@ def test_capture_inverter_baseline_preserves_zero_power_limits(fake_hass: Any) -
 
 
 @pytest.mark.asyncio
+async def test_charge_and_discharge_power_limits_restored_after_forced_slot_and_stop(
+    fake_hass: Any,
+) -> None:
+    """Charge/discharge limits throttled in a forced slot are restored on Self-Use and Stop."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+        CONF_WORK_MODE_ENTITY: "select.inv_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.chg_limit",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.dis_limit",
+    }
+    fake_hass.states.set(
+        "select.inv_mode",
+        "Self Use",
+        {"options": ["Self Use", "Backup", "Force Charge", "Force Discharge"]},
+    )
+    fake_hass.states.set(
+        "number.chg_limit", "5000", {"min": 0, "max": 10000, "unit_of_measurement": "W"}
+    )
+    fake_hass.states.set(
+        "number.dis_limit", "4000", {"min": 0, "max": 10000, "unit_of_measurement": "W"}
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    baseline, _ = capture_inverter_baseline(coord)
+    assert baseline["original_charge_limit"] == 5000.0
+    assert baseline["original_discharge_limit"] == 4000.0
+
+    # Throttled 2 kW charge slot sets charge limit to 2000 W
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_CHARGE,
+            target_power_kw=2.0,
+            restore_charge_limit=baseline["original_charge_limit"],
+            restore_discharge_limit=baseline["original_discharge_limit"],
+        ),
+    )
+    assert float(fake_hass.states.get("number.chg_limit").state) == 2000.0
+
+    # Slot ends -> SELF_USE restores charge limit back to 5000 W
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.SELF_USE,
+            restore_charge_limit=baseline["original_charge_limit"],
+            restore_discharge_limit=baseline["original_discharge_limit"],
+        ),
+    )
+    assert float(fake_hass.states.get("number.chg_limit").state) == 5000.0
+
+    # Throttled 2 kW export slot sets discharge limit to 2000 W -> Stop restores 4000 W
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_EXPORT,
+            target_power_kw=2.0,
+            restore_charge_limit=baseline["original_charge_limit"],
+            restore_discharge_limit=baseline["original_discharge_limit"],
+        ),
+    )
+    assert float(fake_hass.states.get("number.dis_limit").state) == 2000.0
+
+    await async_restore_inverter_baseline(coord, reason="Stopped", clear_baseline=True, only_modified=True)
+    assert float(fake_hass.states.get("number.dis_limit").state) == 4000.0
+
+
+@pytest.mark.asyncio
 async def test_only_modified_restore_skips_untouched_entities(fake_hass: Any) -> None:
     """Unload/removal restore only writes back entities that GridIQ actually modified."""
     cfg = {
-        CONF_INVERTER_BACKEND: "generic_manual",
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
         CONF_MIN_SOC_ENTITY: "number.min_soc",
         CONF_CHARGE_POWER_LIMIT_ENTITY: "number.chg_lim",
     }
@@ -284,14 +598,7 @@ async def test_only_modified_restore_skips_untouched_entities(fake_hass: Any) ->
     fake_hass.states.set(
         "number.chg_lim", "5000", {"min": 0, "max": 10000, "unit_of_measurement": "W"}
     )
-
-    def _apply_num(domain: str, service: str, data: dict[str, Any]) -> None:
-        eid = data.get("entity_id")
-        if service == "set_value" and eid:
-            st = fake_hass.states.get(eid)
-            fake_hass.states.set(eid, data["value"], st.attributes if st else {})
-
-    fake_hass.services.on_call = _apply_num
+    _install_state_applying_services(fake_hass)
 
     coord = _make_coordinator(fake_hass, cfg)
     capture_inverter_baseline(coord)
@@ -316,9 +623,184 @@ async def test_only_modified_restore_skips_untouched_entities(fake_hass: Any) ->
     assert "number.chg_lim" not in written_eids
 
 
+@pytest.mark.asyncio
+async def test_victron_safe_park_does_not_overwrite_untouched_vebus_mode(
+    fake_hass: Any,
+) -> None:
+    """SAFE_PARK must not force VE.Bus to On if GridIQ never modified VE.Bus mode."""
+    cfg = {
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("number.gx_grid_setpoint", "500", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "30", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "off",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+
+    adapter = VictronGXInverterAdapter()
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=20.0),
+    )
+
+    vebus_calls = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "select.gx_vebus_mode"
+    ]
+    assert vebus_calls == []
+
+
 # =============================================================================
-# 3. VAILLANT EBUSD READBACK MAPPING & NO-GUESS GUARD
+# 3. SOLAX FULL-RATE CHARGING & HOLD GUARD
 # =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_solax_full_rate_charge_never_sends_zero_watts(fake_hass: Any) -> None:
+    """Full-rate FORCE_CHARGE (target_power_kw=None) sends max_charge_rate_kw in Mode 1 and leaves limit intact in Work Mode."""
+    adapter = SolaxModbusInverterAdapter()
+    _install_state_applying_services(fake_hass)
+
+    # Mode 1 RAM
+    cfg_m1 = {
+        CONF_SOLAX_CONTROL_METHOD: SOLAX_CTRL_MODE1,
+        CONF_SOLAX_RC_MODE_ENTITY: "select.solax_rc_mode",
+        CONF_SOLAX_RC_POWER_ENTITY: "number.solax_rc_power",
+        CONF_SOLAX_RC_DURATION_ENTITY: "number.solax_rc_dur",
+        CONF_SOLAX_RC_TRIGGER_ENTITY: "button.solax_rc_trigger",
+    }
+    fake_hass.states.set(
+        "select.solax_rc_mode",
+        "Disabled",
+        {"options": ["Disabled", "Enabled Battery Control", "Enabled Grid Control"]},
+    )
+    fake_hass.states.set("number.solax_rc_power", "0", {"min": -10000, "max": 10000})
+    fake_hass.states.set("number.solax_rc_dur", "0", {"min": 0, "max": 3600})
+
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg_m1,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_CHARGE,
+            target_power_kw=None,
+            max_charge_rate_kw=6.0,
+        ),
+    )
+    assert float(fake_hass.states.get("number.solax_rc_power").state) == 6000.0
+
+    # Work Mode
+    fake_hass.services.calls.clear()
+    cfg_wm = {
+        CONF_SOLAX_CONTROL_METHOD: SOLAX_CTRL_WORK_MODE,
+        CONF_WORK_MODE_ENTITY: "select.solax_work_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.solax_chg_limit",
+    }
+    fake_hass.states.set(
+        "select.solax_work_mode",
+        "Self Use Mode",
+        {"options": ["Self Use Mode", "Back Up Mode", "Force Time Use"]},
+    )
+    fake_hass.states.set(
+        "number.solax_chg_limit", "5000", {"min": 0, "max": 10000, "unit_of_measurement": "W"}
+    )
+
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg_wm,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_CHARGE,
+            target_power_kw=None,
+            max_charge_rate_kw=6.0,
+            restore_charge_limit=5000.0,
+        ),
+    )
+    assert float(fake_hass.states.get("number.solax_chg_limit").state) == 5000.0
+
+
+@pytest.mark.asyncio
+async def test_solax_hold_battery_skips_min_soc_when_none(fake_hass: Any) -> None:
+    """SolaX Work-Mode HOLD_BATTERY must not fall back to 100% when target_soc_pct is None."""
+    cfg = {
+        CONF_SOLAX_CONTROL_METHOD: SOLAX_CTRL_WORK_MODE,
+        CONF_WORK_MODE_ENTITY: "select.solax_work_mode",
+        CONF_MIN_SOC_ENTITY: "number.solax_min_soc",
+    }
+    fake_hass.states.set(
+        "select.solax_work_mode",
+        "Self Use Mode",
+        {"options": ["Self Use Mode", "Back Up Mode", "Force Time Use"]},
+    )
+    fake_hass.states.set("number.solax_min_soc", "unavailable", {"min": 10, "max": 100})
+
+    adapter = SolaxModbusInverterAdapter()
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.HOLD_BATTERY, target_soc_pct=None),
+    )
+
+    min_soc_calls = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.solax_min_soc"
+    ]
+    assert min_soc_calls == []
+
+
+# =============================================================================
+# 4. HEAT PUMP MPC SILENCE, VAILLANT NO-GUESS & VERIFIED CALIBRATION RESTORE
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_mpc_off_writes_nothing_and_hands_back_once(fake_hass: Any) -> None:
+    """With MPC off, async_run_mpc writes nothing; turning MPC off restores saved settings once."""
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_GENERIC,
+        CONF_HP_CLIMATE_ENTITY: "climate.hp_zone1",
+        CONF_HP_FLOW_SETPOINT_ENTITY: "number.hp_flow_target",
+        CONF_INDOOR_TEMP: "sensor.indoor_temp",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+    }
+    fake_hass.states.set("sensor.indoor_temp", "20.0")
+    fake_hass.states.set("sensor.outdoor_temp", "5.0")
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "off",
+        {"temperature": 19.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    fake_hass.states.set("number.hp_flow_target", "34.0", {"min": 15.0, "max": 60.0})
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    assert coord.controls["mpc_master_switch"] is False
+
+    # Repeated ticks with MPC off must write nothing and leave thermostat off
+    await async_run_mpc(coord)
+    await async_run_mpc(coord)
+    assert fake_hass.services.calls == []
+    assert fake_hass.states.get("climate.hp_zone1").state == "off"
+
+    # Turn MPC on -> saves original 34.0°C flow & mode='off', then writes MPC flow
+    coord.controls["mpc_master_switch"] = True
+    await async_run_mpc(coord)
+    assert coord.storage.get_heatpump_baseline()["mpc_has_written"] is True
+    assert len(fake_hass.services.calls) >= 1
+
+    # Turn MPC off -> hands back once, clears baseline; next tick writes nothing
+    fake_hass.services.calls.clear()
+    coord.controls["mpc_master_switch"] = False
+    await async_handback_mpc(coord)
+    assert float(fake_hass.states.get("number.hp_flow_target").state) == 34.0
+    assert fake_hass.states.get("climate.hp_zone1").state == "off"
+    assert coord.storage.get_heatpump_baseline()["mpc_has_written"] is False
+
+    fake_hass.services.calls.clear()
+    await async_run_mpc(coord)
+    assert fake_hass.services.calls == []
 
 
 @pytest.mark.asyncio
@@ -361,9 +843,113 @@ async def test_vaillant_ebusd_no_guess_refuses_mpc_and_calibration_without_basel
     assert coord.storage.get_calibration_test()["active"] is False
 
 
-# =============================================================================
-# 4. VERIFIED HEAT PUMP RESTORE WITH RETRY & SETPOINT RESTORE WHEN OFF
-# =============================================================================
+@pytest.mark.asyncio
+async def test_vaillant_requires_mode_for_step_and_verifies_restored_values(
+    fake_hass: Any,
+) -> None:
+    """Vaillant refuses Step/Decay without readable mode and verifies readback values on restore."""
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+        CONF_EBUSD_PREFIX: "ebusd",
+        CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_hc1manualopmode",
+        CONF_EBUSD_ROOM_SETPOINT_ENTITY: "number.ebusd_hc1daytemp",
+    }
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "unavailable")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
+
+    coord = _make_coordinator(fake_hass, cfg)
+    await async_step_response_test(coord)
+    await async_begin_decay_test(coord, immediate=True)
+    assert fake_hass.services.calls == []
+    assert coord.storage.get_calibration_test()["active"] is False
+
+    # Restore verification fails if readback still reports old values after MQTT publish
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "manual")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "30.0")
+
+    adapter = VaillantEBUSDHeatPumpAdapter()
+    intent = HeatPumpIntent(
+        intent=HeatPumpIntentType.RESUME_AUTO,
+        restore_hvac_mode="auto",
+        target_temp_c=20.5,
+    )
+    outcome_unverified = await adapter.async_execute_intent(fake_hass, cfg, intent)
+    assert outcome_unverified.applied is False
+    assert outcome_unverified.reason_code == "restore_verification_failed"
+
+    # Once eBUSd echoes restored values back, restore verifies cleanly
+    fake_hass.states.set("select.ebusd_hc1manualopmode", "auto")
+    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
+    outcome_ok = await adapter.async_execute_intent(fake_hass, cfg, intent)
+    assert outcome_ok.applied is True
+
+
+@pytest.mark.asyncio
+async def test_calibration_step_and_decay_persist_across_restart_and_cancel_restores(
+    fake_hass: Any,
+) -> None:
+    """Step test sets deadline + restores on cancel; expired test recovers & restores after restart."""
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_GENERIC,
+        CONF_HP_CLIMATE_ENTITY: "climate.hp_zone1",
+        CONF_INDOOR_TEMP: "sensor.indoor_temp",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+    }
+    fake_hass.states.set("sensor.indoor_temp", "20.0")
+    fake_hass.states.set("sensor.outdoor_temp", "6.0")
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "heat",
+        {"temperature": 20.5, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    _install_state_applying_services(fake_hass)
+
+    storage = GridIQStorage(fake_hass)
+    coord1 = _make_coordinator(fake_hass, cfg, storage=storage)
+
+    # Start step test -> boosts to 30°C and persists original 20.5°C + deadline
+    await async_step_response_test(coord1)
+    cal = storage.get_calibration_test()
+    assert cal["active"] is True
+    assert cal["test_type"] == "step"
+    assert cal["ends_at"] is not None
+    assert cal["original_target_temp"] == 20.5
+    assert fake_hass.states.get("climate.hp_zone1").attributes["temperature"] == 30.0
+
+    # Cancel restores original 20.5°C immediately
+    await async_cancel_calibration_test(coord1, reason="user_cancelled")
+    assert storage.get_calibration_test()["active"] is False
+    assert fake_hass.states.get("climate.hp_zone1").attributes["temperature"] == 20.5
+
+    # Simulate restart after an expired step test while climate entity is initially unavailable
+    await async_step_response_test(coord1)
+    storage.get_calibration_test()["ends_at"] = (
+        datetime.datetime(2026, 12, 14, 12, 0, 0).isoformat()
+    )
+    await storage.async_save()
+
+    fake_hass.states.set("climate.hp_zone1", "unavailable")
+    await storage.async_load()
+    coord2 = _make_coordinator(fake_hass, cfg, storage=storage)
+    scheduled_delays: list[float] = []
+    coord2.schedule_calibration_deadline = lambda delay: scheduled_delays.append(float(delay))  # type: ignore[method-assign]
+
+    await async_recover_calibration_test(coord2)
+    assert storage.get_calibration_test()["active"] is True
+    assert storage.get_calibration_test()["restore_pending"] is True
+    assert scheduled_delays == [60.0]
+
+    # Entity comes back online -> recovery retry restores 20.5°C and clears test
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "heat",
+        {"temperature": 30.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    await async_recover_calibration_test(coord2)
+    assert storage.get_calibration_test()["active"] is False
+    assert fake_hass.states.get("climate.hp_zone1").attributes["temperature"] == 20.5
 
 
 @pytest.mark.asyncio
@@ -417,21 +1003,7 @@ async def test_heatpump_restore_verifies_readback_retains_on_failure_and_restore
             "max_temp": 30.0,
         },
     )
-
-    def _apply_climate(domain: str, service: str, data: dict[str, Any]) -> None:
-        eid = data.get("entity_id")
-        st = fake_hass.states.get(eid)
-        if not st:
-            return
-        attrs = dict(st.attributes)
-        state_val = st.state
-        if service == "set_temperature":
-            attrs["temperature"] = data["temperature"]
-        elif service == "set_hvac_mode":
-            state_val = data["hvac_mode"]
-        fake_hass.states.set(eid, state_val, attrs)
-
-    fake_hass.services.on_call = _apply_climate
+    _install_state_applying_services(fake_hass)
 
     # Next MPC tick retries pending calibration restore and verifies readback
     await async_run_mpc(coord)
@@ -481,21 +1053,7 @@ async def test_handback_mpc_retains_baseline_and_retries_until_verified(
         "heat",
         {"temperature": 21.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
     )
-
-    def _apply_climate(domain: str, service: str, data: dict[str, Any]) -> None:
-        eid = data.get("entity_id")
-        st = fake_hass.states.get(eid)
-        if not st:
-            return
-        attrs = dict(st.attributes)
-        state_val = st.state
-        if service == "set_temperature":
-            attrs["temperature"] = data["temperature"]
-        elif service == "set_hvac_mode":
-            state_val = data["hvac_mode"]
-        fake_hass.states.set(eid, state_val, attrs)
-
-    fake_hass.services.on_call = _apply_climate
+    _install_state_applying_services(fake_hass)
     await async_run_mpc(coord)
 
     assert coord.storage.get_heatpump_baseline()["mpc_has_written"] is False
@@ -503,7 +1061,7 @@ async def test_handback_mpc_retains_baseline_and_retries_until_verified(
 
 
 # =============================================================================
-# 5. EV SOLAR GUARD, DECOUPLING & FRONTEND ESCAPING
+# 5. EV SOLAR GUARD, CONFIG FLOW, ADMIN SERVICES, DECOUPLING & XSS ESCAPING
 # =============================================================================
 
 
@@ -545,146 +1103,91 @@ async def test_ev_solar_excess_blocked_when_house_battery_soc_missing(
     assert "unavailable" in attrs["reason"]
 
 
+def test_config_flow_exposes_modbus_min_soc_and_ebusd_readback_fields() -> None:
+    """Config Flow schemas must expose Modbus Min SoC and Vaillant eBUSd readback entities."""
+    modbus_schema = _unified_inverter_schema(
+        {CONF_INVERTER_BACKEND: INVERTER_BACKEND_MODBUS}, is_options=False
+    )
+    modbus_keys = {getattr(k, "schema", k) for k in modbus_schema.schema}
+    assert CONF_MIN_SOC_ENTITY in modbus_keys
+
+    ebusd_schema = _thermal_schema(
+        {CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD}, is_options=False
+    )
+    ebusd_keys = {getattr(k, "schema", k) for k in ebusd_schema.schema}
+    assert CONF_EBUSD_OPERATING_MODE_ENTITY in ebusd_keys
+    assert CONF_EBUSD_ROOM_SETPOINT_ENTITY in ebusd_keys
+    assert CONF_HP_FLOW_SETPOINT_ENTITY in ebusd_keys
+    assert CONF_HP_HEATING_CURVE_ENTITY in ebusd_keys
+
+
+def test_seed_services_registered_as_admin_with_validation_schemas(
+    fake_hass: Any,
+) -> None:
+    """All seed_* services require admin registration and reject HTML/XSS date payloads."""
+    import custom_components.gridiq as gridiq_init
+
+    # Reject HTML/XSS strings in _validate_safe_date
+    assert gridiq_init._validate_safe_date("2026-12-14") == "2026-12-14"
+    for bad in ("<img src=x onerror=alert(1)>", "<script>alert(1)</script>", "2026;DROP"):
+        raised = False
+        try:
+            gridiq_init._validate_safe_date(bad)
+        except vol.Invalid:
+            raised = True
+        assert raised, f"_validate_safe_date failed to reject {bad!r}"
+
+    # Verify service registration routes seed_* strictly through async_register_admin_service
+    registered_std: dict[str, Any] = {}
+    registered_admin: dict[str, Any] = {}
+
+    fake_hass.services.async_register = (
+        lambda domain, name, handler, schema=None: registered_std.setdefault(name, schema)
+    )
+    orig_admin_reg = gridiq_init.ha_service.async_register_admin_service
+    try:
+        gridiq_init.ha_service.async_register_admin_service = (
+            lambda hass, domain, name, handler, schema=None: registered_admin.__setitem__(
+                name, schema
+            )
+        )
+        fake_hass.data["gridiq"] = {}
+        gridiq_init._async_register_services(fake_hass)
+    finally:
+        gridiq_init.ha_service.async_register_admin_service = orig_admin_reg
+
+    for srv in ("seed_models", "seed_load_profile", "seed_calibration_history"):
+        assert srv not in registered_std
+        assert srv in registered_admin
+        assert registered_admin[srv] is not None
+
+
 def test_engines_decoupled_from_brand_ids_and_frontend_escaped() -> None:
-    """Verify dispatcher & thermal_engine have zero hardcoded brand IDs and JS escapes dynamic strings."""
+    """Verify engines have zero hardcoded brand IDs and all frontend cards escape dynamic strings."""
     cc_dir = Path(__file__).resolve().parent.parent / "custom_components" / "gridiq"
     disp_txt = (cc_dir / "engines" / "dispatcher.py").read_text(encoding="utf-8")
     therm_txt = (cc_dir / "engines" / "thermal_engine.py").read_text(encoding="utf-8")
-    js_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    energy_js = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    thermal_js = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
 
+    # Engine decoupling
     assert "_VICTRON_BACKENDS" not in disp_txt
     assert "INVERTER_BACKEND_" not in disp_txt
     assert "HEATPUMP_BACKEND_" not in therm_txt
 
-    expected_opt = (
+    # Energy card escaping (calendar title, dispatcher summary, solar options, segDir)
+    assert "this._escHtml(liveEv.title)" in energy_js
+    assert "this._escHtml(decisionSummary)" in energy_js
+    assert "this._escHtml(brain.headline)" in energy_js
+    assert (
         '<option value="${this._escHtml(opt)}" '
         "${opt === solarEst.current ? 'selected' : ''}>"
         '${this._escHtml(opt)}</option>'
-    )
-    assert expected_opt in js_txt
-    assert "${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}" in js_txt
+    ) in energy_js
+    assert "${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}" in energy_js
 
-
-# =============================================================================
-# 6. FINAL HARDENING: SOLAX HOLD GUARD, SAFE_PARK VE.BUS, VAILLANT VALUE VERIFY
-# =============================================================================
-
-
-@pytest.mark.asyncio
-async def test_solax_hold_battery_skips_min_soc_when_none(fake_hass: Any) -> None:
-    """SolaX Work-Mode HOLD_BATTERY must not fall back to 100% when target_soc_pct is None."""
-    from custom_components.gridiq.adapters.inverters.solax_modbus import (
-        SolaxModbusInverterAdapter,
-    )
-    from custom_components.gridiq.const import (
-        CONF_SOLAX_CONTROL_METHOD,
-        CONF_WORK_MODE_ENTITY,
-        SOLAX_CTRL_WORK_MODE,
-    )
-
-    cfg = {
-        CONF_SOLAX_CONTROL_METHOD: SOLAX_CTRL_WORK_MODE,
-        CONF_WORK_MODE_ENTITY: "select.solax_work_mode",
-        CONF_MIN_SOC_ENTITY: "number.solax_min_soc",
-    }
-    fake_hass.states.set(
-        "select.solax_work_mode",
-        "Self Use Mode",
-        {"options": ["Self Use Mode", "Back Up Mode", "Force Time Use"]},
-    )
-    fake_hass.states.set("number.solax_min_soc", "unavailable", {"min": 10, "max": 100})
-
-    adapter = SolaxModbusInverterAdapter()
-    await adapter.async_execute_intent(
-        fake_hass,
-        cfg,
-        InverterIntent(intent=InverterIntentType.HOLD_BATTERY, target_soc_pct=None),
-    )
-
-    min_soc_calls = [
-        c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.solax_min_soc"
-    ]
-    assert min_soc_calls == []
-
-
-@pytest.mark.asyncio
-async def test_victron_safe_park_does_not_overwrite_untouched_vebus_mode(
-    fake_hass: Any,
-) -> None:
-    """SAFE_PARK must not force VE.Bus to On if GridIQ never modified VE.Bus mode."""
-    from custom_components.gridiq.adapters.inverters.victron_gx import (
-        VictronGXInverterAdapter,
-    )
-
-    cfg = {
-        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
-        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
-        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
-    }
-    fake_hass.states.set("number.gx_grid_setpoint", "500", {"min": -32000, "max": 32000})
-    fake_hass.states.set("number.gx_min_soc", "30", {"min": 10, "max": 100})
-    fake_hass.states.set(
-        "select.gx_vebus_mode",
-        "off",
-        {"options": ["on", "off", "charger_only", "inverter_only"]},
-    )
-
-    adapter = VictronGXInverterAdapter()
-    await adapter.async_execute_intent(
-        fake_hass,
-        cfg,
-        InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=20.0),
-    )
-
-    vebus_calls = [
-        c for c in fake_hass.services.calls if c[2].get("entity_id") == "select.gx_vebus_mode"
-    ]
-    assert vebus_calls == []
-
-
-@pytest.mark.asyncio
-async def test_vaillant_requires_mode_for_step_and_verifies_restored_values(
-    fake_hass: Any,
-) -> None:
-    """Vaillant refuses Step/Decay without readable mode and verifies readback values on restore."""
-    from custom_components.gridiq.adapters.base import (
-        HeatPumpIntent,
-        HeatPumpIntentType,
-    )
-
-    cfg = {
-        CONF_ENABLE_HEAT_PUMP: True,
-        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
-        CONF_EBUSD_PREFIX: "ebusd",
-        CONF_EBUSD_OPERATING_MODE_ENTITY: "select.ebusd_hc1manualopmode",
-        CONF_EBUSD_ROOM_SETPOINT_ENTITY: "number.ebusd_hc1daytemp",
-    }
-    # Temp is readable, but mode is unavailable -> Step & Decay must refuse
-    fake_hass.states.set("select.ebusd_hc1manualopmode", "unavailable")
-    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
-
-    coord = _make_coordinator(fake_hass, cfg)
-    await async_step_response_test(coord)
-    await async_begin_decay_test(coord, immediate=True)
-    assert fake_hass.services.calls == []
-    assert coord.storage.get_calibration_test()["active"] is False
-
-    # Restore verification fails if readback still reports old values after MQTT publish
-    fake_hass.states.set("select.ebusd_hc1manualopmode", "manual")
-    fake_hass.states.set("number.ebusd_hc1daytemp", "30.0")
-
-    adapter = VaillantEBUSDHeatPumpAdapter()
-    intent = HeatPumpIntent(
-        intent=HeatPumpIntentType.RESUME_AUTO,
-        restore_hvac_mode="auto",
-        target_temp_c=20.5,
-    )
-    outcome_unverified = await adapter.async_execute_intent(fake_hass, cfg, intent)
-    assert outcome_unverified.applied is False
-    assert outcome_unverified.reason_code == "restore_verification_failed"
-
-    # Once eBUSd echoes restored values back, restore verifies cleanly
-    fake_hass.states.set("select.ebusd_hc1manualopmode", "auto")
-    fake_hass.states.set("number.ebusd_hc1daytemp", "20.5")
-    outcome_ok = await adapter.async_execute_intent(fake_hass, cfg, intent)
-    assert outcome_ok.applied is True
+    # Thermal card escaping (room names & calibration history runs)
+    assert "this._escHtml(rm.name)" in thermal_js
+    assert "this._escHtml(r.date || '—')" in thermal_js
+    assert "this._escHtml(r.tau ?? '—')" in thermal_js
+    assert "this._escHtml(r.measured_gamma ?? '—')" in thermal_js
