@@ -90,11 +90,11 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         attrs_key="target_export_attrs",
     ),
     GridIQSensorDescription(
-        key="modbus_export_register",
-        name="Victron Modbus Export Register",
+        key="inverter_dispatch_command",
+        name="Inverter Dispatch Command",
         icon="mdi:numeric",
-        value_key="modbus_export_register",
-        attrs_key="modbus_register_attrs",
+        value_key="inverter_dispatch_command",
+        attrs_key="inverter_dispatch_attrs",
     ),
     GridIQSensorDescription(
         key="grid_switch_debug",
@@ -247,14 +247,14 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         requires_ev=True,
     ),
     GridIQSensorDescription(
-        key="ev_iog_smart_hours",
-        name="EV IOG Smart Hours Used",
+        key="ev_smart_slot_hours",
+        name="EV Smart Slot Hours Used",
         icon="mdi:clock-check-outline",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS,
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
-        value_key="ev_iog_smart_hours",
+        value_key="ev_smart_slot_hours",
         requires_ev=True,
     ),
     # Conditional Heat Pump & Thermal Sensors
