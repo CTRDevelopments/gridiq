@@ -1244,3 +1244,34 @@ def test_all_native_entities_are_manufacturer_agnostic_and_migrate_legacy_ids(
         migrated["sensor.gridiq_victron_modbus_export_register"]
         == "test_hub_inverter_dispatch_command"
     )
+
+
+def test_thermal_sensor_recovery_and_porsche_make_label(fake_hass: Any) -> None:
+    """Thermal sensor recovery triggers forecast refresh and Porsche label uses Make (Integrations)."""
+    from homeassistant.core import Event, State
+    from custom_components.gridiq.adapters.vehicles.porsche import PorscheVehicleAdapter
+
+    assert PorscheVehicleAdapter.display_name == "Porsche (Porsche Connect / My Porsche)"
+
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_INDOOR_TEMP: "sensor.average_house_temperature",
+        CONF_OUTDOOR_TEMP: "sensor.front_outdoor_temperature",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.data["predicted_hp_attrs"] = {
+        "indoor_temp_modelled": True,
+        "outdoor_temp_modelled": True,
+    }
+    fake_hass._tasks.clear()
+
+    ev = Event(
+        {
+            "entity_id": "sensor.average_house_temperature",
+            "old_state": State("sensor.average_house_temperature", "unknown"),
+            "new_state": State("sensor.average_house_temperature", "20.4"),
+        }
+    )
+    coord._handle_thermal_sensor_ready(ev)
+    assert len(fake_hass._tasks) == 1
+    fake_hass._tasks[0].close()
