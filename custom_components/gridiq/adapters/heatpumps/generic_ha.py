@@ -426,47 +426,93 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 )
 
             if intent.intent == HeatPumpIntentType.RESUME_AUTO:
-                if not clim_eid:
-                    return DispatchOutcome(
-                        applied=False,
-                        reason_code="climate_not_configured",
-                        decision_summary="No heat pump climate entity configured to resume.",
+                acted = False
+                if flow_eid and intent.restore_flow_temp_c is not None:
+                    domain = flow_eid.split(".", 1)[0]
+                    if domain in ("number", "input_number"):
+                        await self._async_set_number_entity(
+                            hass, flow_eid, float(intent.restore_flow_temp_c), 15.0, 60.0
+                        )
+                        acted = True
+                    elif domain == "climate":
+                        written_f = _clamp_to_entity_bounds(
+                            hass,
+                            flow_eid,
+                            float(intent.restore_flow_temp_c),
+                            min_attr="min_temp",
+                            max_attr="max_temp",
+                            default_min=15.0,
+                            default_max=60.0,
+                        )
+                        await hass.services.async_call(
+                            "climate",
+                            "set_temperature",
+                            {"entity_id": flow_eid, "temperature": round(written_f, 1)},
+                            blocking=True,
+                        )
+                        acted = True
+
+                if curve_eid and intent.restore_heating_curve is not None:
+                    await self._async_set_number_entity(
+                        hass, curve_eid, float(intent.restore_heating_curve), 0.1, 1.5
                     )
-                clim_st = hass.states.get(clim_eid)
-                modes = [
-                    str(m).lower()
-                    for m in ((clim_st.attributes.get("hvac_modes") or []) if clim_st else [])
-                ]
-                for desired in ("auto", "heat", "heat_cool"):
-                    if desired in modes:
+                    acted = True
+
+                if clim_eid:
+                    clim_st = hass.states.get(clim_eid)
+                    avail_modes = [
+                        str(m).lower()
+                        for m in ((clim_st.attributes.get("hvac_modes") or []) if clim_st else [])
+                    ]
+                    restore_mode = (
+                        str(intent.restore_hvac_mode).strip().lower()
+                        if intent.restore_hvac_mode
+                        else None
+                    )
+
+                    # Restore saved temperature before turning off so the saved setpoint is preserved
+                    if intent.target_temp_c is not None:
+                        written = _clamp_to_entity_bounds(
+                            hass,
+                            clim_eid,
+                            float(intent.target_temp_c),
+                            min_attr="min_temp",
+                            max_attr="max_temp",
+                            default_min=5.0,
+                            default_max=30.0,
+                        )
+                        if restore_mode != "off" or (
+                            clim_st is not None and str(clim_st.state).lower() != "off"
+                        ):
+                            await hass.services.async_call(
+                                "climate",
+                                "set_temperature",
+                                {"entity_id": clim_eid, "temperature": round(written, 1)},
+                                blocking=True,
+                            )
+                            acted = True
+
+                    # Restore exact saved HVAC mode (including 'off'); never turn on a thermostat that was off
+                    if restore_mode and (not avail_modes or restore_mode in avail_modes):
                         await hass.services.async_call(
                             "climate",
                             "set_hvac_mode",
-                            {"entity_id": clim_eid, "hvac_mode": desired},
+                            {"entity_id": clim_eid, "hvac_mode": restore_mode},
                             blocking=True,
                         )
-                        break
-                if intent.target_temp_c is not None:
-                    written = _clamp_to_entity_bounds(
-                        hass,
-                        clim_eid,
-                        float(intent.target_temp_c),
-                        min_attr="min_temp",
-                        max_attr="max_temp",
-                        default_min=5.0,
-                        default_max=30.0,
-                    )
-                    await hass.services.async_call(
-                        "climate",
-                        "set_temperature",
-                        {"entity_id": clim_eid, "temperature": round(written, 1)},
-                        blocking=True,
+                        acted = True
+
+                if not acted:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="no_restore_target",
+                        decision_summary="No saved heat pump settings to restore.",
                     )
                 return DispatchOutcome(
                     applied=True,
-                    reason_code="ha_auto_resumed",
+                    reason_code="ha_settings_restored",
                     decision_summary=intent.reason
-                    or "Returned heat pump climate entity to automatic operation.",
+                    or "Restored saved heat pump mode and setpoint.",
                 )
 
             if intent.intent == HeatPumpIntentType.SET_HEATING_CURVE:
