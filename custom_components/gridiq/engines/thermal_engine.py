@@ -18,9 +18,6 @@ from ..adapters.base import (
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_HEAT_PUMP_POWER,
-    CONF_HP_CLIMATE_ENTITY,
-    CONF_HP_FLOW_SETPOINT_ENTITY,
-    CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OFFPEAK_SCHEDULE,
@@ -28,7 +25,6 @@ from ..const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_DESIGN_HTC,
     DEFAULT_HEATPUMP_MODEL,
-    HEATPUMP_BACKEND_VAILLANT_EBUSD,
 )
 from .heatpump_profiles import (
     get_heatpump_profile,
@@ -137,85 +133,9 @@ def _read_float_state(coordinator: GridIQCoordinator, entity_id: str | None) -> 
 
 
 def _snapshot_live_heatpump_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
-    """Capture the heat pump's current mode, setpoint, flow target, and curve before writing."""
-    cfg = coordinator.config
-    hass = coordinator.hass
-    adapter = resolve_heatpump_adapter(cfg)
-
-    snap: dict[str, Any] = {
-        "original_hvac_mode": None,
-        "original_target_temp": None,
-        "original_flow_setpoint": None,
-        "original_heating_curve": None,
-    }
-
-    clim_eid = str(cfg.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
-    if clim_eid:
-        st = hass.states.get(clim_eid)
-        if st is not None:
-            if st.state not in ("unknown", "unavailable", ""):
-                snap["original_hvac_mode"] = str(st.state)
-            raw_t = st.attributes.get("temperature")
-            if raw_t is not None:
-                try:
-                    snap["original_target_temp"] = round(float(raw_t), 1)
-                except (ValueError, TypeError):
-                    pass
-
-    flow_eid = str(cfg.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
-    if flow_eid:
-        st_f = hass.states.get(flow_eid)
-        if st_f is not None:
-            raw_f = (
-                st_f.attributes.get("temperature")
-                if flow_eid.startswith("climate.")
-                else st_f.state
-            )
-            if raw_f not in (None, "unknown", "unavailable", ""):
-                try:
-                    snap["original_flow_setpoint"] = round(float(raw_f), 1)
-                except (ValueError, TypeError):
-                    pass
-
-    curve_eid = str(cfg.get(CONF_HP_HEATING_CURVE_ENTITY) or "").strip()
-    if curve_eid:
-        val_c = _read_float_state(coordinator, curve_eid)
-        if val_c is not None:
-            snap["original_heating_curve"] = round(val_c, 2)
-
-    # For Vaillant eBUSd, also look for companion eBUSd room/mode/flow entities if present
-    if adapter.adapter_id == HEATPUMP_BACKEND_VAILLANT_EBUSD:
-        if snap["original_hvac_mode"] is None:
-            for st in hass.states.async_all():
-                low = st.entity_id.lower()
-                if "ebusd" in low and ("hc1manualopmode" in low or "hc1opmode" in low):
-                    if st.state not in ("unknown", "unavailable", ""):
-                        snap["original_hvac_mode"] = str(st.state)
-                        break
-        if snap["original_hvac_mode"] is None:
-            snap["original_hvac_mode"] = "auto"
-
-        if snap["original_target_temp"] is None:
-            for st in hass.states.async_all():
-                low = st.entity_id.lower()
-                if "ebusd" in low and "hc1daytemp" in low:
-                    try:
-                        snap["original_target_temp"] = round(float(st.state), 1)
-                        break
-                    except (ValueError, TypeError):
-                        pass
-
-        if snap["original_flow_setpoint"] is None:
-            for st in hass.states.async_all():
-                low = st.entity_id.lower()
-                if "ebusd" in low and "flowtempdesired" in low:
-                    try:
-                        snap["original_flow_setpoint"] = round(float(st.state), 1)
-                        break
-                    except (ValueError, TypeError):
-                        pass
-
-    return snap
+    """Capture the heat pump's current mode, setpoint, flow target, and curve via active adapter."""
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    return adapter.read_baseline(coordinator.hass, coordinator.config)
 
 
 def _build_sensor_fidelity(
@@ -593,13 +513,15 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
-    """One-shot handback restoring saved heat pump settings when MPC is turned off or unloaded."""
+    """Restore saved heat pump settings when MPC is turned off; retain and retry if unverified."""
     baseline = coordinator.storage.get_heatpump_baseline()
     if not baseline.get("mpc_has_written"):
         return
 
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
+    target_attrs = dict(coordinator.data.get("active_target_attrs", {}))
+
     if not caps.is_advisory_only:
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
@@ -613,6 +535,20 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
                 reason="MPC switched off — restored saved heat pump settings.",
             ),
         )
+        if not outcome.applied:
+            baseline["handback_pending"] = True
+            await coordinator.storage.async_save()
+            _LOGGER.warning(
+                "GridIQ MPC handback deferred (%s): %s — will retry automatically",
+                adapter.adapter_id,
+                outcome.decision_summary,
+            )
+            target_attrs["hardware_applied"] = False
+            target_attrs["decision_reason_code"] = outcome.reason_code
+            target_attrs["decision_summary"] = outcome.decision_summary
+            coordinator.data["active_target_attrs"] = target_attrs
+            return
+
         _LOGGER.info(
             "GridIQ MPC handback complete (%s): %s",
             adapter.adapter_id,
@@ -622,7 +558,6 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
     coordinator.storage.clear_heatpump_baseline()
     await coordinator.storage.async_save()
 
-    target_attrs = dict(coordinator.data.get("active_target_attrs", {}))
     target_attrs["hardware_applied"] = False
     target_attrs["decision_reason_code"] = "mpc_disabled"
     target_attrs["decision_summary"] = "MPC control off — heat pump follows its native controller."
@@ -690,8 +625,11 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         coordinator.data["active_target_attrs"] = target_attrs
         return
 
-    # Write NOTHING while MPC is off (handback runs once when switched off via async_handback_mpc)
+    # Retry pending MPC handback if previous restore failed or entity was unavailable
     if not controls.get("mpc_master_switch", False):
+        if coordinator.storage.get_heatpump_baseline().get("handback_pending"):
+            await async_handback_mpc(coordinator)
+            return
         target_attrs["hardware_applied"] = False
         target_attrs["decision_reason_code"] = "mpc_disabled"
         target_attrs["decision_summary"] = (
@@ -700,12 +638,29 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         coordinator.data["active_target_attrs"] = target_attrs
         return
 
-    # Snapshot original heat pump settings before GridIQ's first MPC write
+    # Snapshot original heat pump settings before GridIQ's first MPC write (never guess)
     hp_base = coordinator.storage.get_heatpump_baseline()
     if not hp_base.get("mpc_has_written"):
         snap = _snapshot_live_heatpump_state(coordinator)
+        if caps.supports_flow_temp_control:
+            can_capture = snap.get("original_flow_setpoint") is not None
+        elif caps.supports_room_temp_control:
+            can_capture = snap.get("original_target_temp") is not None
+        else:
+            can_capture = False
+
+        if not can_capture:
+            msg = "Cannot start MPC — original heat pump setpoint/mode is unavailable or unmapped."
+            _LOGGER.warning("GridIQ %s (%s)", msg, adapter.adapter_id)
+            target_attrs["hardware_applied"] = False
+            target_attrs["decision_reason_code"] = "baseline_unavailable"
+            target_attrs["decision_summary"] = msg
+            coordinator.data["active_target_attrs"] = target_attrs
+            return
+
         hp_base.update(snap)
         hp_base["mpc_has_written"] = True
+        hp_base["handback_pending"] = False
         hp_base["captured_at"] = now.isoformat()
         await coordinator.storage.async_save()
 
@@ -776,34 +731,38 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
 async def _async_restore_calibration_hvac(
     coordinator: GridIQCoordinator, cal_state: dict[str, Any], reason: str
 ) -> None:
-    """Restore the exact pre-test HVAC mode, room setpoint, flow target, and curve."""
+    """Restore exact pre-test HVAC settings; retain snapshot and retry until verified."""
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
 
     if not caps.is_advisory_only:
-        restore_temp = cal_state.get("original_target_temp")
-        test_type = str(cal_state.get("test_type") or "")
-        # Fallback only if the adapter had no readable setpoint sensor (e.g. write-only MQTT eBUSd)
-        # and the test explicitly wrote an extreme setback (5°C) or boost (30°C) room setpoint.
-        if (
-            restore_temp is None
-            and adapter.adapter_id == HEATPUMP_BACKEND_VAILLANT_EBUSD
-            and test_type in ("decay", "step")
-        ):
-            restore_temp = float(coordinator.controls.get("target_temp_day", 21.0))
-
-        await adapter.async_execute_intent(
+        outcome = await adapter.async_execute_intent(
             coordinator.hass,
             coordinator.config,
             HeatPumpIntent(
                 intent=HeatPumpIntentType.RESUME_AUTO,
-                target_temp_c=restore_temp,
+                target_temp_c=cal_state.get("original_target_temp"),
                 restore_hvac_mode=cal_state.get("original_hvac_mode"),
                 restore_flow_temp_c=cal_state.get("original_flow_setpoint"),
                 restore_heating_curve=cal_state.get("original_heating_curve"),
                 reason=reason,
             ),
         )
+        if not outcome.applied:
+            now = dt_util.now().replace(tzinfo=None, microsecond=0)
+            cal = coordinator.storage.get_calibration_test()
+            cal.update(cal_state)
+            cal["active"] = True
+            cal["restore_pending"] = True
+            cal["ends_at"] = now.isoformat()
+            coordinator.controls["cal_test_active"] = True
+            await coordinator.storage.async_save()
+            _LOGGER.warning(
+                "GridIQ calibration HVAC restore deferred (%s): %s — retaining state for retry",
+                adapter.adapter_id,
+                outcome.decision_summary,
+            )
+            return
 
     coordinator.cancel_calibration_deadline()
     coordinator.storage.clear_calibration_test()
@@ -857,10 +816,17 @@ async def async_begin_decay_test(
         coordinator.controls["decay_cal_armed"] = True
         return
 
+    snap = _snapshot_live_heatpump_state(coordinator)
+    if snap.get("original_target_temp") is None:
+        _LOGGER.warning(
+            "GridIQ Decay Test refused (%s) — cannot read original room setpoint for safe restore",
+            adapter.adapter_id,
+        )
+        return
+
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     ends_at = _compute_decay_deadline(coordinator, now)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
-    snap = _snapshot_live_heatpump_state(coordinator)
 
     start_in = (
         telemetry.indoor_temp_c
@@ -915,6 +881,13 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
         return
 
     saved = dict(cal)
+    if saved.get("restore_pending"):
+        await _async_restore_calibration_hvac(
+            coordinator,
+            saved,
+            reason="Decay Test complete — restored original pre-test heating settings.",
+        )
+        return
     adapter = resolve_heatpump_adapter(coordinator.config)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
@@ -998,10 +971,17 @@ async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
         )
         return
 
+    snap = _snapshot_live_heatpump_state(coordinator)
+    if snap.get("original_target_temp") is None:
+        _LOGGER.warning(
+            "GridIQ Step Test refused (%s) — cannot read original room setpoint for safe restore",
+            adapter.adapter_id,
+        )
+        return
+
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     ends_at = now + datetime.timedelta(hours=_STEP_TEST_DURATION_HOURS)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
-    snap = _snapshot_live_heatpump_state(coordinator)
 
     cal = coordinator.storage.get_calibration_test()
     cal.update(
@@ -1055,10 +1035,17 @@ async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
         )
         return
 
+    snap = _snapshot_live_heatpump_state(coordinator)
+    if snap.get("original_flow_setpoint") is None:
+        _LOGGER.warning(
+            "GridIQ Emitter Test refused (%s) — cannot read original flow setpoint for safe restore",
+            adapter.adapter_id,
+        )
+        return
+
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     ends_at = now + datetime.timedelta(hours=_EMITTER_TEST_DURATION_HOURS)
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
-    snap = _snapshot_live_heatpump_state(coordinator)
 
     cal = coordinator.storage.get_calibration_test()
     cal.update(
