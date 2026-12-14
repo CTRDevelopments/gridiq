@@ -202,6 +202,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._unsubs: list[Callable[[], None]] = []
         self._post_connect_unsub: Callable[[], None] | None = None
         self._rate_arrival_unsub: Callable[[], None] | None = None
+        self._cal_deadline_unsub: Callable[[], None] | None = None
         self._dispatch_lock = asyncio.Lock()
         self._billing_lock = asyncio.Lock()
         self._sim_lock = asyncio.Lock()
@@ -212,7 +213,30 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_phase_dispatch_ts: datetime.datetime | None = None
         self._last_drift_replan_ts: datetime.datetime | None = None
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
-        self._kill_switch_parked: bool = False
+
+        # Restore persisted Stop / Safe Park state so restarts never overwrite manual overrides
+        persisted_dispatch = self.storage.get_dispatch_state()
+        self._kill_switch_parked: bool = bool(
+            persisted_dispatch.get("kill_switch_parked", False)
+        )
+        self._manual_override_note: str = str(
+            persisted_dispatch.get("manual_override_note", "") or ""
+        )
+        init_dispatcher_enable = (
+            bool(persisted_dispatch.get("dispatcher_enable", True))
+            if persisted_dispatch.get("persisted")
+            else True
+        )
+        init_ess_mode = (
+            str(persisted_dispatch.get("ess_mode") or "Auto")
+            if persisted_dispatch.get("persisted")
+            else "Auto"
+        )
+        if not init_dispatcher_enable:
+            init_ess_mode = "Stop"
+
+        persisted_cal = self.storage.get_calibration_test()
+        init_cal_active = bool(persisted_cal.get("active", False))
 
         # EV engine runtime timers/flags
         self._ev_last_tick_ts: datetime.datetime | None = None
@@ -264,7 +288,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
-            "dispatcher_enable": True,
+            "dispatcher_enable": init_dispatcher_enable,
+            "ess_mode": init_ess_mode,
             "off_grid_idle_enable": bool(
                 resolve_inverter_adapter(merged_cfg).capabilities.supports_island_mode
                 and merged_cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)
@@ -280,7 +305,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "eddi_watchdog": False,
             "solar_cal_armed": True,
             "decay_cal_armed": False,
-            "cal_test_active": False,
+            "cal_test_active": init_cal_active,
             "damping_write_enable": False,
             # EV Controls
             "ev_automation_enable": True,
@@ -554,19 +579,24 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         val = self.config.get(conf_key)
         return str(val) if val else None
 
-    def get_float(self, conf_key: str, default: float = 0.0) -> float:
-        """Safely parse a mapped entity's state as float."""
+    def get_float_or_none(self, conf_key: str) -> float | None:
+        """Safely parse a mapped entity's state as float, returning None if unavailable/invalid."""
         eid = self.get_entity_id(conf_key)
         if not eid:
-            return default
+            return None
         state_obj = self.hass.states.get(eid)
-        if state_obj is None or state_obj.state in ("unknown", "unavailable", None):
-            return default
+        if state_obj is None or state_obj.state in ("unknown", "unavailable", "", None):
+            return None
         try:
             clean = str(state_obj.state).replace("£", "").replace("$", "").replace("€", "").strip()
             return float(clean)
         except (ValueError, TypeError):
-            return default
+            return None
+
+    def get_float(self, conf_key: str, default: float = 0.0) -> float:
+        """Safely parse a mapped entity's state as float."""
+        val = self.get_float_or_none(conf_key)
+        return default if val is None else val
 
     def _read_single_power_kw(self, conf_key: str, default: float = 0.0) -> float:
         """Read a single mapped power sensor and normalize to kW."""
@@ -791,6 +821,28 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._post_connect_unsub = async_call_later(self.hass, delay_sec, _fire_followup)
 
+    def schedule_calibration_deadline(self, delay_sec: float) -> None:
+        """Arm a one-shot timer to finish/restore an active thermal calibration test."""
+        if self._cal_deadline_unsub is not None:
+            self._cal_deadline_unsub()
+            self._cal_deadline_unsub = None
+
+        safe_delay = max(1.0, float(delay_sec))
+
+        @callback
+        def _fire_deadline(_now: datetime.datetime) -> None:
+            self._cal_deadline_unsub = None
+            if self.heat_pump_enabled:
+                self.hass.async_create_task(self.async_finish_calibration_test())
+
+        self._cal_deadline_unsub = async_call_later(self.hass, safe_delay, _fire_deadline)
+
+    def cancel_calibration_deadline(self) -> None:
+        """Cancel any armed calibration completion timer."""
+        if self._cal_deadline_unsub is not None:
+            self._cal_deadline_unsub()
+            self._cal_deadline_unsub = None
+
     def request_drift_replan(
         self, soc_drift: float, live_soc: float, planned_soc: float
     ) -> bool:
@@ -999,6 +1051,38 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self.async_set_updated_data(self.data)
         return seeded
+
+    # -------------------------------------------------------------------------
+    # HARDWARE RESTORE ON UNLOAD / REMOVAL
+    # -------------------------------------------------------------------------
+    async def async_restore_hardware_on_unload(
+        self, *, is_removal: bool = False
+    ) -> None:
+        """Restore saved inverter and heat pump baselines on unload or integration removal."""
+        # Never overwrite a user's manual Stop / storm-prep override during routine reload/shutdown
+        if is_removal or not self._kill_switch_parked:
+            try:
+                from .engines.dispatcher import async_restore_inverter_baseline
+
+                await async_restore_inverter_baseline(
+                    self,
+                    reason="GridIQ Removed" if is_removal else "GridIQ Unloaded",
+                    clear_baseline=is_removal,
+                )
+            except ImportError:
+                _LOGGER.debug("Inverter restore hook not yet installed")
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Failed to restore inverter baseline: %s", err)
+
+        if self.heat_pump_enabled:
+            if self.storage.get_calibration_test().get("active"):
+                await self.async_cancel_calibration_test(
+                    reason="removed" if is_removal else "unloaded"
+                )
+            if self.storage.get_heatpump_baseline().get("mpc_has_written"):
+                await self.async_handback_mpc()
+
+        await self.storage.async_save()
 
     # -------------------------------------------------------------------------
     # LISTENERS & SCHEDULED LOOPS
@@ -1293,6 +1377,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self._rate_arrival_unsub is not None:
             self._rate_arrival_unsub()
             self._rate_arrival_unsub = None
+        self.cancel_calibration_deadline()
 
     async def async_reapply_adapter(self, adapter: str | None = None) -> None:
         """Immediately re-run dispatch for the specified adapter (or all enabled adapters)."""
@@ -1302,7 +1387,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if target in ("", "ev") and self.ev_enabled:
             await self.async_run_ev_controller()
         if target in ("", "thermal") and self.heat_pump_enabled:
-            await self.async_run_mpc_loop()
+            if self.controls.get("mpc_master_switch", False):
+                await self.async_run_mpc_loop()
             await self.async_optimize_dhw()
         self.conflict_monitor._publish_summary()
 
@@ -1457,9 +1543,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         new_state = event.data.get("new_state")
         if new_state is None:
             return
+        cal = self.storage.get_calibration_test()
         if new_state.state == "below_horizon" and self.controls.get("decay_cal_armed"):
             self.hass.async_create_task(self.async_start_decay_test(immediate=True))
-        elif new_state.state == "above_horizon" and self.controls.get("cal_test_active"):
+        elif (
+            new_state.state == "above_horizon"
+            and cal.get("active")
+            and cal.get("test_type") == "decay"
+        ):
             self.hass.async_create_task(self.async_finish_decay_test())
 
     async def _async_tariff_change_cycle(self) -> None:
@@ -1585,6 +1676,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_record_hourly_usage()
         await self.async_update_billing()
         if self.heat_pump_enabled:
+            await self.async_recover_calibration_test()
             await self.async_predict_heatpump_load()
             await self.async_optimize_dhw()
         await self.async_calculate_overnight_target()
@@ -1603,8 +1695,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._integrate_grid_energy_sample()
         self._integrate_pv_energy_sample()
 
-        curr_soc = self.get_float(CONF_BATTERY_SOC, -1.0)
-        if curr_soc >= 99.5:
+        curr_soc = self.get_float_or_none(CONF_BATTERY_SOC)
+        if curr_soc is not None and curr_soc >= 99.5:
             self.storage.data["last_full_soc_ts"] = now.isoformat()
 
         try:
@@ -1857,6 +1949,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("GridIQ MPC controller module not yet installed")
         self.async_set_updated_data(self.data)
 
+    async def async_handback_mpc(self) -> None:
+        """One-shot handback to the heat pump's saved settings when MPC is switched off."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_handback_mpc as hp_handback
+
+            await hp_handback(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ MPC handback helper not yet installed")
+        self.async_set_updated_data(self.data)
+
     async def async_optimize_dhw(self) -> None:
         """Execute daily DHW cost & schedule optimizer."""
         if not self.heat_pump_enabled:
@@ -1905,6 +2009,44 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("GridIQ thermal calibration module not yet installed")
         self.async_set_updated_data(self.data)
 
+    async def async_finish_calibration_test(self) -> None:
+        """Complete any active thermal calibration test when its deadline arrives."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_complete_active_calibration_test
+
+            await async_complete_active_calibration_test(self)
+        except ImportError:
+            await self.async_finish_decay_test()
+        self.async_set_updated_data(self.data)
+
+    async def async_cancel_calibration_test(self, reason: str = "cancelled") -> None:
+        """Abort an active thermal calibration test and restore original HVAC state."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_cancel_calibration_test as cancel_cal
+
+            await cancel_cal(self, reason=reason)
+        except ImportError:
+            self.cancel_calibration_deadline()
+            self.storage.clear_calibration_test()
+            self.controls["cal_test_active"] = False
+            await self.storage.async_save()
+        self.async_set_updated_data(self.data)
+
+    async def async_recover_calibration_test(self) -> None:
+        """Recover or finish a persisted thermal calibration test after an HA restart."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.thermal_engine import async_recover_calibration_test as recover_cal
+
+            await recover_cal(self)
+        except ImportError:
+            _LOGGER.debug("GridIQ calibration recovery helper not yet installed")
+
     async def async_run_step_test(self) -> None:
         """Start thermal mass step-response calibration test."""
         if not self.heat_pump_enabled:
@@ -1915,6 +2057,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await async_step_response_test(self)
         except ImportError:
             pass
+        self.async_set_updated_data(self.data)
 
     async def async_run_emitter_test(self) -> None:
         """Start radiator/UFH emitter output calibration test."""
@@ -1926,3 +2069,4 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await async_emitter_test(self)
         except ImportError:
             pass
+        self.async_set_updated_data(self.data)
