@@ -96,6 +96,8 @@ class InverterCapabilities:
     supports_three_phase: bool = False
     supports_split_grid_sensors: bool = False
     requires_keepalive_refresh: bool = False
+    grid_setpoint_includes_house_load: bool = False
+    supports_idle_anti_import_buffer: bool = False
     min_soc_step_pct: int = 1
 
     def to_dict(self) -> dict[str, Any]:
@@ -313,6 +315,21 @@ class BaseInverterAdapter(ABC):
         """Return True if this adapter's underlying HA integration is present."""
         return has_any_platform(hass, self.platforms)
 
+    def read_min_soc(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> float | None:
+        """Read current hardware Minimum SoC (%) when a readable entity is mapped."""
+        from ..const import CONF_GX_MIN_SOC_ENTITY, CONF_MIN_SOC_ENTITY
+        from .discovery import read_float
+
+        eid = config.get(CONF_GX_MIN_SOC_ENTITY) or config.get(CONF_MIN_SOC_ENTITY)
+        if not eid:
+            return None
+        val = read_float(hass, str(eid))
+        if val is not None and 0.0 <= val <= 100.0:
+            return round(float(val), 1)
+        return None
+
     @abstractmethod
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return ordered shared Config Flow field keys applicable to this inverter."""
@@ -428,6 +445,23 @@ class BaseHeatPumpAdapter(ABC):
     def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
         """Return runtime capabilities refined by the entities mapped in config."""
         return self.capabilities
+
+    def read_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Read current live HVAC mode, room setpoint, flow setpoint, and curve."""
+        return {
+            "original_hvac_mode": None,
+            "original_target_temp": None,
+            "original_flow_setpoint": None,
+            "original_heating_curve": None,
+        }
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: HeatPumpIntent
+    ) -> bool:
+        """Return True when target entities are available and reflect restored values."""
+        return True
 
     @abstractmethod
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
