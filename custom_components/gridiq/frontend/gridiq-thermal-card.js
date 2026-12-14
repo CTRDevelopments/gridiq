@@ -205,7 +205,7 @@ export function registerThermalCard(shared) {
         keys = [
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule',
-          'hp_room_mod', 'hp_dhw_schedule', 'eddi_boost_target',
+          'hp_room_mod', 'hp_dhw_schedule', 'diverter_boost_target',
           'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
           'dhw_setpoint', 'dhw_volume',
@@ -629,7 +629,7 @@ export function registerThermalCard(shared) {
         'Evening (17:00)',
         'None / Separate',
       ];
-      const eddiTarget = this._str('eddi_boost_target', 'Heater 1'), eddiOpts = (this._st('eddi_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
+      const diverterTarget = this._str('diverter_boost_target', 'Heater 1'), diverterOpts = (this._st('diverter_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
 
       const tOffpeak = this._num('target_temp_offpeak', 21.5), tDay = this._num('target_temp_day', 21.0), tCool = this._num('target_temp_cooling', 23.0);
       const curve = this._num('hp_heating_curve', 0.4), cutoff = this._num('hp_summer_cutoff', 17.0), maxOut = this._num('hp_max_output', 7.0);
@@ -698,7 +698,7 @@ export function registerThermalCard(shared) {
           ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump's internal DHW timer slot, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="temp">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="60" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="liters">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
-          ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Eddi Boost Element</label><select class="ctrl-select" data-select="eddi_boost_target">${eddiOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === eddiTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
+          ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
 
         <div class="sec-head">Thermal Actions</div>
