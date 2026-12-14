@@ -613,7 +613,11 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            charge_w = max(0.0, intent.target_power_kw * 1000.0)
+            charge_w = (
+                max(0.0, float(intent.target_power_kw) * 1000.0)
+                if intent.target_power_kw is not None
+                else 0.0
+            )
             ok_sp = await self.async_write_grid_setpoint(hass, config, charge_w)
             if ok_sp:
                 actions.append(f"setpoint=+{int(round(charge_w))}W")
@@ -628,7 +632,11 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            export_w = max(0.0, intent.target_power_kw * 1000.0)
+            export_w = (
+                max(0.0, float(intent.target_power_kw) * 1000.0)
+                if intent.target_power_kw is not None
+                else 0.0
+            )
             if intent.target_soc_pct is not None and config.get(CONF_GX_MIN_SOC_ENTITY):
                 if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
