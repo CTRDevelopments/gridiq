@@ -44,7 +44,8 @@ def read_entity_float(hass: HomeAssistant, entity_id: str | None) -> float | Non
     if raw in _INVALID_STATES:
         return None
     try:
-        return float(st.state)
+        cleaned = str(st.state).replace("°C", "").replace("°F", "").replace("°", "").strip()
+        return float(cleaned)
     except (ValueError, TypeError):
         return None
 
