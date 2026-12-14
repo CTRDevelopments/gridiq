@@ -39,7 +39,7 @@ class PorscheVehicleAdapter(BaseHAVehicleAdapter):
     """Vehicle adapter for Porsche Connect / My Porsche EVs (Taycan, Macan EV, E-Hybrid)."""
 
     adapter_id = VEHICLE_ADAPTER_PORSCHE
-    display_name = "Porsche Connect"
+    display_name = "Porsche (Porsche Connect / My Porsche)"
     platforms = _PORSCHE_PLATFORMS
 
     capabilities = VehicleCapabilities(
