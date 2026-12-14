@@ -36,6 +36,8 @@ from ...const import (
     CONF_SOLAX_RC_POWER_ENTITY,
     CONF_SOLAX_RC_TRIGGER_ENTITY,
     CONF_WORK_MODE_ENTITY,
+    DEFAULT_MAX_CHARGE_RATE_KW,
+    DEFAULT_MAX_EXPORT_RATE_KW,
     INVERTER_BACKEND_SOLAX_MODBUS,
     PHASE_THREE,
     SOLAX_CTRL_AUTO,
@@ -157,6 +159,22 @@ def _needs_grid_polarity_invert(entity_id: str | None) -> bool:
     if "measured_power" in low or "feedin" in low or "feed_in" in low:
         return True
     return False
+
+
+def resolve_effective_charge_kw(intent: InverterIntent) -> float:
+    """Resolve positive charge power (kW) for Mode 1 / Passive where 0 W would hold instead of charge."""
+    if intent.target_power_kw is not None and intent.target_power_kw > 0.0:
+        return abs(float(intent.target_power_kw))
+    if intent.max_charge_rate_kw is not None and intent.max_charge_rate_kw > 0.0:
+        return abs(float(intent.max_charge_rate_kw))
+    return float(DEFAULT_MAX_CHARGE_RATE_KW)
+
+
+def resolve_effective_export_kw(intent: InverterIntent) -> float:
+    """Resolve positive export power (kW) for Mode 1 / Passive."""
+    if intent.target_power_kw is not None and intent.target_power_kw > 0.0:
+        return abs(float(intent.target_power_kw))
+    return float(DEFAULT_MAX_EXPORT_RATE_KW)
 
 
 class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
@@ -753,10 +771,10 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             target_w = 0.0
         elif intent.intent == InverterIntentType.FORCE_CHARGE:
             desired_key = "battery_control"
-            target_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0
+            target_w = resolve_effective_charge_kw(intent) * 1000.0
         elif intent.intent == InverterIntentType.FORCE_EXPORT:
             desired_key = "grid_control"
-            target_w = -abs(float(intent.target_power_kw or 0.0)) * 1000.0
+            target_w = -resolve_effective_export_kw(intent) * 1000.0
         else:
             desired_key = "disabled"
             target_w = 0.0
@@ -790,12 +808,15 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok_dur:
                     actions.append(f"autorepeat={int(_MODE1_AUTOREPEAT_SECONDS)}s")
         else:
-            # Ensure built-in Self-Use work mode is active when releasing Mode 1
             wm_eid = config.get(CONF_WORK_MODE_ENTITY)
             if wm_eid:
-                su_opt = resolve_select_option(hass, str(wm_eid), _WORK_MODE_OPTIONS["self_use"])
-                if su_opt:
-                    await self._async_set_select(hass, str(wm_eid), su_opt)
+                restore_opt = (
+                    intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    else resolve_select_option(hass, str(wm_eid), _WORK_MODE_OPTIONS["self_use"])
+                )
+                if restore_opt:
+                    await self._async_set_select(hass, str(wm_eid), restore_opt)
 
         ok_trig = await self._async_press_button(hass, rc_trig_eid)
         if ok_trig:
@@ -832,11 +853,15 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if wm_eid:
-                su_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
-                if su_opt:
-                    ok, _ = await self._async_set_select(hass, wm_eid, su_opt)
+                target_opt = (
+                    intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    else resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+                )
+                if target_opt:
+                    ok, _ = await self._async_set_select(hass, wm_eid, target_opt)
                     if ok:
-                        actions.append(f"mode={su_opt}")
+                        actions.append(f"mode={target_opt}")
                     if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
                         await self._async_write_min_soc(hass, config, intent.target_soc_pct)
                     return DispatchOutcome(
@@ -853,15 +878,16 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok_m:
                     actions.append(f"mode={pas_opt}")
 
-        pwr_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0
         if intent.intent == InverterIntentType.HOLD_BATTERY:
             # Prevent battery discharge: Desired Grid 0W, Min Batt 0W, Max Batt +10kW (PV can charge)
             desired_grid_w, min_batt_w, max_batt_w = 0.0, 0.0, 10000.0
         elif intent.intent == InverterIntentType.FORCE_CHARGE:
+            pwr_w = resolve_effective_charge_kw(intent) * 1000.0
             desired_grid_w = 0.0
             max_batt_w = max(500.0, pwr_w)
             min_batt_w = max(0.0, max_batt_w - 500.0)
         elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            pwr_w = resolve_effective_export_kw(intent) * 1000.0
             desired_grid_w = -max(500.0, pwr_w)
             max_batt_w = 0.0
             min_batt_w = -max(500.0, pwr_w)
@@ -898,6 +924,8 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         intent: InverterIntent,
     ) -> DispatchOutcome:
         wm_eid = str(config.get(CONF_WORK_MODE_ENTITY) or "")
+        chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "")
+        dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "")
         actions: list[str] = []
 
         intent_map = {
@@ -911,7 +939,11 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         applied = False
 
         if wm_eid:
-            opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[mode_key])
+            opt = (
+                intent.restore_work_mode
+                if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                else resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[mode_key])
+            )
             if opt:
                 ok, _ = await self._async_set_select(hass, wm_eid, opt)
                 if ok:
@@ -928,39 +960,69 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 applied = True
                 actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
 
-        if intent.intent == InverterIntentType.FORCE_CHARGE and config.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
-            chg_eid = str(config[CONF_CHARGE_POWER_LIMIT_ENTITY])
-            chg_st = hass.states.get(chg_eid)
-            unit = str((chg_st.attributes if chg_st else {}).get("unit_of_measurement", "")).lower()
-            if unit == "w":
-                ok_lim, _ = await self._async_set_number(
-                    hass, chg_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+        # Restore or apply Charge Power Limit (never write 0 on full-rate charge)
+        if chg_eid:
+            if (
+                intent.intent == InverterIntentType.FORCE_CHARGE
+                and intent.target_power_kw is not None
+                and intent.target_power_kw > 0.0
+            ):
+                chg_st = hass.states.get(chg_eid)
+                unit = str((chg_st.attributes if chg_st else {}).get("unit_of_measurement", "")).lower()
+                if unit == "w":
+                    ok_lim, _ = await self._async_set_number(
+                        hass, chg_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+                    )
+                    if ok_lim:
+                        applied = True
+                        actions.append(f"chg_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
+                elif unit == "kw":
+                    ok_lim, _ = await self._async_set_number(
+                        hass, chg_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
+                    )
+                    if ok_lim:
+                        applied = True
+                        actions.append(f"chg_limit={abs(intent.target_power_kw):.1f}kW")
+            elif intent.restore_charge_limit is not None:
+                ok_r, changed_r = await self._async_restore_raw_limit(
+                    hass, chg_eid, intent.restore_charge_limit
                 )
-                if ok_lim:
-                    actions.append(f"chg_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
-            elif unit == "kw":
-                ok_lim, _ = await self._async_set_number(
-                    hass, chg_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
-                )
-                if ok_lim:
-                    actions.append(f"chg_limit={abs(intent.target_power_kw):.1f}kW")
+                if ok_r:
+                    applied = True
+                    if changed_r:
+                        actions.append(f"chg_limit_restored={intent.restore_charge_limit:g}")
 
-        if intent.intent == InverterIntentType.FORCE_EXPORT and config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-            dis_eid = str(config[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
-            dis_st = hass.states.get(dis_eid)
-            unit = str((dis_st.attributes if dis_st else {}).get("unit_of_measurement", "")).lower()
-            if unit == "w":
-                ok_lim, _ = await self._async_set_number(
-                    hass, dis_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+        # Restore or apply Discharge Power Limit (never write 0 on unthrottled export)
+        if dis_eid:
+            if (
+                intent.intent == InverterIntentType.FORCE_EXPORT
+                and intent.target_power_kw is not None
+                and intent.target_power_kw > 0.0
+            ):
+                dis_st = hass.states.get(dis_eid)
+                unit = str((dis_st.attributes if dis_st else {}).get("unit_of_measurement", "")).lower()
+                if unit == "w":
+                    ok_lim, _ = await self._async_set_number(
+                        hass, dis_eid, round(abs(intent.target_power_kw) * 1000.0), tolerance=50.0
+                    )
+                    if ok_lim:
+                        applied = True
+                        actions.append(f"dis_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
+                elif unit == "kw":
+                    ok_lim, _ = await self._async_set_number(
+                        hass, dis_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
+                    )
+                    if ok_lim:
+                        applied = True
+                        actions.append(f"dis_limit={abs(intent.target_power_kw):.1f}kW")
+            elif intent.restore_discharge_limit is not None:
+                ok_r, changed_r = await self._async_restore_raw_limit(
+                    hass, dis_eid, intent.restore_discharge_limit
                 )
-                if ok_lim:
-                    actions.append(f"dis_limit={int(round(abs(intent.target_power_kw) * 1000.0))}W")
-            elif unit == "kw":
-                ok_lim, _ = await self._async_set_number(
-                    hass, dis_eid, round(abs(intent.target_power_kw), 2), tolerance=0.1
-                )
-                if ok_lim:
-                    actions.append(f"dis_limit={abs(intent.target_power_kw):.1f}kW")
+                if ok_r:
+                    applied = True
+                    if changed_r:
+                        actions.append(f"dis_limit_restored={intent.restore_discharge_limit:g}")
 
         return DispatchOutcome(
             applied=applied,
