@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 import datetime
 import logging
 from typing import TYPE_CHECKING, Any
@@ -31,7 +32,6 @@ from ..const import (
     DEFAULT_PHASE_OVERLOAD_KW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     INVERTER_BACKEND_MODBUS,
-    INVERTER_BACKEND_VICTRON_GX,
     VEBUS_OFF_GRID,
     VEBUS_ON_GRID,
 )
@@ -69,11 +69,6 @@ REPLAN_DRIFT_THRESHOLD_PCT = 7.0
 POST_CONNECT_REASSERT_SEC = 45.0
 PRECONNECT_LOOKAHEAD_SEC = 90
 EV_EXPORT_FREEZE_THRESHOLD_KW = 0.5
-
-_VICTRON_BACKENDS: tuple[str, ...] = (
-    INVERTER_BACKEND_VICTRON_GX,
-    INVERTER_BACKEND_MODBUS,
-)
 
 _VEBUS_MODE_LABELS: dict[int, str] = {
     1: "Charger Only",
@@ -429,33 +424,48 @@ async def _dispatch_inverter_intent(
     backend = adapter.adapter_id
     step_pct = adapter.capabilities.min_soc_step_pct
 
-    eff_soc = (
-        float(min_soc_pct)
-        if min_soc_pct is not None
-        else (
-            float(intent.target_soc_pct)
-            if intent.target_soc_pct is not None
-            else DEFAULT_HARDWARE_MIN_SOC
+    # Never write Minimum SoC until original_min_soc_pct has actually been read and saved
+    baseline = coordinator.storage.get_inverter_baseline()
+    min_soc_readable = baseline.get("original_min_soc_pct") is not None
+    eff_intent = intent
+    eff_min_soc_pct = min_soc_pct
+    if intent.intent != InverterIntentType.SAFE_PARK and not min_soc_readable:
+        if intent.target_soc_pct is not None or min_soc_pct is not None:
+            _LOGGER.debug(
+                "GridIQ (%s): skipping Minimum SoC write because original_min_soc_pct has not been read yet",
+                backend,
+            )
+            eff_intent = replace(intent, target_soc_pct=None)
+            eff_min_soc_pct = None
+
+    has_soc_target = (eff_min_soc_pct is not None) or (eff_intent.target_soc_pct is not None)
+    snapped_soc_pct: int | None = None
+    modbus_soc_val: int | None = None
+    if has_soc_target:
+        eff_soc = (
+            float(eff_min_soc_pct)
+            if eff_min_soc_pct is not None
+            else float(eff_intent.target_soc_pct)
         )
-    )
-    snapped_soc_pct = _snap_soc(eff_soc, step_pct=step_pct)
+        snapped_soc_pct = _snap_soc(eff_soc, step_pct=step_pct)
+        modbus_soc_val = snapped_soc_pct * 10
+
     target_export_w = max(-32000, min(32000, int(round(signed_export_kw * 1000.0))))
     modbus_export_val = (0 - target_export_w) % 65536
-    modbus_soc_val = snapped_soc_pct * 10
 
-    outcome = await async_execute_inverter_intent(coordinator, intent)
+    outcome = await async_execute_inverter_intent(coordinator, eff_intent)
 
     if backend == INVERTER_BACKEND_MODBUS:
         reg_display = str(modbus_export_val)
-    elif backend == INVERTER_BACKEND_VICTRON_GX:
+    elif adapter.capabilities.grid_setpoint_includes_house_load:
         reg_display = f"{-target_export_w}W"
     else:
-        reg_display = f"{intent.intent.value}"
+        reg_display = f"{eff_intent.intent.value}"
 
     coordinator.data["modbus_export_register"] = reg_display
     coordinator.data["modbus_register_attrs"] = {
         "inverter_backend": backend,
-        "intent": intent.intent.value,
+        "intent": eff_intent.intent.value,
         "applied": outcome.applied,
         "reason_code": outcome.reason_code,
         "decision_summary": outcome.decision_summary,
@@ -465,7 +475,11 @@ async def _dispatch_inverter_intent(
         "modbus_min_soc_register": modbus_soc_val,
     }
 
-    if 10 <= snapped_soc_pct <= 100 and (snapped_soc_pct % 5 == 0):
+    if (
+        snapped_soc_pct is not None
+        and 10 <= snapped_soc_pct <= 100
+        and (snapped_soc_pct % 5 == 0)
+    ):
         coordinator.controls["ess_min_soc"] = f"{snapped_soc_pct}%"
 
     return outcome
@@ -476,6 +490,7 @@ async def async_restore_inverter_baseline(
     *,
     reason: str = "GridIQ Stopped — Restored Original Settings",
     clear_baseline: bool = False,
+    only_modified: bool = False,
 ) -> DispatchOutcome | None:
     """Restore original inverter Min SoC, power limits, work mode, and On-Grid state."""
     baseline = coordinator.storage.get_inverter_baseline()
@@ -488,24 +503,51 @@ async def async_restore_inverter_baseline(
             "original_work_mode",
         )
     )
-    if not has_saved and not baseline.get("active_control"):
+    modified = coordinator.storage.get_modified_inverter_fields()
+    if (not has_saved and not baseline.get("active_control")) or (
+        only_modified and not modified
+    ):
+        baseline["active_control"] = False
         if clear_baseline:
             coordinator.storage.clear_inverter_baseline()
         return None
 
-    orig_min_soc = baseline.get("original_min_soc_pct")
-    restore_soc = float(orig_min_soc) if orig_min_soc is not None else None
+    filter_mods = bool(only_modified and modified)
 
-    await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+    orig_min_soc = (
+        baseline.get("original_min_soc_pct")
+        if (not filter_mods or "min_soc" in modified)
+        else None
+    )
+    restore_soc = float(orig_min_soc) if orig_min_soc is not None else None
+    restore_chg = (
+        baseline.get("original_charge_limit")
+        if (not filter_mods or "charge_limit" in modified)
+        else None
+    )
+    restore_dis = (
+        baseline.get("original_discharge_limit")
+        if (not filter_mods or "discharge_limit" in modified)
+        else None
+    )
+    restore_wm = (
+        baseline.get("original_work_mode")
+        if (not filter_mods or "work_mode" in modified)
+        else None
+    )
+
+    if not filter_mods or "vebus_mode" in modified:
+        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+
     outcome = await _dispatch_inverter_intent(
         coordinator,
         InverterIntent(
             intent=InverterIntentType.SAFE_PARK,
             target_power_kw=None,
             target_soc_pct=restore_soc,
-            restore_charge_limit=baseline.get("original_charge_limit"),
-            restore_discharge_limit=baseline.get("original_discharge_limit"),
-            restore_work_mode=baseline.get("original_work_mode"),
+            restore_charge_limit=restore_chg,
+            restore_discharge_limit=restore_dis,
+            restore_work_mode=restore_wm,
             reason=reason,
         ),
         signed_export_kw=0.0,
@@ -601,6 +643,8 @@ async def _set_vebus_grid_mode(
 
         ok = await write_vebus_mode(coordinator, desired_mode)
         if ok:
+            if desired_mode != VEBUS_ON_GRID:
+                coordinator.storage.mark_inverter_field_modified("vebus_mode")
             if current_mode == VEBUS_OFF_GRID and desired_mode == VEBUS_ON_GRID:
                 transitioned_from_offgrid = True
             prev_transition = f"{current_mode} -> {desired_mode} ({mode_label})"
@@ -662,6 +706,7 @@ async def async_write_manual_vebus_mode(
         coordinator.controls["ess_mode"] = "Stop"
         coordinator._kill_switch_parked = True
         coordinator._manual_override_note = msg
+        coordinator.storage.clear_inverter_baseline()
         coordinator.storage.update_dispatch_state(
             dispatcher_enable=False,
             ess_mode="Stop",
@@ -784,7 +829,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     adapter = get_active_inverter_adapter(coordinator)
     caps = adapter.capabilities
     backend = adapter.adapter_id
-    is_victron = backend in _VICTRON_BACKENDS
+    grid_sp_includes_house = caps.grid_setpoint_includes_house_load
+    use_idle_buffer = caps.supports_idle_anti_import_buffer
     soc_step = caps.min_soc_step_pct
 
     sim_attrs = coordinator.data.get("simulator_attrs", {})
@@ -827,15 +873,17 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator._manual_override_note = ""
             baseline = coordinator.storage.get_inverter_baseline()
             orig_soc = baseline.get("original_min_soc_pct")
+            coordinator._last_restored_soc_pct = orig_soc
             _LOGGER.info(
-                "GridIQ Stopped (%s): Restoring saved baseline (Min SoC=%s%%) and halting writes",
+                "GridIQ Stopped (%s): Restoring saved baseline (Min SoC=%s%%), clearing snapshot, and halting writes",
                 backend,
                 orig_soc if orig_soc is not None else "unchanged",
             )
             await async_restore_inverter_baseline(
                 coordinator,
                 reason="GridIQ Stopped — Restored Original Settings",
-                clear_baseline=False,
+                clear_baseline=True,
+                only_modified=True,
             )
             coordinator._kill_switch_parked = True
             coordinator.storage.update_dispatch_state(
@@ -848,6 +896,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         baseline = coordinator.storage.get_inverter_baseline()
         restored_soc = baseline.get("original_min_soc_pct")
+        if restored_soc is None:
+            restored_soc = getattr(coordinator, "_last_restored_soc_pct", None)
         active_manual_soc = (
             f"{int(round(float(restored_soc)))}%"
             if restored_soc is not None
@@ -912,12 +962,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         return
 
-    # Capture original inverter reserve / power limits / work mode before first write
-    baseline, baseline_changed = capture_inverter_baseline(coordinator)
-    if not baseline.get("active_control"):
-        baseline["active_control"] = True
-        baseline_changed = True
-
+    state_changed = False
     if coordinator._kill_switch_parked or coordinator._manual_override_note:
         coordinator._kill_switch_parked = False
         coordinator._manual_override_note = ""
@@ -927,7 +972,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             kill_switch_parked=False,
             manual_override_note="",
         )
-        baseline_changed = True
+        state_changed = True
     elif not coordinator.storage.get_dispatch_state().get("persisted"):
         coordinator.storage.update_dispatch_state(
             dispatcher_enable=True,
@@ -935,9 +980,15 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             kill_switch_parked=False,
             manual_override_note="",
         )
+        state_changed = True
+
+    # Capture fresh original inverter reserve / power limits / work mode before first write
+    baseline, baseline_changed = capture_inverter_baseline(coordinator)
+    if not baseline.get("active_control"):
+        baseline["active_control"] = True
         baseline_changed = True
 
-    if baseline_changed:
+    if baseline_changed or state_changed:
         await coordinator.storage.async_save()
 
     hw_min_soc_pct, terminal_floor_pct = _resolve_effective_hw_min_soc(
@@ -1303,7 +1354,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 InverterIntent(
                     intent=InverterIntentType.FORCE_CHARGE,
                     target_power_kw=target_import_kw,
-                    target_soc_pct=hw_min_soc_pct if is_victron else 100.0,
+                    target_soc_pct=hw_min_soc_pct if grid_sp_includes_house else 100.0,
                     reason=summary,
                     **restore_kw,
                 ),
@@ -1421,12 +1472,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 house_kw_now = max(0.0, inv_tel.home_power_kw)
                 if batt_ac_kw < max_charge_rate_kw * 0.88:
                     desired_grid_kw = (
-                        (batt_ac_kw + house_kw_now) if is_victron else batt_ac_kw
+                        (batt_ac_kw + house_kw_now) if grid_sp_includes_house else batt_ac_kw
                     )
                     use_gentle_throttle = True
                     target_imp_kw = round(
                         min(MAX_CAPPED_IMPORT_KW, max(2.0, desired_grid_kw))
-                        if is_victron
+                        if grid_sp_includes_house
                         else min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, max(2.0, desired_grid_kw)),
                         2,
                     )
@@ -1442,7 +1493,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 InverterIntent(
                     intent=InverterIntentType.FORCE_CHARGE,
                     target_power_kw=target_imp_kw,
-                    target_soc_pct=hw_min_soc_pct if is_victron else float(snapped_target_soc),
+                    target_soc_pct=hw_min_soc_pct if grid_sp_includes_house else float(snapped_target_soc),
                     reason=summary,
                     **restore_kw,
                 ),
@@ -1674,7 +1725,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         InverterIntent(
                             intent=InverterIntentType.FORCE_CHARGE,
                             target_power_kw=target_imp_kw,
-                            target_soc_pct=hw_min_soc_pct if is_victron else float(snapped_limit_soc),
+                            target_soc_pct=hw_min_soc_pct if grid_sp_includes_house else float(snapped_limit_soc),
                             reason=summary,
                             **restore_kw,
                         ),
@@ -1869,11 +1920,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 )
 
         if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
-            target_export_kw = idle_buffer_kw if is_victron else 0.0
+            target_export_kw = idle_buffer_kw if use_idle_buffer else 0.0
             is_idle_anti_import_state = True
             debug_status = (
                 f"Idle Anti-Import ({int(idle_buffer_w)}W)"
-                if is_victron
+                if use_idle_buffer
                 else "Self-Use (Idle)"
             )
             decision_summary = (
@@ -1888,11 +1939,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         target_export_kw = (surplus_kwh / hours_to_recharge) if surplus_kwh > 0 else 0.0
 
         if target_export_kw <= 0.001 and current_soc_pct > dynamic_floor_pct:
-            target_export_kw = idle_buffer_kw if is_victron else 0.0
+            target_export_kw = idle_buffer_kw if use_idle_buffer else 0.0
             is_idle_anti_import_state = True
             debug_status = (
                 f"Flat Idle Anti-Import ({int(idle_buffer_w)}W)"
-                if is_victron
+                if use_idle_buffer
                 else "Self-Use (Idle)"
             )
             until_txt = next_slot_txt or recharge_label
@@ -1934,11 +1985,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             f"On-Grid, holding — battery at minimum reserve floor ({current_soc_pct:.1f}% ≤ {hw_min_soc_pct:.0f}%){next_suffix}."
         )
     elif current_soc_pct <= dynamic_floor_pct:
-        target_export_kw = idle_buffer_kw if is_victron else 0.0
+        target_export_kw = idle_buffer_kw if use_idle_buffer else 0.0
         is_idle_anti_import_state = True
         debug_status = (
             f"Runway Anti-Import ({int(idle_buffer_w)}W)"
-            if is_victron
+            if use_idle_buffer
             else f"Holding (Runway Floor {dynamic_floor_pct:.1f}%)"
         )
         decision_summary = (
@@ -1969,7 +2020,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             grid_mode_reason = (
                 f"Phase Overload Fallback ({max_phase_kw:.2f}kW > {DEFAULT_PHASE_OVERLOAD_KW}kW)"
             )
-            target_export_kw = idle_buffer_kw if is_victron else 0.0
+            target_export_kw = idle_buffer_kw if use_idle_buffer else 0.0
             debug_status = f"On-Grid Overload Guard ({max_phase_kw:.1f}kW > 7kW)"
             decision_summary = (
                 f"On-Grid — phase load {max_phase_kw:.1f} kW exceeds "
@@ -2011,7 +2062,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             reason=decision_summary,
             **restore_kw,
         )
-    elif is_idle_anti_import_state and not is_victron:
+    elif is_idle_anti_import_state and not use_idle_buffer:
         final_intent = InverterIntent(
             intent=InverterIntentType.SELF_USE,
             target_power_kw=None,
