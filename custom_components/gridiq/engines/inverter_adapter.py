@@ -162,26 +162,30 @@ def _record_vebus_expected(
 def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str, Any], bool]:
     """Snapshot original inverter Min SoC, power limits, and work mode before GridIQ's first write.
 
-    Returns (baseline_dict, changed_flag). Never overwrites an already-captured value.
+    Returns (baseline_dict, changed_flag). Skips capture while GridIQ is stopped/parked.
     """
     baseline = coordinator.storage.get_inverter_baseline()
+    if getattr(coordinator, "_kill_switch_parked", False) or not coordinator.controls.get(
+        "dispatcher_enable", True
+    ):
+        return baseline, False
+
     hass = coordinator.hass
     cfg = coordinator.config
+    adapter = get_active_inverter_adapter(coordinator)
     changed = False
 
     if baseline.get("original_min_soc_pct") is None:
-        min_soc_eid = cfg.get(CONF_GX_MIN_SOC_ENTITY) or cfg.get(CONF_MIN_SOC_ENTITY)
-        if min_soc_eid:
-            val = read_float(hass, str(min_soc_eid))
-            if val is not None and 0.0 <= val <= 100.0:
-                baseline["original_min_soc_pct"] = round(float(val), 1)
-                changed = True
+        val = adapter.read_min_soc(hass, cfg)
+        if val is not None and 0.0 <= val <= 100.0:
+            baseline["original_min_soc_pct"] = round(float(val), 1)
+            changed = True
 
     if baseline.get("original_charge_limit") is None:
         chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY)
         if chg_eid:
             val = read_float(hass, str(chg_eid))
-            if val is not None and val > 0.0:
+            if val is not None and val >= 0.0:
                 baseline["original_charge_limit"] = round(float(val), 3)
                 changed = True
 
@@ -189,7 +193,7 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
         dis_eid = cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY)
         if dis_eid:
             val = read_float(hass, str(dis_eid))
-            if val is not None and val > 0.0:
+            if val is not None and val >= 0.0:
                 baseline["original_discharge_limit"] = round(float(val), 3)
                 changed = True
 
@@ -201,8 +205,10 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
                 baseline["original_work_mode"] = wm_val
                 changed = True
 
-    if changed and not baseline.get("captured_at"):
-        baseline["captured_at"] = dt_util.now().replace(microsecond=0).isoformat()
+    if changed:
+        baseline["active_control"] = True
+        if not baseline.get("captured_at"):
+            baseline["captured_at"] = dt_util.now().replace(microsecond=0).isoformat()
         _LOGGER.info(
             "GridIQ captured pre-control inverter baseline: min_soc=%s%%, chg_lim=%s, dis_lim=%s, work_mode=%s",
             baseline.get("original_min_soc_pct"),
@@ -492,9 +498,6 @@ def _pre_record_inverter_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return
-
-    if min_soc_val is None and intent_key in ("hold_battery", "hold") and is_victron_gx:
-        min_soc_val = 100.0
 
     if min_soc_val is not None:
         if coordinator.config.get(CONF_GX_MIN_SOC_ENTITY):
@@ -1037,12 +1040,32 @@ def read_charger_telemetry(coordinator: GridIQCoordinator) -> ChargerTelemetry:
 async def async_execute_inverter_intent(
     coordinator: GridIQCoordinator, intent: InverterIntent
 ) -> DispatchOutcome:
-    """Execute an abstract InverterIntent via the active inverter adapter and pre-record expectation."""
+    """Execute an abstract InverterIntent via the active inverter adapter and track modified fields."""
     adapter = get_active_inverter_adapter(coordinator)
     _pre_record_inverter_intent(coordinator, adapter, intent)
-    return await adapter.async_execute_intent(
+    outcome = await adapter.async_execute_intent(
         coordinator.hass, coordinator.config, intent
     )
+    if outcome.applied and intent.intent != InverterIntentType.SAFE_PARK:
+        storage = coordinator.storage
+        if intent.target_soc_pct is not None:
+            storage.mark_inverter_field_modified("min_soc")
+        if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
+            storage.mark_inverter_field_modified("vebus_mode")
+            storage.mark_inverter_field_modified("grid_setpoint")
+        elif intent.intent in (
+            InverterIntentType.FORCE_CHARGE,
+            InverterIntentType.FORCE_EXPORT,
+            InverterIntentType.HOLD_BATTERY,
+            InverterIntentType.SELF_USE,
+        ):
+            storage.mark_inverter_field_modified("grid_setpoint")
+            storage.mark_inverter_field_modified("work_mode")
+            if intent.intent == InverterIntentType.FORCE_CHARGE and intent.target_power_kw:
+                storage.mark_inverter_field_modified("charge_limit")
+            if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw:
+                storage.mark_inverter_field_modified("discharge_limit")
+    return outcome
 
 
 async def async_execute_charger_intent(
