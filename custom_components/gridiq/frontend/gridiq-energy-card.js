@@ -425,7 +425,7 @@ export function registerEnergyCard(shared) {
           structuralKeys: [
             'simulator_sensor', 'grid_switch_position', 'dispatch_command',
             'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'battery_soc', 'grid_power',
-            'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
+            'battery_capacity', 'max_export_rate', 'apply_learned_battery', 'learned_battery_capacity',
             'daily_usage_hourly', 'solcast_today', 'predicted_hp', 'pv_daily',
             'solar_damping_status', 'heat_pump_power',
           ],
@@ -474,7 +474,7 @@ export function registerEnergyCard(shared) {
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
-          'battery_capacity', 'min_target_soc', 'max_charge_rate', 'free_energy_cap',
+          'battery_capacity', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
           'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
@@ -2452,8 +2452,16 @@ export function registerEnergyCard(shared) {
       const winSoc = socPts.filter((p) => Array.isArray(p) && p[0] >= startWindow && p[0] <= endWindow);
       const winPow = powPts.filter((p) => Array.isArray(p) && p[0] >= startWindow && p[0] <= endWindow);
 
+      const maxPlanExp = winPow.reduce((m, p) => Math.max(m, Number(p[1]) || 0), 0);
+      const maxActExp = showActuals
+        ? this._actualExportPts.reduce((m, p) => Math.max(m, Number(p[1]) || 0), liveExportKw)
+        : 0;
+      const cfgMaxExp = this._st('max_export_rate') ? this._num('max_export_rate', 10) : 10;
+      const rawKwPeak = Math.max(4, cfgMaxExp, maxPlanExp, maxActExp);
+      const maxKwScale = Math.max(4, Math.ceil(rawKwPeak / 4) * 4);
+
       const W = 500, H = 190, padL = 36, padR = 38, padT = 14, padB = 24;
-      const plotW = W - padL - padR, plotH = H - padT - padB, maxKwScale = 12;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
 
       const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startWindow) / (endWindow - startWindow))) * plotW;
       const yForSoc = (pct) => padT + (1 - Math.max(0, Math.min(100, pct)) / 100) * plotH;
@@ -2464,7 +2472,8 @@ export function registerEnergyCard(shared) {
         return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 6}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="10" text-anchor="end">${lvl}%</text>`;
       }).join('');
 
-      const kwAxisSvg = [0, 3, 6, 9, 12].map((kw) => {
+      const kwStep = maxKwScale / 4;
+      const kwAxisSvg = [0, kwStep, kwStep * 2, kwStep * 3, maxKwScale].map((kw) => {
         const y = yForKw(kw).toFixed(1);
         return `<text x="${W - padR + 6}" y="${Number(y) + 3.5}" fill="rgba(41, 182, 246, 0.78)" font-size="10" text-anchor="start">${kw}kW</text>`;
       }).join('');
@@ -3725,6 +3734,8 @@ export function registerEnergyCard(shared) {
       const maxGridSoc = this._num('max_grid_charge_soc', 95);
       const hasMaxGridSoc = Boolean(this._st('max_grid_charge_soc'));
       const chargeRate = this._num('max_charge_rate', 20);
+      const exportRate = this._num('max_export_rate', 10);
+      const hasExportRate = Boolean(this._st('max_export_rate'));
       const freeCap = this._num('free_energy_cap', 16);
       const idleBuf = this._num('idle_export_buffer', 100);
 
@@ -3792,7 +3803,8 @@ export function registerEnergyCard(shared) {
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Size</span><span class="slider-val green" data-fmt="kwh">${battCap.toFixed(0)} kWh</span></div><input type="range" min="10" max="150" step="1" value="${battCap}" data-slider="battery_capacity" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red" data-fmt="pct">${minSoc.toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${minSoc}" data-slider="min_target_soc" /></div>
           ${hasMaxGridSoc ? `<div class="ctrl-box" data-tip="Maximum SoC for normal grid charging. Solar PV and plunge/negative prices (≤0p) still unlock 100% automatically."><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan" data-fmt="pct">${maxGridSoc.toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${maxGridSoc}" data-slider="max_grid_charge_soc" /></div>` : ''}
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="2" max="25" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
+          ${hasExportRate ? `<div class="ctrl-box" data-tip="Maximum inverter battery export / discharge power (e.g. DNO G98 3.6 kW or G99 limit). Set to 0.0 kW to disable voluntary battery export."><div class="slider-top"><span class="ctrl-label">Max Export Rate</span><span class="slider-val purple" data-fmt="kw">${exportRate.toFixed(1)} kW</span></div><input type="range" min="0" max="30" step="0.1" value="${exportRate}" data-slider="max_export_rate" /></div>` : ''}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
         </div>
