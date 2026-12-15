@@ -773,6 +773,7 @@ def _solve_single_pairing_dp(
             for frac in (0.15, 0.30, 0.50, 0.75, 1.0)
             if max_export_rate_kw * frac >= 0.5
         }
+        | ({round(max_export_rate_kw, 2)} if max_export_rate_kw >= 0.5 else set())
     )
 
     margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
@@ -1725,6 +1726,9 @@ async def async_run_simulation(
 
     battery_cap_kwh, efficiency = get_effective_battery_params(coordinator)
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
+    max_export_kw = max(
+        0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
+    )
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
@@ -1891,7 +1895,7 @@ async def async_run_simulation(
         floor_kwh,
         max_grid_charge_kwh,
         max_charge_kw,
-        DEFAULT_MAX_EXPORT_RATE_KW,
+        max_export_kw,
         efficiency,
         arbitrage_margin_pct,
         wear_cost_p,
