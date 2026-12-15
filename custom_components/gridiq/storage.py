@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime
 import time
 from typing import Any
 import uuid
@@ -20,6 +21,9 @@ from .const import (
 _ADAPTER_LOG_MAX_AGE_SEC = 86400.0
 _ADAPTER_LOG_MAX_ITEMS = 100
 _TUG_OF_WAR_WINDOW_SEC = 900.0
+_FLEX_BASELINE_MAX_DAYS = 35
+OCTOPUS_BASELINE_WEEKDAYS = 10
+OCTOPUS_BASELINE_WEEKEND_DAYS = 4
 
 
 def _default_inverter_baseline() -> dict[str, Any]:
@@ -108,6 +112,8 @@ def _default_data() -> dict[str, Any]:
         "tau_runs": [],
         "solar_gain_runs": [],
         "daily_billing": {},
+        # Rolling 35-day 48-slot metered grid import/export history for Octopus baselines
+        "flex_baseline_history": {},
         # Passive battery usable capacity & round-trip efficiency learner state
         "battery_learning": {
             "learned_capacity_kwh": None,
@@ -569,3 +575,224 @@ class GridIQStorage:
         if len(runs) > 30:
             runs.pop(0)
         self.data["solar_gain_gamma"] = round(rolling_avg_gamma, 1)
+
+    # -------------------------------------------------------------------------
+    # ROLLING 48-SLOT NET GRID BASELINE LEDGER (OCTOPUS POWER UP / POWER DOWN)
+    # -------------------------------------------------------------------------
+    def _ensure_flex_baseline_day(self, date_str: str) -> dict[str, Any]:
+        """Return or initialize a 48-slot metered grid record for YYYY-MM-DD."""
+        hist: dict[str, dict[str, Any]] = self.data.setdefault("flex_baseline_history", {})
+        rec = hist.get(date_str)
+        if (
+            not isinstance(rec, dict)
+            or not isinstance(rec.get("import_kwh"), list)
+            or len(rec["import_kwh"]) != 48
+            or not isinstance(rec.get("export_kwh"), list)
+            or len(rec["export_kwh"]) != 48
+            or not isinstance(rec.get("has_data"), list)
+            or len(rec["has_data"]) != 48
+        ):
+            try:
+                is_wd = datetime.date.fromisoformat(date_str).weekday() < 5
+            except ValueError:
+                is_wd = True
+            rec = {
+                "weekday": is_wd,
+                "event_day": False,
+                "import_kwh": [0.0] * 48,
+                "export_kwh": [0.0] * 48,
+                "has_data": [False] * 48,
+            }
+            hist[date_str] = rec
+        self._prune_flex_baseline_history()
+        return rec
+
+    def _prune_flex_baseline_history(self) -> None:
+        hist = self.data.get("flex_baseline_history")
+        if not isinstance(hist, dict):
+            return
+        dates = sorted(hist.keys())
+        while len(dates) > _FLEX_BASELINE_MAX_DAYS:
+            oldest = dates.pop(0)
+            hist.pop(oldest, None)
+
+    def record_flex_baseline_slot(
+        self,
+        date_str: str,
+        slot_idx: int,
+        import_kwh: float,
+        export_kwh: float,
+        *,
+        is_event_day: bool = False,
+    ) -> None:
+        """Record a metered half-hour slot's grid import & export kWh."""
+        if not date_str or not (0 <= slot_idx < 48):
+            return
+        rec = self._ensure_flex_baseline_day(date_str)
+        rec["import_kwh"][slot_idx] = round(max(0.0, float(import_kwh)), 4)
+        rec["export_kwh"][slot_idx] = round(max(0.0, float(export_kwh)), 4)
+        rec["has_data"][slot_idx] = True
+        if is_event_day:
+            rec["event_day"] = True
+
+    def archive_flex_baseline_day(
+        self,
+        date_str: str,
+        slot_actuals: list[dict[str, Any]],
+        *,
+        is_event_day: bool = False,
+    ) -> None:
+        """Archive a completed day's 48-slot billing actuals into the rolling baseline ledger."""
+        if not date_str or not isinstance(slot_actuals, list) or len(slot_actuals) != 48:
+            return
+        if not any(isinstance(s, dict) and s.get("has_data") for s in slot_actuals):
+            return
+        rec = self._ensure_flex_baseline_day(date_str)
+        if is_event_day:
+            rec["event_day"] = True
+        for idx, slot in enumerate(slot_actuals):
+            if not isinstance(slot, dict) or not slot.get("has_data"):
+                continue
+            rec["import_kwh"][idx] = round(max(0.0, float(slot.get("import_kwh", 0.0))), 4)
+            rec["export_kwh"][idx] = round(max(0.0, float(slot.get("export_kwh", 0.0))), 4)
+            rec["has_data"][idx] = True
+
+    def mark_flex_event_day(self, date_str: str) -> None:
+        """Mark a date as a flexibility event day so Octopus excludes it from future baselines."""
+        if not date_str:
+            return
+        rec = self._ensure_flex_baseline_day(date_str)
+        rec["event_day"] = True
+
+    def get_flex_baseline_coverage(self, ref_date: datetime.date | None = None) -> dict[str, Any]:
+        """Return rolling baseline readiness (non-event weekdays/weekends + 16:00-19:00 avg net)."""
+        hist = self.data.get("flex_baseline_history")
+        if not isinstance(hist, dict):
+            hist = {}
+        ref_str = ref_date.isoformat() if ref_date is not None else None
+        weekdays_ok = 0
+        weekends_ok = 0
+        event_days = 0
+        for d_str in sorted(hist.keys(), reverse=True):
+            if ref_str is not None and d_str >= ref_str:
+                continue
+            rec = hist.get(d_str)
+            if not isinstance(rec, dict):
+                continue
+            has_any = any(bool(x) for x in (rec.get("has_data") or []))
+            if rec.get("event_day"):
+                event_days += 1
+                continue
+            if not has_any:
+                continue
+            if rec.get("weekday", True):
+                weekdays_ok += 1
+            else:
+                weekends_ok += 1
+
+        # Evening peak (16:00-19:00 = slots 32..37) weekday net average for quick diagnostics
+        peak_slots = list(range(32, 38))
+        target_wd = ref_date if (ref_date is not None and ref_date.weekday() < 5) else datetime.date(2026, 12, 15)
+        if ref_date is not None:
+            # Find next weekday >= ref_date so prior days include up to ref_date - 1
+            d_probe = ref_date
+            while d_probe.weekday() >= 5:
+                d_probe += datetime.timedelta(days=1)
+            target_wd = d_probe
+        peak_stats = self.compute_octopus_baseline(target_wd, peak_slots)
+
+        return {
+            "weekdays_recorded": min(OCTOPUS_BASELINE_WEEKDAYS, weekdays_ok),
+            "weekdays_target": OCTOPUS_BASELINE_WEEKDAYS,
+            "weekends_recorded": min(OCTOPUS_BASELINE_WEEKEND_DAYS, weekends_ok),
+            "weekends_target": OCTOPUS_BASELINE_WEEKEND_DAYS,
+            "event_days_excluded": event_days,
+            "peak_evening_avg_net_kwh": peak_stats["baseline_net_kwh"] if peak_stats["has_baseline"] else None,
+            "peak_evening_avg_export_kwh": peak_stats["baseline_export_kwh"] if peak_stats["has_baseline"] else None,
+            "peak_evening_avg_import_kwh": peak_stats["baseline_import_kwh"] if peak_stats["has_baseline"] else None,
+        }
+
+    def compute_octopus_baseline(
+        self,
+        target_date: datetime.date,
+        slot_indices: list[int],
+    ) -> dict[str, Any]:
+        """Compute Octopus Energy half-hourly net baseline (last 10 non-event weekdays or 4 weekend days).
+
+        Net grid kWh = import_kwh - export_kwh (negative means normally exporting to grid).
+        """
+        is_weekday = target_date.weekday() < 5
+        target_days = OCTOPUS_BASELINE_WEEKDAYS if is_weekday else OCTOPUS_BASELINE_WEEKEND_DAYS
+        target_str = target_date.isoformat()
+        clean_slots = sorted({s for s in slot_indices if 0 <= s < 48})
+
+        hist = self.data.get("flex_baseline_history")
+        if not isinstance(hist, dict) or not clean_slots:
+            return {
+                "day_type": "weekday" if is_weekday else "weekend",
+                "target_days": target_days,
+                "days_sampled": 0,
+                "has_baseline": False,
+                "baseline_import_kwh": 0.0,
+                "baseline_export_kwh": 0.0,
+                "baseline_net_kwh": 0.0,
+                "per_slot_net_kwh": {s: 0.0 for s in clean_slots},
+            }
+
+        qualifying: list[dict[str, Any]] = []
+        for d_str in sorted(hist.keys(), reverse=True):
+            if d_str >= target_str:
+                continue
+            rec = hist.get(d_str)
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("event_day"):
+                continue
+            if bool(rec.get("weekday", True)) != is_weekday:
+                continue
+            has_arr = rec.get("has_data") or []
+            if len(has_arr) != 48:
+                continue
+            if any(bool(has_arr[s]) for s in clean_slots):
+                qualifying.append(rec)
+                if len(qualifying) >= target_days:
+                    break
+
+        if not qualifying:
+            return {
+                "day_type": "weekday" if is_weekday else "weekend",
+                "target_days": target_days,
+                "days_sampled": 0,
+                "has_baseline": False,
+                "baseline_import_kwh": 0.0,
+                "baseline_export_kwh": 0.0,
+                "baseline_net_kwh": 0.0,
+                "per_slot_net_kwh": {s: 0.0 for s in clean_slots},
+            }
+
+        total_imp = 0.0
+        total_exp = 0.0
+        per_slot_net: dict[int, float] = {}
+        for s in clean_slots:
+            imp_vals: list[float] = []
+            exp_vals: list[float] = []
+            for rec in qualifying:
+                if rec["has_data"][s]:
+                    imp_vals.append(float(rec["import_kwh"][s]))
+                    exp_vals.append(float(rec["export_kwh"][s]))
+            avg_imp = (sum(imp_vals) / len(imp_vals)) if imp_vals else 0.0
+            avg_exp = (sum(exp_vals) / len(exp_vals)) if exp_vals else 0.0
+            total_imp += avg_imp
+            total_exp += avg_exp
+            per_slot_net[s] = round(avg_imp - avg_exp, 4)
+
+        return {
+            "day_type": "weekday" if is_weekday else "weekend",
+            "target_days": target_days,
+            "days_sampled": len(qualifying),
+            "has_baseline": True,
+            "baseline_import_kwh": round(total_imp, 3),
+            "baseline_export_kwh": round(total_exp, 3),
+            "baseline_net_kwh": round(total_imp - total_exp, 3),
+            "per_slot_net_kwh": per_slot_net,
+        }

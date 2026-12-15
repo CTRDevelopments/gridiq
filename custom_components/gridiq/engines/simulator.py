@@ -2211,8 +2211,17 @@ async def async_run_simulation(
                     free_cap_import_kwh_horizon[idx] = capped_kw * ov_hrs
             elif ev.direction == "power_down":
                 flex_power_down_mask[idx] = True
+                eff_bonus = (
+                    float(ev.effective_reward_p_per_kwh)
+                    if (
+                        ev.provider == "octopus"
+                        and ev.baseline_days_sampled >= 3
+                        and ev.effective_reward_p_per_kwh is not None
+                    )
+                    else float(ev.reward_p_per_kwh)
+                )
                 flex_export_bonus_p_horizon[idx] = max(
-                    flex_export_bonus_p_horizon[idx], float(ev.reward_p_per_kwh)
+                    flex_export_bonus_p_horizon[idx], eff_bonus
                 )
 
     intelligent_slot_horizon = (

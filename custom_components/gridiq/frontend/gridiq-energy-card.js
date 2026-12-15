@@ -2578,6 +2578,15 @@ export function registerEnergyCard(shared) {
       if (pts && pts.points != null) {
         chips.push(`<span class="flex-chip flex-chip-gold">Octopoints: <strong>${Number(pts.points).toLocaleString()} pts</strong> (£${Number(pts.gbp || 0).toFixed(2)})</span>`);
       }
+      const baseInfo = flex.baseline || null;
+      if (baseInfo && (prov.octopus_power_up || prov.octopus_power_down)) {
+        const wdRec = Number(baseInfo.weekdays_recorded || 0);
+        const wdTgt = Number(baseInfo.weekdays_target || 10);
+        const weRec = Number(baseInfo.weekends_recorded || 0);
+        const weTgt = Number(baseInfo.weekends_target || 4);
+        const ready = wdRec >= 3;
+        chips.push(`<span class="flex-chip ${ready ? 'flex-chip-on' : ''}">Baseline: <strong>${wdRec}/${wdTgt}</strong> wk · <strong>${weRec}/${weTgt}</strong> wkend</span>`);
+      }
 
       const metaSummary = hasActive
         ? `${flex.active_count} Live Event${flex.active_count === 1 ? '' : 's'}`
@@ -2612,7 +2621,7 @@ export function registerEnergyCard(shared) {
                     <span>${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}</span>
                     ${ev.short_notice ? '<span class="var-pill var-amber">Short Notice</span>' : ''}
                   </div>
-                  <div class="flex-ev-sub">${this._escHtml(rewardPart)}${isYield ? ' · GridIQ pre-charges &amp; pauses writes during event' : ''}</div>
+                  <div class="flex-ev-sub">${this._escHtml(rewardPart)}${ev.profitability_summary ? ` · ${this._escHtml(ev.profitability_summary)}` : ''}${isYield ? ' · GridIQ pre-charges &amp; pauses writes during event' : ''}</div>
                   ${ev.overlap_note ? `<div class="flex-ev-note">${this._escHtml(ev.overlap_note)}</div>` : ''}
                 </div>
                 <div class="flex-ev-right">${rightHtml}</div>
@@ -4921,6 +4930,20 @@ export function registerEnergyCard(shared) {
                 <div class="stat-val ${flexProv.axle_enabled ? 'green' : 'cyan'}">${flexProv.axle_enabled ? (flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch') : 'Disabled'}</div>
                 <div class="stat-sub">${flexProv.axle_error ? this._escHtml(flexProv.axle_error) : (flexProv.axle_enabled ? `Status: <strong>${this._escHtml(flexProv.axle_status || 'Connected')}</strong>` : 'Enable in Configure → Tariffs &amp; Forecasts')}</div>
               </div>
+              ${(() => {
+                const b = flexSnap.baseline || {};
+                const wdRec = Number(b.weekdays_recorded || 0);
+                const wdTgt = Number(b.weekdays_target || 10);
+                const weRec = Number(b.weekends_recorded || 0);
+                const weTgt = Number(b.weekends_target || 4);
+                const pkNet = b.peak_evening_avg_net_kwh;
+                const pkTxt = pkNet != null ? `16–19h avg net: <strong>${Number(pkNet) >= 0 ? '+' : ''}${Number(pkNet).toFixed(1)} kWh</strong>` : 'Collecting 30m import/export history…';
+                return `<div class="stat-tile" data-tip="Rolling 48-slot metered net grid baseline (last 10 non-event weekdays / 4 weekend days) used to calculate true Octopus Power Up &amp; Power Down profit vs Axle VPP.">
+                  <div class="stat-label">OCTOPUS ROLLING BASELINE</div>
+                  <div class="stat-val ${wdRec >= 3 ? 'green' : 'cyan'}">${wdRec}/${wdTgt} wk · ${weRec}/${weTgt} we</div>
+                  <div class="stat-sub">${pkTxt}</div>
+                </div>`;
+              })()}
             </div>
           `;
 

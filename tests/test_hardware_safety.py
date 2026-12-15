@@ -2508,7 +2508,7 @@ async def test_flexibility_overlap_guard_suppresses_octopus_and_notes_baseline(
     octo = next(e for e in evs if e.provider == "octopus")
     assert octo.suppressed_by_overlap is True
     assert octo.can_join is False
-    assert "10-weekday" in octo.overlap_note
+    assert "baseline still learning" in octo.overlap_note
     assert "200p/kWh" in octo.overlap_note
 
 
@@ -2553,3 +2553,179 @@ def test_config_flow_axle_vpp_toggle_and_octopus_flex_discovery(fake_hass: Any) 
     assert found[CONF_FREE_ENERGY_CALENDAR] == "calendar.octopus_energy_a_12345_octoplus_power_up"
     assert found[CONF_POWER_DOWN_CALENDAR] == "calendar.octopus_energy_a_12345_octoplus_power_down"
     assert found[CONF_OCTOPLUS_POINTS_ENTITY] == "sensor.octopus_energy_a_12345_octoplus_points"
+
+
+# =============================================================================
+# 12. V0.8.0-BETA.5: ROLLING 48-SLOT OCTOPUS BASELINE & TRUE PROFITABILITY
+# =============================================================================
+
+
+def test_flex_baseline_ledger_records_10_weekdays_excludes_event_days_and_computes_net(
+    fake_hass: Any,
+) -> None:
+    """Rolling ledger keeps last 10 non-event weekdays / 4 weekend days and excludes event days."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+
+    coord = _make_coordinator(fake_hass, {})
+    store = coord.storage
+
+    # Seed 12 prior weekdays + 1 event weekday + 5 weekend days before Tue 2026-12-15
+    target_tue = datetime.date(2026, 12, 15)
+    # 2026-12-14 (Mon) .. walk backwards 20 days
+    for offset in range(1, 22):
+        d = target_tue - datetime.timedelta(days=offset)
+        slots = empty_slot_actuals()
+        if d.weekday() < 5:
+            # Normal weekday: exports 3.0 kWh in slot 34 (17:00) and 3.0 kWh in slot 35 (17:30)
+            slots[34].update({"has_data": True, "import_kwh": 0.0, "export_kwh": 3.0})
+            slots[35].update({"has_data": True, "import_kwh": 0.0, "export_kwh": 3.0})
+        else:
+            # Weekend: imports 0.5 kWh in slot 34 & 35 (no peak export)
+            slots[34].update({"has_data": True, "import_kwh": 0.5, "export_kwh": 0.0})
+            slots[35].update({"has_data": True, "import_kwh": 0.5, "export_kwh": 0.0})
+        store.archive_flex_baseline_day(d.isoformat(), slots)
+
+    # Corrupt Mon 2026-12-14 with a massive 10 kWh Power Down export and mark it as an event day
+    store.record_flex_baseline_slot("2026-12-14", 34, 0.0, 10.0)
+    store.record_flex_baseline_slot("2026-12-14", 35, 0.0, 10.0)
+    store.mark_flex_event_day("2026-12-14")
+
+    # Weekday baseline for 17:00-18:00 must sample 10 non-event weekdays and ignore 2026-12-14!
+    wd_base = store.compute_octopus_baseline(target_tue, [34, 35])
+    assert wd_base["day_type"] == "weekday"
+    assert wd_base["days_sampled"] == 10
+    assert wd_base["has_baseline"] is True
+    assert abs(wd_base["baseline_export_kwh"] - 6.0) < 0.01
+    assert abs(wd_base["baseline_net_kwh"] - (-6.0)) < 0.01
+
+    # Weekend baseline for Sat 2026-12-19 must sample 4 weekend days (+1.0 kWh net import)
+    we_base = store.compute_octopus_baseline(datetime.date(2026, 12, 19), [34, 35])
+    assert we_base["day_type"] == "weekend"
+    assert we_base["days_sampled"] == 4
+    assert abs(we_base["baseline_import_kwh"] - 1.0) < 0.01
+    assert abs(we_base["baseline_net_kwh"] - 1.0) < 0.01
+
+
+def test_flex_baseline_profitability_axle_vs_octopus_beats_higher_headline_rate(
+    fake_hass: Any,
+) -> None:
+    """When daily Agile peak export is -6 kWh, Axle (£10) beats Octopus 150p headline (£6)."""
+    from custom_components.gridiq.const import (
+        AXLE_MODE_SELF_DISPATCH,
+        CONF_AXLE_DISPATCH_MODE,
+        CONF_AXLE_EVENT_ENTITY,
+        CONF_ENABLE_AXLE_VPP,
+        CONF_POWER_DOWN_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import collect_all_flexibility_events
+
+    now = datetime.datetime(2026, 12, 15, 14, 0, 0)
+    fake_hass.states.set(
+        "sensor.axle_vpp_event",
+        "2026-12-15T17:00:00",
+        {
+            "start_time": "2026-12-15T17:00:00",
+            "end_time": "2026-12-15T18:00:00",
+            "import_export": "export",
+        },
+    )
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_down", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_down_events",
+        "2026-12-15T13:00:00+00:00",
+        {
+            "available_events": [
+                {
+                    "code": "PD-150P",
+                    "start": "2026-12-15T17:00:00",
+                    "end": "2026-12-15T18:00:00",
+                    "octopoints_per_kwh": 1200,  # 150p/kWh headline > Axle 100p/kWh
+                }
+            ]
+        },
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_AXLE_VPP: True,
+            CONF_AXLE_DISPATCH_MODE: AXLE_MODE_SELF_DISPATCH,
+            CONF_AXLE_EVENT_ENTITY: "sensor.axle_vpp_event",
+            CONF_POWER_DOWN_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_down",
+        },
+    )
+    coord.controls["battery_capacity"] = 50.0
+    coord.controls["max_export_rate"] = 10.0
+    coord.controls["flex_export_bonus_p"] = 100.0
+
+    # Case 1: User already exports 6 kWh every weekday 17:00-18:00 (-3 kWh per half-hour)
+    for d_str in ("2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"):
+        coord.storage.record_flex_baseline_slot(d_str, 34, 0.0, 3.0)
+        coord.storage.record_flex_baseline_slot(d_str, 35, 0.0, 3.0)
+
+    evs = collect_all_flexibility_events(coord, now=now)
+    axle = next(e for e in evs if e.provider == "axle")
+    octo = next(e for e in evs if e.provider == "octopus")
+
+    assert abs(axle.est_bonus_gbp - 10.0) < 0.01
+    assert abs(octo.baseline_net_kwh - (-6.0)) < 0.01
+    assert abs(octo.incremental_shift_kwh - 4.0) < 0.01
+    assert abs(octo.est_bonus_gbp - 6.0) < 0.01
+    assert abs(octo.effective_reward_p_per_kwh - 60.0) < 0.5
+    assert "Axle est. £10.00 beats Octopus est. £6.00" in octo.overlap_note
+
+    # Case 2: User normally holds battery (0 kWh net baseline) -> Octopus (£15.00) beats Axle (£10.00)
+    coord.storage.data["flex_baseline_history"] = {}
+    for d_str in ("2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"):
+        coord.storage.record_flex_baseline_slot(d_str, 34, 0.0, 0.0)
+        coord.storage.record_flex_baseline_slot(d_str, 35, 0.0, 0.0)
+
+    evs2 = collect_all_flexibility_events(coord, now=now)
+    octo2 = next(e for e in evs2 if e.provider == "octopus")
+    assert abs(octo2.incremental_shift_kwh - 10.0) < 0.01
+    assert abs(octo2.est_bonus_gbp - 15.0) < 0.01
+    assert "Octopus est. £15.00" in octo2.overlap_note
+    assert "Opt out of Axle first" in octo2.overlap_note
+
+
+def test_flex_baseline_maxed_out_evening_export_scales_effective_bonus_to_zero(
+    fake_hass: Any,
+) -> None:
+    """When baseline export already equals max inverter export, Octopus incremental payout is £0 (0p eff.)."""
+    from custom_components.gridiq.const import CONF_POWER_DOWN_CALENDAR
+    from custom_components.gridiq.engines.flexibility import collect_all_flexibility_events
+
+    now = datetime.datetime(2026, 12, 15, 14, 0, 0)
+    fake_hass.states.set(
+        "calendar.octopus_energy_a_12345_octoplus_power_down",
+        "off",
+        {
+            "sessions": [
+                {
+                    "start": "2026-12-15T17:00:00",
+                    "end": "2026-12-15T18:00:00",
+                    "octopoints_per_kwh": 1600,
+                }
+            ]
+        },
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_POWER_DOWN_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_down"},
+    )
+    coord.controls["battery_capacity"] = 50.0
+    coord.controls["max_export_rate"] = 10.0
+
+    # User already exports full 10 kW (5 kWh/slot) every weekday 17:00-18:00
+    for d_str in ("2026-12-09", "2026-12-10", "2026-12-11", "2026-12-14"):
+        coord.storage.record_flex_baseline_slot(d_str, 34, 0.0, 5.0)
+        coord.storage.record_flex_baseline_slot(d_str, 35, 0.0, 5.0)
+
+    evs = collect_all_flexibility_events(coord, now=now)
+    assert len(evs) == 1
+    ev = evs[0]
+    assert abs(ev.incremental_shift_kwh - 0.0) < 0.01
+    assert abs(ev.est_bonus_gbp - 0.0) < 0.01
+    assert abs(ev.effective_reward_p_per_kwh - 0.0) < 0.01
+    assert ev.happy_hour_token_eligible is False

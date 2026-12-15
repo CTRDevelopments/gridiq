@@ -342,6 +342,10 @@ def _ensure_today_bucket(
         return
 
     if billing.get("date"):
+        prev_date_str = str(billing.get("date"))
+        prev_slots = billing.get("slot_actuals")
+        if isinstance(prev_slots, list) and len(prev_slots) == 48:
+            coordinator.storage.archive_flex_baseline_day(prev_date_str, prev_slots)
         prev_import_cost = float(billing.get("import_cost_gbp", 0.0))
         prev_standing = float(billing.get("standing_charge_gbp", standing_gbp))
         prev_spend = round(prev_import_cost + prev_standing, 4)
@@ -512,6 +516,13 @@ def update_billing_in_memory(
         )
         slot_rec["export_kwh"] = round(float(slot_rec.get("export_kwh", 0.0)) + delta_export_kwh, 5)
         slot_rec["export_gbp"] = round(float(slot_rec.get("export_gbp", 0.0)) + exp_rebate_delta, 6)
+
+    coordinator.storage.record_flex_baseline_slot(
+        date_str,
+        slot_idx,
+        float(slot_rec.get("import_kwh", 0.0)),
+        float(slot_rec.get("export_kwh", 0.0)),
+    )
 
     total_spend_gbp = float(billing.get("import_cost_gbp", 0.0)) + standing_gbp
     total_rebate_gbp = float(billing.get("rebate_gbp", 0.0))

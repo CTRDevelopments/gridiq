@@ -1300,6 +1300,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # -------------------------------------------------------------------------
     vpp_yield_ev = get_active_vpp_yield_event(coordinator, now=now)
     if vpp_yield_ev is not None:
+        coordinator.storage.mark_flex_event_day(now.strftime("%Y-%m-%d"))
         resume_at = (vpp_yield_ev.end + datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)).strftime("%H:%M")
         summary = (
             f"Yielding inverter control to {vpp_yield_ev.label} "
@@ -1335,6 +1336,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     active_flex_up = get_active_power_up_event(coordinator, now=now)
     if active_flex_up is not None:
+        coordinator.storage.mark_flex_event_day(now.strftime("%Y-%m-%d"))
         is_in_free_window = True
         free_start_dt = active_flex_up.start
         free_end_dt = active_flex_up.end
@@ -1505,6 +1507,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     # 1A-Export: Active Grid Flexibility Power Down / Axle Self-Dispatch Export Window
     active_flex_down = get_active_power_down_event(coordinator, now=now)
+    if active_flex_down is not None:
+        coordinator.storage.mark_flex_event_day(now.strftime("%Y-%m-%d"))
     if active_flex_down is not None and not is_ev_actively_charging and not is_phase_overloaded:
         vebus_ok, from_offgrid = await _set_vebus_grid_mode(
             coordinator, VEBUS_ON_GRID, f"Flexibility Export: {active_flex_down.label}"

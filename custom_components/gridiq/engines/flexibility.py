@@ -63,6 +63,18 @@ class FlexibilityEvent:
     short_notice: bool = False
     suppressed_by_overlap: bool = False
     overlap_note: str = ""
+    # Rolling baseline & true profitability fields
+    baseline_days_sampled: int = 0
+    baseline_target_days: int = 10
+    baseline_day_type: str = "weekday"
+    baseline_net_kwh: float | None = None
+    baseline_export_kwh: float | None = None
+    planned_energy_kwh: float = 0.0
+    incremental_shift_kwh: float | None = None
+    est_bonus_gbp: float | None = None
+    effective_reward_p_per_kwh: float | None = None
+    happy_hour_token_eligible: bool = False
+    profitability_summary: str = ""
 
     def overlaps(self, other: FlexibilityEvent) -> bool:
         """Return True if two events overlap in time."""
@@ -112,6 +124,37 @@ class FlexibilityEvent:
             "short_notice": bool(self.short_notice),
             "suppressed_by_overlap": bool(self.suppressed_by_overlap),
             "overlap_note": self.overlap_note,
+            "baseline_days_sampled": int(self.baseline_days_sampled),
+            "baseline_target_days": int(self.baseline_target_days),
+            "baseline_day_type": self.baseline_day_type,
+            "baseline_net_kwh": (
+                round(float(self.baseline_net_kwh), 2)
+                if self.baseline_net_kwh is not None
+                else None
+            ),
+            "baseline_export_kwh": (
+                round(float(self.baseline_export_kwh), 2)
+                if self.baseline_export_kwh is not None
+                else None
+            ),
+            "planned_energy_kwh": round(float(self.planned_energy_kwh), 2),
+            "incremental_shift_kwh": (
+                round(float(self.incremental_shift_kwh), 2)
+                if self.incremental_shift_kwh is not None
+                else None
+            ),
+            "est_bonus_gbp": (
+                round(float(self.est_bonus_gbp), 2)
+                if self.est_bonus_gbp is not None
+                else None
+            ),
+            "effective_reward_p_per_kwh": (
+                round(float(self.effective_reward_p_per_kwh), 1)
+                if self.effective_reward_p_per_kwh is not None
+                else None
+            ),
+            "happy_hour_token_eligible": bool(self.happy_hour_token_eligible),
+            "profitability_summary": self.profitability_summary,
         }
 
 
@@ -484,6 +527,121 @@ def _collect_octopus_direction_events(
     return sorted(events_by_span.values(), key=lambda e: e.start)
 
 
+
+def _event_slot_indices(start: datetime.datetime, end: datetime.datetime) -> list[int]:
+    """Return half-hour slot indices (0..47) overlapped by [start, end)."""
+    slots: set[int] = set()
+    cur = start
+    while cur < end:
+        idx = (cur.hour * 2) + (cur.minute // 30)
+        if 0 <= idx < 48:
+            slots.add(idx)
+        cur += datetime.timedelta(minutes=30)
+    # Catch partial tail crossing a 30-min boundary
+    tail = end - datetime.timedelta(seconds=1)
+    if tail >= start:
+        tail_idx = (tail.hour * 2) + (tail.minute // 30)
+        if 0 <= tail_idx < 48:
+            slots.add(tail_idx)
+    return sorted(slots)
+
+
+def enrich_event_profitability(
+    coordinator: GridIQCoordinator,
+    ev: FlexibilityEvent,
+) -> FlexibilityEvent:
+    """Populate baseline-adjusted shift kWh, estimated GBP bonus, and effective p/kWh."""
+    controls = coordinator.controls
+    dur_hrs = max(0.0833, (ev.end - ev.start).total_seconds() / 3600.0)
+    cap_kwh = max(5.0, float(controls.get("battery_capacity", 20.0)))
+    min_soc = max(5.0, min(90.0, float(controls.get("min_target_soc", 20.0))))
+    max_soc = max(min_soc + 5.0, min(100.0, float(controls.get("max_grid_charge_soc", 95.0))))
+    usable_kwh = max(1.0, ((max_soc - min_soc) / 100.0) * cap_kwh)
+    max_exp_kw = max(0.0, float(controls.get("max_export_rate", 10.0)))
+    max_chg_kw = max(1.0, float(controls.get("max_charge_rate", 10.0)))
+
+    slots = _event_slot_indices(ev.start, ev.end)
+    base = coordinator.storage.compute_octopus_baseline(ev.start.date(), slots)
+    ev.baseline_days_sampled = int(base["days_sampled"])
+    ev.baseline_target_days = int(base["target_days"])
+    ev.baseline_day_type = str(base["day_type"])
+    has_base = bool(base["has_baseline"])
+
+    if has_base:
+        ev.baseline_net_kwh = float(base["baseline_net_kwh"])
+        ev.baseline_export_kwh = float(base["baseline_export_kwh"])
+
+    if ev.direction == "power_down":
+        planned_exp = round(min(max_exp_kw * dur_hrs, usable_kwh), 2)
+        ev.planned_energy_kwh = planned_exp
+        planned_net = -planned_exp
+
+        if ev.provider == "axle":
+            # Axle pays flat bonus per exported kWh (no 10-weekday export baseline deduction)
+            ev.incremental_shift_kwh = planned_exp
+            ev.effective_reward_p_per_kwh = round(ev.reward_p_per_kwh, 1)
+            ev.est_bonus_gbp = round((planned_exp * ev.reward_p_per_kwh) / 100.0, 2)
+            ev.profitability_summary = (
+                f"Export ~{planned_exp:.1f} kWh @ +{ev.reward_p_per_kwh:.0f}p/kWh ≈ £{ev.est_bonus_gbp:.2f} bonus"
+                if planned_exp > 0.0
+                else "Max Export Rate is 0 kW — no battery export bonus"
+            )
+            return ev
+
+        # Octopus Power Down: scored strictly on net reduction below historical baseline
+        if has_base:
+            base_net = float(base["baseline_net_kwh"])
+            shift_kwh = round(max(0.0, base_net - planned_net), 2)
+            ev.incremental_shift_kwh = shift_kwh
+            ev.est_bonus_gbp = round((shift_kwh * ev.reward_p_per_kwh) / 100.0, 2)
+            ev.effective_reward_p_per_kwh = (
+                round((ev.est_bonus_gbp * 100.0) / planned_exp, 1)
+                if planned_exp > 0.05
+                else 0.0
+            )
+            ev.happy_hour_token_eligible = shift_kwh >= 0.1
+            base_lbl = f"{base_net:+.1f} kWh"
+            tok_txt = " · +1 Happy Hour token" if (ev.happy_hour_token_eligible and ev.baseline_day_type == "weekday") else ""
+            if shift_kwh <= 0.05:
+                ev.profitability_summary = (
+                    f"Baseline {base_lbl} ({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) — "
+                    f"exporting {planned_exp:.1f} kWh yields £0.00 extra (already exporting ≥ this rate)"
+                )
+            else:
+                ev.profitability_summary = (
+                    f"Baseline {base_lbl} ({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) → "
+                    f"Net shift {shift_kwh:.1f} kWh ≈ £{ev.est_bonus_gbp:.2f} "
+                    f"({ev.effective_reward_p_per_kwh:.0f}p/kWh eff.){tok_txt}"
+                )
+        else:
+            # No historical days recorded yet: show unadjusted estimate with clear learning badge
+            ev.incremental_shift_kwh = None
+            ev.effective_reward_p_per_kwh = round(ev.reward_p_per_kwh, 1)
+            ev.est_bonus_gbp = round((planned_exp * ev.reward_p_per_kwh) / 100.0, 2)
+            ev.happy_hour_token_eligible = planned_exp >= 0.1
+            ev.profitability_summary = (
+                f"Baseline learning (0/{ev.baseline_target_days} {ev.baseline_day_type}s) — "
+                f"up to ~£{ev.est_bonus_gbp:.2f} if usual net export at this hour is 0 kWh"
+            )
+    else:
+        # Power Up / Free Electricity / Axle Import
+        free_cap = float(controls.get("free_energy_cap", 0.0))
+        raw_imp = min(max_chg_kw * dur_hrs, usable_kwh)
+        planned_imp = round(min(raw_imp, free_cap) if free_cap > 0.0 else raw_imp, 2)
+        ev.planned_energy_kwh = planned_imp
+        if ev.provider == "octopus" and has_base:
+            base_net = float(base["baseline_net_kwh"])
+            shift_kwh = round(max(0.0, planned_imp - base_net), 2)
+            ev.incremental_shift_kwh = shift_kwh
+            ev.profitability_summary = (
+                f"Baseline {base_net:+.1f} kWh ({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) → "
+                f"Est. +{shift_kwh:.1f} kWh above baseline"
+            )
+        else:
+            ev.profitability_summary = f"Est. charge ~{planned_imp:.1f} kWh @ 0.0p import"
+
+    return ev
+
 def collect_all_flexibility_events(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
@@ -540,23 +698,42 @@ def collect_all_flexibility_events(
         default_bonus_p=default_bonus_p,
     )
 
+    for ax in axle_events:
+        enrich_event_profitability(coordinator, ax)
+
     all_events: list[FlexibilityEvent] = list(axle_events)
     for ev in [*octo_up, *octo_down]:
+        enrich_event_profitability(coordinator, ev)
         clash = next((ax for ax in axle_events if ev.overlaps(ax)), None)
         if clash is not None:
             ev.suppressed_by_overlap = True
             ev.can_join = False
             if ev.direction == "power_down" and clash.direction == "power_down":
-                if ev.reward_p_per_kwh > clash.reward_p_per_kwh + 0.5:
+                ax_gbp = float(clash.est_bonus_gbp or 0.0)
+                oc_gbp = float(ev.est_bonus_gbp or 0.0)
+                if ev.baseline_days_sampled > 0 and ev.baseline_net_kwh is not None:
+                    shift_val = float(ev.incremental_shift_kwh or 0.0)
+                    if oc_gbp > ax_gbp + 0.10:
+                        ev.overlap_note = (
+                            f"Overlaps Axle (est. £{ax_gbp:.2f}) — Octopus est. £{oc_gbp:.2f} "
+                            f"({shift_val:.1f} kWh above your {ev.baseline_net_kwh:+.1f} kWh {ev.baseline_day_type} baseline). "
+                            "Opt out of Axle first to take Octopus without double-enrolling."
+                        )
+                    else:
+                        ev.overlap_note = (
+                            f"Auto-join skipped — Axle est. £{ax_gbp:.2f} beats Octopus est. £{oc_gbp:.2f} "
+                            f"(only {shift_val:.1f} kWh above your {ev.baseline_net_kwh:+.1f} kWh {ev.baseline_day_type} baseline)."
+                        )
+                elif ev.reward_p_per_kwh > clash.reward_p_per_kwh + 0.5:
                     ev.overlap_note = (
-                        f"Overlaps Axle ({clash.reward_p_per_kwh:.0f}p/kWh). Octopus headline is higher "
-                        f"({ev.reward_p_per_kwh:.0f}p/kWh above your 10-weekday net baseline) — "
+                        f"Overlaps Axle ({clash.reward_p_per_kwh:.0f}p/kWh, est. £{ax_gbp:.2f}). "
+                        f"Octopus headline is {ev.reward_p_per_kwh:.0f}p/kWh (baseline still learning 0/{ev.baseline_target_days}) — "
                         "opt out of Axle first if your usual net export at this hour is low."
                     )
                 else:
                     ev.overlap_note = (
                         f"Auto-join skipped — overlaps Axle VPP ({clash.reward_p_per_kwh:.0f}p vs "
-                        f"Octopus {ev.reward_p_per_kwh:.0f}p/kWh vs 10-weekday baseline) to avoid double-enrollment."
+                        f"Octopus {ev.reward_p_per_kwh:.0f}p/kWh) to avoid double-enrollment."
                     )
             else:
                 ev.overlap_note = (
@@ -780,6 +957,7 @@ def get_flexibility_payload(
             "axle_last_poll": str(coordinator.data.get("axle_vpp_last_poll") or ""),
         },
         "octoplus_points": octoplus_points,
+        "baseline": coordinator.storage.get_flex_baseline_coverage(now.date()),
         "yielding_to_vpp": active_yield is not None,
         "yield_until": (
             (active_yield.end + datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)).strftime("%H:%M")
