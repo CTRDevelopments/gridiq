@@ -70,6 +70,7 @@ export const GRIDIQ_DEFAULTS = {
     min_target_soc: '',
     max_grid_charge_soc: '',
     max_charge_rate: '',
+    max_export_rate: '',
     idle_export_buffer: '',
     peak_buy_price: '',
     offpeak_buy_price: '',
@@ -171,6 +172,7 @@ const ENTITY_FALLBACK_SUFFIXES = {
   inverter_grid_mode: ['select.', ['_inverter_grid_mode']],
   battery_min_soc: ['select.', ['_battery_minimum_reserve_soc']],
   diverter_boost_target: ['select.', ['_solar_diverter_boost_target']],
+  max_export_rate: ['number.', ['_max_battery_export_rate']],
 };
 
 export const HOUR_NAMES = [
