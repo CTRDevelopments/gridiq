@@ -121,8 +121,13 @@ def _get_restore_kwargs(coordinator: GridIQCoordinator) -> dict[str, Any]:
     """Return persisted baseline restore fields to attach to every InverterIntent."""
     baseline = coordinator.storage.get_inverter_baseline()
     max_chg_kw = float(coordinator.controls.get("max_charge_rate", 20.0))
+    max_exp_kw = max(
+        0.0,
+        float(coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)),
+    )
     return {
         "max_charge_rate_kw": max_chg_kw,
+        "max_export_rate_kw": max_exp_kw,
         "restore_charge_limit": baseline.get("original_charge_limit"),
         "restore_discharge_limit": baseline.get("original_discharge_limit"),
         "restore_work_mode": baseline.get("original_work_mode"),
@@ -987,6 +992,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     battery_size_kwh, battery_efficiency = get_effective_battery_params(coordinator)
     max_charge_rate_kw = float(controls.get("max_charge_rate", 20.0))
+    max_export_rate_kw = max(
+        0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
+    )
 
     if current_soc_pct >= 99.5:
         coordinator.storage.data["last_full_soc_ts"] = now.isoformat()
@@ -1144,8 +1152,26 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 min_soc_pct=hw_min_soc_pct,
             )
             export_mode_lbl = "Manual Export Paused (EV Active)"
+        elif max_export_rate_kw <= 0.0:
+            manual_exp_kw = 0.0
+            summary = (
+                "On-Grid, manual Force Export blocked — Max Battery Export Rate is set to 0.0 kW."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.SELF_USE,
+                    target_power_kw=None,
+                    target_soc_pct=hw_min_soc_pct,
+                    reason=summary,
+                    **restore_kw,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=hw_min_soc_pct,
+            )
+            export_mode_lbl = "Manual Export Blocked (0 kW Limit)"
         else:
-            manual_exp_kw = round(float(DEFAULT_MAX_EXPORT_RATE_KW), 2)
+            manual_exp_kw = round(max_export_rate_kw, 2)
             summary = (
                 f"On-Grid, manual Force Export at {manual_exp_kw:.1f} kW "
                 f"(SoC {current_soc_pct:.1f}% → {hw_min_soc_pct:.0f}% floor). Tap Auto to resume."
@@ -1956,10 +1982,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     pv_now_kw = raw_pv_today[current_hour]
     load_now_kw = float(house_load_forecast[current_hour])
 
-    if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw:
-        solar_excess_kw = pv_now_kw - load_now_kw
+    if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw and max_export_rate_kw > 0.0:
+        solar_excess_kw = min(pv_now_kw - load_now_kw, max_export_rate_kw)
         if solar_excess_kw > idle_buffer_kw:
-            target_export_kw = max(target_export_kw, solar_excess_kw)
+            target_export_kw = min(max(target_export_kw, solar_excess_kw), max_export_rate_kw)
             is_idle_anti_import_state = False
             debug_status = "Spill Guard (Exporting PV Surplus)"
             decision_summary = (
@@ -2041,7 +2067,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         else ""
     )
 
-    final_export_kw = round(max(0.0, min(target_export_kw, DEFAULT_MAX_EXPORT_RATE_KW)), 2)
+    final_export_kw = round(max(0.0, min(target_export_kw, max_export_rate_kw)), 2)
 
     if desired_vebus_mode == VEBUS_OFF_GRID and caps.supports_island_mode:
         final_intent = InverterIntent(
@@ -2121,6 +2147,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "solar_forecast_estimate": solar_estimate_mode,
         "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
         "debug_hp_quarantine_active": enable_hp_quarantine,
+        "max_export_rate_kw": round(max_export_rate_kw, 2),
         "ev_export_freeze_active": is_ev_actively_charging,
         "debug_status": debug_status,
     }
