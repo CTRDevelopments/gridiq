@@ -235,6 +235,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "end_of_day_min_soc": "min_target_soc",
     "max_grid_charge_soc": "max_grid_charge_soc",
     "max_charge_rate": "max_charge_rate",
+    "max_export_rate": "max_export_rate",
     "free_energy_import_cap": "free_energy_cap",
     "idle_export_buffer": "idle_export_buffer",
     "peak_buy_price": "peak_buy_price",
