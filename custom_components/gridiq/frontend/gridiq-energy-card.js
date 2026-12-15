@@ -1376,9 +1376,9 @@ export function registerEnergyCard(shared) {
           border-left-color: #FF5252;
           background: rgba(255, 82, 82, 0.06);
         }
-        .pace-cell-hp {
-          border-left-color: #FF7043;
-          background: rgba(255, 112, 67, 0.06);
+        .pace-cell-neutral {
+          border-left-color: rgba(255, 193, 7, 0.72);
+          background: rgba(255, 193, 7, 0.05);
         }
         .pace-cell-top {
           display: flex;
@@ -2010,9 +2010,30 @@ export function registerEnergyCard(shared) {
         : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
 
       const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
-      const predSolarArr = Array.from({ length: 24 }, (_, h) =>
-        solcastHourly[h] && solcastHourly[h].pv_estimate !== undefined ? Number(solcastHourly[h].pv_estimate) : 0
-      );
+      const solarEstMode = this._getSolarEstimateSelectMeta().current || 'P50 (Expected)';
+      const solarEstKey = solarEstMode.startsWith('P10')
+        ? 'pv_estimate10'
+        : solarEstMode.startsWith('P90')
+          ? 'pv_estimate90'
+          : 'pv_estimate';
+      const predSolarArr = new Array(24).fill(0);
+      if (Array.isArray(solcastHourly)) {
+        solcastHourly.forEach((slot, idx) => {
+          if (!slot || typeof slot !== 'object') return;
+          const rawVal = slot[solarEstKey] !== undefined ? slot[solarEstKey] : slot.pv_estimate;
+          const v = Number(rawVal);
+          if (!Number.isFinite(v) || v < 0) return;
+          let hr = idx;
+          if (slot.period_start) {
+            const dt = new Date(slot.period_start);
+            if (Number.isFinite(dt.getTime())) {
+              if (dt.getFullYear() !== todayY || dt.getMonth() !== todayM || dt.getDate() !== todayD) return;
+              hr = dt.getHours();
+            }
+          }
+          if (hr >= 0 && hr < 24) predSolarArr[hr] = v;
+        });
+      }
 
       const hpHourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
       const predHpArr = new Array(24).fill(null);
@@ -2835,10 +2856,13 @@ export function registerEnergyCard(shared) {
 
       let hpCellHtml = '';
       if (pace.hasHpData) {
-        const hpDeltaTxt = pace.hpDelta !== null ? fmtDelta(pace.hpDelta) : `Day ${pace.predHpTotal.toFixed(0)}`;
-        const hpDeltaCls = pace.hpDelta !== null ? (pace.hpDelta <= 0.25 ? 'green' : 'red') : 'amber';
+        const hasHpDelta = pace.hpDelta !== null;
+        const hpGood = hasHpDelta && pace.hpDelta <= 0.25;
+        const hpCellCls = hasHpDelta ? (hpGood ? 'pace-cell-good' : 'pace-cell-bad') : 'pace-cell-neutral';
+        const hpDeltaTxt = hasHpDelta ? fmtDelta(pace.hpDelta) : `Day ${pace.predHpTotal.toFixed(0)}`;
+        const hpDeltaCls = hasHpDelta ? (hpGood ? 'green' : 'red') : 'amber';
         hpCellHtml = `
-          <div class="pace-cell pace-cell-hp">
+          <div class="pace-cell ${hpCellCls}">
             <div class="pace-cell-top">
               <span class="pace-cell-lbl">Heat Pump</span>
               <span class="pace-cell-delta ${hpDeltaCls}">${hpDeltaTxt}</span>
