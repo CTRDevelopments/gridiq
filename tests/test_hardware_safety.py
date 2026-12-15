@@ -3154,3 +3154,170 @@ def test_frontend_exposes_single_high_soc_dwell_penalty_slider_in_battery_econom
     assert 'data-slider="high_soc_dwell_penalty"' in js_en
     assert "Math.min(90, Math.round(maxGridSoc))" in js_en
     assert "High-SoC Dwell Penalty" in js_en
+
+
+# =============================================================================
+# 16. V0.8.0-BETA.9: GENTLE OFF-PEAK CHARGING WITH ACTIVE 22 kW EV
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_gentle_offpeak_charging_stays_active_with_22kw_ev_and_ratchets_min_soc(
+    fake_hass: Any,
+) -> None:
+    """Gentle off-peak charging throttles Victron GX cleanly alongside a 22 kW 3-phase EV."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_EV_POWER,
+        CONF_EV_WIRING_POSITION,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_PHASE_L1,
+        CONF_PHASE_L2,
+        CONF_PHASE_L3,
+        CONF_PHASE_MODE,
+        EV_WIRING_AC_OUT,
+        INVERTER_BACKEND_VICTRON_GX,
+        PHASE_THREE,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_PHASE_MODE: PHASE_THREE,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.gx_pv_pwr",
+        CONF_PV_DAILY: "sensor.gx_pv_daily",
+        CONF_GRID_POWER: "sensor.gx_grid_pwr",
+        CONF_HOME_POWER: "sensor.gx_home_pwr",
+        CONF_PHASE_L1: "sensor.gx_l1",
+        CONF_PHASE_L2: "sensor.gx_l2",
+        CONF_PHASE_L3: "sensor.gx_l3",
+        CONF_EV_POWER: "sensor.evcs_pwr",
+        CONF_EV_WIRING_POSITION: EV_WIRING_AC_OUT,
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+
+    # Simulate 23:45 (inside 23:30-05:30 off-peak; bulk_end = 04:30 -> 4.75h remaining)
+    # 77 kWh battery at 26% -> 95% target needs ~53.1 kWh DC (~57.7 kWh AC) / 4.75h ≈ 12.2 kW gentle!
+    # Taycan drawing 22.0 kW (7.33 kW/phase > 7.0 kW off-grid threshold!) on AC-Out
+    fake_hass.states.set("sensor.gx_soc", "26.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_daily", "0")
+    fake_hass.states.set("sensor.gx_grid_pwr", "22500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_home_pwr", "22500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_l1", "7500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_l2", "7500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_l3", "7500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.evcs_pwr", "22000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -50000, "max": 50000, "step": 1})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100, "step": 5})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "3 - On",
+        {"options": ["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["max_charge_rate"] = 20.0
+    coord.controls["max_grid_charge_soc"] = 95.0
+    coord.controls["gentle_offpeak_charging"] = True
+    coord.data["overnight_target_soc"] = 95.0
+
+    fake_now = datetime.datetime(2026, 12, 15, 23, 45, 0)
+    with patch.object(dt_util, "now", return_value=fake_now):
+        await async_execute_dispatch(coord)
+
+    attrs = coord.data["target_export_attrs"]
+    assert attrs["export_mode"] == "Gentle Off-Peak Charge"
+    assert "incl. 22.0 kW EV" in attrs["debug_status"]
+
+    # Grid Setpoint MUST include gentle battery charge (~12 kW) + 22.5 kW AC load (> 32 kW!)
+    sp_written = float(fake_hass.states.get("number.gx_grid_setpoint").state)
+    assert 33000.0 <= sp_written <= 37500.0
+
+    # Min SoC MUST ratchet to 20% (1 step below 26% with >=2% headroom), NOT 95% full-rate and NOT 10%!
+    min_soc_written = float(fake_hass.states.get("number.gx_min_soc").state)
+    assert min_soc_written == 20.0
+
+
+def test_ev_power_step_change_triggers_dispatcher_update(fake_hass: Any) -> None:
+    """Changing EV charge rate by >= 1.5 kW (e.g. 8.8 kW -> 22 kW) schedules immediate dispatcher sync."""
+    from custom_components.gridiq.const import CONF_EV_POWER
+
+    fake_hass.states.set("sensor.evcs_pwr", "8800", {"unit_of_measurement": "W"})
+    coord = _make_coordinator(fake_hass, {CONF_EV_POWER: "sensor.evcs_pwr"})
+    coord.controls["dispatcher_enable"] = True
+
+    tasks: list[Any] = []
+    orig_create = fake_hass.async_create_task
+
+    def _capture(coro: Any) -> Any:
+        tasks.append(coro)
+        coro.close()
+        return None
+
+    fake_hass.async_create_task = _capture
+
+    # 1. Start EV at 8.8 kW -> triggers dispatch (False -> True)
+    coord._handle_ev_power_trigger(None)
+    assert len(tasks) == 1
+    assert coord._ev_last_power_active is True
+    assert abs(coord._ev_last_power_kw - 8.8) < 0.05
+
+    # 2. Small jitter 9.1 kW (< 1.5 kW delta) -> does NOT spam dispatcher
+    fake_hass.states.set("sensor.evcs_pwr", "9100", {"unit_of_measurement": "W"})
+    coord._handle_ev_power_trigger(None)
+    assert len(tasks) == 1
+
+    # 3. Step up to 22.0 kW after 20s -> triggers immediate dispatch to raise Grid Setpoint!
+    coord._ev_last_power_dispatch_ts = coord._ev_last_power_dispatch_ts - datetime.timedelta(seconds=20)
+    fake_hass.states.set("sensor.evcs_pwr", "22000", {"unit_of_measurement": "W"})
+    coord._handle_ev_power_trigger(None)
+    assert len(tasks) == 2
+    assert abs(coord._ev_last_power_kw - 22.0) < 0.05
+
+    fake_hass.async_create_task = orig_create
+
+
+def test_victron_evcs_discovery_excludes_static_max_current_entity(fake_hass: Any) -> None:
+    """Victron EVCS discovery selects live charge_current_setpoint rather than static Max charging current."""
+    from custom_components.gridiq.adapters.chargers.victron_evcs import VictronEVCSChargerAdapter
+    from custom_components.gridiq.const import CONF_EV_CURRENT_LIMIT_ENTITY
+
+    reg = fake_hass._entity_registry
+    reg.entities["number.workshop_ev_charger_max_charging_current"] = RegistryEntry(
+        entity_id="number.workshop_ev_charger_max_charging_current",
+        platform="victron_gx",
+        unique_id="evcs_max_charging_curr",
+        name="Max charging current",
+    )
+    reg.entities["number.workshop_ev_charger_charge_current_setpoint"] = RegistryEntry(
+        entity_id="number.workshop_ev_charger_charge_current_setpoint",
+        platform="victron_gx",
+        unique_id="evcs_charge_curr_setpoint",
+        name="Charge current setpoint",
+    )
+    fake_hass.states.set(
+        "number.workshop_ev_charger_max_charging_current",
+        "32",
+        {"min": 6, "max": 32, "friendly_name": "Max charging current"},
+    )
+    fake_hass.states.set(
+        "number.workshop_ev_charger_charge_current_setpoint",
+        "11",
+        {"min": 6, "max": 32, "friendly_name": "Charge current setpoint"},
+    )
+
+    found = VictronEVCSChargerAdapter().discover(fake_hass)
+    assert (
+        found.get(CONF_EV_CURRENT_LIMIT_ENTITY)
+        == "number.workshop_ev_charger_charge_current_setpoint"
+    )

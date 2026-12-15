@@ -21,6 +21,8 @@ from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
+    CONF_EV_WIRING_POSITION,
+    EV_WIRING_AC_IN,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
     CONF_SMART_SLOT_WHOLE_HOUSE,
@@ -74,7 +76,7 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-MAX_CAPPED_IMPORT_KW = 30.0
+MAX_CAPPED_IMPORT_KW = 60.0
 FREE_ENERGY_SAFETY_MARGIN = 0.97
 SOFT_STOP_DELAY_SEC = 5
 REPLAN_DRIFT_THRESHOLD_PCT = 7.0
@@ -1612,11 +1614,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         hold_end_label = active_offpeak_span[1].strftime("%H:%M") if active_offpeak_span else ""
         bulk_end_label = ""
 
+        batt_ac_kw_planned = 0.0
         if (
             active_offpeak_span is not None
             and gentle_offpeak_enabled
             and caps.supports_direct_charge_kw
-            and not is_ev_actively_charging
             and dp_wants_offpeak_charge
         ):
             win_start, win_end = active_offpeak_span
@@ -1627,7 +1629,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
             if hold_hrs > 0.0 and now >= bulk_end:
                 in_balancing_hold = True
-            elif current_soc_pct < (snapped_target_soc - 0.5) and not is_phase_overloaded:
+            elif current_soc_pct < (snapped_target_soc - 0.5):
                 rem_bulk_hrs = max(0.25, (bulk_end - now).total_seconds() / 3600.0)
                 dc_needed_kwh = max(
                     0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
@@ -1643,13 +1645,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 )
                 batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
                 house_kw_now = max(0.0, inv_tel.home_power_kw)
+                ev_wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or "")
+                if ev_wiring == EV_WIRING_AC_IN:
+                    total_ac_load_kw = house_kw_now + ev_power_kw
+                else:
+                    # AC-Out EVCS is already included inside home_power_kw; max() guards telemetry lag
+                    total_ac_load_kw = max(house_kw_now, ev_power_kw)
                 # Only throttle gently when ample tapered headroom remains before bulk_end
                 if (
                     tapered_min_hrs < rem_bulk_hrs * 0.90
                     and batt_ac_kw < eff_max_chg_kw_now * 0.88
                 ):
+                    batt_ac_kw_planned = round(batt_ac_kw, 2)
                     desired_grid_kw = (
-                        (batt_ac_kw + house_kw_now) if grid_sp_includes_house else batt_ac_kw
+                        (batt_ac_kw + total_ac_load_kw)
+                        if grid_sp_includes_house
+                        else batt_ac_kw
                     )
                     use_gentle_throttle = True
                     target_imp_kw = round(
@@ -1666,20 +1677,48 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         coordinator.data["target_export_kw"] = 0.0
         until_end_suffix = f" until {hold_end_label}" if hold_end_label else ""
         if use_gentle_throttle:
-            summary = (
-                f"On-Grid, gentle off-peak charging at {target_imp_kw:.1f} kW → {snapped_target_soc}% by {bulk_end_label}."
-            )
+            # For Grid-Setpoint inverters (e.g. Victron GX) with an active EV, ratchet Min SoC
+            # one step below live SoC (>=2% headroom so ESS never trips full-rate recharge, yet
+            # prevents the battery draining into the EV if EV power steps up between ticks).
+            if grid_sp_includes_house and is_ev_actively_charging:
+                ratchet_soc = float(
+                    int(max(0.0, current_soc_pct - 2.0) // soc_step) * soc_step
+                )
+                gentle_min_soc = max(
+                    hw_min_soc_pct, min(float(snapped_target_soc), ratchet_soc)
+                )
+            elif grid_sp_includes_house:
+                gentle_min_soc = hw_min_soc_pct
+            else:
+                gentle_min_soc = float(snapped_target_soc)
+
+            if grid_sp_includes_house and is_ev_actively_charging:
+                summary = (
+                    f"On-Grid, gentle off-peak charging at {batt_ac_kw_planned:.1f} kW "
+                    f"(grid {target_imp_kw:.1f} kW incl. {ev_power_kw:.1f} kW EV) → "
+                    f"{snapped_target_soc}% by {bulk_end_label}."
+                )
+            elif grid_sp_includes_house:
+                summary = (
+                    f"On-Grid, gentle off-peak charging at {batt_ac_kw_planned:.1f} kW "
+                    f"(grid {target_imp_kw:.1f} kW) → {snapped_target_soc}% by {bulk_end_label}."
+                )
+            else:
+                summary = (
+                    f"On-Grid, gentle off-peak charging at {target_imp_kw:.1f} kW → "
+                    f"{snapped_target_soc}% by {bulk_end_label}."
+                )
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
                     intent=InverterIntentType.FORCE_CHARGE,
                     target_power_kw=target_imp_kw,
-                    target_soc_pct=hw_min_soc_pct if grid_sp_includes_house else float(snapped_target_soc),
+                    target_soc_pct=gentle_min_soc,
                     reason=summary,
                     **restore_kw,
                 ),
                 signed_export_kw=-target_imp_kw,
-                min_soc_pct=hw_min_soc_pct,
+                min_soc_pct=gentle_min_soc,
             )
             attrs = {
                 "last_calculated": str(now),
@@ -1693,6 +1732,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "target_import_kw": target_imp_kw,
+                "gentle_battery_charge_kw": batt_ac_kw_planned,
             }
         else:
             already_at_target = current_soc_pct >= (snapped_target_soc - 0.5)

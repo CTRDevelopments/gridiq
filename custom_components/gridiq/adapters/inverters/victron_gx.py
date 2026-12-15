@@ -613,7 +613,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         if not setpoint_eid:
             _LOGGER.warning("Victron GX Grid Setpoint entity not configured; skipping write")
             return False
-        clamped_w = float(max(-32000, min(32000, int(round(signed_grid_w)))))
+        clamped_w = float(max(-65000, min(65000, int(round(signed_grid_w)))))
         ok, _ = await self._async_set_number(
             hass, setpoint_eid, clamped_w, step_override=1.0, tolerance=5.0
         )

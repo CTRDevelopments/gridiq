@@ -261,6 +261,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_overload_paused_ts: datetime.datetime | None = None
         self._ev_iog_paused_for_solar: bool = False
         self._ev_last_power_active: bool = False
+        self._ev_last_power_kw: float = 0.0
+        self._ev_last_power_dispatch_ts: datetime.datetime | None = None
 
         # Shared Free Energy session grid-import baseline (covers house battery + EV together)
         self._free_session_key: str | None = None
@@ -1529,11 +1531,23 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _handle_ev_power_trigger(self, event: Event) -> None:
-        """React when EV charging starts or stops (>0.5 kW) so main dispatcher freezes/resumes export."""
+        """React when EV starts/stops (>0.5 kW) or steps by >=1.5 kW so Grid Setpoint stays synced."""
         ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
         is_active = ev_kw >= 0.5
-        if is_active != self._ev_last_power_active:
+        now_utc = dt_util.utcnow()
+        toggled = is_active != self._ev_last_power_active
+        stepped = (
+            is_active
+            and abs(ev_kw - self._ev_last_power_kw) >= 1.5
+            and (
+                self._ev_last_power_dispatch_ts is None
+                or (now_utc - self._ev_last_power_dispatch_ts).total_seconds() >= 15.0
+            )
+        )
+        if toggled or stepped:
             self._ev_last_power_active = is_active
+            self._ev_last_power_kw = ev_kw
+            self._ev_last_power_dispatch_ts = now_utc
             if self.controls.get("dispatcher_enable", True):
                 self.hass.async_create_task(self.async_run_dispatcher())
 
