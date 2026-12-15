@@ -66,6 +66,19 @@ export function registerEnergyCard(shared) {
       this._ratesHorizon = 'Today'; // 'Today' | 'Tomorrow' | '48h'
       this._ratesFilter = 'all';
       this._paceDrawerOpen = false;
+      this._flexDrawerOpen = null;
+      this._flexData = null;
+      this._flexFetching = false;
+      this._flexLastFetchMs = 0;
+      this._flexJoinMsg = '';
+      this._ctrlSections = {
+        hardware: false,
+        learning: false,
+        economics: false,
+        flexibility: false,
+        tariffs: false,
+        system: false,
+      };
       this._battLearnOpen = false;
       this._battLearnTab = 'surface'; // 'surface' | 'thermal' | 'capacity' | 'rte'
       this._curveDir = 'charge'; // 'charge' | 'discharge'
@@ -132,6 +145,7 @@ export function registerEnergyCard(shared) {
       this._fetchHourlySolar();
       this._fetchTodayHistory();
       this._fetchCalendarEvents();
+      this._fetchFlexibility();
       this._handleHassRender();
     }
 
@@ -407,7 +421,7 @@ export function registerEnergyCard(shared) {
         const solcastRemIds = this._isSolcastEnabled() ? this._getSolcastRemainingEntityIds() : [];
         return {
           structuralKeys: [
-            'dispatcher_enable', 'ess_mode', 'free_energy_calendar', 'intelligent_dispatching', 'free_energy_cap',
+            'dispatcher_enable', 'ess_mode', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'intelligent_dispatching', 'free_energy_cap',
             'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
             'predicted_hp', 'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'overnight_target',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
@@ -422,7 +436,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
+          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
         };
       }
 
@@ -434,12 +448,12 @@ export function registerEnergyCard(shared) {
             'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'battery_soc', 'grid_power',
             'battery_capacity', 'max_export_rate', 'apply_learned_battery', 'learned_battery_capacity',
             'daily_usage_hourly', 'solcast_today', 'predicted_hp', 'pv_daily',
-            'solar_damping_status', 'heat_pump_power',
+            'solar_damping_status', 'heat_pump_power', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'flex_auto_join_octoplus',
           ],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}`,
         };
       }
 
@@ -485,12 +499,12 @@ export function registerEnergyCard(shared) {
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
           'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
-          'inverter_efficiency', 'round_trip_efficiency', 'simulator_sensor', 'dispatcher_sensor',
+          'inverter_efficiency', 'round_trip_efficiency', 'flex_auto_join_octoplus', 'flex_export_bonus_p', 'octoplus_points_entity', 'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
+        extra: `ac:${acSig}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
       };
     }
 
@@ -1423,6 +1437,191 @@ export function registerEnergyCard(shared) {
           padding: 10px 0 0;
           margin: 0;
         }
+        /* Grid Flexibility & VPP Strip + Uniform Collapsible Controls */
+        .flex-drawer {
+          margin-bottom: 12px;
+          background: rgba(255, 255, 255, 0.028);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          border-radius: 14px;
+          overflow: hidden;
+        }
+        .flex-drawer.has-active {
+          border-color: rgba(255, 193, 7, 0.42);
+          background: linear-gradient(135deg, rgba(255, 193, 7, 0.07), rgba(0, 229, 255, 0.04));
+        }
+        .flex-head-chips {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+          margin-top: 6px;
+        }
+        .flex-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          font-size: 10.5px;
+          font-weight: 600;
+          background: rgba(255, 255, 255, 0.05);
+          border: 1px solid rgba(255, 255, 255, 0.1);
+          color: rgba(255, 255, 255, 0.78);
+        }
+        .flex-chip-on {
+          background: rgba(0, 230, 118, 0.12);
+          border-color: rgba(0, 230, 118, 0.34);
+          color: #69F0AE;
+        }
+        .flex-chip-gold {
+          background: rgba(255, 193, 7, 0.14);
+          border-color: rgba(255, 193, 7, 0.38);
+          color: #FFD54F;
+        }
+        .flex-chip-cyan {
+          background: rgba(0, 229, 255, 0.12);
+          border-color: rgba(0, 229, 255, 0.34);
+          color: #84FFFF;
+        }
+        .flex-chip-warn {
+          background: rgba(255, 82, 82, 0.14);
+          border-color: rgba(255, 82, 82, 0.38);
+          color: #FF8A80;
+        }
+        .flex-ev-list {
+          display: flex;
+          flex-direction: column;
+          gap: 7px;
+          margin-top: 8px;
+        }
+        .flex-ev-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+          padding: 9px 11px;
+          border-radius: 10px;
+          background: rgba(255, 255, 255, 0.03);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+        .flex-ev-row.ev-active {
+          border-color: rgba(255, 193, 7, 0.5);
+          background: rgba(255, 193, 7, 0.08);
+        }
+        .flex-ev-row.ev-overlap {
+          opacity: 0.72;
+          border-style: dashed;
+        }
+        .flex-ev-main {
+          display: flex;
+          flex-direction: column;
+          gap: 2px;
+          min-width: 0;
+        }
+        .flex-ev-title {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: #FFFFFF;
+        }
+        .flex-ev-sub {
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.62);
+        }
+        .flex-ev-note {
+          font-size: 10.5px;
+          color: #FFE082;
+          margin-top: 2px;
+        }
+        .flex-ev-right {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .flex-join-btn {
+          padding: 5px 11px;
+          border-radius: 8px;
+          border: 1px solid rgba(0, 230, 118, 0.45);
+          background: rgba(0, 230, 118, 0.16);
+          color: #69F0AE;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .flex-join-btn:hover {
+          background: rgba(0, 230, 118, 0.26);
+        }
+        .ctrl-acc {
+          margin-top: 10px;
+          background: rgba(255, 255, 255, 0.025);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 13px;
+          overflow: hidden;
+        }
+        .ctrl-acc-head {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 13px;
+          background: transparent;
+          border: none;
+          color: inherit;
+          cursor: pointer;
+          text-align: left;
+          font-family: inherit;
+        }
+        .ctrl-acc-head:hover {
+          background: rgba(255, 255, 255, 0.03);
+        }
+        .ctrl-acc-left {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+          min-width: 0;
+        }
+        .ctrl-acc-title {
+          font-size: 12px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.65px;
+          color: rgba(255, 255, 255, 0.88);
+        }
+        .ctrl-acc-summary {
+          font-size: 11px;
+          font-weight: 600;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(255, 255, 255, 0.055);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          color: rgba(255, 255, 255, 0.72);
+        }
+        .ctrl-acc-summary.warn {
+          background: rgba(255, 82, 82, 0.16);
+          border-color: rgba(255, 82, 82, 0.4);
+          color: #FF8A80;
+        }
+        .ctrl-acc-summary.ok {
+          background: rgba(0, 230, 118, 0.12);
+          border-color: rgba(0, 230, 118, 0.32);
+          color: #69F0AE;
+        }
+        .ctrl-acc-chev {
+          font-size: 12px;
+          color: rgba(255, 255, 255, 0.58);
+          flex-shrink: 0;
+        }
+        .ctrl-acc-body {
+          padding: 11px 12px 12px;
+          border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
         .agenda-freshness {
           margin-left: auto;
           font-size: 11px;
@@ -2252,6 +2451,197 @@ export function registerEnergyCard(shared) {
       if (brainSubEl) brainSubEl.textContent = brain.subline;
     }
 
+    _getFlexibilitySnapshot() {
+      if (this._flexData && typeof this._flexData === 'object') return this._flexData;
+      if (this._wsMeta && this._wsMeta.flexibility && typeof this._wsMeta.flexibility === 'object') {
+        return this._wsMeta.flexibility;
+      }
+      const simEvs = this._attr('simulator_sensor', 'flexibility_events', []);
+      return {
+        configured: Array.isArray(simEvs) && simEvs.length > 0,
+        auto_join_octoplus: this._isOn('flex_auto_join_octoplus'),
+        default_export_bonus_p: this._num('flex_export_bonus_p', 100),
+        providers: {
+          octopus_power_up: Boolean(this._config.entities.free_energy_calendar),
+          octopus_power_down: Boolean(this._config.entities.power_down_calendar),
+          axle_enabled: Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.axle_vpp),
+          axle_mode: String((this._wsMeta && this._wsMeta.features && this._wsMeta.features.axle_mode) || 'self_dispatch'),
+          axle_status: 'idle',
+          axle_error: '',
+        },
+        octoplus_points: null,
+        yielding_to_vpp: false,
+        events: Array.isArray(simEvs) ? simEvs : [],
+        active_count: Number(this._attr('simulator_sensor', 'flexibility_active_count', 0)) || 0,
+        upcoming_count: Array.isArray(simEvs) ? simEvs.length : 0,
+      };
+    }
+
+    async _fetchFlexibility(force = false) {
+      if (!this._hass || !this._nativeMode || this._flexFetching) return;
+      const nowMs = Date.now();
+      if (!force && this._flexLastFetchMs && nowMs - this._flexLastFetchMs < 120000) return;
+      this._flexFetching = true;
+      try {
+        const msg = { type: 'gridiq/get_flexibility', refresh: Boolean(force) };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._flexData = res;
+          this._flexLastFetchMs = Date.now();
+          if (!this._isSliding && !this._isPointerDown) {
+            this._lastWatchedSig = '';
+            this._render();
+          }
+        }
+      } catch (_) {
+      } finally {
+        this._flexFetching = false;
+      }
+    }
+
+    async _joinFlexibilityEvent(eventId) {
+      if (!this._hass || !eventId) return;
+      this._flexJoinMsg = 'Joining event…';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/join_flexibility_event', event_id: eventId };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.payload) this._flexData = res.payload;
+        this._flexLastFetchMs = Date.now();
+        this._flexJoinMsg = (res && res.message) || (res && res.ok ? 'Joined!' : 'Join failed');
+      } catch (err) {
+        this._flexJoinMsg = `Join failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      }
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    _renderLiveFlexibilityBanner() {
+      const flex = this._getFlexibilitySnapshot();
+      const events = Array.isArray(flex.events) ? flex.events : [];
+      if (!events.length) return this._renderFreeEnergyStrip();
+      const nowMs = Date.now();
+      const activeOr24h = events.filter((e) => e && !e.suppressed_by_overlap && Number(e.end_ms) > nowMs && Number(e.start_ms) <= nowMs + 24 * 3600000);
+      if (!activeOr24h.length) return this._renderFreeEnergyStrip();
+      const ev = activeOr24h[0];
+      const isActive = ev.status === 'active';
+      const isDown = ev.direction === 'power_down';
+      const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+      const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
+      const cls = isActive ? 'cal-strip-live' : 'cal-strip-today';
+      const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
+      const rewardTxt = isDown && Number(ev.reward_p_per_kwh) > 0
+        ? ` · +${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts)` : ''}`
+        : (isDown ? '' : ' · 0.0p import');
+      const statusTxt = isYield
+        ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || ev.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
+        : (ev.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed') : 'Tap Join to enroll');
+      return `
+        <div class="cal-strip ${cls}" style="cursor:default;">
+          <div class="cal-strip-head">
+            <div class="cal-strip-title">
+              ${isActive ? '<span class="cal-live-dot"></span>' : ''}
+              <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label || 'Grid Flexibility')}</span></span>
+              <span class="var-pill var-cyan">${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}${this._escHtml(rewardTxt)}</span>
+            </div>
+            ${ev.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>` : ''}
+          </div>
+          <div class="cal-strip-sub">${this._escHtml(statusTxt)}</div>
+        </div>
+      `;
+    }
+
+    _renderFlexibilityDrawer() {
+      const flex = this._getFlexibilitySnapshot();
+      const prov = flex.providers || {};
+      const events = Array.isArray(flex.events) ? flex.events : [];
+      const pts = flex.octoplus_points;
+      if (!flex.configured && !events.length) return '';
+
+      const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
+      const hasActive = Number(flex.active_count || 0) > 0;
+      const autoJoinOn = Boolean(flex.auto_join_octoplus);
+
+      const chips = [];
+      if (prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
+      if (prov.octopus_power_down) {
+        chips.push(`<span class="flex-chip ${autoJoinOn ? 'flex-chip-on' : 'flex-chip-gold'}">Octopus Power Down${autoJoinOn ? ' · Auto-Join' : ''}</span>`);
+      }
+      if (prov.axle_enabled) {
+        const modeLbl = prov.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch';
+        const errCls = prov.axle_status === 'auth_error' || prov.axle_status === 'http_error' || prov.axle_status === 'error' ? 'flex-chip-warn' : 'flex-chip-on';
+        chips.push(`<span class="flex-chip ${errCls}">Axle VPP · ${modeLbl}</span>`);
+      }
+      if (pts && pts.points != null) {
+        chips.push(`<span class="flex-chip flex-chip-gold">Octopoints: <strong>${Number(pts.points).toLocaleString()} pts</strong> (£${Number(pts.gbp || 0).toFixed(2)})</span>`);
+      }
+
+      const metaSummary = hasActive
+        ? `${flex.active_count} Live Event${flex.active_count === 1 ? '' : 's'}`
+        : (events.length ? `${events.length} Upcoming (48h)` : 'No events in 48h');
+
+      const eventsHtml = events.length
+        ? `<div class="flex-ev-list">${events.map((ev) => {
+            const isDown = ev.direction === 'power_down';
+            const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+            const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
+            const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
+            const rewardPart = isDown && Number(ev.reward_p_per_kwh) > 0
+              ? `+${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts/kWh)` : ''}`
+              : (isDown ? 'Export shift' : '0.0p Power Up');
+            let rightHtml = '';
+            if (ev.suppressed_by_overlap) {
+              rightHtml = '<span class="var-pill var-behind">Overlap Skipped</span>';
+            } else if (ev.status === 'active') {
+              rightHtml = `<span class="var-pill var-ahead">${isYield ? 'Yielding' : 'Live'}</span>`;
+            } else if (ev.joined) {
+              rightHtml = '<span class="var-pill var-ahead">Joined</span>';
+            } else if (ev.can_join) {
+              rightHtml = `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>`;
+            } else {
+              rightHtml = '<span class="var-pill var-neutral">Available</span>';
+            }
+            return `
+              <div class="flex-ev-row ${ev.status === 'active' ? 'ev-active' : ''} ${ev.suppressed_by_overlap ? 'ev-overlap' : ''}">
+                <div class="flex-ev-main">
+                  <div class="flex-ev-title">
+                    <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label)}</span></span>
+                    <span>${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}</span>
+                    ${ev.short_notice ? '<span class="var-pill var-amber">Short Notice</span>' : ''}
+                  </div>
+                  <div class="flex-ev-sub">${this._escHtml(rewardPart)}${isYield ? ' · GridIQ pre-charges &amp; pauses writes during event' : ''}</div>
+                  ${ev.overlap_note ? `<div class="flex-ev-note">${this._escHtml(ev.overlap_note)}</div>` : ''}
+                </div>
+                <div class="flex-ev-right">${rightHtml}</div>
+              </div>
+            `;
+          }).join('')}</div>`
+        : '<div class="ac-log-empty" style="margin-top:8px;">No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.</div>';
+
+      const errBanner = prov.axle_error
+        ? `<div class="flex-ev-note" style="margin-top:8px;">${this._escHtml(prov.axle_error)}</div>`
+        : '';
+      const joinBanner = this._flexJoinMsg
+        ? `<div class="flex-ev-sub" style="margin-top:6px;color:#84FFFF;">${this._escHtml(this._flexJoinMsg)}</div>`
+        : '';
+
+      return `
+        <div class="flex-drawer ${isOpen ? 'open' : ''} ${hasActive ? 'has-active' : ''}">
+          <button type="button" class="pace-drawer-toggle" data-action="toggle-flex-drawer" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="pace-drawer-head">
+              <span class="pace-drawer-title">Grid Flexibility &amp; VPP</span>
+              <span class="pace-drawer-meta"><span>${this._escHtml(metaSummary)}</span><span class="pace-drawer-chev">${isOpen ? '▴' : '▾'}</span></span>
+            </div>
+            <div class="flex-head-chips">${chips.join('')}</div>
+          </button>
+          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
+        </div>
+      `;
+    }
+
     _renderFreeEnergyStrip() {
       const calState = this._st('free_energy_calendar');
       if (!calState) return '';
@@ -2714,6 +3104,24 @@ export function registerEnergyCard(shared) {
           <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
         `;
 
+      const flexSnap = this._getFlexibilitySnapshot();
+      const flexEvs = Array.isArray(flexSnap.events) ? flexSnap.events : [];
+      const flexBandsSvg = flexEvs
+        .filter((ev) => ev && ev.joined && !ev.suppressed_by_overlap && Number(ev.end_ms) > startWindow && Number(ev.start_ms) < endWindow)
+        .map((ev) => {
+          const x0 = xForTs(Math.max(startWindow, Number(ev.start_ms)));
+          const x1 = xForTs(Math.min(endWindow, Number(ev.end_ms)));
+          const bw = Math.max(4, x1 - x0);
+          const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+          const isDown = ev.direction === 'power_down';
+          const fill = isYield ? 'rgba(38, 198, 218, 0.14)' : (isDown ? 'rgba(255, 193, 7, 0.14)' : 'rgba(0, 229, 255, 0.13)');
+          const stroke = isYield ? 'rgba(77, 208, 225, 0.55)' : (isDown ? 'rgba(255, 213, 79, 0.55)' : 'rgba(132, 255, 255, 0.55)');
+          const tag = isYield ? 'VPP' : (isDown ? 'Power Down' : 'Power Up');
+          const tx = Math.min(W - padR - 22, Math.max(padL + 22, x0 + bw * 0.5));
+          return `<rect x="${x0.toFixed(1)}" y="${padT}" width="${bw.toFixed(1)}" height="${plotH}" fill="${fill}" stroke="${stroke}" stroke-width="0.9" stroke-dasharray="2 2" /><text x="${tx.toFixed(1)}" y="${padT + 9}" fill="${stroke}" font-size="8.5" font-weight="700" text-anchor="middle">${tag}</text>`;
+        })
+        .join('');
+
       const chartTitle = `${is48h ? '48-Hour' : '24-Hour'} Trajectory · ${this._escHtml(selectedPlan.short_label || selectedPlan.label)} (${this._escHtml(horizon)})`;
 
       return `
@@ -2724,7 +3132,7 @@ export function registerEnergyCard(shared) {
           </div>
           <svg viewBox="0 0 ${W} ${H}" class="traj-svg">
             <defs><linearGradient id="gridiqSocGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#B388FF" stop-opacity="0.18" /><stop offset="100%" stop-color="#B388FF" stop-opacity="0.0" /></linearGradient></defs>
-            ${gridSvg}${kwAxisSvg}${midnightDividerSvg}${planSocAreaSvg}${floorSvg}${planExpLineSvg}${actualExpLineSvg}${planSocLineSvg}${actualSocLineSvg}${nowSvg}${hourTicks}
+            ${flexBandsSvg}${gridSvg}${kwAxisSvg}${midnightDividerSvg}${planSocAreaSvg}${floorSvg}${planExpLineSvg}${actualExpLineSvg}${planSocLineSvg}${actualSocLineSvg}${nowSvg}${hourTicks}
           </svg>
         </div>
       `;
@@ -3072,11 +3480,16 @@ export function registerEnergyCard(shared) {
     }
 
     _formatRateSourceLabel(src) {
-      if (src === 'ha_sensor') return 'HA Account Sensor';
-      if (src === 'kraken_live') return 'Kraken Live API';
-      if (src === 'agile_forecast') return 'Kraken + Agile Forecast';
-      if (src === 'manual') return 'Manual Override';
-      return 'Catalog Fallback';
+      if (src === 'ha_sensor') {
+        const impEid = String((this._config && this._config.entities && this._config.entities.agile_import_rates) || '').toLowerCase();
+        const expEid = String((this._config && this._config.entities && this._config.entities.agile_export_rates) || '').toLowerCase();
+        if (impEid.includes('octopus') || expEid.includes('octopus')) return 'Octopus Account (Live)';
+        return 'Live Account Tariff';
+      }
+      if (src === 'kraken_live') return 'Regional Tariff API (Live)';
+      if (src === 'agile_forecast') return 'Regional API + Agile Forecast';
+      if (src === 'manual') return 'Manual Price Override';
+      return 'Tariff Catalog Estimate';
     }
 	_renderRatesTab() {
       const mode = this._ratesMode;
@@ -3514,7 +3927,7 @@ export function registerEnergyCard(shared) {
             </div>
           </div>
 
-          ${this._renderFreeEnergyStrip()}
+          ${this._renderLiveFlexibilityBanner()}
 
           <div class="brain-card" data-nav="agenda">
             <div class="brain-icon">🧠</div>
@@ -3614,11 +4027,14 @@ export function registerEnergyCard(shared) {
       const rawPlan = is48h
         ? [...planToday.map((r) => ({ ...r, _dayTag: 'Today' })), ...planTomorrow.map((r) => ({ ...r, _dayTag: 'Tomorrow' }))]
         : (isTomorrow ? planTomorrow : planToday);
-      const activeRows = rawPlan.filter((r) => r && (r.state === '📥' || r.state === '📤'));
+      const activeRows = rawPlan.filter((r) => r && (r.state === '📥' || r.state === '📤' || r.window_type === 'vpp_yield' || r.window_type === 'power_down' || r.window_type === 'power_up'));
 
       const variance = this._getBatteryVariance();
 
       const winBadgeMeta = {
+        power_up: { label: 'Power Up', cls: 'badge-cyan', icon: WINDOW_BADGE_SVGS.power_up },
+        power_down: { label: 'Power Down', cls: 'badge-gold', icon: WINDOW_BADGE_SVGS.power_down },
+        vpp_yield: { label: 'VPP Yield', cls: 'badge-teal', icon: WINDOW_BADGE_SVGS.vpp_yield },
         free: { label: 'Free', cls: 'badge-cyan', icon: WINDOW_BADGE_SVGS.free },
         intelligent: { label: 'Smart Slot', cls: 'badge-emerald', icon: WINDOW_BADGE_SVGS.intelligent },
         offpeak: { label: 'Off-Peak', cls: 'badge-blue', icon: WINDOW_BADGE_SVGS.offpeak },
@@ -3652,12 +4068,15 @@ export function registerEnergyCard(shared) {
 
             let actLabel = '';
             let actCls = 'purple';
-            if (isCharge) {
+            if (winType === 'vpp_yield') {
+              actLabel = 'VPP Hold';
+              actCls = 'teal';
+            } else if (isCharge) {
               if (winType === 'peak_topup') {
                 actLabel = `${Number(r.kw || 10).toFixed(1)}kW${r.limit ? `→${r.limit}%` : ''}`;
                 actCls = 'amber';
-              } else if (winType === 'free') {
-                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Free Chg';
+              } else if (winType === 'free' || winType === 'power_up') {
+                actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Power Up';
                 actCls = 'cyan';
               } else if (winType === 'intelligent') {
                 actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Smart Chg';
@@ -3669,6 +4088,9 @@ export function registerEnergyCard(shared) {
                 actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Charge';
                 actCls = 'green';
               }
+            } else if (winType === 'power_down') {
+              actLabel = Number(r.kw) > 0 ? `${Number(r.kw).toFixed(1)}kW` : 'Hold';
+              actCls = 'amber';
             } else {
               actLabel = `${Number(r.kw || 10).toFixed(1)}kW`;
               actCls = 'purple';
@@ -3718,6 +4140,7 @@ export function registerEnergyCard(shared) {
           </table>
         </div>
 
+        ${this._renderFlexibilityDrawer()}
         ${this._renderEnergyPaceDrawer()}
       `;
     }
@@ -4054,9 +4477,9 @@ export function registerEnergyCard(shared) {
       `;
     }
 
-    _renderBatteryLearningDrawer() {
+    _renderBatteryLearningDrawer(forceOpen = false) {
       const snap = this._getBatteryLearningSnapshot();
-      const isOpen = Boolean(this._battLearnOpen);
+      const isOpen = forceOpen ? true : Boolean(this._battLearnOpen);
       const cap = snap.capacity || {};
       const rte = snap.rte || {};
       const therm = snap.thermal || {};
@@ -4198,6 +4621,9 @@ export function registerEnergyCard(shared) {
         `
         : '';
 
+      if (forceOpen) {
+        return `<div style="margin-top:10px;">${bodyHtml}</div>`;
+      }
       return `
         <div class="ac-log-drawer ${isOpen ? 'open' : ''}" style="margin-top:10px;">
           <button type="button" class="ac-log-toggle" data-bl-toggle aria-expanded="${isOpen ? 'true' : 'false'}">
@@ -4398,68 +4824,141 @@ export function registerEnergyCard(shared) {
 
         ${hwOverrideHtml}
 
-        <div class="sec-head">Hardware & Limits</div>
-        <div class="sliders-grid-3">
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Size</span><span class="slider-val green" data-fmt="kwh">${battCap.toFixed(0)} kWh</span></div><input type="range" min="10" max="150" step="1" value="${battCap}" data-slider="battery_capacity" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red" data-fmt="pct">${minSoc.toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${minSoc}" data-slider="min_target_soc" /></div>
-          ${hasMaxGridSoc ? `<div class="ctrl-box" data-tip="Maximum SoC for normal grid charging. Solar PV and plunge/negative prices (≤0p) still unlock 100% automatically."><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan" data-fmt="pct">${maxGridSoc.toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${maxGridSoc}" data-slider="max_grid_charge_soc" /></div>` : ''}
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
-          ${hasExportRate ? `<div class="ctrl-box" data-tip="Maximum inverter battery export / discharge power (e.g. DNO G98 3.6 kW or G99 limit). Set to 0.0 kW to disable voluntary battery export."><div class="slider-top"><span class="ctrl-label">Max Export Rate</span><span class="slider-val purple" data-fmt="kw">${exportRate.toFixed(1)} kW</span></div><input type="range" min="0" max="30" step="0.1" value="${exportRate}" data-slider="max_export_rate" /></div>` : ''}
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
-        </div>
+        ${(() => {
+          const cs = this._ctrlSections || {};
+          const blSnap = this._getBatteryLearningSnapshot();
+          const blCurves = blSnap.curves || {};
+          const blCells = Number(blCurves.learned_charge_cells || 0) + Number(blCurves.learned_discharge_cells || 0);
+          const blTotalCells = Number(blCurves.total_cells || 42) * 2;
 
-        <div class="sec-head">Battery Health & Learning</div>
-        <div class="ctrl-grid-3">
-          <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
-            <div class="stat-label">LEARNED USABLE CAPACITY</div>
-            <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
-            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
-          </div>
-          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
-            <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
-            <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
-            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
-          </div>
-          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
-            <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
-            <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
-          </div>` : ''}
-        </div>
-        ${this._renderBatteryLearningDrawer()}
+          const flexSnap = this._getFlexibilitySnapshot();
+          const flexProv = flexSnap.providers || {};
+          const hasAutoJoinSw = Boolean(this._st('flex_auto_join_octoplus') && this._st('flex_auto_join_octoplus').state !== 'unavailable');
+          const autoJoinOn = this._isOn('flex_auto_join_octoplus');
+          const hasFlexBonus = Boolean(this._st('flex_export_bonus_p'));
+          const flexBonusP = this._num('flex_export_bonus_p', 100);
 
-        <div class="sec-head">Battery Economics</div>
-        <div class="sliders-grid-3">
-          ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
-          ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
-          <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
-        </div>
+          const hwSummary = `${battCap.toFixed(0)} kWh · ${minSoc.toFixed(0)}% floor · ${chargeRate.toFixed(0)} / ${exportRate.toFixed(1)} kW`;
+          const learnSummary = `${hasLearnedCap ? `${learnedCapRaw.toFixed(1)} kWh` : 'Learning'} · ${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : '—'} · ${blCells}/${blTotalCells} cells`;
+          const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear`;
+          const flexParts = [];
+          if (autoJoinOn) flexParts.push('Auto-Join ON');
+          if (flexProv.axle_enabled) flexParts.push(`Axle ${flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch'}`);
+          if (flexSnap.octoplus_points && flexSnap.octoplus_points.points != null) flexParts.push(`${Number(flexSnap.octoplus_points.points).toLocaleString()} pts`);
+          const flexSummary = flexParts.length ? flexParts.join(' · ') : (flexSnap.configured ? `Bonus ${flexBonusP.toFixed(0)}p/kWh` : 'Not Configured');
+          const tariffSummary = isCustomTariff ? 'Custom Tariff' : (manualOvrOn ? 'Manual Price Override' : activeExpSrc);
 
-        <div class="sec-head">${isCustomTariff ? 'Custom Tariff Prices' : 'Active Tariff Rate Source'}</div>
-        ${!isCustomTariff && hasManualOvrSwitch ? `
-          <div class="ctrl-grid-3" style="margin-bottom:${showManualRateSteppers ? '10px' : '0'};">
-            <div class="toggle-card ${manualOvrOn ? 'on-amber' : ''}" data-toggle="manual_rate_override" data-tip="Normally OFF so GridIQ uses your mapped BottlecapDave account sensors or live Kraken regional rates. Switch ON only if you want to manually override ToU/flat active prices (e.g. a Loyal rate without BottlecapDave).">
-              <div><div class="ctrl-title">Manual Active Rate Override</div><div class="ctrl-sub">${manualOvrOn ? 'Manual override ON — editing active prices below' : activeSrcSummary}</div></div>
-              <div class="switch ${manualOvrOn ? 'checked' : ''}"></div>
+          const acData = this._getScopedAdapterData(null);
+          const hasAcConflict = acData.active && acData.active.length > 0;
+          const sysOpen = Boolean(cs.system || hasAcConflict);
+          const sysSummary = hasAcConflict
+            ? `${acData.active.length} Conflict${acData.active.length === 1 ? '' : 's'}`
+            : (acData.events24h && acData.events24h.length ? `${acData.events24h.length} Event${acData.events24h.length === 1 ? '' : 's'} (24h)` : 'All Healthy');
+
+          const wrapAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
+            <div class="ctrl-acc ${isOpen ? 'open' : ''}">
+              <button type="button" class="ctrl-acc-head" data-ctrl-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                <div class="ctrl-acc-left">
+                  <span class="ctrl-acc-title">${title}</span>
+                  <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
+                </div>
+                <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+              </button>
+              ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
             </div>
-          </div>
-        ` : ''}
-        ${showManualRateSteppers ? `
-          <div class="sliders-grid-3">
-            ${this._renderPenceStepper({ key: 'peak_buy_price', label: 'Peak Buy Price', valueGbp: peakBuy, colorClass: 'red', unit: '/kWh', maxP: 150, stepBtn: 0.1 })}
-            ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
-            ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
-            ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
-          </div>
-        ` : ''}
+          `;
 
-        <div class="sec-head">System Actions</div>
-        <div class="actions-row-5">
-          ${systemActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
-        </div>
+          const hwBody = `
+            <div class="sliders-grid-3">
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Size</span><span class="slider-val green" data-fmt="kwh">${battCap.toFixed(0)} kWh</span></div><input type="range" min="10" max="150" step="1" value="${battCap}" data-slider="battery_capacity" /></div>
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red" data-fmt="pct">${minSoc.toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${minSoc}" data-slider="min_target_soc" /></div>
+              ${hasMaxGridSoc ? `<div class="ctrl-box" data-tip="Maximum SoC for normal grid charging. Solar PV and plunge/negative prices (≤0p) still unlock 100% automatically."><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan" data-fmt="pct">${maxGridSoc.toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${maxGridSoc}" data-slider="max_grid_charge_soc" /></div>` : ''}
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
+              ${hasExportRate ? `<div class="ctrl-box" data-tip="Maximum inverter battery export / discharge power (e.g. DNO G98 3.6 kW or G99 limit). Set to 0.0 kW to disable voluntary battery export."><div class="slider-top"><span class="ctrl-label">Max Export Rate</span><span class="slider-val purple" data-fmt="kw">${exportRate.toFixed(1)} kW</span></div><input type="range" min="0" max="30" step="0.1" value="${exportRate}" data-slider="max_export_rate" /></div>` : ''}
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
+            </div>
+          `;
 
-        ${this._renderAdapterLogDrawer(null)}
+          const learnBody = `
+            <div class="ctrl-grid-3">
+              <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
+                <div class="stat-label">LEARNED USABLE CAPACITY</div>
+                <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
+                <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
+              </div>
+              <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+                <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
+                <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
+                <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+              </div>
+              ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
+                <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
+                <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
+              </div>` : ''}
+            </div>
+            ${this._renderBatteryLearningDrawer(true)}
+          `;
+
+          const econBody = `
+            <div class="sliders-grid-3">
+              ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
+              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
+              ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
+              <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
+            </div>
+          `;
+
+          const flexBody = `
+            <div class="ctrl-grid-3">
+              ${hasAutoJoinSw ? `<div class="toggle-card ${autoJoinOn ? 'on-green' : ''}" data-toggle="flex_auto_join_octoplus" data-tip="Automatically enrolls eligible BottlecapDave Octoplus Power Up and Power Down sessions (skips 0-point sessions and any session overlapping an active Axle VPP window).">
+                <div><div class="ctrl-title">Auto-Join Octoplus Events</div><div class="ctrl-sub">${autoJoinOn ? 'Enrolling eligible sessions automatically' : 'Manual Join (one-tap on Agenda)'}</div></div>
+                <div class="switch ${autoJoinOn ? 'checked' : ''}"></div>
+              </div>` : ''}
+              ${hasFlexBonus ? `<div class="ctrl-box" data-tip="Fallback export bonus (p/kWh) used for Axle VPP (default 100p = £1/kWh) or Power Down sessions without published Octopoints."><div class="slider-top"><span class="ctrl-label">Flexibility Export Bonus</span><span class="slider-val amber" data-fmt="p">${flexBonusP.toFixed(0)}p/kWh</span></div><input type="range" min="0" max="400" step="5" value="${flexBonusP}" data-slider="flex_export_bonus_p" /></div>` : ''}
+              <div class="stat-tile">
+                <div class="stat-label">AXLE ENERGY VPP</div>
+                <div class="stat-val ${flexProv.axle_enabled ? 'green' : 'cyan'}">${flexProv.axle_enabled ? (flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch') : 'Disabled'}</div>
+                <div class="stat-sub">${flexProv.axle_error ? this._escHtml(flexProv.axle_error) : (flexProv.axle_enabled ? `Status: <strong>${this._escHtml(flexProv.axle_status || 'Connected')}</strong>` : 'Enable in Configure → Tariffs &amp; Forecasts')}</div>
+              </div>
+            </div>
+          `;
+
+          const tariffBody = `
+            ${!isCustomTariff && hasManualOvrSwitch ? `
+              <div class="ctrl-grid-3" style="margin-bottom:${showManualRateSteppers ? '10px' : '0'};">
+                <div class="toggle-card ${manualOvrOn ? 'on-amber' : ''}" data-toggle="manual_rate_override" data-tip="Normally OFF so GridIQ uses your live account tariff sensors or regional tariff API. Switch ON only if you want to manually override active ToU/flat prices.">
+                  <div><div class="ctrl-title">Manual Active Rate Override</div><div class="ctrl-sub">${manualOvrOn ? 'Manual override ON — editing active prices below' : activeSrcSummary}</div></div>
+                  <div class="switch ${manualOvrOn ? 'checked' : ''}"></div>
+                </div>
+              </div>
+            ` : ''}
+            ${showManualRateSteppers ? `
+              <div class="sliders-grid-3">
+                ${this._renderPenceStepper({ key: 'peak_buy_price', label: 'Peak Buy Price', valueGbp: peakBuy, colorClass: 'red', unit: '/kWh', maxP: 150, stepBtn: 0.1 })}
+                ${this._renderPenceStepper({ key: 'offpeak_buy_price', label: 'Off-Peak Buy Price', valueGbp: offpeakBuy, colorClass: 'blue', unit: '/kWh', maxP: 50, stepBtn: 0.1 })}
+                ${this._renderPenceStepper({ key: 'flat_export_price', label: 'Flat Export Rebate', valueGbp: flatExp, colorClass: 'amber', unit: '/kWh', maxP: 100, stepBtn: 0.5 })}
+                ${this._renderPenceStepper({ key: 'standing_charge', label: 'Standing Charge', valueGbp: standing, colorClass: '', unit: '/d', maxP: 200, stepBtn: 0.5 })}
+              </div>
+            ` : ''}
+          `;
+
+          const sysBody = `
+            <div class="actions-row-5">
+              ${systemActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
+            </div>
+            ${this._renderAdapterLogDrawer(null)}
+          `;
+
+          return [
+            wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
+            wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
+            wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
+            wrapAcc('flexibility', 'Grid Flexibility &amp; VPP', flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || flexProv.axle_enabled) ? 'ok' : ''),
+            wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
+            wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, hasAcConflict ? 'warn' : 'ok'),
+          ].join('');
+        })()}
       `;
     }
 
@@ -4567,6 +5066,28 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-action="toggle-pace-drawer"]').forEach((btn) => btn.addEventListener('click', () => {
         this._paceDrawerOpen = !this._paceDrawerOpen;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-action="toggle-flex-drawer"]').forEach((btn) => btn.addEventListener('click', () => {
+        const flex = this._getFlexibilitySnapshot();
+        const curOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : (Array.isArray(flex.events) && flex.events.length > 0);
+        this._flexDrawerOpen = !curOpen;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-flex-refresh]').forEach((btn) => btn.addEventListener('click', () => {
+        this._fetchFlexibility(true);
+      }));
+      bodyEl.querySelectorAll('[data-flex-join]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._joinFlexibilityEvent(btn.dataset.flexJoin);
+      }));
+      bodyEl.querySelectorAll('[data-ctrl-sec]').forEach((btn) => btn.addEventListener('click', () => {
+        const k = btn.dataset.ctrlSec;
+        this._ctrlSections[k] = !this._ctrlSections[k];
+        if (k === 'learning' && this._ctrlSections[k]) this._fetchBatteryLearning(true);
+        if (k === 'flexibility' && this._ctrlSections[k]) this._fetchFlexibility(false);
         this._lastWatchedSig = '';
         this._render();
       }));

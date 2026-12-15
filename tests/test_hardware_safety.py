@@ -2193,3 +2193,363 @@ def test_cold_start_battery_soc_recovery_triggers_oneshot_sync(fake_hass: Any) -
     coord._handle_battery_soc_ready(ev_ok)
     assert len(fake_hass._tasks) == 1
     fake_hass._tasks[0].close()
+
+
+# =============================================================================
+# 11. V0.8.0-BETA.4: GRID FLEXIBILITY (OCTOPUS POWER UP/DOWN & AXLE VPP)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_flexibility_octopus_auto_join_and_zero_point_guard(fake_hass: Any) -> None:
+    """Auto-join enrolls paid BottlecapDave Power Down events and skips 0-point sessions."""
+    from custom_components.gridiq.const import CONF_POWER_DOWN_CALENDAR
+    from custom_components.gridiq.engines.flexibility import (
+        async_auto_join_octoplus_events,
+        collect_all_flexibility_events,
+    )
+
+    now = datetime.datetime(2026, 12, 15, 14, 0, 0)
+    ev_eid = "event.octopus_energy_a_12345_octoplus_power_down_events"
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_down", "off")
+    fake_hass.states.set(
+        ev_eid,
+        "2026-12-15T12:00:00+00:00",
+        {
+            "available_events": [
+                {
+                    "code": "PD-PAID-1",
+                    "start": "2026-12-15T17:00:00",
+                    "end": "2026-12-15T18:00:00",
+                    "octopoints_per_kwh": 1200,
+                },
+                {
+                    "code": "PD-ZERO-2",
+                    "start": "2026-12-15T19:00:00",
+                    "end": "2026-12-15T20:00:00",
+                    "octopoints_per_kwh": 0,
+                },
+            ],
+            "joined_events": [],
+        },
+    )
+
+    join_calls: list[dict[str, Any]] = []
+
+    async def _fake_join(call_data: dict[str, Any]) -> dict[str, Any]:
+        join_calls.append(dict(call_data))
+        return {"success": True}
+
+    fake_hass.services.async_register(
+        "octopus_energy", "join_octoplus_power_down_session_event", _fake_join
+    )
+
+    coord = _make_coordinator(
+        fake_hass, {CONF_POWER_DOWN_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_down"}
+    )
+
+    assert coord.controls["flex_auto_join_octoplus"] is False
+    assert await async_auto_join_octoplus_events(coord) == 0
+    assert len(join_calls) == 0
+
+    coord.controls["flex_auto_join_octoplus"] = True
+    joined = await async_auto_join_octoplus_events(coord)
+    assert joined == 1
+    assert len(join_calls) == 1
+    assert join_calls[0]["event_code"] == "PD-PAID-1"
+
+    evs = collect_all_flexibility_events(coord, now=now)
+    paid = next(e for e in evs if e.event_code == "PD-PAID-1")
+    zero = next(e for e in evs if e.event_code == "PD-ZERO-2")
+    assert paid.joined is True
+    assert paid.reward_p_per_kwh == 150.0
+    assert zero.joined is False
+
+
+@pytest.mark.asyncio
+async def test_flexibility_axle_vpp_short_notice_dp_precharge_and_self_dispatch(
+    fake_hass: Any,
+) -> None:
+    """Short-notice Axle Self-Dispatch event unlocks DP pre-charging and exports during window."""
+    from custom_components.gridiq.const import (
+        AXLE_MODE_SELF_DISPATCH,
+        CONF_AXLE_DISPATCH_MODE,
+        CONF_AXLE_EVENT_ENTITY,
+        CONF_ENABLE_AXLE_VPP,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        get_active_power_down_event,
+        get_effective_flexibility_events,
+    )
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    now = datetime.datetime(2026, 12, 15, 15, 0, 0)
+    fake_hass.states.set(
+        "sensor.axle_vpp_event",
+        "2026-12-15T17:00:00",
+        {
+            "start_time": "2026-12-15T17:00:00",
+            "end_time": "2026-12-15T18:00:00",
+            "import_export": "export",
+            "updated_at": "2026-12-15T14:55:00",
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_AXLE_VPP: True,
+            CONF_AXLE_DISPATCH_MODE: AXLE_MODE_SELF_DISPATCH,
+            CONF_AXLE_EVENT_ENTITY: "sensor.axle_vpp_event",
+        },
+    )
+    coord.controls["flex_export_bonus_p"] = 100.0
+
+    eff_events = get_effective_flexibility_events(coord, now=now)
+    assert len(eff_events) == 1
+    assert eff_events[0].short_notice is True
+    assert eff_events[0].reward_p_per_kwh == 100.0
+    assert get_active_power_down_event(coord, now=datetime.datetime(2026, 12, 15, 17, 15, 0)) is not None
+
+    spec = {
+        "pairing_id": "test_flex",
+        "label": "Test Flex",
+        "short_label": "Test",
+        "supplier": "Test",
+        "region": "B",
+        "import_p": [25.0] * 96,
+        "export_p": [15.0] * 96,
+        "standing_charge_p": 50.0,
+        "offpeak_mask": [False] * 96,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "manual",
+        "export_source": "manual",
+        "import_is_dynamic": False,
+        "export_is_dynamic": False,
+        "supports_smart_slots": False,
+        "forecast_slots_count": 0,
+    }
+    bonus_96 = [0.0] * 96
+    down_96 = [False] * 96
+    lbl_96 = [""] * 96
+    for s_idx in (34, 35):
+        bonus_96[s_idx] = 100.0
+        down_96[s_idx] = True
+        lbl_96[s_idx] = "Axle VPP Export"
+
+    res = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=datetime.datetime(2026, 12, 15, 0, 0, 0),
+        midnight_start_kwh=10.0,
+        live_start_kwh=10.0,
+        battery_capacity_kwh=50.0,
+        floor_kwh=10.0,
+        max_grid_charge_kwh=47.5,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.85,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.2] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=30,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[{"has_data": False}] * 48,
+        flex_export_bonus_p_horizon=bonus_96,
+        flex_power_down_mask=down_96,
+        flex_event_labels=lbl_96,
+    )
+    pre_charge_kw = sum(res["charge_sched"][i][1] for i in range(30, 34))
+    event_export_kw = sum(abs(res["export_sched"][i][1]) for i in (34, 35))
+    assert pre_charge_kw > 0.0
+    assert event_export_kw > 0.0
+    assert res["plan"][34]["window_type"] == "power_down"
+
+
+@pytest.mark.asyncio
+async def test_flexibility_axle_events_only_yields_writes_and_mutes_conflict_monitor(
+    fake_hass: Any,
+) -> None:
+    """Axle Events-Only mode pauses all inverter writes and suppresses conflict alerts during yield window."""
+    from custom_components.gridiq.const import (
+        AXLE_MODE_EVENTS_ONLY,
+        CONF_AXLE_DISPATCH_MODE,
+        CONF_AXLE_EVENT_ENTITY,
+        CONF_ENABLE_AXLE_VPP,
+    )
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_MIN_SOC_ENTITY: "number.gen_min_soc",
+        CONF_WORK_MODE_ENTITY: "select.gen_work_mode",
+        CONF_ENABLE_AXLE_VPP: True,
+        CONF_AXLE_DISPATCH_MODE: AXLE_MODE_EVENTS_ONLY,
+        CONF_AXLE_EVENT_ENTITY: "sensor.axle_vpp_event",
+    }
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    ev_start = now - datetime.timedelta(minutes=2)
+    ev_end = now + datetime.timedelta(minutes=58)
+
+    fake_hass.states.set("sensor.batt_soc", "85")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gen_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set("select.gen_work_mode", "Self Use", {"options": ["Self Use", "Force Discharge"]})
+    fake_hass.states.set(
+        "sensor.axle_vpp_event",
+        ev_start.isoformat(),
+        {
+            "start_time": ev_start.isoformat(),
+            "end_time": ev_end.isoformat(),
+            "import_export": "export",
+        },
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    fake_hass.services.calls.clear()
+    await async_execute_dispatch(coord)
+
+    assert len(fake_hass.services.calls) == 0
+    assert coord.data["target_export_attrs"]["decision_reason_code"] == "vpp_yield_paused"
+
+    mon = AdapterConflictMonitor(coord)
+    assert mon._is_adapter_guard_suppressed("inverter") is True
+
+
+@pytest.mark.asyncio
+async def test_flexibility_overlap_guard_suppresses_octopus_and_notes_baseline(
+    fake_hass: Any,
+) -> None:
+    """Overlapping Octopus session is never auto-joined and surfaces a 10-weekday baseline payout note."""
+    from custom_components.gridiq.const import (
+        AXLE_MODE_SELF_DISPATCH,
+        CONF_AXLE_DISPATCH_MODE,
+        CONF_AXLE_EVENT_ENTITY,
+        CONF_ENABLE_AXLE_VPP,
+        CONF_POWER_DOWN_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_auto_join_octoplus_events,
+        collect_all_flexibility_events,
+    )
+
+    now = datetime.datetime(2026, 12, 15, 14, 0, 0)
+    fake_hass.states.set(
+        "sensor.axle_vpp_event",
+        "2026-12-15T17:00:00",
+        {
+            "start_time": "2026-12-15T17:00:00",
+            "end_time": "2026-12-15T18:00:00",
+            "import_export": "export",
+        },
+    )
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_down", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_down_events",
+        "2026-12-15T13:00:00+00:00",
+        {
+            "available_events": [
+                {
+                    "code": "PD-CLASH-200",
+                    "start": "2026-12-15T17:00:00",
+                    "end": "2026-12-15T18:00:00",
+                    "octopoints_per_kwh": 1600,
+                }
+            ]
+        },
+    )
+
+    join_calls: list[dict[str, Any]] = []
+    fake_hass.services.async_register(
+        "octopus_energy",
+        "join_octoplus_power_down_session_event",
+        lambda d: join_calls.append(d),
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_AXLE_VPP: True,
+            CONF_AXLE_DISPATCH_MODE: AXLE_MODE_SELF_DISPATCH,
+            CONF_AXLE_EVENT_ENTITY: "sensor.axle_vpp_event",
+            CONF_POWER_DOWN_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_down",
+        },
+    )
+    coord.controls["flex_auto_join_octoplus"] = True
+    coord.controls["flex_export_bonus_p"] = 100.0
+
+    assert await async_auto_join_octoplus_events(coord) == 0
+    assert len(join_calls) == 0
+
+    evs = collect_all_flexibility_events(coord, now=now)
+    octo = next(e for e in evs if e.provider == "octopus")
+    assert octo.suppressed_by_overlap is True
+    assert octo.can_join is False
+    assert "10-weekday" in octo.overlap_note
+    assert "200p/kWh" in octo.overlap_note
+
+
+def test_config_flow_axle_vpp_toggle_and_octopus_flex_discovery(fake_hass: Any) -> None:
+    """Tariffs schema reveals Axle API fields only when toggled ON, and Octopus discovery finds Power Down & Points."""
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_AXLE_API_TOKEN,
+        CONF_AXLE_DISPATCH_MODE,
+        CONF_ENABLE_AXLE_VPP,
+        CONF_FREE_ENERGY_CALENDAR,
+        CONF_OCTOPLUS_POINTS_ENTITY,
+        CONF_POWER_DOWN_CALENDAR,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        discover_octopus_energy_entities,
+    )
+
+    keys_off = {k.schema for k in _tariffs_schema({CONF_ENABLE_AXLE_VPP: False}).schema}
+    assert CONF_ENABLE_AXLE_VPP in keys_off
+    assert CONF_POWER_DOWN_CALENDAR in keys_off
+    assert CONF_OCTOPLUS_POINTS_ENTITY in keys_off
+    assert CONF_AXLE_API_TOKEN not in keys_off
+    assert CONF_AXLE_DISPATCH_MODE not in keys_off
+
+    keys_on = {k.schema for k in _tariffs_schema({CONF_ENABLE_AXLE_VPP: True}).schema}
+    assert CONF_AXLE_API_TOKEN in keys_on
+    assert CONF_AXLE_DISPATCH_MODE in keys_on
+
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_up", "off")
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_down", "off")
+    fake_hass._entity_registry.entities["sensor.octopus_energy_a_12345_octoplus_points"] = (
+        RegistryEntry(
+            entity_id="sensor.octopus_energy_a_12345_octoplus_points",
+            platform="octopus_energy",
+            unique_id="octo_pts",
+        )
+    )
+    fake_hass.states.set("sensor.octopus_energy_a_12345_octoplus_points", "4800")
+
+    found = discover_octopus_energy_entities(fake_hass)
+    assert found[CONF_FREE_ENERGY_CALENDAR] == "calendar.octopus_energy_a_12345_octoplus_power_up"
+    assert found[CONF_POWER_DOWN_CALENDAR] == "calendar.octopus_energy_a_12345_octoplus_power_down"
+    assert found[CONF_OCTOPLUS_POINTS_ENTITY] == "sensor.octopus_energy_a_12345_octoplus_points"

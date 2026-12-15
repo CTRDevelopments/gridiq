@@ -163,6 +163,10 @@ def _install_ha_stubs_if_needed() -> None:
         )
         context: Any = None
 
+        @property
+        def name(self) -> str:
+            return str(self.attributes.get("friendly_name") or self.entity_id)
+
     class Context:
         def __init__(
             self,
@@ -355,6 +359,8 @@ def _install_ha_stubs_if_needed() -> None:
         "SelectSelectorMode",
         "BooleanSelector",
         "TextSelector",
+        "TextSelectorConfig",
+        "TextSelectorType",
         "NumberSelector",
         "NumberSelectorConfig",
         "NumberSelectorMode",
@@ -374,6 +380,8 @@ def _install_ha_stubs_if_needed() -> None:
                 },
             ),
         )
+    sel_mod.TextSelectorType.PASSWORD = "password"
+    sel_mod.TextSelectorType.TEXT = "text"
     sys.modules["homeassistant.helpers.selector"] = sel_mod
 
     aio_mod = types.ModuleType("homeassistant.helpers.aiohttp_client")
@@ -450,6 +458,11 @@ class FakeServices:
             ("mqtt", "publish"),
         }
         self.on_call: Any = None
+        self._handlers: dict[tuple[str, str], Any] = {}
+
+    def async_register(self, domain: str, service: str, handler: Any, schema: Any = None) -> None:
+        self._available.add((domain, service))
+        self._handlers[(domain, service)] = handler
 
     def set_available(self, domain: str, service: str, available: bool) -> None:
         if available:
@@ -467,9 +480,19 @@ class FakeServices:
         service_data: dict[str, Any] | None = None,
         blocking: bool = False,
         return_response: bool = False,
+        target: dict[str, Any] | None = None,
     ) -> Any:
+        import inspect
         payload = dict(service_data or {})
+        if target and "entity_id" in target and "entity_id" not in payload:
+            payload["entity_id"] = target["entity_id"]
         self.calls.append((domain, service, payload))
+        handler = self._handlers.get((domain, service))
+        if callable(handler):
+            res = handler(payload)
+            if inspect.isawaitable(res):
+                return await res
+            return res
         if callable(self.on_call):
             return self.on_call(domain, service, payload)
         return None

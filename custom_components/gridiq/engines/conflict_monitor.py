@@ -397,6 +397,9 @@ class AdapterConflictMonitor:
                 return True
             if str(controls.get("ess_mode", "Auto")) != "Auto":
                 return True
+            from .flexibility import get_active_vpp_yield_event
+            if get_active_vpp_yield_event(self._coordinator) is not None:
+                return True
             return False
 
         if adapter == "ev":

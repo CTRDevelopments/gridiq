@@ -85,6 +85,8 @@ from ..const import (
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_SWITCH_POSITION,
@@ -933,6 +935,32 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
     if cal_candidates:
         cal_candidates.sort(key=lambda item: item[0], reverse=True)
         discovered[CONF_FREE_ENERGY_CALENDAR] = cal_candidates[0][1]
+
+    pd_candidates: list[tuple[int, str]] = []
+    for st in hass.states.async_all("calendar"):
+        blob = f"{st.entity_id} {st.name or ''}".lower()
+        score = 0
+        if "octoplus_power_down" in blob or "power_down" in blob or "power down" in blob:
+            score += 45
+        if "saving_session" in blob or "saving session" in blob:
+            score += 30
+        if score > 0:
+            if "octopus" in blob:
+                score += 10
+            pd_candidates.append((score, st.entity_id))
+    if pd_candidates:
+        pd_candidates.sort(key=lambda item: item[0], reverse=True)
+        discovered[CONF_POWER_DOWN_CALENDAR] = pd_candidates[0][1]
+
+    if candidates:
+        pts_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("octoplus_points", "octopoints"),
+            prefer=("octoplus_points", "octopus"),
+        )
+        if pts_eid:
+            discovered[CONF_OCTOPLUS_POINTS_ENTITY] = pts_eid
 
     return discovered
 

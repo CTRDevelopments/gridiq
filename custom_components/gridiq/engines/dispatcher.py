@@ -42,6 +42,12 @@ from .battery_learner import (
     get_effective_split_efficiencies,
     interpolate_grid_kw,
 )
+from .flexibility import (
+    VPP_YIELD_POST_BUFFER_MIN,
+    get_active_power_down_event,
+    get_active_power_up_event,
+    get_active_vpp_yield_event,
+)
 from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
@@ -1290,6 +1296,35 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 break
 
     # -------------------------------------------------------------------------
+    # BRANCH 0C: AXLE VPP EVENTS-ONLY YIELD GUARD (ZERO INVERTER WRITES)
+    # -------------------------------------------------------------------------
+    vpp_yield_ev = get_active_vpp_yield_event(coordinator, now=now)
+    if vpp_yield_ev is not None:
+        resume_at = (vpp_yield_ev.end + datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)).strftime("%H:%M")
+        summary = (
+            f"Yielding inverter control to {vpp_yield_ev.label} "
+            f"({vpp_yield_ev.start.strftime('%H:%M')}–{vpp_yield_ev.end.strftime('%H:%M')}) — "
+            f"writes paused & conflict alerts muted until {resume_at}."
+        )
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = {
+            "last_calculated": str(now),
+            "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Auto",
+            "active_strategy_mode": active_strategy,
+            "export_mode": "VPP Yield (Events Only)",
+            "grid_connection_mode": "Yielding to VPP",
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "hardware_applied": True,
+            "decision_reason_code": "vpp_yield_paused",
+            "decision_summary": summary,
+            "debug_status": summary,
+        }
+        return
+
+    # -------------------------------------------------------------------------
     # BRANCH 1: FORCE CHARGE & SMART-SLOT GUARDRAILS (ALWAYS ON-GRID)
     # -------------------------------------------------------------------------
     sessions = extract_free_energy_sessions(coordinator)
@@ -1298,17 +1333,23 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     free_start_dt = None
     free_end_dt = None
 
-    for st_dt, et_dt in sessions:
-        if st_dt.date() == today_date and et_dt > now:
-            if st_dt <= now < et_dt:
-                is_in_free_window = True
-                free_start_dt = st_dt
-                free_end_dt = et_dt
-                break
-            if now < st_dt and (free_start_dt is None or st_dt < free_start_dt):
-                is_pre_free_window = True
-                free_start_dt = st_dt
-                free_end_dt = et_dt
+    active_flex_up = get_active_power_up_event(coordinator, now=now)
+    if active_flex_up is not None:
+        is_in_free_window = True
+        free_start_dt = active_flex_up.start
+        free_end_dt = active_flex_up.end
+    else:
+        for st_dt, et_dt in sessions:
+            if st_dt.date() == today_date and et_dt > now:
+                if st_dt <= now < et_dt:
+                    is_in_free_window = True
+                    free_start_dt = st_dt
+                    free_end_dt = et_dt
+                    break
+                if now < st_dt and (free_start_dt is None or st_dt < free_start_dt):
+                    is_pre_free_window = True
+                    free_start_dt = st_dt
+                    free_end_dt = et_dt
 
     is_native_offpeak, active_offpeak_span, next_native_offpeak = _get_tariff_offpeak_span(
         coordinator, now
@@ -1455,6 +1496,74 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             }
 
         coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        )
+        if from_offgrid:
+            coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+        return
+
+    # 1A-Export: Active Grid Flexibility Power Down / Axle Self-Dispatch Export Window
+    active_flex_down = get_active_power_down_event(coordinator, now=now)
+    if active_flex_down is not None and not is_ev_actively_charging and not is_phase_overloaded:
+        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+            coordinator, VEBUS_ON_GRID, f"Flexibility Export: {active_flex_down.label}"
+        )
+        vebus_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for {active_flex_down.label}."
+            if not vebus_ok
+            else ""
+        )
+        flex_end_lbl = active_flex_down.end.strftime("%H:%M")
+        if current_soc_pct <= hw_min_soc_pct:
+            flex_exp_kw = 0.0
+            summary = (
+                f"On-Grid, {active_flex_down.label} active until {flex_end_lbl} — "
+                f"battery at hardware reserve ({current_soc_pct:.1f}% ≤ {hw_min_soc_pct:.0f}%)."
+            )
+            intent = InverterIntent(
+                intent=InverterIntentType.SELF_USE,
+                target_power_kw=None,
+                target_soc_pct=hw_min_soc_pct,
+                reason=summary,
+                **restore_kw,
+            )
+            export_mode_lbl = "Flexibility Export (At Floor)"
+        else:
+            flex_exp_kw = round(min(max_export_rate_kw, eff_max_exp_kw_now), 2)
+            summary = (
+                f"On-Grid, {active_flex_down.label} (+{active_flex_down.reward_p_per_kwh:.0f}p/kWh) — "
+                f"exporting {flex_exp_kw:.1f} kW until {flex_end_lbl} (floor {hw_min_soc_pct:.0f}%)."
+            )
+            intent = InverterIntent(
+                intent=InverterIntentType.FORCE_EXPORT,
+                target_power_kw=flex_exp_kw,
+                target_soc_pct=hw_min_soc_pct,
+                reason=summary,
+                **restore_kw,
+            )
+            export_mode_lbl = "Flexibility Export"
+        outcome = await _dispatch_inverter_intent(
+            coordinator,
+            intent,
+            signed_export_kw=flex_exp_kw,
+            min_soc_pct=hw_min_soc_pct,
+        )
+        attrs = {
+            "last_calculated": str(now),
+            "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
+            "ess_mode": "Auto",
+            "debug_status": summary,
+            "active_strategy_mode": active_strategy,
+            "export_mode": export_mode_lbl,
+            "grid_connection_mode": "On-Grid",
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "flex_event_label": active_flex_down.label,
+            "flex_bonus_p_per_kwh": active_flex_down.reward_p_per_kwh,
+        }
+        coordinator.data["target_export_kw"] = flex_exp_kw
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
             attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
         )

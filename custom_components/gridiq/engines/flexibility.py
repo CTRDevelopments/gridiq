@@ -1,0 +1,792 @@
+"""Provider-agnostic Grid Flexibility & VPP engine (Octopus Power Up/Down + Axle VPP)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import datetime
+import json
+import logging
+from typing import TYPE_CHECKING, Any
+
+import aiohttp
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util import dt as dt_util
+
+from ..const import (
+    AXLE_MODE_EVENTS_ONLY,
+    AXLE_MODE_SELF_DISPATCH,
+    AXLE_VPP_API_URL,
+    CONF_AXLE_API_TOKEN,
+    CONF_AXLE_DISPATCH_MODE,
+    CONF_AXLE_EVENT_ENTITY,
+    CONF_ENABLE_AXLE_VPP,
+    CONF_FREE_ENERGY_CALENDAR,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
+    DEFAULT_FLEX_EXPORT_BONUS_P,
+    OCTOPOINTS_PER_GBP,
+)
+from .helpers import parse_local_naive
+
+if TYPE_CHECKING:
+    from ..coordinator import GridIQCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+VPP_YIELD_PRE_BUFFER_MIN = 5
+VPP_YIELD_POST_BUFFER_MIN = 30
+SHORT_NOTICE_HORIZON_HRS = 4.0
+
+_JOIN_SERVICE_POWER_DOWN = "join_octoplus_power_down_session_event"
+_JOIN_SERVICE_POWER_UP = "join_octoplus_weekend_happy_hour_event"
+_JOIN_SERVICE_LEGACY_SAVING = "join_octoplus_saving_session_event"
+
+
+@dataclass
+class FlexibilityEvent:
+    """Normalized grid flexibility event (Octopus Power Up/Down, Axle VPP, or generic calendar)."""
+
+    event_id: str
+    provider: str  # "octopus" | "axle" | "calendar"
+    direction: str  # "power_up" | "power_down"
+    start: datetime.datetime  # local naive
+    end: datetime.datetime  # local naive
+    joined: bool = True
+    can_join: bool = False
+    event_code: str = ""
+    target_entity: str = ""
+    join_service: str = ""
+    reward_p_per_kwh: float = 0.0
+    octopoints_per_kwh: float | None = None
+    dispatch_mode: str = AXLE_MODE_SELF_DISPATCH
+    label: str = ""
+    short_notice: bool = False
+    suppressed_by_overlap: bool = False
+    overlap_note: str = ""
+
+    def overlaps(self, other: FlexibilityEvent) -> bool:
+        """Return True if two events overlap in time."""
+        return self.start < other.end and other.start < self.end
+
+    def to_dict(self, now: datetime.datetime) -> dict[str, Any]:
+        """Serialize for WebSocket / Lovelace dashboard display."""
+        if self.start <= now < self.end:
+            status = "active"
+        elif now >= self.end:
+            status = "ended"
+        else:
+            status = "upcoming"
+        return {
+            "event_id": self.event_id,
+            "provider": self.provider,
+            "direction": self.direction,
+            "start": self.start.isoformat(),
+            "end": self.end.isoformat(),
+            "start_ms": int(self.start.timestamp() * 1000),
+            "end_ms": int(self.end.timestamp() * 1000),
+            "start_hm": self.start.strftime("%H:%M"),
+            "end_hm": self.end.strftime("%H:%M"),
+            "day_label": (
+                "Today"
+                if self.start.date() == now.date()
+                else (
+                    "Tomorrow"
+                    if self.start.date() == (now.date() + datetime.timedelta(days=1))
+                    else self.start.strftime("%a %d %b")
+                )
+            ),
+            "status": status,
+            "joined": bool(self.joined),
+            "can_join": bool(self.can_join and not self.joined and not self.suppressed_by_overlap),
+            "event_code": self.event_code,
+            "target_entity": self.target_entity,
+            "join_service": self.join_service,
+            "reward_p_per_kwh": round(float(self.reward_p_per_kwh), 1),
+            "octopoints_per_kwh": (
+                round(float(self.octopoints_per_kwh), 0)
+                if self.octopoints_per_kwh is not None
+                else None
+            ),
+            "dispatch_mode": self.dispatch_mode,
+            "label": self.label,
+            "short_notice": bool(self.short_notice),
+            "suppressed_by_overlap": bool(self.suppressed_by_overlap),
+            "overlap_note": self.overlap_note,
+        }
+
+
+def _safe_float(val: Any) -> float | None:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return None
+
+
+def _coerce_list(raw: Any) -> list[Any]:
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    return list(raw) if isinstance(raw, list) else []
+
+
+def _extract_octopoints_per_kwh(item: dict[str, Any]) -> float | None:
+    for key in ("octopoints_per_kwh", "octopoints", "points_per_kwh", "points"):
+        v = _safe_float(item.get(key))
+        if v is not None and v >= 0.0:
+            return v
+    return None
+
+
+def _discover_companion_event_eids(
+    coordinator: GridIQCoordinator, cal_eid: str | None, direction: str
+) -> list[str]:
+    found: list[str] = []
+    if cal_eid and cal_eid.startswith("calendar."):
+        base = cal_eid[len("calendar.") :]
+        candidates = [f"event.{base}_events", f"event.{base}"]
+        if "octoplus_free_electricity_session" in base:
+            candidates.append(
+                f"event.{base.replace('octoplus_free_electricity_session', 'octoplus_power_up')}_events"
+            )
+        if "octoplus_saving_sessions" in base:
+            candidates.append(
+                f"event.{base.replace('octoplus_saving_sessions', 'octoplus_power_down')}_events"
+            )
+        for cand in candidates:
+            if coordinator.hass.states.get(cand) is not None and cand not in found:
+                found.append(cand)
+
+    target_tokens = (
+        ("octoplus_power_up", "free_electricity_session")
+        if direction == "power_up"
+        else ("octoplus_power_down", "saving_sessions")
+    )
+    for st in coordinator.hass.states.async_all("event"):
+        eid = st.entity_id
+        low = eid.lower()
+        if "octopus_energy" in low and any(tok in low for tok in target_tokens):
+            if eid not in found:
+                found.append(eid)
+    return found
+
+
+def _get_default_bonus_p(coordinator: GridIQCoordinator) -> float:
+    return max(
+        0.0,
+        float(
+            coordinator.controls.get("flex_export_bonus_p", DEFAULT_FLEX_EXPORT_BONUS_P)
+        ),
+    )
+
+
+def _get_axle_dispatch_mode(coordinator: GridIQCoordinator) -> str:
+    raw = str(
+        coordinator.config.get(CONF_AXLE_DISPATCH_MODE) or AXLE_MODE_SELF_DISPATCH
+    ).strip().lower()
+    return AXLE_MODE_EVENTS_ONLY if raw == AXLE_MODE_EVENTS_ONLY else AXLE_MODE_SELF_DISPATCH
+
+
+def _is_axle_opted_out(payload: dict[str, Any]) -> bool:
+    for key in ("opted_out", "is_opted_out", "cancelled", "declined"):
+        val = payload.get(key)
+        if isinstance(val, bool) and val:
+            return True
+        if isinstance(val, str) and val.strip().lower() in ("true", "yes", "1"):
+            return True
+    return False
+
+
+def _parse_axle_payload(
+    payload: dict[str, Any],
+    *,
+    dispatch_mode: str,
+    default_bonus_p: float,
+    now: datetime.datetime,
+) -> FlexibilityEvent | None:
+    if not isinstance(payload, dict) or not payload:
+        return None
+    if _is_axle_opted_out(payload):
+        return None
+
+    st = parse_local_naive(payload.get("start_time") or payload.get("start"))
+    et = parse_local_naive(payload.get("end_time") or payload.get("end"))
+    if st is None or et is None or st >= et:
+        return None
+
+    raw_dir = str(
+        payload.get("import_export") or payload.get("direction") or "export"
+    ).strip().lower()
+    is_import = raw_dir in ("import", "charge", "power_up", "turn_up")
+    direction = "power_up" if is_import else "power_down"
+
+    updated_at = parse_local_naive(payload.get("updated_at"))
+    lead_hrs = (
+        (st - updated_at).total_seconds() / 3600.0
+        if updated_at is not None
+        else (st - now).total_seconds() / 3600.0
+    )
+    short_notice = 0.0 <= lead_hrs <= SHORT_NOTICE_HORIZON_HRS
+
+    label = (
+        "Axle VPP Import"
+        if is_import
+        else (
+            "Axle VPP Export (Events Only)"
+            if dispatch_mode == AXLE_MODE_EVENTS_ONLY
+            else "Axle VPP Export"
+        )
+    )
+    ev_id = f"axle:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
+    return FlexibilityEvent(
+        event_id=ev_id,
+        provider="axle",
+        direction=direction,
+        start=st,
+        end=et,
+        joined=True,
+        can_join=False,
+        reward_p_per_kwh=0.0 if is_import else default_bonus_p,
+        dispatch_mode=dispatch_mode,
+        label=label,
+        short_notice=short_notice,
+    )
+
+
+async def async_poll_axle_vpp(coordinator: GridIQCoordinator) -> bool:
+    """Poll Axle Energy VPP API when enabled with an API token. Returns True if event changed."""
+    cfg = coordinator.config
+    if not bool(cfg.get(CONF_ENABLE_AXLE_VPP, False)):
+        coordinator.data["axle_vpp_raw"] = None
+        coordinator.data["axle_vpp_status"] = "disabled"
+        coordinator.data["axle_vpp_error"] = ""
+        return False
+
+    raw_token = str(cfg.get(CONF_AXLE_API_TOKEN) or "").strip()
+    if raw_token.lower().startswith("bearer "):
+        raw_token = raw_token[7:].strip()
+
+    if not raw_token:
+        has_ent = bool(cfg.get(CONF_AXLE_EVENT_ENTITY))
+        coordinator.data["axle_vpp_status"] = "entity" if has_ent else "unconfigured"
+        coordinator.data["axle_vpp_error"] = ""
+        return False
+
+    prev_sig = coordinator.data.get("axle_vpp_sig")
+    session = async_get_clientsession(coordinator.hass)
+    headers = {
+        "Authorization": f"Bearer {raw_token}",
+        "Accept": "application/json",
+    }
+    try:
+        async with session.get(
+            AXLE_VPP_API_URL,
+            headers=headers,
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as resp:
+            if resp.status in (401, 403):
+                coordinator.data["axle_vpp_status"] = "auth_error"
+                coordinator.data["axle_vpp_error"] = (
+                    f"Axle API rejected token (HTTP {resp.status}) — verify token in Axle Account Settings."
+                )
+                _LOGGER.warning("GridIQ Axle VPP auth error (HTTP %s)", resp.status)
+                return False
+            if resp.status != 200:
+                coordinator.data["axle_vpp_status"] = "http_error"
+                coordinator.data["axle_vpp_error"] = f"Axle API returned HTTP {resp.status}"
+                _LOGGER.warning("GridIQ Axle VPP poll failed: HTTP %s", resp.status)
+                return False
+            body = await resp.json(content_type=None)
+    except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+        coordinator.data["axle_vpp_status"] = "error"
+        coordinator.data["axle_vpp_error"] = f"Axle API unreachable: {err}"
+        _LOGGER.debug("GridIQ Axle VPP poll error: %s", err)
+        return False
+
+    payload = body if isinstance(body, dict) else {}
+    coordinator.data["axle_vpp_raw"] = payload
+    coordinator.data["axle_vpp_last_poll"] = dt_util.now().replace(microsecond=0).isoformat()
+    coordinator.data["axle_vpp_error"] = ""
+    coordinator.data["axle_vpp_status"] = (
+        "event_scheduled" if payload.get("start_time") else "connected_idle"
+    )
+    new_sig = json.dumps(
+        {
+            "s": payload.get("start_time"),
+            "e": payload.get("end_time"),
+            "d": payload.get("import_export"),
+            "u": payload.get("updated_at"),
+            "o": _is_axle_opted_out(payload),
+        },
+        sort_keys=True,
+    )
+    coordinator.data["axle_vpp_sig"] = new_sig
+    return prev_sig is not None and new_sig != prev_sig
+
+
+def _collect_octopus_direction_events(
+    coordinator: GridIQCoordinator,
+    *,
+    cal_conf_key: str,
+    direction: str,
+    now: datetime.datetime,
+    default_bonus_p: float,
+) -> list[FlexibilityEvent]:
+    cal_eid = coordinator.get_entity_id(cal_conf_key)
+    events_by_span: dict[tuple[datetime.datetime, datetime.datetime], FlexibilityEvent] = {}
+    joined_spans: set[tuple[datetime.datetime, datetime.datetime]] = set()
+    local_joined_codes: set[str] = set(
+        coordinator.data.get("flex_joined_codes") or set()
+    )
+
+    is_power_up = direction == "power_up"
+    default_label = "Octopus Power Up" if is_power_up else "Octopus Power Down"
+
+    def _add_joined_span(
+        st: datetime.datetime | None,
+        et: datetime.datetime | None,
+        item: dict[str, Any] | None = None,
+        provider: str = "calendar",
+    ) -> None:
+        if st is None or et is None or st >= et:
+            return
+        if et <= now - datetime.timedelta(hours=1):
+            return
+        span = (st, et)
+        joined_spans.add(span)
+        pts = _extract_octopoints_per_kwh(item) if isinstance(item, dict) else None
+        reward_p = (
+            0.0
+            if is_power_up
+            else (
+                round((pts / OCTOPOINTS_PER_GBP) * 100.0, 1)
+                if pts is not None and pts > 0
+                else default_bonus_p
+            )
+        )
+        code = str((item or {}).get("code") or (item or {}).get("event_code") or "").strip()
+        ev_id = f"{provider}:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
+        events_by_span[span] = FlexibilityEvent(
+            event_id=ev_id,
+            provider=provider,
+            direction=direction,
+            start=st,
+            end=et,
+            joined=True,
+            can_join=False,
+            event_code=code,
+            reward_p_per_kwh=reward_p,
+            octopoints_per_kwh=pts,
+            dispatch_mode=AXLE_MODE_SELF_DISPATCH,
+            label=(
+                default_label
+                if provider == "octopus"
+                else ("Free Electricity" if is_power_up else "Power Down Event")
+            ),
+            short_notice=(0.0 <= (st - now).total_seconds() / 3600.0 <= SHORT_NOTICE_HORIZON_HRS),
+        )
+
+    if cal_eid:
+        cal_provider = "octopus" if "octopus" in cal_eid.lower() else "calendar"
+        for attr_key in ("sessions", "events"):
+            for item in _coerce_list(coordinator.get_attr(cal_conf_key, attr_key, None)):
+                if isinstance(item, dict):
+                    _add_joined_span(
+                        parse_local_naive(item.get("start") or item.get("start_time")),
+                        parse_local_naive(item.get("end") or item.get("end_time")),
+                        item=item,
+                        provider=cal_provider,
+                    )
+        st_single = parse_local_naive(coordinator.get_attr(cal_conf_key, "start_time"))
+        et_single = parse_local_naive(coordinator.get_attr(cal_conf_key, "end_time"))
+        if st_single and et_single:
+            _add_joined_span(st_single, et_single, provider=cal_provider)
+
+    comp_eids = _discover_companion_event_eids(coordinator, cal_eid, direction)
+    for comp_eid in comp_eids:
+        st_obj = coordinator.hass.states.get(comp_eid)
+        if st_obj is None:
+            continue
+        attrs = st_obj.attributes or {}
+        is_legacy_saving = "saving_sessions" in comp_eid.lower()
+        join_svc = (
+            _JOIN_SERVICE_POWER_UP
+            if is_power_up
+            else (_JOIN_SERVICE_LEGACY_SAVING if is_legacy_saving else _JOIN_SERVICE_POWER_DOWN)
+        )
+
+        for jkey in ("joined_events", "events", "sessions"):
+            for item in _coerce_list(attrs.get(jkey)):
+                if not isinstance(item, dict):
+                    continue
+                st = parse_local_naive(item.get("start") or item.get("start_time"))
+                et = parse_local_naive(item.get("end") or item.get("end_time"))
+                if st is None or et is None or st >= et:
+                    continue
+                if et <= now - datetime.timedelta(hours=1):
+                    continue
+                if jkey != "joined_events" and item.get("joined") is False:
+                    continue
+                _add_joined_span(st, et, item=item, provider="octopus")
+
+        avail_items: list[dict[str, Any]] = []
+        for akey in ("available_events", "unjoined_events"):
+            avail_items.extend(
+                x for x in _coerce_list(attrs.get(akey)) if isinstance(x, dict)
+            )
+        for item in _coerce_list(attrs.get("events")):
+            if isinstance(item, dict) and item.get("joined") is False:
+                avail_items.append(item)
+
+        for item in avail_items:
+            st = parse_local_naive(item.get("start") or item.get("start_time"))
+            et = parse_local_naive(item.get("end") or item.get("end_time"))
+            if st is None or et is None or st >= et or et <= now:
+                continue
+            span = (st, et)
+            if span in joined_spans:
+                continue
+            code = str(item.get("code") or item.get("event_code") or "").strip()
+            already_joined = bool(code and code in local_joined_codes)
+            pts = _extract_octopoints_per_kwh(item)
+            reward_p = (
+                0.0
+                if is_power_up
+                else (
+                    round((pts / OCTOPOINTS_PER_GBP) * 100.0, 1)
+                    if pts is not None and pts > 0
+                    else default_bonus_p
+                )
+            )
+            ev_id = f"octopus:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
+            can_join_ev = (not already_joined) and (bool(code) or is_power_up)
+            events_by_span[span] = FlexibilityEvent(
+                event_id=ev_id,
+                provider="octopus",
+                direction=direction,
+                start=st,
+                end=et,
+                joined=already_joined,
+                can_join=can_join_ev,
+                event_code=code,
+                target_entity=comp_eid,
+                join_service=join_svc,
+                reward_p_per_kwh=reward_p,
+                octopoints_per_kwh=pts,
+                dispatch_mode=AXLE_MODE_SELF_DISPATCH,
+                label=default_label,
+                short_notice=(0.0 <= (st - now).total_seconds() / 3600.0 <= SHORT_NOTICE_HORIZON_HRS),
+            )
+
+    return sorted(events_by_span.values(), key=lambda e: e.start)
+
+
+def collect_all_flexibility_events(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> list[FlexibilityEvent]:
+    """Collect all Octopus Power Up/Down, Calendar, and Axle VPP events with baseline-aware overlap guard."""
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+
+    default_bonus_p = _get_default_bonus_p(coordinator)
+    axle_events: list[FlexibilityEvent] = []
+
+    if bool(coordinator.config.get(CONF_ENABLE_AXLE_VPP, False)):
+        mode = _get_axle_dispatch_mode(coordinator)
+        raw_api = coordinator.data.get("axle_vpp_raw")
+        if isinstance(raw_api, dict):
+            ev = _parse_axle_payload(
+                raw_api, dispatch_mode=mode, default_bonus_p=default_bonus_p, now=now
+            )
+            if ev is not None and ev.end > now - datetime.timedelta(hours=1):
+                axle_events.append(ev)
+
+        axle_eid = coordinator.get_entity_id(CONF_AXLE_EVENT_ENTITY)
+        if axle_eid:
+            st_obj = coordinator.hass.states.get(axle_eid)
+            if st_obj is not None and str(st_obj.state).strip().lower() not in (
+                "",
+                "unknown",
+                "unavailable",
+                "none",
+                "off",
+            ):
+                attrs = dict(st_obj.attributes or {})
+                if "start_time" not in attrs and "start" not in attrs:
+                    attrs["start_time"] = st_obj.state
+                ev = _parse_axle_payload(
+                    attrs, dispatch_mode=mode, default_bonus_p=default_bonus_p, now=now
+                )
+                if ev is not None and ev.end > now - datetime.timedelta(hours=1):
+                    if not any(existing.event_id == ev.event_id for existing in axle_events):
+                        axle_events.append(ev)
+
+    octo_up = _collect_octopus_direction_events(
+        coordinator,
+        cal_conf_key=CONF_FREE_ENERGY_CALENDAR,
+        direction="power_up",
+        now=now,
+        default_bonus_p=default_bonus_p,
+    )
+    octo_down = _collect_octopus_direction_events(
+        coordinator,
+        cal_conf_key=CONF_POWER_DOWN_CALENDAR,
+        direction="power_down",
+        now=now,
+        default_bonus_p=default_bonus_p,
+    )
+
+    all_events: list[FlexibilityEvent] = list(axle_events)
+    for ev in [*octo_up, *octo_down]:
+        clash = next((ax for ax in axle_events if ev.overlaps(ax)), None)
+        if clash is not None:
+            ev.suppressed_by_overlap = True
+            ev.can_join = False
+            if ev.direction == "power_down" and clash.direction == "power_down":
+                if ev.reward_p_per_kwh > clash.reward_p_per_kwh + 0.5:
+                    ev.overlap_note = (
+                        f"Overlaps Axle ({clash.reward_p_per_kwh:.0f}p/kWh). Octopus headline is higher "
+                        f"({ev.reward_p_per_kwh:.0f}p/kWh above your 10-weekday net baseline) — "
+                        "opt out of Axle first if your usual net export at this hour is low."
+                    )
+                else:
+                    ev.overlap_note = (
+                        f"Auto-join skipped — overlaps Axle VPP ({clash.reward_p_per_kwh:.0f}p vs "
+                        f"Octopus {ev.reward_p_per_kwh:.0f}p/kWh vs 10-weekday baseline) to avoid double-enrollment."
+                    )
+            else:
+                ev.overlap_note = (
+                    "Auto-join skipped — overlaps active Axle VPP window to avoid double-enrollment."
+                )
+        all_events.append(ev)
+
+    all_events.sort(key=lambda e: (e.start, 0 if e.provider == "axle" else 1))
+    return all_events
+
+
+def get_effective_flexibility_events(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> list[FlexibilityEvent]:
+    return [
+        ev
+        for ev in collect_all_flexibility_events(coordinator, now=now)
+        if ev.joined and not ev.suppressed_by_overlap
+    ]
+
+
+def get_active_vpp_yield_event(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> FlexibilityEvent | None:
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    pre = datetime.timedelta(minutes=VPP_YIELD_PRE_BUFFER_MIN)
+    post = datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)
+    for ev in get_effective_flexibility_events(coordinator, now=now):
+        if ev.provider == "axle" and ev.dispatch_mode == AXLE_MODE_EVENTS_ONLY:
+            if (ev.start - pre) <= now < (ev.end + post):
+                return ev
+    return None
+
+
+def get_active_power_down_event(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> FlexibilityEvent | None:
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    for ev in get_effective_flexibility_events(coordinator, now=now):
+        if ev.direction == "power_down" and ev.dispatch_mode == AXLE_MODE_SELF_DISPATCH:
+            if ev.start <= now < ev.end:
+                return ev
+    return None
+
+
+def get_active_power_up_event(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> FlexibilityEvent | None:
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    for ev in get_effective_flexibility_events(coordinator, now=now):
+        if ev.direction == "power_up" and ev.dispatch_mode == AXLE_MODE_SELF_DISPATCH:
+            if ev.start <= now < ev.end:
+                return ev
+    return None
+
+
+async def async_join_flexibility_event(
+    coordinator: GridIQCoordinator,
+    event_id: str,
+) -> tuple[bool, str]:
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    events = collect_all_flexibility_events(coordinator, now=now)
+    target = next((ev for ev in events if ev.event_id == event_id), None)
+    if target is None:
+        return False, "Event not found or already expired."
+    if target.suppressed_by_overlap:
+        return False, target.overlap_note or "Cannot join: overlaps an active Axle VPP window."
+    if target.joined:
+        return True, "Already joined."
+    if not target.target_entity or not target.join_service:
+        return False, "No BottlecapDave Octoplus event entity available for joining."
+
+    if not coordinator.hass.services.has_service("octopus_energy", target.join_service):
+        return (
+            False,
+            f"Service octopus_energy.{target.join_service} is not available in Home Assistant.",
+        )
+
+    service_data: dict[str, Any] = {}
+    if target.event_code:
+        service_data["event_code"] = target.event_code
+
+    try:
+        resp = await coordinator.hass.services.async_call(
+            "octopus_energy",
+            target.join_service,
+            service_data,
+            target={"entity_id": target.target_entity},
+            blocking=True,
+            return_response=True,
+        )
+    except TypeError:
+        try:
+            await coordinator.hass.services.async_call(
+                "octopus_energy",
+                target.join_service,
+                {**service_data, "entity_id": target.target_entity},
+                blocking=True,
+            )
+            resp = {"success": True}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ Octoplus join failed (%s): %s", target.event_id, err)
+            return False, f"Join failed: {err}"
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("GridIQ Octoplus join failed (%s): %s", target.event_id, err)
+        return False, f"Join failed: {err}"
+
+    if isinstance(resp, dict) and resp.get("success") is False:
+        err_msg = str(resp.get("error") or resp.get("message") or "Join rejected by Octopus")
+        return False, err_msg
+
+    joined_codes: set[str] = set(coordinator.data.get("flex_joined_codes") or set())
+    if target.event_code:
+        joined_codes.add(target.event_code)
+    coordinator.data["flex_joined_codes"] = joined_codes
+    _LOGGER.info(
+        "GridIQ joined %s (%s–%s, code=%s)",
+        target.label,
+        target.start.strftime("%H:%M"),
+        target.end.strftime("%H:%M"),
+        target.event_code or "auto",
+    )
+    return True, f"Joined {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')})."
+
+
+async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int:
+    if not bool(coordinator.controls.get("flex_auto_join_octoplus", False)):
+        return 0
+
+    now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    events = collect_all_flexibility_events(coordinator, now=now)
+    joined_count = 0
+
+    for ev in events:
+        if ev.provider != "octopus" or ev.joined or not ev.can_join or ev.suppressed_by_overlap:
+            continue
+        if ev.end <= now:
+            continue
+        if ev.direction == "power_down" and ev.octopoints_per_kwh is not None and ev.octopoints_per_kwh <= 0:
+            _LOGGER.debug(
+                "GridIQ skipping auto-join for 0-point Power Down event %s", ev.event_id
+            )
+            continue
+        ok, msg = await async_join_flexibility_event(coordinator, ev.event_id)
+        if ok:
+            joined_count += 1
+        else:
+            _LOGGER.debug("GridIQ Octoplus auto-join deferred (%s): %s", ev.event_id, msg)
+
+    return joined_count
+
+
+def read_octoplus_points(coordinator: GridIQCoordinator) -> dict[str, Any] | None:
+    eid = coordinator.get_entity_id(CONF_OCTOPLUS_POINTS_ENTITY)
+    if not eid:
+        for st in coordinator.hass.states.async_all("sensor"):
+            if "octoplus_points" in st.entity_id.lower():
+                eid = st.entity_id
+                break
+    if not eid:
+        return None
+    st = coordinator.hass.states.get(eid)
+    if st is None or str(st.state).strip().lower() in ("", "unknown", "unavailable", "none"):
+        return None
+    pts = _safe_float(st.state)
+    if pts is None or pts < 0.0:
+        return None
+    return {
+        "entity_id": eid,
+        "points": int(round(pts)),
+        "gbp": round(pts / OCTOPOINTS_PER_GBP, 2),
+    }
+
+
+def get_flexibility_payload(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+
+    cfg = coordinator.config
+    events = collect_all_flexibility_events(coordinator, now=now)
+    cutoff = now + datetime.timedelta(hours=48)
+    upcoming = [ev for ev in events if ev.end > now and ev.start <= cutoff]
+
+    axle_enabled = bool(cfg.get(CONF_ENABLE_AXLE_VPP, False))
+    axle_mode = _get_axle_dispatch_mode(coordinator)
+    has_power_up = bool(
+        cfg.get(CONF_FREE_ENERGY_CALENDAR)
+        or _discover_companion_event_eids(coordinator, cfg.get(CONF_FREE_ENERGY_CALENDAR), "power_up")
+    )
+    has_power_down = bool(
+        cfg.get(CONF_POWER_DOWN_CALENDAR)
+        or _discover_companion_event_eids(coordinator, cfg.get(CONF_POWER_DOWN_CALENDAR), "power_down")
+    )
+    octoplus_points = read_octoplus_points(coordinator)
+    active_yield = get_active_vpp_yield_event(coordinator, now=now)
+
+    return {
+        "configured": bool(axle_enabled or has_power_up or has_power_down or octoplus_points),
+        "auto_join_octoplus": bool(coordinator.controls.get("flex_auto_join_octoplus", False)),
+        "default_export_bonus_p": round(_get_default_bonus_p(coordinator), 1),
+        "providers": {
+            "octopus_power_up": has_power_up,
+            "octopus_power_down": has_power_down,
+            "axle_enabled": axle_enabled,
+            "axle_mode": axle_mode,
+            "axle_status": str(
+                coordinator.data.get("axle_vpp_status")
+                or ("entity" if cfg.get(CONF_AXLE_EVENT_ENTITY) else ("disabled" if not axle_enabled else "unconfigured"))
+            ),
+            "axle_error": str(coordinator.data.get("axle_vpp_error") or ""),
+            "axle_last_poll": str(coordinator.data.get("axle_vpp_last_poll") or ""),
+        },
+        "octoplus_points": octoplus_points,
+        "yielding_to_vpp": active_yield is not None,
+        "yield_until": (
+            (active_yield.end + datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)).strftime("%H:%M")
+            if active_yield is not None
+            else None
+        ),
+        "events": [ev.to_dict(now) for ev in upcoming],
+        "active_count": sum(1 for ev in upcoming if ev.start <= now < ev.end),
+        "upcoming_count": len(upcoming),
+    }

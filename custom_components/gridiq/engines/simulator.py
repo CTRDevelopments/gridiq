@@ -47,6 +47,7 @@ from .battery_learner import (
     project_battery_temp_horizon,
 )
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
+from .flexibility import get_effective_flexibility_events, get_flexibility_payload
 from .helpers import (
     extract_free_energy_sessions,
     extract_solcast_hourly,
@@ -730,10 +731,41 @@ def _solve_single_pairing_dp(
     batt_temp_horizon: list[float] | None = None,
     inverter_eff: float | None = None,
     battery_dc_rte: float | None = None,
+    flex_export_bonus_p_horizon: list[float] | None = None,
+    flex_power_up_mask: list[bool] | None = None,
+    flex_power_down_mask: list[bool] | None = None,
+    flex_vpp_yield_mask: list[bool] | None = None,
+    flex_event_labels: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
-    export_p: list[float] = list(rates_spec["export_p"])
+    base_export_p: list[float] = list(rates_spec["export_p"])
+    flex_bonus_p: list[float] = (
+        [max(0.0, float(x)) for x in flex_export_bonus_p_horizon[:96]]
+        if isinstance(flex_export_bonus_p_horizon, list) and len(flex_export_bonus_p_horizon) >= 96
+        else [0.0] * 96
+    )
+    flex_up_mask: list[bool] = (
+        [bool(x) for x in flex_power_up_mask[:96]]
+        if isinstance(flex_power_up_mask, list) and len(flex_power_up_mask) >= 96
+        else [False] * 96
+    )
+    flex_down_mask: list[bool] = (
+        [bool(x) for x in flex_power_down_mask[:96]]
+        if isinstance(flex_power_down_mask, list) and len(flex_power_down_mask) >= 96
+        else [False] * 96
+    )
+    flex_yield_mask: list[bool] = (
+        [bool(x) for x in flex_vpp_yield_mask[:96]]
+        if isinstance(flex_vpp_yield_mask, list) and len(flex_vpp_yield_mask) >= 96
+        else [False] * 96
+    )
+    flex_labels: list[str] = (
+        [str(x or "") for x in flex_event_labels[:96]]
+        if isinstance(flex_event_labels, list) and len(flex_event_labels) >= 96
+        else [""] * 96
+    )
+    export_p: list[float] = [base_export_p[i] + flex_bonus_p[i] for i in range(96)]
     offpeak_mask: list[bool] = list(rates_spec["offpeak_mask"])
     confirmed_imp: list[bool] = list(rates_spec["confirmed_import_mask"])
     confirmed_exp: list[bool] = list(rates_spec["confirmed_export_mask"])
@@ -984,11 +1016,16 @@ def _solve_single_pairing_dp(
         return new_soc, grid_imp, grid_exp, actual_chg
 
     future_max_exp = [0.0] * 96
+    future_has_flex_down = [False] * 96
     running_max = 0.0
+    seen_flex_down = False
     for t in range(95, -1, -1):
         future_max_exp[t] = running_max
+        future_has_flex_down[t] = seen_flex_down
         if export_p[t] > running_max:
             running_max = export_p[t]
+        if flex_down_mask[t]:
+            seen_flex_down = True
 
     # Terminal SoC valuation at slot 96 (per stored DC kWh -> AC delivered value)
     terminal_kwh_value_p = max(
@@ -1039,7 +1076,7 @@ def _solve_single_pairing_dp(
             allow_charge = False
             if is_intel or is_plunge or is_op or is_bal or import_is_dynamic:
                 allow_charge = True
-            elif peak_arbitrage_enabled:
+            elif peak_arbitrage_enabled or future_has_flex_down[t]:
                 slot_peak_trigger = (p_imp / eff) * margin_mult + wear_cost_p
                 if future_max_exp[t] >= slot_peak_trigger and p_exp < slot_peak_trigger:
                     allow_charge = True
@@ -1561,10 +1598,24 @@ def _solve_single_pairing_dp(
             else None
         )
 
-        if is_free:
-            w_type = "free"
-            limit_val: int | str = 100 if chg_kw_act >= 0.5 else ""
-            reason_txt = f"Free Electricity window (0.0p) — charging {chg_kw_act:.1f} kW toward 100%"
+        is_flex_yield = flex_yield_mask[idx]
+        is_flex_down = flex_down_mask[idx]
+        is_flex_up = flex_up_mask[idx]
+        flex_lbl = flex_labels[idx]
+        if is_flex_yield:
+            w_type = "vpp_yield"
+            limit_val: int | str = ""
+            lbl = flex_lbl or "Axle VPP (Events Only)"
+            reason_txt = (
+                f"{lbl} (+{flex_bonus_p[idx]:.0f}p/kWh bonus) — pre-charged; yielding inverter control to Axle"
+                if flex_bonus_p[idx] > 0
+                else f"{lbl} — yielding inverter control to Axle cloud"
+            )
+        elif is_free:
+            w_type = "power_up" if is_flex_up else "free"
+            limit_val = 100 if chg_kw_act >= 0.5 else ""
+            lbl = flex_lbl or "Power Up"
+            reason_txt = f"{lbl} (0.0p) — charging {chg_kw_act:.1f} kW toward 100%"
         elif is_intel:
             w_type = "intelligent"
             limit_val = 100 if chg_kw_act >= 0.5 else ""
@@ -1593,6 +1644,17 @@ def _solve_single_pairing_dp(
             w_type = "offpeak"
             limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = f"Optimal low-cost slot charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
+        elif is_flex_down:
+            w_type = "power_down"
+            limit_val = ""
+            lbl = flex_lbl or "Power Down"
+            base_p = base_export_p[idx]
+            bon_p = flex_bonus_p[idx]
+            reason_txt = (
+                f"{lbl} ({base_p:.1f}p + {bon_p:.0f}p bonus = {p_exp:.1f}p/kWh) — exporting {exp_kw_act:.1f} kW"
+                if exp_kw_act >= 0.5
+                else f"{lbl} (+{bon_p:.0f}p/kWh bonus) — holding floor / covering load"
+            )
         elif st_lbl == "📤":
             w_type = "peak"
             limit_val = ""
@@ -1612,6 +1674,9 @@ def _solve_single_pairing_dp(
                 "start_ms": epoch_ms,
                 "import_p": round(p_imp, 2),
                 "export_p": round(p_exp, 2),
+                "flex_bonus_p": round(flex_bonus_p[idx], 1),
+                "flex_yield": bool(is_flex_yield),
+                "flex_label": flex_lbl,
                 "state": st_lbl,
                 "kw": active_kw,
                 "limit": limit_val,
@@ -1775,6 +1840,11 @@ def _execute_multi_tariff_worker(
     batt_temp_measured: bool = False,
     inverter_eff: float | None = None,
     battery_dc_rte: float | None = None,
+    flex_export_bonus_p_horizon: list[float] | None = None,
+    flex_power_up_mask: list[bool] | None = None,
+    flex_power_down_mask: list[bool] | None = None,
+    flex_vpp_yield_mask: list[bool] | None = None,
+    flex_event_labels: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -1826,6 +1896,11 @@ def _execute_multi_tariff_worker(
             batt_temp_horizon=active_temp_horizon,
             inverter_eff=inverter_eff,
             battery_dc_rte=battery_dc_rte,
+            flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
+            flex_power_up_mask=flex_power_up_mask,
+            flex_power_down_mask=flex_power_down_mask,
+            flex_vpp_yield_mask=flex_vpp_yield_mask,
+            flex_event_labels=flex_event_labels,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2080,10 +2155,18 @@ async def async_run_simulation(
     actual_spend_gbp = coordinator.get_float(CONF_ACTUAL_SPEND_TODAY, native_spend)
     actual_rebate_gbp = coordinator.get_float(CONF_ACTUAL_REBATE_TODAY, native_rebate)
 
+    flex_events = get_effective_flexibility_events(coordinator, now=now)
+    flex_payload = get_flexibility_payload(coordinator, now=now)
+    coordinator.data["flexibility"] = flex_payload
     free_sessions = extract_free_energy_sessions(coordinator)
     free_session_horizon = [False] * 96
     free_overlap_hrs_horizon = [0.0] * 96
     free_cap_import_kwh_horizon = [0.0] * 96
+    flex_export_bonus_p_horizon = [0.0] * 96
+    flex_power_up_mask = [False] * 96
+    flex_power_down_mask = [False] * 96
+    flex_vpp_yield_mask = [False] * 96
+    flex_event_labels = [""] * 96
 
     for idx in range(96):
         slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
@@ -2103,6 +2186,34 @@ async def async_run_simulation(
                         30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
                     )
                     free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
+
+        for ev in flex_events:
+            ov_start = max(slot_start, ev.start)
+            ov_end = min(slot_end, ev.end)
+            if ov_end <= ov_start:
+                continue
+            ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
+            if not flex_event_labels[idx]:
+                flex_event_labels[idx] = ev.label
+            if ev.provider == "axle" and ev.dispatch_mode == "events_only":
+                flex_vpp_yield_mask[idx] = True
+            if ev.direction == "power_up":
+                flex_power_up_mask[idx] = True
+                free_session_horizon[idx] = True
+                free_overlap_hrs_horizon[idx] = min(
+                    0.5, max(free_overlap_hrs_horizon[idx], ov_hrs)
+                )
+                if free_cap_kwh > 0.0 and free_cap_import_kwh_horizon[idx] <= 0.0:
+                    sess_hrs = max(0.0833, (ev.end - ev.start).total_seconds() / 3600.0)
+                    capped_kw = min(
+                        30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
+                    )
+                    free_cap_import_kwh_horizon[idx] = capped_kw * ov_hrs
+            elif ev.direction == "power_down":
+                flex_power_down_mask[idx] = True
+                flex_export_bonus_p_horizon[idx] = max(
+                    flex_export_bonus_p_horizon[idx], float(ev.reward_p_per_kwh)
+                )
 
     intelligent_slot_horizon = (
         [False] * 96
@@ -2229,6 +2340,11 @@ async def async_run_simulation(
         batt_temp_measured,
         inverter_eff,
         battery_dc_rte,
+        flex_export_bonus_p_horizon,
+        flex_power_up_mask,
+        flex_power_down_mask,
+        flex_vpp_yield_mask,
+        flex_event_labels,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2298,6 +2414,8 @@ async def async_run_simulation(
         "has_tomorrow_export_rates": active_rates.has_tomorrow_export_confirmed,
         "has_tomorrow_import_rates": active_rates.has_tomorrow_import_confirmed,
         "free_energy_sessions_count": len(free_sessions),
+        "flexibility_events": list(flex_payload.get("events") or []),
+        "flexibility_active_count": int(flex_payload.get("active_count", 0)),
         "free_energy_import_cap_kwh": free_cap_kwh,
         "peak_charge_trigger_p": active_res["peak_charge_trigger_p"],
         "break_even_export_p": active_res["break_even_export_p"],

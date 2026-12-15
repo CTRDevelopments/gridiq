@@ -67,6 +67,11 @@ export const GRIDIQ_DEFAULTS = {
     battery_min_soc: '',
 
     // Hardware & Tariff Limits
+    power_down_calendar: '',
+    octoplus_points_entity: '',
+    axle_event_entity: '',
+    flex_auto_join_octoplus: '',
+    flex_export_bonus_p: '',
     free_energy_cap: '',
     min_target_soc: '',
     max_grid_charge_soc: '',
@@ -200,6 +205,9 @@ export const WINDOW_BADGE_SVGS = {
   offpeak: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.39 5.39 0 0 1-4.4 2.26 5.4 5.4 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>',
   intelligent: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66l.1-.16L12.5 3h1l-1 7h3.51c.49 0 .56.33.47.51l-.07.15L11 21zm7.5-15.5L17 4l-1.5 1.5L14 7l1.5 1.5L17 10l1.5-1.5L20 7l-1.5-1.5z"/></svg>',
   free: '<svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2z"/></svg>',
+  power_up: '<svg viewBox="0 0 24 24"><path d="M19 12l-1.41-1.41L13 15.17V4h-2v11.17l-4.59-4.58L5 12l7 7 7-7z"/></svg>',
+  power_down: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
+  vpp_yield: '<svg viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></svg>',
   peak_topup: '<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
   peak: '<svg viewBox="0 0 24 24"><path d="M5 12l1.41 1.41L11 8.83V20h2V8.83l4.59 4.58L19 12l-7-7-7 7z"/></svg>',
 };
@@ -913,6 +921,7 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'kwh') label.textContent = `${v.toFixed(0)} kWh`;
           else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
           else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
+          else if (fmt === 'p') label.textContent = `${v.toFixed(0)}p/kWh`;
           else if (fmt === 'amps') label.textContent = `${v.toFixed(0)} A`;
           else if (fmt === 'amps3p') label.textContent = `${v.toFixed(0)} A · ${((v * 230 * 3) / 1000).toFixed(1)} kW`;
           else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;
@@ -1869,6 +1878,8 @@ export class GridIQBaseElement extends HTMLElement {
       .badge-blue { background: rgba(33, 150, 243, 0.2); color: #90CAF9; }
       .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.35); }
       .badge-purple { background: rgba(224, 64, 251, 0.18); color: #EA80FC; }
+      .badge-gold { background: rgba(255, 193, 7, 0.22); color: #FFD54F; border: 1px solid rgba(255, 193, 7, 0.42); }
+      .badge-teal { background: rgba(38, 198, 218, 0.18); color: #4DD0E1; border: 1px solid rgba(38, 198, 218, 0.38); }
       .diag-strip {
         display: flex;
         justify-content: space-between;

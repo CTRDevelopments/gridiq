@@ -53,7 +53,13 @@ from .const import (
     CONF_EV_DISPLAY_CONTROL_SENSOR,
     CONF_EV_POWER,
     CONF_EV_STATUS_ENTITY,
+    CONF_AXLE_EVENT_ENTITY,
+    CONF_ENABLE_AXLE_VPP,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
+    DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+    DEFAULT_FLEX_EXPORT_BONUS_P,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
@@ -307,6 +313,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "weekly_balance_enabled": DEFAULT_WEEKLY_BALANCE_ENABLED,
             "manual_rate_override": DEFAULT_MANUAL_RATE_OVERRIDE,
             "apply_learned_battery": False,
+            "flex_auto_join_octoplus": DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+            "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
             "mpc_master_switch": False,
             "dhw_auto_schedule": True,
@@ -1118,10 +1126,21 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
                 self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
                 self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
+                self.get_entity_id(CONF_POWER_DOWN_CALENDAR),
+                self.get_entity_id(CONF_AXLE_EVENT_ENTITY),
+                self.get_entity_id(CONF_OCTOPLUS_POINTS_ENTITY),
                 self.get_entity_id(CONF_STANDING_CHARGE_SENSOR),
             )
             if eid
         ]
+        for st in self.hass.states.async_all("event"):
+            low_eid = st.entity_id.lower()
+            if "octopus_energy" in low_eid and any(
+                tok in low_eid
+                for tok in ("octoplus_power_down", "octoplus_power_up", "saving_sessions", "free_electricity_session")
+            ):
+                if st.entity_id not in tariff_eids:
+                    tariff_eids.append(st.entity_id)
         if tariff_eids:
             self._unsubs.append(
                 async_track_state_change_event(
@@ -1270,6 +1289,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass, self._handle_ev_tick, datetime.timedelta(seconds=30)
                 )
             )
+
+        # 10-minute Grid Flexibility poll (Axle VPP short-notice & Octoplus auto-join retry)
+        self._unsubs.append(
+            async_track_time_interval(
+                self.hass, self._handle_flexibility_tick, datetime.timedelta(minutes=10)
+            )
+        )
 
         # Clock-aligned 5-minute usage integration, PV snapshot, billing & dispatch loop
         self._unsubs.append(
@@ -1534,6 +1560,40 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.async_create_task(self.async_run_dispatcher())
 
     @callback
+    def _handle_flexibility_tick(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self.async_refresh_flexibility(trigger_replan=True))
+
+    async def async_refresh_flexibility(self, trigger_replan: bool = True) -> dict[str, Any]:
+        """Poll Axle VPP API, run optional Octoplus auto-join, and replan on short-notice changes."""
+        from .engines.flexibility import (
+            async_auto_join_octoplus_events,
+            async_poll_axle_vpp,
+            get_flexibility_payload,
+        )
+
+        prev_events = list((self.data.get("flexibility") or {}).get("events") or [])
+        prev_ids = [(e.get("event_id"), e.get("joined"), e.get("dispatch_mode")) for e in prev_events]
+
+        axle_changed = await async_poll_axle_vpp(self)
+        joined_cnt = await async_auto_join_octoplus_events(self)
+        payload = get_flexibility_payload(self)
+        self.data["flexibility"] = payload
+
+        new_ids = [(e.get("event_id"), e.get("joined"), e.get("dispatch_mode")) for e in payload.get("events") or []]
+        changed = axle_changed or joined_cnt > 0 or (prev_ids != new_ids)
+        if trigger_replan and changed:
+            _LOGGER.info(
+                "GridIQ Grid Flexibility update detected (axle_changed=%s, auto_joined=%d); replanning",
+                axle_changed,
+                joined_cnt,
+            )
+            await self.async_calculate_overnight_target()
+            await self.async_run_tariff_simulation()
+            await self.async_run_dispatcher()
+            self.async_set_updated_data(self.data)
+        return payload
+
+    @callback
     def _handle_five_min_tick(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_five_min_cycle())
 
@@ -1668,6 +1728,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.hass.async_create_task(self.async_finish_decay_test())
 
     async def _async_tariff_change_cycle(self) -> None:
+        await self.async_refresh_flexibility(trigger_replan=True)
         await self.async_update_billing(settle_previous_rates=True)
         await self.async_run_dispatcher()
         if self.ev_enabled:
@@ -1787,6 +1848,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_update_data(self) -> dict[str, Any]:
         """Initial startup refresh entry point."""
         await self.async_refresh_tariffs(force=False)
+        await self.async_refresh_flexibility(trigger_replan=False)
         await self.async_record_hourly_usage()
         await self.async_update_billing()
         if self.heat_pump_enabled:

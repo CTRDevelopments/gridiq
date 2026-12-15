@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.3"
+VERSION = "0.8.0-beta.4"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -125,6 +125,15 @@ CONF_SMART_SLOT_CAP_HOURS = "smart_slot_cap_hours"
 CONF_SMART_SLOT_WHOLE_HOUSE = "smart_slot_whole_house"
 CONF_SMART_SLOT_PASSIVE_WALLBOX = "smart_slot_passive_wallbox"
 CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
+CONF_POWER_DOWN_CALENDAR = "power_down_calendar"
+CONF_OCTOPLUS_POINTS_ENTITY = "octoplus_points_entity"
+CONF_ENABLE_AXLE_VPP = "enable_axle_vpp"
+CONF_AXLE_API_TOKEN = "axle_api_token"
+CONF_AXLE_EVENT_ENTITY = "axle_event_entity"
+CONF_AXLE_DISPATCH_MODE = "axle_dispatch_mode"
+AXLE_MODE_SELF_DISPATCH = "self_dispatch"
+AXLE_MODE_EVENTS_ONLY = "events_only"
+AXLE_VPP_API_URL = "https://api.axle.energy/vpp/home-assistant/event"
 CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
 CONF_NET_COST_TODAY = "net_cost_today"
@@ -286,6 +295,9 @@ DEFAULT_EV_IOG_CAP_HOURS = 6.0
 DEFAULT_SMART_SLOT_CAP_HOURS = DEFAULT_EV_IOG_CAP_HOURS
 DEFAULT_SMART_SLOT_WHOLE_HOUSE = True
 DEFAULT_SMART_SLOT_PASSIVE_WALLBOX = True
+DEFAULT_FLEX_EXPORT_BONUS_P = 100.0
+DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS = False
+OCTOPOINTS_PER_GBP = 800.0
 DEFAULT_EV_MODBUS_HUB = "victron_ev"
 DEFAULT_EV_MODBUS_SLAVE = 1
 

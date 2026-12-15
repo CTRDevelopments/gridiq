@@ -15,6 +15,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
@@ -116,6 +117,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:cloud-upload",
         control_key="damping_write_enable",
         default_on=False,
+    ),
+    GridIQSwitchDescription(
+        key="flex_auto_join_octoplus",
+        name="Auto-Join Octoplus Events",
+        icon="mdi:lightning-bolt-circle",
+        control_key="flex_auto_join_octoplus",
+        default_on=DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+        trigger_simulation=True,
+        trigger_dispatch=True,
     ),
     # Conditional EV Charging Switches
     GridIQSwitchDescription(
@@ -331,6 +341,9 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         if self.entity_description.key == "mpc_master_switch":
             await self.coordinator.async_run_mpc_loop()
             return
+
+        if self.entity_description.key == "flex_auto_join_octoplus":
+            await self.coordinator.async_refresh_flexibility(trigger_replan=False)
 
         await self._async_apply_post_toggle()
 

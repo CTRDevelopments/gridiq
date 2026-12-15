@@ -60,7 +60,12 @@ from .const import (
     CONF_EV_SESSION_ENERGY_ENTITY,
     CONF_EV_STATUS_ENTITY,
     CONF_EV_WIRING_POSITION,
+    CONF_AXLE_DISPATCH_MODE,
+    CONF_AXLE_EVENT_ENTITY,
+    CONF_ENABLE_AXLE_VPP,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
@@ -111,6 +116,10 @@ from .const import (
 )
 from .coordinator import GridIQCoordinator
 from .engines.battery_learner import get_battery_learning_payload
+from .engines.flexibility import (
+    async_join_flexibility_event,
+    get_flexibility_payload,
+)
 from .engines.heatpump_profiles import get_profile_summary
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
@@ -162,6 +171,9 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_ACTUAL_SPEND_TODAY: "actual_spend_today",
     CONF_ACTUAL_REBATE_TODAY: "actual_rebate_today",
     CONF_FREE_ENERGY_CALENDAR: "free_energy_calendar",
+    CONF_POWER_DOWN_CALENDAR: "power_down_calendar",
+    CONF_OCTOPLUS_POINTS_ENTITY: "octoplus_points_entity",
+    CONF_AXLE_EVENT_ENTITY: "axle_event_entity",
     CONF_INTELLIGENT_DISPATCHING: "intelligent_dispatching",
     CONF_INTELLIGENT_SMART_CHARGE_SWITCH: "intelligent_smart_charge_switch",
     CONF_OFFPEAK_SCHEDULE: "octopus_off_peak",
@@ -224,6 +236,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "manual_rate_override": "manual_rate_override",
     "apply_learned_battery": "apply_learned_battery",
     "solcast_api_write": "damping_write_enable",
+    "flex_auto_join_octoplus": "flex_auto_join_octoplus",
     "hp_battery_quarantine": "hp_quarantine",
     "mpc_master_switch": "mpc_master_switch",
     "dhw_auto_schedule": "dhw_auto_schedule",
@@ -246,6 +259,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "flat_export_rebate": "flat_export_price",
     "standing_charge": "standing_charge",
     "minimum_profit_margin": "arbitrage_margin",
+    "flex_export_bonus_p": "flex_export_bonus_p",
     "battery_wear_cost": "battery_wear_cost",
     "round_trip_efficiency": "round_trip_efficiency",
     "damping_history_days": "damping_history",
@@ -657,7 +671,10 @@ def _ws_get_config(
                 "supports_island_mode": coordinator.supports_island_mode,
                 "supports_display_lock": coordinator.supports_display_lock,
                 "solcast": coordinator.solcast_enabled,
+                "axle_vpp": bool(cfg.get(CONF_ENABLE_AXLE_VPP, False)),
+                "axle_mode": str(cfg.get(CONF_AXLE_DISPATCH_MODE) or "self_dispatch"),
             },
+            "flexibility": get_flexibility_payload(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -670,6 +687,62 @@ def _ws_get_config(
             "damping_factors": list(raw_factors) if raw_factors else [1.0] * 24,
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_flexibility",
+        vol.Optional("entry_id"): str,
+        vol.Optional("refresh"): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_flexibility(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return Grid Flexibility & VPP events, provider status, and Octopoints balance."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    if msg.get("refresh"):
+        payload = await coordinator.async_refresh_flexibility(trigger_replan=True)
+    else:
+        payload = get_flexibility_payload(coordinator)
+        coordinator.data["flexibility"] = payload
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/join_flexibility_event",
+        vol.Required("event_id"): str,
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_join_flexibility_event(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """One-tap opt-in to an available BottlecapDave Octoplus Power Up/Down event."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    ok, message = await async_join_flexibility_event(coordinator, str(msg["event_id"]))
+    payload = get_flexibility_payload(coordinator)
+    coordinator.data["flexibility"] = payload
+    if ok:
+        await coordinator.async_calculate_overnight_target()
+        await coordinator.async_run_tariff_simulation()
+        await coordinator.async_run_dispatcher()
+        coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(
+        msg["id"],
+        {"ok": ok, "message": message, "payload": payload},
     )
 
 
@@ -929,6 +1002,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, _ws_get_config)
         websocket_api.async_register_command(hass, _ws_get_tariff_plans)
         websocket_api.async_register_command(hass, _ws_get_battery_learning)
+        websocket_api.async_register_command(hass, _ws_get_flexibility)
+        websocket_api.async_register_command(hass, _ws_join_flexibility_event)
         websocket_api.async_register_command(hass, _ws_get_adapter_events)
         websocket_api.async_register_command(hass, _ws_dismiss_adapter_events)
         websocket_api.async_register_command(hass, _ws_reapply_adapter)

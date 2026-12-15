@@ -113,8 +113,16 @@ from .const import (
     CONF_EV_STATUS_ENTITY,
     CONF_EV_WIRING_POSITION,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    AXLE_MODE_EVENTS_ONLY,
+    AXLE_MODE_SELF_DISPATCH,
+    CONF_AXLE_API_TOKEN,
+    CONF_AXLE_DISPATCH_MODE,
+    CONF_AXLE_EVENT_ENTITY,
+    CONF_ENABLE_AXLE_VPP,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_EXPORT_POWER,
     CONF_GRID_IMPORT_DAILY,
@@ -869,6 +877,18 @@ def _tariffs_schema(
                 description=_opt_suggested(defaults, CONF_FREE_ENERGY_CALENDAR),
             ): _entity_sel("calendar"),
             vol.Optional(
+                CONF_POWER_DOWN_CALENDAR,
+                description=_opt_suggested(defaults, CONF_POWER_DOWN_CALENDAR),
+            ): _entity_sel("calendar"),
+            vol.Optional(
+                CONF_OCTOPLUS_POINTS_ENTITY,
+                description=_opt_suggested(defaults, CONF_OCTOPLUS_POINTS_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_ENABLE_AXLE_VPP,
+                default=bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)),
+            ): selector.BooleanSelector(),
+            vol.Optional(
                 CONF_ACTUAL_SPEND_TODAY,
                 description=_opt_suggested(defaults, CONF_ACTUAL_SPEND_TODAY),
             ): _entity_sel("sensor"),
@@ -886,6 +906,41 @@ def _tariffs_schema(
             ): _entity_sel("sensor", "power"),
         }
     )
+    if bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_AXLE_API_TOKEN,
+                    description=_opt_suggested(defaults, CONF_AXLE_API_TOKEN),
+                ): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+                vol.Optional(
+                    CONF_AXLE_DISPATCH_MODE,
+                    default=str(
+                        defaults.get(CONF_AXLE_DISPATCH_MODE) or AXLE_MODE_SELF_DISPATCH
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {
+                                "value": AXLE_MODE_SELF_DISPATCH,
+                                "label": "Self-Dispatch (GridIQ pre-charges & exports locally)",
+                            },
+                            {
+                                "value": AXLE_MODE_EVENTS_ONLY,
+                                "label": "Events Only (Axle controls inverter; GridIQ pre-charges & pauses)",
+                            },
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_AXLE_EVENT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_AXLE_EVENT_ENTITY),
+                ): _entity_sel(["sensor", "calendar"]),
+            }
+        )
     return vol.Schema(schema)
 
 
@@ -1593,6 +1648,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
+            prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
             prev_is_custom = get_pairing(
                 str(
                     self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -1614,12 +1670,17 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             ).is_custom
 
-            if new_is_custom and not prev_is_custom:
+            new_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
+            if (new_is_custom and not prev_is_custom) or (new_axle != prev_axle):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(self._data, is_options=False),
                     description_placeholders={
-                        "octopus_hint": "Custom Tariff selected — map any optional off-peak schedule sensor below before defining manual off-peak periods."
+                        "octopus_hint": (
+                            "Axle Energy VPP enabled — paste your Axle Home Assistant API token (or map an Axle Event entity) and choose Self-Dispatch vs Events Only below."
+                            if new_axle and not prev_axle
+                            else "Updated tariff & grid flexibility fields below."
+                        )
                     },
                 )
 
@@ -2074,6 +2135,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             rediscover_octo = bool(user_input.get("rediscover_octopus", False))
             prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
+            prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
+            new_axle = bool(user_input.get(CONF_ENABLE_AXLE_VPP, False))
             prev_is_custom = get_pairing(
                 str(
                     current.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -2096,6 +2159,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_STANDING_CHARGE_SENSOR,
                 CONF_INTELLIGENT_DISPATCHING,
                 CONF_FREE_ENERGY_CALENDAR,
+                CONF_POWER_DOWN_CALENDAR,
+                CONF_OCTOPLUS_POINTS_ENTITY,
                 CONF_ACTUAL_SPEND_TODAY,
                 CONF_ACTUAL_REBATE_TODAY,
                 CONF_NET_COST_TODAY,
@@ -2103,6 +2168,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             ]
             if prev_is_custom:
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
+            if prev_axle:
+                visible_optional.extend((CONF_AXLE_API_TOKEN, CONF_AXLE_EVENT_ENTITY))
 
             self._store_step(user_input, tuple(visible_optional))
             self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
@@ -2136,7 +2203,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            if new_is_custom != prev_is_custom:
+            if new_is_custom != prev_is_custom or new_axle != prev_axle:
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(

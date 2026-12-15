@@ -146,11 +146,17 @@
           "smart_slot_cap_hours": "Daily Supplier Smart-Slot Allowance Cap (Hours, 0 = Unlimited)",
           "smart_slot_whole_house": "Supplier Smart Slots Apply to Whole House",
           "smart_slot_passive_wallbox": "Allow Passive Wallbox Control When No Slot Sensor Is Configured",
-          "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
+          "free_energy_calendar": "Power Up / Free Electricity Calendar (Optional)",
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
-          "eddi_power": "Solar Diverter / Eddi Power (Optional)"
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
+          "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
+          "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
+          "enable_axle_vpp": "Enable Axle Energy VPP Integration",
+          "axle_api_token": "Axle Home Assistant API Token (Optional)",
+          "axle_dispatch_mode": "Axle VPP Control Mode",
+          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -165,7 +171,14 @@
           "intelligent_dispatching": "Optional binary_sensor reporting when your energy supplier grants a cheap smart-charging slot (e.g. BottlecapDave Octopus Intelligent Go dispatching sensor). Leave blank if your supplier has no Home Assistant API.",
           "smart_slot_cap_hours": "Maximum smart-slot hours counted per midday-to-midday day (6.0h for Intelligent Octopus Go; set to 0 for unlimited tariffs such as E.ON Next Drive Smart).",
           "smart_slot_whole_house": "Turn ON when daytime EV smart slots also give your whole home the cheap off-peak rate (Octopus IOG, E.ON Next Drive Smart). Turn OFF for EV-only tariffs so GridIQ does not charge the house battery at peak rates.",
-          "smart_slot_passive_wallbox": "When a vehicle is set to Supplier Smart-Managed and no Smart Charging Slot Sensor is mapped (such as E.ON Next Drive Smart), GridIQ leaves the wallbox armed so your supplier app can start charging directly and holds the home battery once EV charging begins."
+          "smart_slot_passive_wallbox": "When a vehicle is set to Supplier Smart-Managed and no Smart Charging Slot Sensor is mapped (such as E.ON Next Drive Smart), GridIQ leaves the wallbox armed so your supplier app can start charging directly and holds the home battery once EV charging begins.",
+          "free_energy_calendar": "Optional Octopus Power Up (or Free Electricity) calendar entity. Auto-discovered from BottlecapDave when present.",
+          "power_down_calendar": "Optional Octopus Power Down (or Saving Sessions) calendar entity. Used with companion BottlecapDave event entities for DP export planning and optional auto-join.",
+          "octoplus_points_entity": "Optional BottlecapDave Octoplus Points sensor displayed on the Grid Flexibility panel (800 pts = £1.00).",
+          "enable_axle_vpp": "Toggle ON and submit to reveal Axle Energy VPP API token and Self-Dispatch vs Events Only settings.",
+          "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
+          "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
+          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."
         }
       },
       "offpeak_periods": {
@@ -424,11 +437,17 @@
           "smart_slot_cap_hours": "Daily Supplier Smart-Slot Allowance Cap (Hours, 0 = Unlimited)",
           "smart_slot_whole_house": "Supplier Smart Slots Apply to Whole House",
           "smart_slot_passive_wallbox": "Allow Passive Wallbox Control When No Slot Sensor Is Configured",
-          "free_energy_calendar": "Free Energy Sessions Calendar (Optional)",
+          "free_energy_calendar": "Power Up / Free Electricity Calendar (Optional)",
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
-          "eddi_power": "Solar Diverter / Eddi Power (Optional)"
+          "eddi_power": "Solar Diverter / Eddi Power (Optional)",
+          "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
+          "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
+          "enable_axle_vpp": "Enable Axle Energy VPP Integration",
+          "axle_api_token": "Axle Home Assistant API Token (Optional)",
+          "axle_dispatch_mode": "Axle VPP Control Mode",
+          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -443,7 +462,14 @@
           "intelligent_dispatching": "Optional binary_sensor reporting when your energy supplier grants a cheap smart-charging slot (e.g. BottlecapDave Octopus Intelligent Go dispatching sensor). Leave blank if your supplier has no Home Assistant API.",
           "smart_slot_cap_hours": "Maximum smart-slot hours counted per midday-to-midday day (6.0h for Intelligent Octopus Go; set to 0 for unlimited tariffs such as E.ON Next Drive Smart).",
           "smart_slot_whole_house": "Turn ON when daytime EV smart slots also give your whole home the cheap off-peak rate (Octopus IOG, E.ON Next Drive Smart). Turn OFF for EV-only tariffs so GridIQ does not charge the house battery at peak rates.",
-          "smart_slot_passive_wallbox": "When a vehicle is set to Supplier Smart-Managed and no Smart Charging Slot Sensor is mapped (such as E.ON Next Drive Smart), GridIQ leaves the wallbox armed so your supplier app can start charging directly and holds the home battery once EV charging begins."
+          "smart_slot_passive_wallbox": "When a vehicle is set to Supplier Smart-Managed and no Smart Charging Slot Sensor is mapped (such as E.ON Next Drive Smart), GridIQ leaves the wallbox armed so your supplier app can start charging directly and holds the home battery once EV charging begins.",
+          "free_energy_calendar": "Optional Octopus Power Up (or Free Electricity) calendar entity. Auto-discovered from BottlecapDave when present.",
+          "power_down_calendar": "Optional Octopus Power Down (or Saving Sessions) calendar entity. Used with companion BottlecapDave event entities for DP export planning and optional auto-join.",
+          "octoplus_points_entity": "Optional BottlecapDave Octoplus Points sensor displayed on the Grid Flexibility panel (800 pts = £1.00).",
+          "enable_axle_vpp": "Toggle ON and submit to reveal Axle Energy VPP API token and Self-Dispatch vs Events Only settings.",
+          "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
+          "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
+          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."
         }
       },
       "offpeak_periods": {
