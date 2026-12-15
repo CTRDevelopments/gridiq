@@ -174,6 +174,8 @@ def resolve_effective_export_kw(intent: InverterIntent) -> float:
     """Resolve positive export power (kW) for Mode 1 / Passive."""
     if intent.target_power_kw is not None and intent.target_power_kw > 0.0:
         return abs(float(intent.target_power_kw))
+    if intent.max_export_rate_kw is not None and intent.max_export_rate_kw > 0.0:
+        return abs(float(intent.max_export_rate_kw))
     return float(DEFAULT_MAX_EXPORT_RATE_KW)
 
 
