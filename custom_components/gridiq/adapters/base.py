@@ -236,8 +236,8 @@ class InverterIntent:
     Power semantics:
     - target_power_kw=None means unthrottled / full rate (or leave limit unchanged).
     - target_power_kw>0 means explicit charge or export rate in kW.
-    - max_charge_rate_kw supplies the configured full-rate wattage for adapters
-      that require an explicit numeric power target (e.g. SolaX Mode 1 / Sofar Passive).
+    - max_charge_rate_kw / max_export_rate_kw supply the configured full-rate
+      charge and export ceilings for adapters requiring explicit numeric targets.
     - restore_* fields carry the user's pre-GridIQ baseline values to restore when
       leaving a rate-limited slot or parking/unloading.
     """
@@ -246,6 +246,7 @@ class InverterIntent:
     target_power_kw: float | None = None
     target_soc_pct: float | None = None
     max_charge_rate_kw: float | None = None
+    max_export_rate_kw: float | None = None
     restore_charge_limit: float | None = None
     restore_discharge_limit: float | None = None
     restore_work_mode: str | None = None
