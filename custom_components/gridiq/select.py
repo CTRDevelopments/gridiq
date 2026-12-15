@@ -39,6 +39,7 @@ from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_prof
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
 SOLAR_FORECAST_ESTIMATES: list[str] = [
+    "Auto (Risk-Blended)",
     "P10 (Conservative)",
     "P50 (Expected)",
     "P90 (Optimistic)",

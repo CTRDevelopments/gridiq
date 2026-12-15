@@ -18,6 +18,7 @@ export function registerEnergyCard(shared) {
   const EXTRA_LOAD_PALETTE = ['#AB47BC', '#26C6DA', '#EC407A', '#FFEE58', '#8D6E63'];
 
   const SOLAR_ESTIMATE_OPTIONS = [
+    'Auto (Risk-Blended)',
     'P10 (Conservative)',
     'P50 (Expected)',
     'P90 (Optimistic)',
@@ -72,6 +73,7 @@ export function registerEnergyCard(shared) {
       this._flexLastFetchMs = 0;
       this._flexJoinMsg = '';
       this._pendingGridMode = null;
+      this._pendingEssMode = null;
       this._ctrlSections = {
         hardware: false,
         learning: false,
@@ -437,7 +439,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
+          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
         };
       }
 
@@ -2257,20 +2259,44 @@ export function registerEnergyCard(shared) {
               ? 'Manual override · exporting to hardware min SoC'
               : 'GridIQ control stopped · inverter parked On-Grid (0 W)';
 
+      const pendingEss = this._pendingEssMode && this._pendingEssMode !== activeMode ? this._pendingEssMode : null;
+      const pendingEssMeta = pendingEss ? ESS_MODE_TILES.find((m) => m.value === pendingEss) : null;
+      const essConfirmCopy = {
+        Stop: '<strong>Stop GridIQ Control?</strong> Halts automated dispatching immediately and parks the inverter On-Grid at 0 W export (restoring baseline reserve).',
+        'Force Export': 'Switch to <strong>Force Export</strong>? Immediately connects On-Grid and discharges battery to the grid down to hardware minimum SoC until switched back to Auto.',
+        'Force Charge': 'Switch to <strong>Force Charge</strong>? Immediately connects On-Grid and charges battery from the grid to 100% regardless of current import rate until switched back to Auto.',
+        Auto: 'Resume <strong>Auto</strong> mode? Re-enables automated GridIQ dispatching following your active 48h tariff schedule.',
+      };
+      const essConfirmHtml = pendingEssMeta
+        ? `
+          <div class="vm-confirm ${pendingEss === 'Stop' ? 'vm-confirm-danger' : ''}" role="alertdialog" aria-label="Confirm system control mode change">
+            <div class="vm-confirm-msg">${essConfirmCopy[pendingEss] || `Confirm switching System Control Mode to <strong>${this._escHtml(pendingEss)}</strong>?`}</div>
+            <div class="vm-confirm-btns">
+              <button type="button" class="vm-confirm-cancel" data-ess-mode-cancel>Cancel</button>
+              <button type="button" class="vm-confirm-go ${pendingEss === 'Stop' ? 'danger' : ''}" data-ess-mode-confirm>Confirm: ${this._escHtml(pendingEssMeta.label)}</button>
+            </div>
+          </div>
+        `
+        : '';
+
       return `
         <div class="vm-card">
           <div class="vm-header">
             <div>
               <div class="vm-title">System Control Mode</div>
-              <div class="vm-sub">Active mode: <strong>${this._escHtml(activeMode)}</strong> · ${this._escHtml(modeDesc)}</div>
+              <div class="vm-sub">Active mode: <strong>${this._escHtml(activeMode)}</strong> · ${this._escHtml(modeDesc)} · Tap a mode to confirm</div>
             </div>
           </div>
           <div class="vm-grid">
             ${ESS_MODE_TILES.map((m) => {
               const isActive = activeMode === m.value;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-ess-mode="${this._escHtml(m.value)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+              const isPending = pendingEss === m.value;
+              const tileCls = isActive ? `vm-active ${m.cls}` : (isPending ? `vm-pending ${m.cls}` : '');
+              const badgeHtml = isActive ? '<div class="vm-badge">ACTIVE</div>' : (isPending ? '<div class="vm-badge">CONFIRM?</div>' : '');
+              return `<button type="button" class="vm-tile ${tileCls}" data-ess-mode="${this._escHtml(m.value)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${badgeHtml}</button>`;
             }).join('')}
           </div>
+          ${essConfirmHtml}
         </div>
       `;
     }
@@ -2294,6 +2320,8 @@ export function registerEnergyCard(shared) {
 
       const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
       const solarEstMode = this._getSolarEstimateSelectMeta().current || 'P50 (Expected)';
+      const solarModeLow = String(solarEstMode).toLowerCase();
+      const isAutoBlend = solarModeLow.includes('auto') || solarModeLow.includes('blend') || solarModeLow.includes('risk');
       const solarEstKey = solarEstMode.startsWith('P10')
         ? 'pv_estimate10'
         : solarEstMode.startsWith('P90')
@@ -2303,8 +2331,27 @@ export function registerEnergyCard(shared) {
       if (Array.isArray(solcastHourly)) {
         solcastHourly.forEach((slot, idx) => {
           if (!slot || typeof slot !== 'object') return;
-          const rawVal = slot[solarEstKey] !== undefined ? slot[solarEstKey] : slot.pv_estimate;
-          const v = Number(rawVal);
+          let v;
+          if (isAutoBlend) {
+            const p50 = Number(slot.pv_estimate);
+            if (!Number.isFinite(p50) || p50 < 0) return;
+            const rawP10 = slot.pv_estimate10 !== undefined ? Number(slot.pv_estimate10) : NaN;
+            if (p50 <= 0.01 || !Number.isFinite(rawP10)) {
+              v = p50;
+            } else {
+              const p10 = Math.max(0, Math.min(p50, rawP10));
+              const relSpread = (p50 - p10) / p50;
+              if (relSpread <= 0.15) {
+                v = p50;
+              } else {
+                const wP10 = Math.min(1, (relSpread - 0.15) / 0.60) * 0.75;
+                v = (1 - wP10) * p50 + wP10 * p10;
+              }
+            }
+          } else {
+            const rawVal = slot[solarEstKey] !== undefined ? slot[solarEstKey] : slot.pv_estimate;
+            v = Number(rawVal);
+          }
           if (!Number.isFinite(v) || v < 0) return;
           let hr = idx;
           if (slot.period_start) {
@@ -3830,7 +3877,7 @@ export function registerEnergyCard(shared) {
 
             <div class="sec-head">Solcast Forecast & Damping Controls</div>
             <div class="solar-controls-stack">
-              <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
+              <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
                 <label class="ctrl-label">Solar Forecast Estimate</label>
                 <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
               </div>
@@ -4941,7 +4988,7 @@ export function registerEnergyCard(shared) {
             <label class="ctrl-label">Active Tariff Pairing</label>
             <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === currentStrat ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
-          <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
+          <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
             <label class="ctrl-label">Solar Forecast Estimate</label>
             <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
@@ -5185,6 +5232,7 @@ export function registerEnergyCard(shared) {
     _bindBodyEvents(bodyEl) {
       bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
         this._pendingGridMode = null;
+        this._pendingEssMode = null;
         this._activeTab = el.dataset.nav;
         this._lastWatchedSig = '';
         this._lastLiveFastSig = '';
@@ -5202,17 +5250,38 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-ess-mode]').forEach((btn) => btn.addEventListener('click', () => {
         const mode = btn.dataset.essMode;
-        if (this._st('ess_mode')) {
-          this._setSelect('ess_mode', mode);
-          const dispSt = this._st('dispatcher_enable');
-          if (dispSt && mode === 'Auto' && String(dispSt.state).toLowerCase() === 'off') {
+        const curMode = this._getActiveEssMode();
+        if (!mode || mode === curMode) {
+          this._pendingEssMode = null;
+        } else {
+          this._pendingEssMode = mode;
+        }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ess-mode-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        const mode = this._pendingEssMode;
+        this._pendingEssMode = null;
+        if (mode) {
+          if (this._st('ess_mode')) {
+            this._setSelect('ess_mode', mode);
+            const dispSt = this._st('dispatcher_enable');
+            if (dispSt && mode === 'Auto' && String(dispSt.state).toLowerCase() === 'off') {
+              this._toggleEntity('dispatcher_enable');
+            }
+          } else if (mode === 'Stop' && this._isOn('dispatcher_enable')) {
+            this._toggleEntity('dispatcher_enable');
+          } else if (mode === 'Auto' && !this._isOn('dispatcher_enable')) {
             this._toggleEntity('dispatcher_enable');
           }
-        } else if (mode === 'Stop' && this._isOn('dispatcher_enable')) {
-          this._toggleEntity('dispatcher_enable');
-        } else if (mode === 'Auto' && !this._isOn('dispatcher_enable')) {
-          this._toggleEntity('dispatcher_enable');
         }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ess-mode-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._pendingEssMode = null;
+        this._lastWatchedSig = '';
+        this._render();
       }));
       bodyEl.querySelectorAll('[data-action="toggle-pace-drawer"]').forEach((btn) => btn.addEventListener('click', () => {
         this._paceDrawerOpen = !this._paceDrawerOpen;

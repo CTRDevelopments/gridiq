@@ -2858,3 +2858,81 @@ def test_frontend_gates_axle_when_disabled_and_requires_inverter_mode_confirm() 
     assert "data-grid-mode-confirm" in js_txt
     assert "data-grid-mode-cancel" in js_txt
     assert "POWER LOSS WARNING" in js_txt
+
+
+# =============================================================================
+# 14. V0.8.0-BETA.7: SPREAD-AWARE SOLCAST AUTO BLENDING & ESS MODE CONFIRM
+# =============================================================================
+
+
+def test_spread_aware_solcast_auto_blending_clear_cloudy_and_missing_p10(
+    fake_hass: Any,
+) -> None:
+    """Auto (Risk-Blended) trusts P50 on clear slots and smoothly discounts toward P10 on wide spread."""
+    from custom_components.gridiq.const import CONF_SOLCAST_TODAY
+    from custom_components.gridiq.engines.helpers import (
+        compute_spread_blended_pv,
+        extract_solcast_hourly,
+        resolve_solcast_estimate_key,
+    )
+
+    assert resolve_solcast_estimate_key("Auto (Risk-Blended)") == "auto_blended"
+    assert resolve_solcast_estimate_key("P10 (Conservative)") == "pv_estimate10"
+    assert resolve_solcast_estimate_key("P50 (Expected)") == "pv_estimate"
+    assert resolve_solcast_estimate_key("P90 (Optimistic)") == "pv_estimate90"
+
+    # 1. Clear sky (10% spread <= 15% floor) -> 100% P50
+    assert compute_spread_blended_pv(4.0, 3.6) == 4.0
+    # 2. Moderate cloud (30% spread) -> w_p10 = (0.15/0.60)*0.75 = 0.1875 -> 3.775 kW
+    assert abs(compute_spread_blended_pv(4.0, 2.8) - 3.775) < 0.005
+    # 3. Wide cloud front (60% spread) -> w_p10 = 0.5625 -> 2.65 kW
+    assert abs(compute_spread_blended_pv(4.0, 1.6) - 2.65) < 0.005
+    # 4. Extreme uncertainty (90% spread >= 75%) -> capped at 75% P10 / 25% P50 = 1.30 kW
+    assert abs(compute_spread_blended_pv(4.0, 0.4) - 1.30) < 0.005
+    # 5. Missing P10 -> safe P50 fallback
+    assert compute_spread_blended_pv(4.0, None) == 4.0
+
+    # End-to-end extract_solcast_hourly with Auto (Risk-Blended)
+    hourly_slots = [{"pv_estimate": 0.0, "pv_estimate10": 0.0, "pv_estimate90": 0.0} for _ in range(24)]
+    hourly_slots[12] = {"pv_estimate": 4.0, "pv_estimate10": 3.6, "pv_estimate90": 4.2}
+    hourly_slots[13] = {"pv_estimate": 4.0, "pv_estimate10": 1.6, "pv_estimate90": 5.0}
+    fake_hass.states.set(
+        "sensor.solcast_today",
+        "8.0",
+        {"detailedHourly": hourly_slots},
+    )
+    coord = _make_coordinator(fake_hass, {CONF_SOLCAST_TODAY: "sensor.solcast_today"})
+    coord.controls["solar_forecast_estimate"] = "Auto (Risk-Blended)"
+
+    out = extract_solcast_hourly(coord, apply_local_damping=False)
+    assert abs(out[12] - 4.0) < 0.01
+    assert abs(out[13] - 2.65) < 0.01
+    assert out[12] <= 4.0 and out[13] <= 4.0
+
+
+def test_frontend_requires_two_step_confirm_on_live_ess_mode_and_supports_auto_solcast() -> None:
+    """Live System Control Mode requires explicit Confirm/Cancel and card exposes Auto (Risk-Blended)."""
+    js_path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "gridiq"
+        / "frontend"
+        / "gridiq-energy-card.js"
+    )
+    js_txt = js_path.read_text(encoding="utf-8")
+    sel_path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "gridiq"
+        / "select.py"
+    )
+    sel_txt = sel_path.read_text(encoding="utf-8")
+
+    assert "this._pendingEssMode = mode;" in js_txt
+    assert "data-ess-mode-confirm" in js_txt
+    assert "data-ess-mode-cancel" in js_txt
+    assert "Stop GridIQ Control?" in js_txt
+
+    assert '"Auto (Risk-Blended)"' in sel_txt
+    assert "'Auto (Risk-Blended)'" in js_txt
+    assert "const isAutoBlend =" in js_txt

@@ -301,9 +301,16 @@ def parse_local_naive(val: Any) -> datetime.datetime | None:
     return None
 
 
+SOLCAST_AUTO_SPREAD_FLOOR = 0.15
+SOLCAST_AUTO_SPREAD_SPAN = 0.60
+SOLCAST_AUTO_MAX_P10_WEIGHT = 0.75
+
+
 def resolve_solcast_estimate_key(raw_mode: Any) -> str:
-    """Map UI Solar Forecast Estimate selection to the matching Solcast attribute key."""
+    """Map UI Solar Forecast Estimate selection to the matching Solcast band or auto blend."""
     txt = str(raw_mode or "").strip().lower()
+    if "auto" in txt or "blend" in txt or "risk" in txt:
+        return "auto_blended"
     if "p10" in txt or "10" in txt or "conservative" in txt:
         return "pv_estimate10"
     if "p90" in txt or "90" in txt or "optimistic" in txt:
@@ -311,8 +318,41 @@ def resolve_solcast_estimate_key(raw_mode: Any) -> str:
     return "pv_estimate"
 
 
+def compute_spread_blended_pv(p50: float, p10: float | None) -> float:
+    """Blend P50 smoothly toward P10 only when relative P50-P10 cloud uncertainty is wide.
+
+    - Clear/high-confidence slots (spread <= 15%): trusts 100% P50.
+    - Changeable cloud cover (15% < spread < 75%): ramps linearly toward P10.
+    - Extreme uncertainty (spread >= 75%): caps at 75% P10 / 25% P50.
+    """
+    p50_val = max(0.0, float(p50 or 0.0))
+    if p50_val <= 0.01 or p10 is None:
+        return p50_val
+    p10_val = max(0.0, min(p50_val, float(p10)))  # Guard against inverted inputs
+    rel_spread = (p50_val - p10_val) / p50_val
+    if rel_spread <= SOLCAST_AUTO_SPREAD_FLOOR:
+        return p50_val
+    ramp = min(1.0, (rel_spread - SOLCAST_AUTO_SPREAD_FLOOR) / SOLCAST_AUTO_SPREAD_SPAN)
+    w_p10 = ramp * SOLCAST_AUTO_MAX_P10_WEIGHT
+    return round(((1.0 - w_p10) * p50_val) + (w_p10 * p10_val), 4)
+
+
 def _read_solcast_slot_value(slot: dict[str, Any], estimate_key: str) -> float:
-    """Read the chosen Solcast estimate band (P10/P50/P90), falling back to P50 pv_estimate."""
+    """Read the chosen Solcast estimate band (Auto/P10/P50/P90), falling back to P50."""
+    if estimate_key == "auto_blended":
+        try:
+            p50 = max(0.0, float(slot.get("pv_estimate") or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+        raw_p10 = slot.get("pv_estimate10")
+        if raw_p10 is None:
+            return p50
+        try:
+            p10 = max(0.0, float(raw_p10))
+        except (TypeError, ValueError):
+            return p50
+        return compute_spread_blended_pv(p50, p10)
+
     raw = slot.get(estimate_key)
     if raw is None:
         raw = slot.get("pv_estimate", 0.0)
