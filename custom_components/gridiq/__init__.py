@@ -261,6 +261,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "minimum_profit_margin": "arbitrage_margin",
     "flex_export_bonus_p": "flex_export_bonus_p",
     "battery_wear_cost": "battery_wear_cost",
+    "high_soc_dwell_penalty": "high_soc_dwell_penalty",
     "round_trip_efficiency": "round_trip_efficiency",
     "damping_history_days": "damping_history",
     "damping_delta_scale": "damping_delta_scale",

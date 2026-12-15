@@ -2936,3 +2936,221 @@ def test_frontend_requires_two_step_confirm_on_live_ess_mode_and_supports_auto_s
     assert '"Auto (Risk-Blended)"' in sel_txt
     assert "'Auto (Risk-Blended)'" in js_txt
     assert "const isAutoBlend =" in js_txt
+
+
+# =============================================================================
+# 15. V0.8.0-BETA.8: HIGH-SOC DWELL PENALTY (AUTO-THRESHOLD & BALANCE BYPASS)
+# =============================================================================
+
+
+def _make_dwell_test_spec(
+    export_p_96: list[float],
+    import_p_96: list[float] | None = None,
+    offpeak_96: list[bool] | None = None,
+) -> dict[str, Any]:
+    if import_p_96 is None:
+        imp = [28.0] * 96
+        op = [False] * 96
+        for s in (*range(0, 11), *range(48, 59)):
+            imp[s] = 7.0
+            op[s] = True
+    else:
+        imp = import_p_96
+        op = offpeak_96 if offpeak_96 is not None else [False] * 96
+    return {
+        "pairing_id": "test_dwell",
+        "label": "Test Dwell",
+        "short_label": "Test",
+        "supplier": "Test",
+        "region": "B",
+        "import_p": imp,
+        "export_p": export_p_96,
+        "standing_charge_p": 50.0,
+        "offpeak_mask": op,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "manual",
+        "export_source": "manual",
+        "import_is_dynamic": False,
+        "export_is_dynamic": True,
+        "supports_smart_slots": False,
+        "forecast_slots_count": 0,
+    }
+
+
+def test_high_soc_dwell_penalty_trims_top_slice_on_small_spread_but_holds_for_peak() -> None:
+    """Dwell penalty trims >90% slice early on tiny spread, holds for genuine peak, and never distorts GBP bill."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    exp_flat = [15.0] * 96
+    for s in range(32, 40):
+        exp_flat[s] = 15.4
+    spec_flat = _make_dwell_test_spec(exp_flat)
+
+    common = dict(
+        start_sim_dt=datetime.datetime(2026, 12, 15, 0, 0, 0),
+        midnight_start_kwh=30.0,
+        live_start_kwh=30.0,
+        battery_capacity_kwh=30.0,
+        floor_kwh=6.0,
+        max_grid_charge_kwh=28.5,  # 95% -> auto dwell threshold = 90% (27.0 kWh)
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.85,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.05] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=24,  # 12:00
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[{"has_data": False}] * 48,
+    )
+
+    res_no_dwell = _solve_single_pairing_dp(spec_flat, high_soc_dwell_penalty_p=0.0, **common)
+    res_with_dwell = _solve_single_pairing_dp(spec_flat, high_soc_dwell_penalty_p=0.25, **common)
+
+    early_exp_off = sum(abs(res_no_dwell["export_sched"][i][1]) for i in range(24, 30))
+    early_exp_on = sum(abs(res_with_dwell["export_sched"][i][1]) for i in range(24, 30))
+    assert early_exp_off == 0.0
+    assert early_exp_on > 0.0
+
+    soc_at_1500 = res_with_dwell["plan"][30]["soc"]
+    assert 85.0 <= soc_at_1500 <= 91.5
+
+    trimmed_rows = [
+        r
+        for r in res_with_dwell["plan"][24:30]
+        if r["state"] == "📤" and "high-SoC dwell trim" in r["reason"]
+    ]
+    assert len(trimmed_rows) >= 1
+
+    # Genuine evening peak (24.0p vs 15.0p -> 9.0p spread >> 1.0p dwell cost) -> holds until 16:00
+    exp_peak = [15.0] * 96
+    for s in range(32, 40):
+        exp_peak[s] = 24.0
+    spec_peak = _make_dwell_test_spec(exp_peak)
+    res_peak = _solve_single_pairing_dp(spec_peak, high_soc_dwell_penalty_p=0.25, **common)
+    early_exp_peak = sum(abs(res_peak["export_sched"][i][1]) for i in range(24, 32))
+    peak_exp = sum(abs(res_peak["export_sched"][i][1]) for i in range(32, 40))
+    assert early_exp_peak == 0.0
+    assert peak_exp > 0.0
+
+    # Real GBP bill is strictly unaffected by virtual dwell shadow cost on identical physical flow
+    res_peak_zero = _solve_single_pairing_dp(spec_peak, high_soc_dwell_penalty_p=0.0, **common)
+    assert abs(res_peak["today_net_gbp"] - res_peak_zero["today_net_gbp"]) < 0.01
+
+
+def test_high_soc_dwell_threshold_auto_links_to_nmc_max_grid_charge_soc() -> None:
+    """Auto-linked dwell threshold drops to 80% when Max Grid Charge SoC is 80% (NMC pack)."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    exp_flat = [15.0] * 96
+    for s in range(32, 40):
+        exp_flat[s] = 15.3
+    spec = _make_dwell_test_spec(exp_flat)
+
+    base_kwargs = dict(
+        start_sim_dt=datetime.datetime(2026, 12, 15, 0, 0, 0),
+        midnight_start_kwh=26.4,  # 88% of 30 kWh (above 80% NMC cap, below 90% LFP cap)
+        live_start_kwh=26.4,
+        battery_capacity_kwh=30.0,
+        floor_kwh=6.0,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.85,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.05] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=24,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[{"has_data": False}] * 48,
+        high_soc_dwell_penalty_p=0.30,
+    )
+
+    res_lfp = _solve_single_pairing_dp(spec, max_grid_charge_kwh=28.5, **base_kwargs)
+    res_nmc = _solve_single_pairing_dp(spec, max_grid_charge_kwh=24.0, **base_kwargs)
+
+    early_lfp = sum(abs(res_lfp["export_sched"][i][1]) for i in range(24, 30))
+    early_nmc = sum(abs(res_nmc["export_sched"][i][1]) for i in range(24, 30))
+    assert early_lfp == 0.0
+    assert early_nmc > 0.0
+
+
+def test_high_soc_dwell_penalty_bypassed_during_weekly_100_balance() -> None:
+    """Sunday Weekly 100% Balance still reaches >=99.0% even with max High-SoC Dwell Penalty (1.00 p/kWh/h)."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    exp = [15.0] * 96
+    spec = _make_dwell_test_spec(exp)
+
+    res = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=datetime.datetime(2026, 12, 20, 0, 0, 0),  # Sunday
+        midnight_start_kwh=25.0,
+        live_start_kwh=25.0,
+        battery_capacity_kwh=50.0,
+        floor_kwh=10.0,
+        max_grid_charge_kwh=45.0,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.85,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=True,
+        load_horizon=[0.3] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[{"has_data": False}] * 48,
+        high_soc_dwell_penalty_p=1.0,
+    )
+
+    assert res["weekly_balance_active"] is True
+    max_morning_soc = max(pt[1] for pt in res["soc"][:12])
+    assert max_morning_soc >= 99.0
+
+
+def test_frontend_exposes_single_high_soc_dwell_penalty_slider_in_battery_economics() -> None:
+    """Energy card renders single High-SoC Dwell Penalty slider with auto-linked threshold label."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_base = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+
+    assert "high_soc_dwell_penalty" in js_base
+    assert "fmt === 'dwell'" in js_base
+    assert 'data-slider="high_soc_dwell_penalty"' in js_en
+    assert "Math.min(90, Math.round(maxGridSoc))" in js_en
+    assert "High-SoC Dwell Penalty" in js_en

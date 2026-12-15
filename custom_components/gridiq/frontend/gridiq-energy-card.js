@@ -501,7 +501,7 @@ export function registerEnergyCard(shared) {
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
-          'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
+          'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost', 'high_soc_dwell_penalty',
           'inverter_efficiency', 'round_trip_efficiency', 'flex_auto_join_octoplus', 'flex_export_bonus_p', 'octoplus_points_entity', 'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
@@ -4940,6 +4940,9 @@ export function registerEnergyCard(shared) {
       const standing = this._num('standing_charge', 0.5075);
       const arbMargin = this._num('arbitrage_margin', 10);
       const wearCost = this._num('battery_wear_cost', 0.02);
+      const hasDwellPen = Boolean(this._st('high_soc_dwell_penalty'));
+      const dwellPen = this._num('high_soc_dwell_penalty', 0.0);
+      const dwellThreshPct = Math.min(90, Math.round(maxGridSoc));
       const invEff = this._num('inverter_efficiency', 0.96);
       const hasInvEff = Boolean(this._st('inverter_efficiency'));
       const rte = this._num('round_trip_efficiency', 0.92);
@@ -5019,7 +5022,7 @@ export function registerEnergyCard(shared) {
 
           const hwSummary = `${battCap.toFixed(0)} kWh · ${minSoc.toFixed(0)}% floor · ${chargeRate.toFixed(0)} / ${exportRate.toFixed(1)} kW`;
           const learnSummary = `${hasLearnedCap ? `${learnedCapRaw.toFixed(1)} kWh` : 'Learning'} · ${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : '—'} · ${blCells}/${blTotalCells} cells`;
-          const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear`;
+          const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear${dwellPen > 0 ? ` · ${dwellPen.toFixed(2)}p dwell` : ''}`;
           const flexParts = [];
           if (autoJoinOn) flexParts.push('Auto-Join ON');
           if (axleEnabled) flexParts.push(`Axle ${flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch'}`);
@@ -5085,6 +5088,7 @@ export function registerEnergyCard(shared) {
           const econBody = `
             <div class="sliders-grid-3">
               ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
+              ${hasDwellPen ? `<div class="ctrl-box" data-tip="Virtual hourly penalty (p/kWh/h) for holding energy above ${dwellThreshPct}% SoC (auto-linked to min(90%, Max Grid Charge SoC)). Pushes charging just-in-time and trims the top slice early when export spreads are flat. Bypassed during Weekly 100% Balance and Power Up windows. Guide: 0.00 Off · 0.05–0.10p LFP · 0.20–0.50p NMC."><div class="slider-top"><span class="ctrl-label">High-SoC Dwell Penalty (&gt;${dwellThreshPct}%)</span><span class="slider-val amber" data-fmt="dwell">${dwellPen > 0 ? `${dwellPen.toFixed(2)}p/kWh/h` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${dwellPen}" data-slider="high_soc_dwell_penalty" /></div>` : ''}
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
               ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
               <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>

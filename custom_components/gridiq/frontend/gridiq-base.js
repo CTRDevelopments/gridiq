@@ -84,6 +84,7 @@ export const GRIDIQ_DEFAULTS = {
     standing_charge: '',
     arbitrage_margin: '',
     battery_wear_cost: '',
+    high_soc_dwell_penalty: '',
     round_trip_efficiency: '',
     damping_write_enable: '',
     damping_history: '',
@@ -179,6 +180,7 @@ const ENTITY_FALLBACK_SUFFIXES = {
   battery_min_soc: ['select.', ['_battery_minimum_reserve_soc']],
   diverter_boost_target: ['select.', ['_solar_diverter_boost_target']],
   max_export_rate: ['number.', ['_max_battery_export_rate']],
+  high_soc_dwell_penalty: ['number.', ['_high_soc_dwell_penalty']],
 };
 
 export const HOUR_NAMES = [
@@ -922,6 +924,7 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
           else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
           else if (fmt === 'p') label.textContent = `${v.toFixed(0)}p/kWh`;
+          else if (fmt === 'dwell') label.textContent = v > 0 ? `${v.toFixed(2)}p/kWh/h` : 'Off';
           else if (fmt === 'amps') label.textContent = `${v.toFixed(0)} A`;
           else if (fmt === 'amps3p') label.textContent = `${v.toFixed(0)} A · ${((v * 230 * 3) / 1000).toFixed(1)} kW`;
           else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;

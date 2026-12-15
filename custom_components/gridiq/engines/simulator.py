@@ -32,6 +32,8 @@ from ..const import (
     CONF_SOLCAST_TOMORROW,
     CONF_WEATHER_ENTITY,
     DEFAULT_BATTERY_WEAR_COST_GBP,
+    DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
+    HIGH_SOC_DWELL_CAP_PCT,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
@@ -736,6 +738,7 @@ def _solve_single_pairing_dp(
     flex_power_down_mask: list[bool] | None = None,
     flex_vpp_yield_mask: list[bool] | None = None,
     flex_event_labels: list[str] | None = None,
+    high_soc_dwell_penalty_p: float = 0.0,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -1044,6 +1047,12 @@ def _solve_single_pairing_dp(
     max_s_float = float(num_states - 1)
     cap_kwh = battery_capacity_kwh
     eff = ac_rt_eff
+    dwell_rate_p = max(0.0, float(high_soc_dwell_penalty_p or 0.0))
+    dwell_thresh_kwh = min(
+        cap_kwh * (HIGH_SOC_DWELL_CAP_PCT / 100.0),
+        max_grid_charge_kwh,
+    )
+    dwell_thresh_pct = round((dwell_thresh_kwh / cap_kwh) * 100.0, 1)
 
     for t in range(95, -1, -1):
         v_next = v_curr
@@ -1091,6 +1100,7 @@ def _solve_single_pairing_dp(
 
         jit_nudge_p = 0.05 * (96 - t) / 96.0
         bal_end_here = t == balance_target_slot
+        dwell_active_t = (dwell_rate_p > 0.0) and (not is_bal) and (not is_free)
         peak_eff_p = (
             (p_imp * margin_mult)
             if (not is_free and not is_op and not is_intel and not import_is_dynamic)
@@ -1175,6 +1185,15 @@ def _solve_single_pairing_dp(
                     if bal_end_here
                     else 0.0
                 )
+                if dwell_active_t:
+                    avg_soc_kwh = 0.5 * (soc + new_soc)
+                    dwell_pen = (
+                        max(0.0, avg_soc_kwh - dwell_thresh_kwh)
+                        * dwell_rate_p
+                        * slot_hrs
+                    )
+                else:
+                    dwell_pen = 0.0
 
                 if voluntary_chg_grid_kwh > 0.0 and not (
                     is_op or is_intel or is_plunge or is_bal or import_is_dynamic
@@ -1189,6 +1208,7 @@ def _solve_single_pairing_dp(
                         + rate_pen
                         + floor_pen
                         + bal_pen
+                        + dwell_pen
                     )
                 else:
                     dp_cost = (
@@ -1200,6 +1220,7 @@ def _solve_single_pairing_dp(
                         + rate_pen
                         + floor_pen
                         + bal_pen
+                        + dwell_pen
                     )
 
                 s_norm = new_soc * inv_step
@@ -1658,7 +1679,15 @@ def _solve_single_pairing_dp(
         elif st_lbl == "📤":
             w_type = "peak"
             limit_val = ""
-            reason_txt = f"Optimal 48h DP export ({exp_kw_act:.1f} kW @ {p_exp:.1f}p/kWh, incl. {wear_cost_p:.1f}p wear)"
+            dwell_note = (
+                f", high-SoC dwell trim >{dwell_thresh_pct:.0f}%"
+                if (dwell_rate_p > 0.0 and slot_start_pct > dwell_thresh_pct + 0.5)
+                else ""
+            )
+            reason_txt = (
+                f"Optimal 48h DP export ({exp_kw_act:.1f} kW @ {p_exp:.1f}p/kWh, "
+                f"incl. {wear_cost_p:.1f}p wear{dwell_note})"
+            )
         elif in_hold and block_target_pct is not None:
             w_type = "offpeak"
             limit_val = block_target_pct
@@ -1845,6 +1874,7 @@ def _execute_multi_tariff_worker(
     flex_power_down_mask: list[bool] | None = None,
     flex_vpp_yield_mask: list[bool] | None = None,
     flex_event_labels: list[str] | None = None,
+    high_soc_dwell_penalty_p: float = 0.0,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -1901,6 +1931,7 @@ def _execute_multi_tariff_worker(
             flex_power_down_mask=flex_power_down_mask,
             flex_vpp_yield_mask=flex_vpp_yield_mask,
             flex_event_labels=flex_event_labels,
+            high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2110,6 +2141,14 @@ async def async_run_simulation(
         is_measured=batt_temp_measured,
     )
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
+    high_soc_dwell_penalty_p = max(
+        0.0,
+        float(
+            controls.get(
+                "high_soc_dwell_penalty", DEFAULT_HIGH_SOC_DWELL_PENALTY_P
+            )
+        ),
+    )
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
@@ -2354,6 +2393,7 @@ async def async_run_simulation(
         flex_power_down_mask,
         flex_vpp_yield_mask,
         flex_event_labels,
+        high_soc_dwell_penalty_p,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2396,6 +2436,8 @@ async def async_run_simulation(
         "agile_forecast_enabled": enable_agile_forecast,
         "solar_forecast_estimate": solar_estimate_mode,
         "max_grid_charge_soc": round(max_grid_soc, 1),
+        "high_soc_dwell_penalty_p": round(high_soc_dwell_penalty_p, 2),
+        "high_soc_dwell_threshold_pct": round(min(HIGH_SOC_DWELL_CAP_PCT, max_grid_soc), 1),
         "weekly_balance_enabled": weekly_balance_enabled,
         "solar_balanced_recently": solar_balanced_recently,
         "weekly_balance_scheduled": active_res["weekly_balance_active"],
