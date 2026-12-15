@@ -567,6 +567,22 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self.config.get(CONF_ENABLE_EV, False))
 
     @property
+    def is_octopus_tariff(self) -> bool:
+        """Return True if the active tariff pairing is supplied by Octopus Energy."""
+        pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+        return get_pairing(pid).supplier == "Octopus Energy"
+
+    @property
+    def axle_vpp_enabled(self) -> bool:
+        """Return True if Axle Energy VPP integration is enabled in config."""
+        return bool(self.config.get(CONF_ENABLE_AXLE_VPP, False))
+
+    @property
+    def flexibility_enabled(self) -> bool:
+        """Return True if Octopus flexibility or Axle VPP is enabled."""
+        return self.is_octopus_tariff or self.axle_vpp_enabled
+
+    @property
     def solcast_enabled(self) -> bool:
         """Return True when a Solcast Today forecast sensor is configured."""
         return bool(self.get_entity_id(CONF_SOLCAST_TODAY))
@@ -1133,14 +1149,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             if eid
         ]
-        for st in self.hass.states.async_all("event"):
-            low_eid = st.entity_id.lower()
-            if "octopus_energy" in low_eid and any(
-                tok in low_eid
-                for tok in ("octoplus_power_down", "octoplus_power_up", "saving_sessions", "free_electricity_session")
-            ):
-                if st.entity_id not in tariff_eids:
-                    tariff_eids.append(st.entity_id)
+        if self.is_octopus_tariff:
+            for st in self.hass.states.async_all("event"):
+                low_eid = st.entity_id.lower()
+                if "octopus_energy" in low_eid and any(
+                    tok in low_eid
+                    for tok in ("octoplus_power_down", "octoplus_power_up", "saving_sessions", "free_electricity_session")
+                ):
+                    if st.entity_id not in tariff_eids:
+                        tariff_eids.append(st.entity_id)
         if tariff_eids:
             self._unsubs.append(
                 async_track_state_change_event(

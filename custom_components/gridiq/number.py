@@ -62,6 +62,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     default_value: float
     requires_hp: bool = False
     requires_ev: bool = False
+    requires_flexibility: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -252,6 +253,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="flex_export_bonus_p",
         default_value=DEFAULT_FLEX_EXPORT_BONUS_P,
+        requires_flexibility=True,
         trigger_overnight=True,
         trigger_simulation=True,
         trigger_dispatch=True,
@@ -522,6 +524,7 @@ async def async_setup_entry(
         for desc in NUMBERS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_flexibility or coordinator.flexibility_enabled)
     ]
     async_add_entities(entities)
 

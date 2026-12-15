@@ -2729,3 +2729,132 @@ def test_flex_baseline_maxed_out_evening_export_scales_effective_bonus_to_zero(
     assert abs(ev.est_bonus_gbp - 0.0) < 0.01
     assert abs(ev.effective_reward_p_per_kwh - 0.0) < 0.01
     assert ev.happy_hour_token_eligible is False
+
+
+# =============================================================================
+# 13. V0.8.0-BETA.6: SUPPLIER/AXLE GATING & INVERTER MODE CONFIRMATION GUARD
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_non_octopus_tariff_gates_octoplus_config_entities_and_payload(
+    fake_hass: Any,
+) -> None:
+    """Selecting EDF/E.ON/Custom hides Octoplus config fields, switch, number & flexibility payload."""
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_ENABLE_AXLE_VPP,
+        CONF_OCTOPLUS_POINTS_ENTITY,
+        CONF_POWER_DOWN_CALENDAR,
+        DOMAIN,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_auto_join_octoplus_events,
+        get_flexibility_payload,
+    )
+    import ast
+
+    # 1. Config flow schema hides Octoplus fields & rediscover_octopus for EDF tariff
+    edf_keys = {
+        k.schema
+        for k in _tariffs_schema(
+            {
+                CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+                CONF_ENABLE_AXLE_VPP: False,
+            },
+            is_options=True,
+        ).schema
+    }
+    assert "rediscover_octopus" not in edf_keys
+    assert CONF_POWER_DOWN_CALENDAR not in edf_keys
+    assert CONF_OCTOPLUS_POINTS_ENTITY not in edf_keys
+
+    # 2. Even if BottlecapDave entities exist in HA, non-Octopus tariff ignores them completely
+    fake_hass.states.set("sensor.octopus_energy_a_123_octoplus_points", "9999")
+    fake_hass.states.set("calendar.octopus_energy_a_123_octoplus_power_down", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_123_octoplus_power_down_events",
+        "2026-12-15T12:00:00+00:00",
+        {
+            "available_events": [
+                {
+                    "code": "PD-EDF-BLOCK",
+                    "start": "2026-12-15T17:00:00",
+                    "end": "2026-12-15T18:00:00",
+                    "octopoints_per_kwh": 1600,
+                }
+            ]
+        },
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_ENABLE_AXLE_VPP: False,
+        },
+    )
+    assert coord.is_octopus_tariff is False
+    assert coord.axle_vpp_enabled is False
+    assert coord.flexibility_enabled is False
+
+    coord.controls["flex_auto_join_octoplus"] = True
+    assert await async_auto_join_octoplus_events(coord) == 0
+
+    payload = get_flexibility_payload(coord, now=datetime.datetime(2026, 12, 15, 14, 0, 0))
+    assert payload["is_octopus_tariff"] is False
+    assert payload["configured"] is False
+    assert payload["octoplus_points"] is None
+    assert payload["baseline"] is None
+    assert payload["events"] == []
+
+    # 3. Native switch & number platforms gate flex_auto_join_octoplus (requires_octopus) & flex_export_bonus_p (requires_flexibility)
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    sw_src = (cc_dir / "switch.py").read_text(encoding="utf-8")
+    num_src = (cc_dir / "number.py").read_text(encoding="utf-8")
+    assert "and (not desc.requires_octopus or coordinator.is_octopus_tariff)" in sw_src
+    assert "and (not desc.requires_flexibility or coordinator.flexibility_enabled)" in num_src
+
+    sw_tree = ast.parse(sw_src)
+    flex_sw_gated = False
+    for node in ast.walk(sw_tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "GridIQSwitchDescription":
+            kws = {k.arg: k.value.value for k in node.keywords if isinstance(k.value, ast.Constant)}
+            if kws.get("key") == "flex_auto_join_octoplus":
+                flex_sw_gated = kws.get("requires_octopus") is True
+    assert flex_sw_gated is True
+
+    num_tree = ast.parse(num_src)
+    flex_num_gated = False
+    for node in ast.walk(num_tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "GridIQNumberDescription":
+            kws = {k.arg: k.value.value for k in node.keywords if isinstance(k.value, ast.Constant)}
+            if kws.get("key") == "flex_export_bonus_p":
+                flex_num_gated = kws.get("requires_flexibility") is True
+    assert flex_num_gated is True
+
+
+def test_frontend_gates_axle_when_disabled_and_requires_inverter_mode_confirm() -> None:
+    """Energy card hides Axle tile when disabled and requires two-step confirm before writing inverter_grid_mode."""
+    js_path = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "gridiq"
+        / "frontend"
+        / "gridiq-energy-card.js"
+    )
+    js_txt = js_path.read_text(encoding="utf-8")
+
+    # 1. Axle tile & Octopus baseline strictly gated
+    assert '${axleEnabled ? `<div class="stat-tile">' in js_txt
+    assert '<div class="stat-label">AXLE ENERGY VPP</div>' in js_txt
+    assert "${isOctopusTariff ? (() => {" in js_txt
+    assert "showFlexSection ? wrapAcc('flexibility'" in js_txt
+
+    # 2. Direct single-tap write on [data-grid-mode] is gone; replaced with _pendingGridMode + confirm/cancel
+    assert "btn.addEventListener('click', () => this._setSelect('inverter_grid_mode', btn.dataset.gridMode))" not in js_txt
+    assert "this._pendingGridMode = nextMode;" in js_txt
+    assert "data-grid-mode-confirm" in js_txt
+    assert "data-grid-mode-cancel" in js_txt
+    assert "POWER LOSS WARNING" in js_txt

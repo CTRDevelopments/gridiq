@@ -37,6 +37,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_ev: bool = False
     requires_island_mode: bool = False
     requires_display_lock: bool = False
+    requires_octopus: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -124,6 +125,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:lightning-bolt-circle",
         control_key="flex_auto_join_octoplus",
         default_on=DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+        requires_octopus=True,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
@@ -215,6 +217,7 @@ async def async_setup_entry(
         and (not desc.requires_ev or coordinator.ev_enabled)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
         and (not desc.requires_display_lock or coordinator.supports_display_lock)
+        and (not desc.requires_octopus or coordinator.is_octopus_tariff)
     ]
     async_add_entities(entities)
 

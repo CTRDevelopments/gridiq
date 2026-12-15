@@ -671,6 +671,7 @@ def _ws_get_config(
                 "supports_island_mode": coordinator.supports_island_mode,
                 "supports_display_lock": coordinator.supports_display_lock,
                 "solcast": coordinator.solcast_enabled,
+                "is_octopus_tariff": coordinator.is_octopus_tariff,
                 "axle_vpp": bool(cfg.get(CONF_ENABLE_AXLE_VPP, False)),
                 "axle_mode": str(cfg.get(CONF_AXLE_DISPATCH_MODE) or "self_dispatch"),
             },

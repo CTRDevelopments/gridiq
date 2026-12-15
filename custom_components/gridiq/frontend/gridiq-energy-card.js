@@ -71,6 +71,7 @@ export function registerEnergyCard(shared) {
       this._flexFetching = false;
       this._flexLastFetchMs = 0;
       this._flexJoinMsg = '';
+      this._pendingGridMode = null;
       this._ctrlSections = {
         hardware: false,
         learning: false,
@@ -504,7 +505,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
       };
     }
 
@@ -1282,6 +1283,89 @@ export function registerEnergyCard(shared) {
         .vm-tile.vm-active.vm-purple .vm-badge {
           background: rgba(171, 71, 188, 0.26);
           color: #F3E5F5;
+        }
+        .vm-tile.vm-pending {
+          border: 1.5px dashed rgba(255, 193, 7, 0.85);
+          background: rgba(255, 193, 7, 0.11);
+          color: #FFE082;
+        }
+        .vm-tile.vm-pending.vm-red {
+          border-color: rgba(255, 82, 82, 0.9);
+          background: rgba(255, 82, 82, 0.14);
+          color: #FF8A80;
+        }
+        .vm-tile.vm-pending .vm-badge {
+          background: rgba(255, 193, 7, 0.25);
+          color: #FFE082;
+        }
+        .vm-tile.vm-pending.vm-red .vm-badge {
+          background: rgba(255, 82, 82, 0.28);
+          color: #FFCDD2;
+        }
+        .vm-confirm {
+          margin-top: 10px;
+          padding: 10px 12px;
+          border-radius: 10px;
+          border: 1px solid rgba(255, 193, 7, 0.48);
+          background: rgba(255, 193, 7, 0.09);
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+        }
+        .vm-confirm.vm-confirm-danger {
+          border-color: rgba(255, 82, 82, 0.65);
+          background: rgba(255, 82, 82, 0.14);
+        }
+        .vm-confirm-msg {
+          flex: 1 1 220px;
+          font-size: 11.5px;
+          line-height: 1.4;
+          color: rgba(255, 255, 255, 0.9);
+        }
+        .vm-confirm-danger .vm-confirm-msg strong {
+          color: #FF8A80;
+        }
+        .vm-confirm-btns {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-shrink: 0;
+        }
+        .vm-confirm-cancel {
+          padding: 6px 12px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.18);
+          background: rgba(255, 255, 255, 0.06);
+          color: rgba(255, 255, 255, 0.85);
+          font-size: 11.5px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .vm-confirm-cancel:hover {
+          background: rgba(255, 255, 255, 0.12);
+        }
+        .vm-confirm-go {
+          padding: 6px 13px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 193, 7, 0.6);
+          background: rgba(255, 193, 7, 0.22);
+          color: #FFE082;
+          font-size: 11.5px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .vm-confirm-go:hover {
+          background: rgba(255, 193, 7, 0.32);
+        }
+        .vm-confirm-go.danger {
+          border-color: rgba(255, 82, 82, 0.8);
+          background: rgba(255, 82, 82, 0.28);
+          color: #FFCDD2;
+        }
+        .vm-confirm-go.danger:hover {
+          background: rgba(255, 82, 82, 0.42);
         }
         .cal-strip-compact {
           padding: 9px 12px;
@@ -2561,24 +2645,26 @@ export function registerEnergyCard(shared) {
       const pts = flex.octoplus_points;
       if (!flex.configured && !events.length) return '';
 
+      const isOctopus = flex.is_octopus_tariff !== false;
+      const axleEnabled = Boolean(prov.axle_enabled);
       const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
       const hasActive = Number(flex.active_count || 0) > 0;
-      const autoJoinOn = Boolean(flex.auto_join_octoplus);
+      const autoJoinOn = Boolean(isOctopus && flex.auto_join_octoplus);
 
       const chips = [];
-      if (prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
-      if (prov.octopus_power_down) {
+      if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
+      if (isOctopus && prov.octopus_power_down) {
         chips.push(`<span class="flex-chip ${autoJoinOn ? 'flex-chip-on' : 'flex-chip-gold'}">Octopus Power Down${autoJoinOn ? ' · Auto-Join' : ''}</span>`);
       }
-      if (prov.axle_enabled) {
+      if (axleEnabled) {
         const modeLbl = prov.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch';
         const errCls = prov.axle_status === 'auth_error' || prov.axle_status === 'http_error' || prov.axle_status === 'error' ? 'flex-chip-warn' : 'flex-chip-on';
         chips.push(`<span class="flex-chip ${errCls}">Axle VPP · ${modeLbl}</span>`);
       }
-      if (pts && pts.points != null) {
+      if (isOctopus && pts && pts.points != null) {
         chips.push(`<span class="flex-chip flex-chip-gold">Octopoints: <strong>${Number(pts.points).toLocaleString()} pts</strong> (£${Number(pts.gbp || 0).toFixed(2)})</span>`);
       }
-      const baseInfo = flex.baseline || null;
+      const baseInfo = isOctopus ? (flex.baseline || null) : null;
       if (baseInfo && (prov.octopus_power_up || prov.octopus_power_down)) {
         const wdRec = Number(baseInfo.weekdays_recorded || 0);
         const wdTgt = Number(baseInfo.weekdays_target || 10);
@@ -2628,25 +2714,31 @@ export function registerEnergyCard(shared) {
               </div>
             `;
           }).join('')}</div>`
-        : '<div class="ac-log-empty" style="margin-top:8px;">No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.</div>';
+        : `<div class="ac-log-empty" style="margin-top:8px;">${isOctopus && axleEnabled ? 'No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.' : (axleEnabled ? 'No Axle VPP events scheduled in the next 48 hours.' : 'No Power Up or Power Down sessions scheduled in the next 48 hours.')}</div>`;
 
-      const errBanner = prov.axle_error
+      const errBanner = axleEnabled && prov.axle_error
         ? `<div class="flex-ev-note" style="margin-top:8px;">${this._escHtml(prov.axle_error)}</div>`
         : '';
       const joinBanner = this._flexJoinMsg
         ? `<div class="flex-ev-sub" style="margin-top:6px;color:#84FFFF;">${this._escHtml(this._flexJoinMsg)}</div>`
         : '';
+      const drawerTitle = isOctopus && axleEnabled
+        ? 'Grid Flexibility &amp; VPP'
+        : (axleEnabled ? 'Axle Energy VPP' : 'Grid Flexibility (Octoplus)');
+      const footerNote = isOctopus && axleEnabled
+        ? 'Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m'
+        : (axleEnabled ? 'Axle Energy VPP polls every 10 minutes (including short-notice events)' : 'Octopus sessions score net change vs 10-weekday (4-weekend) baseline');
 
       return `
         <div class="flex-drawer ${isOpen ? 'open' : ''} ${hasActive ? 'has-active' : ''}">
           <button type="button" class="pace-drawer-toggle" data-action="toggle-flex-drawer" aria-expanded="${isOpen ? 'true' : 'false'}">
             <div class="pace-drawer-head">
-              <span class="pace-drawer-title">Grid Flexibility &amp; VPP</span>
+              <span class="pace-drawer-title">${drawerTitle}</span>
               <span class="pace-drawer-meta"><span>${this._escHtml(metaSummary)}</span><span class="pace-drawer-chev">${isOpen ? '▴' : '▾'}</span></span>
             </div>
             <div class="flex-head-chips">${chips.join('')}</div>
           </button>
-          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
+          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
         </div>
       `;
     }
@@ -4723,16 +4815,40 @@ export function registerEnergyCard(shared) {
         { opt: '4 - Off', label: 'Off', cls: 'vm-red', tip: 'Direct grid-relay override — pauses Auto Dispatch and turns inverter Off until Auto is resumed.', svg: '<svg viewBox="0 0 24 24"><path d="M16 7V3h-2v4h-2.18l4 4H16v3.18l1.61 1.61L18 14.5V7h-2zM4.27 3L3 4.27l3 3V14.5L9.5 18v3h5v-3l1.73-1.73L19.73 20 21 18.73 4.27 3z"/></svg>' },
       ];
 
+      const pendingOpt = this._pendingGridMode && this._pendingGridMode !== gridMode ? this._pendingGridMode : null;
+      const pendingMeta = pendingOpt ? gridModeTiles.find((m) => m.opt === pendingOpt) : null;
+      const gridModeConfirmCopy = {
+        '4 - Off': '<strong>POWER LOSS WARNING:</strong> Switching inverter to <strong>4 - Off</strong> immediately shuts down the inverter and cuts AC power to loads on AC-Out.',
+        '1 - Charger Only': 'Switch inverter to <strong>1 - Charger Only</strong>? Pauses Auto Dispatch and disables battery inverting (loads rely on AC grid pass-through only).',
+        '2 - Inverter Only': 'Switch inverter to <strong>2 - Inverter Only</strong>? Pauses Auto Dispatch and opens the AC grid relay (Off-Grid islanding).',
+        '3 - On': 'Switch inverter to <strong>3 - On</strong>? Pauses Auto Dispatch and holds normal On-Grid operation.',
+      };
+      const confirmBarHtml = pendingMeta
+        ? `
+          <div class="vm-confirm ${pendingOpt === '4 - Off' ? 'vm-confirm-danger' : ''}" role="alertdialog" aria-label="Confirm inverter mode change">
+            <div class="vm-confirm-msg">${gridModeConfirmCopy[pendingOpt] || `Confirm switching inverter mode to <strong>${this._escHtml(pendingOpt)}</strong>?`}</div>
+            <div class="vm-confirm-btns">
+              <button type="button" class="vm-confirm-cancel" data-grid-mode-cancel>Cancel</button>
+              <button type="button" class="vm-confirm-go ${pendingOpt === '4 - Off' ? 'danger' : ''}" data-grid-mode-confirm>Confirm: ${this._escHtml(pendingMeta.label)}</button>
+            </div>
+          </div>
+        `
+        : '';
+
       const hwOverrideHtml = supportsIsland
         ? `
         <div class="vm-card">
-          <div class="vm-header"><div><div class="vm-title">Inverter Grid & Reserve Override</div><div class="vm-sub">Grid Mode: <strong>${this._escHtml(gridMode)}</strong> · Live Relay: <strong>${this._escHtml(liveGridModeText)}</strong> · Min Reserve: <strong>${this._escHtml(minSocVal)}</strong> · Manual tap pauses Auto</div></div></div>
+          <div class="vm-header"><div><div class="vm-title">Inverter Grid & Reserve Override</div><div class="vm-sub">Grid Mode: <strong>${this._escHtml(gridMode)}</strong> · Live Relay: <strong>${this._escHtml(liveGridModeText)}</strong> · Min Reserve: <strong>${this._escHtml(minSocVal)}</strong> · Tap a mode to review &amp; confirm</div></div></div>
           <div class="vm-grid">
             ${gridModeTiles.map((m) => {
               const isActive = gridMode === m.opt;
-              return `<button class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-grid-mode="${this._escHtml(m.opt)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}</button>`;
+              const isPending = pendingOpt === m.opt;
+              const tileCls = isActive ? `vm-active ${m.cls}` : (isPending ? `vm-pending ${m.cls}` : '');
+              const badgeHtml = isActive ? '<div class="vm-badge">ACTIVE</div>' : (isPending ? '<div class="vm-badge">CONFIRM?</div>' : '');
+              return `<button type="button" class="vm-tile ${tileCls}" data-grid-mode="${this._escHtml(m.opt)}" data-tip="${this._escHtml(m.tip)}"><div class="vm-icon">${m.svg}</div><div class="vm-label">${this._escHtml(m.label)}</div>${badgeHtml}</button>`;
             }).join('')}
           </div>
+          ${confirmBarHtml}
           ${hasMinSoc ? `<div class="vm-soc-row ${!dispatcherOn ? 'vm-soc-manual' : ''}" data-tip="Writes hardware battery minimum reserve SoC. Select Stop on Live tab to hold a manual storm-prep reserve.">
             <div class="vm-soc-info">
               <div class="vm-soc-title"><span>Battery Minimum Reserve SoC</span><span class="vm-soc-pill ${!dispatcherOn ? 'vm-soc-pill-manual' : 'vm-soc-pill-auto'}">${!dispatcherOn ? 'Manual Hold' : 'Auto-Managed'}</span></div>
@@ -4842,9 +4958,16 @@ export function registerEnergyCard(shared) {
 
           const flexSnap = this._getFlexibilitySnapshot();
           const flexProv = flexSnap.providers || {};
-          const hasAutoJoinSw = Boolean(this._st('flex_auto_join_octoplus') && this._st('flex_auto_join_octoplus').state !== 'unavailable');
-          const autoJoinOn = this._isOn('flex_auto_join_octoplus');
-          const hasFlexBonus = Boolean(this._st('flex_export_bonus_p'));
+          const stratHasOctopus = !currentStrat || currentStrat.toLowerCase().includes('octopus');
+          const isOctopusTariff = Boolean(
+            (flexSnap.is_octopus_tariff !== undefined ? flexSnap.is_octopus_tariff : stratHasOctopus)
+            && stratHasOctopus
+          );
+          const axleEnabled = Boolean(flexProv.axle_enabled);
+          const showFlexSection = isOctopusTariff || axleEnabled;
+          const hasAutoJoinSw = isOctopusTariff && Boolean(this._st('flex_auto_join_octoplus') && this._st('flex_auto_join_octoplus').state !== 'unavailable');
+          const autoJoinOn = isOctopusTariff && this._isOn('flex_auto_join_octoplus');
+          const hasFlexBonus = showFlexSection && Boolean(this._st('flex_export_bonus_p'));
           const flexBonusP = this._num('flex_export_bonus_p', 100);
 
           const hwSummary = `${battCap.toFixed(0)} kWh · ${minSoc.toFixed(0)}% floor · ${chargeRate.toFixed(0)} / ${exportRate.toFixed(1)} kW`;
@@ -4852,9 +4975,12 @@ export function registerEnergyCard(shared) {
           const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear`;
           const flexParts = [];
           if (autoJoinOn) flexParts.push('Auto-Join ON');
-          if (flexProv.axle_enabled) flexParts.push(`Axle ${flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch'}`);
-          if (flexSnap.octoplus_points && flexSnap.octoplus_points.points != null) flexParts.push(`${Number(flexSnap.octoplus_points.points).toLocaleString()} pts`);
-          const flexSummary = flexParts.length ? flexParts.join(' · ') : (flexSnap.configured ? `Bonus ${flexBonusP.toFixed(0)}p/kWh` : 'Not Configured');
+          if (axleEnabled) flexParts.push(`Axle ${flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch'}`);
+          if (isOctopusTariff && flexSnap.octoplus_points && flexSnap.octoplus_points.points != null) flexParts.push(`${Number(flexSnap.octoplus_points.points).toLocaleString()} pts`);
+          const flexSummary = flexParts.length ? flexParts.join(' · ') : `Bonus ${flexBonusP.toFixed(0)}p/kWh`;
+          const flexAccTitle = isOctopusTariff && axleEnabled
+            ? 'Grid Flexibility &amp; VPP'
+            : (axleEnabled ? 'Axle Energy VPP' : 'Grid Flexibility (Octoplus)');
           const tariffSummary = isCustomTariff ? 'Custom Tariff' : (manualOvrOn ? 'Manual Price Override' : activeExpSrc);
 
           const acData = this._getScopedAdapterData(null);
@@ -4920,17 +5046,17 @@ export function registerEnergyCard(shared) {
 
           const flexBody = `
             <div class="ctrl-grid-3">
-              ${hasAutoJoinSw ? `<div class="toggle-card ${autoJoinOn ? 'on-green' : ''}" data-toggle="flex_auto_join_octoplus" data-tip="Automatically enrolls eligible BottlecapDave Octoplus Power Up and Power Down sessions (skips 0-point sessions and any session overlapping an active Axle VPP window).">
+              ${hasAutoJoinSw ? `<div class="toggle-card ${autoJoinOn ? 'on-green' : ''}" data-toggle="flex_auto_join_octoplus" data-tip="Automatically enrolls eligible BottlecapDave Octoplus Power Up and Power Down sessions (skips 0-point sessions).">
                 <div><div class="ctrl-title">Auto-Join Octoplus Events</div><div class="ctrl-sub">${autoJoinOn ? 'Enrolling eligible sessions automatically' : 'Manual Join (one-tap on Agenda)'}</div></div>
                 <div class="switch ${autoJoinOn ? 'checked' : ''}"></div>
               </div>` : ''}
-              ${hasFlexBonus ? `<div class="ctrl-box" data-tip="Fallback export bonus (p/kWh) used for Axle VPP (default 100p = £1/kWh) or Power Down sessions without published Octopoints."><div class="slider-top"><span class="ctrl-label">Flexibility Export Bonus</span><span class="slider-val amber" data-fmt="p">${flexBonusP.toFixed(0)}p/kWh</span></div><input type="range" min="0" max="400" step="5" value="${flexBonusP}" data-slider="flex_export_bonus_p" /></div>` : ''}
-              <div class="stat-tile">
+              ${hasFlexBonus ? `<div class="ctrl-box" data-tip="${axleEnabled ? 'Fallback export bonus (p/kWh) used for Axle VPP (default 100p = £1/kWh) or flexibility events without a published rate.' : 'Fallback export bonus (p/kWh) used for Power Down sessions if Octopoints per kWh is not published.'}"><div class="slider-top"><span class="ctrl-label">Flexibility Export Bonus</span><span class="slider-val amber" data-fmt="p">${flexBonusP.toFixed(0)}p/kWh</span></div><input type="range" min="0" max="400" step="5" value="${flexBonusP}" data-slider="flex_export_bonus_p" /></div>` : ''}
+              ${axleEnabled ? `<div class="stat-tile">
                 <div class="stat-label">AXLE ENERGY VPP</div>
-                <div class="stat-val ${flexProv.axle_enabled ? 'green' : 'cyan'}">${flexProv.axle_enabled ? (flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch') : 'Disabled'}</div>
-                <div class="stat-sub">${flexProv.axle_error ? this._escHtml(flexProv.axle_error) : (flexProv.axle_enabled ? `Status: <strong>${this._escHtml(flexProv.axle_status || 'Connected')}</strong>` : 'Enable in Configure → Tariffs &amp; Forecasts')}</div>
-              </div>
-              ${(() => {
+                <div class="stat-val green">${flexProv.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch'}</div>
+                <div class="stat-sub">${flexProv.axle_error ? this._escHtml(flexProv.axle_error) : `Status: <strong>${this._escHtml(flexProv.axle_status || 'Connected')}</strong>`}</div>
+              </div>` : ''}
+              ${isOctopusTariff ? (() => {
                 const b = flexSnap.baseline || {};
                 const wdRec = Number(b.weekdays_recorded || 0);
                 const wdTgt = Number(b.weekdays_target || 10);
@@ -4938,12 +5064,12 @@ export function registerEnergyCard(shared) {
                 const weTgt = Number(b.weekends_target || 4);
                 const pkNet = b.peak_evening_avg_net_kwh;
                 const pkTxt = pkNet != null ? `16–19h avg net: <strong>${Number(pkNet) >= 0 ? '+' : ''}${Number(pkNet).toFixed(1)} kWh</strong>` : 'Collecting 30m import/export history…';
-                return `<div class="stat-tile" data-tip="Rolling 48-slot metered net grid baseline (last 10 non-event weekdays / 4 weekend days) used to calculate true Octopus Power Up &amp; Power Down profit vs Axle VPP.">
+                return `<div class="stat-tile" data-tip="Rolling 48-slot metered net grid baseline (last 10 non-event weekdays / 4 weekend days) used to calculate true Octopus Power Up &amp; Power Down profit.">
                   <div class="stat-label">OCTOPUS ROLLING BASELINE</div>
                   <div class="stat-val ${wdRec >= 3 ? 'green' : 'cyan'}">${wdRec}/${wdTgt} wk · ${weRec}/${weTgt} we</div>
                   <div class="stat-sub">${pkTxt}</div>
                 </div>`;
-              })()}
+              })() : ''}
             </div>
           `;
 
@@ -4977,7 +5103,7 @@ export function registerEnergyCard(shared) {
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
             wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
             wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
-            wrapAcc('flexibility', 'Grid Flexibility &amp; VPP', flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || flexProv.axle_enabled) ? 'ok' : ''),
+            showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
             wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
             wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, hasAcConflict ? 'warn' : 'ok'),
           ].join('');
@@ -5058,6 +5184,7 @@ export function registerEnergyCard(shared) {
 
     _bindBodyEvents(bodyEl) {
       bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
+        this._pendingGridMode = null;
         this._activeTab = el.dataset.nav;
         this._lastWatchedSig = '';
         this._lastLiveFastSig = '';
@@ -5138,7 +5265,29 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-rates-mode]').forEach((btn) => btn.addEventListener('click', () => { this._ratesMode = btn.dataset.ratesMode; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
-      bodyEl.querySelectorAll('[data-grid-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('inverter_grid_mode', btn.dataset.gridMode)));
+      bodyEl.querySelectorAll('[data-grid-mode]').forEach((btn) => btn.addEventListener('click', () => {
+        const nextMode = btn.dataset.gridMode;
+        const curMode = this._str('inverter_grid_mode', '3 - On');
+        if (!nextMode || nextMode === curMode) {
+          this._pendingGridMode = null;
+        } else {
+          this._pendingGridMode = nextMode;
+        }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-grid-mode-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        const target = this._pendingGridMode;
+        this._pendingGridMode = null;
+        if (target) this._setSelect('inverter_grid_mode', target);
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-grid-mode-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._pendingGridMode = null;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-bl-toggle]').forEach((btn) => btn.addEventListener('click', () => {
         this._battLearnOpen = !this._battLearnOpen;
         if (this._battLearnOpen) this._fetchBatteryLearning(true);

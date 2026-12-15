@@ -712,13 +712,15 @@ def _tariffs_schema(
     active_pid = str(
         defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING
     )
-    is_custom_tariff = get_pairing(active_pid).is_custom
+    active_pairing = get_pairing(active_pid)
+    is_custom_tariff = active_pairing.is_custom
+    is_octopus_tariff = active_pairing.supplier == "Octopus Energy"
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
         default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
 
     schema: dict[Any, Any] = {}
-    if is_options:
+    if is_options and is_octopus_tariff:
         schema[vol.Optional("rediscover_octopus", default=False)] = (
             selector.BooleanSelector()
         )
@@ -876,14 +878,20 @@ def _tariffs_schema(
                 CONF_FREE_ENERGY_CALENDAR,
                 description=_opt_suggested(defaults, CONF_FREE_ENERGY_CALENDAR),
             ): _entity_sel("calendar"),
-            vol.Optional(
-                CONF_POWER_DOWN_CALENDAR,
-                description=_opt_suggested(defaults, CONF_POWER_DOWN_CALENDAR),
-            ): _entity_sel("calendar"),
-            vol.Optional(
-                CONF_OCTOPLUS_POINTS_ENTITY,
-                description=_opt_suggested(defaults, CONF_OCTOPLUS_POINTS_ENTITY),
-            ): _entity_sel("sensor"),
+            **(
+                {
+                    vol.Optional(
+                        CONF_POWER_DOWN_CALENDAR,
+                        description=_opt_suggested(defaults, CONF_POWER_DOWN_CALENDAR),
+                    ): _entity_sel("calendar"),
+                    vol.Optional(
+                        CONF_OCTOPLUS_POINTS_ENTITY,
+                        description=_opt_suggested(defaults, CONF_OCTOPLUS_POINTS_ENTITY),
+                    ): _entity_sel("sensor"),
+                }
+                if is_octopus_tariff
+                else {}
+            ),
             vol.Optional(
                 CONF_ENABLE_AXLE_VPP,
                 default=bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)),
@@ -1649,12 +1657,14 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
             prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
-            prev_is_custom = get_pairing(
+            prev_pairing = get_pairing(
                 str(
                     self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
                     or DEFAULT_ACTIVE_TARIFF_PAIRING
                 )
-            ).is_custom
+            )
+            prev_is_custom = prev_pairing.is_custom
+            prev_is_octopus = prev_pairing.supplier == "Octopus Energy"
             clean = dict(user_input)
             postcode = str(clean.get(CONF_TARIFF_POSTCODE) or "").strip()
             if postcode:
@@ -1663,15 +1673,21 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     clean[CONF_TARIFF_REGION] = resolved
             self._data.update(clean)
 
-            new_is_custom = get_pairing(
+            new_pairing = get_pairing(
                 str(
                     self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
                     or DEFAULT_ACTIVE_TARIFF_PAIRING
                 )
-            ).is_custom
+            )
+            new_is_custom = new_pairing.is_custom
+            new_is_octopus = new_pairing.supplier == "Octopus Energy"
+
+            if not new_is_octopus:
+                self._data.pop(CONF_POWER_DOWN_CALENDAR, None)
+                self._data.pop(CONF_OCTOPLUS_POINTS_ENTITY, None)
 
             new_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
-            if (new_is_custom and not prev_is_custom) or (new_axle != prev_axle):
+            if (new_is_custom and not prev_is_custom) or (new_axle != prev_axle) or (new_is_octopus != prev_is_octopus):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(self._data, is_options=False),
@@ -2137,18 +2153,22 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
             prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
             new_axle = bool(user_input.get(CONF_ENABLE_AXLE_VPP, False))
-            prev_is_custom = get_pairing(
+            prev_pairing = get_pairing(
                 str(
                     current.get(CONF_ACTIVE_TARIFF_PAIRING)
                     or DEFAULT_ACTIVE_TARIFF_PAIRING
                 )
-            ).is_custom
-            new_is_custom = get_pairing(
+            )
+            new_pairing = get_pairing(
                 str(
                     user_input.get(CONF_ACTIVE_TARIFF_PAIRING)
                     or DEFAULT_ACTIVE_TARIFF_PAIRING
                 )
-            ).is_custom
+            )
+            prev_is_custom = prev_pairing.is_custom
+            new_is_custom = new_pairing.is_custom
+            prev_is_octopus = prev_pairing.supplier == "Octopus Energy"
+            new_is_octopus = new_pairing.supplier == "Octopus Energy"
 
             visible_optional: list[str] = [
                 CONF_TARIFF_POSTCODE,
@@ -2159,8 +2179,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_STANDING_CHARGE_SENSOR,
                 CONF_INTELLIGENT_DISPATCHING,
                 CONF_FREE_ENERGY_CALENDAR,
-                CONF_POWER_DOWN_CALENDAR,
-                CONF_OCTOPLUS_POINTS_ENTITY,
                 CONF_ACTUAL_SPEND_TODAY,
                 CONF_ACTUAL_REBATE_TODAY,
                 CONF_NET_COST_TODAY,
@@ -2168,6 +2186,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             ]
             if prev_is_custom:
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
+            if prev_is_octopus:
+                visible_optional.extend((CONF_POWER_DOWN_CALENDAR, CONF_OCTOPLUS_POINTS_ENTITY))
             if prev_axle:
                 visible_optional.extend((CONF_AXLE_API_TOKEN, CONF_AXLE_EVENT_ENTITY))
 
@@ -2179,6 +2199,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             if not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
                     self._updated[k] = None
+            if not new_is_octopus:
+                self._updated[CONF_POWER_DOWN_CALENDAR] = None
+                self._updated[CONF_OCTOPLUS_POINTS_ENTITY] = None
 
             if new_postcode and (new_postcode != prev_postcode or rediscover_octo):
                 resolved_dno = await async_resolve_postcode_to_dno(
@@ -2203,7 +2226,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            if new_is_custom != prev_is_custom or new_axle != prev_axle:
+            if new_is_custom != prev_is_custom or new_axle != prev_axle or new_is_octopus != prev_is_octopus:
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(

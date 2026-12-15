@@ -683,20 +683,40 @@ def collect_all_flexibility_events(
                     if not any(existing.event_id == ev.event_id for existing in axle_events):
                         axle_events.append(ev)
 
-    octo_up = _collect_octopus_direction_events(
-        coordinator,
-        cal_conf_key=CONF_FREE_ENERGY_CALENDAR,
-        direction="power_up",
-        now=now,
-        default_bonus_p=default_bonus_p,
-    )
-    octo_down = _collect_octopus_direction_events(
-        coordinator,
-        cal_conf_key=CONF_POWER_DOWN_CALENDAR,
-        direction="power_down",
-        now=now,
-        default_bonus_p=default_bonus_p,
-    )
+    is_octopus = bool(getattr(coordinator, "is_octopus_tariff", True))
+    if is_octopus:
+        octo_up = _collect_octopus_direction_events(
+            coordinator,
+            cal_conf_key=CONF_FREE_ENERGY_CALENDAR,
+            direction="power_up",
+            now=now,
+            default_bonus_p=default_bonus_p,
+        )
+        octo_down = _collect_octopus_direction_events(
+            coordinator,
+            cal_conf_key=CONF_POWER_DOWN_CALENDAR,
+            direction="power_down",
+            now=now,
+            default_bonus_p=default_bonus_p,
+        )
+    else:
+        # Non-Octopus tariffs: suppress Octoplus Power Down / event scanning (keep generic Free calendar if mapped)
+        octo_up = (
+            [
+                ev
+                for ev in _collect_octopus_direction_events(
+                    coordinator,
+                    cal_conf_key=CONF_FREE_ENERGY_CALENDAR,
+                    direction="power_up",
+                    now=now,
+                    default_bonus_p=default_bonus_p,
+                )
+                if ev.provider != "octopus"
+            ]
+            if coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR)
+            else []
+        )
+        octo_down = []
 
     for ax in axle_events:
         enrich_event_profitability(coordinator, ax)
@@ -867,6 +887,8 @@ async def async_join_flexibility_event(
 
 
 async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int:
+    if not bool(getattr(coordinator, "is_octopus_tariff", True)):
+        return 0
     if not bool(coordinator.controls.get("flex_auto_join_octoplus", False)):
         return 0
 
@@ -894,6 +916,8 @@ async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int
 
 
 def read_octoplus_points(coordinator: GridIQCoordinator) -> dict[str, Any] | None:
+    if not bool(getattr(coordinator, "is_octopus_tariff", True)):
+        return None
     eid = coordinator.get_entity_id(CONF_OCTOPLUS_POINTS_ENTITY)
     if not eid:
         for st in coordinator.hass.states.async_all("sensor"):
@@ -927,22 +951,30 @@ def get_flexibility_payload(
     cutoff = now + datetime.timedelta(hours=48)
     upcoming = [ev for ev in events if ev.end > now and ev.start <= cutoff]
 
+    is_octopus = bool(getattr(coordinator, "is_octopus_tariff", True))
     axle_enabled = bool(cfg.get(CONF_ENABLE_AXLE_VPP, False))
     axle_mode = _get_axle_dispatch_mode(coordinator)
     has_power_up = bool(
-        cfg.get(CONF_FREE_ENERGY_CALENDAR)
-        or _discover_companion_event_eids(coordinator, cfg.get(CONF_FREE_ENERGY_CALENDAR), "power_up")
+        is_octopus
+        and (
+            cfg.get(CONF_FREE_ENERGY_CALENDAR)
+            or _discover_companion_event_eids(coordinator, cfg.get(CONF_FREE_ENERGY_CALENDAR), "power_up")
+        )
     )
     has_power_down = bool(
-        cfg.get(CONF_POWER_DOWN_CALENDAR)
-        or _discover_companion_event_eids(coordinator, cfg.get(CONF_POWER_DOWN_CALENDAR), "power_down")
+        is_octopus
+        and (
+            cfg.get(CONF_POWER_DOWN_CALENDAR)
+            or _discover_companion_event_eids(coordinator, cfg.get(CONF_POWER_DOWN_CALENDAR), "power_down")
+        )
     )
-    octoplus_points = read_octoplus_points(coordinator)
+    octoplus_points = read_octoplus_points(coordinator) if is_octopus else None
     active_yield = get_active_vpp_yield_event(coordinator, now=now)
 
     return {
+        "is_octopus_tariff": is_octopus,
         "configured": bool(axle_enabled or has_power_up or has_power_down or octoplus_points),
-        "auto_join_octoplus": bool(coordinator.controls.get("flex_auto_join_octoplus", False)),
+        "auto_join_octoplus": bool(is_octopus and coordinator.controls.get("flex_auto_join_octoplus", False)),
         "default_export_bonus_p": round(_get_default_bonus_p(coordinator), 1),
         "providers": {
             "octopus_power_up": has_power_up,
@@ -957,7 +989,7 @@ def get_flexibility_payload(
             "axle_last_poll": str(coordinator.data.get("axle_vpp_last_poll") or ""),
         },
         "octoplus_points": octoplus_points,
-        "baseline": coordinator.storage.get_flex_baseline_coverage(now.date()),
+        "baseline": coordinator.storage.get_flex_baseline_coverage(now.date()) if is_octopus else None,
         "yielding_to_vpp": active_yield is not None,
         "yield_until": (
             (active_yield.end + datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)).strftime("%H:%M")
