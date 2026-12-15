@@ -3835,7 +3835,7 @@ export function registerEnergyCard(shared) {
       return `hsl(${h % 360}, ${s}%, ${l}%)`;
     }
 
-    _buildBatteryRateSurfaceSvg(curves) {
+    _buildBatteryRateSurfaceSvg(curves, innerOnly = false) {
       const isCharge = this._curveDir !== 'discharge';
       const grid = isCharge ? curves.charge_grid : curves.discharge_grid;
       const learnedGrid = isCharge ? curves.charge_learned : curves.discharge_learned;
@@ -3961,9 +3961,7 @@ export function registerEnergyCard(shared) {
       const livePt = project(lx, ly, lz);
       const liveBase = project(lx, ly, 0);
 
-      return `
-        <div class="surf-wrap" data-surf-drag>
-          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="3D Battery Rate Surface">
+      const svgInner = `
             <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
             <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
             ${quadsSvg}
@@ -3974,6 +3972,14 @@ export function registerEnergyCard(shared) {
             <text x="${kwLblPt.px.toFixed(1)}" y="${kwLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">${maxKw.toFixed(1)} kW</text>
             <text x="${socLblPt.px.toFixed(1)}" y="${socLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">SoC (0% → 100%)</text>
             <text x="${tmpLblPt.px.toFixed(1)}" y="${tmpLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Temp (&lt;0° → ≥20°C)</text>
+      `;
+
+      if (innerOnly) return svgInner;
+
+      return `
+        <div class="surf-wrap" data-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="3D Battery Rate Surface">
+            ${svgInner}
           </svg>
           <div class="surf-caption">
             <span>Drag mesh to orbit · ${isCharge && curves.bms_max_charge_kw != null ? `BMS Limit: <strong>${Number(curves.bms_max_charge_kw).toFixed(1)} kW</strong>` : (!isCharge && curves.bms_max_discharge_kw != null ? `BMS Limit: <strong>${Number(curves.bms_max_discharge_kw).toFixed(1)} kW</strong>` : 'Solid = Learned · Dashed = Default BMS')}</span>
@@ -4599,11 +4605,24 @@ export function registerEnergyCard(shared) {
         let dragging = false;
         let lastX = 0;
         let lastY = 0;
+        let rafPending = false;
+        const redrawSurfaceInPlace = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.surf-svg');
+          if (!svgEl) return;
+          const snap = this._getBatteryLearningSnapshot();
+          const curves = (snap && snap.curves) || {};
+          svgEl.innerHTML = this._buildBatteryRateSurfaceSvg(curves, true);
+        };
         el.addEventListener('pointerdown', (e) => {
           dragging = true;
+          this._isPointerDown = true;
           lastX = e.clientX;
           lastY = e.clientY;
-          if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+          e.preventDefault();
+          if (el.setPointerCapture) {
+            try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          }
         });
         el.addEventListener('pointermove', (e) => {
           if (!dragging) return;
@@ -4613,10 +4632,19 @@ export function registerEnergyCard(shared) {
           lastY = e.clientY;
           this._surfYaw += dx * 0.012;
           this._surfPitch = Math.max(0.15, Math.min(1.25, this._surfPitch + dy * 0.01));
-          this._lastWatchedSig = '';
-          this._render();
+          if (!rafPending) {
+            rafPending = true;
+            requestAnimationFrame(redrawSurfaceInPlace);
+          }
         });
-        const stopDrag = () => { dragging = false; };
+        const stopDrag = (e) => {
+          if (!dragging) return;
+          dragging = false;
+          this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) {
+            try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+          }
+        };
         el.addEventListener('pointerup', stopDrag);
         el.addEventListener('pointercancel', stopDrag);
       });
