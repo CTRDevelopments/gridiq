@@ -1809,3 +1809,387 @@ async def test_gentle_offpeak_dispatcher_avoids_throttling_when_cold_taper_tight
         assert coord.data["target_export_attrs"]["export_mode"] == "Gentle Off-Peak Charge"
     finally:
         dt_util.now = orig_now
+
+
+# =============================================================================
+# 9. V0.8.0 MILESTONE 3: SPLIT AC<->DC INVERTER VS BATTERY DC EFFICIENCY
+# =============================================================================
+
+
+def test_split_ac_dc_efficiency_dc_pv_vs_ac_grid_arbitrage() -> None:
+    """DC-coupled PV charging avoids double AC<->DC inverter losses while AC arbitrage pays both legs."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    # Scenario A: 10 kWh of midday DC-coupled PV surplus stored and later exported at 20p/kWh
+    # With inverter_eff = 0.96 and battery_dc_rte = 0.9216 (0.96 each way):
+    # - PV->DC stores 10 * 0.96 = 9.60 kWh DC
+    # - DC->AC exports 9.60 * (0.96 * 0.96) = 8.847 kWh AC (88.5% PV->AC, NOT 84.9% double-AC!)
+    imp_96 = [35.0] * 96
+    exp_96 = [25.0 if 36 <= i < 42 else 5.0 for i in range(96)]
+    op_96 = [False] * 96
+    solar_96 = [5.0 if 24 <= i < 26 else 0.0 for i in range(96)]  # 2 slots x 5 kWh = 10 kWh PV
+    rates_spec = {
+        "pairing_id": "test_split_pv",
+        "label": "Test Split PV",
+        "short_label": "Test",
+        "supplier": "Test",
+        "region": "C",
+        "import_p": imp_96,
+        "export_p": exp_96,
+        "standing_charge_p": 0.0,
+        "offpeak_mask": op_96,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "manual",
+        "export_source": "manual",
+        "import_is_dynamic": False,
+        "export_is_dynamic": True,
+        "supports_smart_slots": False,
+        "forecast_slots_count": 0,
+    }
+    start_dt = datetime.datetime(2026, 12, 15, 0, 0, 0)
+
+    res_split = _solve_single_pairing_dp(
+        rates_spec,
+        start_sim_dt=start_dt,
+        midnight_start_kwh=8.0,
+        live_start_kwh=8.0,
+        battery_capacity_kwh=40.0,
+        floor_kwh=8.0,
+        max_grid_charge_kwh=38.0,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.8493,
+        arbitrage_margin_pct=5.0,
+        wear_cost_p=1.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=1.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.0] * 96,
+        solar_horizon=solar_96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+        inverter_eff=0.96,
+        battery_dc_rte=0.9216,
+    )
+    # Peak SoC after 10 kWh DC-coupled PV: 8.0 + 10.0 * 0.96 = 17.6 kWh (44.0% of 40 kWh)
+    assert res_split["max_soc_today_pct"] == 44.0
+
+    # Scenario B: AC grid arbitrage break-even uses full two-way inverter loss (0.96^2 * 0.9216 = 0.8493)
+    # At 10p off-peak import, 10% margin, 2p wear:
+    # break_even_export = (10 / 0.8493) * 1.10 + (2 / 0.9216) = 12.95 + 2.17 = 15.12p
+    assert res_split["break_even_export_p"] > 14.5
+
+
+def test_passive_learner_decomposes_dc_rte_and_inverter_efficiency(
+    fake_hass: Any,
+) -> None:
+    """Closed-loop cycle with known AC and DC energy decomposes into learned_dc_rte and learned_inverter_eff."""
+    from custom_components.gridiq.engines.battery_learner import (
+        get_effective_split_efficiencies,
+        update_battery_learning,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+    }
+    fake_hass.states.set("sensor.batt_soc", "30.0")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "0")
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 40.0
+    coord.controls["apply_learned_battery"] = True
+
+    t0 = datetime.datetime(2026, 12, 15, 0, 0, 0)
+    # Seed initial sample at t=0
+    update_battery_learning(coord, now=t0)
+
+    # Charge for 2 hours (24 x 5-min ticks): AC grid = +10.0 kW (20.0 kWh AC in), DC battery = +9.2 kW (18.4 kWh DC in)
+    # SoC rises 30.0% -> 76.0% (+46.0% = 18.4 kWh on 40 kWh pack)
+    for step in range(1, 25):
+        soc = 30.0 + (46.0 * (step / 24.0))
+        fake_hass.states.set("sensor.batt_soc", f"{soc:.2f}")
+        fake_hass.states.set("sensor.grid_pwr", "10000")
+        fake_hass.states.set("sensor.batt_pwr", "9200")
+        update_battery_learning(coord, now=t0 + datetime.timedelta(minutes=5 * step))
+    # Idle boundary tick at 2h00m so trapezoid integration completes the charge leg cleanly
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    update_battery_learning(coord, now=t0 + datetime.timedelta(hours=2, minutes=1))
+
+    # Discharge for 2 hours (24 x 5-min ticks): DC battery = -8.464 kW (16.928 kWh DC out -> 92% DC RTE),
+    # AC grid export = -7.787 kW (15.574 kWh AC out -> 92% DC->AC leg eff => ~95.9% inverter eff)
+    for step in range(1, 25):
+        soc = 76.0 - (46.0 * (step / 24.0))
+        fake_hass.states.set("sensor.batt_soc", f"{soc:.2f}")
+        fake_hass.states.set("sensor.grid_pwr", "-8479")
+        fake_hass.states.set("sensor.batt_pwr", "-8464")
+        update_battery_learning(coord, now=t0 + datetime.timedelta(hours=2, minutes=5 * step))
+    # Final idle tick at 4h00m so trapezoid integration completes the discharge leg cleanly
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    update_battery_learning(coord, now=t0 + datetime.timedelta(hours=4, minutes=1))
+
+    bucket = coord.storage.data["battery_learning"]
+    assert bucket["rte_samples_count"] == 1
+    assert bucket["learned_dc_rte"] is not None and 0.90 <= bucket["learned_dc_rte"] <= 0.94
+    assert bucket["learned_inverter_eff"] is not None and 0.94 <= bucket["learned_inverter_eff"] <= 0.98
+
+    _, eff_inv, eff_dc_rte = get_effective_split_efficiencies(coord)
+    assert 0.94 <= eff_inv <= 0.98
+    assert 0.90 <= eff_dc_rte <= 0.94
+
+
+# =============================================================================
+# 10. V0.8.0 MILESTONE 4: DYNAMIC CAPABILITIES, BMS LIMITS & COLD-START SOC SYNC
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_max_writable_reserve_soc_clamps_dispatch_and_effective_capabilities(
+    fake_hass: Any,
+) -> None:
+    """InverterCapabilities dynamically gates optional streams and enforces max_writable_reserve_soc."""
+    from dataclasses import replace as dc_replace
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_TEMP,
+        CONF_BMS_CHARGE_LIMIT_ENTITY,
+    )
+    from custom_components.gridiq.adapters.inverters.generic_ha import GenericHAInverterAdapter
+
+    adapter = GenericHAInverterAdapter()
+    # Unmapped optional telemetry -> capabilities auto-disabled
+    caps_bare = adapter.effective_capabilities({})
+    assert caps_bare.supports_battery_temp is False
+    assert caps_bare.supports_bms_power_limits is False
+    assert caps_bare.max_writable_reserve_soc == 100
+
+    # Mapped optional telemetry -> capabilities enabled automatically
+    caps_full = adapter.effective_capabilities(
+        {
+            CONF_BATTERY_TEMP: "sensor.batt_temp",
+            CONF_BMS_CHARGE_LIMIT_ENTITY: "sensor.bms_ccl",
+        }
+    )
+    assert caps_full.supports_battery_temp is True
+    assert caps_full.supports_bms_power_limits is True
+
+    # Strict BMS inverter with max_writable_reserve_soc = 98 must clamp 100% reserve writes to 98%
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_MIN_SOC_ENTITY: "number.strict_min_soc",
+        CONF_WORK_MODE_ENTITY: "select.strict_work_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "50")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.strict_min_soc", "20", {"min": 10, "max": 98})
+    fake_hass.states.set(
+        "select.strict_work_mode",
+        "Self Use",
+        {"options": ["Self Use", "Backup", "Force Charge", "Force Discharge"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["ess_mode"] = "Force Charge"
+
+    from custom_components.gridiq.adapters.registry import _INVERTER_MAP
+    orig_caps = _INVERTER_MAP[INVERTER_BACKEND_GENERIC].capabilities
+    _INVERTER_MAP[INVERTER_BACKEND_GENERIC].capabilities = dc_replace(
+        orig_caps, max_writable_reserve_soc=98
+    )
+    try:
+        # 1. Force Charge at 50% clamps dispatch target_min_soc_pct to 98%
+        await async_execute_dispatch(coord)
+        assert coord.data["inverter_dispatch_attrs"]["target_min_soc_pct"] == 98
+
+        # 2. Force Charge at full (99.8%) issues HOLD_BATTERY and writes 98.0% to strict_min_soc
+        fake_hass.states.set("sensor.batt_soc", "99.8")
+        await async_execute_dispatch(coord)
+        assert float(fake_hass.states.get("number.strict_min_soc").state) == 98.0
+        assert coord.data["inverter_dispatch_attrs"]["target_min_soc_pct"] == 98
+    finally:
+        _INVERTER_MAP[INVERTER_BACKEND_GENERIC].capabilities = orig_caps
+
+
+def test_victron_gx_prefers_min_cell_temp_and_discovers_bms_ccl_dcl_voltage(
+    fake_hass: Any,
+) -> None:
+    """Victron GX prefers minimum_cell_temperature over maximum/cell_id and discovers CCL/DCL/Voltage."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_TEMP,
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_BMS_CHARGE_LIMIT_ENTITY,
+        CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+    )
+
+    reg = fake_hass._entity_registry.entities
+    reg["sensor.victron_gx_maximum_cell_temperature"] = RegistryEntry(
+        entity_id="sensor.victron_gx_maximum_cell_temperature",
+        platform="victron_gx",
+        unique_id="vgx_max_temp",
+        device_class="temperature",
+    )
+    reg["sensor.victron_gx_minimum_temperature_cell_id"] = RegistryEntry(
+        entity_id="sensor.victron_gx_minimum_temperature_cell_id",
+        platform="victron_gx",
+        unique_id="vgx_min_temp_id",
+    )
+    reg["sensor.victron_gx_minimum_cell_temperature"] = RegistryEntry(
+        entity_id="sensor.victron_gx_minimum_cell_temperature",
+        platform="victron_gx",
+        unique_id="vgx_min_temp",
+        device_class="temperature",
+    )
+    reg["sensor.victron_gx_dc_bus_voltage"] = RegistryEntry(
+        entity_id="sensor.victron_gx_dc_bus_voltage",
+        platform="victron_gx",
+        unique_id="vgx_vdc",
+        device_class="voltage",
+    )
+    reg["sensor.victron_gx_charge_current_limit"] = RegistryEntry(
+        entity_id="sensor.victron_gx_charge_current_limit",
+        platform="victron_gx",
+        unique_id="vgx_ccl",
+        device_class="current",
+    )
+    reg["sensor.victron_gx_discharge_current_limit"] = RegistryEntry(
+        entity_id="sensor.victron_gx_discharge_current_limit",
+        platform="victron_gx",
+        unique_id="vgx_dcl",
+        device_class="current",
+    )
+
+    found = VictronGXInverterAdapter().discover(fake_hass)
+    assert found[CONF_BATTERY_TEMP] == "sensor.victron_gx_minimum_cell_temperature"
+    assert found[CONF_BATTERY_VOLTAGE_ENTITY] == "sensor.victron_gx_dc_bus_voltage"
+    assert found[CONF_BMS_CHARGE_LIMIT_ENTITY] == "sensor.victron_gx_charge_current_limit"
+    assert found[CONF_BMS_DISCHARGE_LIMIT_ENTITY] == "sensor.victron_gx_discharge_current_limit"
+
+
+def test_bms_ccl_dcl_populates_rate_curves_while_idle_including_zero_freeze_cutoff(
+    fake_hass: Any,
+) -> None:
+    """Mapped BMS CCL/DCL + Voltage populate 7x6 rate curves even while idle (including 0 A freeze cutoff)."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_TEMP,
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_BMS_CHARGE_LIMIT_ENTITY,
+        CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+    )
+    from custom_components.gridiq.engines.battery_learner import (
+        get_effective_charge_kw,
+        update_battery_learning,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_BATTERY_TEMP: "sensor.min_cell_temp",
+        CONF_BATTERY_VOLTAGE_ENTITY: "sensor.dc_bus_voltage",
+        CONF_BMS_CHARGE_LIMIT_ENTITY: "sensor.bms_ccl",
+        CONF_BMS_DISCHARGE_LIMIT_ENTITY: "sensor.bms_dcl",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+    }
+    fake_hass.states.set("sensor.batt_soc", "92.5")
+    fake_hass.states.set("sensor.batt_pwr", "0")  # Battery completely idle!
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "400")
+    fake_hass.states.set("sensor.min_cell_temp", "22.5", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.dc_bus_voltage", "54.0", {"unit_of_measurement": "V"})
+    # BMS reports 60 A CCL @ 54.0 V = 3.24 kW (below default 5.2 kW at 92.5% SoC)
+    fake_hass.states.set("sensor.bms_ccl", "60.0", {"unit_of_measurement": "A"})
+    fake_hass.states.set("sensor.bms_dcl", "200.0", {"unit_of_measurement": "A"})
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["max_charge_rate"] = 10.0
+    coord.controls["max_export_rate"] = 6.0
+    coord.controls["apply_learned_battery"] = True
+
+    t0 = datetime.datetime(2026, 12, 15, 10, 0, 0)
+    for step in range(5):
+        update_battery_learning(coord, now=t0 + datetime.timedelta(minutes=5 * step))
+
+    # Learned 3.24 kW at 92.5% SoC even though battery power was 0 W (idle)!
+    assert abs(get_effective_charge_kw(coord, 92.5, temp_c=22.5) - 3.24) <= 0.05
+
+    # Freeze scenario: BMS drops CCL to 0.0 A at 2.5 °C -> 0.0 kW recorded cleanly
+    fake_hass.states.set("sensor.min_cell_temp", "2.5", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.batt_soc", "62.5")
+    fake_hass.states.set("sensor.bms_ccl", "0.0", {"unit_of_measurement": "A"})
+    t1 = datetime.datetime(2026, 12, 15, 11, 0, 0)
+    for step in range(5):
+        update_battery_learning(coord, now=t1 + datetime.timedelta(minutes=5 * step))
+    assert get_effective_charge_kw(coord, 62.5, temp_c=2.5) == 0.0
+
+
+def test_cold_start_battery_soc_recovery_triggers_oneshot_sync(fake_hass: Any) -> None:
+    """When battery_soc comes online after cold boot, coordinator triggers a one-shot sync."""
+    from homeassistant.core import Event, State
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.data["simulator_attrs"] = {"battery_soc_cold_start_fallback": True}
+    fake_hass._tasks.clear()
+
+    # Invalid/unavailable reading -> does not trigger
+    ev_bad = Event(
+        {
+            "entity_id": "sensor.batt_soc",
+            "old_state": State("sensor.batt_soc", "unknown"),
+            "new_state": State("sensor.batt_soc", "unavailable"),
+        }
+    )
+    coord._handle_battery_soc_ready(ev_bad)
+    assert len(fake_hass._tasks) == 0
+
+    # Valid reading arrives -> schedules exactly one cold-start sync task
+    ev_ok = Event(
+        {
+            "entity_id": "sensor.batt_soc",
+            "old_state": State("sensor.batt_soc", "unavailable"),
+            "new_state": State("sensor.batt_soc", "86.0"),
+        }
+    )
+    coord._handle_battery_soc_ready(ev_ok)
+    assert len(fake_hass._tasks) == 1
+    assert coord._soc_cold_start_sync_pending is True
+
+    # Rapid duplicate event while sync pending -> coalesced (no duplicate task)
+    coord._handle_battery_soc_ready(ev_ok)
+    assert len(fake_hass._tasks) == 1
+    fake_hass._tasks[0].close()

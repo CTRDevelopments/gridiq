@@ -448,7 +448,7 @@ export function registerEnergyCard(shared) {
         return {
           structuralKeys: [
             'simulator_sensor', 'dispatcher_sensor', 'agile_export_rates', 'agile_import_rates',
-            'tariff_strategy', 'peak_buy_price', 'round_trip_efficiency', 'arbitrage_margin',
+            'tariff_strategy', 'peak_buy_price', 'inverter_efficiency', 'round_trip_efficiency', 'arbitrage_margin',
           ],
           fastKeys: [],
           rawIds: [],
@@ -485,7 +485,7 @@ export function registerEnergyCard(shared) {
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
           'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
-          'round_trip_efficiency', 'simulator_sensor', 'dispatcher_sensor',
+          'inverter_efficiency', 'round_trip_efficiency', 'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
         rawIds: [],
@@ -584,7 +584,9 @@ export function registerEnergyCard(shared) {
       if (Number.isFinite(fromSim) && fromSim > 0) return fromSim;
       const peakBuy = this._num('peak_buy_price', 0.3426);
       const peakP = peakBuy < 2.0 ? peakBuy * 100 : peakBuy;
-      const rte = Math.max(0.5, this._num('round_trip_efficiency', 0.9));
+      const invEff = Math.max(0.75, this._num('inverter_efficiency', 0.96));
+      const dcRte = Math.max(0.5, this._num('round_trip_efficiency', 0.92));
+      const rte = invEff * invEff * dcRte;
       const margin = Math.max(0, this._num('arbitrage_margin', 10));
       const wear = this._num('battery_wear_cost', 0.02);
       const wearP = wear < 1.0 ? wear * 100 : wear;
@@ -3769,7 +3771,9 @@ export function registerEnergyCard(shared) {
         },
         rte: {
           learned_pct: null,
-          nominal_pct: Math.round(this._num('round_trip_efficiency', 0.9) * 100),
+          nominal_pct: Math.round((this._num('inverter_efficiency', 0.96) ** 2) * this._num('round_trip_efficiency', 0.92) * 100),
+          nominal_dc_rte_pct: Math.round(this._num('round_trip_efficiency', 0.92) * 100),
+          nominal_inverter_eff_pct: Math.round(this._num('inverter_efficiency', 0.96) * 100),
           samples_count: Number(rteAttrs.samples_count || 0),
           closed_loop_tracking: Boolean(rteAttrs.closed_loop_tracking),
           runs: Array.isArray(rteAttrs.recent_runs) ? rteAttrs.recent_runs : [],
@@ -3972,7 +3976,7 @@ export function registerEnergyCard(shared) {
             <text x="${tmpLblPt.px.toFixed(1)}" y="${tmpLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Temp (&lt;0° → ≥20°C)</text>
           </svg>
           <div class="surf-caption">
-            <span>Drag mesh to orbit · Solid border = Learned · Dashed = Default BMS taper</span>
+            <span>Drag mesh to orbit · ${isCharge && curves.bms_max_charge_kw != null ? `BMS Limit: <strong>${Number(curves.bms_max_charge_kw).toFixed(1)} kW</strong>` : (!isCharge && curves.bms_max_discharge_kw != null ? `BMS Limit: <strong>${Number(curves.bms_max_discharge_kw).toFixed(1)} kW</strong>` : 'Solid = Learned · Dashed = Default BMS')}</span>
             <span>Live: <strong>${liveSoc.toFixed(0)}%</strong> @ <strong>${liveTemp.toFixed(1)}°C</strong> → <strong>${liveKw.toFixed(1)} kW</strong></span>
           </div>
         </div>
@@ -4027,6 +4031,7 @@ export function registerEnergyCard(shared) {
       const rte = snap.rte || {};
       const therm = snap.thermal || {};
       const curves = snap.curves || {};
+      const invCaps = snap.capabilities || {};
 
       const capSamples = Number(cap.samples_count || 0);
       const rteSamples = Number(rte.samples_count || 0);
@@ -4091,7 +4096,7 @@ export function registerEnergyCard(shared) {
                       `;
                     })
                     .join('')}</div>`
-                : '<div class="ac-log-empty">No pack thermal runs recorded yet. Map a Battery Temperature sensor to passively learn enclosure coupling, cooling Tau, and Joule self-heating.</div>'
+                : `<div class="ac-log-empty">${invCaps.supports_battery_temp === false ? 'Pack thermal learning is auto-disabled because no Battery Temperature sensor is configured (defaulting safely to 20 °C).' : 'No pack thermal runs recorded yet. GridIQ learns enclosure coupling, cooling Tau, and Joule self-heating passively from normal idle and active cycles.'}</div>`
             }
           `;
         } else if (subTab === 'capacity') {
@@ -4133,7 +4138,7 @@ export function registerEnergyCard(shared) {
                     </div>
                     <div class="ac-item-meta">
                       <span>AC In: <strong>${Number(r.ac_in_kwh || 0).toFixed(2)} kWh</strong> → AC Out: <strong>${Number(r.ac_out_kwh || 0).toFixed(2)} kWh</strong></span>
-                      <span>Measured: <strong>${Number(r.measured_rte_pct || 0).toFixed(1)}%</strong> (Smoothed <strong>${Number(r.smoothed_rte_pct || 0).toFixed(1)}%</strong>)</span>
+                      <span>AC RTE: <strong>${Number(r.measured_rte_pct || 0).toFixed(1)}%</strong> (Smoothed <strong>${Number(r.smoothed_rte_pct || 0).toFixed(1)}%</strong>)${r.measured_dc_rte_pct != null ? ` · DC <strong>${Number(r.measured_dc_rte_pct).toFixed(1)}%</strong> · Inv <strong>${Number(r.measured_inv_eff_pct || 0).toFixed(1)}%</strong>` : ''}</span>
                     </div>
                   </div>
                 `
@@ -4307,7 +4312,10 @@ export function registerEnergyCard(shared) {
       const standing = this._num('standing_charge', 0.5075);
       const arbMargin = this._num('arbitrage_margin', 10);
       const wearCost = this._num('battery_wear_cost', 0.02);
-      const rte = this._num('round_trip_efficiency', 0.9);
+      const invEff = this._num('inverter_efficiency', 0.96);
+      const hasInvEff = Boolean(this._st('inverter_efficiency'));
+      const rte = this._num('round_trip_efficiency', 0.92);
+      const combinedAcRtePct = (invEff * invEff * rte * 100).toFixed(1);
 
       const learnedCapSt = this._st('learned_battery_capacity');
       const learnedCapRaw = learnedCapSt ? parseFloat(learnedCapSt.state) : NaN;
@@ -4394,7 +4402,8 @@ export function registerEnergyCard(shared) {
         <div class="sliders-grid-3">
           ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Round-Trip Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
+          ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
+          <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
         </div>
 
         <div class="sec-head">${isCustomTariff ? 'Custom Tariff Prices' : 'Active Tariff Rate Source'}</div>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 from functools import partial
 import logging
+import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -41,6 +42,7 @@ from .battery_learner import (
     estimate_tapered_charge_hours,
     get_battery_temp_c,
     get_effective_battery_params,
+    get_effective_split_efficiencies,
     interpolate_grid_kw,
     project_battery_temp_horizon,
 )
@@ -726,6 +728,8 @@ def _solve_single_pairing_dp(
     charge_grid_6x7: list[list[float]] | None = None,
     discharge_grid_6x7: list[list[float]] | None = None,
     batt_temp_horizon: list[float] | None = None,
+    inverter_eff: float | None = None,
+    battery_dc_rte: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -882,11 +886,31 @@ def _solve_single_pairing_dp(
         | ({round(max_export_rate_kw, 2)} if max_export_rate_kw >= 0.5 else set())
     )
 
+    # Split one-way AC->DC, DC->AC, and DC-coupled PV->DC efficiencies
+    if inverter_eff is not None and battery_dc_rte is not None:
+        eff_inv = max(0.50, min(1.0, float(inverter_eff)))
+        eff_dc_rt = max(0.50, min(1.0, float(battery_dc_rte)))
+        eta_bat_1way = math.sqrt(eff_dc_rt)
+        eta_ac_to_dc = eff_inv * eta_bat_1way
+        eta_dc_to_ac = eta_bat_1way * eff_inv
+        ac_rt_eff = eta_ac_to_dc * eta_dc_to_ac
+    else:
+        ac_rt_eff = max(0.50, min(1.0, float(efficiency_loss)))
+        eta_bat_1way = math.sqrt(ac_rt_eff)
+        eta_ac_to_dc = eta_bat_1way
+        eta_dc_to_ac = eta_bat_1way
+
     margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
-    break_even_export_p = (max(0.0, cheap_ref_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
-    peak_charge_trigger_p = (max(0.0, max_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
+    break_even_export_p = (
+        (max(0.0, cheap_ref_imp_p) / ac_rt_eff) * margin_mult
+        + (wear_cost_p / eta_dc_to_ac)
+    )
+    peak_charge_trigger_p = (
+        (max(0.0, max_imp_p) / ac_rt_eff) * margin_mult
+        + (wear_cost_p / eta_dc_to_ac)
+    )
     export_margin_hurdle_p = (
-        max(0.0, cheap_ref_imp_p) / efficiency_loss
+        max(0.0, cheap_ref_imp_p) / ac_rt_eff
     ) * (max(0.0, arbitrage_margin_pct) / 100.0)
     inv_max_exp_kw = 1.0 / max(0.5, max_export_rate_kw)
 
@@ -918,40 +942,44 @@ def _solve_single_pairing_dp(
                 rem_grid = cap_imp_kwh - grid_to_house
                 unserved = deficit - grid_to_house
                 if unserved > 0.0:
-                    bat_house = min(unserved, max(0.0, new_soc - floor_kwh))
-                    new_soc -= bat_house
-                    grid_imp += unserved - bat_house
+                    house_ac_from_batt = min(
+                        unserved, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
+                    )
+                    new_soc -= house_ac_from_batt / eta_dc_to_ac
+                    grid_imp += unserved - house_ac_from_batt
             else:
                 rem_grid = cap_imp_kwh
-                sol_bat = min(net, battery_capacity_kwh - new_soc)
+                sol_bat = min(net * eta_bat_1way, battery_capacity_kwh - new_soc)
                 new_soc += sol_bat
-                grid_exp += net - sol_bat
+                grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
 
             if rem_grid > 0.0:
                 max_chg_grid = min(slot_max_chg_kw * ov_hrs, rem_grid)
                 actual_chg = min(
-                    max_chg_grid * efficiency_loss,
+                    max_chg_grid * eta_ac_to_dc,
                     max(0.0, battery_capacity_kwh - new_soc),
                 )
                 new_soc += actual_chg
-                grid_imp += actual_chg / efficiency_loss
+                grid_imp += actual_chg / eta_ac_to_dc
         else:
             chg_req = min(
                 slot_max_chg_kw * ov_hrs,
-                max(0.0, (battery_capacity_kwh - new_soc) / efficiency_loss),
+                max(0.0, (battery_capacity_kwh - new_soc) / eta_ac_to_dc),
             )
-            actual_chg = chg_req * efficiency_loss
+            actual_chg = chg_req * eta_ac_to_dc
             new_soc += actual_chg
             grid_imp += chg_req
 
             if net > 0.0:
-                sol_bat = min(net, battery_capacity_kwh - new_soc)
+                sol_bat = min(net * eta_bat_1way, battery_capacity_kwh - new_soc)
                 new_soc += sol_bat
-                grid_exp += net - sol_bat
+                grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
             else:
-                bat_house = min(-net, max(0.0, new_soc - floor_kwh))
-                new_soc -= bat_house
-                grid_imp += -net - bat_house
+                house_ac_from_batt = min(
+                    -net, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
+                )
+                new_soc -= house_ac_from_batt / eta_dc_to_ac
+                grid_imp += (-net) - house_ac_from_batt
 
         return new_soc, grid_imp, grid_exp, actual_chg
 
@@ -962,8 +990,10 @@ def _solve_single_pairing_dp(
         if export_p[t] > running_max:
             running_max = export_p[t]
 
-    # Terminal SoC valuation at slot 96 (prevents end-of-horizon dumping)
-    terminal_kwh_value_p = max(0.0, (max(0.0, cheap_ref_imp_p) / efficiency_loss) - wear_cost_p)
+    # Terminal SoC valuation at slot 96 (per stored DC kWh -> AC delivered value)
+    terminal_kwh_value_p = max(
+        0.0, (max(0.0, cheap_ref_imp_p) * eta_dc_to_ac) - wear_cost_p
+    )
     v_curr = [0.0] * num_states
     for s in range(num_states):
         soc_val = s * state_step
@@ -976,7 +1006,7 @@ def _solve_single_pairing_dp(
     inv_step = 1.0 / state_step
     max_s_float = float(num_states - 1)
     cap_kwh = battery_capacity_kwh
-    eff = efficiency_loss
+    eff = ac_rt_eff
 
     for t in range(95, -1, -1):
         v_next = v_curr
@@ -1057,31 +1087,38 @@ def _solve_single_pairing_dp(
                         eff_chg_kw = min(-act, slot_state_max_chg[t][s_idx])
                         chg_req = min(
                             eff_chg_kw * slot_hrs,
-                            max(0.0, (grid_cap_kwh - new_soc) / eff),
+                            max(0.0, (grid_cap_kwh - new_soc) / eta_ac_to_dc),
                         )
-                        act_chg = chg_req * eff
+                        act_chg = chg_req * eta_ac_to_dc
                         new_soc += act_chg
                         grid_imp += chg_req
                         voluntary_chg_grid_kwh = chg_req
                     elif act > 0.0:
                         eff_dis_kw = min(act, slot_state_max_exp[t][s_idx])
-                        act_dis = min(eff_dis_kw * slot_hrs, max(0.0, new_soc - floor_kwh))
+                        grid_exp_delta = min(
+                            eff_dis_kw * slot_hrs,
+                            max(0.0, new_soc - floor_kwh) * eta_dc_to_ac,
+                        )
+                        act_dis = grid_exp_delta / eta_dc_to_ac
                         new_soc -= act_dis
-                        grid_exp += act_dis
+                        grid_exp += grid_exp_delta
 
                     net = pv - ld
                     if net > 0.0:
-                        sol_bat = min(net, cap_kwh - new_soc)
+                        sol_bat = min(net * eta_bat_1way, cap_kwh - new_soc)
                         new_soc += sol_bat
-                        grid_exp += net - sol_bat
+                        grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
                     else:
                         deficit = -net
                         if act < 0.0:
                             grid_imp += deficit
                         else:
-                            bat_house = min(deficit, max(0.0, new_soc - floor_kwh))
+                            house_ac_from_batt = min(
+                                deficit, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
+                            )
+                            bat_house = house_ac_from_batt / eta_dc_to_ac
                             new_soc -= bat_house
-                            grid_imp += deficit - bat_house
+                            grid_imp += deficit - house_ac_from_batt
 
                 wear_pen = (act_dis + bat_house) * wear_cost_p
                 exp_hurdle = act_dis * export_margin_hurdle_p
@@ -1440,7 +1477,7 @@ def _solve_single_pairing_dp(
                         cur_soc_pct,
                         tgt_soc_pct,
                         cap_kwh,
-                        eff,
+                        eta_ac_to_dc,
                         charge_grid_6x7,
                         temp_c=slot_temp_c,
                         fallback_max_kw=max_charge_rate_kw,
@@ -1452,48 +1489,56 @@ def _solve_single_pairing_dp(
                     else:
                         chg_kw = min(
                             slot_max_chg,
-                            max(2.0, (dc_need / eff) / max(0.25, rem_hrs)),
+                            max(2.0, (dc_need / eta_ac_to_dc) / max(0.25, rem_hrs)),
                         )
                 grid_cap_kwh = tgt_kwh
                 exp_kw = 0.0
 
+            grid_exp_voluntary = 0.0
             eff_chg_kw = min(chg_kw, slot_max_chg)
             if eff_chg_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
                 chg_req = min(
                     eff_chg_kw * slot_hrs,
-                    max(0.0, (grid_cap_kwh - soc_curr) / eff),
+                    max(0.0, (grid_cap_kwh - soc_curr) / eta_ac_to_dc),
                 )
-                act_chg = chg_req * eff
+                act_chg = chg_req * eta_ac_to_dc
                 soc_curr += act_chg
                 grid_imp += chg_req
                 if pv > ld:
-                    sol_bat = min(pv - ld, cap_kwh - soc_curr)
+                    sol_bat = min((pv - ld) * eta_bat_1way, cap_kwh - soc_curr)
                     soc_curr += sol_bat
-                    grid_exp += (pv - ld) - sol_bat
+                    grid_exp += max(0.0, (pv - ld) - (sol_bat / eta_bat_1way))
                 else:
                     grid_imp += ld - pv
             else:
                 eff_exp_kw = min(exp_kw, slot_max_exp)
                 if eff_exp_kw >= 0.5:
-                    act_dis = min(eff_exp_kw * slot_hrs, max(0.0, soc_curr - floor_kwh))
+                    grid_exp_voluntary = min(
+                        eff_exp_kw * slot_hrs,
+                        max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac,
+                    )
+                    act_dis = grid_exp_voluntary / eta_dc_to_ac
                     soc_curr -= act_dis
-                    grid_exp += act_dis
+                    grid_exp += grid_exp_voluntary
 
                 net = pv - ld
                 if net > 0.0:
-                    sol_bat = min(net, cap_kwh - soc_curr)
+                    sol_bat = min(net * eta_bat_1way, cap_kwh - soc_curr)
                     soc_curr += sol_bat
-                    grid_exp += net - sol_bat
+                    grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
                 else:
-                    bat_house = min(-net, max(0.0, soc_curr - floor_kwh))
+                    house_ac_from_batt = min(
+                        -net, max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac
+                    )
+                    bat_house = house_ac_from_batt / eta_dc_to_ac
                     soc_curr -= bat_house
-                    grid_imp += (-net) - bat_house
+                    grid_imp += (-net) - house_ac_from_batt
 
         elapsed_p = _elapsed_slot_cost_pence(idx) if (snap_live and idx == t_now) else 0.0
         raw_costs_p[idx] = elapsed_p + (grid_imp * p_imp) - (grid_exp * p_exp)
 
-        exp_kw_act = round(act_dis / slot_hrs, 1) if act_dis > 0.02 else 0.0
-        chg_kw_act = round((act_chg / eff) / slot_hrs, 1) if act_chg > 0.02 else 0.0
+        exp_kw_act = round(grid_exp_voluntary / slot_hrs, 1) if grid_exp_voluntary > 0.02 else 0.0
+        chg_kw_act = round((act_chg / eta_ac_to_dc) / slot_hrs, 1) if act_chg > 0.02 else 0.0
         is_peak_topup = (
             (not is_free)
             and (not is_op)
@@ -1728,6 +1773,8 @@ def _execute_multi_tariff_worker(
     outdoor_temp_horizon: list[float] | None = None,
     thermal_model: dict[str, Any] | None = None,
     batt_temp_measured: bool = False,
+    inverter_eff: float | None = None,
+    battery_dc_rte: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -1777,6 +1824,8 @@ def _execute_multi_tariff_worker(
             charge_grid_6x7=charge_grid_6x7,
             discharge_grid_6x7=discharge_grid_6x7,
             batt_temp_horizon=active_temp_horizon,
+            inverter_eff=inverter_eff,
+            battery_dc_rte=battery_dc_rte,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -1837,6 +1886,8 @@ def _execute_multi_tariff_worker(
                     charge_grid_6x7=charge_grid_6x7,
                     discharge_grid_6x7=discharge_grid_6x7,
                     batt_temp_horizon=warmed_horizon,
+                    inverter_eff=inverter_eff,
+                    battery_dc_rte=battery_dc_rte,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -1956,7 +2007,10 @@ async def async_run_simulation(
     wear_cost_raw = float(controls.get("battery_wear_cost", DEFAULT_BATTERY_WEAR_COST_GBP))
     wear_cost_p = wear_cost_raw * 100.0 if wear_cost_raw < 1.0 else wear_cost_raw
 
-    battery_cap_kwh, efficiency = get_effective_battery_params(coordinator)
+    battery_cap_kwh, inverter_eff, battery_dc_rte = get_effective_split_efficiencies(
+        coordinator
+    )
+    efficiency = round((inverter_eff * inverter_eff) * battery_dc_rte, 4)
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
     max_export_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
@@ -2001,7 +2055,9 @@ async def async_run_simulation(
     solar_balanced_recently = _is_solar_balanced_recently(coordinator, now)
     weekly_balance_needed = weekly_balance_enabled and (not solar_balanced_recently)
 
-    live_start_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
+    live_soc_raw = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+    soc_cold_start_fallback = live_soc_raw is None
+    live_start_pct = float(live_soc_raw) if live_soc_raw is not None else 50.0
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
 
     clock_slot = min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
@@ -2171,6 +2227,8 @@ async def async_run_simulation(
         outdoor_temp_horizon,
         thermal_model,
         batt_temp_measured,
+        inverter_eff,
+        battery_dc_rte,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2226,6 +2284,9 @@ async def async_run_simulation(
         "active_track": "t3",
         "effective_battery_capacity_kwh": round(battery_cap_kwh, 2),
         "effective_round_trip_efficiency": round(efficiency, 4),
+        "effective_inverter_efficiency": round(inverter_eff, 4),
+        "effective_battery_dc_rte": round(battery_dc_rte, 4),
+        "battery_soc_cold_start_fallback": soc_cold_start_fallback,
         "battery_temp_c": round(batt_temp_c, 1),
         "battery_temp_measured": batt_temp_measured,
         "battery_temp_min_48h": sim.get("batt_temp_min_48h", round(batt_temp_c, 1)),

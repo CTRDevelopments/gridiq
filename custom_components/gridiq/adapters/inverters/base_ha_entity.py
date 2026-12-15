@@ -11,6 +11,9 @@ from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
+    CONF_BATTERY_VOLTAGE_ENTITY,
+    CONF_BMS_CHARGE_LIMIT_ENTITY,
+    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -87,6 +90,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             CONF_BATTERY_POWER,
             CONF_INVERT_BATTERY_POWER,
             CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -163,6 +169,40 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
                 if -30.0 <= raw_temp <= 75.0:
                     battery_temp_c = round(float(raw_temp), 1)
 
+        battery_voltage_v: float | None = None
+        volt_eid = config.get(CONF_BATTERY_VOLTAGE_ENTITY)
+        if volt_eid:
+            raw_v = read_float(hass, str(volt_eid))
+            if raw_v is not None and 10.0 <= raw_v <= 1000.0:
+                battery_voltage_v = round(float(raw_v), 2)
+
+        def _read_bms_limit_kw(limit_eid: Any) -> float | None:
+            if not limit_eid:
+                return None
+            raw_val = read_float(hass, str(limit_eid))
+            if raw_val is None or raw_val < 0.0:
+                return None
+            st = hass.states.get(str(limit_eid))
+            unit = str(
+                (st.attributes if st else {}).get("unit_of_measurement") or ""
+            ).strip().lower()
+            if unit == "kw":
+                return round(float(raw_val), 3)
+            if unit == "w":
+                return round(float(raw_val) / 1000.0, 3)
+            if unit in ("a", "amp", "amps"):
+                if battery_voltage_v is None:
+                    return None
+                return round((float(raw_val) * battery_voltage_v) / 1000.0, 3)
+            if battery_voltage_v is not None:
+                return round((float(raw_val) * battery_voltage_v) / 1000.0, 3)
+            return None
+
+        bms_max_charge_kw = _read_bms_limit_kw(config.get(CONF_BMS_CHARGE_LIMIT_ENTITY))
+        bms_max_discharge_kw = _read_bms_limit_kw(
+            config.get(CONF_BMS_DISCHARGE_LIMIT_ENTITY)
+        )
+
         # 2. Solar PV live power (kW) and daily yield (kWh)
         pv_power_kw = max(
             0.0, read_power_kw(hass, config.get(CONF_PV_POWER), default=0.0)
@@ -236,6 +276,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             else None,
             battery_power_kw=round(battery_power_kw, 3),
             battery_temp_c=battery_temp_c,
+            battery_voltage_v=battery_voltage_v,
+            bms_max_charge_kw=bms_max_charge_kw,
+            bms_max_discharge_kw=bms_max_discharge_kw,
             pv_power_kw=round(pv_power_kw, 3),
             pv_daily_kwh=round(pv_daily_kwh, 3),
             grid_power_kw=round(grid_power_kw, 3),
@@ -525,12 +568,14 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         async def _apply_min_soc(soc_pct: float | None) -> bool:
             if soc_pct is None or not min_soc_eid:
                 return False
+            max_soc = float(max(10, min(100, self.capabilities.max_writable_reserve_soc)))
+            clamped_soc = min(max_soc, float(soc_pct))
             step = float(max(1, self.capabilities.min_soc_step_pct))
             ok, _ = await self._async_set_number(
-                hass, min_soc_eid, soc_pct, step_override=step, tolerance=0.5
+                hass, min_soc_eid, clamped_soc, step_override=step, tolerance=0.5
             )
             if ok:
-                actions.append(f"min_soc={int(round(soc_pct))}%")
+                actions.append(f"min_soc={int(round(clamped_soc))}%")
             return ok
 
         async def _restore_charge_limit() -> bool:

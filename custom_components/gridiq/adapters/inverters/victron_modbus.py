@@ -11,6 +11,9 @@ from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
+    CONF_BATTERY_VOLTAGE_ENTITY,
+    CONF_BMS_CHARGE_LIMIT_ENTITY,
+    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -81,6 +84,9 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
             CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -225,7 +231,8 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         self, hass: HomeAssistant, config: dict[str, Any], soc_pct: float
     ) -> bool:
         """Write 5%-stepped ESS Minimum SoC (0.1% scale) to Register 2901."""
-        snapped = snap_victron_min_soc(soc_pct)
+        max_soc = float(max(10, min(100, self.capabilities.max_writable_reserve_soc)))
+        snapped = snap_victron_min_soc(min(max_soc, float(soc_pct)))
         gx_slave = int(config.get(CONF_GX_SLAVE_ID, 100))
         return await self._async_write_register(
             hass, config, gx_slave, REG_MIN_SOC, snapped * 10

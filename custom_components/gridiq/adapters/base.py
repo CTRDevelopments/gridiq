@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 
@@ -99,6 +99,9 @@ class InverterCapabilities:
     grid_setpoint_includes_house_load: bool = False
     supports_idle_anti_import_buffer: bool = False
     min_soc_step_pct: int = 1
+    max_writable_reserve_soc: int = 100
+    supports_battery_temp: bool = False
+    supports_bms_power_limits: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize capabilities for WebSocket / frontend exposure."""
@@ -169,6 +172,9 @@ class InverterTelemetry:
     battery_soc_pct: float | None = None
     battery_power_kw: float = 0.0
     battery_temp_c: float | None = None
+    battery_voltage_v: float | None = None
+    bms_max_charge_kw: float | None = None
+    bms_max_discharge_kw: float | None = None
     pv_power_kw: float = 0.0
     pv_daily_kwh: float = 0.0
     grid_power_kw: float = 0.0
@@ -316,6 +322,25 @@ class BaseInverterAdapter(ABC):
     def is_available(self, hass: HomeAssistant) -> bool:
         """Return True if this adapter's underlying HA integration is present."""
         return has_any_platform(hass, self.platforms)
+
+    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
+        """Return runtime capabilities gated by configured optional telemetry streams."""
+        from ..const import (
+            CONF_BATTERY_TEMP,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+        )
+
+        has_temp = bool(config.get(CONF_BATTERY_TEMP))
+        has_bms_limits = bool(
+            config.get(CONF_BMS_CHARGE_LIMIT_ENTITY)
+            or config.get(CONF_BMS_DISCHARGE_LIMIT_ENTITY)
+        )
+        return replace(
+            self.capabilities,
+            supports_battery_temp=has_temp,
+            supports_bms_power_limits=has_bms_limits,
+        )
 
     def read_min_soc(
         self, hass: HomeAssistant, config: dict[str, Any]

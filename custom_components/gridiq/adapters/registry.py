@@ -363,7 +363,7 @@ def get_active_capabilities(
     return {
         "inverter_adapter": inverter.adapter_id,
         "inverter_name": inverter.display_name,
-        "inverter_capabilities": inverter.capabilities.to_dict(),
+        "inverter_capabilities": inverter.effective_capabilities(config).to_dict(),
         "charger_adapter": charger.adapter_id,
         "charger_name": charger.display_name,
         "charger_capabilities": charger.capabilities.to_dict(),

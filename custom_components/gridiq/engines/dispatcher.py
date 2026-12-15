@@ -6,6 +6,7 @@ import asyncio
 from dataclasses import replace
 import datetime
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -38,7 +39,7 @@ from .battery_learner import (
     build_effective_rate_grid,
     estimate_tapered_charge_hours,
     get_battery_temp_c,
-    get_effective_battery_params,
+    get_effective_split_efficiencies,
     interpolate_grid_kw,
 )
 from .helpers import (
@@ -90,11 +91,15 @@ _VEBUS_MODE_OPTIONS: dict[int, str] = {
 }
 
 
-def _snap_soc(soc_pct: float, step_pct: int = 5) -> int:
-    """Clamp SoC to 0-100% and snap to the inverter's supported step increment."""
+def _snap_soc(soc_pct: float, step_pct: int = 5, max_soc_pct: int = 100) -> int:
+    """Clamp SoC to [0, max_soc_pct] and snap without exceeding max_writable_reserve_soc."""
     step = max(1, int(step_pct))
-    clamped = max(0.0, min(100.0, float(soc_pct)))
-    return int(round(clamped / step) * step)
+    upper = max(10, min(100, int(max_soc_pct)))
+    clamped = max(0.0, min(float(upper), float(soc_pct)))
+    snapped = int(round(clamped / step) * step)
+    if snapped > upper:
+        snapped = (upper // step) * step
+    return snapped
 
 
 def _snap_soc_5pct(soc_pct: float) -> int:
@@ -432,7 +437,9 @@ async def _dispatch_inverter_intent(
     """Execute an abstract InverterIntent and update legacy telemetry/register attributes."""
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
-    step_pct = adapter.capabilities.min_soc_step_pct
+    eff_caps = adapter.effective_capabilities(coordinator.config)
+    step_pct = eff_caps.min_soc_step_pct
+    max_writable_soc = eff_caps.max_writable_reserve_soc
 
     # Never write Minimum SoC until original_min_soc_pct has actually been read and saved
     baseline = coordinator.storage.get_inverter_baseline()
@@ -457,7 +464,11 @@ async def _dispatch_inverter_intent(
             if eff_min_soc_pct is not None
             else float(eff_intent.target_soc_pct)
         )
-        snapped_soc_pct = _snap_soc(eff_soc, step_pct=step_pct)
+        snapped_soc_pct = _snap_soc(
+            eff_soc, step_pct=step_pct, max_soc_pct=max_writable_soc
+        )
+        if eff_intent.target_soc_pct is not None:
+            eff_intent = replace(eff_intent, target_soc_pct=float(snapped_soc_pct))
         modbus_soc_val = snapped_soc_pct * 10
 
     target_export_w = max(-32000, min(32000, int(round(signed_export_kw * 1000.0))))
@@ -737,7 +748,12 @@ async def async_write_manual_min_soc(
     """Directly write ESS Minimum SoC from the native select."""
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
-    snapped_soc_pct = _snap_soc(soc_pct, step_pct=adapter.capabilities.min_soc_step_pct)
+    eff_caps = adapter.effective_capabilities(coordinator.config)
+    snapped_soc_pct = _snap_soc(
+        soc_pct,
+        step_pct=eff_caps.min_soc_step_pct,
+        max_soc_pct=eff_caps.max_writable_reserve_soc,
+    )
 
     async with coordinator._dispatch_lock:
         _LOGGER.info(
@@ -827,7 +843,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     controls = coordinator.controls
     adapter = get_active_inverter_adapter(coordinator)
-    caps = adapter.capabilities
+    caps = adapter.effective_capabilities(coordinator.config)
     backend = adapter.adapter_id
     grid_sp_includes_house = caps.grid_setpoint_includes_house_load
     use_idle_buffer = caps.supports_idle_anti_import_buffer
@@ -996,7 +1012,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
     restore_kw = _get_restore_kwargs(coordinator)
 
-    battery_size_kwh, battery_efficiency = get_effective_battery_params(coordinator)
+    battery_size_kwh, inverter_eff, battery_dc_rte = get_effective_split_efficiencies(
+        coordinator
+    )
+    eta_ac_to_dc = inverter_eff * math.sqrt(max(0.50, min(1.0, battery_dc_rte)))
+    battery_efficiency = eta_ac_to_dc
     max_charge_rate_kw = float(controls.get("max_charge_rate", 20.0))
     max_export_rate_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))

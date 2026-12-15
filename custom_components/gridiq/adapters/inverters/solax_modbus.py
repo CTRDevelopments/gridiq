@@ -11,6 +11,9 @@ from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
+    CONF_BATTERY_VOLTAGE_ENTITY,
+    CONF_BMS_CHARGE_LIMIT_ENTITY,
+    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_GRID_POWER,
@@ -207,6 +210,9 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             CONF_BATTERY_POWER,
             CONF_INVERT_BATTERY_POWER,
             CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -339,13 +345,72 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         batt_temp_eid = match_best_entity(
             candidates,
             domain="sensor",
-            include_any=("battery_temperature", "bms_temperature", "battery_temp"),
-            prefer=("battery_temperature", "bms_temperature"),
-            exclude=("inverter", "radiator", "ambient", "inner", *_EV_EXCLUDE),
+            include_any=(
+                "cell_temp_min",
+                "min_cell_temp",
+                "minimum_cell_temperature",
+                "battery_temperature",
+                "bms_temperature",
+                "battery_temp",
+            ),
+            prefer=("cell_temp_min", "min_cell", "battery_temperature", "bms_temperature"),
+            exclude=(
+                "max_cell",
+                "maximum",
+                "cell_id",
+                "inverter",
+                "radiator",
+                "ambient",
+                "inner",
+                *_EV_EXCLUDE,
+            ),
             device_classes=("temperature",),
         )
         if batt_temp_eid:
             discovered[CONF_BATTERY_TEMP] = batt_temp_eid
+
+        batt_volt_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("battery_voltage", "bms_voltage"),
+            prefer=("battery_voltage", "bms_voltage"),
+            exclude=("cell", "max", "min", "limit", "charge", "discharge", "pv", *_EV_EXCLUDE),
+            device_classes=("voltage",),
+        )
+        if batt_volt_eid:
+            discovered[CONF_BATTERY_VOLTAGE_ENTITY] = batt_volt_eid
+
+        bms_ccl_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "bms_charge_max_current",
+                "bms_max_charge_current",
+                "battery_charge_max_current",
+                "max_charge_current",
+            ),
+            prefer=("bms_charge_max_current", "bms_max_charge_current"),
+            exclude=("discharge", "grid", *_EV_EXCLUDE),
+            device_classes=("current", "power"),
+        )
+        if bms_ccl_eid:
+            discovered[CONF_BMS_CHARGE_LIMIT_ENTITY] = bms_ccl_eid
+
+        bms_dcl_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=(
+                "bms_discharge_max_current",
+                "bms_max_discharge_current",
+                "battery_discharge_max_current",
+                "max_discharge_current",
+            ),
+            prefer=("bms_discharge_max_current", "bms_max_discharge_current"),
+            exclude=("grid", *_EV_EXCLUDE),
+            device_classes=("current", "power"),
+        )
+        if bms_dcl_eid:
+            discovered[CONF_BMS_DISCHARGE_LIMIT_ENTITY] = bms_dcl_eid
 
         # 2. Solar PV Live Power (W) and Daily PV Energy (kWh)
         pv_pwr_eid = match_best_entity(

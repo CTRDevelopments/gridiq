@@ -98,6 +98,7 @@ from .const import (
     DEFAULT_HEATING_CURVE,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_INVERTER_EFF,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
@@ -218,6 +219,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._overload_guard_active: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
         self._last_drift_replan_ts: datetime.datetime | None = None
+        self._soc_cold_start_sync_pending: bool = False
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
 
         # Restore persisted Stop / Safe Park state so restarts never overwrite manual overrides
@@ -346,6 +348,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "standing_charge": DEFAULT_STANDING_CHARGE_GBP,
             "arbitrage_margin": DEFAULT_ARBITRAGE_MARGIN_PCT,
             "battery_wear_cost": DEFAULT_BATTERY_WEAR_COST_GBP,
+            "inverter_efficiency": DEFAULT_INVERTER_EFF,
             "round_trip_efficiency": DEFAULT_ROUND_TRIP_EFF,
             "damping_history": float(DEFAULT_DAMPING_HISTORY_DAYS),
             "damping_delta_scale": DEFAULT_DAMPING_DELTA_SCALE,
@@ -462,7 +465,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "samples_count": int(batt_learn.get("rte_samples_count", 0))
                 if isinstance(batt_learn, dict)
                 else 0,
-                "nominal_rte_pct": round(DEFAULT_ROUND_TRIP_EFF * 100.0, 1),
+                "nominal_rte_pct": round((DEFAULT_INVERTER_EFF ** 2) * DEFAULT_ROUND_TRIP_EFF * 100.0, 1),
+                "nominal_dc_rte_pct": round(DEFAULT_ROUND_TRIP_EFF * 100.0, 1),
+                "nominal_inverter_eff_pct": round(DEFAULT_INVERTER_EFF * 100.0, 1),
                 "applied_to_planner": False,
                 "recent_runs": list(batt_learn.get("rte_runs", []))[-10:]
                 if isinstance(batt_learn, dict)
@@ -1099,6 +1104,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_unload_listeners()
         self.data["hardware_capabilities"] = get_active_capabilities(self.hass, self.config)
 
+        batt_soc_eid = self.get_entity_id(CONF_BATTERY_SOC)
+        if batt_soc_eid:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, [batt_soc_eid], self._handle_battery_soc_ready
+                )
+            )
+
         tariff_eids = [
             eid
             for eid in (
@@ -1563,6 +1576,52 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_hourly_thermal(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self.async_predict_heatpump_load())
+
+    @callback
+    def _handle_battery_soc_ready(self, event: Event) -> None:
+        """Trigger a one-shot simulation & dispatch sync when battery_soc recovers after boot."""
+        old_state = event.data.get("old_state")
+        new_state = event.data.get("new_state")
+        if new_state is None:
+            return
+        raw_new = str(new_state.state).strip().lower()
+        if raw_new in ("", "unknown", "unavailable", "none"):
+            return
+        try:
+            soc_val = float(raw_new)
+        except (ValueError, TypeError):
+            return
+        if not (0.0 <= soc_val <= 100.0):
+            return
+
+        was_unavailable = old_state is None or str(old_state.state).strip().lower() in (
+            "",
+            "unknown",
+            "unavailable",
+            "none",
+        )
+        sim_attrs = self.data.get("simulator_attrs") or {}
+        used_cold_fallback = bool(sim_attrs.get("battery_soc_cold_start_fallback", False))
+        disp_attrs = self.data.get("target_export_attrs") or {}
+        disp_waiting = disp_attrs.get("decision_reason_code") == "battery_soc_unavailable"
+
+        if (was_unavailable or used_cold_fallback or disp_waiting) and not self._soc_cold_start_sync_pending:
+            self._soc_cold_start_sync_pending = True
+            _LOGGER.info(
+                "GridIQ Battery SoC came online (%.1f%%); running one-shot cold-start sync",
+                soc_val,
+            )
+            self.hass.async_create_task(self._async_battery_soc_cold_start_sync())
+
+    async def _async_battery_soc_cold_start_sync(self) -> None:
+        """Refresh overnight target, 48h DP simulation, and dispatch once real SoC arrives."""
+        try:
+            await self.async_calculate_overnight_target()
+            await self.async_run_tariff_simulation()
+            await self.async_run_dispatcher()
+            self.async_set_updated_data(self.data)
+        finally:
+            self._soc_cold_start_sync_pending = False
 
     @callback
     def _handle_thermal_sensor_ready(self, event: Event) -> None:

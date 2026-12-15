@@ -72,7 +72,10 @@
           "mode_opt_hold": "Work Mode Option for Battery Hold / Backup (Optional)",
           "mode_opt_force_charge": "Work Mode Option for Force Charge (Optional)",
           "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)",
-          "battery_temperature": "Battery Temperature Sensor (Optional)"
+          "battery_temperature": "Battery / Min Cell Temperature Sensor (Optional)",
+          "battery_voltage_entity": "Battery DC Voltage Sensor (Optional)",
+          "bms_charge_limit_entity": "BMS Charge Current / Power Limit Sensor (Optional)",
+          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -117,7 +120,10 @@
           "mode_opt_hold": "Exact option text on your Work Mode select to pause battery discharge (e.g. 'Backup' or 'Hold').",
           "mode_opt_force_charge": "Exact option text on your Work Mode select for forced charging.",
           "mode_opt_force_discharge": "Exact option text on your Work Mode select for forced export.",
-          "battery_temperature": "Optional battery pack / BMS temperature sensor (°C or °F) used for 7×6 SoC × Temperature charge/discharge curves and thermal enclosure learning (defaults to 20 °C if blank or unavailable)."
+          "battery_temperature": "Optional minimum cell or battery pack temperature sensor (°C or °F) used for 7×6 SoC × Temperature curves and thermal enclosure learning (auto-disabled if blank; defaults to 20 °C).",
+          "battery_voltage_entity": "Optional live DC bus / battery voltage sensor (V), used with BMS Current Limits (A) to convert live CCL/DCL into kW.",
+          "bms_charge_limit_entity": "Optional read-only BMS charge limit sensor (e.g. Victron CCL in A, or SolaX BMS Max Charge Current). Populates the 7×6 charge rate curve automatically when available; auto-disabled if blank.",
+          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank."
         }
       },
       "tariffs": {
@@ -376,7 +382,10 @@
           "mode_opt_hold": "Work Mode Option for Battery Hold / Backup (Optional)",
           "mode_opt_force_charge": "Work Mode Option for Force Charge (Optional)",
           "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)",
-          "battery_temperature": "Battery Temperature Sensor (Optional)"
+          "battery_temperature": "Battery / Min Cell Temperature Sensor (Optional)",
+          "battery_voltage_entity": "Battery DC Voltage Sensor (Optional)",
+          "bms_charge_limit_entity": "BMS Charge Current / Power Limit Sensor (Optional)",
+          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -388,7 +397,10 @@
           "solax_passive_max_batt_entity": "Sofar HYD Passive Mode maximum battery power limit number entity (Watts).",
           "solax_passive_min_batt_entity": "Sofar HYD Passive Mode minimum battery power limit number entity (Watts).",
           "solax_passive_update_entity": "Sofar HYD Passive Mode commit button pressed after updating grid/battery limits.",
-          "battery_temperature": "Optional battery pack / BMS temperature sensor (°C or °F) used for 7×6 SoC × Temperature charge/discharge curves and thermal enclosure learning (defaults to 20 °C if blank or unavailable)."
+          "battery_temperature": "Optional minimum cell or battery pack temperature sensor (°C or °F) used for 7×6 SoC × Temperature curves and thermal enclosure learning (auto-disabled if blank; defaults to 20 °C).",
+          "battery_voltage_entity": "Optional live DC bus / battery voltage sensor (V), used with BMS Current Limits (A) to convert live CCL/DCL into kW.",
+          "bms_charge_limit_entity": "Optional read-only BMS charge limit sensor (e.g. Victron CCL in A, or SolaX BMS Max Charge Current). Populates the 7×6 charge rate curve automatically when available; auto-disabled if blank.",
+          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank."
         }
       },
       "tariffs": {

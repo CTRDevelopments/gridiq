@@ -19,11 +19,12 @@ from ..const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_BATTERY_SIZE_KWH,
     DEFAULT_BATTERY_TEMP_C,
+    DEFAULT_INVERTER_EFF,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_ROUND_TRIP_EFF,
 )
-from .inverter_adapter import read_inverter_telemetry
+from .inverter_adapter import get_active_inverter_adapter, read_inverter_telemetry
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
@@ -36,6 +37,10 @@ _ACTIVE_POWER_THRESHOLD_KW = 0.4
 _CAPACITY_OUTLIER_BAND = 0.15
 _MIN_VALID_RTE = 0.65
 _MAX_VALID_RTE = 0.98
+_MIN_VALID_DC_RTE = 0.75
+_MAX_VALID_DC_RTE = 0.995
+_MIN_VALID_INV_EFF = 0.85
+_MAX_VALID_INV_EFF = 0.995
 _EWMA_ALPHA = 0.15
 _CURVE_EWMA_ALPHA = 0.25
 _CURVE_MIN_SAMPLES = 3
@@ -266,11 +271,11 @@ def _enforce_grid_monotonicity(grid: list[list[float]], direction: str) -> list[
     n_s = len(grid[0]) if n_t else 0
     out = [list(row) for row in grid]
 
-    # Warmer temperature never lowers maximum safe rate
-    for t in range(1, n_t):
+    # Colder temperature never exceeds a warmer temperature's safe rate (top-down preserves learned warm caps)
+    for t in range(n_t - 2, -1, -1):
         for s in range(n_s):
-            if out[t][s] < out[t - 1][s]:
-                out[t][s] = out[t - 1][s]
+            if out[t][s] > out[t + 1][s]:
+                out[t][s] = out[t + 1][s]
 
     if direction == "charge":
         # Higher SoC (from 50% upward) never increases charge acceptance
@@ -598,33 +603,65 @@ def _classify_enclosure(tm: dict[str, Any], batt_temp_c: float, is_measured: boo
     return "Outdoor / Unheated"
 
 
-def get_effective_battery_params(coordinator: GridIQCoordinator) -> tuple[float, float]:
-    """Return (battery_capacity_kwh, round_trip_efficiency) honoring opt-in learned stats."""
+def get_effective_split_efficiencies(
+    coordinator: GridIQCoordinator,
+) -> tuple[float, float, float]:
+    """Return (battery_capacity_kwh, inverter_eff, battery_dc_rte) honoring opt-in learned stats."""
     controls = coordinator.controls
     nominal_cap = float(controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH))
-    nominal_rte = max(0.5, float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF)))
+    nominal_inv = max(
+        0.75, min(1.0, float(controls.get("inverter_efficiency", DEFAULT_INVERTER_EFF)))
+    )
+    nominal_dc_rte = max(
+        0.50, min(1.0, float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF)))
+    )
 
     if not bool(controls.get("apply_learned_battery", False)):
-        return nominal_cap, nominal_rte
+        return nominal_cap, nominal_inv, nominal_dc_rte
 
     state = coordinator.storage.data.get("battery_learning", {})
     if not isinstance(state, dict):
-        return nominal_cap, nominal_rte
+        return nominal_cap, nominal_inv, nominal_dc_rte
 
     learned_cap = state.get("learned_capacity_kwh")
-    learned_rte = state.get("learned_rte")
+    learned_dc_rte = state.get("learned_dc_rte")
+    learned_inv = state.get("learned_inverter_eff")
+    learned_ac_rte = state.get("learned_rte")
 
     eff_cap = (
         float(learned_cap)
         if learned_cap is not None and float(learned_cap) > 1.0
         else nominal_cap
     )
-    eff_rte = (
-        max(0.5, min(1.0, float(learned_rte)))
-        if learned_rte is not None and _MIN_VALID_RTE <= float(learned_rte) <= _MAX_VALID_RTE
-        else nominal_rte
+    eff_dc_rte = (
+        max(0.50, min(1.0, float(learned_dc_rte)))
+        if learned_dc_rte is not None
+        and _MIN_VALID_DC_RTE <= float(learned_dc_rte) <= _MAX_VALID_DC_RTE
+        else nominal_dc_rte
     )
-    return eff_cap, eff_rte
+    if (
+        learned_inv is not None
+        and _MIN_VALID_INV_EFF <= float(learned_inv) <= _MAX_VALID_INV_EFF
+    ):
+        eff_inv = max(0.75, min(1.0, float(learned_inv)))
+    elif (
+        learned_ac_rte is not None
+        and _MIN_VALID_RTE <= float(learned_ac_rte) <= _MAX_VALID_RTE
+    ):
+        eff_inv = max(
+            0.75, min(1.0, math.sqrt(float(learned_ac_rte) / max(0.50, eff_dc_rte)))
+        )
+    else:
+        eff_inv = nominal_inv
+
+    return eff_cap, round(eff_inv, 4), round(eff_dc_rte, 4)
+
+
+def get_effective_battery_params(coordinator: GridIQCoordinator) -> tuple[float, float]:
+    """Return (battery_capacity_kwh, combined_ac_round_trip_efficiency)."""
+    eff_cap, eff_inv, eff_dc_rte = get_effective_split_efficiencies(coordinator)
+    ac_rte = round(max(0.5, min(1.0, (eff_inv * eff_inv) * eff_dc_rte)), 4)
+    return eff_cap, ac_rte
 
 
 def _ensure_learning_bucket(coordinator: GridIQCoordinator) -> dict[str, Any]:
@@ -632,6 +669,8 @@ def _ensure_learning_bucket(coordinator: GridIQCoordinator) -> dict[str, Any]:
     bucket = coordinator.storage.data.setdefault("battery_learning", {})
     bucket.setdefault("learned_capacity_kwh", None)
     bucket.setdefault("learned_rte", None)
+    bucket.setdefault("learned_dc_rte", None)
+    bucket.setdefault("learned_inverter_eff", None)
     bucket.setdefault("capacity_samples_count", 0)
     bucket.setdefault("rte_samples_count", 0)
     bucket.setdefault("capacity_runs", [])
@@ -661,9 +700,10 @@ def _record_rate_curve_sample(
     temp_c: float,
     observed_kw: float,
     is_unthrottled: bool,
+    allow_zero: bool = False,
 ) -> bool:
     """Record a sustained charge or discharge kW observation into (temp_band, soc_bucket)."""
-    if observed_kw < 0.5:
+    if observed_kw < 0.0 or (not allow_zero and observed_kw < 0.5):
         return False
 
     controls = coordinator.controls
@@ -899,12 +939,23 @@ def get_battery_learning_payload(coordinator: GridIQCoordinator) -> dict[str, An
     controls = coordinator.controls
 
     nominal_cap = float(controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH))
-    nominal_rte = float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
+    nominal_inv = float(controls.get("inverter_efficiency", DEFAULT_INVERTER_EFF))
+    nominal_dc_rte = float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
+    nominal_rte = (nominal_inv * nominal_inv) * nominal_dc_rte
     max_chg_kw = max(0.0, float(controls.get("max_charge_rate", DEFAULT_MAX_CHARGE_RATE_KW)))
     max_exp_kw = max(0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)))
     applied = bool(controls.get("apply_learned_battery", False))
 
-    batt_temp_c, temp_measured = get_battery_temp_c(coordinator)
+    inv_tel = read_inverter_telemetry(coordinator)
+    inv_caps = get_active_inverter_adapter(coordinator).effective_capabilities(
+        coordinator.config
+    )
+    batt_temp_c = (
+        float(inv_tel.battery_temp_c)
+        if inv_tel.battery_temp_c is not None
+        else float(DEFAULT_BATTERY_TEMP_C)
+    )
+    temp_measured = inv_tel.battery_temp_c is not None
     live_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
     eff_soc = max(0.0, min(100.0, live_soc)) if live_soc is not None else 50.0
 
@@ -918,9 +969,16 @@ def get_battery_learning_payload(coordinator: GridIQCoordinator) -> dict[str, An
     tm = bucket.get("thermal_model", _default_thermal_model())
     learned_cap = bucket.get("learned_capacity_kwh")
     learned_rte = bucket.get("learned_rte")
+    learned_dc_rte = bucket.get("learned_dc_rte")
+    learned_inv_eff = bucket.get("learned_inverter_eff")
 
     return {
         "applied_to_planner": applied,
+        "capabilities": {
+            "supports_battery_temp": inv_caps.supports_battery_temp,
+            "supports_bms_power_limits": inv_caps.supports_bms_power_limits,
+            "max_writable_reserve_soc": inv_caps.max_writable_reserve_soc,
+        },
         "capacity": {
             "learned_kwh": round(float(learned_cap), 2) if learned_cap is not None else None,
             "nominal_kwh": round(nominal_cap, 1),
@@ -931,7 +989,11 @@ def get_battery_learning_payload(coordinator: GridIQCoordinator) -> dict[str, An
         },
         "rte": {
             "learned_pct": round(float(learned_rte) * 100.0, 1) if learned_rte is not None else None,
+            "learned_dc_rte_pct": round(float(learned_dc_rte) * 100.0, 1) if learned_dc_rte is not None else None,
+            "learned_inverter_eff_pct": round(float(learned_inv_eff) * 100.0, 1) if learned_inv_eff is not None else None,
             "nominal_pct": round(nominal_rte * 100.0, 1),
+            "nominal_dc_rte_pct": round(nominal_dc_rte * 100.0, 1),
+            "nominal_inverter_eff_pct": round(nominal_inv * 100.0, 1),
             "samples_count": int(bucket.get("rte_samples_count", 0)),
             "closed_loop_tracking": bool(getattr(coordinator, "_batt_loop_active", False)),
             "loop_start_soc": getattr(coordinator, "_batt_loop_start_soc", None),
@@ -974,6 +1036,16 @@ def get_battery_learning_payload(coordinator: GridIQCoordinator) -> dict[str, An
             "live_temp_c": round(batt_temp_c, 1),
             "live_eff_charge_kw": interpolate_grid_kw(chg_grid, eff_soc, batt_temp_c, max_chg_kw),
             "live_eff_export_kw": interpolate_grid_kw(dis_grid, eff_soc, batt_temp_c, max_exp_kw),
+            "bms_max_charge_kw": (
+                round(min(max_chg_kw, float(inv_tel.bms_max_charge_kw)), 2)
+                if inv_caps.supports_bms_power_limits and inv_tel.bms_max_charge_kw is not None
+                else None
+            ),
+            "bms_max_discharge_kw": (
+                round(min(max_exp_kw, float(inv_tel.bms_max_discharge_kw)), 2)
+                if inv_caps.supports_bms_power_limits and inv_tel.bms_max_discharge_kw is not None
+                else None
+            ),
         },
     }
 
@@ -984,11 +1056,15 @@ def _publish_learning_telemetry(
     """Mirror learned capacity, RTE, thermal model & active curves onto coordinator.data."""
     learned_cap = bucket.get("learned_capacity_kwh")
     learned_rte = bucket.get("learned_rte")
+    learned_dc_rte = bucket.get("learned_dc_rte")
+    learned_inv_eff = bucket.get("learned_inverter_eff")
     cap_count = int(bucket.get("capacity_samples_count", 0))
     rte_count = int(bucket.get("rte_samples_count", 0))
 
     nominal_cap = float(coordinator.controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH))
-    nominal_rte = float(coordinator.controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
+    nominal_inv = float(coordinator.controls.get("inverter_efficiency", DEFAULT_INVERTER_EFF))
+    nominal_dc_rte = float(coordinator.controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
+    nominal_rte = (nominal_inv * nominal_inv) * nominal_dc_rte
     applied = bool(coordinator.controls.get("apply_learned_battery", False))
 
     batt_temp_c, temp_measured = get_battery_temp_c(coordinator)
@@ -1031,8 +1107,12 @@ def _publish_learning_telemetry(
     )
     coordinator.data["learned_battery_rte_attrs"] = {
         "learned_rte_ratio": round(float(learned_rte), 4) if learned_rte is not None else None,
+        "learned_dc_rte_pct": round(float(learned_dc_rte) * 100.0, 1) if learned_dc_rte is not None else None,
+        "learned_inverter_eff_pct": round(float(learned_inv_eff) * 100.0, 1) if learned_inv_eff is not None else None,
         "samples_count": rte_count,
         "nominal_rte_pct": round(nominal_rte * 100.0, 1),
+        "nominal_dc_rte_pct": round(nominal_dc_rte * 100.0, 1),
+        "nominal_inverter_eff_pct": round(nominal_inv * 100.0, 1),
         "applied_to_planner": applied and learned_rte is not None,
         "closed_loop_tracking": loop_active,
         "loop_start_soc": loop_start_soc,
@@ -1162,15 +1242,61 @@ def update_battery_learning(
     dirty = False
 
     # -------------------------------------------------------------------------
-    # 0. PASSIVE 7x6 RATE CURVE + ENCLOSURE / SELF-HEATING THERMAL LEARNER
+    # 0. CAPABILITY-GATED 7x6 RATE CURVE + PACK THERMAL LEARNER
     # -------------------------------------------------------------------------
-    batt_temp_c, temp_measured = get_battery_temp_c(coordinator)
+    inv_tel = read_inverter_telemetry(coordinator)
+    inv_caps = get_active_inverter_adapter(coordinator).effective_capabilities(
+        coordinator.config
+    )
+    batt_temp_c = (
+        float(inv_tel.battery_temp_c)
+        if inv_tel.battery_temp_c is not None
+        else float(DEFAULT_BATTERY_TEMP_C)
+    )
+    temp_measured = inv_caps.supports_battery_temp and (inv_tel.battery_temp_c is not None)
     mid_soc = 0.5 * (prev_soc + curr_soc)
+    max_chg_cfg = max(
+        0.0, float(coordinator.controls.get("max_charge_rate", DEFAULT_MAX_CHARGE_RATE_KW))
+    )
+    max_exp_cfg = max(
+        0.0, float(coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
+    )
+
+    # 0A. Direct BMS limit telemetry (CCL/DCL -> kW) works even while idle or gentle-charging
+    if inv_caps.supports_bms_power_limits:
+        if inv_tel.bms_max_charge_kw is not None and max_chg_cfg > 0.0:
+            bms_chg = min(max_chg_cfg, max(0.0, float(inv_tel.bms_max_charge_kw)))
+            if _record_rate_curve_sample(
+                coordinator,
+                bucket,
+                direction="charge",
+                soc_pct=curr_soc,
+                temp_c=batt_temp_c,
+                observed_kw=bms_chg,
+                is_unthrottled=True,
+                allow_zero=True,
+            ):
+                dirty = True
+        if inv_tel.bms_max_discharge_kw is not None and max_exp_cfg > 0.0:
+            bms_dis = min(max_exp_cfg, max(0.0, float(inv_tel.bms_max_discharge_kw)))
+            if _record_rate_curve_sample(
+                coordinator,
+                bucket,
+                direction="discharge",
+                soc_pct=curr_soc,
+                temp_c=batt_temp_c,
+                observed_kw=bms_dis,
+                is_unthrottled=True,
+                allow_zero=True,
+            ):
+                dirty = True
+
+    # 0B. Passive observed DC power curve learning (universal fallback when no BMS limits)
     target_attrs = coordinator.data.get("target_export_attrs") or {}
     export_mode = str(target_attrs.get("export_mode") or "")
     has_throttled_import = target_attrs.get("target_import_kw") is not None
 
-    if avg_dc_kw >= 0.5:
+    if avg_dc_kw >= 0.5 and inv_tel.bms_max_charge_kw is None:
         is_unthrottled_chg = (
             export_mode in _UNTHROTTLED_CHARGE_MODES and not has_throttled_import
         )
@@ -1184,10 +1310,7 @@ def update_battery_learning(
             is_unthrottled=is_unthrottled_chg,
         ):
             dirty = True
-    elif avg_dc_kw <= -0.5:
-        max_exp_cfg = float(
-            coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)
-        )
+    elif avg_dc_kw <= -0.5 and inv_tel.bms_max_discharge_kw is None:
         cur_target_exp = float(coordinator.data.get("target_export_kw", 0.0))
         is_unthrottled_dis = (
             export_mode in _UNTHROTTLED_EXPORT_MODES
@@ -1204,7 +1327,7 @@ def update_battery_learning(
         ):
             dirty = True
 
-    if _update_pack_thermal_learning(
+    if inv_caps.supports_battery_temp and _update_pack_thermal_learning(
         coordinator,
         bucket,
         now=now,
@@ -1253,6 +1376,8 @@ def update_battery_learning(
             coordinator._batt_loop_peak_soc = max(prev_soc, curr_soc)
             coordinator._batt_loop_ac_in_kwh = 0.0
             coordinator._batt_loop_ac_out_kwh = 0.0
+            coordinator._batt_loop_dc_in_kwh = 0.0
+            coordinator._batt_loop_dc_out_kwh = 0.0
             coordinator._batt_loop_hours = 0.0
             loop_active = True
 
@@ -1260,6 +1385,8 @@ def update_battery_learning(
         loop_hours = float(getattr(coordinator, "_batt_loop_hours", 0.0)) + dt_hrs
         ac_in = float(getattr(coordinator, "_batt_loop_ac_in_kwh", 0.0))
         ac_out = float(getattr(coordinator, "_batt_loop_ac_out_kwh", 0.0))
+        dc_in = float(getattr(coordinator, "_batt_loop_dc_in_kwh", 0.0))
+        dc_out = float(getattr(coordinator, "_batt_loop_dc_out_kwh", 0.0))
         start_soc = float(getattr(coordinator, "_batt_loop_start_soc", curr_soc))
         peak_soc = max(float(getattr(coordinator, "_batt_loop_peak_soc", curr_soc)), curr_soc)
 
@@ -1268,9 +1395,16 @@ def update_battery_learning(
         elif avg_ac_kw < 0.0:
             ac_out += abs(avg_ac_kw) * dt_hrs
 
+        if avg_dc_kw > 0.0:
+            dc_in += avg_dc_kw * dt_hrs
+        elif avg_dc_kw < 0.0:
+            dc_out += abs(avg_dc_kw) * dt_hrs
+
         coordinator._batt_loop_hours = loop_hours
         coordinator._batt_loop_ac_in_kwh = ac_in
         coordinator._batt_loop_ac_out_kwh = ac_out
+        coordinator._batt_loop_dc_in_kwh = dc_in
+        coordinator._batt_loop_dc_out_kwh = dc_out
         coordinator._batt_loop_peak_soc = peak_soc
 
         swing_pct = peak_soc - start_soc
@@ -1281,6 +1415,7 @@ def update_battery_learning(
             )
             residual_dc_kwh = ((curr_soc - start_soc) / 100.0) * cap_ref
             adj_ac_out = ac_out + (residual_dc_kwh * 0.95)
+            adj_dc_out = dc_out + residual_dc_kwh
             if ac_in > 2.0 and adj_ac_out > 1.0:
                 est_rte = adj_ac_out / ac_in
                 if _MIN_VALID_RTE <= est_rte <= _MAX_VALID_RTE:
@@ -1293,6 +1428,31 @@ def update_battery_learning(
                     bucket["learned_rte"] = round(smoothed_rte, 4)
                     bucket["rte_samples_count"] = int(bucket.get("rte_samples_count", 0)) + 1
 
+                    # Decompose DC battery RTE vs Inverter AC<->DC leg efficiency
+                    est_dc_rte: float | None = None
+                    est_inv_eff: float | None = None
+                    if dc_in > 1.5 and adj_dc_out > 0.8:
+                        cand_dc = adj_dc_out / dc_in
+                        if _MIN_VALID_DC_RTE <= cand_dc <= _MAX_VALID_DC_RTE:
+                            est_dc_rte = cand_dc
+                            prev_dc = bucket.get("learned_dc_rte")
+                            sm_dc = (
+                                est_dc_rte
+                                if prev_dc is None
+                                else ((1.0 - _EWMA_ALPHA) * float(prev_dc)) + (_EWMA_ALPHA * est_dc_rte)
+                            )
+                            bucket["learned_dc_rte"] = round(sm_dc, 4)
+                            cand_inv = math.sqrt(est_rte / est_dc_rte)
+                            if _MIN_VALID_INV_EFF <= cand_inv <= _MAX_VALID_INV_EFF:
+                                est_inv_eff = cand_inv
+                                prev_inv = bucket.get("learned_inverter_eff")
+                                sm_inv = (
+                                    est_inv_eff
+                                    if prev_inv is None
+                                    else ((1.0 - _EWMA_ALPHA) * float(prev_inv)) + (_EWMA_ALPHA * est_inv_eff)
+                                )
+                                bucket["learned_inverter_eff"] = round(sm_inv, 4)
+
                     rte_runs: list[dict[str, Any]] = bucket.setdefault("rte_runs", [])
                     rte_runs.append(
                         {
@@ -1304,6 +1464,8 @@ def update_battery_learning(
                             "ac_out_kwh": round(adj_ac_out, 2),
                             "measured_rte_pct": round(est_rte * 100.0, 1),
                             "smoothed_rte_pct": round(smoothed_rte * 100.0, 1),
+                            "measured_dc_rte_pct": round(est_dc_rte * 100.0, 1) if est_dc_rte is not None else None,
+                            "measured_inv_eff_pct": round(est_inv_eff * 100.0, 1) if est_inv_eff is not None else None,
                         }
                     )
                     if len(rte_runs) > 10:
