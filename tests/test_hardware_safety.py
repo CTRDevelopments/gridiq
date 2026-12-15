@@ -1275,3 +1275,179 @@ def test_thermal_sensor_recovery_and_porsche_make_label(fake_hass: Any) -> None:
     coord._handle_thermal_sensor_ready(ev)
     assert len(fake_hass._tasks) == 1
     fake_hass._tasks[0].close()
+
+
+# =============================================================================
+# 7. V0.8.0: ASYMMETRIC MAX EXPORT / DISCHARGE RATE
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_asymmetric_max_export_rate_clamps_dp_simulator_and_dispatcher(
+    fake_hass: Any,
+) -> None:
+    """Asymmetric max_export_rate caps DP export actions, live dispatch, Force Export, and 0 kW disables export."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    imp_96 = [7.0 if (i % 48) < 12 else 30.0 for i in range(96)]
+    exp_96 = [35.0 if 32 <= (i % 48) < 38 else 12.0 for i in range(96)]
+    op_96 = [(i % 48) < 12 for i in range(96)]
+    rates_spec = {
+        "pairing_id": "test_asym",
+        "label": "Test Asymmetric",
+        "short_label": "Test",
+        "supplier": "Test",
+        "region": "C",
+        "import_p": imp_96,
+        "export_p": exp_96,
+        "standing_charge_p": 50.0,
+        "offpeak_mask": op_96,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "manual",
+        "export_source": "manual",
+        "import_is_dynamic": False,
+        "export_is_dynamic": True,
+        "supports_smart_slots": False,
+        "forecast_slots_count": 0,
+    }
+    start_dt = datetime.datetime(2026, 12, 15, 0, 0, 0)
+
+    # 1. DP solver with 10 kW charge / 3.6 kW export ceiling must never schedule export > 3.6 kW
+    res = _solve_single_pairing_dp(
+        rates_spec,
+        start_sim_dt=start_dt,
+        midnight_start_kwh=25.0,
+        live_start_kwh=25.0,
+        battery_capacity_kwh=30.0,
+        floor_kwh=6.0,
+        max_grid_charge_kwh=28.5,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=3.6,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=1.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.4] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+    )
+    planned_exports = [abs(pt[1]) for pt in res["export_sched"] if pt[1] < 0]
+    assert planned_exports, "Expected DP to schedule profitable export slots"
+    assert max(planned_exports) <= 3.61
+
+    # 2. Setting max_export_rate_kw=0.0 disables all voluntary exports in DP
+    res_zero = _solve_single_pairing_dp(
+        rates_spec,
+        start_sim_dt=start_dt,
+        midnight_start_kwh=25.0,
+        live_start_kwh=25.0,
+        battery_capacity_kwh=30.0,
+        floor_kwh=6.0,
+        max_grid_charge_kwh=28.5,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=0.0,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=1.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.4] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+    )
+    assert all(pt[1] >= 0 for pt in res_zero["export_sched"])
+
+    # 3. Live dispatcher clamps manual Force Export & Auto export to configured max_export_rate
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "85")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["max_charge_rate"] = 10.0
+    coord.controls["max_export_rate"] = 3.6
+    coord.controls["ess_mode"] = "Force Export"
+    await async_execute_dispatch(coord)
+
+    assert coord.data["target_export_kw"] == 3.6
+    assert float(fake_hass.states.get("number.gx_grid_setpoint").state) == -3600.0
+
+    # Setting max_export_rate=0.0 blocks manual Force Export cleanly
+    coord.controls["max_export_rate"] = 0.0
+    await async_execute_dispatch(coord)
+    assert coord.data["target_export_kw"] == 0.0
+    assert float(fake_hass.states.get("number.gx_grid_setpoint").state) == 0.0
+
+
+def test_solax_resolve_effective_export_kw_uses_configured_max_export_rate() -> None:
+    """SolaX Mode 1 / Passive export helper respects intent.max_export_rate_kw when target_power_kw is None."""
+    from custom_components.gridiq.adapters.inverters.solax_modbus import (
+        resolve_effective_export_kw,
+    )
+
+    assert (
+        resolve_effective_export_kw(
+            InverterIntent(
+                intent=InverterIntentType.FORCE_EXPORT,
+                target_power_kw=None,
+                max_export_rate_kw=3.6,
+            )
+        )
+        == 3.6
+    )
+    assert (
+        resolve_effective_export_kw(
+            InverterIntent(
+                intent=InverterIntentType.FORCE_EXPORT,
+                target_power_kw=2.5,
+                max_export_rate_kw=3.6,
+            )
+        )
+        == 2.5
+    )
