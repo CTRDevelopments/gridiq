@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.7.4"
+VERSION = "0.8.0_beta_1"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
