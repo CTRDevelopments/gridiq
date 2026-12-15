@@ -6,7 +6,7 @@
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, **physics-based battery & thermal modeling**, **smart EV charging coordination**, and **heat pump Model Predictive Control (MPC)**—built around strict hardware safety invariants and non-destructive baseline restoration.
 
-![GridIQ Live Overview](docs/images/energy-card-live.png)
+![GridIQ Live Overview](docs/images/dashboard-overview.png)
 
 ---
 
@@ -24,7 +24,7 @@
 - **Direct BMS Limits & Passive Learning:** Automatically ingests live BMS Charge/Discharge Current Limits (e.g. Victron DVCC CCL/DCL or SolaX BMS max current × live DC voltage) even while idle, or falls back cleanly to bias-free passive DC power learning when BMS limits are unavailable.
 - **Interactive 3D Surface & 4-Tab Battery Learning Logbook:** Inspect your learned usable capacity, decomposed AC/DC/inverter efficiency, pack thermal model, and drag-to-orbit **3D Rate Surface / 2D Heatmap** directly inside the Energy card.
 
-![GridIQ 3D Battery Rate Surface & Logbook](docs/images/energy-card-battery-learning-3d.png)
+![GridIQ 3D Battery Rate Surface & Logbook](docs/images/battery-learning-3d.png)
 
 ### Heat Pump Thermal Modeling, MPC & Calibration (`custom:gridiq-thermal-card`)
 - **24-Hour Thermal Envelope & EN 14511 COP Prediction:** Forecasts hourly heat pump demand, protects battery runway via **HP Battery Quarantine**, and optimizes daily Domestic Hot Water (DHW) timing.
@@ -87,29 +87,14 @@ For step-by-step setup, tuning, and troubleshooting, see the full **[User Guide]
 
 | View | Preview |
 |---|---|
-| **48h Agenda & SoC Trajectory** | ![Agenda & Trajectory](docs/images/energy-card-agenda.png) |
-| **Multi-Tariff Rate Comparison** | ![Rates Comparison](docs/images/energy-card-rates.png) |
-| **Controls, Limits & Split Efficiency** | ![Controls & Limits](docs/images/energy-card-controls.png) |
-| **Thermal Overview & Prediction Fidelity** | ![Thermal Overview](docs/images/thermal-card-overview.png) |
-| **EV Charging Controller** | ![EV Card](docs/images/ev-card-overview.png) |
-
----
-
-## Required Images Checklist (`docs/images/`)
-
-Capture and commit the following screenshots into `docs/images/` before tagging the release so all links in `README.md` and `docs/USER_GUIDE.md` render cleanly:
-
-| Filename | Card / Screen to Capture | What Should Be Visible | Recommended Width |
-|---|---|---|---|
-| `docs/images/energy-card-live.png` | `custom:gridiq-card` → **Live** tab | Hero SoC bar, live power flow tiles, daily spend/rebate/net cost, and active dispatcher status pill. | `1000–1200 px` |
-| `docs/images/energy-card-agenda.png` | `custom:gridiq-card` → **Agenda** tab | 24h or 48h SoC & export trajectory chart (showing auto-scaled kW axis), Daily Energy Pace, and slot agenda table. | `1000–1200 px` |
-| `docs/images/energy-card-rates.png` | `custom:gridiq-card` → **Rates** tab | Multi-tariff comparison summary tiles (Today / 48h net cost) and half-hourly import/export rate bars. | `1000–1200 px` |
-| `docs/images/energy-card-controls.png` | `custom:gridiq-card` → **Controls** tab | **Hardware & Limits** (Max Charge Rate & Max Export Rate sliders) and **Battery Economics** (Inverter AC↔DC Eff. & Battery DC Efficiency sliders). | `1000–1200 px` |
-| `docs/images/energy-card-battery-learning-3d.png` | `custom:gridiq-card` → **Controls** → **Battery Learning Logbook & 3D Rate Curves** (open) | **Rate Surface** tab in **3D Surface** mode showing the rotatable 7×6 mesh, glowing live `(SoC, Temp, kW)` marker, and BMS Limit caption. | `1000–1200 px` |
-| `docs/images/energy-card-battery-learning-heatmap.png` | `custom:gridiq-card` → **Controls** → **Battery Learning Logbook** → **2D Heatmap** or **Thermal Model** tab | Exact 7×6 kW heatmap cells (with learned sample counts) or the Thermal Model enclosure/self-heating metrics & logbook entries. | `1000–1200 px` |
-| `docs/images/thermal-card-overview.png` | `custom:gridiq-thermal-card` → **Overview** & **Calibration** tabs | Live indoor/outdoor temps, today HP forecast, DHW tile, and Prediction Fidelity sensor badges (`Standard` / `High` / `Full`). | `900–1100 px` |
-| `docs/images/ev-card-overview.png` | `custom:gridiq-ev-card` | Connected vehicle detection, charging mode selector, Solar Excess / Smart Slot status, and per-phase load guard. | `900–1100 px` |
-| `docs/images/config-flow-inverter.png` | **Settings → GridIQ → Configure → Inverter, Battery & Grid** | Optional **Battery / Min Cell Temperature**, **Battery DC Voltage**, and **BMS Charge/Discharge Limit** selectors populated via Auto-Discover. | `700–900 px` |
+| **48h Cross-Day DP Foresight** | ![48h DP Foresight](docs/images/dp-cross-day-foresight.png) |
+| **Agenda & Half-Hourly Schedule** | ![Agenda Schedule](docs/images/agenda-schedule.png) |
+| **Multi-Tariff Rate Comparison** | ![Rates Curve](docs/images/rates-curve.png) |
+| **Adaptive Solar Damping** | ![Solar Damping](docs/images/solar-damping.png) |
+| **Controls, Limits & Split Efficiency** | ![Controls Tab](docs/images/controls-tab.png) |
+| **7×6 Rate Heatmap & Pack Thermal Model** | ![Battery Learning Heatmap](docs/images/battery-learning-heatmap.png) |
+| **Thermal Overview & Calibration** | ![Thermal Card](docs/images/thermal-card.png) |
+| **EV Live Charging & Fleet Control** | ![EV Card Live](docs/images/ev-card-live.png) |
 
 ---
 
