@@ -26,14 +26,24 @@ from ..const import (
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
     CONF_INTELLIGENT_DISPATCHING,
+    CONF_OUTDOOR_TEMP,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    CONF_WEATHER_ENTITY,
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
 )
-from .battery_learner import get_effective_battery_params
+from .battery_learner import (
+    SOC_BUCKETS,
+    build_effective_rate_grid,
+    estimate_tapered_charge_hours,
+    get_battery_temp_c,
+    get_effective_battery_params,
+    interpolate_grid_kw,
+    project_battery_temp_horizon,
+)
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
 from .helpers import (
     extract_free_energy_sessions,
@@ -624,6 +634,65 @@ def _is_solar_balanced_recently(
     return (now - dt_obj).total_seconds() <= (SOLAR_BALANCE_SKIP_DAYS * 86400.0)
 
 
+
+async def _async_build_outdoor_temp_horizon(
+    coordinator: GridIQCoordinator, start_sim_dt: datetime.datetime
+) -> list[float] | None:
+    """Build 96 half-hour outdoor temperatures (°C) from weather forecast or live sensor."""
+    live_out = coordinator.get_float_or_none(CONF_OUTDOOR_TEMP)
+    weather_eid = coordinator.get_entity_id(CONF_WEATHER_ENTITY)
+    if live_out is None and weather_eid:
+        st = coordinator.hass.states.get(weather_eid)
+        if st is not None and st.attributes.get("temperature") is not None:
+            try:
+                live_out = float(st.attributes["temperature"])
+            except (ValueError, TypeError):
+                live_out = None
+
+    hourly_map: dict[datetime.datetime, float] = {}
+    if weather_eid and coordinator.hass.services.has_service("weather", "get_forecasts"):
+        try:
+            resp = await coordinator.hass.services.async_call(
+                "weather",
+                "get_forecasts",
+                {"entity_id": weather_eid, "type": "hourly"},
+                blocking=True,
+                return_response=True,
+            )
+            fc_list = (resp or {}).get(weather_eid, {}).get("forecast", [])
+            for item in fc_list:
+                if not isinstance(item, dict):
+                    continue
+                dt_obj = parse_local_naive(item.get("datetime"))
+                raw_t = item.get("temperature")
+                if dt_obj is not None and raw_t is not None:
+                    try:
+                        hourly_map[dt_obj.replace(minute=0, second=0, microsecond=0)] = float(raw_t)
+                    except (ValueError, TypeError):
+                        continue
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GridIQ battery thermal forecast skipped weather call: %s", err)
+
+    if not hourly_map and live_out is None:
+        return None
+
+    fallback_t = (
+        float(live_out)
+        if live_out is not None
+        else next(iter(hourly_map.values()))
+    )
+    horizon: list[float] = []
+    last_t = fallback_t
+    for slot in range(96):
+        slot_hr = (start_sim_dt + datetime.timedelta(minutes=30 * slot)).replace(
+            minute=0, second=0, microsecond=0
+        )
+        if slot_hr in hourly_map:
+            last_t = hourly_map[slot_hr]
+        horizon.append(round(last_t, 1))
+    return horizon
+
+
 def _solve_single_pairing_dp(
     rates_spec: dict[str, Any],
     *,
@@ -654,6 +723,9 @@ def _solve_single_pairing_dp(
     actual_spend_today_gbp: float,
     actual_rebate_today_gbp: float,
     actual_slots: list[dict[str, Any]],
+    charge_grid_6x7: list[list[float]] | None = None,
+    discharge_grid_6x7: list[list[float]] | None = None,
+    batt_temp_horizon: list[float] | None = None,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -758,6 +830,40 @@ def _solve_single_pairing_dp(
     # Hardware-scaled DP discretization (2% SoC resolution, 51 states)
     state_step = max(0.2, battery_capacity_kwh / 50.0)
     num_states = int(round(battery_capacity_kwh / state_step)) + 1
+    eff_temp_horizon = (
+        list(batt_temp_horizon)
+        if batt_temp_horizon and len(batt_temp_horizon) >= 96
+        else [20.0] * 96
+    )
+    state_soc_pcts = [
+        min(100.0, ((s_i * state_step) / max(0.1, battery_capacity_kwh)) * 100.0)
+        for s_i in range(num_states)
+    ]
+    # Precompute O(1) bilinear-interpolated charge/export caps per (slot, state)
+    if charge_grid_6x7 is not None:
+        slot_state_max_chg = [
+            [
+                interpolate_grid_kw(
+                    charge_grid_6x7, state_soc_pcts[s_i], eff_temp_horizon[t_i], max_charge_rate_kw
+                )
+                for s_i in range(num_states)
+            ]
+            for t_i in range(96)
+        ]
+    else:
+        slot_state_max_chg = [[max_charge_rate_kw] * num_states for _ in range(96)]
+    if discharge_grid_6x7 is not None:
+        slot_state_max_exp = [
+            [
+                interpolate_grid_kw(
+                    discharge_grid_6x7, state_soc_pcts[s_i], eff_temp_horizon[t_i], max_export_rate_kw
+                )
+                for s_i in range(num_states)
+            ]
+            for t_i in range(96)
+        ]
+    else:
+        slot_state_max_exp = [[max_export_rate_kw] * num_states for _ in range(96)]
 
     chg_actions = sorted(
         {
@@ -785,13 +891,24 @@ def _solve_single_pairing_dp(
     inv_max_exp_kw = 1.0 / max(0.5, max_export_rate_kw)
 
     def simulate_free_slot_step(
-        soc_in: float, pv_kwh: float, ld_kwh: float, ov_hrs: float, cap_imp_kwh: float
+        soc_in: float,
+        pv_kwh: float,
+        ld_kwh: float,
+        ov_hrs: float,
+        cap_imp_kwh: float,
+        slot_temp_c: float = 20.0,
     ) -> tuple[float, float, float, float]:
         new_soc = soc_in
         grid_imp = 0.0
         grid_exp = 0.0
         actual_chg = 0.0
         net = pv_kwh - ld_kwh
+        slot_max_chg_kw = interpolate_grid_kw(
+            charge_grid_6x7,
+            (new_soc / max(0.1, battery_capacity_kwh)) * 100.0,
+            slot_temp_c,
+            max_charge_rate_kw,
+        )
 
         if cap_imp_kwh > 0.0:
             if net < 0.0:
@@ -811,7 +928,7 @@ def _solve_single_pairing_dp(
                 grid_exp += net - sol_bat
 
             if rem_grid > 0.0:
-                max_chg_grid = min(max_charge_rate_kw * ov_hrs, rem_grid)
+                max_chg_grid = min(slot_max_chg_kw * ov_hrs, rem_grid)
                 actual_chg = min(
                     max_chg_grid * efficiency_loss,
                     max(0.0, battery_capacity_kwh - new_soc),
@@ -820,7 +937,7 @@ def _solve_single_pairing_dp(
                 grid_imp += actual_chg / efficiency_loss
         else:
             chg_req = min(
-                max_charge_rate_kw * ov_hrs,
+                slot_max_chg_kw * ov_hrs,
                 max(0.0, (battery_capacity_kwh - new_soc) / efficiency_loss),
             )
             actual_chg = chg_req * efficiency_loss
@@ -933,11 +1050,13 @@ def _solve_single_pairing_dp(
                         ld,
                         min(free_overlap_hrs_horizon[t], slot_hrs),
                         free_cap_import_kwh_horizon[t] * frac_rem,
+                        slot_temp_c=eff_temp_horizon[t],
                     )
                 else:
                     if act < 0.0:
+                        eff_chg_kw = min(-act, slot_state_max_chg[t][s_idx])
                         chg_req = min(
-                            (-act) * slot_hrs,
+                            eff_chg_kw * slot_hrs,
                             max(0.0, (grid_cap_kwh - new_soc) / eff),
                         )
                         act_chg = chg_req * eff
@@ -945,7 +1064,8 @@ def _solve_single_pairing_dp(
                         grid_imp += chg_req
                         voluntary_chg_grid_kwh = chg_req
                     elif act > 0.0:
-                        act_dis = min(act * slot_hrs, max(0.0, new_soc - floor_kwh))
+                        eff_dis_kw = min(act, slot_state_max_exp[t][s_idx])
+                        act_dis = min(eff_dis_kw * slot_hrs, max(0.0, new_soc - floor_kwh))
                         new_soc -= act_dis
                         grid_exp += act_dis
 
@@ -1279,6 +1399,7 @@ def _solve_single_pairing_dp(
         act_dis = 0.0
         in_hold = plan_in_hold[idx]
 
+        slot_temp_c = eff_temp_horizon[idx]
         if is_free:
             soc_curr, grid_imp, grid_exp, act_chg = simulate_free_slot_step(
                 soc_curr,
@@ -1286,6 +1407,7 @@ def _solve_single_pairing_dp(
                 ld,
                 min(free_overlap_hrs_horizon[idx], slot_hrs),
                 free_cap_import_kwh_horizon[idx] * frac_rem,
+                slot_temp_c=slot_temp_c,
             )
         else:
             chg_kw = plan_chg_kw[idx]
@@ -1293,11 +1415,19 @@ def _solve_single_pairing_dp(
             grid_cap_kwh = (
                 cap_kwh if (is_intel or is_plunge or is_bal) else max_grid_charge_kwh
             )
+            cur_soc_pct = (soc_curr / max(0.1, cap_kwh)) * 100.0
+            slot_max_chg = interpolate_grid_kw(
+                charge_grid_6x7, cur_soc_pct, slot_temp_c, max_charge_rate_kw
+            )
+            slot_max_exp = interpolate_grid_kw(
+                discharge_grid_6x7, cur_soc_pct, slot_temp_c, max_export_rate_kw
+            )
 
             if idx in block_targets_kwh:
                 tgt_kwh = min(grid_cap_kwh, block_targets_kwh[idx])
+                tgt_soc_pct = (tgt_kwh / max(0.1, cap_kwh)) * 100.0
                 if in_hold:
-                    chg_kw = max_charge_rate_kw if soc_curr < tgt_kwh - 0.05 else 0.0
+                    chg_kw = slot_max_chg if soc_curr < tgt_kwh - 0.05 else 0.0
                 else:
                     rem_bulk = 1
                     k_scan = idx + 1
@@ -1306,17 +1436,31 @@ def _solve_single_pairing_dp(
                         k_scan += 1
                     rem_hrs = slot_hrs + 0.5 * max(0, rem_bulk - 1)
                     dc_need = max(0.0, tgt_kwh - soc_curr)
-                    chg_kw = (
-                        min(max_charge_rate_kw, max(2.0, (dc_need / eff) / max(0.25, rem_hrs)))
-                        if dc_need > 0.05
-                        else 0.0
+                    taper_min_hrs = estimate_tapered_charge_hours(
+                        cur_soc_pct,
+                        tgt_soc_pct,
+                        cap_kwh,
+                        eff,
+                        charge_grid_6x7,
+                        temp_c=slot_temp_c,
+                        fallback_max_kw=max_charge_rate_kw,
                     )
+                    if dc_need <= 0.05:
+                        chg_kw = 0.0
+                    elif taper_min_hrs >= rem_hrs * 0.90:
+                        chg_kw = slot_max_chg
+                    else:
+                        chg_kw = min(
+                            slot_max_chg,
+                            max(2.0, (dc_need / eff) / max(0.25, rem_hrs)),
+                        )
                 grid_cap_kwh = tgt_kwh
                 exp_kw = 0.0
 
-            if chg_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
+            eff_chg_kw = min(chg_kw, slot_max_chg)
+            if eff_chg_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
                 chg_req = min(
-                    chg_kw * slot_hrs,
+                    eff_chg_kw * slot_hrs,
                     max(0.0, (grid_cap_kwh - soc_curr) / eff),
                 )
                 act_chg = chg_req * eff
@@ -1329,8 +1473,9 @@ def _solve_single_pairing_dp(
                 else:
                     grid_imp += ld - pv
             else:
-                if exp_kw >= 0.5:
-                    act_dis = min(exp_kw * slot_hrs, max(0.0, soc_curr - floor_kwh))
+                eff_exp_kw = min(exp_kw, slot_max_exp)
+                if eff_exp_kw >= 0.5:
+                    act_dis = min(eff_exp_kw * slot_hrs, max(0.0, soc_curr - floor_kwh))
                     soc_curr -= act_dis
                     grid_exp += act_dis
 
@@ -1577,14 +1722,30 @@ def _execute_multi_tariff_worker(
     actual_spend_today_gbp: float,
     actual_rebate_today_gbp: float,
     actual_slots: list[dict[str, Any]],
+    charge_grid_6x7: list[list[float]] | None = None,
+    discharge_grid_6x7: list[list[float]] | None = None,
+    batt_temp_horizon: list[float] | None = None,
+    outdoor_temp_horizon: list[float] | None = None,
+    thermal_model: dict[str, Any] | None = None,
+    batt_temp_measured: bool = False,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
     comparisons: dict[str, dict[str, Any]] = {}
+    self_heating_pass_used = False
+    active_temp_horizon = list(batt_temp_horizon) if batt_temp_horizon else [20.0] * 96
+    tm = thermal_model if isinstance(thermal_model, dict) else {}
+    can_self_heat = (
+        batt_temp_measured
+        and outdoor_temp_horizon is not None
+        and int(tm.get("heat_samples_count", 0)) >= 3
+        and float(tm.get("k_heat") or 0.0) > 0.0
+        and min(active_temp_horizon) < 18.0
+    )
 
     for spec in pairing_rate_specs:
         pid = str(spec["pairing_id"])
-        comparisons[pid] = _solve_single_pairing_dp(
+        res = _solve_single_pairing_dp(
             spec,
             start_sim_dt=start_sim_dt,
             midnight_start_kwh=midnight_start_kwh,
@@ -1613,7 +1774,75 @@ def _execute_multi_tariff_worker(
             actual_spend_today_gbp=actual_spend_today_gbp,
             actual_rebate_today_gbp=actual_rebate_today_gbp,
             actual_slots=actual_slots,
+            charge_grid_6x7=charge_grid_6x7,
+            discharge_grid_6x7=discharge_grid_6x7,
+            batt_temp_horizon=active_temp_horizon,
         )
+
+        # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
+        if can_self_heat and charge_grid_6x7 is not None:
+            pwr_96 = [
+                max(
+                    abs(float(res["charge_sched"][i][1])) if i < len(res["charge_sched"]) else 0.0,
+                    abs(float(res["export_sched"][i][1])) if i < len(res["export_sched"]) else 0.0,
+                )
+                for i in range(96)
+            ]
+            warmed_horizon = project_battery_temp_horizon(
+                active_temp_horizon[0],
+                outdoor_temp_horizon,
+                tm,
+                power_kw_horizon=pwr_96,
+                is_measured=True,
+            )
+            rate_shifted = False
+            for i in range(96):
+                if pwr_96[i] < 0.5:
+                    continue
+                r0 = interpolate_grid_kw(charge_grid_6x7, 65.0, active_temp_horizon[i], max_charge_rate_kw)
+                r1 = interpolate_grid_kw(charge_grid_6x7, 65.0, warmed_horizon[i], max_charge_rate_kw)
+                if abs(r1 - r0) >= max(0.15, r0 * 0.05):
+                    rate_shifted = True
+                    break
+            if rate_shifted:
+                res = _solve_single_pairing_dp(
+                    spec,
+                    start_sim_dt=start_sim_dt,
+                    midnight_start_kwh=midnight_start_kwh,
+                    live_start_kwh=live_start_kwh,
+                    battery_capacity_kwh=battery_capacity_kwh,
+                    floor_kwh=floor_kwh,
+                    max_grid_charge_kwh=max_grid_charge_kwh,
+                    max_charge_rate_kw=max_charge_rate_kw,
+                    max_export_rate_kw=max_export_rate_kw,
+                    efficiency_loss=efficiency_loss,
+                    arbitrage_margin_pct=arbitrage_margin_pct,
+                    wear_cost_p=wear_cost_p,
+                    gentle_offpeak_enabled=gentle_offpeak_enabled,
+                    offpeak_hold_hours=offpeak_hold_hours,
+                    peak_arbitrage_enabled=peak_arbitrage_enabled,
+                    weekly_balance_needed=weekly_balance_needed,
+                    load_horizon=load_horizon,
+                    solar_horizon=solar_horizon,
+                    free_session_horizon=free_session_horizon,
+                    free_overlap_hrs_horizon=free_overlap_hrs_horizon,
+                    free_cap_import_kwh_horizon=free_cap_import_kwh_horizon,
+                    intelligent_slot_horizon=intelligent_slot_horizon,
+                    t_now=t_now,
+                    t_now_rem_hrs=t_now_rem_hrs,
+                    is_active_pairing=(pid == active_pairing_id),
+                    actual_spend_today_gbp=actual_spend_today_gbp,
+                    actual_rebate_today_gbp=actual_rebate_today_gbp,
+                    actual_slots=actual_slots,
+                    charge_grid_6x7=charge_grid_6x7,
+                    discharge_grid_6x7=discharge_grid_6x7,
+                    batt_temp_horizon=warmed_horizon,
+                )
+                if pid == active_pairing_id:
+                    self_heating_pass_used = True
+                    active_temp_horizon = warmed_horizon
+
+        comparisons[pid] = res
 
     best_today_id = min(
         comparisons.keys(), key=lambda k: comparisons[k]["today_net_gbp"]
@@ -1657,6 +1886,9 @@ def _execute_multi_tariff_worker(
         "best_today_pairing_id": best_today_id,
         "best_48h_pairing_id": best_48h_id,
         "active_res": active_res,
+        "self_heating_pass_used": self_heating_pass_used,
+        "batt_temp_min_48h": round(min(active_temp_horizon), 1),
+        "batt_temp_max_48h": round(max(active_temp_horizon), 1),
     }
 
 
@@ -1728,6 +1960,25 @@ async def async_run_simulation(
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
     max_export_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
+    )
+    batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
+    charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
+        coordinator
+    )
+    outdoor_temp_horizon = await _async_build_outdoor_temp_horizon(
+        coordinator, start_sim_dt
+    )
+    bl_state = coordinator.storage.data.get("battery_learning", {})
+    thermal_model = (
+        dict(bl_state.get("thermal_model") or {})
+        if isinstance(bl_state, dict)
+        else {}
+    )
+    batt_temp_horizon = project_battery_temp_horizon(
+        batt_temp_c,
+        outdoor_temp_horizon,
+        thermal_model,
+        is_measured=batt_temp_measured,
     )
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
     gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
@@ -1914,6 +2165,12 @@ async def async_run_simulation(
         actual_spend_gbp,
         actual_rebate_gbp,
         actual_slots,
+        charge_grid_6x7,
+        discharge_grid_6x7,
+        batt_temp_horizon,
+        outdoor_temp_horizon,
+        thermal_model,
+        batt_temp_measured,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -1969,6 +2226,11 @@ async def async_run_simulation(
         "active_track": "t3",
         "effective_battery_capacity_kwh": round(battery_cap_kwh, 2),
         "effective_round_trip_efficiency": round(efficiency, 4),
+        "battery_temp_c": round(batt_temp_c, 1),
+        "battery_temp_measured": batt_temp_measured,
+        "battery_temp_min_48h": sim.get("batt_temp_min_48h", round(batt_temp_c, 1)),
+        "battery_temp_max_48h": sim.get("batt_temp_max_48h", round(batt_temp_c, 1)),
+        "self_heating_pass_used": bool(sim.get("self_heating_pass_used", False)),
         "midnight_start_soc_pct": round(midnight_start_pct, 1),
         "end_of_day_soc_pct": active_res["end_of_day_soc_pct"],
         "end_of_48h_soc_pct": active_res["end_of_48h_soc_pct"],

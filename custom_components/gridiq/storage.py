@@ -116,6 +116,17 @@ def _default_data() -> dict[str, Any]:
             "rte_samples_count": 0,
             "capacity_runs": [],
             "rte_runs": [],
+            "rate_curves": {"charge": {}, "discharge": {}},
+            "thermal_model": {
+                "c0": None,
+                "c_out": None,
+                "tau_batt_hrs": 8.0,
+                "k_heat": 0.0,
+                "idle_samples": [],
+                "tau_samples_count": 0,
+                "heat_samples_count": 0,
+                "thermal_runs": [],
+            },
         },
         # Persisted Stop / Safe Park state so restarts never overwrite manual overrides
         "dispatch_state": _default_dispatch_state(),

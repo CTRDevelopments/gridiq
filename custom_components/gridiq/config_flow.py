@@ -55,6 +55,7 @@ from .const import (
     CONF_AGILE_IMPORT_RATES,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
@@ -531,6 +532,7 @@ def _unified_inverter_schema(
 
     schema.update(
         {
+            _opt(CONF_BATTERY_TEMP): _entity_sel("sensor", "temperature"),
             _req_or_opt(CONF_PV_POWER): _entity_sel("sensor", "power"),
             _req_or_opt(CONF_PV_DAILY): _entity_sel("sensor", "energy"),
         }
@@ -1971,6 +1973,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             visible_optional: list[str] = [
                 CONF_BATTERY_SOC,
                 CONF_BATTERY_POWER,
+                CONF_BATTERY_TEMP,
                 CONF_PV_POWER,
                 CONF_PV_DAILY,
                 CONF_GRID_SWITCH_POSITION,

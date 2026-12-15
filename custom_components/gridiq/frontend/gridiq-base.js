@@ -10,6 +10,7 @@ export const GRIDIQ_DEFAULTS = {
     // Core Battery, Solar & Grid Telemetry
     battery_soc: '',
     battery_power: '',
+    battery_temperature: '',
     battery_capacity: '',
     learned_battery_capacity: '',
     learned_battery_rte: '',
@@ -245,6 +246,7 @@ export class GridIQBaseElement extends HTMLElement {
 
     // Shared Adapter Conflict & 24h Log state
     this._adapterEventsData = null;
+    this._batteryLearningData = null;
     this._adapterEventsSig = '';
     this._adapterEventsFetching = false;
     this._adapterEventsLastFetchMs = 0;
@@ -357,6 +359,9 @@ export class GridIQBaseElement extends HTMLElement {
         if (res.adapter_health && typeof res.adapter_health === 'object') {
           this._adapterEventsData = res.adapter_health;
           this._adapterEventsLastFetchMs = Date.now();
+        }
+        if (res.battery_learning && typeof res.battery_learning === 'object') {
+          this._batteryLearningData = res.battery_learning;
         }
         this._config = {
           ...this._config,

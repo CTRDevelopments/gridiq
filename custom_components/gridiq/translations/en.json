@@ -71,7 +71,8 @@
           "mode_opt_self_use": "Work Mode Option for Self-Use (Optional)",
           "mode_opt_hold": "Work Mode Option for Battery Hold / Backup (Optional)",
           "mode_opt_force_charge": "Work Mode Option for Force Charge (Optional)",
-          "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)"
+          "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)",
+          "battery_temperature": "Battery Temperature Sensor (Optional)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -115,7 +116,8 @@
           "mode_opt_self_use": "Exact option text on your Work Mode select for normal self-consumption (leave blank to auto-match common names).",
           "mode_opt_hold": "Exact option text on your Work Mode select to pause battery discharge (e.g. 'Backup' or 'Hold').",
           "mode_opt_force_charge": "Exact option text on your Work Mode select for forced charging.",
-          "mode_opt_force_discharge": "Exact option text on your Work Mode select for forced export."
+          "mode_opt_force_discharge": "Exact option text on your Work Mode select for forced export.",
+          "battery_temperature": "Optional battery pack / BMS temperature sensor (°C or °F) used for 7×6 SoC × Temperature charge/discharge curves and thermal enclosure learning (defaults to 20 °C if blank or unavailable)."
         }
       },
       "tariffs": {
@@ -373,7 +375,8 @@
           "mode_opt_self_use": "Work Mode Option for Self-Use (Optional)",
           "mode_opt_hold": "Work Mode Option for Battery Hold / Backup (Optional)",
           "mode_opt_force_charge": "Work Mode Option for Force Charge (Optional)",
-          "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)"
+          "mode_opt_force_discharge": "Work Mode Option for Force Discharge / Export (Optional)",
+          "battery_temperature": "Battery Temperature Sensor (Optional)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -384,7 +387,8 @@
           "solax_passive_grid_entity": "Sofar HYD Passive Mode desired grid power number entity (Watts).",
           "solax_passive_max_batt_entity": "Sofar HYD Passive Mode maximum battery power limit number entity (Watts).",
           "solax_passive_min_batt_entity": "Sofar HYD Passive Mode minimum battery power limit number entity (Watts).",
-          "solax_passive_update_entity": "Sofar HYD Passive Mode commit button pressed after updating grid/battery limits."
+          "solax_passive_update_entity": "Sofar HYD Passive Mode commit button pressed after updating grid/battery limits.",
+          "battery_temperature": "Optional battery pack / BMS temperature sensor (°C or °F) used for 7×6 SoC × Temperature charge/discharge curves and thermal enclosure learning (defaults to 20 °C if blank or unavailable)."
         }
       },
       "tariffs": {

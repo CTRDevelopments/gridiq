@@ -34,7 +34,13 @@ from ..const import (
     VEBUS_OFF_GRID,
     VEBUS_ON_GRID,
 )
-from .battery_learner import get_effective_battery_params
+from .battery_learner import (
+    build_effective_rate_grid,
+    estimate_tapered_charge_hours,
+    get_battery_temp_c,
+    get_effective_battery_params,
+    interpolate_grid_kw,
+)
 from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
@@ -995,6 +1001,16 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     max_export_rate_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
     )
+    batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
+    charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
+        coordinator
+    )
+    eff_max_chg_kw_now = interpolate_grid_kw(
+        charge_grid_6x7, current_soc_pct, batt_temp_c, max_charge_rate_kw
+    )
+    eff_max_exp_kw_now = interpolate_grid_kw(
+        discharge_grid_6x7, current_soc_pct, batt_temp_c, max_export_rate_kw
+    )
 
     if current_soc_pct >= 99.5:
         coordinator.storage.data["last_full_soc_ts"] = now.isoformat()
@@ -1483,9 +1499,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 dc_needed_kwh = max(
                     0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
                 )
+                tapered_min_hrs = estimate_tapered_charge_hours(
+                    current_soc_pct,
+                    float(snapped_target_soc),
+                    battery_size_kwh,
+                    battery_efficiency,
+                    charge_grid_6x7,
+                    temp_c=batt_temp_c,
+                    fallback_max_kw=max_charge_rate_kw,
+                )
                 batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
                 house_kw_now = max(0.0, inv_tel.home_power_kw)
-                if batt_ac_kw < max_charge_rate_kw * 0.88:
+                # Only throttle gently when ample tapered headroom remains before bulk_end
+                if (
+                    tapered_min_hrs < rem_bulk_hrs * 0.90
+                    and batt_ac_kw < eff_max_chg_kw_now * 0.88
+                ):
                     desired_grid_kw = (
                         (batt_ac_kw + house_kw_now) if grid_sp_includes_house else batt_ac_kw
                     )
@@ -1493,7 +1522,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     target_imp_kw = round(
                         min(MAX_CAPPED_IMPORT_KW, max(2.0, desired_grid_kw))
                         if grid_sp_includes_house
-                        else min(MAX_CAPPED_IMPORT_KW, max_charge_rate_kw, max(2.0, desired_grid_kw)),
+                        else min(
+                            MAX_CAPPED_IMPORT_KW,
+                            eff_max_chg_kw_now,
+                            max(2.0, desired_grid_kw),
+                        ),
                         2,
                     )
 
@@ -1567,6 +1600,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "battery_temp_c": round(batt_temp_c, 1),
+                "battery_temp_measured": batt_temp_measured,
+                "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),
+                "effective_max_export_kw": round(eff_max_exp_kw_now, 2),
             }
 
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
@@ -2148,6 +2185,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
         "debug_hp_quarantine_active": enable_hp_quarantine,
         "max_export_rate_kw": round(max_export_rate_kw, 2),
+        "battery_temp_c": round(batt_temp_c, 1),
+        "battery_temp_measured": batt_temp_measured,
+        "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),
+        "effective_max_export_kw": round(eff_max_exp_kw_now, 2),
         "ev_export_freeze_active": is_ev_actively_charging,
         "debug_status": debug_status,
     }

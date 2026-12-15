@@ -9,6 +9,7 @@ from homeassistant.util import dt as dt_util
 
 from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
+    CONF_BATTERY_SOC,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -19,7 +20,14 @@ from ..const import (
     DEFAULT_TARIFF_REGION,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
 )
-from .battery_learner import get_effective_battery_params
+from .battery_learner import (
+    SOC_BUCKETS,
+    build_effective_rate_curves,
+    build_effective_rate_grid,
+    estimate_tapered_charge_hours,
+    get_battery_temp_c,
+    get_effective_battery_params,
+)
 from .helpers import (
     extract_solcast_hourly,
     get_active_offpeak_span,
@@ -45,6 +53,9 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     offpeak_windows = get_offpeak_windows(coordinator)
 
     battery_size_kwh, efficiency = get_effective_battery_params(coordinator)
+    batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
+    charge_grid_6x7, _, _, _, _, _ = build_effective_rate_grid(coordinator)
+    charge_curve_slice, _ = build_effective_rate_curves(coordinator, temp_c=batt_temp_c)
     floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_size_kwh
     solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
@@ -210,9 +221,31 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     else:
         strat_name = f"Solar Void ({day_tag})"
 
+    curr_soc_raw = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+    est_from_soc = (
+        max(0.0, min(100.0, curr_soc_raw))
+        if curr_soc_raw is not None
+        else floor_pct
+    )
+    est_charge_hrs = estimate_tapered_charge_hours(
+        est_from_soc,
+        active_final,
+        battery_size_kwh,
+        efficiency,
+        charge_grid_6x7,
+        temp_c=batt_temp_c,
+        fallback_max_kw=float(controls.get("max_charge_rate", 20.0)),
+    )
+
     coordinator.data["overnight_target_soc"] = round(active_final, 1)
     coordinator.data["is_arbitrage_profitable"] = active_arb
     coordinator.data["overnight_target_attrs"] = {
+        "battery_temp_c": round(batt_temp_c, 1),
+        "battery_temp_measured": batt_temp_measured,
+        "estimated_tapered_charge_hrs": round(est_charge_hrs, 2),
+        "charge_curve_kw": {
+            SOC_BUCKETS[i][0]: charge_curve_slice[i] for i in range(len(SOC_BUCKETS))
+        },
         "last_calculated": now.strftime("%Y-%m-%d %H:%M:%S"),
         "active_pairing_id": active_pairing_id,
         "active_pairing_label": active_rates.label,

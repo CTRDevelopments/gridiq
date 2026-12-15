@@ -168,6 +168,7 @@ class InverterTelemetry:
 
     battery_soc_pct: float | None = None
     battery_power_kw: float = 0.0
+    battery_temp_c: float | None = None
     pv_power_kw: float = 0.0
     pv_daily_kwh: float = 0.0
     grid_power_kw: float = 0.0

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.7.5"
+VERSION = "0.7.4"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -76,6 +76,7 @@ SOLCAST_POLL_4H_DAYLIGHT = "240m_daylight"
 CONF_INVERTER_BACKEND = "inverter_backend"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_BATTERY_POWER = "battery_power"
+CONF_BATTERY_TEMP = "battery_temperature"
 CONF_PV_POWER = "pv_power"
 CONF_PV_DAILY = "pv_daily"
 CONF_GRID_POWER = "grid_power"
@@ -243,6 +244,7 @@ DEFAULT_MAX_EXPORT_RATE_KW = 10.0
 DEFAULT_PHASE_OVERLOAD_KW = 7.0
 
 DEFAULT_BATTERY_SIZE_KWH = 77.0
+DEFAULT_BATTERY_TEMP_C = 20.0
 DEFAULT_MIN_TARGET_SOC = 20.0
 DEFAULT_MAX_CHARGE_RATE_KW = 20.0
 DEFAULT_IDLE_EXPORT_BUFFER_W = 100.0

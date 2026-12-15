@@ -41,6 +41,7 @@ from .const import (
     CONF_AGILE_IMPORT_RATES,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
@@ -109,6 +110,7 @@ from .const import (
     VERSION,
 )
 from .coordinator import GridIQCoordinator
+from .engines.battery_learner import get_battery_learning_payload
 from .engines.heatpump_profiles import get_profile_summary
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
@@ -132,6 +134,7 @@ _LEGACY_HOUR_HELPER_NAMES: tuple[str, ...] = (
 _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_BATTERY_SOC: "battery_soc",
     CONF_BATTERY_POWER: "battery_power",
+    CONF_BATTERY_TEMP: "battery_temperature",
     CONF_PV_POWER: "pv_power",
     CONF_PV_DAILY: "pv_daily",
     CONF_GRID_POWER: "grid_power",
@@ -600,6 +603,7 @@ def _ws_get_config(
             "inverter_backend": coordinator.inverter_backend,
             "hardware_capabilities": get_active_capabilities(hass, cfg),
             "adapter_health": coordinator.conflict_monitor.get_payload(),
+            "battery_learning": get_battery_learning_payload(coordinator),
             "offpeak_windows": get_offpeak_windows(coordinator),
             "tariff_meta": {
                 "region": region_code,
@@ -667,6 +671,25 @@ def _ws_get_config(
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_battery_learning",
+        vol.Optional("entry_id"): str,
+    }
+)
+@callback
+def _ws_get_battery_learning(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return full learned battery capacity, RTE, thermal model & 7x6 rate-curve payload."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    connection.send_result(msg["id"], get_battery_learning_payload(coordinator))
 
 
 @websocket_api.websocket_command(
@@ -905,6 +928,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data[DOMAIN].get("_ws_registered"):
         websocket_api.async_register_command(hass, _ws_get_config)
         websocket_api.async_register_command(hass, _ws_get_tariff_plans)
+        websocket_api.async_register_command(hass, _ws_get_battery_learning)
         websocket_api.async_register_command(hass, _ws_get_adapter_events)
         websocket_api.async_register_command(hass, _ws_dismiss_adapter_events)
         websocket_api.async_register_command(hass, _ws_reapply_adapter)

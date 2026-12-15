@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -85,6 +86,7 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
             CONF_INVERT_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -147,6 +149,19 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         battery_power_kw = read_power_kw(
             hass, config.get(CONF_BATTERY_POWER), default=0.0, invert=invert_batt
         )
+        battery_temp_c: float | None = None
+        temp_eid = config.get(CONF_BATTERY_TEMP)
+        if temp_eid:
+            raw_temp = read_float(hass, str(temp_eid))
+            if raw_temp is not None and raw_temp != 0.0:
+                temp_st = hass.states.get(str(temp_eid))
+                unit = str(
+                    (temp_st.attributes if temp_st else {}).get("unit_of_measurement") or ""
+                ).strip().lower()
+                if unit in ("°f", "f"):
+                    raw_temp = (raw_temp - 32.0) * (5.0 / 9.0)
+                if -30.0 <= raw_temp <= 75.0:
+                    battery_temp_c = round(float(raw_temp), 1)
 
         # 2. Solar PV live power (kW) and daily yield (kWh)
         pv_power_kw = max(
@@ -220,6 +235,7 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             if battery_soc_pct is not None
             else None,
             battery_power_kw=round(battery_power_kw, 3),
+            battery_temp_c=battery_temp_c,
             pv_power_kw=round(pv_power_kw, 3),
             pv_daily_kwh=round(pv_daily_kwh, 3),
             grid_power_kw=round(grid_power_kw, 3),

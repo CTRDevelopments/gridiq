@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -79,6 +80,7 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         keys: list[str] = [
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -122,6 +124,16 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         )
         if min_soc_eid:
             discovered[CONF_MIN_SOC_ENTITY] = min_soc_eid
+        batt_temp_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("battery_temperature", "battery_temp", "262"),
+            prefer=("victron", "battery", "temp"),
+            exclude=("ev", "evcs", "inverter", "room", "outdoor", "indoor"),
+            device_classes=("temperature",),
+        )
+        if batt_temp_eid:
+            discovered[CONF_BATTERY_TEMP] = batt_temp_eid
         return discovered
 
     def read_min_soc(

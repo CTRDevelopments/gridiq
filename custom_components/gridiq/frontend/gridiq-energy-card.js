@@ -66,6 +66,13 @@ export function registerEnergyCard(shared) {
       this._ratesHorizon = 'Today'; // 'Today' | 'Tomorrow' | '48h'
       this._ratesFilter = 'all';
       this._paceDrawerOpen = false;
+      this._battLearnOpen = false;
+      this._battLearnTab = 'surface'; // 'surface' | 'thermal' | 'capacity' | 'rte'
+      this._curveDir = 'charge'; // 'charge' | 'discharge'
+      this._curveView = '3d'; // '3d' | '2d'
+      this._surfYaw = -0.62;
+      this._surfPitch = 0.52;
+      this._battLearnFetching = false;
 
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
@@ -474,7 +481,7 @@ export function registerEnergyCard(shared) {
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
-          'battery_capacity', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
+          'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
           'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost',
@@ -483,7 +490,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}`,
+        extra: `ac:${acSig}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
       };
     }
 
@@ -899,6 +906,100 @@ export function registerEnergyCard(shared) {
 
     _demandTileStyles() {
       return `
+      /* 3D Battery Rate Surface & Logbook Styles */
+      .bl-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .surf-wrap {
+        background: rgba(0, 0, 0, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 11px;
+        padding: 8px 10px;
+        cursor: grab;
+        user-select: none;
+        touch-action: none;
+      }
+      .surf-wrap:active { cursor: grabbing; }
+      .surf-svg {
+        width: 100%;
+        max-height: 255px;
+        display: block;
+      }
+      .surf-caption {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        font-size: 10.5px;
+        color: rgba(255, 255, 255, 0.65);
+        margin-top: 4px;
+      }
+      .hm-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11px;
+        text-align: center;
+      }
+      .hm-table th {
+        padding: 5px 4px;
+        font-size: 9.5px;
+        color: rgba(255, 255, 255, 0.72);
+        background: rgba(255, 255, 255, 0.04);
+      }
+      .hm-row-lbl {
+        text-align: left !important;
+        padding: 5px 7px;
+        font-weight: 700;
+        font-size: 10.5px;
+        white-space: nowrap;
+        background: rgba(255, 255, 255, 0.03);
+      }
+      .hm-cell {
+        padding: 6px 4px;
+        border: 1px solid rgba(17, 19, 24, 0.65);
+        color: #fff;
+        font-variant-numeric: tabular-nums;
+      }
+      .hm-cell small {
+        display: block;
+        font-size: 8.5px;
+        opacity: 0.85;
+      }
+      .hm-cell.hm-learned {
+        box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75);
+      }
+      .bl-meta-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 7px;
+        margin-bottom: 9px;
+      }
+      .bl-meta-item {
+        padding: 7px 9px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .bl-meta-item span {
+        font-size: 10px;
+        color: rgba(255, 255, 255, 0.58);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .bl-meta-item strong {
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.94);
+      }
+
         :host {
           display: block;
           width: 100%;
@@ -3615,6 +3716,467 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+
+    async _fetchBatteryLearning(force = false) {
+      if (!this._hass || !this._nativeMode || this._battLearnFetching) return;
+      if (!force && this._batteryLearningData && !this._battLearnOpen) return;
+      this._battLearnFetching = true;
+      try {
+        const msg = { type: 'gridiq/get_battery_learning' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._batteryLearningData = res;
+          if (!this._isSliding && !this._isPointerDown) {
+            this._lastWatchedSig = '';
+            this._render();
+          }
+        }
+      } catch (e) {
+        // Fallback gracefully to sensor attributes if WS unavailable
+      } finally {
+        this._battLearnFetching = false;
+      }
+    }
+
+    _getBatteryLearningSnapshot() {
+      if (this._batteryLearningData && typeof this._batteryLearningData === 'object') {
+        return this._batteryLearningData;
+      }
+      if (this._wsMeta && this._wsMeta.battery_learning) {
+        return this._wsMeta.battery_learning;
+      }
+      const capAttrs = this._st('learned_battery_capacity')?.attributes || {};
+      const rteAttrs = this._st('learned_battery_rte')?.attributes || {};
+      const socLabels = ['0-20', '20-50', '50-75', '75-85', '85-90', '90-95', '95-100'];
+      const tempLabels = ['<0°C', '0–5°C', '5–10°C', '10–15°C', '15–20°C', '≥20°C'];
+      const maxChg = this._num('max_charge_rate', 10);
+      const maxExp = this._num('max_export_rate', 10);
+      const chgMap = capAttrs.active_charge_curve_kw || {};
+      const disMap = capAttrs.active_discharge_curve_kw || {};
+      const baseChgRow = socLabels.map((k) => Number(chgMap[k] ?? maxChg));
+      const baseDisRow = socLabels.map((k) => Number(disMap[k] ?? maxExp));
+      const tMultC = [0.0, 0.28, 0.62, 0.85, 0.96, 1.0];
+      const tMultD = [0.55, 0.78, 0.90, 0.96, 0.99, 1.0];
+      return {
+        applied_to_planner: this._isOn('apply_learned_battery'),
+        capacity: {
+          learned_kwh: null,
+          nominal_kwh: this._num('battery_capacity', 77),
+          samples_count: Number(capAttrs.samples_count || 0),
+          active_segment_direction: String(capAttrs.active_segment_direction || 'idle'),
+          runs: Array.isArray(capAttrs.recent_runs) ? capAttrs.recent_runs : [],
+        },
+        rte: {
+          learned_pct: null,
+          nominal_pct: Math.round(this._num('round_trip_efficiency', 0.9) * 100),
+          samples_count: Number(rteAttrs.samples_count || 0),
+          closed_loop_tracking: Boolean(rteAttrs.closed_loop_tracking),
+          runs: Array.isArray(rteAttrs.recent_runs) ? rteAttrs.recent_runs : [],
+        },
+        thermal: {
+          battery_temp_c: Number(capAttrs.battery_temp_c ?? 20),
+          battery_temp_measured: Boolean(capAttrs.battery_temp_measured),
+          outdoor_temp_c: null,
+          enclosure_label: String(capAttrs.enclosure_label || 'Unmeasured (20 °C Default)'),
+          c0: null,
+          c_out: null,
+          tau_batt_hrs: Number(capAttrs.tau_batt_hrs ?? 8.0),
+          k_heat: Number(capAttrs.k_heat ?? 0.0),
+          self_heating_active: false,
+          idle_samples_count: 0,
+          tau_samples_count: 0,
+          heat_samples_count: 0,
+          runs: [],
+        },
+        curves: {
+          soc_labels: socLabels,
+          soc_mids: [10, 35, 62.5, 80, 87.5, 92.5, 97.5],
+          temp_labels: tempLabels,
+          temp_mids: [-2.5, 2.5, 7.5, 12.5, 17.5, 22.5],
+          charge_grid: tMultC.map((m) => baseChgRow.map((v) => Number((v * m).toFixed(2)))),
+          discharge_grid: tMultD.map((m) => baseDisRow.map((v) => Number((v * m).toFixed(2)))),
+          charge_learned: tempLabels.map(() => socLabels.map(() => false)),
+          discharge_learned: tempLabels.map(() => socLabels.map(() => false)),
+          charge_samples: tempLabels.map(() => socLabels.map(() => 0)),
+          discharge_samples: tempLabels.map(() => socLabels.map(() => 0)),
+          learned_charge_cells: 0,
+          learned_discharge_cells: 0,
+          total_cells: 42,
+          max_charge_rate_kw: maxChg,
+          max_export_rate_kw: maxExp,
+          live_soc_pct: this._num('battery_soc', 50),
+          live_temp_c: Number(capAttrs.battery_temp_c ?? 20),
+          live_eff_charge_kw: Number(capAttrs.effective_max_charge_kw ?? maxChg),
+          live_eff_export_kw: Number(capAttrs.effective_max_export_kw ?? maxExp),
+        },
+      };
+    }
+
+    _rateColorForRatio(ratio, isCharge) {
+      const r = Math.max(0, Math.min(1, ratio));
+      if (isCharge) {
+        // Cool slate/red at 0 -> cyan -> emerald green at 1.0
+        if (r <= 0.01) return 'rgba(244, 67, 54, 0.72)';
+        const h = Math.round(190 - r * 45);
+        const s = Math.round(62 + r * 28);
+        const l = Math.round(28 + r * 26);
+        return `hsl(${h}, ${s}%, ${l}%)`;
+      }
+      // Discharge: muted indigo -> violet -> bright magenta-cyan
+      if (r <= 0.01) return 'rgba(244, 67, 54, 0.72)';
+      const h = Math.round(255 + r * 45);
+      const s = Math.round(55 + r * 30);
+      const l = Math.round(30 + r * 26);
+      return `hsl(${h % 360}, ${s}%, ${l}%)`;
+    }
+
+    _buildBatteryRateSurfaceSvg(curves) {
+      const isCharge = this._curveDir !== 'discharge';
+      const grid = isCharge ? curves.charge_grid : curves.discharge_grid;
+      const learnedGrid = isCharge ? curves.charge_learned : curves.discharge_learned;
+      const sampleGrid = isCharge ? curves.charge_samples : curves.discharge_samples;
+      const socLabels = curves.soc_labels || [];
+      const tempLabels = curves.temp_labels || [];
+      const maxKw = Math.max(1.0, Number(isCharge ? curves.max_charge_rate_kw : curves.max_export_rate_kw) || 10.0);
+
+      if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
+        return '<div class="ac-log-empty">Rate curve surface awaiting telemetry.</div>';
+      }
+
+      const nT = grid.length;
+      const nS = grid[0].length;
+      const W = 480;
+      const H = 250;
+      const cx = W * 0.50;
+      const cy = H * 0.56;
+      const scale = 128;
+      const yaw = this._surfYaw;
+      const pitch = this._surfPitch;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+
+      // Map normalized (x in [-0.5,0.5] SoC, y in [-0.5,0.5] Temp, z in [0,0.72] kW) -> 2D SVG
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.30;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return {
+          px: cx + x1 * scale,
+          py: cy - z2 * scale,
+          depth: y2,
+        };
+      };
+
+      // Base floor grid + axes
+      const floorCorners = [
+        project(-0.5, -0.5, 0),
+        project(0.5, -0.5, 0),
+        project(0.5, 0.5, 0),
+        project(-0.5, 0.5, 0),
+      ];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+
+      const zTop = project(-0.5, -0.5, 0.72);
+      const zBot = floorCorners[0];
+      const socLblPt = project(0.0, -0.64, 0);
+      const tmpLblPt = project(-0.66, 0.0, 0);
+      const kwLblPt = project(-0.56, -0.56, 0.76);
+
+      // Build quads for (t=0..nT-2, s=0..nS-2) and sort back-to-front by centroid depth
+      const quads = [];
+      for (let t = 0; t < nT - 1; t++) {
+        for (let s = 0; s < nS - 1; s++) {
+          const ptsNorm = [
+            [s / (nS - 1) - 0.5, t / (nT - 1) - 0.5, (Number(grid[t][s]) / maxKw) * 0.72],
+            [(s + 1) / (nS - 1) - 0.5, t / (nT - 1) - 0.5, (Number(grid[t][s + 1]) / maxKw) * 0.72],
+            [(s + 1) / (nS - 1) - 0.5, (t + 1) / (nT - 1) - 0.5, (Number(grid[t + 1][s + 1]) / maxKw) * 0.72],
+            [s / (nS - 1) - 0.5, (t + 1) / (nT - 1) - 0.5, (Number(grid[t + 1][s]) / maxKw) * 0.72],
+          ];
+          const proj = ptsNorm.map(([x, y, z]) => project(x, y, z));
+          const avgDepth = (proj[0].depth + proj[1].depth + proj[2].depth + proj[3].depth) * 0.25;
+          const avgKw =
+            (Number(grid[t][s]) +
+              Number(grid[t][s + 1]) +
+              Number(grid[t + 1][s + 1]) +
+              Number(grid[t + 1][s])) *
+            0.25;
+          const isLearned = Boolean(
+            (learnedGrid && learnedGrid[t] && learnedGrid[t][s]) ||
+              (learnedGrid && learnedGrid[t + 1] && learnedGrid[t + 1][s + 1])
+          );
+          const samples = Number((sampleGrid && sampleGrid[t] && sampleGrid[t][s]) || 0);
+          quads.push({
+            proj,
+            avgDepth,
+            avgKw,
+            isLearned,
+            samples,
+            label: `${tempLabels[t] || ''} · ${socLabels[s] || ''}%: ${avgKw.toFixed(1)} kW`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      const quadsSvg = quads
+        .map((q) => {
+          const poly = q.proj.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+          const fill = this._rateColorForRatio(q.avgKw / maxKw, isCharge);
+          const stroke = q.isLearned ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.24)';
+          const dash = q.isLearned ? '' : ' stroke-dasharray="2.5 2"';
+          const op = q.isLearned ? '0.94' : '0.74';
+          return `<polygon points="${poly}" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${q.isLearned ? '1.15' : '0.75'}"${dash}><title>${this._escHtml(q.label)}${q.isLearned ? ' (Learned)' : ' (Default BMS Curve)'}</title></polygon>`;
+        })
+        .join('');
+
+      // Live operating point marker on the 3D surface
+      const liveSoc = Math.max(0, Math.min(100, Number(curves.live_soc_pct ?? 50)));
+      const liveTemp = Number(curves.live_temp_c ?? 20);
+      const liveKw = Number(isCharge ? curves.live_eff_charge_kw : curves.live_eff_export_kw) || 0;
+      const socMids = curves.soc_mids || [10, 35, 62.5, 80, 87.5, 92.5, 97.5];
+      const tempMids = curves.temp_mids || [-2.5, 2.5, 7.5, 12.5, 17.5, 22.5];
+
+      const normCoord = (val, mids) => {
+        if (val <= mids[0]) return -0.5;
+        if (val >= mids[mids.length - 1]) return 0.5;
+        for (let i = 0; i < mids.length - 1; i++) {
+          if (val >= mids[i] && val <= mids[i + 1]) {
+            const frac = (val - mids[i]) / Math.max(0.01, mids[i + 1] - mids[i]);
+            return (i + frac) / (mids.length - 1) - 0.5;
+          }
+        }
+        return 0;
+      };
+      const lx = normCoord(liveSoc, socMids);
+      const ly = normCoord(liveTemp, tempMids);
+      const lz = Math.max(0, Math.min(1, liveKw / maxKw)) * 0.72;
+      const livePt = project(lx, ly, lz);
+      const liveBase = project(lx, ly, 0);
+
+      return `
+        <div class="surf-wrap" data-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="3D Battery Rate Surface">
+            <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+            <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
+            ${quadsSvg}
+            <line x1="${liveBase.px.toFixed(1)}" y1="${liveBase.py.toFixed(1)}" x2="${livePt.px.toFixed(1)}" y2="${livePt.py.toFixed(1)}" stroke="#FFE082" stroke-width="1.3" stroke-dasharray="2 2" />
+            <circle cx="${livePt.px.toFixed(1)}" cy="${livePt.py.toFixed(1)}" r="5.2" fill="#FFD54F" stroke="#111318" stroke-width="1.6">
+              <title>Live: ${liveSoc.toFixed(0)}% SoC @ ${liveTemp.toFixed(1)}°C → ${liveKw.toFixed(1)} kW</title>
+            </circle>
+            <text x="${kwLblPt.px.toFixed(1)}" y="${kwLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">${maxKw.toFixed(1)} kW</text>
+            <text x="${socLblPt.px.toFixed(1)}" y="${socLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">SoC (0% → 100%)</text>
+            <text x="${tmpLblPt.px.toFixed(1)}" y="${tmpLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Temp (&lt;0° → ≥20°C)</text>
+          </svg>
+          <div class="surf-caption">
+            <span>Drag mesh to orbit · Solid border = Learned · Dashed = Default BMS taper</span>
+            <span>Live: <strong>${liveSoc.toFixed(0)}%</strong> @ <strong>${liveTemp.toFixed(1)}°C</strong> → <strong>${liveKw.toFixed(1)} kW</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    _buildBatteryRateHeatmapHtml(curves) {
+      const isCharge = this._curveDir !== 'discharge';
+      const grid = isCharge ? curves.charge_grid : curves.discharge_grid;
+      const learnedGrid = isCharge ? curves.charge_learned : curves.discharge_learned;
+      const sampleGrid = isCharge ? curves.charge_samples : curves.discharge_samples;
+      const socLabels = curves.soc_labels || [];
+      const tempLabels = curves.temp_labels || [];
+      const maxKw = Math.max(1.0, Number(isCharge ? curves.max_charge_rate_kw : curves.max_export_rate_kw) || 10.0);
+
+      if (!Array.isArray(grid) || !grid.length) {
+        return '<div class="ac-log-empty">Rate curve matrix awaiting telemetry.</div>';
+      }
+
+      const headerCells = socLabels.map((lbl) => `<th>${this._escHtml(lbl)}%</th>`).join('');
+      const rowsHtml = [...grid]
+        .map((row, tIdx) => ({ row, tIdx }))
+        .reverse()
+        .map(({ row, tIdx }) => {
+          const cells = row
+            .map((val, sIdx) => {
+              const kw = Number(val || 0);
+              const isLearned = Boolean(learnedGrid && learnedGrid[tIdx] && learnedGrid[tIdx][sIdx]);
+              const cnt = Number((sampleGrid && sampleGrid[tIdx] && sampleGrid[tIdx][sIdx]) || 0);
+              const bg = this._rateColorForRatio(kw / maxKw, isCharge);
+              return `<td class="hm-cell ${isLearned ? 'hm-learned' : ''}" style="background:${bg};" title="${this._escHtml(tempLabels[tIdx] || '')} @ ${this._escHtml(socLabels[sIdx] || '')}% (${cnt} samples)"><strong>${kw.toFixed(1)}</strong>${isLearned ? `<small>×${cnt}</small>` : ''}</td>`;
+            })
+            .join('');
+          return `<tr><td class="hm-row-lbl">${this._escHtml(tempLabels[tIdx] || '')}</td>${cells}</tr>`;
+        })
+        .join('');
+
+      return `
+        <div class="table-wrap" style="margin-top:6px;">
+          <table class="hm-table">
+            <thead><tr><th>Temp \ SoC</th>${headerCells}</tr></thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    _renderBatteryLearningDrawer() {
+      const snap = this._getBatteryLearningSnapshot();
+      const isOpen = Boolean(this._battLearnOpen);
+      const cap = snap.capacity || {};
+      const rte = snap.rte || {};
+      const therm = snap.thermal || {};
+      const curves = snap.curves || {};
+
+      const capSamples = Number(cap.samples_count || 0);
+      const rteSamples = Number(rte.samples_count || 0);
+      const learnedCells = Number(curves.learned_charge_cells || 0) + Number(curves.learned_discharge_cells || 0);
+      const totalCells = Number(curves.total_cells || 42) * 2;
+
+      const summaryPill =
+        capSamples + rteSamples + learnedCells > 0
+          ? `<span class="var-pill var-ahead">${capSamples} cap · ${rteSamples} RTE · ${learnedCells}/${totalCells} cells</span>`
+          : '<span class="var-pill var-neutral">Default BMS Curves · Passive Learning Active</span>';
+
+      let tabBodyHtml = '';
+      if (isOpen) {
+        const subTab = this._battLearnTab || 'surface';
+        if (subTab === 'surface') {
+          const isCharge = this._curveDir !== 'discharge';
+          const view3d = this._curveView !== '2d';
+          tabBodyHtml = `
+            <div class="bl-toolbar">
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${isCharge ? 'active' : ''}" data-curve-dir="charge">Charge Curve</button>
+                <button type="button" class="seg-btn ${!isCharge ? 'active' : ''}" data-curve-dir="discharge">Discharge Curve</button>
+              </div>
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${view3d ? 'active' : ''}" data-curve-view="3d">3D Surface</button>
+                <button type="button" class="seg-btn ${!view3d ? 'active' : ''}" data-curve-view="2d">2D Heatmap</button>
+                ${view3d ? '<button type="button" class="seg-btn" data-surf-reset>Reset</button>' : ''}
+              </div>
+            </div>
+            ${view3d ? this._buildBatteryRateSurfaceSvg(curves) : this._buildBatteryRateHeatmapHtml(curves)}
+          `;
+        } else if (subTab === 'thermal') {
+          const tRuns = Array.isArray(therm.runs) ? [...therm.runs].reverse() : [];
+          const cOutTxt = therm.c_out != null ? Number(therm.c_out).toFixed(2) : 'Learning…';
+          const kHeatTxt = therm.self_heating_active ? `${Number(therm.k_heat || 0).toFixed(4)} °C/(kW²·h)` : '0.0000 (Pending ≥3 runs)';
+          tabBodyHtml = `
+            <div class="bl-meta-grid">
+              <div class="bl-meta-item"><span>Pack Temperature</span><strong>${Number(therm.battery_temp_c ?? 20).toFixed(1)}°C${therm.battery_temp_measured ? '' : ' (Default)'}</strong></div>
+              <div class="bl-meta-item"><span>Enclosure Coupling</span><strong>${this._escHtml(therm.enclosure_label || 'Learning…')} (c_out=${this._escHtml(cOutTxt)})</strong></div>
+              <div class="bl-meta-item"><span>Cooling Time Constant</span><strong>${Number(therm.tau_batt_hrs ?? 8).toFixed(1)} h (${Number(therm.tau_samples_count || 0)} runs)</strong></div>
+              <div class="bl-meta-item"><span>Joule Self-Heating</span><strong>${this._escHtml(kHeatTxt)}</strong></div>
+            </div>
+            ${
+              tRuns.length
+                ? `<div class="ac-log-list">${tRuns
+                    .map((r) => {
+                      const isHeat = r.kind === 'self_heating';
+                      const badge = isHeat
+                        ? '<span class="ac-tag-kind ac-kind-warn">Self-Heating</span>'
+                        : '<span class="ac-tag-adapter">Cooling Tau</span>';
+                      const metric = isHeat
+                        ? `k_heat: <strong>${Number(r.k_heat || 0).toFixed(4)}</strong> (EWMA ${Number(r.smoothed_k_heat || 0).toFixed(4)}) · ${Number(r.kw2_hrs || 0).toFixed(1)} kW²h`
+                        : `Tau: <strong>${Number(r.tau_hrs || 0).toFixed(1)} h</strong> (EWMA ${Number(r.smoothed_tau_hrs || 0).toFixed(1)} h) · Out ${Number(r.outdoor_c ?? 0).toFixed(1)}°C`;
+                      return `
+                        <div class="ac-log-row">
+                          <div class="ac-log-row-top">
+                            <div class="ac-item-tags">${badge}<span class="ac-item-label">${Number(r.start_temp_c ?? 0).toFixed(1)}°C → ${Number(r.end_temp_c ?? 0).toFixed(1)}°C (${Number(r.duration_hrs || 0).toFixed(1)}h)</span></div>
+                            <span class="ac-item-time">${this._escHtml(r.date || '')}</span>
+                          </div>
+                          <div class="ac-item-meta"><span>${metric}</span></div>
+                        </div>
+                      `;
+                    })
+                    .join('')}</div>`
+                : '<div class="ac-log-empty">No pack thermal runs recorded yet. Map a Battery Temperature sensor to passively learn enclosure coupling, cooling Tau, and Joule self-heating.</div>'
+            }
+          `;
+        } else if (subTab === 'capacity') {
+          const cRuns = Array.isArray(cap.runs) ? [...cap.runs].reverse() : [];
+          tabBodyHtml = cRuns.length
+            ? `<div class="ac-log-list">${cRuns
+                .map(
+                  (r) => `
+                  <div class="ac-log-row">
+                    <div class="ac-log-row-top">
+                      <div class="ac-item-tags">
+                        <span class="ac-tag-adapter">${this._escHtml(r.direction || 'Cycle')}</span>
+                        <span class="ac-item-label">${Number(r.start_soc || 0).toFixed(0)}% → ${Number(r.end_soc || 0).toFixed(0)}% (Δ${Number(r.delta_soc || 0).toFixed(1)}%)</span>
+                      </div>
+                      <span class="ac-item-time">${this._escHtml(r.date || '')}</span>
+                    </div>
+                    <div class="ac-item-meta">
+                      <span>DC Energy: <strong>${Number(r.dc_kwh || 0).toFixed(2)} kWh</strong> · Raw Est: <strong>${Number(r.measured_cap_kwh || 0).toFixed(2)} kWh</strong></span>
+                      <span>Smoothed: <strong>${Number(r.smoothed_cap_kwh || 0).toFixed(2)} kWh</strong></span>
+                    </div>
+                  </div>
+                `
+                )
+                .join('')}</div>`
+            : '<div class="ac-log-empty">No contiguous ≥25% SoC capacity cycles recorded yet. GridIQ learns usable kWh passively during normal daily cycling.</div>';
+        } else {
+          const rRuns = Array.isArray(rte.runs) ? [...rte.runs].reverse() : [];
+          tabBodyHtml = rRuns.length
+            ? `<div class="ac-log-list">${rRuns
+                .map(
+                  (r) => `
+                  <div class="ac-log-row">
+                    <div class="ac-log-row-top">
+                      <div class="ac-item-tags">
+                        <span class="ac-tag-adapter">Closed Loop</span>
+                        <span class="ac-item-label">${Number(r.start_soc || 0).toFixed(0)}% → ${Number(r.peak_soc || 0).toFixed(0)}% → ${Number(r.end_soc || 0).toFixed(0)}%</span>
+                      </div>
+                      <span class="ac-item-time">${this._escHtml(r.date || '')}</span>
+                    </div>
+                    <div class="ac-item-meta">
+                      <span>AC In: <strong>${Number(r.ac_in_kwh || 0).toFixed(2)} kWh</strong> → AC Out: <strong>${Number(r.ac_out_kwh || 0).toFixed(2)} kWh</strong></span>
+                      <span>Measured: <strong>${Number(r.measured_rte_pct || 0).toFixed(1)}%</strong> (Smoothed <strong>${Number(r.smoothed_rte_pct || 0).toFixed(1)}%</strong>)</span>
+                    </div>
+                  </div>
+                `
+                )
+                .join('')}</div>`
+            : '<div class="ac-log-empty">No closed-loop ≥25% SoC round-trip cycles completed yet.</div>';
+        }
+      }
+
+      const bodyHtml = isOpen
+        ? `
+          <div class="ac-log-body">
+            <div class="seg-group" style="margin-bottom:10px;">
+              <button type="button" class="seg-btn ${this._battLearnTab === 'surface' ? 'active' : ''}" data-bl-tab="surface">Rate Surface</button>
+              <button type="button" class="seg-btn ${this._battLearnTab === 'thermal' ? 'active' : ''}" data-bl-tab="thermal">Thermal Model</button>
+              <button type="button" class="seg-btn ${this._battLearnTab === 'capacity' ? 'active' : ''}" data-bl-tab="capacity">Capacity (${capSamples})</button>
+              <button type="button" class="seg-btn ${this._battLearnTab === 'rte' ? 'active' : ''}" data-bl-tab="rte">RTE (${rteSamples})</button>
+            </div>
+            ${tabBodyHtml}
+            <div class="ac-log-footer">
+              <span class="ac-log-count">${snap.applied_to_planner ? 'Learned curves & stats <strong>active</strong> in 48h DP & planner' : 'Shadow mode — toggle <strong>Apply Learned Battery Stats</strong> above to activate'}</span>
+              <div class="ac-log-btns">
+                <button type="button" class="ac-btn" data-bl-refresh>Refresh</button>
+              </div>
+            </div>
+          </div>
+        `
+        : '';
+
+      return `
+        <div class="ac-log-drawer ${isOpen ? 'open' : ''}" style="margin-top:10px;">
+          <button type="button" class="ac-log-toggle" data-bl-toggle aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="ac-log-left">
+              <span class="ac-log-title">Battery Learning Logbook &amp; 3D Rate Curves</span>
+              ${summaryPill}
+            </div>
+            <span class="ac-log-chev">${isOpen ? '▴' : '▾'}</span>
+          </button>
+          ${bodyHtml}
+        </div>
+      `;
+    }
+
     _renderControlsTab() {
       const invCaps = this._getInverterCapabilities();
       const supportsIsland = Boolean(invCaps.supports_island_mode);
@@ -3821,11 +4383,12 @@ export function registerEnergyCard(shared) {
             <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
             <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
           </div>
-          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity and round-trip efficiency into the 48h simulator, overnight target planner, and runway guard.">
+          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
             <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
             <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
           </div>` : ''}
         </div>
+        ${this._renderBatteryLearningDrawer()}
 
         <div class="sec-head">Battery Economics</div>
         <div class="sliders-grid-3">
@@ -3993,6 +4556,62 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-rates-horizon]').forEach((btn) => btn.addEventListener('click', () => { this._ratesHorizon = btn.dataset.ratesHorizon; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-rates-filter]').forEach((btn) => btn.addEventListener('click', () => { this._ratesFilter = btn.dataset.ratesFilter; this._lastWatchedSig = ''; this._render(); }));
       bodyEl.querySelectorAll('[data-grid-mode]').forEach((btn) => btn.addEventListener('click', () => this._setSelect('inverter_grid_mode', btn.dataset.gridMode)));
+      bodyEl.querySelectorAll('[data-bl-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._battLearnOpen = !this._battLearnOpen;
+        if (this._battLearnOpen) this._fetchBatteryLearning(true);
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-bl-tab]').forEach((btn) => btn.addEventListener('click', () => {
+        this._battLearnTab = btn.dataset.blTab;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-curve-dir]').forEach((btn) => btn.addEventListener('click', () => {
+        this._curveDir = btn.dataset.curveDir;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-curve-view]').forEach((btn) => btn.addEventListener('click', () => {
+        this._curveView = btn.dataset.curveView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-surf-reset]').forEach((btn) => btn.addEventListener('click', () => {
+        this._surfYaw = -0.62;
+        this._surfPitch = 0.52;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-bl-refresh]').forEach((btn) => btn.addEventListener('click', () => {
+        this._fetchBatteryLearning(true);
+      }));
+      bodyEl.querySelectorAll('[data-surf-drag]').forEach((el) => {
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          this._surfYaw += dx * 0.012;
+          this._surfPitch = Math.max(0.15, Math.min(1.25, this._surfPitch + dy * 0.01));
+          this._lastWatchedSig = '';
+          this._render();
+        });
+        const stopDrag = () => { dragging = false; };
+        el.addEventListener('pointerup', stopDrag);
+        el.addEventListener('pointercancel', stopDrag);
+      });
+
       this._bindCommonEvents(bodyEl);
     }
   }

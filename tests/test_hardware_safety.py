@@ -1451,3 +1451,361 @@ def test_solax_resolve_effective_export_kw_uses_configured_max_export_rate() -> 
         )
         == 2.5
     )
+
+
+# =============================================================================
+# 8. V0.8.0 MILESTONE 2: 7x6 SoC × TEMPERATURE CURVES, THERMAL LEARNER & 3D UI
+# =============================================================================
+
+
+def test_battery_temp_telemetry_discovery_and_zero_fallback(fake_hass: Any) -> None:
+    """Battery temperature sensor is discovered, converts °F->°C, ignores exact 0.0, and defaults to 20°C."""
+    from custom_components.gridiq.const import CONF_BATTERY_TEMP
+    from custom_components.gridiq.engines.battery_learner import get_battery_temp_c
+
+    # 1. Config Flow exposes optional battery_temperature
+    gx_schema = _unified_inverter_schema(
+        {CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX}, is_options=False
+    )
+    gx_keys = {getattr(k, "schema", k) for k in gx_schema.schema}
+    assert CONF_BATTERY_TEMP in gx_keys
+
+    # 2. Victron GX discovery finds battery temperature sensor
+    fake_hass._entity_registry.entities["sensor.victron_gx_battery_temperature"] = RegistryEntry(
+        entity_id="sensor.victron_gx_battery_temperature",
+        platform="victron_gx",
+        unique_id="vgx_batt_temp",
+        device_class="temperature",
+    )
+    found = VictronGXInverterAdapter().discover(fake_hass)
+    assert found[CONF_BATTERY_TEMP] == "sensor.victron_gx_battery_temperature"
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_TEMP: "sensor.victron_gx_battery_temperature",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+
+    # Exact 0.0 (unpopulated probe) -> treated as unmeasured, defaults to 20.0 °C
+    fake_hass.states.set(
+        "sensor.victron_gx_battery_temperature", "0.0", {"unit_of_measurement": "°C"}
+    )
+    assert get_battery_temp_c(coord) == (20.0, False)
+
+    # Real cold Celsius reading -> measured
+    fake_hass.states.set(
+        "sensor.victron_gx_battery_temperature", "4.2", {"unit_of_measurement": "°C"}
+    )
+    assert get_battery_temp_c(coord) == (4.2, True)
+
+    # Fahrenheit reading (50 °F = 10.0 °C) -> normalized to °C
+    fake_hass.states.set(
+        "sensor.victron_gx_battery_temperature", "50", {"unit_of_measurement": "°F"}
+    )
+    assert get_battery_temp_c(coord) == (10.0, True)
+
+
+def test_soc_temp_7x6_rate_curves_bilinear_and_passive_learning(
+    fake_hass: Any,
+) -> None:
+    """7x6 curves enforce 0°C LFP charge cutoff, bilinear interpolation, and bias-free passive learning."""
+    from custom_components.gridiq.const import CONF_BATTERY_TEMP
+    from custom_components.gridiq.engines.battery_learner import (
+        build_effective_rate_grid,
+        estimate_tapered_charge_hours,
+        get_effective_charge_kw,
+        get_effective_discharge_kw,
+        update_battery_learning,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_BATTERY_TEMP: "sensor.batt_temp",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+    }
+    fake_hass.states.set("sensor.batt_soc", "50")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("sensor.batt_temp", "22.5", {"unit_of_measurement": "°C"})
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["max_charge_rate"] = 10.0
+    coord.controls["max_export_rate"] = 6.0
+    coord.controls["apply_learned_battery"] = True
+
+    chg_grid, dis_grid, _, _, _, _ = build_effective_rate_grid(coord)
+    assert len(chg_grid) == 6 and len(chg_grid[0]) == 7
+    assert len(dis_grid) == 6 and len(dis_grid[0]) == 7
+
+    # Below 0 °C (-2.5 °C): LFP charge cutoff is 0.0 kW; discharge is derated (~3.3 kW)
+    assert get_effective_charge_kw(coord, 50.0, temp_c=-2.5) == 0.0
+    assert 3.0 <= get_effective_discharge_kw(coord, 60.0, temp_c=-2.5) <= 3.6
+
+    # Warm (22.5 °C): full 10 kW at 62.5% SoC, tapered to 5.2 kW at 92.5%, 2.2 kW at 97.5%
+    assert get_effective_charge_kw(coord, 62.5, temp_c=22.5) == 10.0
+    assert get_effective_charge_kw(coord, 87.5, temp_c=22.5) == 8.2
+    assert get_effective_charge_kw(coord, 92.5, temp_c=22.5) == 5.2
+    assert get_effective_charge_kw(coord, 97.5, temp_c=22.5) == 2.2
+
+    # Bilinear interpolation between 92.5% (5.2 kW) and 97.5% (2.2 kW) at 95.0% -> 3.7 kW
+    assert get_effective_charge_kw(coord, 95.0, temp_c=22.5) == 3.7
+
+    # Tapered charge duration 80% -> 100% takes >1.5x longer than linear full-rate math
+    taper_hrs = estimate_tapered_charge_hours(
+        80.0, 100.0, 40.0, 0.90, chg_grid, temp_c=22.5, fallback_max_kw=10.0
+    )
+    linear_hrs = ((0.20 * 40.0) / 0.90) / 10.0
+    assert taper_hrs > linear_hrs * 1.5
+
+    # Passive learning: gentle throttled charge at 3 kW in 20-50% must NOT pull down 10 kW ceiling
+    coord.data["target_export_attrs"] = {
+        "export_mode": "Gentle Off-Peak Charge",
+        "target_import_kw": 3.0,
+    }
+    t0 = datetime.datetime(2026, 12, 15, 1, 0, 0)
+    for step in range(5):
+        fake_hass.states.set("sensor.batt_soc", str(30.0 + step * 1.0))
+        fake_hass.states.set("sensor.batt_pwr", "3000")
+        update_battery_learning(coord, now=t0 + datetime.timedelta(minutes=5 * step))
+    assert get_effective_charge_kw(coord, 35.0, temp_c=22.5) == 10.0
+
+    # Passive learning: unthrottled full-rate charge at 2.5 °C capped by BMS at 2.1 kW -> learned!
+    fake_hass.states.set("sensor.batt_temp", "2.5", {"unit_of_measurement": "°C"})
+    coord.data["target_export_attrs"] = {"export_mode": "Scheduled Charge"}
+    t1 = datetime.datetime(2026, 12, 15, 2, 0, 0)
+    for step in range(5):
+        fake_hass.states.set("sensor.batt_soc", str(35.0 + step * 0.5))
+        fake_hass.states.set("sensor.batt_pwr", "2100")
+        update_battery_learning(coord, now=t1 + datetime.timedelta(minutes=5 * step))
+    assert get_effective_charge_kw(coord, 35.0, temp_c=2.5) == 2.1
+
+
+def test_pack_thermal_enclosure_and_self_heating_learner(fake_hass: Any) -> None:
+    """Passive thermal learner fits enclosure coupling (c0, c_out) and Joule self-heating (k_heat)."""
+    from custom_components.gridiq.const import CONF_BATTERY_TEMP
+    from custom_components.gridiq.engines.battery_learner import (
+        get_battery_learning_payload,
+        project_battery_temp_horizon,
+        update_battery_learning,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_BATTERY_TEMP: "sensor.batt_temp",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+    }
+    fake_hass.states.set("sensor.batt_soc", "50")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "300")
+    fake_hass.states.set("sensor.outdoor_temp", "5.0")
+    fake_hass.states.set("sensor.batt_temp", "8.0", {"unit_of_measurement": "°C"})
+
+    coord = _make_coordinator(fake_hass, cfg)
+
+    # 1. Feed 28 hours of idle samples across 2 °C .. 14 °C outdoor -> unheated garage coupling
+    t_idle = datetime.datetime(2026, 12, 10, 0, 0, 0)
+    for step in range(28 * 12):  # 5-minute ticks
+        now_s = t_idle + datetime.timedelta(minutes=5 * step)
+        t_out = 2.0 + 12.0 * ((step % 144) / 143.0)
+        t_batt = 3.0 + 0.75 * t_out
+        fake_hass.states.set("sensor.outdoor_temp", f"{t_out:.1f}")
+        fake_hass.states.set("sensor.batt_temp", f"{t_batt:.1f}", {"unit_of_measurement": "°C"})
+        fake_hass.states.set("sensor.batt_pwr", "0")
+        update_battery_learning(coord, now=now_s)
+
+    tm = coord.storage.data["battery_learning"]["thermal_model"]
+    assert tm["c_out"] is not None and 0.65 <= tm["c_out"] <= 0.85
+
+    # 2. Feed 3 sustained 1-hour high-power charging runs at 8 kW (64 kW²h each) warming pack by +2.5 °C
+    t_heat = datetime.datetime(2026, 12, 12, 0, 0, 0)
+    for run_idx in range(3):
+        base_r = t_heat + datetime.timedelta(hours=6 * run_idx)
+        fake_hass.states.set("sensor.outdoor_temp", "5.0")
+        for m in range(14):  # 0..60 min charging + idle tick at 65 min to finalize run
+            p_w = 8000 if m < 12 else 0
+            b_t = 6.8 + (2.5 * (min(m, 12) / 12.0))
+            fake_hass.states.set("sensor.batt_pwr", str(p_w))
+            fake_hass.states.set("sensor.batt_temp", f"{b_t:.2f}", {"unit_of_measurement": "°C"})
+            fake_hass.states.set("sensor.batt_soc", str(30.0 + m * 1.5))
+            update_battery_learning(coord, now=base_r + datetime.timedelta(minutes=5 * m))
+
+    assert tm["heat_samples_count"] >= 3
+    assert tm["k_heat"] > 0.01
+
+    # 3. Projected horizon under sustained 8 kW charging warms above ambient baseline (capped <= +10°C)
+    out_96 = [3.0] * 96
+    amb_96 = project_battery_temp_horizon(4.0, out_96, tm, power_kw_horizon=[0.0] * 96, is_measured=True)
+    warm_96 = project_battery_temp_horizon(4.0, out_96, tm, power_kw_horizon=[8.0] * 96, is_measured=True)
+    assert warm_96[6] > amb_96[6]
+    assert max(w - a for w, a in zip(warm_96, amb_96)) <= 10.01
+
+    # 4. Payload & frontend 3D surface / logbook markers verified
+    payload = get_battery_learning_payload(coord)
+    assert payload["thermal"]["self_heating_active"] is True
+    assert len(payload["curves"]["charge_grid"]) == 6
+    assert len(payload["curves"]["charge_grid"][0]) == 7
+
+    cc_dir = Path(__file__).resolve().parent.parent / "custom_components" / "gridiq"
+    energy_js = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "_renderBatteryLearningDrawer" in energy_js
+    assert "_buildBatteryRateSurfaceSvg" in energy_js
+    assert "this._escHtml(q.label)" in energy_js
+
+
+def test_dp_simulator_2pass_self_heating_and_cold_taper_gentle_ramp() -> None:
+    """2-pass DP worker uses warmed battery horizon when cold pack self-heats during bulk charge."""
+    from custom_components.gridiq.engines.simulator import _execute_multi_tariff_worker
+
+    imp_96 = [7.0 if (i % 48) < 12 else 30.0 for i in range(96)]
+    exp_96 = [35.0 if 32 <= (i % 48) < 38 else 12.0 for i in range(96)]
+    op_96 = [(i % 48) < 12 for i in range(96)]
+    specs = [
+        {
+            "pairing_id": "test_2pass",
+            "label": "Test 2-Pass",
+            "short_label": "Test",
+            "supplier": "Test",
+            "region": "C",
+            "import_p": imp_96,
+            "export_p": exp_96,
+            "standing_charge_p": 50.0,
+            "offpeak_mask": op_96,
+            "confirmed_import_mask": [True] * 96,
+            "confirmed_export_mask": [True] * 96,
+            "import_source": "manual",
+            "export_source": "manual",
+            "import_is_dynamic": False,
+            "export_is_dynamic": True,
+            "supports_smart_slots": False,
+            "forecast_slots_count": 0,
+        }
+    ]
+    # Cold band (0_5) allows 2.8 kW, warming into 5_10 allows 6.2 kW
+    chg_6x7 = [
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [2.8, 2.8, 2.8, 2.6, 2.3, 1.5, 0.6],
+        [6.2, 6.2, 6.2, 5.9, 5.1, 3.2, 1.4],
+        [8.5, 8.5, 8.5, 8.1, 7.0, 4.4, 1.9],
+        [9.6, 9.6, 9.6, 9.1, 7.9, 5.0, 2.1],
+        [10.0, 10.0, 10.0, 9.5, 8.2, 5.2, 2.2],
+    ]
+    dis_6x7 = [[6.0] * 7 for _ in range(6)]
+    tm = {
+        "c0": 1.0,
+        "c_out": 0.5,
+        "tau_batt_hrs": 8.0,
+        "k_heat": 0.12,
+        "heat_samples_count": 5,
+    }
+    res = _execute_multi_tariff_worker(
+        datetime.datetime(2026, 12, 15, 0, 0, 0).timestamp(),
+        specs,
+        "test_2pass",
+        10.0,
+        10.0,
+        40.0,
+        8.0,
+        38.0,
+        10.0,
+        6.0,
+        0.90,
+        10.0,
+        2.0,
+        False,
+        1.0,
+        False,
+        False,
+        [0.4] * 96,
+        [0.0] * 96,
+        [False] * 96,
+        [0.0] * 96,
+        [0.0] * 96,
+        [False] * 96,
+        0,
+        0.5,
+        0.0,
+        0.0,
+        [],
+        charge_grid_6x7=chg_6x7,
+        discharge_grid_6x7=dis_6x7,
+        batt_temp_horizon=[2.5] * 96,
+        outdoor_temp_horizon=[3.0] * 96,
+        thermal_model=tm,
+        batt_temp_measured=True,
+    )
+    assert res["self_heating_pass_used"] is True
+    assert res["batt_temp_max_48h"] > 5.0
+
+
+@pytest.mark.asyncio
+async def test_gentle_offpeak_dispatcher_avoids_throttling_when_cold_taper_tight(
+    fake_hass: Any,
+) -> None:
+    """Gentle off-peak charging ramps to full rate when cold/high-SoC taper makes remaining time tight."""
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import CONF_BATTERY_TEMP
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_BATTERY_TEMP: "sensor.batt_temp",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "70")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    # 02:30 during 23:30-05:30 off-peak (2.0h left before 04:30 bulk_end)
+    orig_now = dt_util.now
+    dt_util.now = lambda: datetime.datetime(2026, 12, 15, 2, 30, 0)
+    try:
+        coord = _make_coordinator(fake_hass, cfg)
+        coord.controls["battery_capacity"] = 40.0
+        coord.controls["max_charge_rate"] = 10.0
+        coord.controls["gentle_offpeak_charging"] = True
+        coord.data["overnight_target_soc"] = 95.0
+
+        # Cold (2.5 °C): charging 70%->95% (10 kWh DC) at cold taper (~2.8->1.5 kW) needs >4.5h > 2.0h
+        # -> must NOT gentle-throttle, should run unthrottled Scheduled Charge
+        fake_hass.states.set("sensor.batt_temp", "2.5", {"unit_of_measurement": "°C"})
+        await async_execute_dispatch(coord)
+        assert coord.data["target_export_attrs"]["export_mode"] == "Scheduled Charge"
+        assert coord.data["target_export_attrs"]["battery_temp_c"] == 2.5
+
+        # Warm (22.5 °C): charging 70%->95% needs ~1.35h < 1.8h -> gentle throttling engages cleanly
+        fake_hass.states.set("sensor.batt_temp", "22.5", {"unit_of_measurement": "°C"})
+        await async_execute_dispatch(coord)
+        assert coord.data["target_export_attrs"]["export_mode"] == "Gentle Off-Peak Charge"
+    finally:
+        dt_util.now = orig_now

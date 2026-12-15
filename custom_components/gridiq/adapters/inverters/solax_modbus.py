@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_GRID_POWER,
@@ -205,6 +206,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
             CONF_INVERT_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -333,6 +335,17 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         if batt_pwr_eid:
             discovered[CONF_BATTERY_POWER] = batt_pwr_eid
             discovered[CONF_INVERT_BATTERY_POWER] = False
+
+        batt_temp_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("battery_temperature", "bms_temperature", "battery_temp"),
+            prefer=("battery_temperature", "bms_temperature"),
+            exclude=("inverter", "radiator", "ambient", "inner", *_EV_EXCLUDE),
+            device_classes=("temperature",),
+        )
+        if batt_temp_eid:
+            discovered[CONF_BATTERY_TEMP] = batt_temp_eid
 
         # 2. Solar PV Live Power (W) and Daily PV Energy (kWh)
         pv_pwr_eid = match_best_entity(
