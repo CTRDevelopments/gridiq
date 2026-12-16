@@ -19,6 +19,8 @@ from .const import (
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
+    OFFPEAK_MODE_FULL,
+    OFFPEAK_MODE_GENTLE,
 )
 from .coordinator import GridIQCoordinator
 from .engines.inverter_adapter import (
@@ -332,6 +334,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 manual_override_note="",
             )
             await self.coordinator.storage.async_save()
+        elif self.entity_description.key == "gentle_offpeak_charging":
+            self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
@@ -367,6 +371,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 ess_mode="Stop",
             )
             await self.coordinator.storage.async_save()
+        elif self.entity_description.key == "gentle_offpeak_charging":
+            self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_FULL
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.9"
+VERSION = "0.8.0-beta.10"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -251,6 +251,11 @@ DEFAULT_OFFPEAK_WINDOWS: list[dict[str, object]] = [
     {"start": "23:30", "end": "05:30", "days": list(WEEKDAY_KEYS)}
 ]
 DEFAULT_OFFPEAK_HOLD_HOURS = 1.0
+DEFAULT_OFFPEAK_FINISH_BUFFER_MIN = 5
+OFFPEAK_MODE_GENTLE = "Gentle (Spread)"
+OFFPEAK_MODE_JIT = "Just-In-Time (Late Start)"
+OFFPEAK_MODE_FULL = "Full Rate (Immediate)"
+DEFAULT_OFFPEAK_CHARGE_MODE = OFFPEAK_MODE_GENTLE
 DEFAULT_HARDWARE_MIN_SOC = 10.0
 DEFAULT_MAX_EXPORT_RATE_KW = 10.0
 DEFAULT_PHASE_OVERLOAD_KW = 7.0

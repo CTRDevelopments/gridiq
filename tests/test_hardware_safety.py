@@ -3241,7 +3241,7 @@ async def test_gentle_offpeak_charging_stays_active_with_22kw_ev_and_ratchets_mi
 
     # Grid Setpoint MUST include gentle battery charge (~12 kW) + 22.5 kW AC load (> 32 kW!)
     sp_written = float(fake_hass.states.get("number.gx_grid_setpoint").state)
-    assert 33000.0 <= sp_written <= 37500.0
+    assert 31500.0 <= sp_written <= 36000.0
 
     # Min SoC MUST ratchet to 20% (1 step below 26% with >=2% headroom), NOT 95% full-rate and NOT 10%!
     min_soc_written = float(fake_hass.states.get("number.gx_min_soc").state)
@@ -3321,3 +3321,249 @@ def test_victron_evcs_discovery_excludes_static_max_current_entity(fake_hass: An
         found.get(CONF_EV_CURRENT_LIMIT_ENTITY)
         == "number.workshop_ev_charger_charge_current_setpoint"
     )
+
+
+# =============================================================================
+# 17. V0.8.0-BETA.10: OFF-PEAK CHARGE MODE (GENTLE 5M FINISH / LATE-START JIT / 100%-ONLY 1H HOLD)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_gentle_offpeak_finishes_5m_before_end_on_95pct_and_holds_1h_only_on_100pct(
+    fake_hass: Any,
+) -> None:
+    """Gentle mode targets 05:25 (5m before 05:30) on 95% nights, and reserves 1h hold (04:30) ONLY on 100%."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        INVERTER_BACKEND_VICTRON_GX,
+        OFFPEAK_MODE_GENTLE,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.gx_pv_pwr",
+        CONF_PV_DAILY: "sensor.gx_pv_daily",
+        CONF_GRID_POWER: "sensor.gx_grid_pwr",
+        CONF_HOME_POWER: "sensor.gx_home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.gx_soc", "70.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_daily", "0")
+    fake_hass.states.set("sensor.gx_grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -50000, "max": 50000, "step": 1})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100, "step": 5})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "3 - On",
+        {"options": ["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["max_charge_rate"] = 20.0
+    coord.controls["max_grid_charge_soc"] = 95.0
+    coord.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
+    coord.data["overnight_target_soc"] = 95.0
+
+    # 1. Normal 95% night at 03:00 -> Gentle charging toward 05:25 (NOT 04:30!)
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 16, 3, 0, 0)):
+        await async_execute_dispatch(coord)
+    attrs_95 = coord.data["target_export_attrs"]
+    assert attrs_95["export_mode"] == "Gentle Off-Peak Charge"
+    assert "by 05:25" in attrs_95["debug_status"]
+
+    # 2. Normal 95% night at 05:26 (final 5m buffer) at 95% -> holds target until 05:30
+    fake_hass.states.set("sensor.gx_soc", "95.0")
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 16, 5, 26, 0)):
+        await async_execute_dispatch(coord)
+    attrs_hold5 = coord.data["target_export_attrs"]
+    assert attrs_hold5["export_mode"] == "Off-Peak Target Hold"
+    assert "target reached at 95%" in attrs_hold5["debug_status"]
+
+    # 3. Weekly 100% balance night at 04:40 -> MUST be in 1h 100% balancing hold!
+    fake_hass.states.set("sensor.gx_soc", "100.0")
+    coord.data["overnight_target_soc"] = 100.0
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 20, 4, 40, 0)):
+        await async_execute_dispatch(coord)
+    attrs_100 = coord.data["target_export_attrs"]
+    assert attrs_100["export_mode"] == "Off-Peak 100% Balance Hold"
+    assert "100% balancing hold" in attrs_100["debug_status"]
+
+
+@pytest.mark.asyncio
+async def test_jit_late_start_offpeak_holds_early_then_charges_late_before_0525(
+    fake_hass: Any,
+) -> None:
+    """Just-In-Time (Late Start) holds current SoC On-Grid at 23:45 and starts charging late before 05:25."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        INVERTER_BACKEND_VICTRON_GX,
+        OFFPEAK_MODE_JIT,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.gx_pv_pwr",
+        CONF_PV_DAILY: "sensor.gx_pv_daily",
+        CONF_GRID_POWER: "sensor.gx_grid_pwr",
+        CONF_HOME_POWER: "sensor.gx_home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.gx_soc", "50.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_daily", "0")
+    fake_hass.states.set("sensor.gx_grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -50000, "max": 50000, "step": 1})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100, "step": 5})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "3 - On",
+        {"options": ["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["max_charge_rate"] = 20.0
+    coord.controls["max_grid_charge_soc"] = 95.0
+    coord.controls["offpeak_charge_mode"] = OFFPEAK_MODE_JIT
+    coord.data["overnight_target_soc"] = 95.0
+
+    # 1. Early off-peak (23:45) with 50% -> 95% -> MUST hold at 50% (NOT charge yet!)
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 15, 23, 45, 0)):
+        await async_execute_dispatch(coord)
+    attrs_early = coord.data["target_export_attrs"]
+    assert attrs_early["export_mode"] == "Off-Peak JIT Hold"
+    assert "by 05:25" in attrs_early["debug_status"]
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 50.0
+    assert float(fake_hass.states.get("number.gx_grid_setpoint").state) == 0.0
+
+    # 2. Late off-peak (04:00, only 1h 25m left before 05:25) -> MUST actively charge to 95%!
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 16, 4, 0, 0)):
+        await async_execute_dispatch(coord)
+    attrs_late = coord.data["target_export_attrs"]
+    assert attrs_late["export_mode"] == "JIT Off-Peak Charge"
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 95.0
+
+
+def test_simulator_gentle_vs_jit_and_100pct_only_hold_flags() -> None:
+    """Simulator skips 1h hold on 95% nights, packs charging late in JIT mode, and keeps 1h hold on Sunday 100%."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    imp = [28.0] * 96
+    op = [False] * 96
+    for s in (*range(0, 11), *range(48, 59)):  # 00:00-05:30 off-peak (11 slots)
+        imp[s] = 7.0
+        op[s] = True
+    exp = [15.0] * 96
+    spec = _make_dwell_test_spec(exp, import_p_96=imp, offpeak_96=op)
+
+    base_kw = dict(
+        midnight_start_kwh=20.0,
+        live_start_kwh=20.0,
+        battery_capacity_kwh=50.0,
+        floor_kwh=10.0,
+        max_grid_charge_kwh=47.5,
+        max_charge_rate_kw=15.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.85,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=True,
+        offpeak_hold_hours=1.0,
+        peak_arbitrage_enabled=False,
+        load_horizon=[0.2] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[{"has_data": False}] * 48,
+    )
+
+    # 1. Normal Tuesday 95% in Gentle mode -> ZERO offpeak_hold slots!
+    res_gentle = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=datetime.datetime(2026, 12, 15, 0, 0, 0),
+        weekly_balance_needed=False,
+        offpeak_charge_mode="gentle",
+        **base_kw,
+    )
+    assert not any(r["offpeak_hold"] for r in res_gentle["plan"][:11])
+    assert res_gentle["charge_sched"][0][1] > 0.0
+
+    # 2. Normal Tuesday 95% in JIT mode -> ZERO charge at 00:00, packed into late slots!
+    res_jit = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=datetime.datetime(2026, 12, 15, 0, 0, 0),
+        weekly_balance_needed=False,
+        offpeak_charge_mode="jit",
+        **base_kw,
+    )
+    assert res_jit["charge_sched"][0][1] == 0.0
+    assert sum(res_jit["charge_sched"][i][1] for i in range(6, 11)) > 0.0
+
+    # 3. Sunday 100% Weekly Balance -> HAS 1h hold (slots 9 & 10 = 04:30-05:30) even in JIT mode!
+    res_sun = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=datetime.datetime(2026, 12, 20, 0, 0, 0),
+        weekly_balance_needed=True,
+        offpeak_charge_mode="jit",
+        **base_kw,
+    )
+    assert res_sun["weekly_balance_active"] is True
+    assert res_sun["plan"][9]["offpeak_hold"] is True
+    assert res_sun["plan"][10]["offpeak_hold"] is True
+
+
+def test_offpeak_charge_mode_mutually_exclusive_ui_and_resolver() -> None:
+    """Frontend uses single Off-Peak Charge Mode select (mutually exclusive) and helper resolves cleanly."""
+    from custom_components.gridiq.const import (
+        OFFPEAK_MODE_FULL,
+        OFFPEAK_MODE_GENTLE,
+        OFFPEAK_MODE_JIT,
+    )
+    from custom_components.gridiq.engines.helpers import resolve_offpeak_charge_mode
+
+    assert resolve_offpeak_charge_mode({"offpeak_charge_mode": OFFPEAK_MODE_GENTLE}) == "gentle"
+    assert resolve_offpeak_charge_mode({"offpeak_charge_mode": OFFPEAK_MODE_JIT}) == "jit"
+    assert resolve_offpeak_charge_mode({"offpeak_charge_mode": OFFPEAK_MODE_FULL}) == "full"
+    assert resolve_offpeak_charge_mode({"gentle_offpeak_charging": False}) == "full"
+    assert resolve_offpeak_charge_mode({"gentle_offpeak_charging": True}) == "gentle"
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_base = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    sel_txt = (cc_dir / "select.py").read_text(encoding="utf-8")
+
+    assert "offpeak_charge_mode" in js_base
+    assert 'data-select="offpeak_charge_mode"' in js_en
+    assert "'Just-In-Time (Late Start)'" in js_en
+    assert 'key="offpeak_charge_mode"' in sel_txt

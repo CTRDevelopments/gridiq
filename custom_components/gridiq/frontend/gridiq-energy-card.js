@@ -17,6 +17,12 @@ export function registerEnergyCard(shared) {
 
   const EXTRA_LOAD_PALETTE = ['#AB47BC', '#26C6DA', '#EC407A', '#FFEE58', '#8D6E63'];
 
+  const OFFPEAK_CHARGE_MODE_OPTIONS = [
+    'Gentle (Spread)',
+    'Just-In-Time (Late Start)',
+    'Full Rate (Immediate)',
+  ];
+
   const SOLAR_ESTIMATE_OPTIONS = [
     'Auto (Risk-Blended)',
     'P10 (Conservative)',
@@ -399,6 +405,18 @@ export function registerEnergyCard(shared) {
       return [...new Set([`${prefix}_remaining_today`, baseEid.replace('_forecast_today', '_forecast_remaining_today')])];
     }
 
+    _getOffpeakChargeModeMeta() {
+      const st = this._st('offpeak_charge_mode');
+      const fallback = this._isOn('gentle_offpeak_charging') ? 'Gentle (Spread)' : 'Full Rate (Immediate)';
+      const current = st && st.state && !['unknown', 'unavailable'].includes(String(st.state))
+        ? String(st.state)
+        : fallback;
+      const options = (st && st.attributes && Array.isArray(st.attributes.options) && st.attributes.options.length)
+        ? st.attributes.options
+        : OFFPEAK_CHARGE_MODE_OPTIONS;
+      return { exists: Boolean(st && st.state !== 'unavailable'), current, options };
+    }
+
     _getSolarEstimateSelectMeta() {
       const st = this._st('solar_forecast_estimate');
       const current = st && st.state && !['unknown', 'unavailable'].includes(String(st.state))
@@ -494,7 +512,7 @@ export function registerEnergyCard(shared) {
 
       return {
         structuralKeys: [
-          'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'gentle_offpeak_charging',
+          'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'offpeak_charge_mode', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
@@ -4798,6 +4816,7 @@ export function registerEnergyCard(shared) {
       const peakTopupOn = this._isOn('peak_arbitrage_topup');
       const peakTriggerP = this._getPeakChargeTriggerP();
 
+      const offpeakMode = this._getOffpeakChargeModeMeta();
       const gentleState = this._st('gentle_offpeak_charging');
       const hasGentle = Boolean(gentleState && gentleState.state !== 'unavailable');
       const gentleOn = this._isOn('gentle_offpeak_charging');
@@ -4984,7 +5003,10 @@ export function registerEnergyCard(shared) {
             <div class="switch ${offGridOn ? 'checked' : ''}"></div>
           </div>` : ''}
           ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
-          ${hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to arrive at the DP target 1 hour before window end, holding for cell balancing."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread + 1h Balance Hold' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : ''}
+          ${offpeakMode.exists ? `<div class="ctrl-box no-mb" data-tip="Choose one off-peak charging strategy: Gentle (Spread) charges slowly across the full window to finish 5 mins before off-peak ends; Just-In-Time (Late Start) holds low SoC and starts late to minimise high-SoC dwell; Full Rate charges immediately. A 1h hold is automatically applied on 100% cell-balance nights only.">
+            <label class="ctrl-label">Off-Peak Charge Mode</label>
+            <select class="ctrl-select" data-select="offpeak_charge_mode">${offpeakMode.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === offpeakMode.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
+          </div>` : (hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to finish 5 minutes before window end (with a 1h hold on 100% balance nights only)."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread to 5m Before End' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : '')}
           ${hasWeeklyBal ? `<div class="toggle-card ${weeklyBalOn ? 'on-green' : ''}" data-toggle="weekly_balance_enabled" data-tip="Targets 100% cell balancing on Sunday morning (cheapest window). Automatically skipped if solar PV already reached ≥99.5% within the past 6 days."><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${weeklyBalOn ? (solarBalancedRecent ? 'Solar Balanced (Skip Armed)' : 'Sunday 100% Balance Armed') : 'Disabled (Respect Grid Cap)'}</div></div><div class="switch ${weeklyBalOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
           <div class="ctrl-box no-mb">

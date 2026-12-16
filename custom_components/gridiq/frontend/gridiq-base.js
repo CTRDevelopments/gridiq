@@ -62,6 +62,7 @@ export const GRIDIQ_DEFAULTS = {
     apply_learned_battery: '',
     hp_quarantine: '',
     tariff_strategy: '',
+    offpeak_charge_mode: '',
     solar_forecast_estimate: '',
     inverter_grid_mode: '',
     battery_min_soc: '',
@@ -160,6 +161,7 @@ export const GRIDIQ_DEFAULTS = {
 };
 
 const ENTITY_FALLBACK_SUFFIXES = {
+  offpeak_charge_mode: ['select.', ['_offpeak_charge_mode', '_off_peak_charge_mode']],
   solar_forecast_estimate: ['select.', ['_solar_forecast_estimate']],
   ev_automation_enable: ['switch.', ['_ev_automation_enable']],
   ev_display_control: ['switch.', ['_evcs_display_control']],

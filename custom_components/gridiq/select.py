@@ -29,7 +29,11 @@ from .const import (
     CONF_EV2_TRACKER_ENTITY,
     CONF_HEATPUMP_MODEL,
     DEFAULT_HEATPUMP_MODEL,
+    DEFAULT_OFFPEAK_CHARGE_MODE,
     DOMAIN,
+    OFFPEAK_MODE_FULL,
+    OFFPEAK_MODE_GENTLE,
+    OFFPEAK_MODE_JIT,
     EV_MODES,
     ROOM_MOD_MODES,
 )
@@ -38,6 +42,11 @@ from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_prof
 
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
 ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+OFFPEAK_CHARGE_MODES: list[str] = [
+    OFFPEAK_MODE_GENTLE,
+    OFFPEAK_MODE_JIT,
+    OFFPEAK_MODE_FULL,
+]
 SOLAR_FORECAST_ESTIMATES: list[str] = [
     "Auto (Risk-Blended)",
     "P10 (Conservative)",
@@ -90,6 +99,14 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="tariff_strategy",
         default_option=get_pairing(DEFAULT_ACTIVE_TARIFF_PAIRING).label,
         trigger_dispatch=True,
+    ),
+    GridIQSelectDescription(
+        key="offpeak_charge_mode",
+        name="Off-Peak Charge Mode",
+        icon="mdi:battery-charging-medium",
+        options=OFFPEAK_CHARGE_MODES,
+        control_key="offpeak_charge_mode",
+        default_option=DEFAULT_OFFPEAK_CHARGE_MODE,
     ),
     GridIQSelectDescription(
         key="solar_forecast_estimate",
@@ -356,6 +373,10 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
         self.coordinator.controls[self.entity_description.control_key] = (
             self._fallback_option
         )
+        if self.entity_description.key == "offpeak_charge_mode":
+            self.coordinator.controls["gentle_offpeak_charging"] = (
+                self._fallback_option == OFFPEAK_MODE_GENTLE
+            )
         if self.entity_description.key == "tariff_strategy":
             restored_pid = _LABEL_TO_PAIRING_ID.get(self._fallback_option)
             if restored_pid:
@@ -388,6 +409,14 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
+
+        if self.entity_description.key == "offpeak_charge_mode":
+            self.coordinator.controls["gentle_offpeak_charging"] = (
+                option == OFFPEAK_MODE_GENTLE
+            )
+            await self.coordinator.async_run_tariff_simulation()
+            await self.coordinator.async_run_dispatcher()
+            return
 
         if self.entity_description.key == "solar_forecast_estimate":
             if self.coordinator.heat_pump_enabled:

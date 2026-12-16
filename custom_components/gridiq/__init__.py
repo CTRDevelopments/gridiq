@@ -284,6 +284,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # Selects
     "ess_mode": "ess_mode",
     "tariff_strategy": "tariff_strategy",
+    "offpeak_charge_mode": "offpeak_charge_mode",
     "solar_forecast_estimate": "solar_forecast_estimate",
     "inverter_grid_mode": "inverter_grid_mode",
     "battery_min_soc": "battery_min_soc",

@@ -35,6 +35,7 @@ from ..const import (
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     HIGH_SOC_DWELL_CAP_PCT,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
 )
@@ -54,6 +55,7 @@ from .helpers import (
     extract_free_energy_sessions,
     extract_solcast_hourly,
     parse_local_naive,
+    resolve_offpeak_charge_mode,
 )
 
 if TYPE_CHECKING:
@@ -739,6 +741,7 @@ def _solve_single_pairing_dp(
     flex_vpp_yield_mask: list[bool] | None = None,
     flex_event_labels: list[str] | None = None,
     high_soc_dwell_penalty_p: float = 0.0,
+    offpeak_charge_mode: str | None = None,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -819,6 +822,15 @@ def _solve_single_pairing_dp(
         for i in range(96)
     ]
 
+    eff_op_mode = (
+        str(offpeak_charge_mode).strip().lower()
+        if offpeak_charge_mode
+        else ("gentle" if gentle_offpeak_enabled else "full")
+    )
+    if eff_op_mode not in ("gentle", "jit", "full"):
+        eff_op_mode = "gentle" if gentle_offpeak_enabled else "full"
+    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * 2.0)))
+
     # Solar-aware Sunday 100% Balance Window selection:
     # Target the end of Sunday's FIRST contiguous off-peak block (>=1.5h) so the battery
     # finishes balancing by Sunday morning and stays free to export all day/evening Sunday.
@@ -852,7 +864,10 @@ def _solve_single_pairing_dp(
                 if chosen_run:
                     for s in chosen_run:
                         balance_slots[s] = True
-                    balance_target_slot = chosen_run[-1]
+                    if hold_slots_cfg > 0 and len(chosen_run) >= 6:
+                        balance_target_slot = chosen_run[-1 - hold_slots_cfg]
+                    else:
+                        balance_target_slot = chosen_run[-1]
             else:
                 # Dynamic Agile: pick 6 cheapest slots before 18:00 so balance finishes before peak export
                 pre_peak_end = min(d_end, d_start + 36)
@@ -1098,7 +1113,7 @@ def _solve_single_pairing_dp(
 
             current_actions = cand
 
-        jit_nudge_p = 0.05 * (96 - t) / 96.0
+        jit_nudge_p = (0.15 if eff_op_mode == "jit" else 0.05) * (96 - t) / 96.0
         bal_end_here = t == balance_target_slot
         dwell_active_t = (dwell_rate_p > 0.0) and (not is_bal) and (not is_free)
         peak_eff_p = (
@@ -1322,11 +1337,11 @@ def _solve_single_pairing_dp(
         dp_end_soc_kwh[t] = soc_sim
 
     # -------------------------------------------------------------------------
-    # GENTLE OFF-PEAK RAMPING + 1H BALANCE HOLD POST-PASS (PRESERVES DP TARGET)
+    # OFF-PEAK RAMPING & 100%-ONLY 1H BALANCE HOLD POST-PASS (PRESERVES DP TARGET)
     # -------------------------------------------------------------------------
-    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * 2.0)))
     block_targets_kwh: dict[int, float] = {}
-    if gentle_offpeak_enabled and not import_is_dynamic:
+    block_has_100_hold: set[int] = set()
+    if eff_op_mode in ("gentle", "jit") and not import_is_dynamic:
         i = 0
         while i < 96:
             if not offpeak_mask[i] or free_session_horizon[i]:
@@ -1350,13 +1365,28 @@ def _solve_single_pairing_dp(
                 continue
 
             block_target_kwh = max(dp_end_soc_kwh[k] for k in range(b_start, b_end))
-            eff_hold = hold_slots_cfg if total_slots >= 6 else 0
+            is_100_balance_block = (
+                (block_target_kwh >= cap_kwh * 0.992)
+                or any(balance_slots[k] for k in range(b_start, b_end))
+            )
+            eff_hold = hold_slots_cfg if (is_100_balance_block and total_slots >= 6) else 0
             bulk_end = max(b_start + 1, b_end - eff_hold)
-            for k in range(b_start, b_end):
-                if snap_live and k < t_now:
-                    continue
-                block_targets_kwh[k] = block_target_kwh
-                if k >= bulk_end:
+
+            if eff_op_mode == "gentle":
+                for k in range(b_start, b_end):
+                    if snap_live and k < t_now:
+                        continue
+                    block_targets_kwh[k] = block_target_kwh
+                    if eff_hold > 0:
+                        block_has_100_hold.add(k)
+                        if k >= bulk_end:
+                            plan_in_hold[k] = True
+            elif eff_hold > 0:
+                for k in range(bulk_end, b_end):
+                    if snap_live and k < t_now:
+                        continue
+                    block_targets_kwh[k] = block_target_kwh
+                    block_has_100_hold.add(k)
                     plan_in_hold[k] = True
 
     # -------------------------------------------------------------------------
@@ -1529,7 +1559,12 @@ def _solve_single_pairing_dp(
                     while k_scan < 96 and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
                         rem_bulk += 1
                         k_scan += 1
-                    rem_hrs = slot_hrs + 0.5 * max(0, rem_bulk - 1)
+                    finish_buf_hrs = (
+                        0.0
+                        if idx in block_has_100_hold
+                        else (DEFAULT_OFFPEAK_FINISH_BUFFER_MIN / 60.0)
+                    )
+                    rem_hrs = max(0.0833, slot_hrs + 0.5 * max(0, rem_bulk - 1) - finish_buf_hrs)
                     dc_need = max(0.0, tgt_kwh - soc_curr)
                     taper_min_hrs = estimate_tapered_charge_hours(
                         cur_soc_pct,
@@ -1657,9 +1692,13 @@ def _solve_single_pairing_dp(
             w_type = "offpeak"
             limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = (
-                f"1h cell-balancing hold ({chg_kw_act:.1f} kW float @ {p_imp:.1f}p)"
+                f"1h 100% cell-balancing hold ({chg_kw_act:.1f} kW float @ {p_imp:.1f}p)"
                 if in_hold
-                else f"Optimal off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
+                else (
+                    f"Just-in-time off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
+                    if eff_op_mode == "jit"
+                    else f"Gentle off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
+                )
             )
         elif st_lbl == "📥":
             w_type = "offpeak"
@@ -1875,6 +1914,7 @@ def _execute_multi_tariff_worker(
     flex_vpp_yield_mask: list[bool] | None = None,
     flex_event_labels: list[str] | None = None,
     high_soc_dwell_penalty_p: float = 0.0,
+    offpeak_charge_mode: str | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -1932,6 +1972,7 @@ def _execute_multi_tariff_worker(
             flex_vpp_yield_mask=flex_vpp_yield_mask,
             flex_event_labels=flex_event_labels,
             high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
+            offpeak_charge_mode=offpeak_charge_mode,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2149,7 +2190,8 @@ async def async_run_simulation(
             )
         ),
     )
-    gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
+    offpeak_charge_mode = resolve_offpeak_charge_mode(controls)
+    gentle_offpeak_enabled = offpeak_charge_mode == "gentle"
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
     solar_estimate_mode = str(
@@ -2394,6 +2436,7 @@ async def async_run_simulation(
         flex_vpp_yield_mask,
         flex_event_labels,
         high_soc_dwell_penalty_p,
+        offpeak_charge_mode,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2471,6 +2514,7 @@ async def async_run_simulation(
         "peak_charge_trigger_p": active_res["peak_charge_trigger_p"],
         "break_even_export_p": active_res["break_even_export_p"],
         "wear_cost_p": round(wear_cost_p, 2),
+        "offpeak_charge_mode": offpeak_charge_mode,
         "gentle_offpeak_enabled": gentle_offpeak_enabled,
         "offpeak_hold_hours": DEFAULT_OFFPEAK_HOLD_HOURS,
         "active_track_actual_slots_used": active_res["actual_slots_used"],

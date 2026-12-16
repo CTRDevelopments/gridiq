@@ -31,6 +31,7 @@ from ..const import (
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_MAX_GRID_CHARGE_SOC,
+    DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
@@ -58,6 +59,7 @@ from .helpers import (
     get_next_offpeak_start,
     get_offpeak_windows,
     parse_local_naive,
+    resolve_offpeak_charge_mode,
 )
 from .inverter_adapter import (
     async_execute_inverter_intent,
@@ -177,6 +179,7 @@ def _resolve_charge_block_target_soc(
     fallback_soc: float,
     *,
     only_offpeak_block: bool = False,
+    allow_offpeak_gap: bool = False,
 ) -> float:
     """Walk contiguous DP charge/hold slots from start_idx to find the block target SoC (%)."""
     if start_idx is None or start_idx < 0 or start_idx >= len(plan_rows):
@@ -195,7 +198,7 @@ def _resolve_charge_block_target_soc(
         if k > start_idx:
             if only_offpeak_block and win_type not in ("offpeak", "free", "intelligent"):
                 break
-            if state_icon != "📥" and not is_hold:
+            if (not allow_offpeak_gap) and state_icon != "📥" and not is_hold:
                 break
 
         raw_lim = row.get("limit")
@@ -206,9 +209,9 @@ def _resolve_charge_block_target_soc(
                     best_soc = lim_val
             except (ValueError, TypeError):
                 pass
-        last_idx = k
+        if state_icon == "📥" or is_hold or not allow_offpeak_gap:
+            last_idx = k
 
-    # Also check the starting SoC of the slot immediately after the contiguous charge block
     next_idx = last_idx + 1
     if next_idx < len(plan_rows) and isinstance(plan_rows[next_idx], dict):
         next_soc = plan_rows[next_idx].get("soc")
@@ -221,6 +224,22 @@ def _resolve_charge_block_target_soc(
                 pass
 
     return best_soc if best_soc is not None else fallback_soc
+
+
+def _dp_offpeak_block_has_charge(plan_rows: list[Any], start_idx: int | None) -> bool:
+    """Return True if any remaining slot in the current contiguous off-peak block plans charging."""
+    if start_idx is None or start_idx < 0 or start_idx >= len(plan_rows):
+        return True
+    for k in range(start_idx, len(plan_rows)):
+        row = plan_rows[k]
+        if not isinstance(row, dict):
+            break
+        win_type = str(row.get("window_type") or "")
+        if k > start_idx and win_type not in ("offpeak", "free", "intelligent"):
+            break
+        if str(row.get("state") or "") == "📥" or bool(row.get("offpeak_hold")):
+            return True
+    return False
 
 
 def _get_active_tariff_rates(coordinator: GridIQCoordinator) -> ResolvedTariffRates | None:
@@ -1045,7 +1064,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     current_soc_kwh = (current_soc_pct / 100.0) * battery_size_kwh
     terminal_floor_kwh = (terminal_floor_pct / 100.0) * battery_size_kwh
-    gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
+    offpeak_charge_mode = resolve_offpeak_charge_mode(controls)
+    gentle_offpeak_enabled = offpeak_charge_mode == "gentle"
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
         controls.get("hp_quarantine", True)
     )
@@ -1577,25 +1597,33 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1B: Scheduled Off-Peak Window (DP-Guided Target + Gentle Ramping + 1h Balance Hold)
+    # 1B: Scheduled Off-Peak Window (Gentle Spread / Just-In-Time Late Start / Full Rate)
+    all_plan_rows = [*plan_today, *plan_tomorrow] if has_dp_plan else []
     dp_in_offpeak_hold = bool(dp_slot_row and dp_slot_row.get("offpeak_hold"))
+    dp_block_has_charge = (
+        (not has_dp_plan)
+        or (dp_chg_kw >= 0.5)
+        or dp_in_offpeak_hold
+        or (offpeak_charge_mode == "jit" and _dp_offpeak_block_has_charge(all_plan_rows, dp_chg_idx))
+    )
     dp_wants_offpeak_charge = (not has_dp_plan) or (dp_chg_kw >= 0.5) or dp_in_offpeak_hold
-    if is_scheduled_offpeak and (dp_wants_offpeak_charge or is_ev_actively_charging):
+    if is_scheduled_offpeak and (dp_block_has_charge or is_ev_actively_charging):
         # Determine target SoC across the entire contiguous off-peak charge/hold block
         raw_target_soc = float(
             coordinator.data.get("overnight_target_soc", max_grid_charge_soc)
         )
         if has_dp_plan:
             raw_target_soc = _resolve_charge_block_target_soc(
-                [*plan_today, *plan_tomorrow],
+                all_plan_rows,
                 dp_chg_idx,
                 raw_target_soc,
                 only_offpeak_block=True,
+                allow_offpeak_gap=(offpeak_charge_mode == "jit"),
             )
         raw_target_soc = max(hw_min_soc_pct, min(raw_target_soc, 100.0))
 
-        # If DP wants 0 kW charge during off-peak while EV is charging, hold current SoC so EV draws grid
-        if has_dp_plan and (not dp_wants_offpeak_charge) and is_ev_actively_charging:
+        # If DP wants 0 kW across the entire off-peak window while EV is charging, hold current SoC
+        if has_dp_plan and (not dp_block_has_charge) and is_ev_actively_charging:
             raw_target_soc = max(terminal_floor_pct, current_soc_pct)
 
         snapped_target_soc = _snap_soc(raw_target_soc, step_pct=soc_step)
@@ -1609,77 +1637,140 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
 
         in_balancing_hold = False
+        in_finish_hold = False
+        use_jit_hold = False
+        jit_active_charge = False
         use_gentle_throttle = False
         target_imp_kw = 0.0
         hold_end_label = active_offpeak_span[1].strftime("%H:%M") if active_offpeak_span else ""
         bulk_end_label = ""
-
+        jit_start_label = ""
         batt_ac_kw_planned = 0.0
-        if (
-            active_offpeak_span is not None
-            and gentle_offpeak_enabled
-            and caps.supports_direct_charge_kw
-            and dp_wants_offpeak_charge
-        ):
+
+        is_100_balance_target = snapped_target_soc >= 99.5
+        if active_offpeak_span is not None and dp_block_has_charge:
             win_start, win_end = active_offpeak_span
             total_win_hrs = (win_end - win_start).total_seconds() / 3600.0
-            hold_hrs = DEFAULT_OFFPEAK_HOLD_HOURS if total_win_hrs >= 3.0 else 0.0
-            bulk_end = win_end - datetime.timedelta(hours=hold_hrs)
+            hold_hrs = (
+                DEFAULT_OFFPEAK_HOLD_HOURS
+                if (is_100_balance_target and total_win_hrs >= 3.0)
+                else 0.0
+            )
+            finish_buf_min = 0 if hold_hrs > 0.0 else DEFAULT_OFFPEAK_FINISH_BUFFER_MIN
+            bulk_end = win_end - datetime.timedelta(hours=hold_hrs, minutes=finish_buf_min)
             bulk_end_label = bulk_end.strftime("%H:%M")
 
-            if hold_hrs > 0.0 and now >= bulk_end:
-                in_balancing_hold = True
-            elif current_soc_pct < (snapped_target_soc - 0.5):
-                rem_bulk_hrs = max(0.25, (bulk_end - now).total_seconds() / 3600.0)
-                dc_needed_kwh = max(
-                    0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
-                )
-                tapered_min_hrs = estimate_tapered_charge_hours(
-                    current_soc_pct,
-                    float(snapped_target_soc),
-                    battery_size_kwh,
-                    battery_efficiency,
-                    charge_grid_6x7,
-                    temp_c=batt_temp_c,
-                    fallback_max_kw=max_charge_rate_kw,
-                )
-                batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
-                house_kw_now = max(0.0, inv_tel.home_power_kw)
-                ev_wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or "")
-                if ev_wiring == EV_WIRING_AC_IN:
-                    total_ac_load_kw = house_kw_now + ev_power_kw
-                else:
-                    # AC-Out EVCS is already included inside home_power_kw; max() guards telemetry lag
-                    total_ac_load_kw = max(house_kw_now, ev_power_kw)
-                # Only throttle gently when ample tapered headroom remains before bulk_end
-                if (
-                    tapered_min_hrs < rem_bulk_hrs * 0.90
-                    and batt_ac_kw < eff_max_chg_kw_now * 0.88
-                ):
-                    batt_ac_kw_planned = round(batt_ac_kw, 2)
-                    desired_grid_kw = (
-                        (batt_ac_kw + total_ac_load_kw)
-                        if grid_sp_includes_house
-                        else batt_ac_kw
+            if offpeak_charge_mode == "gentle" and caps.supports_direct_charge_kw:
+                if hold_hrs > 0.0 and now >= bulk_end:
+                    in_balancing_hold = True
+                elif now >= bulk_end:
+                    if current_soc_pct >= (snapped_target_soc - 0.5):
+                        in_finish_hold = True
+                elif current_soc_pct < (snapped_target_soc - 0.5):
+                    rem_bulk_hrs = max(0.0833, (bulk_end - now).total_seconds() / 3600.0)
+                    dc_needed_kwh = max(
+                        0.0, ((snapped_target_soc - current_soc_pct) / 100.0) * battery_size_kwh
                     )
-                    use_gentle_throttle = True
-                    target_imp_kw = round(
-                        min(MAX_CAPPED_IMPORT_KW, max(2.0, desired_grid_kw))
-                        if grid_sp_includes_house
-                        else min(
-                            MAX_CAPPED_IMPORT_KW,
-                            eff_max_chg_kw_now,
-                            max(2.0, desired_grid_kw),
-                        ),
-                        2,
+                    tapered_min_hrs = estimate_tapered_charge_hours(
+                        current_soc_pct,
+                        float(snapped_target_soc),
+                        battery_size_kwh,
+                        battery_efficiency,
+                        charge_grid_6x7,
+                        temp_c=batt_temp_c,
+                        fallback_max_kw=max_charge_rate_kw,
                     )
+                    batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
+                    house_kw_now = max(0.0, inv_tel.home_power_kw)
+                    ev_wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or "")
+                    if ev_wiring == EV_WIRING_AC_IN:
+                        total_ac_load_kw = house_kw_now + ev_power_kw
+                    else:
+                        total_ac_load_kw = max(house_kw_now, ev_power_kw)
+                    if (
+                        tapered_min_hrs < rem_bulk_hrs * 0.90
+                        and batt_ac_kw < eff_max_chg_kw_now * 0.88
+                    ):
+                        batt_ac_kw_planned = round(batt_ac_kw, 2)
+                        desired_grid_kw = (
+                            (batt_ac_kw + total_ac_load_kw)
+                            if grid_sp_includes_house
+                            else batt_ac_kw
+                        )
+                        use_gentle_throttle = True
+                        target_imp_kw = round(
+                            min(MAX_CAPPED_IMPORT_KW, max(2.0, desired_grid_kw))
+                            if grid_sp_includes_house
+                            else min(
+                                MAX_CAPPED_IMPORT_KW,
+                                eff_max_chg_kw_now,
+                                max(2.0, desired_grid_kw),
+                            ),
+                            2,
+                        )
+            elif offpeak_charge_mode == "jit":
+                if hold_hrs > 0.0 and now >= bulk_end:
+                    in_balancing_hold = True
+                elif now >= bulk_end:
+                    if current_soc_pct >= (snapped_target_soc - 0.5):
+                        in_finish_hold = True
+                elif current_soc_pct < (snapped_target_soc - 0.5):
+                    tapered_min_hrs = estimate_tapered_charge_hours(
+                        current_soc_pct,
+                        float(snapped_target_soc),
+                        battery_size_kwh,
+                        battery_efficiency,
+                        charge_grid_6x7,
+                        temp_c=batt_temp_c,
+                        fallback_max_kw=max_charge_rate_kw,
+                    )
+                    jit_needed_hrs = (tapered_min_hrs * 1.10) + (10.0 / 60.0)
+                    jit_start_dt = bulk_end - datetime.timedelta(hours=jit_needed_hrs)
+                    jit_start_label = jit_start_dt.strftime("%H:%M")
+                    if now < jit_start_dt:
+                        use_jit_hold = True
+                    else:
+                        jit_active_charge = True
 
         coordinator.data["target_export_kw"] = 0.0
         until_end_suffix = f" until {hold_end_label}" if hold_end_label else ""
-        if use_gentle_throttle:
-            # For Grid-Setpoint inverters (e.g. Victron GX) with an active EV, ratchet Min SoC
-            # one step below live SoC (>=2% headroom so ESS never trips full-rate recharge, yet
-            # prevents the battery draining into the EV if EV power steps up between ticks).
+        if use_jit_hold:
+            jit_hold_soc = max(
+                hw_min_soc_pct,
+                min(float(snapped_target_soc), float(int(current_soc_pct // soc_step) * soc_step)),
+            )
+            ev_note = f" (EV active {ev_power_kw:.1f} kW)" if is_ev_actively_charging else ""
+            summary = (
+                f"On-Grid, off-peak JIT hold at {current_soc_pct:.0f}% — "
+                f"late charge starts ~{jit_start_label} → {snapped_target_soc}% by {bulk_end_label}{ev_note}."
+            )
+            outcome = await _dispatch_inverter_intent(
+                coordinator,
+                InverterIntent(
+                    intent=InverterIntentType.HOLD_BATTERY,
+                    target_power_kw=None,
+                    target_soc_pct=jit_hold_soc,
+                    reason=summary,
+                    **restore_kw,
+                ),
+                signed_export_kw=0.0,
+                min_soc_pct=jit_hold_soc,
+            )
+            attrs = {
+                "last_calculated": str(now),
+                "inverter_backend": backend,
+                "inverter_capabilities": caps.to_dict(),
+                "ess_mode": "Auto",
+                "debug_status": summary,
+                "active_strategy_mode": active_strategy,
+                "export_mode": "Off-Peak JIT Hold",
+                "grid_connection_mode": "On-Grid",
+                "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "offpeak_charge_mode": offpeak_charge_mode,
+                "jit_start_time": jit_start_label,
+            }
+        elif use_gentle_throttle:
             if grid_sp_includes_house and is_ev_actively_charging:
                 ratchet_soc = float(
                     int(max(0.0, current_soc_pct - 2.0) // soc_step) * soc_step
@@ -1731,6 +1822,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "offpeak_charge_mode": offpeak_charge_mode,
                 "target_import_kw": target_imp_kw,
                 "gentle_battery_charge_kw": batt_ac_kw_planned,
             }
@@ -1738,18 +1830,26 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             already_at_target = current_soc_pct >= (snapped_target_soc - 0.5)
             intent_type = (
                 InverterIntentType.HOLD_BATTERY
-                if ((in_balancing_hold or not dp_wants_offpeak_charge) and already_at_target)
+                if ((in_balancing_hold or in_finish_hold or not dp_block_has_charge) and already_at_target)
                 else InverterIntentType.FORCE_CHARGE
             )
-            summary = (
-                f"On-Grid, off-peak balancing hold at {snapped_target_soc}%{until_end_suffix}."
-                if in_balancing_hold
-                else (
-                    f"On-Grid, off-peak holding/charging to {snapped_target_soc}%{until_end_suffix} (EV active {ev_power_kw:.1f} kW)."
-                    if is_ev_actively_charging
-                    else f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%{until_end_suffix}."
-                )
-            )
+            ev_note = f" (EV active {ev_power_kw:.1f} kW)" if is_ev_actively_charging else ""
+            if in_balancing_hold:
+                summary = f"On-Grid, off-peak 100% balancing hold at {snapped_target_soc}%{until_end_suffix}."
+                mode_lbl = "Off-Peak 100% Balance Hold"
+            elif in_finish_hold:
+                summary = f"On-Grid, off-peak target reached at {snapped_target_soc}% (holding{until_end_suffix})."
+                mode_lbl = "Off-Peak Target Hold"
+            elif jit_active_charge:
+                summary = f"On-Grid, JIT off-peak charging to {snapped_target_soc}% by {bulk_end_label}{ev_note}."
+                mode_lbl = "JIT Off-Peak Charge"
+            elif is_ev_actively_charging:
+                summary = f"On-Grid, off-peak holding/charging to {snapped_target_soc}%{until_end_suffix}{ev_note}."
+                mode_lbl = "Scheduled Charge"
+            else:
+                summary = f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%{until_end_suffix}."
+                mode_lbl = "Scheduled Charge"
+
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
@@ -1769,10 +1869,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
-                "export_mode": "Off-Peak Balancing Hold" if in_balancing_hold else "Scheduled Charge",
+                "export_mode": mode_lbl,
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+                "offpeak_charge_mode": offpeak_charge_mode,
                 "battery_temp_c": round(batt_temp_c, 1),
                 "battery_temp_measured": batt_temp_measured,
                 "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),

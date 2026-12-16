@@ -306,6 +306,22 @@ SOLCAST_AUTO_SPREAD_SPAN = 0.60
 SOLCAST_AUTO_MAX_P10_WEIGHT = 0.75
 
 
+def resolve_offpeak_charge_mode(controls: dict[str, Any]) -> str:
+    """Resolve active off-peak charging strategy: 'gentle', 'jit', or 'full'.
+
+    Honors the mutually-exclusive offpeak_charge_mode select while staying
+    backwards-compatible with legacy automations/tests toggling gentle_offpeak_charging.
+    """
+    raw = str(controls.get("offpeak_charge_mode") or "").strip().lower()
+    if "just-in-time" in raw or "jit" in raw or "late" in raw:
+        return "jit"
+    if "full" in raw or "immediate" in raw:
+        return "full"
+    if not bool(controls.get("gentle_offpeak_charging", True)):
+        return "full"
+    return "gentle"
+
+
 def resolve_solcast_estimate_key(raw_mode: Any) -> str:
     """Map UI Solar Forecast Estimate selection to the matching Solcast band or auto blend."""
     txt = str(raw_mode or "").strip().lower()
