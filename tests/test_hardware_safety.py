@@ -3898,3 +3898,135 @@ async def test_ev_and_flexibility_accept_timezone_aware_datetimes_without_typeer
     assert active_hh.session_subtype == "happy_hour"
     payload = get_flexibility_payload(coord, now=aware_utc)
     assert payload["upcoming_count"] >= 0
+
+
+# =============================================================================
+# 20. V0.8.0-BETA.13: CRASH-PROOF CONTROL PERSISTENCE & EV AUTO-START GUARD
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_persisted_controls_survive_unavailable_ha_restore_state(fake_hass: Any) -> None:
+    """Switches, numbers, and selects restore from GridIQStorage even if HA saved 'unavailable' after crash."""
+    import asyncio
+    from types import SimpleNamespace
+    from custom_components.gridiq.const import OFFPEAK_MODE_JIT
+    from custom_components.gridiq.number import NUMBERS, GridIQNumber
+    from custom_components.gridiq.select import SELECTS, GridIQSelect
+    from custom_components.gridiq.switch import SWITCHES, GridIQSwitch
+
+    coord = _make_coordinator(fake_hass, {})
+    unavail = SimpleNamespace(state="unavailable")
+
+    # 1. User changes a number (Free Energy Import Cap = 16.0), switch (Peak Top-Up = True),
+    #    and select (Off-Peak Charge Mode = Just-In-Time)
+    cap_desc = next(d for d in NUMBERS if d.key == "free_energy_import_cap")
+    topup_desc = next(d for d in SWITCHES if d.key == "peak_arbitrage_topup")
+    op_desc = next(d for d in SELECTS if d.key == "offpeak_charge_mode")
+
+    num_ent = GridIQNumber(coord, cap_desc)
+    num_ent.hass = fake_hass
+    num_ent.async_write_ha_state = lambda: None
+    await num_ent.async_set_native_value(16.0)
+
+    sw_ent = GridIQSwitch(coord, topup_desc)
+    sw_ent.hass = fake_hass
+    sw_ent.async_write_ha_state = lambda: None
+    await sw_ent.async_turn_on()
+
+    sel_ent = GridIQSelect(coord, op_desc)
+    sel_ent.hass = fake_hass
+    sel_ent.async_write_ha_state = lambda: None
+    await sel_ent.async_select_option(OFFPEAK_MODE_JIT)
+
+    # Confirm persisted in storage
+    assert coord.storage.get_persisted_control("free_energy_cap") == 16.0
+    assert coord.storage.get_persisted_control("peak_arbitrage_topup") is True
+    assert coord.storage.get_persisted_control("offpeak_charge_mode") == OFFPEAK_MODE_JIT
+
+    # 2. Simulate HA restart after a startup crash where HA RestoreEntity only returns "unavailable"
+    coord2 = _make_coordinator(fake_hass, {})
+    coord2.storage.data["persisted_controls"] = dict(coord.storage.data["persisted_controls"])
+
+    num2 = GridIQNumber(coord2, cap_desc)
+    num2.async_get_last_state = lambda: asyncio.sleep(0, result=unavail)
+    await num2.async_added_to_hass()
+    assert num2.native_value == 16.0
+    assert coord2.controls["free_energy_cap"] == 16.0
+
+    sw2 = GridIQSwitch(coord2, topup_desc)
+    sw2.async_get_last_state = lambda: asyncio.sleep(0, result=unavail)
+    await sw2.async_added_to_hass()
+    assert sw2.is_on is True
+    assert coord2.controls["peak_arbitrage_topup"] is True
+
+    sel2 = GridIQSelect(coord2, op_desc)
+    sel2.async_get_last_state = lambda: asyncio.sleep(0, result=unavail)
+    await sel2.async_added_to_hass()
+    assert sel2.current_option == OFFPEAK_MODE_JIT
+    assert coord2.controls["offpeak_charge_mode"] == OFFPEAK_MODE_JIT
+    assert coord2.controls["gentle_offpeak_charging"] is False
+
+
+@pytest.mark.asyncio
+async def test_switch_unavailable_last_state_never_flips_default_on_switch_off(
+    fake_hass: Any,
+) -> None:
+    """When storage has no entry yet, an 'unavailable' RestoreEntity state preserves default_on=True."""
+    import asyncio
+    from types import SimpleNamespace
+    from custom_components.gridiq.switch import SWITCHES, GridIQSwitch
+
+    coord = _make_coordinator(fake_hass, {})
+    ev_auto_desc = next(d for d in SWITCHES if d.key == "ev_automation_enable")
+    assert ev_auto_desc.default_on is True
+
+    sw = GridIQSwitch(coord, ev_auto_desc)
+    sw.async_get_last_state = lambda: asyncio.sleep(0, result=SimpleNamespace(state="unavailable"))
+    await sw.async_added_to_hass()
+    assert sw.is_on is True
+    assert coord.controls["ev_automation_enable"] is True
+
+
+@pytest.mark.asyncio
+async def test_first_upgrade_migrates_valid_restore_state_into_storage(fake_hass: Any) -> None:
+    """On first boot after upgrade, valid RestoreEntity states migrate into persisted_controls."""
+    import asyncio
+    from types import SimpleNamespace
+    from custom_components.gridiq.number import NUMBERS, GridIQNumber
+
+    coord = _make_coordinator(fake_hass, {})
+    dwell_desc = next(d for d in NUMBERS if d.key == "high_soc_dwell_penalty")
+    num = GridIQNumber(coord, dwell_desc)
+    num.async_get_last_state = lambda: asyncio.sleep(0, result=SimpleNamespace(state="0.15"))
+    await num.async_added_to_hass()
+
+    assert num.native_value == 0.15
+    assert coord.storage.get_persisted_control("high_soc_dwell_penalty") == 0.15
+    assert coord._controls_migration_dirty is True
+
+
+def test_ev_unexpected_power_start_immediately_schedules_ev_controller(fake_hass: Any) -> None:
+    """When EV begins drawing power unexpectedly (e.g. hardware AutoStart), EV controller runs immediately."""
+    from custom_components.gridiq.const import CONF_ENABLE_EV, CONF_EV_POWER
+
+    fake_hass.states.set("sensor.evcs_pwr", "22000", {"unit_of_measurement": "W"})
+    coord = _make_coordinator(
+        fake_hass, {CONF_ENABLE_EV: True, CONF_EV_POWER: "sensor.evcs_pwr"}
+    )
+    coord.controls["dispatcher_enable"] = True
+
+    coro_names: list[str] = []
+    orig_create = fake_hass.async_create_task
+
+    def _capture(coro: Any) -> Any:
+        coro_names.append(getattr(coro, "__name__", str(coro)))
+        coro.close()
+        return None
+
+    fake_hass.async_create_task = _capture
+    coord._handle_ev_power_trigger(None)
+    fake_hass.async_create_task = orig_create
+
+    assert "async_run_ev_controller" in coro_names
+    assert "async_run_dispatcher" in coro_names

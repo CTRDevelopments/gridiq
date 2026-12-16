@@ -254,10 +254,80 @@ def _install_ha_stubs_if_needed() -> None:
     fe_mod.add_extra_js_url = lambda *a, **kw: None
     http_mod = types.ModuleType("homeassistant.components.http")
     http_mod.StaticPathConfig = lambda *a, **kw: None
+    comp_mod.__path__ = []  # mark as package
+
+    @dataclass(frozen=True, kw_only=True)
+    class _BaseEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+        entity_category: Any = None
+        device_class: Any = None
+        native_unit_of_measurement: str | None = None
+        native_min_value: float | None = None
+        native_max_value: float | None = None
+        native_step: float | None = None
+        mode: Any = None
+        options: list[str] | None = None
+
+    class _BaseEntity:
+        _attr_native_value: float | None = None
+        _attr_is_on: bool | None = None
+
+        @property
+        def native_min_value(self) -> float | None:
+            return getattr(self.entity_description, "native_min_value", None)
+
+        @property
+        def native_max_value(self) -> float | None:
+            return getattr(self.entity_description, "native_max_value", None)
+
+        @property
+        def native_value(self) -> float | None:
+            return self._attr_native_value
+
+        @property
+        def is_on(self) -> bool | None:
+            return self._attr_is_on
+
+        async def async_added_to_hass(self) -> None:
+            return None
+
+        def async_write_ha_state(self) -> None:
+            return None
+
+    class RestoreEntity:
+        async def async_get_last_state(self) -> Any:
+            return None
+
+    num_mod = types.ModuleType("homeassistant.components.number")
+    num_mod.NumberEntity = _BaseEntity
+    num_mod.NumberEntityDescription = _BaseEntityDescription
+    num_mod.NumberMode = types.SimpleNamespace(AUTO="auto", BOX="box", SLIDER="slider")
+
+    sw_mod = types.ModuleType("homeassistant.components.switch")
+    sw_mod.SwitchEntity = _BaseEntity
+    sw_mod.SwitchEntityDescription = _BaseEntityDescription
+
+    sel_mod = types.ModuleType("homeassistant.components.select")
+    sel_mod.SelectEntity = _BaseEntity
+    sel_mod.SelectEntityDescription = _BaseEntityDescription
+
+    rs_mod = types.ModuleType("homeassistant.helpers.restore_state")
+    rs_mod.RestoreEntity = RestoreEntity
+
+    ep_mod = types.ModuleType("homeassistant.helpers.entity_platform")
+    ep_mod.AddEntitiesCallback = Any
+
     sys.modules["homeassistant.components"] = comp_mod
     sys.modules["homeassistant.components.websocket_api"] = ws_mod
     sys.modules["homeassistant.components.frontend"] = fe_mod
     sys.modules["homeassistant.components.http"] = http_mod
+    sys.modules["homeassistant.components.number"] = num_mod
+    sys.modules["homeassistant.components.switch"] = sw_mod
+    sys.modules["homeassistant.components.select"] = sel_mod
+    sys.modules["homeassistant.helpers.restore_state"] = rs_mod
+    sys.modules["homeassistant.helpers.entity_platform"] = ep_mod
 
     # homeassistant.helpers.*
     helpers_mod = types.ModuleType("homeassistant.helpers")
@@ -348,6 +418,17 @@ def _install_ha_stubs_if_needed() -> None:
             self.data = data
 
     duc_mod.DataUpdateCoordinator = DataUpdateCoordinator
+    class CoordinatorEntity:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return cls
+
+        def __init__(self, coordinator: Any) -> None:
+            self.coordinator = coordinator
+
+        async def async_added_to_hass(self) -> None:
+            return None
+
+    duc_mod.CoordinatorEntity = CoordinatorEntity
     sys.modules["homeassistant.helpers.update_coordinator"] = duc_mod
 
     sel_mod = types.ModuleType("homeassistant.helpers.selector")

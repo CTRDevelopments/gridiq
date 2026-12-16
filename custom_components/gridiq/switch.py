@@ -8,7 +8,7 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_ON
+from homeassistant.const import STATE_OFF, STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
@@ -282,7 +282,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
                 return
             last_state = await self.async_get_last_state()
-            if last_state is not None:
+            if last_state is not None and last_state.state in (STATE_ON, STATE_OFF):
                 self._attr_is_on = last_state.state == STATE_ON
                 self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
                 if not self._attr_is_on:
@@ -297,10 +297,21 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                     await self.coordinator.storage.async_save()
             return
 
-        last_state = await self.async_get_last_state()
-        if last_state is not None:
-            self._attr_is_on = last_state.state == STATE_ON
-        self.coordinator.controls[self.entity_description.control_key] = self._attr_is_on
+        ctrl_key = self.entity_description.control_key
+        storage = self.coordinator.storage
+        if (
+            self.entity_description.key != "thermal_calibration_active"
+            and storage.has_persisted_control(ctrl_key)
+        ):
+            self._attr_is_on = bool(storage.get_persisted_control(ctrl_key))
+        else:
+            last_state = await self.async_get_last_state()
+            if last_state is not None and last_state.state in (STATE_ON, STATE_OFF):
+                self._attr_is_on = last_state.state == STATE_ON
+                if self.entity_description.key not in ("thermal_calibration_active", "ev_display_control"):
+                    storage.set_persisted_control(ctrl_key, self._attr_is_on)
+                    self.coordinator._controls_migration_dirty = True
+        self.coordinator.controls[ctrl_key] = self._attr_is_on
 
     async def _async_apply_post_toggle(self) -> None:
         """Run downstream billing, planner, simulation, and dispatch hooks."""
@@ -336,12 +347,17 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await self.coordinator.storage.async_save()
         elif self.entity_description.key == "gentle_offpeak_charging":
             self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
+            self.coordinator.storage.set_persisted_control("offpeak_charge_mode", OFFPEAK_MODE_GENTLE)
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
         ):
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
+
+        if self.entity_description.key not in ("dispatcher", "thermal_calibration_active", "ev_display_control"):
+            self.coordinator.storage.set_persisted_control(self.entity_description.control_key, True)
+            await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
 
@@ -373,6 +389,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await self.coordinator.storage.async_save()
         elif self.entity_description.key == "gentle_offpeak_charging":
             self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_FULL
+            self.coordinator.storage.set_persisted_control("offpeak_charge_mode", OFFPEAK_MODE_FULL)
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
@@ -386,6 +403,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
             self.coordinator.controls["ev_display_control"] = True
+
+        if self.entity_description.key not in ("dispatcher", "thermal_calibration_active", "ev_display_control"):
+            self.coordinator.storage.set_persisted_control(self.entity_description.control_key, False)
+            await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
 

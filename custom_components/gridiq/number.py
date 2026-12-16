@@ -565,25 +565,43 @@ class GridIQNumber(CoordinatorEntity[GridIQCoordinator], NumberEntity, RestoreEn
         )
 
     async def async_added_to_hass(self) -> None:
-        """Restore previous numeric value on Home Assistant restart."""
+        """Restore previous numeric value (GridIQStorage first, then HA RestoreEntity)."""
         await super().async_added_to_hass()
-        last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state not in ("unknown", "unavailable"):
+        ctrl_key = self.entity_description.control_key
+        storage = self.coordinator.storage
+        if storage.has_persisted_control(ctrl_key):
             try:
-                self._attr_native_value = float(last_state.state)
+                val = float(storage.get_persisted_control(ctrl_key))
+                if self.native_min_value is not None:
+                    val = max(float(self.native_min_value), val)
+                if self.native_max_value is not None:
+                    val = min(float(self.native_max_value), val)
+                self._attr_native_value = val
             except (ValueError, TypeError):
                 pass
-        self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
+        else:
+            last_state = await self.async_get_last_state()
+            if last_state is not None and last_state.state not in ("unknown", "unavailable"):
+                try:
+                    val = float(last_state.state)
+                    self._attr_native_value = val
+                    storage.set_persisted_control(ctrl_key, val)
+                    self.coordinator._controls_migration_dirty = True
+                except (ValueError, TypeError):
+                    pass
+        self.coordinator.controls[ctrl_key] = self._attr_native_value
 
     async def async_set_native_value(self, value: float) -> None:
-        """Update numeric value and notify coordinator."""
+        """Update numeric value, persist to GridIQStorage, and notify coordinator."""
+        ctrl_key = self.entity_description.control_key
         self._attr_native_value = float(value)
-        self.coordinator.controls[self.entity_description.control_key] = self._attr_native_value
+        self.coordinator.controls[ctrl_key] = self._attr_native_value
+        self.coordinator.storage.set_persisted_control(ctrl_key, self._attr_native_value)
 
         if self.entity_description.key == "end_of_day_min_soc":
             inv_base = self.coordinator.storage.get_inverter_baseline()
             inv_base["user_min_soc_explicit"] = True
-            await self.coordinator.storage.async_save()
+        await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
         desc = self.entity_description

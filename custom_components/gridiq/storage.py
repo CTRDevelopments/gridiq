@@ -136,6 +136,8 @@ def _default_data() -> dict[str, Any]:
         },
         # Persisted Stop / Safe Park state so restarts never overwrite manual overrides
         "dispatch_state": _default_dispatch_state(),
+        # Persisted dashboard control values (numbers, switches, selects) immune to HA restore resets
+        "persisted_controls": {},
         # Persisted original hardware settings captured before GridIQ's first write
         "hardware_baselines": {
             "inverter": _default_inverter_baseline(),
@@ -168,6 +170,8 @@ class GridIQStorage:
         if isinstance(defaults.get("dispatch_state"), dict):
             ds.update(defaults["dispatch_state"])
         defaults["dispatch_state"] = ds
+        if not isinstance(defaults.get("persisted_controls"), dict):
+            defaults["persisted_controls"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -198,6 +202,26 @@ class GridIQStorage:
     # -------------------------------------------------------------------------
     # PERSISTED DISPATCH STATE, HARDWARE BASELINES & CALIBRATION SNAPSHOTS
     # -------------------------------------------------------------------------
+    def get_persisted_controls(self) -> dict[str, Any]:
+        """Return dictionary of persisted dashboard control values."""
+        raw = self.data.get("persisted_controls")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["persisted_controls"] = raw
+        return raw
+
+    def has_persisted_control(self, key: str) -> bool:
+        """Return True if a control key has been explicitly persisted."""
+        return key in self.get_persisted_controls()
+
+    def get_persisted_control(self, key: str, default: Any = None) -> Any:
+        """Return a single persisted control value, or default if absent."""
+        return self.get_persisted_controls().get(key, default)
+
+    def set_persisted_control(self, key: str, value: Any) -> None:
+        """Store a single control value in memory (call async_save to flush)."""
+        self.get_persisted_controls()[key] = value
+
     def get_dispatch_state(self) -> dict[str, Any]:
         """Return persisted dispatcher operating mode and kill-switch park state."""
         raw = self.data.get("dispatch_state")

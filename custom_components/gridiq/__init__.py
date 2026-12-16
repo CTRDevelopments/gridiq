@@ -1014,6 +1014,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    if getattr(coordinator, "_controls_migration_dirty", False):
+        coordinator._controls_migration_dirty = False
+        await storage.async_save()
     try:
         await coordinator.async_config_entry_first_refresh()
     except Exception:

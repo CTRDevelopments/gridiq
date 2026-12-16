@@ -364,13 +364,26 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
                 self._apply_heatpump_profile_specs(self._fallback_option)
                 return
 
-        last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state in opts:
-            self._fallback_option = last_state.state
-        elif self._fallback_option not in opts and opts:
-            self._fallback_option = opts[0]
+        ctrl_key = self.entity_description.control_key
+        storage = self.coordinator.storage
+        non_persisted_selects = ("inverter_grid_mode", "battery_min_soc", "tariff_strategy", "heatpump_model")
+        if self.entity_description.key not in non_persisted_selects and storage.has_persisted_control(ctrl_key):
+            saved_opt = str(storage.get_persisted_control(ctrl_key) or "")
+            if saved_opt in opts:
+                self._fallback_option = saved_opt
+            elif self._fallback_option not in opts and opts:
+                self._fallback_option = opts[0]
+        else:
+            last_state = await self.async_get_last_state()
+            if last_state is not None and last_state.state in opts:
+                self._fallback_option = last_state.state
+                if self.entity_description.key not in non_persisted_selects:
+                    storage.set_persisted_control(ctrl_key, self._fallback_option)
+                    self.coordinator._controls_migration_dirty = True
+            elif self._fallback_option not in opts and opts:
+                self._fallback_option = opts[0]
 
-        self.coordinator.controls[self.entity_description.control_key] = (
+        self.coordinator.controls[ctrl_key] = (
             self._fallback_option
         )
         if self.entity_description.key == "offpeak_charge_mode":
@@ -408,12 +421,16 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
                 )
             await self.coordinator.storage.async_save()
 
+        if self.entity_description.key not in ("ess_mode", "inverter_grid_mode", "battery_min_soc", "tariff_strategy", "heatpump_model"):
+            self.coordinator.storage.set_persisted_control(self.entity_description.control_key, option)
+            if self.entity_description.key == "offpeak_charge_mode":
+                self.coordinator.controls["gentle_offpeak_charging"] = (option == OFFPEAK_MODE_GENTLE)
+                self.coordinator.storage.set_persisted_control("gentle_offpeak_charging", option == OFFPEAK_MODE_GENTLE)
+            await self.coordinator.storage.async_save()
+
         self.async_write_ha_state()
 
         if self.entity_description.key == "offpeak_charge_mode":
-            self.coordinator.controls["gentle_offpeak_charging"] = (
-                option == OFFPEAK_MODE_GENTLE
-            )
             await self.coordinator.async_run_tariff_simulation()
             await self.coordinator.async_run_dispatcher()
             return

@@ -50,6 +50,7 @@ from .const import (
     CONF_EV2_PLUGGED_ENTITY,
     CONF_EV2_SOC_ENTITY,
     CONF_EV2_TRACKER_ENTITY,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_DISPLAY_CONTROL_SENSOR,
     CONF_EV_POWER,
     CONF_EV_STATUS_ENTITY,
@@ -264,6 +265,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_power_active: bool = False
         self._ev_last_power_kw: float = 0.0
         self._ev_last_power_dispatch_ts: datetime.datetime | None = None
+        self._controls_migration_dirty: bool = False
 
         # Shared Free Energy session grid-import baseline (covers house battery + EV together)
         self._free_session_key: str | None = None
@@ -1291,6 +1293,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 eid
                 for eid in (
                     self.get_entity_id(CONF_EV_STATUS_ENTITY),
+                    self.get_entity_id(CONF_EV_CHARGE_SWITCH_ENTITY),
                     self.get_entity_id(CONF_EV_DISPLAY_CONTROL_SENSOR),
                     self.get_entity_id(CONF_EV1_PLUGGED_ENTITY),
                     self.get_entity_id(CONF_EV2_PLUGGED_ENTITY),
@@ -1550,6 +1553,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._ev_last_power_active = is_active
             self._ev_last_power_kw = ev_kw
             self._ev_last_power_dispatch_ts = now_utc
+            if toggled and is_active and self.ev_enabled:
+                self.hass.async_create_task(self.async_run_ev_controller())
             if self.controls.get("dispatcher_enable", True):
                 self.hass.async_create_task(self.async_run_dispatcher())
 
