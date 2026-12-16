@@ -648,7 +648,9 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         _parse_supplier_dispatches(coordinator)
     )
     in_offpeak = _is_in_offpeak_window(coordinator, now_local)
-    active_flex_up = get_active_power_up_event(coordinator, now=now_local)
+    active_flex_up = get_active_power_up_event(
+        coordinator, now=now_local.replace(tzinfo=None, microsecond=0)
+    )
     free_cal_eid = coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR)
     free_energy_active = bool(
         active_flex_up is not None

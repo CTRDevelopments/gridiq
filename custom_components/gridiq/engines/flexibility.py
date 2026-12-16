@@ -85,6 +85,7 @@ class FlexibilityEvent:
 
     def to_dict(self, now: datetime.datetime) -> dict[str, Any]:
         """Serialize for WebSocket / Lovelace dashboard display."""
+        now = _normalize_local_naive(now)
         if self.start <= now < self.end:
             status = "active"
         elif now >= self.end:
@@ -162,6 +163,21 @@ class FlexibilityEvent:
             "happy_hour_token_eligible": bool(self.happy_hour_token_eligible),
             "profitability_summary": self.profitability_summary,
         }
+
+
+def _normalize_local_naive(now: datetime.datetime | None) -> datetime.datetime:
+    """Return a local offset-naive datetime regardless of whether caller passed aware, naive, or None."""
+    if now is None:
+        return dt_util.now().replace(tzinfo=None, microsecond=0)
+    if now.tzinfo is not None:
+        as_local = getattr(dt_util, "as_local", None)
+        if callable(as_local):
+            try:
+                now = as_local(now)
+            except Exception:  # noqa: BLE001
+                pass
+        return now.replace(tzinfo=None, microsecond=0)
+    return now.replace(microsecond=0)
 
 
 def _safe_float(val: Any) -> float | None:
@@ -342,6 +358,7 @@ def _parse_axle_payload(
     default_bonus_p: float,
     now: datetime.datetime,
 ) -> FlexibilityEvent | None:
+    now = _normalize_local_naive(now)
     if not isinstance(payload, dict) or not payload:
         return None
     if _is_axle_opted_out(payload):
@@ -472,6 +489,7 @@ def _collect_octopus_direction_events(
     now: datetime.datetime,
     default_bonus_p: float,
 ) -> list[FlexibilityEvent]:
+    now = _normalize_local_naive(now)
     cal_eid = coordinator.get_entity_id(cal_conf_key)
     events_by_span: dict[tuple[datetime.datetime, datetime.datetime], FlexibilityEvent] = {}
     joined_spans: set[tuple[datetime.datetime, datetime.datetime]] = set()
@@ -793,8 +811,7 @@ def collect_all_flexibility_events(
     now: datetime.datetime | None = None,
 ) -> list[FlexibilityEvent]:
     """Collect all Octopus Power Up/Down, Calendar, and Axle VPP events with baseline-aware overlap guard."""
-    if now is None:
-        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now = _normalize_local_naive(now)
 
     default_bonus_p = _get_default_bonus_p(coordinator)
     axle_events: list[FlexibilityEvent] = []
@@ -915,6 +932,7 @@ def get_effective_flexibility_events(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
 ) -> list[FlexibilityEvent]:
+    now = _normalize_local_naive(now)
     return [
         ev
         for ev in collect_all_flexibility_events(coordinator, now=now)
@@ -926,8 +944,7 @@ def get_active_vpp_yield_event(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
 ) -> FlexibilityEvent | None:
-    if now is None:
-        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now = _normalize_local_naive(now)
     pre = datetime.timedelta(minutes=VPP_YIELD_PRE_BUFFER_MIN)
     post = datetime.timedelta(minutes=VPP_YIELD_POST_BUFFER_MIN)
     for ev in get_effective_flexibility_events(coordinator, now=now):
@@ -941,8 +958,7 @@ def get_active_power_down_event(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
 ) -> FlexibilityEvent | None:
-    if now is None:
-        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now = _normalize_local_naive(now)
     for ev in get_effective_flexibility_events(coordinator, now=now):
         if ev.direction == "power_down" and ev.dispatch_mode == AXLE_MODE_SELF_DISPATCH:
             if ev.start <= now < ev.end:
@@ -954,8 +970,7 @@ def get_active_power_up_event(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
 ) -> FlexibilityEvent | None:
-    if now is None:
-        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now = _normalize_local_naive(now)
     for ev in get_effective_flexibility_events(coordinator, now=now):
         if ev.direction == "power_up" and ev.dispatch_mode == AXLE_MODE_SELF_DISPATCH:
             if ev.start <= now < ev.end:
@@ -1089,8 +1104,7 @@ def get_flexibility_payload(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
 ) -> dict[str, Any]:
-    if now is None:
-        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    now = _normalize_local_naive(now)
 
     cfg = coordinator.config
     events = collect_all_flexibility_events(coordinator, now=now)

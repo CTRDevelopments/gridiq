@@ -3810,3 +3810,91 @@ def test_ev_card_omits_duplicate_free_energy_cap_slider_kept_only_on_energy_card
     assert "Shared Free Energy Cap Reached" in ev_js
     assert 'data-slider="free_energy_cap"' in en_js
     assert "Automatically uncapped during Octopus Power Up sessions" in en_js
+
+
+# =============================================================================
+# 19. V0.8.0-BETA.12: TIMEZONE-AWARE dt_util.now() HOTFIX FOR EV + FLEXIBILITY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_ev_and_flexibility_accept_timezone_aware_datetimes_without_typeerror(
+    fake_hass: Any,
+) -> None:
+    """Real HA dt_util.now() returns offset-aware datetimes; EV & flexibility must never raise TypeError."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_FREE_ENERGY_CALENDAR,
+        EV_BACKEND_GENERIC,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+    from custom_components.gridiq.engines.flexibility import (
+        get_active_power_down_event,
+        get_active_power_up_event,
+        get_flexibility_payload,
+    )
+
+    cfg = {
+        CONF_ENABLE_EV: True,
+        CONF_EV_CHARGER_BACKEND: EV_BACKEND_GENERIC,
+        CONF_EV_POWER: "sensor.ev_pwr",
+        CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+        CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+        CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+        CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_up",
+    }
+    fake_hass.states.set("sensor.ev_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.ev_status", "Disconnected")
+    fake_hass.states.set("switch.ev_charge", "off")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set(
+        "calendar.octopus_energy_a_12345_octoplus_power_up",
+        "off",
+        {
+            "start_time": "2026-12-19 11:00:00",
+            "end_time": "2026-12-19 12:00:00",
+            "message": "Octopus Happy Hour",
+        },
+    )
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        "2026-12-16T07:45:00+00:00",
+        {
+            "events": [
+                {
+                    "code": None,
+                    "event_type": "WEEKEND_HAPPY_HOUR",
+                    "start": "2026-12-19T11:00:00+00:00",
+                    "end": "2026-12-19T12:00:00+00:00",
+                }
+            ]
+        },
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    aware_utc = datetime.datetime(2026, 12, 16, 7, 49, 0, tzinfo=datetime.timezone.utc)
+    aware_hh = datetime.datetime(
+        2026, 12, 19, 11, 15, 0, tzinfo=datetime.timezone.utc
+    )
+
+    # 1. Startup EV controller run with offset-aware dt_util.now() must succeed cleanly
+    with patch.object(dt_util, "now", return_value=aware_utc):
+        attrs = await async_run_ev_controller(coord)
+    assert attrs["ev_automation_enabled"] is True
+
+    # 2. Direct flexibility entry points with offset-aware `now` must normalize cleanly
+    assert get_active_power_up_event(coord, now=aware_utc) is None
+    assert get_active_power_down_event(coord, now=aware_utc) is None
+    active_hh = get_active_power_up_event(coord, now=aware_hh)
+    assert active_hh is not None
+    assert active_hh.session_subtype == "happy_hour"
+    payload = get_flexibility_payload(coord, now=aware_utc)
+    assert payload["upcoming_count"] >= 0
