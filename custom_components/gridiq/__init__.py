@@ -121,6 +121,13 @@ from .engines.flexibility import (
     get_flexibility_payload,
 )
 from .engines.load_forecaster import get_load_learning_payload
+from .engines.solar_damping import get_solar_damping_payload
+from .engines.what_if import (
+    async_apply_safe_strategy,
+    async_optimize_daily_strategy,
+    async_run_what_if,
+    get_what_if_defaults,
+)
 from .engines.heatpump_profiles import get_profile_summary
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
@@ -239,6 +246,8 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "smart_load_forecaster": "smart_load_forecaster",
     "load_forecast_scaling": "load_forecast_scaling",
     "load_drift_cap": "load_drift_cap",
+    "daily_auto_optimize_strategy": "daily_auto_optimize_strategy",
+    "strategy_appetite_pct": "strategy_appetite_pct",
     "solcast_api_write": "damping_write_enable",
     "flex_auto_join_octoplus": "flex_auto_join_octoplus",
     "hp_battery_quarantine": "hp_quarantine",
@@ -683,6 +692,8 @@ def _ws_get_config(
             },
             "flexibility": get_flexibility_payload(coordinator),
             "load_learning": get_load_learning_payload(coordinator),
+            "solar_damping": get_solar_damping_payload(coordinator),
+            "what_if_defaults": get_what_if_defaults(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -696,6 +707,93 @@ def _ws_get_config(
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_solar_damping",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_solar_damping(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return 2D Solar Damping + Option B 3D Sky Obstruction Map payload."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    connection.send_result(msg["id"], get_solar_damping_payload(coordinator))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/run_what_if",
+        vol.Optional("entry_id"): str,
+        vol.Optional("overrides", default={}): dict,
+    }
+)
+@websocket_api.async_response
+async def _ws_run_what_if(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Run stateless 48h What-If DP comparison without mutating live settings or hardware."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_run_what_if(coordinator, dict(msg.get("overrides") or {}))
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/optimize_strategy",
+        vol.Optional("entry_id"): str,
+        vol.Optional("appetite_pct"): vol.Coerce(float),
+        vol.Optional("apply_changes", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_optimize_strategy(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Evaluate tactical strategies across Expected + P10 Stress forecasts and longevity KPIs."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_optimize_daily_strategy(
+        coordinator,
+        appetite_pct=msg.get("appetite_pct"),
+        apply_changes=bool(msg.get("apply_changes", False)),
+    )
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/apply_what_if_strategy",
+        vol.Optional("entry_id"): str,
+        vol.Required("strategy"): dict,
+    }
+)
+@websocket_api.async_response
+async def _ws_apply_what_if_strategy(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Promote allowlisted safe strategy knobs from What-If Sandbox to live controls."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_apply_safe_strategy(coordinator, dict(msg.get("strategy") or {}))
+    connection.send_result(msg["id"], res)
 
 
 @websocket_api.websocket_command(
@@ -1032,6 +1130,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, _ws_get_tariff_plans)
         websocket_api.async_register_command(hass, _ws_get_battery_learning)
         websocket_api.async_register_command(hass, _ws_get_load_learning)
+        websocket_api.async_register_command(hass, _ws_get_solar_damping)
+        websocket_api.async_register_command(hass, _ws_run_what_if)
+        websocket_api.async_register_command(hass, _ws_optimize_strategy)
+        websocket_api.async_register_command(hass, _ws_apply_what_if_strategy)
         websocket_api.async_register_command(hass, _ws_get_flexibility)
         websocket_api.async_register_command(hass, _ws_join_flexibility_event)
         websocket_api.async_register_command(hass, _ws_get_adapter_events)

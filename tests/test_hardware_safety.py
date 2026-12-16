@@ -4224,3 +4224,168 @@ def test_load_learning_payload_3d_surface_and_frontend_accordion_wiring(fake_has
     assert "_buildLoadSurface3DSvg" in js_en
     assert "_buildLoadCurves2DSvg" in js_en
     assert "data-load-surf-drag" in js_en
+
+
+# =============================================================================
+# 22. V0.8.0-BETA.15: 3D SKY OBSTRUCTION MAP, 48H WHAT-IF SANDBOX & DAILY KPI AUTO-OPTIMIZER
+# =============================================================================
+
+
+def test_solar_damping_option_b_3d_sky_map_projects_shading_and_tracks_ha_sun(
+    fake_hass: Any,
+) -> None:
+    """Option B sky map seeds day-1 horizon shading, tracks HA sun.sun, and records observed cells."""
+    from custom_components.gridiq.engines.solar_damping import (
+        _record_sky_grid_observation,
+        get_solar_damping_payload,
+    )
+
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 152.0, "elevation": 13.5})
+    coord = _make_coordinator(fake_hass, {})
+    factors = [1.0] * 24
+    factors[10] = 0.45  # Morning obstruction
+    coord.storage.data["solar_damping_factors"] = factors
+
+    now = datetime.datetime(2026, 12, 16, 10, 30, 0)
+    _record_sky_grid_observation(coord, now, actual_hour_kwh=0.9, forecast_hour_kwh=2.0)
+
+    payload = get_solar_damping_payload(coord, now=now)
+    sky = payload["sky_map"]
+    assert len(sky["grid"]) == 7
+    assert len(sky["grid"][0]) == 12
+    assert sky["observed_cells"] == 1
+    assert sky["live_sun"]["from_ha"] is True
+    assert sky["live_sun"]["az"] == 152.0
+    assert sky["live_sun"]["el"] == 13.5
+    assert sky["live_sun"]["trans"] == 0.45
+    assert len(sky["today_arc"]) >= 5
+
+
+@pytest.mark.asyncio
+async def test_what_if_sandbox_is_completely_stateless_and_computes_no_battery_counterfactual(
+    fake_hass: Any,
+) -> None:
+    """What-If DP runs in memory without mutating live controls or storage and reports explicit diffs."""
+    from custom_components.gridiq.const import OFFPEAK_MODE_GENTLE, OFFPEAK_MODE_JIT
+    from custom_components.gridiq.engines.what_if import async_run_what_if
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["max_export_rate"] = 10.0
+    coord.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
+    coord.controls["high_soc_dwell_penalty"] = 0.05
+    orig_controls = dict(coord.controls)
+
+    res = await async_run_what_if(
+        coord,
+        overrides={
+            "battery_capacity": 140.0,  # Hypothetical hardware
+            "max_export_rate": 0.0,  # Hypothetical DNO
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,  # Safe strategy
+            "high_soc_dwell_penalty": 0.15,  # Safe strategy
+            "spike_replay_65p": True,  # Hypothetical stress
+        },
+        now=datetime.datetime(2026, 12, 16, 12, 0, 0),
+    )
+
+    # Zero mutation of live controls!
+    assert coord.controls == orig_controls
+    assert res["sandbox"] is True
+    assert len(res["live"]["soc_96"]) == 96
+    assert len(res["what_if"]["soc_96"]) == 96
+    assert "total_48h_net_gbp" in res["no_battery"]
+
+    # Explicit itemised Setting: Old -> New list + skipped hypothetical hardware/stress names
+    summaries = [c["summary"] for c in res["safe_changes"]]
+    assert any("Off-Peak Mode: Gentle → Just-In-Time" in s for s in summaries)
+    assert any("Dwell Penalty: 0.05p → 0.15p" in s for s in summaries)
+    assert "Battery Size" in res["skipped_hypothetical"]
+    assert "Max Export Rate" in res["skipped_hypothetical"]
+    assert "65p Spike Replay" in res["skipped_hypothetical"]
+
+
+@pytest.mark.asyncio
+async def test_apply_what_if_strategy_enforces_server_side_allowlist_and_blocks_hardware_writes(
+    fake_hass: Any,
+) -> None:
+    """Server-side allowlist promotes safe strategy knobs and rejects hardware/DNO keys even if forged."""
+    from custom_components.gridiq.const import OFFPEAK_MODE_GENTLE, OFFPEAK_MODE_JIT
+    from custom_components.gridiq.engines.what_if import async_apply_safe_strategy
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["dispatcher_enable"] = False  # Don't dispatch hardware in unit test
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["max_export_rate"] = 10.0
+    coord.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
+    coord.controls["high_soc_dwell_penalty"] = 0.05
+
+    out = await async_apply_safe_strategy(
+        coord,
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,
+            "high_soc_dwell_penalty": 0.15,
+            "battery_capacity": 150.0,  # MUST be rejected
+            "max_export_rate": 30.0,  # MUST be rejected
+        },
+    )
+
+    assert coord.controls["offpeak_charge_mode"] == OFFPEAK_MODE_JIT
+    assert coord.controls["gentle_offpeak_charging"] is False
+    assert coord.controls["high_soc_dwell_penalty"] == 0.15
+    assert coord.storage.get_persisted_control("offpeak_charge_mode") == OFFPEAK_MODE_JIT
+    assert coord.storage.get_persisted_control("high_soc_dwell_penalty") == 0.15
+    # Hardware/DNO keys untouched & explicitly rejected
+    assert coord.controls["battery_capacity"] == 77.0
+    assert coord.controls["max_export_rate"] == 10.0
+    assert "battery_capacity" in out["rejected"]
+    assert "max_export_rate" in out["rejected"]
+    assert out["applied_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_daily_strategy_auto_optimizer_scores_expected_and_p10_stress_by_appetite(
+    fake_hass: Any,
+) -> None:
+    """Daily Strategy Optimizer evaluates Expected + P10 Stress KPIs and respects Risk-Profit Appetite."""
+    from custom_components.gridiq.engines.what_if import async_optimize_daily_strategy
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["dispatcher_enable"] = False
+    now = datetime.datetime(2026, 12, 16, 16, 15, 0)
+
+    prot = await async_optimize_daily_strategy(coord, appetite_pct=10.0, apply_changes=False, now=now)
+    prof = await async_optimize_daily_strategy(coord, appetite_pct=95.0, apply_changes=False, now=now)
+
+    assert prot["appetite_label"] == "Protective"
+    assert prof["appetite_label"] == "Profit-First"
+    assert "stress_regret_gbp" in prot["recommended"]
+    assert "cycles_48h" in prot["recommended"]
+    assert "dwell_hrs" in prot["recommended"]
+    # Review mode must not auto-apply changes
+    assert prot["auto_applied"] is False
+    assert prof["auto_applied"] is False
+
+
+def test_beta15_frontend_and_websocket_wiring() -> None:
+    """Verify Solar 3-Tab + Option B 3D Sky Map + Rates Accordions + What-If & Optimizer wiring."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_base = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+
+    for cmd in (
+        "gridiq/get_solar_damping",
+        "gridiq/run_what_if",
+        "gridiq/optimize_strategy",
+        "gridiq/apply_what_if_strategy",
+    ):
+        assert cmd in init_txt
+        assert cmd in js_en
+
+    assert "daily_auto_optimize_strategy" in js_base
+    assert "strategy_appetite_pct" in js_base
+    assert "_buildSolarSky3DSvg" in js_en
+    assert "_renderSolarDampingCard" in js_en
+    assert "_renderWhatIfSandboxBody" in js_en
+    assert "_buildWhatIfOverlaySvg" in js_en
+    assert "Skipped hypothetical:" in js_en

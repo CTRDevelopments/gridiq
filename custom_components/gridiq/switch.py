@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
+    DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SMART_LOAD_FORECASTER,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
@@ -104,6 +105,13 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_overnight=True,
         trigger_simulation=True,
         trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="daily_auto_optimize_strategy",
+        name="Daily Auto-Optimize Strategy",
+        icon="mdi:auto-fix",
+        control_key="daily_auto_optimize_strategy",
+        default_on=DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     ),
     GridIQSwitchDescription(
         key="smart_load_forecaster",

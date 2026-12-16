@@ -103,6 +103,28 @@ export function registerEnergyCard(shared) {
       this._loadSurfYaw = -0.62;
       this._loadSurfPitch = 0.50;
 
+      // Solar 3-Tab Damping & Option B 3D Sky Obstruction Map state
+      this._solarDampTab = 'profile'; // 'profile' | 'sky3d' | 'changes'
+      this._solarDampZoom = 'daylight'; // 'daylight' | '24h'
+      this._solarDampData = null;
+      this._solarDampFetching = false;
+      this._skySurfYaw = -0.62;
+      this._skySurfPitch = 0.50;
+
+      // Rates Accordions, 48h What-If Sandbox & Daily Strategy Auto-Optimizer state
+      this._ratesSections = { whatif: false, schedule: false };
+      this._wiMode = 'sandbox'; // 'sandbox' | 'optimize'
+      this._wiParamTab = 'strategy'; // 'strategy' | 'hardware' | 'stress'
+      this._wiOverrides = null;
+      this._wiResult = null;
+      this._wiRunning = false;
+      this._wiConfirmApply = false;
+      this._wiApplyStatus = '';
+      this._optResult = null;
+      this._optRunning = false;
+      this._optConfirmApply = false;
+      this._optApplyStatus = '';
+
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
       this._tariffPlansFetching = false;
@@ -491,11 +513,12 @@ export function registerEnergyCard(shared) {
           structuralKeys: [
             'simulator_sensor', 'dispatcher_sensor', 'agile_export_rates', 'agile_import_rates',
             'tariff_strategy', 'peak_buy_price', 'inverter_efficiency', 'round_trip_efficiency', 'arbitrage_margin',
+            'daily_auto_optimize_strategy', 'strategy_appetite_pct',
           ],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}`,
+          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}|rs:${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}`,
         };
       }
 
@@ -513,7 +536,7 @@ export function registerEnergyCard(shared) {
             `${prefix}_day_3`, `${prefix}_day_4`, `${prefix}_day_5`, `${prefix}_day_6`, `${prefix}_day_7`,
           ],
           fastRawIds: [],
-          extra: `ac:${acSig}`,
+          extra: `ac:${acSig}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
         };
       }
 
@@ -951,6 +974,133 @@ export function registerEnergyCard(shared) {
 
     _demandTileStyles() {
       return `
+
+      /* What-If Sandbox & Strategy Optimizer Styles */
+      .wi-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        background: rgba(0, 188, 212, 0.14);
+        color: #4dd0e1;
+        border: 1px solid rgba(77, 208, 225, 0.34);
+      }
+      .wi-badge-hyp {
+        background: rgba(179, 136, 255, 0.14);
+        color: #ce93d8;
+        border-color: rgba(179, 136, 255, 0.35);
+      }
+      .wi-presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin: 8px 0 10px;
+      }
+      .wi-preset-btn {
+        background: rgba(255, 255, 255, 0.05);
+        color: rgba(255, 255, 255, 0.84);
+        border: 1px solid rgba(255, 255, 255, 0.11);
+        border-radius: 999px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .wi-preset-btn:hover {
+        background: rgba(0, 229, 255, 0.14);
+        border-color: rgba(0, 229, 255, 0.4);
+        color: #fff;
+      }
+      .wi-action-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .wi-run-btn {
+        background: linear-gradient(135deg, #00acc1, #00838f);
+        color: #fff;
+        border: none;
+        border-radius: 9px;
+        padding: 8px 14px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .wi-run-btn:disabled { opacity: 0.55; cursor: wait; }
+      .wi-apply-btn {
+        background: rgba(76, 175, 80, 0.18);
+        color: #81c784;
+        border: 1px solid rgba(105, 240, 174, 0.42);
+        border-radius: 9px;
+        padding: 7px 13px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .wi-apply-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+      .wi-confirm-box {
+        margin-top: 10px;
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(255, 193, 7, 0.11);
+        border: 1px solid rgba(255, 193, 7, 0.42);
+        font-size: 11.5px;
+        line-height: 1.45;
+      }
+      .wi-confirm-actions {
+        display: flex;
+        gap: 8px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+      .wi-confirm-yes {
+        background: #2e7d32;
+        color: #fff;
+        border: none;
+        border-radius: 7px;
+        padding: 6px 12px;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .wi-confirm-no {
+        background: rgba(255, 255, 255, 0.08);
+        color: #e0e0e0;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 7px;
+        padding: 6px 12px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .wi-diff-chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 6px;
+      }
+      .wi-diff-chip {
+        padding: 3px 8px;
+        border-radius: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        background: rgba(76, 175, 80, 0.16);
+        color: #a5d6a7;
+        border: 1px solid rgba(129, 199, 132, 0.32);
+      }
+      .wi-diff-skip {
+        background: rgba(179, 136, 255, 0.12);
+        color: #ce93d8;
+        border-color: rgba(179, 136, 255, 0.30);
+      }
+
       /* 3D Battery Rate Surface & Logbook Styles */
       .bl-toolbar {
         display: flex;
@@ -3675,6 +3825,368 @@ export function registerEnergyCard(shared) {
       if (src === 'manual') return 'Manual Price Override';
       return 'Tariff Catalog Estimate';
     }
+
+    _getWhatIfDefaults() {
+      const wsDef = (this._wsMeta && this._wsMeta.what_if_defaults) || {};
+      const baseVals = wsDef.values || {
+        offpeak_charge_mode: this._str('offpeak_charge_mode', 'Gentle (Spread)'),
+        solar_forecast_estimate: this._str('solar_forecast_estimate', 'P50 (Expected)'),
+        min_target_soc: this._num('min_target_soc', 20),
+        max_grid_charge_soc: this._num('max_grid_charge_soc', 95),
+        high_soc_dwell_penalty: this._num('high_soc_dwell_penalty', 0),
+        battery_wear_cost: this._num('battery_wear_cost', 0.02),
+        arbitrage_margin: this._num('arbitrage_margin', 10),
+        peak_arbitrage_topup: this._isOn('peak_arbitrage_topup'),
+        weekly_balance_enabled: this._isOn('weekly_balance_enabled'),
+        smart_load_forecaster: this._isOn('smart_load_forecaster'),
+        load_forecast_scaling: this._num('load_forecast_scaling', 100),
+        load_drift_cap: this._num('load_drift_cap', 25),
+        hp_quarantine: this._isOn('hp_quarantine'),
+        battery_capacity: this._num('battery_capacity', 77),
+        max_charge_rate: this._num('max_charge_rate', 20),
+        max_export_rate: this._num('max_export_rate', 10),
+        inverter_efficiency: this._num('inverter_efficiency', 0.96),
+        round_trip_efficiency: this._num('round_trip_efficiency', 0.92),
+        apply_learned_battery: this._isOn('apply_learned_battery'),
+        tariff_pairing_id: this._selectedPairingId || '',
+        flat_import_override_p: null,
+        flat_export_override_p: null,
+        spike_replay_65p: false,
+        solar_scale_pct: 100,
+        outdoor_temp_shift_c: 0,
+        extra_ev_kwh: 0,
+        free_window_preset: 'none',
+      };
+      return {
+        values: { ...baseVals },
+        pairings: Array.isArray(wsDef.pairings) ? wsDef.pairings : [],
+        last_recommendation: wsDef.last_recommendation || null,
+      };
+    }
+
+    _ensureWhatIfOverrides() {
+      if (!this._wiOverrides) {
+        this._wiOverrides = { ...this._getWhatIfDefaults().values };
+      }
+      return this._wiOverrides;
+    }
+
+    async _runWhatIfSandbox() {
+      if (!this._hass || !this._nativeMode || this._wiRunning) return;
+      this._wiRunning = true;
+      this._wiConfirmApply = false;
+      this._wiApplyStatus = '';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/run_what_if', overrides: this._ensureWhatIfOverrides() };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') this._wiResult = res;
+      } catch (e) {
+        this._wiApplyStatus = `Simulation error: ${e && e.message ? e.message : 'unavailable'}`;
+      } finally {
+        this._wiRunning = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _runStrategyOptimizer() {
+      if (!this._hass || !this._nativeMode || this._optRunning) return;
+      this._optRunning = true;
+      this._optConfirmApply = false;
+      this._optApplyStatus = '';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const appetite = this._num('strategy_appetite_pct', 50);
+        const msg = { type: 'gridiq/optimize_strategy', appetite_pct: appetite, apply_changes: false };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') this._optResult = res;
+      } catch (e) {
+        this._optApplyStatus = `Optimizer error: ${e && e.message ? e.message : 'unavailable'}`;
+      } finally {
+        this._optRunning = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _applySafeStrategy(strategyDict, source = 'whatif') {
+      if (!this._hass || !this._nativeMode) return;
+      try {
+        const msg = { type: 'gridiq/apply_what_if_strategy', strategy: strategyDict };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        const applied = (res && Array.isArray(res.applied)) ? res.applied : [];
+        const txt = applied.length
+          ? `Applied: ${applied.map((a) => a.summary).join(', ')}`
+          : 'No safe strategy differences to apply.';
+        if (source === 'opt') {
+          this._optConfirmApply = false;
+          this._optApplyStatus = txt;
+        } else {
+          this._wiConfirmApply = false;
+          this._wiApplyStatus = txt;
+        }
+        await this._fetchConfigMeta();
+        this._wiOverrides = null;
+      } catch (e) {
+        const errTxt = `Apply failed: ${e && e.message ? e.message : 'error'}`;
+        if (source === 'opt') this._optApplyStatus = errTxt;
+        else this._wiApplyStatus = errTxt;
+      }
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    _buildWhatIfOverlaySvg(res) {
+      const liveSoc = (res && res.live && res.live.soc_96) || [];
+      const wiSoc = (res && res.what_if && res.what_if.soc_96) || [];
+      const wiExp = (res && res.what_if && res.what_if.export_kw_96) || [];
+      const nowSlot = Number(res.clock_slot ?? 0);
+      if (!liveSoc.length || !wiSoc.length) return '';
+
+      const W = 520, H = 175, padL = 34, padR = 12, padT = 14, padB = 24;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const n = Math.min(96, liveSoc.length, wiSoc.length);
+      const xFor = (i) => padL + (i / Math.max(1, n - 1)) * plotW;
+      const ySoc = (p) => padT + (1 - Math.max(0, Math.min(100, Number(p))) / 100) * plotH;
+      const maxExp = Math.max(5, ...wiExp);
+
+      const gridSvg = [0, 25, 50, 75, 100].map((p) => {
+        const y = ySoc(p).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" /><text x="${padL - 5}" y="${Number(y) + 3}" fill="rgba(255,255,255,0.5)" font-size="8.5" text-anchor="end">${p}%</text>`;
+      }).join('');
+
+      const expBars = wiExp.slice(0, n).map((kw, i) => {
+        if (kw <= 0.2) return '';
+        const bh = Math.max(2, (kw / maxExp) * (plotH * 0.42));
+        const bw = Math.max(2, plotW / n - 0.8);
+        return `<rect x="${(xFor(i) - bw / 2).toFixed(1)}" y="${(padT + plotH - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" fill="rgba(179, 136, 255, 0.35)" />`;
+      }).join('');
+
+      const toPath = (arr) => arr.slice(0, n).map((v, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${ySoc(v).toFixed(1)}`).join(' ');
+      const midX = xFor(48);
+      const nowX = xFor(Math.min(n - 1, nowSlot));
+      const xTicks = [
+        [0, '00h'], [12, '06h'], [24, '12h'], [36, '18h'],
+        [48, 'Tmrw'], [60, '06h'], [72, '12h'], [84, '18h'], [95, '24h'],
+      ].map(([idx, lbl]) => `<text x="${xFor(idx).toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.55)" font-size="8.5" text-anchor="middle">${lbl}</text>`).join('');
+
+      return `
+        <div class="surf-wrap" style="cursor:default;margin-top:10px;">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="48h What-If SoC Trajectory Overlay">
+            ${gridSvg}
+            ${expBars}
+            <line x1="${midX.toFixed(1)}" y1="${padT}" x2="${midX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="3 3" />
+            <line x1="${nowX.toFixed(1)}" y1="${padT}" x2="${nowX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,213,79,0.55)" stroke-width="1.1" stroke-dasharray="2 2" />
+            <path d="${toPath(liveSoc)}" fill="none" stroke="rgba(77, 208, 225, 0.72)" stroke-width="1.8" stroke-dasharray="4 3" />
+            <path d="${toPath(wiSoc)}" fill="none" stroke="#69f0ae" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            ${xTicks}
+          </svg>
+          <div class="surf-caption">
+            <span><span style="color:#4dd0e1">╌</span> Live Baseline SoC · <span style="color:#69f0ae">━</span> What-If SoC · <span style="color:#b388ff">▮</span> What-If Export</span>
+            <span>Tariff: <strong>${this._escHtml(res.tariff_label || '')}</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderWhatIfSandboxBody() {
+      const defPack = this._getWhatIfDefaults();
+      const ov = this._ensureWhatIfOverrides();
+      const mode = this._wiMode || 'sandbox';
+      const ptab = this._wiParamTab || 'strategy';
+      const hasHp = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump);
+
+      const modeSwitchHtml = `
+        <div class="bl-toolbar">
+          <div class="seg-group">
+            <button type="button" class="seg-btn ${mode === 'sandbox' ? 'active' : ''}" data-wi-mode="sandbox">What-If Sandbox</button>
+            <button type="button" class="seg-btn ${mode === 'optimize' ? 'active' : ''}" data-wi-mode="optimize">Auto-Optimize KPI</button>
+          </div>
+          <span class="wi-badge">SANDBOX — READ-ONLY</span>
+        </div>
+      `;
+
+      if (mode === 'optimize') {
+        const autoOptSt = this._st('daily_auto_optimize_strategy');
+        const hasAutoOpt = Boolean(autoOptSt && autoOptSt.state !== 'unavailable');
+        const autoOptOn = hasAutoOpt ? this._isOn('daily_auto_optimize_strategy') : false;
+        const appPct = this._num('strategy_appetite_pct', 50);
+        const appLbl = appPct <= 30 ? 'Protective' : (appPct >= 70 ? 'Profit-First' : 'Balanced');
+        const rec = this._optResult || defPack.last_recommendation || null;
+        const hasRec = Boolean(rec && rec.recommended && rec.baseline);
+        const changes = hasRec && Array.isArray(rec.changes) ? rec.changes : [];
+
+        return `
+          ${modeSwitchHtml}
+          <div class="ctrl-grid-3" style="margin-top:8px;">
+            <div class="ctrl-box" data-tip="Balances Downside P10 Weather Risk &amp; Battery Longevity (0% Protective) against Expected 48h Profit (100% Profit-First).">
+              <div class="slider-top"><span class="ctrl-label">Strategy Risk-Profit Appetite</span><span class="slider-val cyan" data-fmt="appetite">${appPct.toFixed(0)}% · ${appLbl}</span></div>
+              <input type="range" min="0" max="100" step="5" value="${appPct}" data-slider="strategy_appetite_pct" />
+            </div>
+            ${hasAutoOpt ? `
+              <div class="toggle-card ${autoOptOn ? 'on-green' : ''}" data-toggle="daily_auto_optimize_strategy" data-tip="When enabled, GridIQ automatically runs this KPI optimizer at 16:15 daily (after next-day rates publish) and applies safe tactical strategy settings.">
+                <div><div class="ctrl-title">Daily Auto-Optimize (16:15)</div><div class="ctrl-sub">${autoOptOn ? 'Auto-tuning safe tactical knobs daily' : 'Manual review (suggest &amp; confirm)'}</div></div>
+                <div class="switch ${autoOptOn ? 'checked' : ''}"></div>
+              </div>
+            ` : ''}
+          </div>
+          <div class="wi-action-row">
+            <button type="button" class="wi-run-btn" data-opt-run ${this._optRunning ? 'disabled' : ''}>${this._optRunning ? 'Evaluating Stress Scenarios…' : 'Suggest Optimal Strategy'}</button>
+            ${hasRec && changes.length ? `<button type="button" class="wi-apply-btn" data-opt-apply-start>Apply Recommended Strategy</button>` : ''}
+          </div>
+          ${this._optConfirmApply && hasRec && changes.length ? `
+            <div class="wi-confirm-box">
+              <strong>Confirm apply recommended strategy (${this._escHtml(rec.recommended_profile)}):</strong>
+              <div class="wi-diff-chips">${changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('')}</div>
+              <div class="wi-confirm-actions">
+                <button type="button" class="wi-confirm-yes" data-opt-apply-confirm>Confirm &amp; Apply to Live</button>
+                <button type="button" class="wi-confirm-no" data-opt-apply-cancel>Cancel</button>
+              </div>
+            </div>
+          ` : ''}
+          ${this._optApplyStatus ? `<div class="diag-strip" style="margin-top:8px;"><span>${this._escHtml(this._optApplyStatus)}</span></div>` : ''}
+          ${hasRec ? (() => {
+            const b = rec.baseline;
+            const r = rec.recommended;
+            const dExp = Number(r.expected_48h_gbp) - Number(b.expected_48h_gbp);
+            const dRisk = Number(r.stress_regret_gbp) - Number(b.stress_regret_gbp);
+            return `
+              <div class="stats-grid-4" style="margin-top:10px;">
+                <div class="stat-tile"><div class="stat-label">RECOMMENDED PROFILE</div><div class="stat-val cyan" style="font-size:15px;">${this._escHtml(rec.recommended_profile)}</div><div class="stat-sub">Appetite: <strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div></div>
+                <div class="stat-tile"><div class="stat-label">EXPECTED 48H NET</div><div class="stat-val ${dExp <= 0 ? 'green' : 'amber'}">£${Number(r.expected_48h_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.expected_48h_gbp).toFixed(2)} (${dExp >= 0 ? '+' : ''}£${dExp.toFixed(2)})</div></div>
+                <div class="stat-tile"><div class="stat-label">P10 STRESS RISK</div><div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">£${Number(r.stress_regret_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.stress_regret_gbp).toFixed(2)} · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h</div></div>
+                <div class="stat-tile"><div class="stat-label">LONGEVITY (48H)</div><div class="stat-val purple">${Number(r.cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% Dwell: <strong>${Number(r.dwell_hrs).toFixed(1)}h</strong> (Live ${Number(b.dwell_hrs).toFixed(1)}h)</div></div>
+              </div>
+              <div class="wi-diff-chips" style="margin-top:8px;">
+                ${changes.length ? changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('') : '<span class="var-pill var-ahead">Current live settings are already optimal for this appetite</span>'}
+              </div>
+            `;
+          })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to stress-test tactical settings across Expected (P50) and Cloudy (+15% load, P10) forecasts.</div>'}
+        `;
+      }
+
+      // Sandbox Mode: Presets + 3 Parameter Sub-Tabs
+      let paramsHtml = '';
+      if (ptab === 'strategy') {
+        paramsHtml = `
+          <div class="sliders-grid-3">
+            <div class="ctrl-box no-mb"><label class="ctrl-label">Off-Peak Charge Mode</label><select class="ctrl-select" data-wi-field="offpeak_charge_mode">
+              ${['Gentle (Spread)', 'Just-In-Time (Late Start)', 'Full Rate (Immediate)'].map((o) => `<option value="${o}" ${ov.offpeak_charge_mode === o ? 'selected' : ''}>${o}</option>`).join('')}
+            </select></div>
+            <div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><select class="ctrl-select" data-wi-field="solar_forecast_estimate">
+              ${['Auto (Risk-Blended)', 'P10 (Conservative)', 'P50 (Expected)', 'P90 (Optimistic)'].map((o) => `<option value="${o}" ${ov.solar_forecast_estimate === o ? 'selected' : ''}>${o}</option>`).join('')}
+            </select></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red">${Number(ov.min_target_soc).toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan">${Number(ov.max_grid_charge_soc).toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${ov.max_grid_charge_soc}" data-wi-field="max_grid_charge_soc" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">High-SoC Dwell Penalty</span><span class="slider-val amber">${Number(ov.high_soc_dwell_penalty) > 0 ? `${Number(ov.high_soc_dwell_penalty).toFixed(2)}p` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${ov.high_soc_dwell_penalty}" data-wi-field="high_soc_dwell_penalty" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Wear Cost</span><span class="slider-val amber">${(Number(ov.battery_wear_cost) * 100).toFixed(1)}p/kWh</span></div><input type="range" min="0" max="0.25" step="0.005" value="${ov.battery_wear_cost}" data-wi-field="battery_wear_cost" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Profit Margin</span><span class="slider-val purple">${Number(ov.arbitrage_margin).toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${ov.arbitrage_margin}" data-wi-field="arbitrage_margin" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Load Forecast Scaling</span><span class="slider-val cyan">${Number(ov.load_forecast_scaling).toFixed(0)}%</span></div><input type="range" min="80" max="130" step="5" value="${ov.load_forecast_scaling}" data-wi-field="load_forecast_scaling" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Live Load Drift Cap</span><span class="slider-val amber">${Number(ov.load_drift_cap) > 0 ? `±${Number(ov.load_drift_cap).toFixed(0)}%` : 'Off'}</span></div><input type="range" min="0" max="40" step="5" value="${ov.load_drift_cap}" data-wi-field="load_drift_cap" data-wi-type="float" /></div>
+          </div>
+          <div class="ctrl-grid-3" style="margin-top:8px;">
+            <div class="toggle-card ${ov.peak_arbitrage_topup ? 'on-amber' : ''}" data-wi-bool="peak_arbitrage_topup"><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${ov.peak_arbitrage_topup ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.peak_arbitrage_topup ? 'checked' : ''}"></div></div>
+            <div class="toggle-card ${ov.weekly_balance_enabled ? 'on-green' : ''}" data-wi-bool="weekly_balance_enabled"><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${ov.weekly_balance_enabled ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.weekly_balance_enabled ? 'checked' : ''}"></div></div>
+            <div class="toggle-card ${ov.smart_load_forecaster ? 'on-green' : ''}" data-wi-bool="smart_load_forecaster"><div><div class="ctrl-title">Smart Load Forecaster</div><div class="ctrl-sub">${ov.smart_load_forecaster ? 'Weekday/We + Thermal' : 'Legacy Flat'}</div></div><div class="switch ${ov.smart_load_forecaster ? 'checked' : ''}"></div></div>
+            ${hasHp ? `<div class="toggle-card ${ov.hp_quarantine ? 'on-green' : ''}" data-wi-bool="hp_quarantine"><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${ov.hp_quarantine ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.hp_quarantine ? 'checked' : ''}"></div></div>` : ''}
+          </div>
+        `;
+      } else if (ptab === 'hardware') {
+        paramsHtml = `
+          <div style="margin-bottom:8px;"><span class="wi-badge wi-badge-hyp">HYPOTHETICAL HARDWARE / DNO — NEVER APPLIED TO LIVE</span></div>
+          <div class="sliders-grid-3">
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Size</span><span class="slider-val green">${Number(ov.battery_capacity).toFixed(0)} kWh</span></div><input type="range" min="10" max="150" step="1" value="${ov.battery_capacity}" data-wi-field="battery_capacity" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber">${Number(ov.max_charge_rate).toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${ov.max_charge_rate}" data-wi-field="max_charge_rate" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Export Rate (DNO)</span><span class="slider-val purple">${Number(ov.max_export_rate).toFixed(1)} kW</span></div><input type="range" min="0" max="30" step="0.1" value="${ov.max_export_rate}" data-wi-field="max_export_rate" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan">${Math.round(Number(ov.inverter_efficiency) * 100)}%</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${ov.inverter_efficiency}" data-wi-field="inverter_efficiency" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery DC Eff.</span><span class="slider-val green">${Math.round(Number(ov.round_trip_efficiency) * 100)}%</span></div><input type="range" min="0.50" max="1.0" step="0.01" value="${ov.round_trip_efficiency}" data-wi-field="round_trip_efficiency" data-wi-type="float" /></div>
+            <div class="toggle-card ${ov.apply_learned_battery ? 'on-green' : ''}" data-wi-bool="apply_learned_battery"><div><div class="ctrl-title">Apply Learned Curves</div><div class="ctrl-sub">${ov.apply_learned_battery ? '7×6 Learned BMS' : 'Nominal Flat'}</div></div><div class="switch ${ov.apply_learned_battery ? 'checked' : ''}"></div></div>
+          </div>
+        `;
+      } else {
+        paramsHtml = `
+          <div style="margin-bottom:8px;"><span class="wi-badge wi-badge-hyp">EXTERNAL TARIFF, WEATHER &amp; EVENT STRESS TESTS — SANDBOX ONLY</span></div>
+          <div class="sliders-grid-3">
+            ${defPack.pairings.length ? `<div class="ctrl-box no-mb"><label class="ctrl-label">Tariff Pairing</label><select class="ctrl-select" data-wi-field="tariff_pairing_id">
+              ${defPack.pairings.map((p) => `<option value="${this._escHtml(p.id)}" ${ov.tariff_pairing_id === p.id ? 'selected' : ''}>${this._escHtml(p.label)}</option>`).join('')}
+            </select></div>` : ''}
+            <div class="ctrl-box no-mb"><label class="ctrl-label">Hypothetical Free Session</label><select class="ctrl-select" data-wi-field="free_window_preset">
+              <option value="none" ${ov.free_window_preset === 'none' ? 'selected' : ''}>None (Live Events Only)</option>
+              <option value="happy_hour_1h" ${ov.free_window_preset === 'happy_hour_1h' ? 'selected' : ''}>1h Happy Hour (16 kWh Cap)</option>
+              <option value="power_up_2h" ${ov.free_window_preset === 'power_up_2h' ? 'selected' : ''}>2h Power Up (Uncapped)</option>
+            </select></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Yield Scale</span><span class="slider-val amber">${Number(ov.solar_scale_pct).toFixed(0)}%</span></div><input type="range" min="0" max="200" step="10" value="${ov.solar_scale_pct}" data-wi-field="solar_scale_pct" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Outdoor Temp Shift</span><span class="slider-val cyan">${Number(ov.outdoor_temp_shift_c) >= 0 ? '+' : ''}${Number(ov.outdoor_temp_shift_c).toFixed(0)}°C</span></div><input type="range" min="-10" max="10" step="1" value="${ov.outdoor_temp_shift_c}" data-wi-field="outdoor_temp_shift_c" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Add Overnight EV Charge</span><span class="slider-val blue">+${Number(ov.extra_ev_kwh).toFixed(0)} kWh</span></div><input type="range" min="0" max="80" step="5" value="${ov.extra_ev_kwh}" data-wi-field="extra_ev_kwh" data-wi-type="float" /></div>
+            <div class="toggle-card ${ov.spike_replay_65p ? 'on-amber' : ''}" data-wi-bool="spike_replay_65p"><div><div class="ctrl-title">65p Agile Export Spike</div><div class="ctrl-sub">${ov.spike_replay_65p ? 'Evening Spike Injected' : 'Off'}</div></div><div class="switch ${ov.spike_replay_65p ? 'checked' : ''}"></div></div>
+          </div>
+        `;
+      }
+
+      const res = this._wiResult;
+      const safeChanges = (res && Array.isArray(res.safe_changes)) ? res.safe_changes : [];
+      const skippedHyp = (res && Array.isArray(res.skipped_hypothetical)) ? res.skipped_hypothetical : [];
+
+      return `
+        ${modeSwitchHtml}
+        <div class="wi-presets">
+          <button type="button" class="wi-preset-btn" data-wi-preset="reset">Reset to Live</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="double_batt">Double Battery</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="no_export">No Export (0 kW)</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="cold_snap">Cold Snap (−5°C)</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="cloudy">Cloudy Day (50% PV)</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="spike65">65p Spike Replay</button>
+          <button type="button" class="wi-preset-btn" data-wi-preset="ev40">EV +40 kWh</button>
+        </div>
+        <div class="bl-toolbar">
+          <div class="seg-group">
+            <button type="button" class="seg-btn ${ptab === 'strategy' ? 'active' : ''}" data-wi-ptab="strategy">Strategy (Safe)</button>
+            <button type="button" class="seg-btn ${ptab === 'hardware' ? 'active' : ''}" data-wi-ptab="hardware">Hardware &amp; DNO</button>
+            <button type="button" class="seg-btn ${ptab === 'stress' ? 'active' : ''}" data-wi-ptab="stress">Tariff &amp; Weather</button>
+          </div>
+        </div>
+        ${paramsHtml}
+        <div class="wi-action-row">
+          <button type="button" class="wi-run-btn" data-wi-run ${this._wiRunning ? 'disabled' : ''}>${this._wiRunning ? 'Simulating 48h DP…' : 'Run 48h What-If'}</button>
+          <button type="button" class="wi-apply-btn" data-wi-apply-start ${!res || !safeChanges.length ? 'disabled' : ''}>Apply Strategy to Live${safeChanges.length ? ` (${safeChanges.length})` : ''}</button>
+        </div>
+        ${this._wiConfirmApply && res && safeChanges.length ? `
+          <div class="wi-confirm-box">
+            <strong>Confirm apply to live controls:</strong>
+            <div class="wi-diff-chips">
+              ${safeChanges.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('')}
+              ${skippedHyp.length ? `<span class="wi-diff-chip wi-diff-skip">Skipped hypothetical: ${this._escHtml(skippedHyp.join(', '))}</span>` : ''}
+            </div>
+            <div class="wi-confirm-actions">
+              <button type="button" class="wi-confirm-yes" data-wi-apply-confirm>Confirm &amp; Apply</button>
+              <button type="button" class="wi-confirm-no" data-wi-apply-cancel>Cancel</button>
+            </div>
+          </div>
+        ` : ''}
+        ${this._wiApplyStatus ? `<div class="diag-strip" style="margin-top:8px;"><span>${this._escHtml(this._wiApplyStatus)}</span></div>` : ''}
+        ${res ? (() => {
+          const dTod = Number(res.delta.today_gbp || 0);
+          const d48 = Number(res.delta.total_48h_gbp || 0);
+          const savNb = Number((res.no_battery && res.no_battery.savings_vs_no_battery_48h_gbp) || 0);
+          return `
+            <div class="stats-grid-4" style="margin-top:10px;">
+              <div class="stat-tile"><div class="stat-label">TODAY NET (WHAT-IF)</div><div class="stat-val ${dTod <= 0 ? 'green' : 'amber'}">£${Number(res.what_if.today_net_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(res.live.today_net_gbp).toFixed(2)} (${dTod >= 0 ? '+' : ''}£${dTod.toFixed(2)})</div></div>
+              <div class="stat-tile"><div class="stat-label">48H NET (WHAT-IF)</div><div class="stat-val ${d48 <= 0 ? 'green' : 'amber'}">£${Number(res.what_if.total_48h_net_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(res.live.total_48h_net_gbp).toFixed(2)} (${d48 >= 0 ? '+' : ''}£${d48.toFixed(2)})</div></div>
+              <div class="stat-tile"><div class="stat-label">VS NO-BATTERY (48H)</div><div class="stat-val cyan">${savNb >= 0 ? `Save £${savNb.toFixed(2)}` : `£${Math.abs(savNb).toFixed(2)}`}</div><div class="stat-sub">No-Batt bill: <strong>£${Number(res.no_battery.total_48h_net_gbp).toFixed(2)}</strong></div></div>
+              <div class="stat-tile"><div class="stat-label">CYCLES &amp; DWELL (48H)</div><div class="stat-val purple">${Number(res.what_if.estimated_cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% SoC: <strong>${Number(res.what_if.high_soc_dwell_hrs).toFixed(1)}h</strong> · Peak ${Number(res.what_if.peak_soc_pct).toFixed(0)}%</div></div>
+            </div>
+            ${this._buildWhatIfOverlaySvg(res)}
+          `;
+        })() : ''}
+      `;
+    }
+
 	_renderRatesTab() {
       const mode = this._ratesMode;
       const horizon = this._ratesHorizon;
@@ -3786,7 +4298,30 @@ export function registerEnergyCard(shared) {
 
         ${this._buildRatesBarChartSvg(slots, mode, triggerP, currentSlotIdx, horizon)}
 
-        <div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>
+        ${(() => {
+          const rs = this._ratesSections || {};
+          const wrapRateAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
+            <div class="ctrl-acc ${isOpen ? 'open' : ''}" style="margin-top:10px;">
+              <button type="button" class="ctrl-acc-head" data-rate-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+                <div class="ctrl-acc-left">
+                  <span class="ctrl-acc-title">${title}</span>
+                  <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
+                </div>
+                <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+              </button>
+              ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
+            </div>
+          `;
+          const wiPill = this._wiResult
+            ? `48h: ${Number(this._wiResult.delta.total_48h_gbp) >= 0 ? '+' : ''}£${Number(this._wiResult.delta.total_48h_gbp).toFixed(2)} vs Live`
+            : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : '48h Sandbox & KPI Optimizer');
+          const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
+          const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
+          return [
+            wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
+            wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `<div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>`),
+          ].join('');
+        })()}
 
         <div class="diag-strip">
           <span class="rates-legend-inline">
@@ -3799,81 +4334,457 @@ export function registerEnergyCard(shared) {
       `;
     }
 
-    _buildDampingFactorsSvg(factors) {
-      const W = 500, H = 195, padL = 44, padR = 12, padT = 14, padB = 26;
-      const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 24, barW = slotW * 0.70;
-      const yForVal = (v) => padT + (1 - Math.max(0, Math.min(1, v))) * plotH;
+    async _fetchSolarDamping(force = false) {
+      if (!this._hass || !this._nativeMode || this._solarDampFetching) return;
+      if (!force && this._solarDampData) return;
+      this._solarDampFetching = true;
+      try {
+        const msg = { type: 'gridiq/get_solar_damping' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._solarDampData = res;
+          if (!this._isSliding && !this._isPointerDown) {
+            this._lastWatchedSig = '';
+            this._render();
+          }
+        }
+      } catch (e) {
+        // Fallback gracefully to sensor attributes
+      } finally {
+        this._solarDampFetching = false;
+      }
+    }
 
-      const gridSvg = [0, 0.2, 0.4, 0.6, 0.8, 1.0].map((lvl) => {
-        const y = yForVal(lvl).toFixed(1);
-        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${lvl === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.12)'}" stroke-width="1" ${lvl === 0 ? '' : 'stroke-dasharray="3 3"'} /><text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${lvl.toFixed(3)}</text>`;
+    _getSolarDampingSnapshot() {
+      if (this._solarDampData && typeof this._solarDampData === 'object') {
+        return this._solarDampData;
+      }
+      if (this._wsMeta && this._wsMeta.solar_damping && typeof this._wsMeta.solar_damping === 'object') {
+        return this._wsMeta.solar_damping;
+      }
+      const { factors, deltas } = this._getDampingTelemetry();
+      const solRaw = new Array(24).fill(0);
+      const solcastHourly = this._attr('solcast_today', 'detailedHourly', []) || [];
+      if (Array.isArray(solcastHourly)) {
+        solcastHourly.forEach((slot, idx) => {
+          if (slot && idx < 24) solRaw[idx] = Number(slot.pv_estimate || 0);
+        });
+      }
+      const activeHrs = [];
+      for (let h = 0; h < 24; h++) {
+        if (solRaw[h] > 0.03 || factors[h] < 0.995 || Math.abs(deltas[h]) >= 0.0005) activeHrs.push(h);
+      }
+      const dlStart = activeHrs.length ? Math.max(0, Math.min(...activeHrs) - 1) : 6;
+      const dlEnd = activeHrs.length ? Math.min(23, Math.max(...activeHrs) + 1) : 20;
+      const grid = Array.from({ length: 7 }, () => new Array(12).fill(1.0));
+      return {
+        factors,
+        deltas,
+        solcast_raw: solRaw,
+        solcast_damped: solRaw.map((v, i) => Number((v * (factors[i] ?? 1)).toFixed(2))),
+        daylight_start: dlStart,
+        daylight_end: dlEnd,
+        sky_map: {
+          az_labels: ['60–80°', '80–100°', '100–120°', '120–140°', '140–160°', '160–180°', '180–200°', '200–220°', '220–240°', '240–260°', '260–280°', '280–300°'],
+          az_mids: [70, 90, 110, 130, 150, 170, 190, 210, 230, 250, 270, 290],
+          el_labels: ['0–8°', '8–16°', '16–25°', '25–35°', '35–45°', '45–55°', '55–65°'],
+          el_mids: [4, 12, 20.5, 30, 40, 50, 60],
+          grid,
+          observed: Array.from({ length: 7 }, () => new Array(12).fill(false)),
+          samples: Array.from({ length: 7 }, () => new Array(12).fill(0)),
+          observed_cells: 0,
+          total_cells: 84,
+          today_arc: [],
+          live_sun: { az: 180, el: 15, trans: 1.0, above_horizon: false, hour: new Date().getHours(), from_ha: false },
+        },
+      };
+    }
+
+    _shadingBarColor(factor) {
+      if (factor >= 0.95) return { top: '#26e0c7', bot: '#00796b', txt: '#64ffda' };
+      if (factor >= 0.60) return { top: '#ffd54f', bot: '#e65100', txt: '#ffe082' };
+      return { top: '#ff7043', bot: '#b71c1c', txt: '#ffab91' };
+    }
+
+    _skyColorForTrans(trans) {
+      const r = Math.max(0, Math.min(1, trans));
+      if (r < 0.55) {
+        // Deep shading: coral/crimson -> warm amber
+        const t = r / 0.55;
+        const h = Math.round(6 + t * 34);
+        const s = Math.round(74 + t * 14);
+        const l = Math.round(36 + t * 14);
+        return `hsl(${h}, ${s}%, ${l}%)`;
+      }
+      // Moderate to clear sky: amber -> bright cyan/emerald
+      const t = (r - 0.55) / 0.45;
+      const h = Math.round(40 + t * 138);
+      const s = Math.round(84 - t * 6);
+      const l = Math.round(48 - t * 2);
+      return `hsl(${h}, ${s}%, ${l}%)`;
+    }
+
+    _buildDampingProfile2DSvg(snap) {
+      const factors = snap.factors || new Array(24).fill(1);
+      const solRaw = snap.solcast_raw || new Array(24).fill(0);
+      const zoomDay = this._solarDampZoom !== '24h';
+      const hStart = zoomDay ? Math.max(0, Number(snap.daylight_start ?? 6)) : 0;
+      const hEnd = zoomDay ? Math.min(23, Number(snap.daylight_end ?? 20)) : 23;
+      const spanHrs = Math.max(4, hEnd - hStart + 1);
+      const curHr = new Date().getHours();
+
+      const W = 500, H = 225, padL = 40, padR = 14, padT = 18, padB = 28;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const slotW = plotW / spanHrs;
+      const barW = Math.min(26, slotW * 0.66);
+      const yForPct = (p) => padT + (1 - Math.max(0, Math.min(1, p))) * plotH;
+      const maxSol = Math.max(0.5, ...solRaw);
+
+      const gridSvg = [0, 0.25, 0.5, 0.75, 1.0].map((lvl) => {
+        const y = yForPct(lvl).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${lvl === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.10)'}" stroke-width="1" ${lvl === 0 ? '' : 'stroke-dasharray="3 3"'} /><text x="${padL - 6}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.62)" font-size="9" text-anchor="end">${Math.round(lvl * 100)}%</text>`;
       }).join('');
 
-      const barsSvg = [], xLabels = [];
-      for (let h = 0; h < 24; h++) {
+      // Translucent Solcast raw irradiance area behind bars
+      const solPts = [];
+      for (let i = 0; i < spanHrs; i++) {
+        const h = hStart + i;
+        const cx = padL + (i + 0.5) * slotW;
+        const sy = padT + plotH - (Math.max(0, Number(solRaw[h] || 0)) / maxSol) * (plotH * 0.92);
+        solPts.push(`${cx.toFixed(1)},${sy.toFixed(1)}`);
+      }
+      const solAreaPath = solPts.length > 1
+        ? `M${(padL + 0.5 * slotW).toFixed(1)},${(padT + plotH).toFixed(1)} L${solPts.join(' L')} L${(padL + (spanHrs - 0.5) * slotW).toFixed(1)},${(padT + plotH).toFixed(1)} Z`
+        : '';
+      const solLinePath = solPts.length > 1 ? `M${solPts.join(' L')}` : '';
+
+      const barsSvg = [];
+      const xLabels = [];
+      const stepLbl = spanHrs <= 12 ? 1 : (spanHrs <= 18 ? 2 : 3);
+
+      for (let i = 0; i < spanHrs; i++) {
+        const h = hStart + i;
         const val = Number.isFinite(factors[h]) ? factors[h] : 1.0;
-        const cx = padL + (h + 0.5) * slotW, y = yForVal(val), bh = Math.max(0, padT + plotH - y);
-        if (bh > 0.5) barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#gridiqDampGrad)"><title>${String(h).padStart(2, '0')}:00 — Factor: ${val.toFixed(3)}</title></rect>`);
-        if (h % 3 === 0) xLabels.push(`<line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" /><text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
+        const isSunlit = Number(solRaw[h] || 0) > 0.03 || val < 0.995;
+        const cx = padL + (i + 0.5) * slotW;
+        const y = yForPct(val);
+        const bh = Math.max(0, padT + plotH - y);
+
+        if (!isSunlit) {
+          // Subtle night ghost rail
+          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${padT.toFixed(1)}" width="${barW.toFixed(1)}" height="${plotH.toFixed(1)}" rx="3" fill="rgba(255,255,255,0.045)"><title>${String(h).padStart(2, '0')}:00 — Night (100% baseline)</title></rect>`);
+        } else {
+          // Ghosted shading loss cap from bar top to 100%
+          if (val < 0.995) {
+            const lossH = Math.max(0, y - padT);
+            barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${padT.toFixed(1)}" width="${barW.toFixed(1)}" height="${lossH.toFixed(1)}" rx="3" fill="rgba(239, 83, 80, 0.12)" stroke="rgba(239, 83, 80, 0.28)" stroke-width="0.7" stroke-dasharray="2 2" />`);
+          }
+          const col = this._shadingBarColor(val);
+          const gid = `sdBar${h}`;
+          barsSvg.push(`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col.top}" /><stop offset="100%" stop-color="${col.bot}" stop-opacity="0.82" /></linearGradient></defs>`);
+          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#${gid})"><title>${String(h).padStart(2, '0')}:00 — Transmittance: ${Math.round(val * 100)}% (${val.toFixed(3)}) · Solcast: ${Number(solRaw[h] || 0).toFixed(2)} kW</title></rect>`);
+          if (val < 0.995) {
+            barsSvg.push(`<text x="${cx.toFixed(1)}" y="${Math.max(padT + 9, y - 4).toFixed(1)}" fill="${col.txt}" font-size="8.5" font-weight="700" text-anchor="middle">${Math.round(val * 100)}%</text>`);
+          }
+        }
+        if (i % stepLbl === 0 || i === spanHrs - 1) {
+          xLabels.push(`<text x="${cx.toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="9" text-anchor="middle">${String(h).padStart(2, '0')}h</text>`);
+        }
       }
 
-      const dampedHrs = factors.filter((v) => v < 0.995).length;
+      let nowPinSvg = '';
+      if (curHr >= hStart && curHr <= hEnd) {
+        const nx = padL + (curHr - hStart + 0.5) * slotW;
+        nowPinSvg = `<line x1="${nx.toFixed(1)}" y1="${padT}" x2="${nx.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,213,79,0.55)" stroke-width="1.2" stroke-dasharray="3 2" /><text x="${nx.toFixed(1)}" y="${padT - 5}" fill="#ffd54f" font-size="8.5" font-weight="700" text-anchor="middle">Now</text>`;
+      }
+
       return `
-        <div class="chart-card">
-          <div class="chart-header"><span class="chart-title">Damping Factors</span><span class="var-pill var-neutral">${dampedHrs > 0 ? `${dampedHrs} shaded hrs active` : 'All 1.000 (Baseline)'}</span></div>
-          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">
-            <defs><linearGradient id="gridiqDampGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#00E5FF" stop-opacity="1" /><stop offset="100%" stop-color="#005C97" stop-opacity="0.8" /></linearGradient></defs>
-            ${gridSvg}${barsSvg.join('')}${xLabels.join('')}
+        <div class="surf-wrap" style="cursor:default;">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="Solar Shading Profile">
+            ${gridSvg}
+            ${solAreaPath ? `<path d="${solAreaPath}" fill="rgba(255, 193, 7, 0.11)" /><path d="${solLinePath}" fill="none" stroke="rgba(255, 193, 7, 0.48)" stroke-width="1.4" stroke-dasharray="3.5 2.5" />` : ''}
+            ${barsSvg.join('')}
+            ${nowPinSvg}
+            ${xLabels.join('')}
           </svg>
+          <div class="surf-caption">
+            <span><span style="color:#26e0c7">■</span> Clear (≥95%) · <span style="color:#ffd54f">■</span> Partial (60–94%) · <span style="color:#ff7043">■</span> Shaded (&lt;60%)</span>
+            <span><span style="color:rgba(255,193,7,0.85)">╌</span> Today Solcast Curve</span>
+          </div>
         </div>
       `;
     }
 
-    _buildDampingChangesSvg(deltas) {
-      const W = 500, H = 190, padL = 48, padR = 12, padT = 14, padB = 26;
-      const plotW = W - padL - padR, plotH = H - padT - padB, slotW = plotW / 24, barW = slotW * 0.66;
+    _buildSolarSky3DSvg(snap, innerOnly = false) {
+      const sky = (snap && snap.sky_map) || {};
+      const grid = sky.grid || [];
+      const obsGrid = sky.observed || [];
+      const azLabels = sky.az_labels || [];
+      const elLabels = sky.el_labels || [];
+      const azMids = sky.az_mids || [70, 90, 110, 130, 150, 170, 190, 210, 230, 250, 270, 290];
+      const elMids = sky.el_mids || [4, 12, 20.5, 30, 40, 50, 60];
 
-      const rawMin = Math.min(0, ...deltas), rawMax = Math.max(0, ...deltas);
-      const hasChanges = Math.max(Math.abs(rawMin), Math.abs(rawMax)) >= 0.0005;
-      let minY = rawMin, maxY = rawMax;
-      if (!hasChanges) { minY = -0.01; maxY = 0.05; }
-      else {
-        const span = Math.max(0.005, maxY - minY);
-        maxY = maxY > 0 ? maxY + span * 0.08 : span * 0.15;
-        minY = minY < 0 ? minY - span * 0.08 : -span * 0.12;
+      if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
+        return '<div class="ac-log-empty">3D Sky Obstruction Map awaiting telemetry.</div>';
       }
 
-      const yForVal = (v) => padT + (1 - (v - minY) / Math.max(1e-6, maxY - minY)) * plotH;
-      const zeroY = yForVal(0);
+      const nE = grid.length;
+      const nA = grid[0].length;
+      const W = 480, H = 250, cx = W * 0.50, cy = H * 0.57, scale = 128;
+      const yaw = this._skySurfYaw, pitch = this._skySurfPitch;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
 
-      const gridSvg = Array.from({ length: 6 }, (_, i) => {
-        const val = minY + ((maxY - minY) * i) / 5;
-        const y = yForVal(val).toFixed(1);
-        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.11)" stroke-width="1" stroke-dasharray="3 3" /><text x="${padL - 7}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="end">${val.toFixed(3)}</text>`;
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.30;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return { px: cx + x1 * scale, py: cy - z2 * scale, depth: y2 };
+      };
+
+      const floorCorners = [
+        project(-0.5, -0.5, 0),
+        project(0.5, -0.5, 0),
+        project(0.5, 0.5, 0),
+        project(-0.5, 0.5, 0),
+      ];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+      const zTop = project(-0.5, -0.5, 0.72);
+      const zBot = floorCorners[0];
+      const azLblPt = project(0.0, -0.65, 0);
+      const elLblPt = project(-0.67, 0.0, 0);
+      const trLblPt = project(-0.57, -0.56, 0.76);
+
+      const quads = [];
+      for (let e = 0; e < nE - 1; e++) {
+        for (let a = 0; a < nA - 1; a++) {
+          const v00 = Number(grid[e][a] ?? 1);
+          const v01 = Number(grid[e][a + 1] ?? 1);
+          const v11 = Number(grid[e + 1][a + 1] ?? 1);
+          const v10 = Number(grid[e + 1][a] ?? 1);
+          const pts = [
+            [a / (nA - 1) - 0.5, e / (nE - 1) - 0.5, Math.max(0, Math.min(1, v00)) * 0.72],
+            [(a + 1) / (nA - 1) - 0.5, e / (nE - 1) - 0.5, Math.max(0, Math.min(1, v01)) * 0.72],
+            [(a + 1) / (nA - 1) - 0.5, (e + 1) / (nE - 1) - 0.5, Math.max(0, Math.min(1, v11)) * 0.72],
+            [a / (nA - 1) - 0.5, (e + 1) / (nE - 1) - 0.5, Math.max(0, Math.min(1, v10)) * 0.72],
+          ];
+          const proj = pts.map(([x, y, z]) => project(x, y, z));
+          const avgDepth = (proj[0].depth + proj[1].depth + proj[2].depth + proj[3].depth) * 0.25;
+          const avgT = (v00 + v01 + v11 + v10) * 0.25;
+          const isObs = Boolean(
+            (obsGrid && obsGrid[e] && obsGrid[e][a]) ||
+              (obsGrid && obsGrid[e + 1] && obsGrid[e + 1][a + 1])
+          );
+          quads.push({
+            proj,
+            avgDepth,
+            avgT,
+            isObs,
+            label: `Az ${azLabels[a] || ''} · El ${elLabels[e] || ''}: ${Math.round(avgT * 100)}% sky transmittance`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      const quadsSvg = quads.map((q) => {
+        const poly = q.proj.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+        const fill = this._skyColorForTrans(q.avgT);
+        const stroke = q.isObs ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.22)';
+        const dash = q.isObs ? '' : ' stroke-dasharray="2.5 2"';
+        return `<polygon points="${poly}" fill="${fill}" fill-opacity="${q.isObs ? '0.94' : '0.74'}" stroke="${stroke}" stroke-width="${q.isObs ? '1.15' : '0.72'}"${dash}><title>${this._escHtml(q.label)}${q.isObs ? ' (Observed)' : ' (Seeded / Extrapolated)'}</title></polygon>`;
       }).join('');
 
-      const barsSvg = [], xLabels = [];
-      for (let h = 0; h < 24; h++) {
-        const val = Number.isFinite(deltas[h]) ? deltas[h] : 0;
-        const cx = padL + (h + 0.5) * slotW;
-        if (Math.abs(val) >= 0.0005) {
-          const yVal = yForVal(val), isPos = val > 0;
-          const rectY = isPos ? Math.min(yVal, zeroY - 2) : zeroY;
-          const rectH = Math.max(2, Math.abs(zeroY - yVal));
-          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="3" fill="${isPos ? '#4CAF50' : '#EF5350'}"><title>${String(h).padStart(2, '0')}:00 — Change: ${isPos ? '+' : ''}${val.toFixed(3)}</title></rect>`);
+      const normCoord = (val, mids) => {
+        if (val <= mids[0]) return -0.5;
+        if (val >= mids[mids.length - 1]) return 0.5;
+        for (let i = 0; i < mids.length - 1; i++) {
+          if (val >= mids[i] && val <= mids[i + 1]) {
+            const frac = (val - mids[i]) / Math.max(0.01, mids[i + 1] - mids[i]);
+            return (i + frac) / (mids.length - 1) - 0.5;
+          }
         }
-        if (h % 3 === 0) xLabels.push(`<line x1="${cx.toFixed(1)}" y1="${padT + plotH}" x2="${cx.toFixed(1)}" y2="${padT + plotH + 4}" stroke="rgba(255,255,255,0.28)" stroke-width="1" /><text x="${cx.toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${String(h).padStart(2, '0')}:00</text>`);
+        return 0;
+      };
+
+      // Today's golden sun arc riding across the 3D surface
+      const arc = Array.isArray(sky.today_arc) ? sky.today_arc : [];
+      const arcPts = arc
+        .filter((p) => p.az >= 60 && p.az <= 300 && p.el >= 0)
+        .map((p) => project(normCoord(p.az, azMids), normCoord(p.el, elMids), Math.max(0, Math.min(1, Number(p.trans ?? 1))) * 0.72 + 0.02));
+      const arcPathSvg = arcPts.length > 1
+        ? `<path d="${arcPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ')}" fill="none" stroke="#FFD54F" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.92" />`
+        : '';
+
+      const sun = sky.live_sun || { az: 180, el: 15, trans: 1.0, above_horizon: false };
+      let livePinSvg = '';
+      if (sun.above_horizon && sun.az >= 60 && sun.az <= 300) {
+        const sx = normCoord(sun.az, azMids);
+        const sy = normCoord(sun.el, elMids);
+        const sz = Math.max(0, Math.min(1, Number(sun.trans ?? 1))) * 0.72;
+        const sp = project(sx, sy, sz);
+        const sb = project(sx, sy, 0);
+        livePinSvg = `
+          <line x1="${sb.px.toFixed(1)}" y1="${sb.py.toFixed(1)}" x2="${sp.px.toFixed(1)}" y2="${sp.py.toFixed(1)}" stroke="#FFE082" stroke-width="1.4" stroke-dasharray="2 2" />
+          <circle cx="${sp.px.toFixed(1)}" cy="${sp.py.toFixed(1)}" r="5.4" fill="#FFD54F" stroke="#111318" stroke-width="1.6">
+            <title>Live Sun: Az ${Number(sun.az).toFixed(0)}° · El ${Number(sun.el).toFixed(1)}° → ${Math.round(Number(sun.trans ?? 1) * 100)}%</title>
+          </circle>
+        `;
+      }
+
+      const svgInner = `
+            <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+            <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
+            ${quadsSvg}
+            ${arcPathSvg}
+            ${livePinSvg}
+            <text x="${trLblPt.px.toFixed(1)}" y="${trLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">100% Clear</text>
+            <text x="${azLblPt.px.toFixed(1)}" y="${azLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Sun Azimuth (60° E → 180° S → 300° W)</text>
+            <text x="${elLblPt.px.toFixed(1)}" y="${elLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Elevation (0° → 65°)</text>
+      `;
+      if (innerOnly) return svgInner;
+
+      const obsCells = Number(sky.observed_cells || 0);
+      const totCells = Number(sky.total_cells || 84);
+      const sunTxt = sun.above_horizon
+        ? `Sun: <strong>${Number(sun.az).toFixed(0)}°</strong> Az · <strong>${Number(sun.el).toFixed(1)}°</strong> El (${Math.round(Number(sun.trans ?? 1) * 100)}%)`
+        : `Sun below horizon (${Number(sun.el).toFixed(1)}°) · Gold line = Today's Arc`;
+
+      return `
+        <div class="surf-wrap" data-sky-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg sky-surf-svg" aria-label="3D Sky Obstruction Map">
+            ${svgInner}
+          </svg>
+          <div class="surf-caption">
+            <span>Drag to orbit · ${obsCells}/${totCells} sky cells observed (Solid = Measured · Dashed = Projected)</span>
+            <span>${sunTxt}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    _buildDampingChanges2DSvg(snap) {
+      const deltas = snap.deltas || new Array(24).fill(0);
+      const zoomDay = this._solarDampZoom !== '24h';
+      const hStart = zoomDay ? Math.max(0, Number(snap.daylight_start ?? 6)) : 0;
+      const hEnd = zoomDay ? Math.min(23, Number(snap.daylight_end ?? 20)) : 23;
+      const spanHrs = Math.max(4, hEnd - hStart + 1);
+
+      const W = 500, H = 225, padL = 42, padR = 14, padT = 18, padB = 28;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const slotW = plotW / spanHrs;
+      const barW = Math.min(24, slotW * 0.62);
+
+      // Compute clean rounded percentage-point axis bounds that ALWAYS include 0%
+      const visPct = [];
+      for (let h = hStart; h <= hEnd; h++) visPct.push((Number(deltas[h]) || 0) * 100);
+      const rawMaxP = Math.max(0, ...visPct);
+      const rawMinP = Math.min(0, ...visPct);
+      const maxAbs = Math.max(2, rawMaxP, Math.abs(rawMinP));
+      const stepP = maxAbs <= 4 ? 1 : (maxAbs <= 10 ? 2 : (maxAbs <= 25 ? 5 : 10));
+      const maxY = Math.max(stepP, Math.ceil((rawMaxP + stepP * 0.25) / stepP) * stepP);
+      const minY = Math.min(-stepP, Math.floor((rawMinP - stepP * 0.25) / stepP) * stepP);
+
+      const yForPct = (p) => padT + (1 - (p - minY) / Math.max(1e-6, maxY - minY)) * plotH;
+      const zeroY = yForPct(0);
+
+      const ticks = [];
+      for (let t = minY; t <= maxY + 0.001; t += stepP) ticks.push(Math.round(t));
+      const gridSvg = ticks.map((val) => {
+        const y = yForPct(val).toFixed(1);
+        const isZero = val === 0;
+        const lbl = val > 0 ? `+${val}%` : `${val}%`;
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${isZero ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.10)'}" stroke-width="${isZero ? '1.3' : '1'}" ${isZero ? '' : 'stroke-dasharray="3 3"'} /><text x="${padL - 6}" y="${Number(y) + 3.5}" fill="${isZero ? '#fff' : 'rgba(255,255,255,0.62)'}" font-size="9" font-weight="${isZero ? '700' : '400'}" text-anchor="end">${lbl}</text>`;
+      }).join('');
+
+      const barsSvg = [];
+      const xLabels = [];
+      const stepLbl = spanHrs <= 12 ? 1 : (spanHrs <= 18 ? 2 : 3);
+      for (let i = 0; i < spanHrs; i++) {
+        const h = hStart + i;
+        const pct = (Number(deltas[h]) || 0) * 100;
+        const cx = padL + (i + 0.5) * slotW;
+        if (Math.abs(pct) >= 0.05) {
+          const yVal = yForPct(pct);
+          const isPos = pct > 0;
+          const x0 = cx - barW / 2;
+          const x1 = cx + barW / 2;
+          const hBar = Math.max(3, Math.abs(zeroY - yVal));
+          const r = Math.min(4, hBar * 0.45, barW * 0.4);
+          // Flat on 0% baseline, rounded ONLY on outer tip
+          let dPath;
+          if (isPos) {
+            const topY = zeroY - hBar;
+            dPath = `M${x0.toFixed(1)},${zeroY.toFixed(1)} L${x0.toFixed(1)},${(topY + r).toFixed(1)} Q${x0.toFixed(1)},${topY.toFixed(1)} ${(x0 + r).toFixed(1)},${topY.toFixed(1)} L${(x1 - r).toFixed(1)},${topY.toFixed(1)} Q${x1.toFixed(1)},${topY.toFixed(1)} ${x1.toFixed(1)},${(topY + r).toFixed(1)} L${x1.toFixed(1)},${zeroY.toFixed(1)} Z`;
+            barsSvg.push(`<path d="${dPath}" fill="#4CAF50"><title>${String(h).padStart(2, '0')}:00 — Change: +${pct.toFixed(1)}% (+${(pct / 100).toFixed(3)})</title></path>`);
+            barsSvg.push(`<text x="${cx.toFixed(1)}" y="${Math.max(padT + 9, topY - 4).toFixed(1)}" fill="#81c784" font-size="8.5" font-weight="700" text-anchor="middle">+${pct.toFixed(1)}%</text>`);
+          } else {
+            const botY = zeroY + hBar;
+            dPath = `M${x0.toFixed(1)},${zeroY.toFixed(1)} L${x0.toFixed(1)},${(botY - r).toFixed(1)} Q${x0.toFixed(1)},${botY.toFixed(1)} ${(x0 + r).toFixed(1)},${botY.toFixed(1)} L${(x1 - r).toFixed(1)},${botY.toFixed(1)} Q${x1.toFixed(1)},${botY.toFixed(1)} ${x1.toFixed(1)},${(botY - r).toFixed(1)} L${x1.toFixed(1)},${zeroY.toFixed(1)} Z`;
+            barsSvg.push(`<path d="${dPath}" fill="#EF5350"><title>${String(h).padStart(2, '0')}:00 — Change: ${pct.toFixed(1)}% (${(pct / 100).toFixed(3)})</title></path>`);
+            barsSvg.push(`<text x="${cx.toFixed(1)}" y="${Math.min(padT + plotH - 2, botY + 10).toFixed(1)}" fill="#ef9a9a" font-size="8.5" font-weight="700" text-anchor="middle">${pct.toFixed(1)}%</text>`);
+          }
+        }
+        if (i % stepLbl === 0 || i === spanHrs - 1) {
+          xLabels.push(`<text x="${cx.toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="9" text-anchor="middle">${String(h).padStart(2, '0')}h</text>`);
+        }
       }
 
       const posCnt = deltas.filter((v) => v >= 0.0005).length;
       const negCnt = deltas.filter((v) => v <= -0.0005).length;
       return `
-        <div class="chart-card">
-          <div class="chart-header">
-            <span class="chart-title">Damping Changes</span>
-            <div class="chart-legend"><span class="leg"><i style="background:#4CAF50"></i>Increase</span><span class="leg"><i style="background:#EF5350"></i>Decrease</span><span class="var-pill var-neutral">${hasChanges ? `+${posCnt} / -${negCnt} hrs adjusted` : 'No recent adjustments'}</span></div>
+        <div class="surf-wrap" style="cursor:default;">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="Recent Solar Damping Adjustments">
+            ${gridSvg}
+            ${barsSvg.join('')}
+            ${xLabels.join('')}
+          </svg>
+          <div class="surf-caption">
+            <span><span style="color:#4CAF50">■</span> Clearer (+${posCnt}h) · <span style="color:#EF5350">■</span> More Shaded (-${negCnt}h)</span>
+            <span>Percentage-point adjustments from latest tuning cycle</span>
           </div>
-          <svg viewBox="0 0 ${W} ${H}" class="pace-svg">${gridSvg}<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="rgba(255,255,255,0.32)" stroke-width="1" stroke-dasharray="3 3" />${barsSvg.join('')}${xLabels.join('')}</svg>
+        </div>
+      `;
+    }
+
+    _renderSolarDampingCard() {
+      const snap = this._getSolarDampingSnapshot();
+      const tab = this._solarDampTab || 'profile';
+      const zoomDay = this._solarDampZoom !== '24h';
+      const factors = snap.factors || [];
+      const dampedHrs = factors.filter((v) => v < 0.995).length;
+      const obsCells = Number((snap.sky_map && snap.sky_map.observed_cells) || 0);
+
+      let plotHtml = '';
+      if (tab === 'sky3d') plotHtml = this._buildSolarSky3DSvg(snap);
+      else if (tab === 'changes') plotHtml = this._buildDampingChanges2DSvg(snap);
+      else plotHtml = this._buildDampingProfile2DSvg(snap);
+
+      return `
+        <div class="chart-card">
+          <div class="chart-header" style="flex-wrap:wrap;gap:8px;">
+            <span class="chart-title">Solar Damping &amp; Sky Map</span>
+            <span class="var-pill var-neutral">${tab === 'sky3d' ? `${obsCells}/84 sky cells` : (dampedHrs > 0 ? `${dampedHrs} shaded hrs active` : 'All 100% (Clear)')}</span>
+          </div>
+          <div class="bl-toolbar">
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${tab === 'profile' ? 'active' : ''}" data-sd-tab="profile">Shading Profile</button>
+              <button type="button" class="seg-btn ${tab === 'sky3d' ? 'active' : ''}" data-sd-tab="sky3d">3D Sky Map</button>
+              <button type="button" class="seg-btn ${tab === 'changes' ? 'active' : ''}" data-sd-tab="changes">Recent Changes</button>
+            </div>
+            <div class="seg-group">
+              ${tab !== 'sky3d' ? `
+                <button type="button" class="seg-btn ${zoomDay ? 'active' : ''}" data-sd-zoom="daylight">Daylight</button>
+                <button type="button" class="seg-btn ${!zoomDay ? 'active' : ''}" data-sd-zoom="24h">24h</button>
+              ` : `
+                <button type="button" class="seg-btn" data-sky-surf-reset>Reset</button>
+                <button type="button" class="seg-btn" data-sd-refresh title="Refresh sky map">↻</button>
+              `}
+            </div>
+          </div>
+          ${plotHtml}
         </div>
       `;
     }
@@ -3930,7 +4841,7 @@ export function registerEnergyCard(shared) {
             </div>
             ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${this._escHtml(lastUpdated)}</strong></span></div>` : ''}
           </div>
-          <div class="live-right">${this._buildDampingFactorsSvg(factors)}${this._buildDampingChangesSvg(deltas)}</div>
+          <div class="live-right">${this._renderSolarDampingCard()}</div>
         </div>
       `;
     }
@@ -5975,6 +6886,163 @@ export function registerEnergyCard(shared) {
         el.addEventListener('pointerup', stopDrag);
         el.addEventListener('pointercancel', stopDrag);
       });
+
+
+      // Solar 3-Tab Damping & 3D Sky Map events
+      bodyEl.querySelectorAll('[data-sd-tab]').forEach((btn) => btn.addEventListener('click', () => {
+        this._solarDampTab = btn.dataset.sdTab;
+        if (this._solarDampTab === 'sky3d') this._fetchSolarDamping(false);
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-sd-zoom]').forEach((btn) => btn.addEventListener('click', () => {
+        this._solarDampZoom = btn.dataset.sdZoom;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-sd-refresh]').forEach((btn) => btn.addEventListener('click', () => {
+        this._fetchSolarDamping(true);
+      }));
+      bodyEl.querySelectorAll('[data-sky-surf-reset]').forEach((btn) => btn.addEventListener('click', () => {
+        this._skySurfYaw = -0.62;
+        this._skySurfPitch = 0.50;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-sky-surf-drag]').forEach((el) => {
+        let dragging = false, lastX = 0, lastY = 0, rafPending = false;
+        const redrawSkyInPlace = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.sky-surf-svg');
+          if (!svgEl) return;
+          svgEl.innerHTML = this._buildSolarSky3DSvg(this._getSolarDampingSnapshot(), true);
+        };
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true; this._isPointerDown = true; lastX = e.clientX; lastY = e.clientY;
+          e.preventDefault();
+          if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX, dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          this._skySurfYaw += dx * 0.012;
+          this._skySurfPitch = Math.max(0.15, Math.min(1.25, this._skySurfPitch + dy * 0.01));
+          if (!rafPending) { rafPending = true; requestAnimationFrame(redrawSkyInPlace); }
+        });
+        const stopDrag = (e) => {
+          if (!dragging) return;
+          dragging = false; this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) { try { el.releasePointerCapture(e.pointerId); } catch (_) {} }
+        };
+        el.addEventListener('pointerup', stopDrag);
+        el.addEventListener('pointercancel', stopDrag);
+      });
+
+      // Rates Accordions & What-If Sandbox / Strategy Optimizer events
+      bodyEl.querySelectorAll('[data-rate-sec]').forEach((btn) => btn.addEventListener('click', () => {
+        const k = btn.dataset.rateSec;
+        this._ratesSections[k] = !this._ratesSections[k];
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-mode]').forEach((btn) => btn.addEventListener('click', () => {
+        this._wiMode = btn.dataset.wiMode;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-ptab]').forEach((btn) => btn.addEventListener('click', () => {
+        this._wiParamTab = btn.dataset.wiPtab;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-field]').forEach((inp) => {
+        const updateVal = () => {
+          const ov = this._ensureWhatIfOverrides();
+          const f = inp.dataset.wiField;
+          const isFloat = inp.dataset.wiType === 'float';
+          ov[f] = isFloat ? parseFloat(inp.value) : inp.value;
+          this._wiConfirmApply = false;
+        };
+        inp.addEventListener('input', () => {
+          updateVal();
+          if (inp.type === 'range') {
+            this._isSliding = true;
+            const lbl = inp.parentElement && inp.parentElement.querySelector('.slider-val');
+            if (lbl) {
+              const f = inp.dataset.wiField, v = parseFloat(inp.value);
+              if (f === 'battery_capacity') lbl.textContent = `${v.toFixed(0)} kWh`;
+              else if (f === 'max_charge_rate' || f === 'max_export_rate') lbl.textContent = `${v.toFixed(1)} kW`;
+              else if (f === 'high_soc_dwell_penalty') lbl.textContent = v > 0 ? `${v.toFixed(2)}p` : 'Off';
+              else if (f === 'battery_wear_cost') lbl.textContent = `${(v * 100).toFixed(1)}p/kWh`;
+              else if (f === 'inverter_efficiency' || f === 'round_trip_efficiency') lbl.textContent = `${Math.round(v * 100)}%`;
+              else if (f === 'load_drift_cap') lbl.textContent = v > 0 ? `±${v.toFixed(0)}%` : 'Off';
+              else if (f === 'outdoor_temp_shift_c') lbl.textContent = `${v >= 0 ? '+' : ''}${v.toFixed(0)}°C`;
+              else if (f === 'extra_ev_kwh') lbl.textContent = `+${v.toFixed(0)} kWh`;
+              else lbl.textContent = `${v.toFixed(0)}%`;
+            }
+          }
+        });
+        inp.addEventListener('change', () => {
+          this._isSliding = false;
+          updateVal();
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
+      bodyEl.querySelectorAll('[data-wi-bool]').forEach((el) => el.addEventListener('click', () => {
+        const ov = this._ensureWhatIfOverrides();
+        const k = el.dataset.wiBool;
+        ov[k] = !Boolean(ov[k]);
+        this._wiConfirmApply = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-preset]').forEach((btn) => btn.addEventListener('click', () => {
+        const preset = btn.dataset.wiPreset;
+        const base = { ...this._getWhatIfDefaults().values };
+        if (preset === 'double_batt') base.battery_capacity = Math.min(150, Math.round(Number(base.battery_capacity) * 2));
+        else if (preset === 'no_export') base.max_export_rate = 0;
+        else if (preset === 'cold_snap') base.outdoor_temp_shift_c = -5;
+        else if (preset === 'cloudy') base.solar_scale_pct = 50;
+        else if (preset === 'spike65') base.spike_replay_65p = true;
+        else if (preset === 'ev40') base.extra_ev_kwh = 40;
+        this._wiOverrides = base;
+        this._wiConfirmApply = false;
+        this._runWhatIfSandbox();
+      }));
+      bodyEl.querySelectorAll('[data-wi-run]').forEach((btn) => btn.addEventListener('click', () => this._runWhatIfSandbox()));
+      bodyEl.querySelectorAll('[data-wi-apply-start]').forEach((btn) => btn.addEventListener('click', () => {
+        this._wiConfirmApply = true;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-apply-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._wiConfirmApply = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-wi-apply-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        const changes = (this._wiResult && this._wiResult.safe_changes) || [];
+        const strat = {};
+        changes.forEach((c) => { strat[c.key] = c.new_value; });
+        this._applySafeStrategy(strat, 'whatif');
+      }));
+      bodyEl.querySelectorAll('[data-opt-run]').forEach((btn) => btn.addEventListener('click', () => this._runStrategyOptimizer()));
+      bodyEl.querySelectorAll('[data-opt-apply-start]').forEach((btn) => btn.addEventListener('click', () => {
+        this._optConfirmApply = true;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-opt-apply-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._optConfirmApply = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-opt-apply-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        const rec = this._optResult || this._getWhatIfDefaults().last_recommendation;
+        if (rec && rec.recommended_tactical) this._applySafeStrategy(rec.recommended_tactical, 'opt');
+      }));
 
       this._bindCommonEvents(bodyEl);
     }

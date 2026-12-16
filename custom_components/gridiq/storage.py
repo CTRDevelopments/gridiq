@@ -97,6 +97,10 @@ def _default_data() -> dict[str, Any]:
         "today_hourly_usage": [0.0] * 24,
         # 24-hour solar forecast damping multipliers (0.0 .. 1.0)
         "solar_damping_factors": [1.0] * 24,
+        # Sun Azimuth x Elevation sky obstruction grid {"el:az": {"sum_actual", "sum_forecast", "samples", "trans"}}
+        "solar_sky_grid": {},
+        # Latest Daily Strategy Auto-Optimizer KPI scorecard & recommendation
+        "last_strategy_recommendation": {},
         # Date-keyed daily PV generation records {"YYYY-MM-DD": [24 floats]}
         "pv_daily_history": {},
         # Single-day restart-proof PV yield accumulator (auto-reset at midnight)
@@ -181,6 +185,10 @@ class GridIQStorage:
             defaults["daily_usage_temps"] = {}
         if not isinstance(defaults.get("daily_usage_day_types"), dict):
             defaults["daily_usage_day_types"] = {}
+        if not isinstance(defaults.get("solar_sky_grid"), dict):
+            defaults["solar_sky_grid"] = {}
+        if not isinstance(defaults.get("last_strategy_recommendation"), dict):
+            defaults["last_strategy_recommendation"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()

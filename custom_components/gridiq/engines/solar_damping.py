@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import TYPE_CHECKING
+import math
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
@@ -15,6 +16,261 @@ if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Option B: 3D Sky Obstruction Map bins (Sun Azimuth 60° E -> 300° W x Sun Elevation 0° -> 65°)
+SKY_AZ_EDGES: tuple[float, ...] = (60.0, 80.0, 100.0, 120.0, 140.0, 160.0, 180.0, 200.0, 220.0, 240.0, 260.0, 280.0, 300.0)
+SKY_AZ_MIDS: list[float] = [70.0, 90.0, 110.0, 130.0, 150.0, 170.0, 190.0, 210.0, 230.0, 250.0, 270.0, 290.0]
+SKY_AZ_LABELS: list[str] = ["60–80°", "80–100°", "100–120°", "120–140°", "140–160°", "160–180°", "180–200°", "200–220°", "220–240°", "240–260°", "260–280°", "280–300°"]
+
+SKY_EL_EDGES: tuple[float, ...] = (0.0, 8.0, 16.0, 25.0, 35.0, 45.0, 55.0, 65.0)
+SKY_EL_MIDS: list[float] = [4.0, 12.0, 20.5, 30.0, 40.0, 50.0, 60.0]
+SKY_EL_LABELS: list[str] = ["0–8°", "8–16°", "16–25°", "25–35°", "35–45°", "45–55°", "55–65°"]
+
+
+def _bin_index(val: float, edges: tuple[float, ...]) -> int | None:
+    if val < edges[0] or val > edges[-1]:
+        return None
+    for i in range(len(edges) - 1):
+        if edges[i] <= val <= edges[i + 1]:
+            return i
+    return len(edges) - 2
+
+
+def _read_ha_sun_coords(coordinator: GridIQCoordinator) -> tuple[float | None, float | None]:
+    """Read live (azimuth_deg, elevation_deg) from Home Assistant's built-in sun.sun entity."""
+    st = coordinator.hass.states.get("sun.sun")
+    if st is None or not getattr(st, "attributes", None):
+        return None, None
+    try:
+        az = st.attributes.get("azimuth")
+        el = st.attributes.get("elevation")
+        if az is not None and el is not None:
+            return round(float(az), 1), round(float(el), 1)
+    except (ValueError, TypeError):
+        pass
+    return None, None
+
+
+def _approx_sun_position(
+    dt_local: datetime.datetime,
+    lat_deg: float = 52.85,
+    lon_deg: float = -1.55,
+) -> tuple[float, float]:
+    """Compute approximate (azimuth_deg, elevation_deg) for local time dt_local (fallback/arc)."""
+    doy = dt_local.timetuple().tm_yday
+    hr_dec = dt_local.hour + (dt_local.minute / 60.0)
+    # Approximate solar declination (degrees) & equation of time (minutes)
+    b_rad = math.radians((360.0 / 365.0) * (doy - 81))
+    decl_deg = 23.44 * math.sin(b_rad)
+    eot_min = 9.87 * math.sin(2.0 * b_rad) - 7.53 * math.cos(b_rad) - 1.5 * math.sin(b_rad)
+    # Approximate UK/local solar noon offset
+    tz_offset_hrs = 1.0 if (3 < dt_local.month < 10) else 0.0
+    solar_time = hr_dec + ((4.0 * (lon_deg - 15.0 * tz_offset_hrs) + eot_min) / 60.0)
+    ha_deg = 15.0 * (solar_time - 12.0)
+
+    lat_r = math.radians(lat_deg)
+    decl_r = math.radians(decl_deg)
+    ha_r = math.radians(ha_deg)
+
+    sin_el = (math.sin(lat_r) * math.sin(decl_r)) + (
+        math.cos(lat_r) * math.cos(decl_r) * math.cos(ha_r)
+    )
+    sin_el = max(-1.0, min(1.0, sin_el))
+    el_r = math.asin(sin_el)
+    el_deg = math.degrees(el_r)
+
+    cos_el = max(1e-6, math.cos(el_r))
+    cos_az = (math.sin(decl_r) - math.sin(lat_r) * sin_el) / (math.cos(lat_r) * cos_el)
+    cos_az = max(-1.0, min(1.0, cos_az))
+    az_deg = math.degrees(math.acos(cos_az))
+    if ha_deg > 0.0:
+        az_deg = 360.0 - az_deg
+    return round(az_deg, 1), round(el_deg, 1)
+
+
+def _get_location_lat_lon(coordinator: GridIQCoordinator) -> tuple[float, float]:
+    cfg = getattr(coordinator.hass, "config", None)
+    try:
+        lat = float(getattr(cfg, "latitude", 52.85) or 52.85)
+        lon = float(getattr(cfg, "longitude", -1.55) or -1.55)
+        if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
+            return lat, lon
+    except (ValueError, TypeError):
+        pass
+    return 52.85, -1.55
+
+
+def _record_sky_grid_observation(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    actual_hour_kwh: float,
+    forecast_hour_kwh: float,
+) -> None:
+    """Update the Azimuth x Elevation sky transmittance grid from a live/completed sunlit hour."""
+    if forecast_hour_kwh <= 0.15 or actual_hour_kwh < 0.0:
+        return
+    az, el = _read_ha_sun_coords(coordinator)
+    if az is None or el is None:
+        lat, lon = _get_location_lat_lon(coordinator)
+        az, el = _approx_sun_position(now.replace(minute=30), lat, lon)
+    if el < 1.0:
+        return
+    el_idx = _bin_index(el, SKY_EL_EDGES)
+    az_idx = _bin_index(az, SKY_AZ_EDGES)
+    if el_idx is None or az_idx is None:
+        return
+
+    sky_grid: dict[str, dict[str, Any]] = coordinator.storage.data.setdefault("solar_sky_grid", {})
+    key = f"{el_idx}:{az_idx}"
+    rec = sky_grid.get(key)
+    if not isinstance(rec, dict):
+        rec = {"sum_actual": 0.0, "sum_forecast": 0.0, "samples": 0, "trans": 1.0}
+    # Exponentially decay older sums gently after 20 samples so seasonal tree foliage shifts cleanly
+    if int(rec.get("samples", 0)) >= 20:
+        rec["sum_actual"] = float(rec.get("sum_actual", 0.0)) * 0.92
+        rec["sum_forecast"] = float(rec.get("sum_forecast", 0.0)) * 0.92
+    rec["sum_actual"] = round(float(rec.get("sum_actual", 0.0)) + actual_hour_kwh, 3)
+    rec["sum_forecast"] = round(float(rec.get("sum_forecast", 0.0)) + forecast_hour_kwh, 3)
+    rec["samples"] = int(rec.get("samples", 0)) + 1
+    ratio = rec["sum_actual"] / max(0.05, rec["sum_forecast"])
+    rec["trans"] = round(max(0.15, min(1.0, ratio)), 3)
+    sky_grid[key] = rec
+
+
+def get_solar_damping_payload(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Return full Solar Damping 2D + Option B 3D Sky Obstruction Map payload for WebSocket & UI."""
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    elif now.tzinfo is not None:
+        now = now.replace(tzinfo=None, microsecond=0)
+
+    store = coordinator.storage.data
+    raw_factors = store.get("solar_damping_factors", [1.0] * 24)
+    factors = [
+        round(max(0.1, min(1.0, float(raw_factors[h]))), 3) if h < len(raw_factors) else 1.0
+        for h in range(24)
+    ]
+    raw_deltas = store.get("solar_damping_deltas", [0.0] * 24)
+    deltas = [
+        round(float(raw_deltas[h]), 3) if h < len(raw_deltas) else 0.0
+        for h in range(24)
+    ]
+
+    solcast_raw = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=False)
+    solcast_damped = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+
+    # Determine daylight window automatically from Solcast or active damped hours
+    active_hrs = [
+        h for h in range(24)
+        if float(solcast_raw[h]) > 0.03 or float(factors[h]) < 0.995 or abs(float(deltas[h])) >= 0.0005
+    ]
+    if active_hrs:
+        daylight_start = max(0, min(active_hrs) - 1)
+        daylight_end = min(23, max(active_hrs) + 1)
+    else:
+        daylight_start, daylight_end = 6, 20
+
+    lat, lon = _get_location_lat_lon(coordinator)
+    n_el = len(SKY_EL_MIDS)
+    n_az = len(SKY_AZ_MIDS)
+    sky_store = store.get("solar_sky_grid") or {}
+
+    grid: list[list[float]] = [[1.0] * n_az for _ in range(n_el)]
+    observed: list[list[bool]] = [[False] * n_az for _ in range(n_el)]
+    samples: list[list[int]] = [[0] * n_az for _ in range(n_el)]
+    observed_cells = 0
+
+    # 1. Seed day-1 sky profile by projecting existing 24h damping factors onto today's solar azimuths
+    az_seed_vals: dict[int, list[tuple[float, float]]] = {}
+    today_arc: list[dict[str, Any]] = []
+    for h in range(24):
+        dt_h = now.replace(hour=h, minute=30, second=0, microsecond=0)
+        az_h, el_h = _approx_sun_position(dt_h, lat, lon)
+        if el_h > 0.5:
+            az_i = _bin_index(az_h, SKY_AZ_EDGES)
+            if az_i is not None:
+                az_seed_vals.setdefault(az_i, []).append((el_h, factors[h]))
+            today_arc.append({
+                "hour": h,
+                "az": az_h,
+                "el": el_h,
+                "trans": factors[h],
+            })
+
+    # Project horizon obstructions: lower elevations at a shaded azimuth remain shaded;
+    # higher elevations clear obstructions smoothly above the observed shading angle!
+    for az_i in range(n_az):
+        pts = az_seed_vals.get(az_i)
+        if not pts:
+            continue
+        avg_el = sum(p[0] for p in pts) / len(pts)
+        min_fac = min(p[1] for p in pts)
+        if min_fac >= 0.995:
+            continue
+        for el_i, el_mid in enumerate(SKY_EL_MIDS):
+            if el_mid <= avg_el + 4.0:
+                grid[el_i][az_i] = round(min_fac, 3)
+            else:
+                # Smoothly clear obstruction above the shaded sun angle (over ~20° rise)
+                clear_frac = min(1.0, (el_mid - (avg_el + 4.0)) / 20.0)
+                grid[el_i][az_i] = round(min_fac + (1.0 - min_fac) * clear_frac, 3)
+
+    # 2. Overlay real accumulated Azimuth x Elevation observations (turns cells solid white!)
+    for el_i in range(n_el):
+        for az_i in range(n_az):
+            rec = sky_store.get(f"{el_i}:{az_i}")
+            if isinstance(rec, dict) and int(rec.get("samples", 0)) >= 1:
+                grid[el_i][az_i] = round(max(0.15, min(1.0, float(rec.get("trans", 1.0)))), 3)
+                samples[el_i][az_i] = int(rec.get("samples", 0))
+                observed[el_i][az_i] = True
+                observed_cells += 1
+
+    # 3. Live sun coordinates (prefer HA sun.sun, fallback to analytical)
+    live_az, live_el = _read_ha_sun_coords(coordinator)
+    sun_from_ha = live_az is not None and live_el is not None
+    if not sun_from_ha:
+        live_az, live_el = _approx_sun_position(now, lat, lon)
+    live_trans = factors[now.hour] if 0 <= now.hour < 24 else 1.0
+    if live_el >= 0.0:
+        el_i = _bin_index(live_el, SKY_EL_EDGES)
+        az_i = _bin_index(live_az, SKY_AZ_EDGES)
+        if el_i is not None and az_i is not None:
+            live_trans = grid[el_i][az_i]
+
+    return {
+        "factors": factors,
+        "deltas": deltas,
+        "solcast_raw": [round(float(v), 2) for v in solcast_raw],
+        "solcast_damped": [round(float(v), 2) for v in solcast_damped],
+        "daylight_start": daylight_start,
+        "daylight_end": daylight_end,
+        "completed_days": int(store.get("solar_damping_completed_days") or 0),
+        "last_updated": store.get("solar_damping_last_updated"),
+        "sky_map": {
+            "az_labels": SKY_AZ_LABELS,
+            "az_mids": SKY_AZ_MIDS,
+            "el_labels": SKY_EL_LABELS,
+            "el_mids": SKY_EL_MIDS,
+            "grid": grid,
+            "observed": observed,
+            "samples": samples,
+            "observed_cells": observed_cells,
+            "total_cells": n_el * n_az,
+            "today_arc": today_arc,
+            "live_sun": {
+                "az": live_az,
+                "el": live_el,
+                "trans": round(float(live_trans), 3),
+                "above_horizon": bool(live_el > 0.0),
+                "hour": now.hour,
+                "from_ha": sun_from_ha,
+            },
+        },
+    }
+
 
 
 def hydrate_damping_state(coordinator: GridIQCoordinator) -> None:
@@ -189,6 +445,17 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
             sum_forecast[h] += fc_kwh
             valid_counts[h] += 1
             day_contributed = True
+            if day_str == completed_days[-1]:
+                try:
+                    d_obj = datetime.date.fromisoformat(day_str)
+                    _record_sky_grid_observation(
+                        coordinator,
+                        datetime.datetime(d_obj.year, d_obj.month, d_obj.day, h, 30),
+                        actual_kwh,
+                        fc_kwh,
+                    )
+                except ValueError:
+                    pass
 
         if day_contributed:
             paired_days_used += 1

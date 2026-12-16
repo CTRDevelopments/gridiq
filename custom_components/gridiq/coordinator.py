@@ -118,7 +118,9 @@ from .const import (
     DEFAULT_OFFPEAK_CHARGE_MODE,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
+    DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SMART_LOAD_FORECASTER,
+    DEFAULT_STRATEGY_APPETITE_PCT,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
     DEFAULT_STANDING_CHARGE_GBP,
     DEFAULT_SUMMER_CUTOFF,
@@ -326,6 +328,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "smart_load_forecaster": DEFAULT_SMART_LOAD_FORECASTER,
             "load_forecast_scaling": DEFAULT_LOAD_FORECAST_SCALING_PCT,
             "load_drift_cap": DEFAULT_LOAD_DRIFT_CAP_PCT,
+            "daily_auto_optimize_strategy": DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
+            "strategy_appetite_pct": DEFAULT_STRATEGY_APPETITE_PCT,
             "flex_auto_join_octoplus": DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
@@ -1363,6 +1367,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         )
 
+        # Daily 16:15 Strategy Auto-Optimizer (runs only when user enables Daily Auto-Optimize)
+        self._unsubs.append(
+            async_track_time_change(
+                self.hass, self._handle_daily_strategy_optimizer, hour=16, minute=15, second=0
+            )
+        )
+
         # Daily 16:30 fallback retry if Octopus published next-day Agile rates late
         self._unsubs.append(
             async_track_time_change(
@@ -1654,6 +1665,27 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_kraken_publish_jobs(self, now: datetime.datetime) -> None:
         self.hass.async_create_task(self._async_kraken_publish_cycle())
+
+    @callback
+    def _handle_daily_strategy_optimizer(self, now: datetime.datetime) -> None:
+        self.hass.async_create_task(self._async_daily_strategy_optimizer_cycle())
+
+    async def _async_daily_strategy_optimizer_cycle(self) -> None:
+        if not self.controls.get("daily_auto_optimize_strategy", False):
+            return
+        if not self.controls.get("dispatcher_enable", True):
+            return
+        from .engines.what_if import async_optimize_daily_strategy
+        try:
+            res = await async_optimize_daily_strategy(self, apply_changes=True)
+            _LOGGER.info(
+                "GridIQ Daily Strategy Auto-Optimizer (%s): %s (%d changes applied)",
+                res.get("appetite_label"),
+                res.get("recommended_profile"),
+                len(res.get("changes") or []),
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ Daily Strategy Auto-Optimizer skipped: %s", err)
 
     @callback
     def _handle_kraken_retry_jobs(self, now: datetime.datetime) -> None:

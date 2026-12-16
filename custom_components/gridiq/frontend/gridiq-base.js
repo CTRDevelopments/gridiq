@@ -63,6 +63,8 @@ export const GRIDIQ_DEFAULTS = {
     smart_load_forecaster: '',
     load_forecast_scaling: '',
     load_drift_cap: '',
+    daily_auto_optimize_strategy: '',
+    strategy_appetite_pct: '',
     hp_quarantine: '',
     tariff_strategy: '',
     offpeak_charge_mode: '',
@@ -189,6 +191,8 @@ const ENTITY_FALLBACK_SUFFIXES = {
   smart_load_forecaster: ['switch.', ['_smart_load_forecaster']],
   load_forecast_scaling: ['number.', ['_load_forecast_scaling']],
   load_drift_cap: ['number.', ['_load_drift_cap', '_live_load_drift_cap']],
+  daily_auto_optimize_strategy: ['switch.', ['_daily_auto_optimize_strategy']],
+  strategy_appetite_pct: ['number.', ['_strategy_appetite_pct', '_strategy_risk_profit_appetite']],
 };
 
 export const HOUR_NAMES = [
@@ -934,6 +938,7 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'p') label.textContent = `${v.toFixed(0)}p/kWh`;
           else if (fmt === 'dwell') label.textContent = v > 0 ? `${v.toFixed(2)}p/kWh/h` : 'Off';
           else if (fmt === 'driftcap') label.textContent = v > 0 ? `±${v.toFixed(0)}%` : 'Off';
+          else if (fmt === 'appetite') label.textContent = `${v.toFixed(0)}% · ${v <= 30 ? 'Protective' : (v >= 70 ? 'Profit-First' : 'Balanced')}`;
           else if (fmt === 'amps') label.textContent = `${v.toFixed(0)} A`;
           else if (fmt === 'amps3p') label.textContent = `${v.toFixed(0)} A · ${((v * 230 * 3) / 1000).toFixed(1)} kW`;
           else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;
