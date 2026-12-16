@@ -83,6 +83,7 @@ export function registerEnergyCard(shared) {
       this._ctrlSections = {
         hardware: false,
         learning: false,
+        load: false,
         economics: false,
         flexibility: false,
         tariffs: false,
@@ -95,6 +96,12 @@ export function registerEnergyCard(shared) {
       this._surfYaw = -0.62;
       this._surfPitch = 0.52;
       this._battLearnFetching = false;
+      this._loadLearningData = null;
+      this._loadLearnFetching = false;
+      this._loadDayView = 'auto'; // 'auto' | 'weekday' | 'weekend'
+      this._loadPlotView = '3d'; // '3d' | '2d'
+      this._loadSurfYaw = -0.62;
+      this._loadSurfPitch = 0.50;
 
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
@@ -515,6 +522,7 @@ export function registerEnergyCard(shared) {
           'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'offpeak_charge_mode', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
+          'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
@@ -525,7 +533,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}`,
       };
     }
 
@@ -2186,7 +2194,10 @@ export function registerEnergyCard(shared) {
       const now = new Date();
       const curHr = now.getHours();
 
-      const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+      const activeProfile = this._attr('daily_usage_hourly', 'active_profile', null);
+      const storedProfile = (Array.isArray(activeProfile) && activeProfile.length === 24)
+        ? activeProfile
+        : this._attr('daily_usage_hourly', 'rolling_profile', null);
       if (Array.isArray(storedProfile) && storedProfile.length === 24) {
         const v = Number(storedProfile[curHr]);
         if (Number.isFinite(v)) return Math.max(0, v);
@@ -2331,7 +2342,10 @@ export function registerEnergyCard(shared) {
       const actSolarArr = this._solarHourlyArr || new Array(24).fill(0);
       const actHpArr = this._hpHourlyArr || new Array(24).fill(0);
 
-      const storedProfile = this._attr('daily_usage_hourly', 'rolling_profile', null);
+      const activeProfile = this._attr('daily_usage_hourly', 'active_profile', null);
+      const storedProfile = (Array.isArray(activeProfile) && activeProfile.length === 24)
+        ? activeProfile
+        : this._attr('daily_usage_hourly', 'rolling_profile', null);
       const predUsageArr = Array.isArray(storedProfile) && storedProfile.length === 24
         ? storedProfile.map((v) => (Number.isFinite(Number(v)) ? Number(v) : 0))
         : HOUR_NAMES.map((h) => this._rawNum(`input_number.${h}_soc`, 0));
@@ -4336,6 +4350,384 @@ export function registerEnergyCard(shared) {
     }
 
 
+
+    async _fetchLoadLearning(force = false) {
+      if (!this._hass || !this._nativeMode || this._loadLearnFetching) return;
+      if (!force && this._loadLearningData) return;
+      this._loadLearnFetching = true;
+      try {
+        const msg = { type: 'gridiq/get_load_learning' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._loadLearningData = res;
+          if (!this._isSliding && !this._isPointerDown) {
+            this._lastWatchedSig = '';
+            this._render();
+          }
+        }
+      } catch (e) {
+        // Fallback gracefully to sensor attributes
+      } finally {
+        this._loadLearnFetching = false;
+      }
+    }
+
+    _getLoadLearningSnapshot() {
+      if (this._loadLearningData && typeof this._loadLearningData === 'object') {
+        return this._loadLearningData;
+      }
+      if (this._wsMeta && this._wsMeta.load_learning && typeof this._wsMeta.load_learning === 'object') {
+        return this._wsMeta.load_learning;
+      }
+      const duAttrs = this._st('daily_usage_hourly')?.attributes || {};
+      const roll = Array.isArray(duAttrs.rolling_profile) && duAttrs.rolling_profile.length === 24
+        ? duAttrs.rolling_profile.map((v) => Number(v) || 0)
+        : new Array(24).fill(1.0);
+      const wk = Array.isArray(duAttrs.weekday_profile) && duAttrs.weekday_profile.length === 24
+        ? duAttrs.weekday_profile.map((v) => Number(v) || 0)
+        : roll;
+      const we = Array.isArray(duAttrs.weekend_profile) && duAttrs.weekend_profile.length === 24
+        ? duAttrs.weekend_profile.map((v) => Number(v) || 0)
+        : roll;
+      const act = Array.isArray(duAttrs.active_profile) && duAttrs.active_profile.length === 24
+        ? duAttrs.active_profile.map((v) => Number(v) || 0)
+        : roll;
+      const todayVals = Array.isArray(duAttrs.hourly_values) && duAttrs.hourly_values.length === 24
+        ? duAttrs.hourly_values.map((v) => Number(v) || 0)
+        : new Array(24).fill(0);
+      const makeGrid = (arr) => {
+        const row = [];
+        for (let b = 0; b < 12; b++) row.push(Number(((arr[b * 2] + arr[b * 2 + 1]) * 0.5).toFixed(2)));
+        return Array.from({ length: 6 }, () => [...row]);
+      };
+      const maxKw = Math.max(1.5, ...wk, ...we);
+      const now = new Date();
+      return {
+        smart_enabled: this._isOn('smart_load_forecaster'),
+        scaling_pct: this._num('load_forecast_scaling', 100),
+        drift_cap_pct: this._num('load_drift_cap', 25),
+        active_day_type: String(duAttrs.active_day_type || (now.getDay() === 0 || now.getDay() === 6 ? 'weekend' : 'weekday')),
+        is_holiday: Boolean(duAttrs.is_holiday),
+        tomorrow_day_type: '',
+        tomorrow_is_holiday: false,
+        weekday_days: 0,
+        weekend_days: 0,
+        weekday_daily_kwh: Number(wk.reduce((a, b) => a + b, 0).toFixed(1)),
+        weekend_daily_kwh: Number(we.reduce((a, b) => a + b, 0).toFixed(1)),
+        today_forecast_kwh: Number(act.reduce((a, b) => a + b, 0).toFixed(1)),
+        weekday_profile: wk,
+        weekend_profile: we,
+        today_forecast: act,
+        today_actual: todayVals,
+        thermal: {
+          active: Number(duAttrs.heat_slope_avg || 0) >= 0.005,
+          heat_base_c: 15.5,
+          cool_base_c: 22.0,
+          heat_slope_avg: Number(duAttrs.heat_slope_avg || 0),
+          cool_slope_avg: 0,
+          temp_samples: 0,
+          temp_span_c: 0,
+        },
+        drift: {
+          active: Math.abs(Number(duAttrs.drift_factor || 1) - 1) >= 0.01,
+          factor: Number(duAttrs.drift_factor || 1),
+          completed_hours: 0,
+        },
+        surface: {
+          temp_mids: [-2.5, 2.5, 7.5, 12.5, 17.5, 22.5],
+          temp_labels: ['<0°C', '0–5°C', '5–10°C', '10–15°C', '15–20°C', '≥20°C'],
+          hour_mids: [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23],
+          hour_labels: ['00–02', '02–04', '04–06', '06–08', '08–10', '10–12', '12–14', '14–16', '16–18', '18–20', '20–22', '22–24'],
+          weekday_grid: makeGrid(wk),
+          weekend_grid: makeGrid(we),
+          observed_grid: Array.from({ length: 6 }, () => new Array(12).fill(false)),
+          max_kw: Number((Math.ceil(maxKw * 2) / 2).toFixed(1)),
+          live_temp_c: 12.5,
+          live_temp_measured: false,
+          live_hour: now.getHours() + now.getMinutes() / 60,
+          live_predicted_kw: Number((act[now.getHours()] || 1.0).toFixed(2)),
+        },
+        heat_pump_separated: Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump),
+      };
+    }
+
+    _loadColorForRatio(ratio, isWeekend) {
+      const r = Math.max(0, Math.min(1, ratio));
+      if (isWeekend) {
+        if (r < 0.65) {
+          const t = r / 0.65;
+          const h = Math.round(238 + t * 52);
+          const s = Math.round(52 + t * 32);
+          const l = Math.round(26 + t * 24);
+          return `hsl(${h}, ${s}%, ${l}%)`;
+        }
+        const t = (r - 0.65) / 0.35;
+        const h = Math.round(290 + t * 92) % 360;
+        const s = Math.round(84 + t * 8);
+        const l = Math.round(50 + t * 8);
+        return `hsl(${h}, ${s}%, ${l}%)`;
+      }
+      if (r < 0.6) {
+        const t = r / 0.6;
+        const h = Math.round(208 - t * 32);
+        const s = Math.round(52 + t * 34);
+        const l = Math.round(24 + t * 24);
+        return `hsl(${h}, ${s}%, ${l}%)`;
+      }
+      const t = (r - 0.6) / 0.4;
+      const h = Math.round(176 - t * 136);
+      const s = Math.round(86 + t * 6);
+      const l = Math.round(48 + t * 8);
+      return `hsl(${h}, ${s}%, ${l}%)`;
+    }
+
+    _resolveActiveLoadDayView(snap) {
+      if (this._loadDayView === 'weekday' || this._loadDayView === 'weekend') {
+        return this._loadDayView;
+      }
+      return snap && snap.active_day_type === 'weekend' ? 'weekend' : 'weekday';
+    }
+
+    _buildLoadSurface3DSvg(snap, innerOnly = false) {
+      const surf = (snap && snap.surface) || {};
+      const dayView = this._resolveActiveLoadDayView(snap);
+      const isWeekend = dayView === 'weekend';
+      const grid = isWeekend ? surf.weekend_grid : surf.weekday_grid;
+      const obsGrid = surf.observed_grid;
+      const hourLabels = surf.hour_labels || [];
+      const tempLabels = surf.temp_labels || [];
+      const maxKw = Math.max(1.0, Number(surf.max_kw || 2.0));
+
+      if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
+        return '<div class="ac-log-empty">Household load surface awaiting telemetry.</div>';
+      }
+
+      const nT = grid.length;
+      const nH = grid[0].length;
+      const W = 480;
+      const H = 250;
+      const cx = W * 0.50;
+      const cy = H * 0.57;
+      const scale = 128;
+      const yaw = this._loadSurfYaw;
+      const pitch = this._loadSurfPitch;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.28;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return {
+          px: cx + x1 * scale,
+          py: cy - z2 * scale,
+          depth: y2,
+        };
+      };
+
+      const floorCorners = [
+        project(-0.5, -0.5, 0),
+        project(0.5, -0.5, 0),
+        project(0.5, 0.5, 0),
+        project(-0.5, 0.5, 0),
+      ];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+      const zTop = project(-0.5, -0.5, 0.72);
+      const zBot = floorCorners[0];
+      const hrLblPt = project(0.0, -0.65, 0);
+      const tmpLblPt = project(-0.67, 0.0, 0);
+      const kwLblPt = project(-0.57, -0.56, 0.76);
+
+      const quads = [];
+      for (let t = 0; t < nT - 1; t++) {
+        for (let h = 0; h < nH - 1; h++) {
+          const v00 = Number(grid[t][h] || 0);
+          const v01 = Number(grid[t][h + 1] || 0);
+          const v11 = Number(grid[t + 1][h + 1] || 0);
+          const v10 = Number(grid[t + 1][h] || 0);
+          const ptsNorm = [
+            [h / (nH - 1) - 0.5, t / (nT - 1) - 0.5, Math.min(1, v00 / maxKw) * 0.72],
+            [(h + 1) / (nH - 1) - 0.5, t / (nT - 1) - 0.5, Math.min(1, v01 / maxKw) * 0.72],
+            [(h + 1) / (nH - 1) - 0.5, (t + 1) / (nT - 1) - 0.5, Math.min(1, v11 / maxKw) * 0.72],
+            [h / (nH - 1) - 0.5, (t + 1) / (nT - 1) - 0.5, Math.min(1, v10 / maxKw) * 0.72],
+          ];
+          const proj = ptsNorm.map(([x, y, z]) => project(x, y, z));
+          const avgDepth = (proj[0].depth + proj[1].depth + proj[2].depth + proj[3].depth) * 0.25;
+          const avgKw = (v00 + v01 + v11 + v10) * 0.25;
+          const isObs = Boolean(
+            (obsGrid && obsGrid[t] && obsGrid[t][h]) ||
+              (obsGrid && obsGrid[t + 1] && obsGrid[t + 1][h + 1])
+          );
+          quads.push({
+            proj,
+            avgDepth,
+            avgKw,
+            isObs,
+            label: `${isWeekend ? 'Weekend' : 'Weekday'} · ${tempLabels[t] || ''} · ${hourLabels[h] || ''}: ${avgKw.toFixed(2)} kW`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      const quadsSvg = quads
+        .map((q) => {
+          const poly = q.proj.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+          const fill = this._loadColorForRatio(q.avgKw / maxKw, isWeekend);
+          const stroke = q.isObs ? 'rgba(255, 255, 255, 0.78)' : 'rgba(255, 255, 255, 0.24)';
+          const dash = q.isObs ? '' : ' stroke-dasharray="2.5 2"';
+          const op = q.isObs ? '0.93' : '0.76';
+          return `<polygon points="${poly}" fill="${fill}" fill-opacity="${op}" stroke="${stroke}" stroke-width="${q.isObs ? '1.1' : '0.72'}"${dash}><title>${this._escHtml(q.label)}${q.isObs ? ' (Observed)' : ' (Extrapolated)'}</title></polygon>`;
+        })
+        .join('');
+
+      const liveHr = Math.max(0, Math.min(23.9, Number(surf.live_hour ?? new Date().getHours())));
+      const liveTemp = Number(surf.live_temp_c ?? 12.5);
+      const liveKw = Number(surf.live_predicted_kw ?? 1.0);
+      const tempMids = surf.temp_mids || [-2.5, 2.5, 7.5, 12.5, 17.5, 22.5];
+      const normCoord = (val, mids) => {
+        if (val <= mids[0]) return -0.5;
+        if (val >= mids[mids.length - 1]) return 0.5;
+        for (let i = 0; i < mids.length - 1; i++) {
+          if (val >= mids[i] && val <= mids[i + 1]) {
+            const frac = (val - mids[i]) / Math.max(0.01, mids[i + 1] - mids[i]);
+            return (i + frac) / (mids.length - 1) - 0.5;
+          }
+        }
+        return 0;
+      };
+      const lx = Math.max(-0.5, Math.min(0.5, (liveHr / 23.0) - 0.5));
+      const ly = normCoord(liveTemp, tempMids);
+      const lz = Math.max(0, Math.min(1, liveKw / maxKw)) * 0.72;
+      const livePt = project(lx, ly, lz);
+      const liveBase = project(lx, ly, 0);
+      const hrStr = `${String(Math.floor(liveHr)).padStart(2, '0')}:00`;
+
+      const svgInner = `
+            <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+            <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
+            ${quadsSvg}
+            <line x1="${liveBase.px.toFixed(1)}" y1="${liveBase.py.toFixed(1)}" x2="${livePt.px.toFixed(1)}" y2="${livePt.py.toFixed(1)}" stroke="#FFE082" stroke-width="1.3" stroke-dasharray="2 2" />
+            <circle cx="${livePt.px.toFixed(1)}" cy="${livePt.py.toFixed(1)}" r="5.2" fill="#FFD54F" stroke="#111318" stroke-width="1.6">
+              <title>Now (${hrStr}) @ ${liveTemp.toFixed(1)}°C → ${liveKw.toFixed(2)} kW predicted</title>
+            </circle>
+            <text x="${kwLblPt.px.toFixed(1)}" y="${kwLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">${maxKw.toFixed(1)} kW</text>
+            <text x="${hrLblPt.px.toFixed(1)}" y="${hrLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Hour (00:00 → 23:00)</text>
+            <text x="${tmpLblPt.px.toFixed(1)}" y="${tmpLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Outdoor (&lt;0° → ≥20°C)</text>
+      `;
+
+      if (innerOnly) return svgInner;
+
+      return `
+        <div class="surf-wrap" data-load-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg load-surf-svg" aria-label="3D Household Load Surface">
+            ${svgInner}
+          </svg>
+          <div class="surf-caption">
+            <span>Drag mesh to orbit · Solid = Observed · Dashed = Thermal Model</span>
+            <span>Now (${hrStr}): <strong>${liveKw.toFixed(2)} kW</strong> @ <strong>${liveTemp.toFixed(1)}°C</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    _buildLoadCurves2DSvg(snap) {
+      const wk = Array.isArray(snap.weekday_profile) && snap.weekday_profile.length === 24 ? snap.weekday_profile : new Array(24).fill(1);
+      const we = Array.isArray(snap.weekend_profile) && snap.weekend_profile.length === 24 ? snap.weekend_profile : new Array(24).fill(1);
+      const fc = Array.isArray(snap.today_forecast) && snap.today_forecast.length === 24 ? snap.today_forecast : wk;
+      const act = Array.isArray(snap.today_actual) && snap.today_actual.length === 24 ? snap.today_actual : new Array(24).fill(0);
+      const curHr = new Date().getHours();
+
+      const W = 480;
+      const H = 205;
+      const padL = 34;
+      const padR = 12;
+      const padT = 14;
+      const padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const maxVal = Math.max(1.5, ...wk, ...we, ...fc, ...act) * 1.12;
+
+      const xFor = (h) => padL + ((h + 0.5) / 24) * plotW;
+      const yFor = (v) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
+      const barW = Math.max(4, (plotW / 24) * 0.62);
+
+      const gridLines = [0, 0.25, 0.5, 0.75, 1].map((frac) => {
+        const val = maxVal * frac;
+        const y = yFor(val);
+        return `
+          <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="rgba(255,255,255,0.08)" stroke-width="1" />
+          <text x="${padL - 5}" y="${(y + 3).toFixed(1)}" fill="rgba(255,255,255,0.48)" font-size="8.5" text-anchor="end">${val.toFixed(1)}</text>
+        `;
+      }).join('');
+
+      const xTicks = [0, 4, 8, 12, 16, 20, 23].map((h) => {
+        const x = xFor(h);
+        return `<text x="${x.toFixed(1)}" y="${H - 8}" fill="rgba(255,255,255,0.52)" font-size="8.5" text-anchor="middle">${String(h).padStart(2, '0')}h</text>`;
+      }).join('');
+
+      const actBars = act.map((v, h) => {
+        if (h > curHr || v <= 0.01) return '';
+        const x = xFor(h) - barW / 2;
+        const y = yFor(v);
+        const bh = Math.max(1, padT + plotH - y);
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="rgba(76, 175, 80, 0.34)" stroke="rgba(105, 240, 174, 0.55)" stroke-width="0.7"><title>${String(h).padStart(2, '0')}:00 Actual: ${Number(v).toFixed(2)} kWh</title></rect>`;
+      }).join('');
+
+      const polyPath = (arr) => arr.map((v, h) => `${h === 0 ? 'M' : 'L'}${xFor(h).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ');
+      const curX = xFor(curHr);
+      const curY = yFor(fc[curHr] || 0);
+
+      return `
+        <div class="surf-wrap" style="cursor:default;">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="24-Hour Household Load Curves">
+            ${gridLines}
+            ${actBars}
+            <path d="${polyPath(wk)}" fill="none" stroke="#4dd0e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${polyPath(we)}" fill="none" stroke="#b388ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${polyPath(fc)}" fill="none" stroke="#ffd54f" stroke-width="2.1" stroke-dasharray="4.5 3" stroke-linecap="round" stroke-linejoin="round" />
+            <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,213,79,0.28)" stroke-width="1" stroke-dasharray="2 2" />
+            <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="4.2" fill="#ffd54f" stroke="#111318" stroke-width="1.4">
+              <title>Now (${String(curHr).padStart(2, '0')}:00): ${Number(fc[curHr] || 0).toFixed(2)} kW active forecast</title>
+            </circle>
+            ${xTicks}
+          </svg>
+          <div class="surf-caption" style="flex-wrap:wrap;gap:8px;">
+            <span><span style="color:#4dd0e1">━</span> Weekday (${Number(snap.weekday_daily_kwh || 0).toFixed(1)} kWh) · <span style="color:#b388ff">━</span> Weekend (${Number(snap.weekend_daily_kwh || 0).toFixed(1)} kWh)</span>
+            <span><span style="color:#ffd54f">╌</span> Today Forecast (${Number(snap.today_forecast_kwh || 0).toFixed(1)} kWh) · <span style="color:#69f0ae">▮</span> Actuals</span>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderLoadLearningVisual(snap) {
+      const dayView = this._resolveActiveLoadDayView(snap);
+      const view3d = this._loadPlotView !== '2d';
+      return `
+        <div style="margin-top:10px;">
+          <div class="bl-toolbar">
+            <div class="seg-group">
+              ${view3d ? `
+                <button type="button" class="seg-btn ${dayView === 'weekday' ? 'active' : ''}" data-load-day="weekday">Weekday</button>
+                <button type="button" class="seg-btn ${dayView === 'weekend' ? 'active' : ''}" data-load-day="weekend">Weekend</button>
+              ` : '<span style="font-size:11px;color:rgba(255,255,255,0.62);padding:0 6px;">24h Residual Base Load (excl. EV / HP / Diverter)</span>'}
+            </div>
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${view3d ? 'active' : ''}" data-load-view="3d">3D Surface</button>
+              <button type="button" class="seg-btn ${!view3d ? 'active' : ''}" data-load-view="2d">2D Curves</button>
+              ${view3d ? '<button type="button" class="seg-btn" data-load-surf-reset>Reset</button>' : ''}
+              <button type="button" class="seg-btn" data-load-refresh title="Refresh load model">↻</button>
+            </div>
+          </div>
+          ${view3d ? this._buildLoadSurface3DSvg(snap) : this._buildLoadCurves2DSvg(snap)}
+        </div>
+      `;
+    }
+
     async _fetchBatteryLearning(force = false) {
       if (!this._hass || !this._nativeMode || this._battLearnFetching) return;
       if (!force && this._batteryLearningData && !this._battLearnOpen) return;
@@ -5048,6 +5440,27 @@ export function registerEnergyCard(shared) {
 
           const hwSummary = `${battCap.toFixed(0)} kWh · ${minSoc.toFixed(0)}% floor · ${chargeRate.toFixed(0)} / ${exportRate.toFixed(1)} kW`;
           const learnSummary = `${hasLearnedCap ? `${learnedCapRaw.toFixed(1)} kWh` : 'Learning'} · ${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : '—'} · ${blCells}/${blTotalCells} cells`;
+
+          const loadSnap = this._getLoadLearningSnapshot();
+          const smartLoadSt = this._st('smart_load_forecaster');
+          const hasSmartLoad = Boolean(smartLoadSt && smartLoadSt.state !== 'unavailable');
+          const smartLoadOn = hasSmartLoad ? this._isOn('smart_load_forecaster') : Boolean(loadSnap.smart_enabled);
+          const loadScaleSt = this._st('load_forecast_scaling');
+          const hasLoadScale = Boolean(loadScaleSt && loadScaleSt.state !== 'unavailable');
+          const loadScalePct = this._num('load_forecast_scaling', Number(loadSnap.scaling_pct || 100));
+          const loadDriftSt = this._st('load_drift_cap');
+          const hasLoadDrift = Boolean(loadDriftSt && loadDriftSt.state !== 'unavailable');
+          const loadDriftCapPct = this._num('load_drift_cap', Number(loadSnap.drift_cap_pct ?? 25));
+          const lTherm = loadSnap.thermal || {};
+          const lDrift = loadSnap.drift || {};
+          const lHeatSlope = Number(lTherm.heat_slope_avg || 0);
+          const lCoolSlope = Number(lTherm.cool_slope_avg || 0);
+          const lDriftFac = Number(lDrift.factor || 1.0);
+          const lDayBadge = loadSnap.is_holiday ? 'Holiday (Weekend)' : (loadSnap.active_day_type === 'weekend' ? 'Weekend' : 'Weekday');
+          const lSlopePill = lTherm.active
+            ? (lHeatSlope >= lCoolSlope ? `+${lHeatSlope.toFixed(2)} kW/°C` : `+${lCoolSlope.toFixed(2)} kW/°C cool`)
+            : 'Flat';
+          const loadSummary = `${smartLoadOn ? '' : 'Shadow · '}Wk ${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} · We ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh · ${lSlopePill} · ${lDriftFac.toFixed(2)}×`;
           const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear${dwellPen > 0 ? ` · ${dwellPen.toFixed(2)}p dwell` : ''}`;
           const flexParts = [];
           if (autoJoinOn) flexParts.push('Auto-Join ON');
@@ -5109,6 +5522,35 @@ export function registerEnergyCard(shared) {
               </div>` : ''}
             </div>
             ${this._renderBatteryLearningDrawer(true)}
+          `;
+
+          const loadBody = `
+            <div class="ctrl-grid-3">
+              <div class="stat-tile" data-tip="35-day recency-weighted Weekday vs. Weekend residual household load (with symmetric outlier rejection and automatic HA Workday holiday detection).">
+                <div class="stat-label">WEEKDAY VS. WEEKEND</div>
+                <div class="stat-val cyan">${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} / ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh</div>
+                <div class="stat-sub">${Number(loadSnap.weekday_days || 0)} wk · ${Number(loadSnap.weekend_days || 0)} we · Today: <strong>${this._escHtml(lDayBadge)}</strong>${loadSnap.tomorrow_day_type && loadSnap.tomorrow_day_type !== loadSnap.active_day_type ? ` → ${loadSnap.tomorrow_day_type === 'weekend' ? 'We' : 'Wk'}` : ''}</div>
+              </div>
+              <div class="stat-tile" data-tip="Piecewise Heating (&lt;15.5°C) / Cooling (&gt;22.0°C) degree-day regression on residual household load (excludes heat pump, EV, and diverter). Auto-gates to Flat when correlation or temp span is low.">
+                <div class="stat-label">RESIDUAL THERMAL SLOPE</div>
+                <div class="stat-val ${lTherm.active ? 'amber' : 'green'}">${lTherm.active ? (lHeatSlope >= lCoolSlope ? `+${lHeatSlope.toFixed(2)} kW/°C` : `+${lCoolSlope.toFixed(2)} kW/°C`) : (loadSnap.heat_pump_separated ? 'Flat (HP Sep.)' : (Number(lTherm.temp_samples || 0) >= 18 ? 'Flat' : 'Learning…'))}</div>
+                <div class="stat-sub">${Number(lTherm.temp_samples || 0)} temp hrs (${Number(lTherm.temp_span_c || 0).toFixed(1)}°C span) · ${lTherm.active ? (lHeatSlope >= lCoolSlope ? '&lt;15.5°C HDD' : '&gt;22.0°C CDD') : 'Zero double-count'}</div>
+              </div>
+              <div class="stat-tile" data-tip="Bounded same-day drift multiplier from today's completed hours (requires ≥3 hrs). Linearly decays back to 1.00× over the next 8 hours without altering tomorrow.">
+                <div class="stat-label">LIVE INTRADAY DRIFT</div>
+                <div class="stat-val ${lDrift.active ? (lDriftFac > 1 ? 'amber' : 'cyan') : 'green'}">${lDriftFac.toFixed(2)}×</div>
+                <div class="stat-sub">${lDrift.active ? `${Number(lDrift.completed_hours || 0)}h obs · decays over 8h` : (loadDriftCapPct <= 0 ? 'Drift disabled (0%)' : `${Number(lDrift.completed_hours || 0)}h obs · Neutral`)}</div>
+              </div>
+            </div>
+            <div class="sliders-grid-3" style="margin-top:10px;">
+              ${hasSmartLoad ? `<div class="toggle-card ${smartLoadOn ? 'on-green' : ''}" data-toggle="smart_load_forecaster" data-tip="Feeds the Weekday/Weekend + Thermal HDD/CDD + Live Drift model into the 48h DP simulator, overnight planner, and dynamic reserve floor. Switch OFF for legacy flat rolling average.">
+                <div><div class="ctrl-title">Smart Load Forecaster</div><div class="ctrl-sub">${smartLoadOn ? 'Active in DP &amp; Runway Floor' : 'Shadow Mode (Legacy Flat)'}</div></div>
+                <div class="switch ${smartLoadOn ? 'checked' : ''}"></div>
+              </div>` : ''}
+              ${hasLoadScale ? `<div class="ctrl-box" data-tip="Global multiplier on household residual load forecast (e.g. 110% for extra winter buffer, or 85% while away) without altering learned history."><div class="slider-top"><span class="ctrl-label">Load Forecast Scaling</span><span class="slider-val cyan" data-fmt="pct">${loadScalePct.toFixed(0)}%</span></div><input type="range" min="80" max="130" step="5" value="${loadScalePct}" data-slider="load_forecast_scaling" /></div>` : ''}
+              ${hasLoadDrift ? `<div class="ctrl-box" data-tip="Maximum ±% adjustment allowed for live same-day occupancy drift (guests, holidays, working from home). Set to 0% to disable intraday drift."><div class="slider-top"><span class="ctrl-label">Live Load Drift Cap</span><span class="slider-val amber" data-fmt="driftcap">${loadDriftCapPct > 0 ? `±${loadDriftCapPct.toFixed(0)}%` : 'Off'}</span></div><input type="range" min="0" max="40" step="5" value="${loadDriftCapPct}" data-slider="load_drift_cap" /></div>` : ''}
+            </div>
+            ${this._renderLoadLearningVisual(loadSnap)}
           `;
 
           const econBody = `
@@ -5179,6 +5621,7 @@ export function registerEnergyCard(shared) {
           return [
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
             wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
+            wrapAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
             wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
             showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
             wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
@@ -5336,6 +5779,7 @@ export function registerEnergyCard(shared) {
         const k = btn.dataset.ctrlSec;
         this._ctrlSections[k] = !this._ctrlSections[k];
         if (k === 'learning' && this._ctrlSections[k]) this._fetchBatteryLearning(true);
+        if (k === 'load' && this._ctrlSections[k]) this._fetchLoadLearning(true);
         if (k === 'flexibility' && this._ctrlSections[k]) this._fetchFlexibility(false);
         this._lastWatchedSig = '';
         this._render();
@@ -5451,6 +5895,73 @@ export function registerEnergyCard(shared) {
           if (!rafPending) {
             rafPending = true;
             requestAnimationFrame(redrawSurfaceInPlace);
+          }
+        });
+        const stopDrag = (e) => {
+          if (!dragging) return;
+          dragging = false;
+          this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) {
+            try { el.releasePointerCapture(e.pointerId); } catch (_) {}
+          }
+        };
+        el.addEventListener('pointerup', stopDrag);
+        el.addEventListener('pointercancel', stopDrag);
+      });
+
+
+      bodyEl.querySelectorAll('[data-load-day]').forEach((btn) => btn.addEventListener('click', () => {
+        this._loadDayView = btn.dataset.loadDay;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-load-view]').forEach((btn) => btn.addEventListener('click', () => {
+        this._loadPlotView = btn.dataset.loadView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-load-surf-reset]').forEach((btn) => btn.addEventListener('click', () => {
+        this._loadSurfYaw = -0.62;
+        this._loadSurfPitch = 0.50;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-load-refresh]').forEach((btn) => btn.addEventListener('click', () => {
+        this._fetchLoadLearning(true);
+      }));
+      bodyEl.querySelectorAll('[data-load-surf-drag]').forEach((el) => {
+        let dragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let rafPending = false;
+        const redrawLoadSurfaceInPlace = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.load-surf-svg');
+          if (!svgEl) return;
+          const snap = this._getLoadLearningSnapshot();
+          svgEl.innerHTML = this._buildLoadSurface3DSvg(snap, true);
+        };
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true;
+          this._isPointerDown = true;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          e.preventDefault();
+          if (el.setPointerCapture) {
+            try { el.setPointerCapture(e.pointerId); } catch (_) {}
+          }
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX;
+          const dy = e.clientY - lastY;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          this._loadSurfYaw += dx * 0.012;
+          this._loadSurfPitch = Math.max(0.15, Math.min(1.25, this._loadSurfPitch + dy * 0.01));
+          if (!rafPending) {
+            rafPending = true;
+            requestAnimationFrame(redrawLoadSurfaceInPlace);
           }
         });
         const stopDrag = (e) => {

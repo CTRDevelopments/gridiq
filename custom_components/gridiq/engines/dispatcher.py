@@ -52,6 +52,7 @@ from .flexibility import (
     get_active_vpp_yield_event,
     resolve_session_import_cap_kwh,
 )
+from .load_forecaster import compute_load_model, predict_hourly_load_kwh
 from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
@@ -2111,7 +2112,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         horizon_dt = now.replace(hour=23, minute=59, second=0)
         recharge_label = "Midnight Horizon"
 
-    house_load_forecast = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
+    load_model = compute_load_model(coordinator, now=now)
+    load_day_cache: dict[datetime.date, str] = {}
     raw_pv_today = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
     raw_pv_tomorrow = extract_solcast_hourly(
         coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True
@@ -2148,7 +2150,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             hp_kwh = hp_hourly_load.get((d_key, h), 0.0) if enable_hp_quarantine else 0.0
             pv_arr = raw_pv_today if d_key == today_date else raw_pv_tomorrow
             total_remaining_hp_load += hp_kwh * fraction
-            total_remaining_demand_kwh += (float(house_load_forecast[h]) + hp_kwh) * fraction
+            res_hr_kwh = predict_hourly_load_kwh(
+                load_model, coordinator.hass, cursor_dt, day_type_cache=load_day_cache
+            )
+            total_remaining_demand_kwh += (res_hr_kwh + hp_kwh) * fraction
             total_remaining_pv_kwh += pv_arr[h] * fraction
         cursor_dt = seg_end
 
@@ -2230,7 +2235,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 if enable_hp_quarantine
                 else 0.0
             )
-            total_house_kw = float(house_load_forecast[current_hour]) + hp_kw_now
+            total_house_kw = predict_hourly_load_kwh(load_model, coordinator.hass, now, day_type_cache=load_day_cache) + hp_kw_now
             max_allowable_kw = max(0.0, sustainable_kw - total_house_kw)
             horizon_phrase = (
                 _describe_active_export_horizon(
@@ -2301,7 +2306,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # BRANCH 4: PHYSICAL GUARDRAILS, PASSIVE EV EXPORT FREEZE & OFF-GRID IDLE
     # -------------------------------------------------------------------------
     pv_now_kw = raw_pv_today[current_hour]
-    load_now_kw = float(house_load_forecast[current_hour])
+    load_now_kw = predict_hourly_load_kwh(load_model, coordinator.hass, now, day_type_cache=load_day_cache)
 
     if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw and max_export_rate_kw > 0.0:
         solar_excess_kw = min(pv_now_kw - load_now_kw, max_export_rate_kw)

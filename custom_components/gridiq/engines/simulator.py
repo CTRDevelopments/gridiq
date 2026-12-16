@@ -55,6 +55,7 @@ from .flexibility import (
     get_flexibility_payload,
     resolve_session_import_cap_kwh,
 )
+from .load_forecaster import build_load_forecast_horizon
 from .helpers import (
     extract_free_energy_sessions,
     extract_solcast_hourly,
@@ -2323,7 +2324,18 @@ async def async_run_simulation(
         else _extract_intelligent_dispatch_horizon(coordinator, start_sim_dt, clock_slot)
     )
 
-    house_load_hourly = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
+    outdoor_hourly_48 = (
+        [outdoor_temp_horizon[min(95, h * 2)] for h in range(48)]
+        if outdoor_temp_horizon and len(outdoor_temp_horizon) >= 96
+        else None
+    )
+    house_load_hourly_48, load_model_meta = build_load_forecast_horizon(
+        coordinator,
+        start_sim_dt,
+        hours=48,
+        outdoor_temp_horizon_hourly=outdoor_hourly_48,
+        now=now,
+    )
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
         controls.get("hp_quarantine", True)
     )
@@ -2351,7 +2363,7 @@ async def async_run_simulation(
         slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
         hr = slot_time.hour
         hr_idx = min(47, idx // 2)
-        base_slot = float(house_load_hourly[hr]) / 2.0
+        base_slot = float(house_load_hourly_48[hr_idx]) / 2.0
         hp_slot = (
             (hp_hourly_map.get(slot_time.strftime("%Y-%m-%d %H"), 0.0) / 2.0)
             if enable_hp_quarantine
@@ -2527,6 +2539,9 @@ async def async_run_simulation(
         "break_even_export_p": active_res["break_even_export_p"],
         "wear_cost_p": round(wear_cost_p, 2),
         "offpeak_charge_mode": offpeak_charge_mode,
+        "load_day_type": load_model_meta["active_day_type"],
+        "load_drift_factor": load_model_meta["drift"]["factor"],
+        "load_thermal_active": load_model_meta["thermal"]["active"],
         "gentle_offpeak_enabled": gentle_offpeak_enabled,
         "offpeak_hold_hours": DEFAULT_OFFPEAK_HOLD_HOURS,
         "active_track_actual_slots_used": active_res["actual_slots_used"],

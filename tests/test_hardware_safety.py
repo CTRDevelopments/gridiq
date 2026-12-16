@@ -4030,3 +4030,197 @@ def test_ev_unexpected_power_start_immediately_schedules_ev_controller(fake_hass
 
     assert "async_run_ev_controller" in coro_names
     assert "async_run_dispatcher" in coro_names
+
+
+# =============================================================================
+# 21. V0.8.0-BETA.14: SMART HOUSEHOLD LOAD FORECASTER (WEEKDAY/WEEKEND + THERMAL + DRIFT + 3D UI)
+# =============================================================================
+
+
+def test_load_forecaster_weekday_weekend_split_and_symmetric_outlier_rejection(
+    fake_hass: Any,
+) -> None:
+    """Separates Weekday vs Weekend buckets over 35 days and rejects both low away-days and high spikes."""
+    from custom_components.gridiq.engines.load_forecaster import compute_load_model
+
+    coord = _make_coordinator(fake_hass, {})
+    now = datetime.datetime(2026, 12, 16, 12, 0, 0)  # Wednesday
+
+    base_date = datetime.date(2026, 12, 1)
+    for d_off in range(15):
+        d = base_date + datetime.timedelta(days=d_off)
+        d_str = d.isoformat()
+        if d.weekday() >= 5:
+            vals = [1.6] * 24
+        elif d_off == 2:
+            vals = [0.05] * 24
+        elif d_off == 7:
+            vals = [6.0] * 24
+        else:
+            vals = [0.8] * 24
+        coord.storage.data["daily_usage_history"][d_str] = vals
+
+    model = compute_load_model(coord, now=now)
+    assert model["weekday_days"] >= 10
+    assert model["weekend_days"] >= 4
+    assert 0.72 <= model["weekday_profile"][10] <= 0.88
+    assert 1.50 <= model["weekend_profile"][10] <= 1.70
+
+
+def test_load_forecaster_auto_detects_ha_workday_bank_holidays(fake_hass: Any) -> None:
+    """HA Workday binary_sensor OFF on a Monday maps to weekend + is_holiday=True."""
+    from custom_components.gridiq.engines.load_forecaster import resolve_day_type
+
+    fake_hass.states.set(
+        "binary_sensor.workday_sensor",
+        "off",
+        {"workdays": ["mon", "tue", "wed", "thu", "fri"], "days_offset": 0},
+    )
+    fake_hass.states.set(
+        "binary_sensor.workday_tomorrow",
+        "on",
+        {"workdays": ["mon", "tue", "wed", "thu", "fri"], "days_offset": 1},
+    )
+
+    monday = datetime.date(2026, 12, 28)
+    tuesday = datetime.date(2026, 12, 29)
+    dt_mon, hol_mon, eid_mon = resolve_day_type(fake_hass, monday, today_date=monday)
+    dt_tue, hol_tue, eid_tue = resolve_day_type(fake_hass, tuesday, today_date=monday)
+
+    assert dt_mon == "weekend"
+    assert hol_mon is True
+    assert eid_mon == "binary_sensor.workday_sensor"
+    assert dt_tue == "weekday"
+    assert hol_tue is False
+    assert eid_tue == "binary_sensor.workday_tomorrow"
+
+
+def test_load_forecaster_hdd_thermal_regression_learns_slope_and_gates_flat_load(
+    fake_hass: Any,
+) -> None:
+    """Learns positive HDD slope (<15.5°C) when cold weather raises residual load, and gates to 0 when flat."""
+    from custom_components.gridiq.engines.load_forecaster import (
+        build_load_forecast_horizon,
+        compute_load_model,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now = datetime.datetime(2026, 12, 16, 10, 0, 0)
+    day_temps = [15.5, 13.0, 10.0, 7.0, 4.0, 1.0, 14.0, 8.0, 2.0, 12.0]
+    for i, t_c in enumerate(day_temps):
+        d = datetime.date(2026, 12, 1) + datetime.timedelta(days=i)
+        d_str = d.isoformat()
+        hdd = max(0.0, 15.5 - t_c)
+        load_v = round(1.0 + 0.08 * hdd, 3)
+        coord.storage.data["daily_usage_history"][d_str] = [load_v] * 24
+        coord.storage.data["daily_usage_temps"][d_str] = [t_c] * 24
+        coord.storage.data["daily_usage_day_types"][d_str] = "weekday"
+
+    model = compute_load_model(coord, now=now)
+    assert model["thermal"]["active"] is True
+    assert 0.05 <= model["thermal"]["heat_slope_avg"] <= 0.11
+
+    start_dt = datetime.datetime(2026, 12, 16, 0, 0, 0)
+    cold_48, _ = build_load_forecast_horizon(
+        coord, start_dt, hours=48, outdoor_temp_horizon_hourly=[0.0] * 48, now=now
+    )
+    mild_48, _ = build_load_forecast_horizon(
+        coord, start_dt, hours=48, outdoor_temp_horizon_hourly=[15.5] * 48, now=now
+    )
+    assert cold_48[12] > mild_48[12] + 0.7
+
+    coord_flat = _make_coordinator(fake_hass, {})
+    for i, t_c in enumerate(day_temps):
+        d = datetime.date(2026, 12, 1) + datetime.timedelta(days=i)
+        d_str = d.isoformat()
+        coord_flat.storage.data["daily_usage_history"][d_str] = [1.0] * 24
+        coord_flat.storage.data["daily_usage_temps"][d_str] = [t_c] * 24
+        coord_flat.storage.data["daily_usage_day_types"][d_str] = "weekday"
+
+    model_flat = compute_load_model(coord_flat, now=now)
+    assert model_flat["thermal"]["active"] is False
+    assert model_flat["thermal"]["heat_slope_avg"] == 0.0
+
+
+def test_load_forecaster_live_intraday_drift_is_bounded_and_decays_without_altering_tomorrow(
+    fake_hass: Any,
+) -> None:
+    """Same-day drift clamps to ±load_drift_cap, decays over 8h, and leaves tomorrow unaffected."""
+    from custom_components.gridiq.engines.load_forecaster import build_load_forecast_horizon
+
+    coord = _make_coordinator(fake_hass, {})
+    now = datetime.datetime(2026, 12, 16, 10, 0, 0)
+    for d_off in range(10):
+        d_str = (datetime.date(2026, 12, 1) + datetime.timedelta(days=d_off)).isoformat()
+        coord.storage.data["daily_usage_history"][d_str] = [1.0] * 24
+        coord.storage.data["daily_usage_day_types"][d_str] = "weekday"
+
+    coord.storage.data["today_hourly_usage"] = [2.0] * 10 + [0.0] * 14
+    coord.controls["load_drift_cap"] = 25.0
+    coord.controls["load_forecast_scaling"] = 100.0
+
+    start_dt = datetime.datetime(2026, 12, 16, 0, 0, 0)
+    horizon, meta = build_load_forecast_horizon(coord, start_dt, hours=48, now=now)
+
+    assert meta["drift"]["active"] is True
+    assert meta["drift"]["factor"] == 1.25
+    assert abs(horizon[10] - 1.25) < 0.03
+    assert abs(horizon[14] - 1.125) < 0.03
+    assert abs(horizon[18] - 1.0) < 0.03
+    assert abs(horizon[34] - 1.0) < 0.03
+
+
+def test_load_forecaster_cross_midnight_friday_to_saturday_scaling_and_legacy_toggle(
+    fake_hass: Any,
+) -> None:
+    """48h horizon transitions Friday Weekday -> Saturday Weekend, honours scaling, and falls back when OFF."""
+    from custom_components.gridiq.engines.load_forecaster import build_load_forecast_horizon
+
+    coord = _make_coordinator(fake_hass, {})
+    friday_now = datetime.datetime(2026, 12, 18, 22, 0, 0)
+    for d_off in range(14):
+        d = datetime.date(2026, 12, 1) + datetime.timedelta(days=d_off)
+        coord.storage.data["daily_usage_history"][d.isoformat()] = (
+            [2.0] * 24 if d.weekday() >= 5 else [1.0] * 24
+        )
+    coord.storage.data["hourly_load_profile"] = [1.2] * 24
+    coord.controls["load_drift_cap"] = 0.0
+    coord.controls["load_forecast_scaling"] = 110.0
+
+    start_dt = datetime.datetime(2026, 12, 18, 0, 0, 0)
+    horizon, _ = build_load_forecast_horizon(coord, start_dt, hours=48, now=friday_now)
+    assert abs(horizon[23] - 1.10) < 0.03
+    assert abs(horizon[32] - 2.20) < 0.03
+
+    coord.controls["smart_load_forecaster"] = False
+    legacy_48, _ = build_load_forecast_horizon(coord, start_dt, hours=48, now=friday_now)
+    assert abs(legacy_48[23] - 1.32) < 0.03
+    assert abs(legacy_48[32] - 1.32) < 0.03
+
+
+def test_load_learning_payload_3d_surface_and_frontend_accordion_wiring(fake_hass: Any) -> None:
+    """Payload builds 6x12 Weekday/Weekend 3D grids and frontend wires interactive 3D/2D Load accordion."""
+    from custom_components.gridiq.engines.load_forecaster import get_load_learning_payload
+
+    coord = _make_coordinator(fake_hass, {})
+    payload = get_load_learning_payload(coord, now=datetime.datetime(2026, 12, 16, 19, 30, 0))
+    surf = payload["surface"]
+    assert len(surf["weekday_grid"]) == 6
+    assert len(surf["weekday_grid"][0]) == 12
+    assert len(surf["weekend_grid"]) == 6
+    assert len(surf["weekend_grid"][0]) == 12
+    assert len(payload["today_forecast"]) == 24
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_base = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+
+    assert "gridiq/get_load_learning" in init_txt
+    assert "smart_load_forecaster" in js_base
+    assert "load_forecast_scaling" in js_base
+    assert "load_drift_cap" in js_base
+    assert "Household Load Learning" in js_en
+    assert "_buildLoadSurface3DSvg" in js_en
+    assert "_buildLoadCurves2DSvg" in js_en
+    assert "data-load-surf-drag" in js_en

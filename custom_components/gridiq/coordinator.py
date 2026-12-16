@@ -106,6 +106,8 @@ from .const import (
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_LOAD_DRIFT_CAP_PCT,
+    DEFAULT_LOAD_FORECAST_SCALING_PCT,
     DEFAULT_INVERTER_EFF,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_MAX_CHARGE_RATE_KW,
@@ -116,6 +118,7 @@ from .const import (
     DEFAULT_OFFPEAK_CHARGE_MODE,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
+    DEFAULT_SMART_LOAD_FORECASTER,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
     DEFAULT_STANDING_CHARGE_GBP,
     DEFAULT_SUMMER_CUTOFF,
@@ -320,6 +323,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "weekly_balance_enabled": DEFAULT_WEEKLY_BALANCE_ENABLED,
             "manual_rate_override": DEFAULT_MANUAL_RATE_OVERRIDE,
             "apply_learned_battery": False,
+            "smart_load_forecaster": DEFAULT_SMART_LOAD_FORECASTER,
+            "load_forecast_scaling": DEFAULT_LOAD_FORECAST_SCALING_PCT,
+            "load_drift_cap": DEFAULT_LOAD_DRIFT_CAP_PCT,
             "flex_auto_join_octoplus": DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
@@ -1958,15 +1964,36 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._usage_hour_accum_kwh += home_kw * elapsed_hrs
 
         date_str = now.strftime("%Y-%m-%d")
-        hist_days = int(self.controls.get("damping_history", DEFAULT_DAMPING_HISTORY_DAYS))
-        self.storage.update_hourly_usage(date_str, now.hour, self._usage_hour_accum_kwh, hist_days)
+        from .engines.load_forecaster import (
+            get_live_outdoor_temp_c,
+            get_load_learning_payload,
+            resolve_day_type,
+        )
+        live_out_temp = get_live_outdoor_temp_c(self)
+        today_day_type, _, _ = resolve_day_type(self.hass, now.date(), today_date=now.date())
+        self.storage.update_hourly_usage(
+            date_str,
+            now.hour,
+            self._usage_hour_accum_kwh,
+            outdoor_temp_c=live_out_temp,
+            day_type=today_day_type,
+        )
         await self.storage.async_save()
 
         today_vals = self.storage.data.get("today_hourly_usage", [0.0] * 24)
+        load_snap = get_load_learning_payload(self, now=now)
+        self.data["load_learning"] = load_snap
         self.data["daily_usage_today_kwh"] = round(sum(today_vals), 3)
         self.data["daily_usage_attrs"] = {
             "hourly_values": list(today_vals),
             "rolling_profile": list(self.storage.data.get("hourly_load_profile", [1.0] * 24)),
+            "active_profile": list(load_snap["today_forecast"]),
+            "weekday_profile": list(load_snap["weekday_profile"]),
+            "weekend_profile": list(load_snap["weekend_profile"]),
+            "active_day_type": load_snap["active_day_type"],
+            "is_holiday": load_snap["is_holiday"],
+            "drift_factor": load_snap["drift"]["factor"],
+            "heat_slope_avg": load_snap["thermal"]["heat_slope_avg"],
             "last_updated": now.isoformat(),
         }
 

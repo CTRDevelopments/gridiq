@@ -14,6 +14,7 @@ from .const import (
     DEFAULT_DESIGN_HTC,
     DEFAULT_HOME_TAU,
     DEFAULT_SOLAR_GAIN_GAMMA,
+    LOAD_HISTORY_MAX_DAYS,
     STORAGE_KEY,
     STORAGE_VERSION,
 )
@@ -88,6 +89,10 @@ def _default_data() -> dict[str, Any]:
         "hourly_load_profile": [1.0] * 24,
         # Date-keyed daily cumulative/hourly load records {"YYYY-MM-DD": [24 floats]}
         "daily_usage_history": {},
+        # Date-keyed hourly outdoor temperature records {"YYYY-MM-DD": [24 float|None]}
+        "daily_usage_temps": {},
+        # Date-keyed day-type tags {"YYYY-MM-DD": "weekday" | "weekend"}
+        "daily_usage_day_types": {},
         # Today's incremental hourly household usage [24 floats]
         "today_hourly_usage": [0.0] * 24,
         # 24-hour solar forecast damping multipliers (0.0 .. 1.0)
@@ -172,6 +177,10 @@ class GridIQStorage:
         defaults["dispatch_state"] = ds
         if not isinstance(defaults.get("persisted_controls"), dict):
             defaults["persisted_controls"] = {}
+        if not isinstance(defaults.get("daily_usage_temps"), dict):
+            defaults["daily_usage_temps"] = {}
+        if not isinstance(defaults.get("daily_usage_day_types"), dict):
+            defaults["daily_usage_day_types"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -554,21 +563,44 @@ class GridIQStorage:
         return round(acc, 3)
 
     def update_hourly_usage(
-        self, date_str: str, hour: int, kwh: float, history_days: int = 14
+        self,
+        date_str: str,
+        hour: int,
+        kwh: float,
+        history_days: int = LOAD_HISTORY_MAX_DAYS,
+        *,
+        outdoor_temp_c: float | None = None,
+        day_type: str | None = None,
     ) -> None:
-        """Record an hourly household usage sample and recompute the rolling profile."""
+        """Record an hourly household usage sample, outdoor temp, and day type."""
         if not (0 <= hour < 24) or kwh < 0:
             return
 
         history: dict[str, list[float]] = self.data.setdefault("daily_usage_history", {})
+        temps_hist: dict[str, list[float | None]] = self.data.setdefault("daily_usage_temps", {})
+        types_hist: dict[str, str] = self.data.setdefault("daily_usage_day_types", {})
+
         day_arr = history.setdefault(date_str, [0.0] * 24)
         day_arr[hour] = round(kwh, 3)
         self.data["today_hourly_usage"] = list(day_arr)
 
+        if outdoor_temp_c is not None and -40.0 <= float(outdoor_temp_c) <= 60.0:
+            t_arr = temps_hist.get(date_str)
+            if not isinstance(t_arr, list) or len(t_arr) != 24:
+                t_arr = [None] * 24
+                temps_hist[date_str] = t_arr
+            t_arr[hour] = round(float(outdoor_temp_c), 1)
+
+        if day_type in ("weekday", "weekend"):
+            types_hist[date_str] = day_type
+
+        keep_days = max(LOAD_HISTORY_MAX_DAYS, int(history_days or LOAD_HISTORY_MAX_DAYS))
         sorted_dates = sorted(history.keys())
-        while len(sorted_dates) > max(1, history_days):
+        while len(sorted_dates) > keep_days:
             oldest = sorted_dates.pop(0)
             history.pop(oldest, None)
+            temps_hist.pop(oldest, None)
+            types_hist.pop(oldest, None)
 
         profile = [0.0] * 24
         counts = [0] * 24

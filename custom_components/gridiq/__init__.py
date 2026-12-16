@@ -120,6 +120,7 @@ from .engines.flexibility import (
     async_join_flexibility_event,
     get_flexibility_payload,
 )
+from .engines.load_forecaster import get_load_learning_payload
 from .engines.heatpump_profiles import get_profile_summary
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
@@ -235,6 +236,9 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "weekly_balance_enabled": "weekly_balance_enabled",
     "manual_rate_override": "manual_rate_override",
     "apply_learned_battery": "apply_learned_battery",
+    "smart_load_forecaster": "smart_load_forecaster",
+    "load_forecast_scaling": "load_forecast_scaling",
+    "load_drift_cap": "load_drift_cap",
     "solcast_api_write": "damping_write_enable",
     "flex_auto_join_octoplus": "flex_auto_join_octoplus",
     "hp_battery_quarantine": "hp_quarantine",
@@ -678,6 +682,7 @@ def _ws_get_config(
                 "axle_mode": str(cfg.get(CONF_AXLE_DISPATCH_MODE) or "self_dispatch"),
             },
             "flexibility": get_flexibility_payload(coordinator),
+            "load_learning": get_load_learning_payload(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -691,6 +696,27 @@ def _ws_get_config(
             "damping_deltas": list(raw_deltas) if raw_deltas else [0.0] * 24,
         },
     )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_load_learning",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_load_learning(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return Weekday/Weekend household load learning model & 3D surface data."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    payload = get_load_learning_payload(coordinator)
+    coordinator.data["load_learning"] = payload
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.websocket_command(
@@ -1005,6 +1031,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, _ws_get_config)
         websocket_api.async_register_command(hass, _ws_get_tariff_plans)
         websocket_api.async_register_command(hass, _ws_get_battery_learning)
+        websocket_api.async_register_command(hass, _ws_get_load_learning)
         websocket_api.async_register_command(hass, _ws_get_flexibility)
         websocket_api.async_register_command(hass, _ws_join_flexibility_event)
         websocket_api.async_register_command(hass, _ws_get_adapter_events)

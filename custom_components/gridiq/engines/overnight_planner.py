@@ -28,6 +28,7 @@ from .battery_learner import (
     get_battery_temp_c,
     get_effective_battery_params,
 )
+from .load_forecaster import compute_load_model, predict_hourly_load_kwh
 from .helpers import (
     extract_solcast_hourly,
     get_active_offpeak_span,
@@ -104,7 +105,8 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     break_even_export_p = (max(0.0, buy_price_p) / efficiency) * margin_mult + wear_cost_p
     is_flat_arb_profitable = sell_price_p >= break_even_export_p
 
-    base_load = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
+    load_model = compute_load_model(coordinator, now=now)
+    load_day_cache: dict[datetime.date, str] = {}
     hp_load_map: dict[tuple[datetime.date, int], float] = {}
     if coordinator.heat_pump_enabled and controls.get("hp_quarantine", True):
         hp_rows = coordinator.data.get("predicted_hp_attrs", {}).get("hourly_data", [])
@@ -169,7 +171,10 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         pv_arr = pv_today if d_key == now.date() else pv_tomorrow
         pv_slot = pv_arr[h] / 2.0
         hp_slot = hp_load_map.get((d_key, h), 0.0) / 2.0
-        ld_slot = (float(base_load[h]) / 2.0) + hp_slot
+        res_hr_kwh = predict_hourly_load_kwh(
+            load_model, coordinator.hass, slot_dt, day_type_cache=load_day_cache
+        )
+        ld_slot = (res_hr_kwh / 2.0) + hp_slot
 
         current_acc += pv_slot - ld_slot
         min_acc = min(min_acc, current_acc)
