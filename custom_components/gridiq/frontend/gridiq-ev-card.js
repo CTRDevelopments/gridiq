@@ -31,7 +31,6 @@ const EV_WATCHED_KEYS = [
   'ev_phase_limit_kw',
   'ev1_target_soc',
   'ev2_target_soc',
-  'free_energy_cap',
   'battery_soc',
   'pv_power',
   'home_power',
@@ -680,7 +679,6 @@ export function registerEvCard(shared) {
       const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
       const solarBuf = Math.round(this._num('ev_solar_buffer_soc', 90));
       const phaseLim = Number(this._num('ev_phase_limit_kw', 11));
-      const freeCap = Number(this._num('free_energy_cap', 0));
 
       const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
       const hasAnyRefresh = vehicles.some((v) => v.has_refresh);
@@ -802,13 +800,6 @@ export function registerEvCard(shared) {
             <input type="range" min="3" max="25" step="0.5" value="${phaseLim}" data-slider="ev_phase_limit_kw">
           </div>
 
-          <div class="ctrl-box">
-            <div class="slider-top">
-              <span class="ctrl-label">Shared Free Energy Cap</span>
-              <span class="slider-val purple" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span>
-            </div>
-            <input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap">
-          </div>
         </div>
 
         <div class="sec-head">Actions &amp; Diagnostics</div>

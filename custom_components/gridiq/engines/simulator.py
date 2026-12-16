@@ -50,7 +50,11 @@ from .battery_learner import (
     project_battery_temp_horizon,
 )
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
-from .flexibility import get_effective_flexibility_events, get_flexibility_payload
+from .flexibility import (
+    get_effective_flexibility_events,
+    get_flexibility_payload,
+    resolve_session_import_cap_kwh,
+)
 from .helpers import (
     extract_free_energy_sessions,
     extract_solcast_hourly,
@@ -2252,21 +2256,7 @@ async def async_run_simulation(
     for idx in range(96):
         slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
         slot_end = slot_start + datetime.timedelta(minutes=30)
-        for s_start, s_end in free_sessions:
-            ov_start = max(slot_start, s_start)
-            ov_end = min(slot_end, s_end)
-            if ov_end > ov_start:
-                ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
-                free_session_horizon[idx] = True
-                free_overlap_hrs_horizon[idx] = min(
-                    0.5, free_overlap_hrs_horizon[idx] + ov_hrs
-                )
-                if free_cap_kwh > 0.0:
-                    sess_hrs = max(0.0833, (s_end - s_start).total_seconds() / 3600.0)
-                    capped_kw = min(
-                        30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
-                    )
-                    free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
+        covered_by_flex_up = False
 
         for ev in flex_events:
             ov_start = max(slot_start, ev.start)
@@ -2279,17 +2269,22 @@ async def async_run_simulation(
             if ev.provider == "axle" and ev.dispatch_mode == "events_only":
                 flex_vpp_yield_mask[idx] = True
             if ev.direction == "power_up":
+                covered_by_flex_up = True
                 flex_power_up_mask[idx] = True
                 free_session_horizon[idx] = True
                 free_overlap_hrs_horizon[idx] = min(
                     0.5, max(free_overlap_hrs_horizon[idx], ov_hrs)
                 )
-                if free_cap_kwh > 0.0 and free_cap_import_kwh_horizon[idx] <= 0.0:
+                eff_ev_cap = resolve_session_import_cap_kwh(ev, free_cap_kwh)
+                if eff_ev_cap > 0.0:
                     sess_hrs = max(0.0833, (ev.end - ev.start).total_seconds() / 3600.0)
                     capped_kw = min(
-                        30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
+                        30.0, (eff_ev_cap * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
                     )
                     free_cap_import_kwh_horizon[idx] = capped_kw * ov_hrs
+                else:
+                    # Explicitly uncapped (e.g. Octopus Power Up or Axle Import)
+                    free_cap_import_kwh_horizon[idx] = 0.0
             elif ev.direction == "power_down":
                 flex_power_down_mask[idx] = True
                 eff_bonus = (
@@ -2304,6 +2299,23 @@ async def async_run_simulation(
                 flex_export_bonus_p_horizon[idx] = max(
                     flex_export_bonus_p_horizon[idx], eff_bonus
                 )
+
+        if not covered_by_flex_up:
+            for s_start, s_end in free_sessions:
+                ov_start = max(slot_start, s_start)
+                ov_end = min(slot_end, s_end)
+                if ov_end > ov_start:
+                    ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
+                    free_session_horizon[idx] = True
+                    free_overlap_hrs_horizon[idx] = min(
+                        0.5, free_overlap_hrs_horizon[idx] + ov_hrs
+                    )
+                    if free_cap_kwh > 0.0:
+                        sess_hrs = max(0.0833, (s_end - s_start).total_seconds() / 3600.0)
+                        capped_kw = min(
+                            30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
+                        )
+                        free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
 
     intelligent_slot_horizon = (
         [False] * 96

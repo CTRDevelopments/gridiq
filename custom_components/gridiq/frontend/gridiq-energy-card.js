@@ -2751,7 +2751,11 @@ export function registerEnergyCard(shared) {
             const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
             const rewardPart = isDown && Number(ev.reward_p_per_kwh) > 0
               ? `+${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts/kWh)` : ''}`
-              : (isDown ? 'Export shift' : '0.0p Power Up');
+              : (isDown
+                ? 'Export shift'
+                : (ev.session_subtype === 'happy_hour'
+                  ? `0.0p Happy Hour${Number(ev.effective_import_cap_kwh) > 0 ? ` (${Number(ev.effective_import_cap_kwh).toFixed(0)} kWh cap)` : ''}`
+                  : '0.0p Power Up (Uncapped)'));
             let rightHtml = '';
             if (ev.suppressed_by_overlap) {
               rightHtml = '<span class="var-pill var-behind">Overlap Skipped</span>';
@@ -5082,7 +5086,7 @@ export function registerEnergyCard(shared) {
               ${hasMaxGridSoc ? `<div class="ctrl-box" data-tip="Maximum SoC for normal grid charging. Solar PV and plunge/negative prices (≤0p) still unlock 100% automatically."><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan" data-fmt="pct">${maxGridSoc.toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${maxGridSoc}" data-slider="max_grid_charge_soc" /></div>` : ''}
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Charge Rate</span><span class="slider-val amber" data-fmt="kw">${chargeRate.toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${chargeRate}" data-slider="max_charge_rate" /></div>
               ${hasExportRate ? `<div class="ctrl-box" data-tip="Maximum inverter battery export / discharge power (e.g. DNO G98 3.6 kW or G99 limit). Set to 0.0 kW to disable voluntary battery export."><div class="slider-top"><span class="ctrl-label">Max Export Rate</span><span class="slider-val purple" data-fmt="kw">${exportRate.toFixed(1)} kW</span></div><input type="range" min="0" max="30" step="0.1" value="${exportRate}" data-slider="max_export_rate" /></div>` : ''}
-              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
+              <div class="ctrl-box" data-tip="Shared grid import cap (house + EV) per hour for Octopus Weekend Happy Hours (e.g. 16 kWh/h) and generic free-energy calendars. Automatically uncapped during Octopus Power Up sessions. Set to 0 for uncapped."><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
             </div>
           `;

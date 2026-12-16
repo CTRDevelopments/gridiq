@@ -83,6 +83,7 @@ from ..const import (
     PHASE_THREE,
     WEEKDAY_KEYS,
 )
+from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
 from .helpers import get_offpeak_windows, normalize_hhmm
 from .inverter_adapter import (
     async_execute_charger_intent,
@@ -647,17 +648,22 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         _parse_supplier_dispatches(coordinator)
     )
     in_offpeak = _is_in_offpeak_window(coordinator, now_local)
+    active_flex_up = get_active_power_up_event(coordinator, now=now_local)
     free_cal_eid = coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR)
     free_energy_active = bool(
-        free_cal_eid and coordinator.get_str(CONF_FREE_ENERGY_CALENDAR, "").lower() == "on"
+        active_flex_up is not None
+        or (free_cal_eid and coordinator.get_str(CONF_FREE_ENERGY_CALENDAR, "").lower() == "on")
+    )
+    effective_free_cap_kwh = resolve_session_import_cap_kwh(
+        active_flex_up, free_energy_cap_kwh
     )
     free_session_grid_kwh = float(
         coordinator.data.get("free_energy_session_grid_kwh") or 0.0
     )
     free_cap_reached = bool(
         free_energy_active
-        and free_energy_cap_kwh > 0.0
-        and free_session_grid_kwh >= free_energy_cap_kwh
+        and effective_free_cap_kwh > 0.0
+        and free_session_grid_kwh >= effective_free_cap_kwh
     )
 
     veh_control = detected_veh["control"] if detected_veh else EV_CONTROL_GRIDIQ
@@ -758,7 +764,8 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         manage_mode_manual = False
     elif free_cap_reached:
         status_label = "Free Cap Reached"
-        reason = f"Shared Free Energy cap ({free_energy_cap_kwh:.1f} kWh) reached — charging stopped."
+        cap_lbl = active_flex_up.label if (active_flex_up is not None and active_flex_up.label) else "Shared Free Energy"
+        reason = f"{cap_lbl} cap ({effective_free_cap_kwh:.1f} kWh) reached — charging stopped."
     elif ev_mode == "Hold / Stop":
         status_label = "Held (Manual)"
         reason = "EV Charge Mode set to Hold / Stop."
@@ -1005,7 +1012,7 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         "phase_limit_kw": round(phase_limit_kw, 1),
         "free_energy_cap_reached": free_cap_reached,
         "free_energy_session_grid_kwh": round(free_session_grid_kwh, 2),
-        "free_energy_cap_kwh": round(free_energy_cap_kwh, 1),
+        "free_energy_cap_kwh": round(effective_free_cap_kwh, 1),
         "refresh_in_progress": bool(rt["refresh_in_progress"]),
         "last_vehicle_refresh": rt["last_refresh_iso"],
         "reason": reason,

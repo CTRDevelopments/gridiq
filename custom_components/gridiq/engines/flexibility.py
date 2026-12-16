@@ -60,6 +60,9 @@ class FlexibilityEvent:
     octopoints_per_kwh: float | None = None
     dispatch_mode: str = AXLE_MODE_SELF_DISPATCH
     label: str = ""
+    session_subtype: str = ""  # "happy_hour" | "power_up" | "axle_import" | "free_calendar" | ""
+    import_cap_applies: bool = True
+    effective_import_cap_kwh: float = 0.0
     short_notice: bool = False
     suppressed_by_overlap: bool = False
     overlap_note: str = ""
@@ -121,6 +124,9 @@ class FlexibilityEvent:
             ),
             "dispatch_mode": self.dispatch_mode,
             "label": self.label,
+            "session_subtype": self.session_subtype,
+            "import_cap_applies": bool(self.import_cap_applies),
+            "effective_import_cap_kwh": round(float(self.effective_import_cap_kwh), 1),
             "short_notice": bool(self.short_notice),
             "suppressed_by_overlap": bool(self.suppressed_by_overlap),
             "overlap_note": self.overlap_note,
@@ -243,6 +249,92 @@ def _is_axle_opted_out(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _classify_power_up_session(
+    item: dict[str, Any] | None,
+    *,
+    provider: str,
+    start: datetime.datetime,
+    octopoints_per_kwh: float | None = None,
+    cal_summary: str = "",
+) -> tuple[str, str, bool]:
+    """Classify an import flexibility session into (subtype, label, import_cap_applies).
+
+    - Octopus Weekend Happy Hour (all import free up to 16 kWh/h, no baseline): import_cap_applies = True.
+    - Octopus Power Up / Turn Up (uncapped above baseline / Octopoints): import_cap_applies = False.
+    - Axle VPP Import: import_cap_applies = False.
+    - Generic non-Octopus Free Calendar: import_cap_applies = True (respects user cap slider).
+    """
+    if provider == "axle":
+        return "axle_import", "Axle VPP Import", False
+    if provider != "octopus":
+        return "free_calendar", "Free Electricity", True
+
+    rec = item if isinstance(item, dict) else {}
+    raw_type = str(
+        rec.get("event_type") or rec.get("type") or rec.get("session_type") or ""
+    ).strip().lower()
+    raw_title = " ".join(
+        str(x or "")
+        for x in (
+            rec.get("summary"),
+            rec.get("title"),
+            rec.get("name"),
+            rec.get("description"),
+            cal_summary,
+        )
+    ).strip().lower()
+    has_happy_hour_meta = any(
+        rec.get(k) is not None for k in ("token_cost", "availability", "capacityStatus")
+    )
+    code_val = str(rec.get("code") or rec.get("event_code") or "").strip()
+
+    if (
+        "happy_hour" in raw_type
+        or "happy hour" in raw_title
+        or "happy_hour" in raw_title
+        or has_happy_hour_meta
+    ):
+        return "happy_hour", "Octopus Happy Hour", True
+
+    if (
+        "turn_up" in raw_type
+        or "turn up" in raw_title
+        or "power_up" in raw_type
+        or "power up" in raw_title
+        or (octopoints_per_kwh is not None and octopoints_per_kwh > 0.0)
+    ):
+        return "power_up", "Octopus Power Up", False
+
+    # BottlecapDave v19.x publishes joined Weekend Happy Hours with code=None on Sat/Sun
+    if start.weekday() >= 5 and not code_val and octopoints_per_kwh is None:
+        return "happy_hour", "Octopus Happy Hour", True
+
+    return "power_up", "Octopus Power Up", False
+
+
+def resolve_session_import_cap_kwh(
+    event: FlexibilityEvent | None,
+    base_cap_kwh: float,
+) -> float:
+    """Return effective session import cap (kWh); 0.0 means uncapped.
+
+    - Uncapped (0.0) whenever base_cap_kwh <= 0.0 or event.import_cap_applies is False (Octopus Power Up / Axle).
+    - For Octopus Weekend Happy Hours, scales base_cap_kwh (per hour, e.g. 16 kWh/h) across
+      multi-hour adjacent booked sessions (e.g. 2h -> 32.0 kWh) while keeping <=1h sessions at base_cap_kwh.
+    """
+    cap = max(0.0, float(base_cap_kwh or 0.0))
+    if cap <= 0.0:
+        return 0.0
+    if event is None:
+        return round(cap, 2)
+    if not event.import_cap_applies:
+        return 0.0
+    if event.session_subtype == "happy_hour":
+        dur_hrs = max(1.0, (event.end - event.start).total_seconds() / 3600.0)
+        return round(cap * dur_hrs, 2)
+    return round(cap, 2)
+
+
 def _parse_axle_payload(
     payload: dict[str, Any],
     *,
@@ -295,6 +387,8 @@ def _parse_axle_payload(
         reward_p_per_kwh=0.0 if is_import else default_bonus_p,
         dispatch_mode=dispatch_mode,
         label=label,
+        session_subtype="axle_import" if is_import else "",
+        import_cap_applies=False,
         short_notice=short_notice,
     )
 
@@ -388,11 +482,21 @@ def _collect_octopus_direction_events(
     is_power_up = direction == "power_up"
     default_label = "Octopus Power Up" if is_power_up else "Octopus Power Down"
 
+    cal_summary_txt = (
+        " ".join(
+            str(coordinator.get_attr(cal_conf_key, k, "") or "")
+            for k in ("message", "description", "summary")
+        ).strip()
+        if cal_eid
+        else ""
+    )
+
     def _add_joined_span(
         st: datetime.datetime | None,
         et: datetime.datetime | None,
         item: dict[str, Any] | None = None,
         provider: str = "calendar",
+        summary_hint: str = "",
     ) -> None:
         if st is None or et is None or st >= et:
             return
@@ -412,6 +516,24 @@ def _collect_octopus_direction_events(
         )
         code = str((item or {}).get("code") or (item or {}).get("event_code") or "").strip()
         ev_id = f"{provider}:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
+        if is_power_up:
+            subtype, ev_label, cap_applies = _classify_power_up_session(
+                item,
+                provider=provider,
+                start=st,
+                octopoints_per_kwh=pts,
+                cal_summary=summary_hint,
+            )
+            # Preserve explicit Happy Hour classification if calendar already flagged it
+            prev_ev = events_by_span.get(span)
+            if prev_ev is not None and prev_ev.session_subtype == "happy_hour" and not (
+                isinstance(item, dict) and str(item.get("event_type") or "").strip().lower() == "turn_up"
+            ):
+                subtype, ev_label, cap_applies = "happy_hour", "Octopus Happy Hour", True
+        else:
+            subtype = ""
+            ev_label = default_label if provider == "octopus" else "Power Down Event"
+            cap_applies = False
         events_by_span[span] = FlexibilityEvent(
             event_id=ev_id,
             provider=provider,
@@ -424,11 +546,9 @@ def _collect_octopus_direction_events(
             reward_p_per_kwh=reward_p,
             octopoints_per_kwh=pts,
             dispatch_mode=AXLE_MODE_SELF_DISPATCH,
-            label=(
-                default_label
-                if provider == "octopus"
-                else ("Free Electricity" if is_power_up else "Power Down Event")
-            ),
+            label=ev_label,
+            session_subtype=subtype,
+            import_cap_applies=cap_applies,
             short_notice=(0.0 <= (st - now).total_seconds() / 3600.0 <= SHORT_NOTICE_HORIZON_HRS),
         )
 
@@ -446,7 +566,12 @@ def _collect_octopus_direction_events(
         st_single = parse_local_naive(coordinator.get_attr(cal_conf_key, "start_time"))
         et_single = parse_local_naive(coordinator.get_attr(cal_conf_key, "end_time"))
         if st_single and et_single:
-            _add_joined_span(st_single, et_single, provider=cal_provider)
+            _add_joined_span(
+                st_single,
+                et_single,
+                provider=cal_provider,
+                summary_hint=cal_summary_txt,
+            )
 
     comp_eids = _discover_companion_event_eids(coordinator, cal_eid, direction)
     for comp_eid in comp_eids:
@@ -506,6 +631,12 @@ def _collect_octopus_direction_events(
             )
             ev_id = f"octopus:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
             can_join_ev = (not already_joined) and (bool(code) or is_power_up)
+            if is_power_up:
+                subtype, ev_label, cap_applies = _classify_power_up_session(
+                    item, provider="octopus", start=st, octopoints_per_kwh=pts
+                )
+            else:
+                subtype, ev_label, cap_applies = "", default_label, False
             events_by_span[span] = FlexibilityEvent(
                 event_id=ev_id,
                 provider="octopus",
@@ -520,7 +651,9 @@ def _collect_octopus_direction_events(
                 reward_p_per_kwh=reward_p,
                 octopoints_per_kwh=pts,
                 dispatch_mode=AXLE_MODE_SELF_DISPATCH,
-                label=default_label,
+                label=ev_label,
+                session_subtype=subtype,
+                import_cap_applies=cap_applies,
                 short_notice=(0.0 <= (st - now).total_seconds() / 3600.0 <= SHORT_NOTICE_HORIZON_HRS),
             )
 
@@ -624,21 +757,34 @@ def enrich_event_profitability(
                 f"up to ~£{ev.est_bonus_gbp:.2f} if usual net export at this hour is 0 kWh"
             )
     else:
-        # Power Up / Free Electricity / Axle Import
-        free_cap = float(controls.get("free_energy_cap", 0.0))
+        # Power Up / Weekend Happy Hour / Free Electricity / Axle Import
+        base_cap = float(controls.get("free_energy_cap", 0.0))
+        eff_cap = resolve_session_import_cap_kwh(ev, base_cap)
+        ev.effective_import_cap_kwh = eff_cap
         raw_imp = min(max_chg_kw * dur_hrs, usable_kwh)
-        planned_imp = round(min(raw_imp, free_cap) if free_cap > 0.0 else raw_imp, 2)
+        planned_imp = round(min(raw_imp, eff_cap) if eff_cap > 0.0 else raw_imp, 2)
         ev.planned_energy_kwh = planned_imp
-        if ev.provider == "octopus" and has_base:
+
+        if ev.session_subtype == "happy_hour":
+            # Weekend Happy Hour credits ALL import up to cap (no baseline deduction)
+            cap_note = f"Capped at {eff_cap:.1f} kWh" if eff_cap > 0.0 else "Uncapped"
+            ev.profitability_summary = (
+                f"All import free (no baseline) · {cap_note} · Est. ~{planned_imp:.1f} kWh"
+            )
+        elif ev.provider == "octopus" and has_base:
             base_net = float(base["baseline_net_kwh"])
             shift_kwh = round(max(0.0, planned_imp - base_net), 2)
             ev.incremental_shift_kwh = shift_kwh
             ev.profitability_summary = (
-                f"Baseline {base_net:+.1f} kWh ({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) → "
+                f"Uncapped Power Up · Baseline {base_net:+.1f} kWh "
+                f"({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) → "
                 f"Est. +{shift_kwh:.1f} kWh above baseline"
             )
+        elif ev.session_subtype == "power_up":
+            ev.profitability_summary = f"Uncapped Power Up · Est. charge ~{planned_imp:.1f} kWh @ 0.0p"
         else:
-            ev.profitability_summary = f"Est. charge ~{planned_imp:.1f} kWh @ 0.0p import"
+            cap_note = f" (cap {eff_cap:.1f} kWh)" if eff_cap > 0.0 else ""
+            ev.profitability_summary = f"Est. charge ~{planned_imp:.1f} kWh @ 0.0p import{cap_note}"
 
     return ev
 

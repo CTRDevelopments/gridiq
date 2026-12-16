@@ -3567,3 +3567,246 @@ def test_offpeak_charge_mode_mutually_exclusive_ui_and_resolver() -> None:
     assert 'data-select="offpeak_charge_mode"' in js_en
     assert "'Just-In-Time (Late Start)'" in js_en
     assert 'key="offpeak_charge_mode"' in sel_txt
+
+
+# =============================================================================
+# 18. V0.8.0-BETA.11: AUTO HAPPY HOUR VS POWER UP CAP & SINGLE ENERGY-CARD SLIDER
+# =============================================================================
+
+
+def test_auto_distinction_octopus_happy_hour_vs_power_up_and_multi_hour_cap(
+    fake_hass: Any,
+) -> None:
+    """Weekend Happy Hours apply 16 kWh/h cap (scaling 2h -> 32 kWh) while Octopus Power Ups stay uncapped."""
+    from custom_components.gridiq.const import CONF_FREE_ENERGY_CALENDAR
+    from custom_components.gridiq.engines.flexibility import (
+        collect_all_flexibility_events,
+        resolve_session_import_cap_kwh,
+    )
+
+    now = datetime.datetime(2026, 12, 18, 12, 0, 0)  # Friday
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_up", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        "2026-12-18T11:00:00+00:00",
+        {
+            "events": [
+                # 1. Weekday national Power Up (TURN_UP with code) -> UNCAPPED
+                {
+                    "code": "PU-FRI-01",
+                    "event_type": "TURN_UP",
+                    "start": "2026-12-18T14:00:00",
+                    "end": "2026-12-18T15:00:00",
+                },
+                # 2. Booked 1h Weekend Happy Hour (BottlecapDave v19.x code=None on Saturday) -> 16 kWh cap
+                {
+                    "code": None,
+                    "start": "2026-12-19T11:00:00",
+                    "end": "2026-12-19T12:00:00",
+                },
+                # 3. Booked 2h back-to-back Weekend Happy Hour (explicit WEEKEND_HAPPY_HOUR) -> 32 kWh cap
+                {
+                    "event_type": "WEEKEND_HAPPY_HOUR",
+                    "start": "2026-12-20T13:00:00",
+                    "end": "2026-12-20T15:00:00",
+                },
+            ]
+        },
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_up"},
+    )
+    coord.controls["free_energy_cap"] = 16.0
+
+    evs = collect_all_flexibility_events(coord, now=now)
+    assert len(evs) == 3
+
+    pu_fri = next(e for e in evs if e.start.day == 18)
+    hh_sat = next(e for e in evs if e.start.day == 19)
+    hh_sun = next(e for e in evs if e.start.day == 20)
+
+    assert pu_fri.session_subtype == "power_up"
+    assert pu_fri.import_cap_applies is False
+    assert pu_fri.label == "Octopus Power Up"
+    assert resolve_session_import_cap_kwh(pu_fri, 16.0) == 0.0
+    assert pu_fri.effective_import_cap_kwh == 0.0
+
+    assert hh_sat.session_subtype == "happy_hour"
+    assert hh_sat.import_cap_applies is True
+    assert hh_sat.label == "Octopus Happy Hour"
+    assert resolve_session_import_cap_kwh(hh_sat, 16.0) == 16.0
+    assert hh_sat.effective_import_cap_kwh == 16.0
+
+    assert hh_sun.session_subtype == "happy_hour"
+    assert hh_sun.import_cap_applies is True
+    assert resolve_session_import_cap_kwh(hh_sun, 16.0) == 32.0
+    assert hh_sun.effective_import_cap_kwh == 32.0
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_power_up_ignores_16kwh_cap_while_happy_hour_enforces_it(
+    fake_hass: Any,
+) -> None:
+    """With free_energy_cap=16 kWh set permanently, Power Up charges uncapped while Happy Hour caps import."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_FREE_ENERGY_CALENDAR,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.gx_pv_pwr",
+        CONF_PV_DAILY: "sensor.gx_pv_daily",
+        CONF_GRID_POWER: "sensor.gx_grid_pwr",
+        CONF_HOME_POWER: "sensor.gx_home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+        CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_up",
+    }
+    fake_hass.states.set("sensor.gx_soc", "40.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_pwr", "0")
+    fake_hass.states.set("sensor.gx_pv_daily", "0")
+    fake_hass.states.set("sensor.gx_grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -50000, "max": 50000, "step": 1})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100, "step": 5})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "3 - On",
+        {"options": ["1 - Charger Only", "2 - Inverter Only", "3 - On", "4 - Off"]},
+    )
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_up", "on")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        "2026-12-18T12:00:00+00:00",
+        {
+            "events": [
+                {
+                    "code": "PU-UNCAPPED",
+                    "event_type": "TURN_UP",
+                    "start": "2026-12-18T14:00:00",
+                    "end": "2026-12-18T15:00:00",
+                },
+                {
+                    "code": None,
+                    "event_type": "WEEKEND_HAPPY_HOUR",
+                    "start": "2026-12-19T11:00:00",
+                    "end": "2026-12-19T12:00:00",
+                },
+            ]
+        },
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["free_energy_cap"] = 16.0
+
+    # 1. Friday 14:15 (Octopus Power Up) -> UNCAPPED full-rate force charge to 100%
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 18, 14, 15, 0)):
+        await async_execute_dispatch(coord)
+    attrs_pu = coord.data["target_export_attrs"]
+    assert attrs_pu["export_mode"] != "Capped Free Energy Charge"
+    assert "Octopus Power Up — uncapped" in attrs_pu["debug_status"]
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    # 2. Saturday 11:15 (Octopus Happy Hour) -> CAPPED at 16.0 kWh
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 19, 11, 15, 0)):
+        await async_execute_dispatch(coord)
+    attrs_hh = coord.data["target_export_attrs"]
+    assert attrs_hh["export_mode"] == "Capped Free Energy Charge"
+    assert "Octopus Happy Hour capped import" in attrs_hh["debug_status"]
+    assert attrs_hh["free_energy_import_cap_kwh"] == 16.0
+
+
+@pytest.mark.asyncio
+async def test_ev_engine_enforces_cap_on_happy_hour_but_not_power_up(fake_hass: Any) -> None:
+    """EV controller pauses at 16 kWh on Weekend Happy Hour but stays uncapped during Octopus Power Up."""
+    from unittest.mock import patch
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_FREE_ENERGY_CALENDAR,
+        EV_BACKEND_GENERIC,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    cfg = {
+        CONF_ENABLE_EV: True,
+        CONF_EV_CHARGER_BACKEND: EV_BACKEND_GENERIC,
+        CONF_EV_POWER: "sensor.ev_pwr",
+        CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+        CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+        CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+        CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_up",
+    }
+    fake_hass.states.set("sensor.ev_pwr", "11000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.ev_status", "Charging")
+    fake_hass.states.set("switch.ev_charge", "on")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_up", "on")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        "2026-12-18T12:00:00+00:00",
+        {
+            "events": [
+                {
+                    "code": "PU-UNCAPPED",
+                    "event_type": "TURN_UP",
+                    "start": "2026-12-18T14:00:00",
+                    "end": "2026-12-18T15:00:00",
+                },
+                {
+                    "code": None,
+                    "event_type": "WEEKEND_HAPPY_HOUR",
+                    "start": "2026-12-19T11:00:00",
+                    "end": "2026-12-19T12:00:00",
+                },
+            ]
+        },
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["free_energy_cap"] = 16.0
+    coord.data["free_energy_session_grid_kwh"] = 16.5
+
+    # 1. Octopus Power Up -> cap ignored -> EV keeps charging!
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 18, 14, 30, 0)):
+        attrs_pu = await async_run_ev_controller(coord)
+    assert attrs_pu["free_energy_cap_reached"] is False
+    assert attrs_pu["free_energy_cap_kwh"] == 0.0
+
+    # 2. Octopus Weekend Happy Hour -> 16.5 >= 16.0 kWh -> EV stops!
+    with patch.object(dt_util, "now", return_value=datetime.datetime(2026, 12, 19, 11, 30, 0)):
+        attrs_hh = await async_run_ev_controller(coord)
+    assert attrs_hh["free_energy_cap_reached"] is True
+    assert attrs_hh["free_energy_cap_kwh"] == 16.0
+    assert "Octopus Happy Hour cap" in attrs_hh["reason"]
+
+
+def test_ev_card_omits_duplicate_free_energy_cap_slider_kept_only_on_energy_card() -> None:
+    """Shared Free Energy Cap slider appears only on Energy card, while EV card keeps cap-reached alert."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    ev_js = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    en_js = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    assert 'data-slider="free_energy_cap"' not in ev_js
+    assert "Shared Free Energy Cap Reached" in ev_js
+    assert 'data-slider="free_energy_cap"' in en_js
+    assert "Automatically uncapped during Octopus Power Up sessions" in en_js

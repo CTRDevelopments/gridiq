@@ -50,6 +50,7 @@ from .flexibility import (
     get_active_power_down_event,
     get_active_power_up_event,
     get_active_vpp_yield_event,
+    resolve_session_import_cap_kwh,
 )
 from .helpers import (
     extract_free_energy_sessions,
@@ -1410,9 +1411,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         and (is_ev_actively_charging or ev_grid_funded_ac_out)
     )
 
-    # 1A: Calendar Free Energy Window (Shared Cap across House Battery + EV)
+    # 1A: Calendar Free Energy / Octopus Power Up / Weekend Happy Hour Window
     if is_in_free_window and free_start_dt and free_end_dt:
-        free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
+        raw_cap_kwh = float(controls.get("free_energy_cap", 0.0))
+        free_cap_kwh = resolve_session_import_cap_kwh(active_flex_up, raw_cap_kwh)
+        free_session_label = (
+            active_flex_up.label if active_flex_up is not None and active_flex_up.label else "Free Energy"
+        )
         session_used_kwh = coordinator.get_free_energy_session_import_kwh(free_start_dt)
         free_end_lbl = free_end_dt.strftime("%H:%M")
         vebus_ok, from_offgrid = await _set_vebus_grid_mode(
@@ -1426,7 +1431,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         if free_cap_kwh > 0.0 and session_used_kwh >= free_cap_kwh:
             summary = (
-                f"On-Grid, Free Energy cap reached ({session_used_kwh:.1f}/{free_cap_kwh:.1f} kWh — charging stopped)."
+                f"On-Grid, {free_session_label} cap reached ({session_used_kwh:.1f}/{free_cap_kwh:.1f} kWh — charging stopped)."
             )
             outcome = await _dispatch_inverter_intent(
                 coordinator,
@@ -1462,7 +1467,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 2,
             )
             summary = (
-                f"On-Grid, Free Energy capped import at {target_import_kw:.2f} kW until {free_end_lbl} "
+                f"On-Grid, {free_session_label} capped import at {target_import_kw:.2f} kW until {free_end_lbl} "
                 f"({session_used_kwh:.1f}/{free_cap_kwh:.1f} kWh used)."
             )
             outcome = await _dispatch_inverter_intent(
@@ -1493,7 +1498,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "target_import_kw": target_import_kw,
             }
         else:
-            summary = f"On-Grid, forced charging to 100% until {free_end_lbl} (Free Energy session)."
+            uncapped_tag = (
+                " — uncapped"
+                if (active_flex_up is not None and not active_flex_up.import_cap_applies)
+                else ""
+            )
+            summary = f"On-Grid, forced charging to 100% until {free_end_lbl} ({free_session_label}{uncapped_tag})."
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
