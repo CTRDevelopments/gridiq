@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -108,15 +109,35 @@ HYPOTHETICAL_LABELS: dict[str, str] = {
     "free_window_preset": "Free Energy Event",
 }
 
-# Tactical subset tuned by the Daily Risk-vs-Reward Auto-Optimizer (keeps accounting wear/efficiencies untouched)
+# Tactical subset tuned by the Daily Risk-vs-Reward Auto-Optimizer.
+# Keeps physical/DNO limits AND battery-chemistry degradation parameters
+# (battery_wear_cost, high_soc_dwell_penalty, inverter/DC efficiencies) strictly fixed!
 TACTICAL_AUTO_KEYS: tuple[str, ...] = (
     "offpeak_charge_mode",
     "solar_forecast_estimate",
     "min_target_soc",
     "max_grid_charge_soc",
     "peak_arbitrage_topup",
-    "high_soc_dwell_penalty",
+    "arbitrage_margin",
 )
+
+_OPT_DOMAINS: dict[str, tuple[Any, ...]] = {
+    "max_grid_charge_soc": (80.0, 85.0, 90.0, 95.0, 100.0),
+    "min_target_soc": (10.0, 15.0, 20.0, 25.0, 30.0),
+    "solar_forecast_estimate": (
+        "P10 (Conservative)",
+        "Auto (Risk-Blended)",
+        "P50 (Expected)",
+        "P90 (Optimistic)",
+    ),
+    "offpeak_charge_mode": (
+        OFFPEAK_MODE_GENTLE,
+        OFFPEAK_MODE_JIT,
+        OFFPEAK_MODE_FULL,
+    ),
+    "peak_arbitrage_topup": (False, True),
+    "arbitrage_margin": (0.0, 5.0, 10.0, 20.0),
+}
 
 
 def _format_ctrl_val(key: str, val: Any) -> str:
@@ -396,6 +417,7 @@ def _evaluate_scenario_sync(
     flex_power_down_mask: list[bool],
     flex_vpp_yield_mask: list[bool],
     flex_event_labels: list[str],
+    return_plan: bool = False,
 ) -> dict[str, Any]:
     """Pure-Python single-scenario DP solve suitable for executor thread."""
     eff_ac_to_ac = round((inverter_eff * inverter_eff) * battery_dc_rte, 4)
@@ -443,13 +465,18 @@ def _evaluate_scenario_sync(
         high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
         offpeak_charge_mode=offpeak_mode_key,
     )
-    return _extract_dp_kpis(
+    kpis = _extract_dp_kpis(
         res,
         battery_cap_kwh=battery_cap_kwh,
         floor_pct=floor_pct,
         import_p=rates_spec["import_p"],
         offpeak_mask=rates_spec["offpeak_mask"],
     )
+    if return_plan:
+        kpis["_plan_96"] = list(res.get("plan") or res.get("plan_today") or []) + list(
+            res.get("plan_tomorrow") or []
+        )
+    return kpis
 
 
 async def _async_prepare_shared_context(
@@ -995,6 +1022,194 @@ async def async_apply_safe_strategy(
     }
 
 
+def _replay_committed_plan_open_loop(
+    plan_96: list[dict[str, Any]],
+    *,
+    real_solar_96: list[float],
+    real_load_96: list[float],
+    rates_spec: dict[str, Any],
+    battery_cap_kwh: float,
+    floor_pct: float,
+    max_grid_soc: float,
+    max_charge_kw: float,
+    max_export_kw: float,
+    inverter_eff: float,
+    battery_dc_rte: float,
+    wear_cost_p: float,
+    midnight_start_pct: float,
+    live_start_pct: float,
+    t_now: int,
+    t_now_rem_hrs: float,
+    actual_slots: list[dict[str, Any]],
+    flex_export_bonus_p_horizon: list[float],
+    flex_vpp_yield_mask: list[bool],
+) -> dict[str, Any]:
+    """Replay a candidate's FROZEN 96-slot committed schedule open-loop against a realized world.
+
+    The battery follows the planned charge/export schedule from the candidate's forecast belief,
+    clipped strictly by physical battery capacity and floor_kwh. If afternoon clouds (P10) or
+    higher load (+15%) drain the battery to floor_kwh early, voluntary export stops and any
+    remaining house deficit must be imported from the grid at that slot's real import rate.
+    """
+    cap_kwh = max(1.0, float(battery_cap_kwh))
+    floor_kwh = (max(10.0, float(floor_pct)) / 100.0) * cap_kwh
+    default_grid_cap_kwh = (max(floor_pct + 5.0, min(100.0, float(max_grid_soc))) / 100.0) * cap_kwh
+
+    eff_inv = max(0.75, min(1.0, float(inverter_eff)))
+    dc_rte = max(0.50, min(1.0, float(battery_dc_rte)))
+    eta_bat_1way = math.sqrt(dc_rte)
+    eta_ac_to_dc = eff_inv * eta_bat_1way
+    eta_dc_to_ac = eff_inv * eta_bat_1way
+
+    import_p = rates_spec["import_p"]
+    export_p = rates_spec["export_p"]
+    offpeak_mask = rates_spec["offpeak_mask"]
+    standing_gbp = float(rates_spec.get("standing_charge_p", 0.0)) / 100.0
+
+    op_rates = [float(import_p[i]) for i in range(min(96, len(import_p))) if i < len(offpeak_mask) and offpeak_mask[i]]
+    cheap_ref_imp_p = min(op_rates) if op_rates else (min(import_p) if import_p else 7.0)
+    terminal_kwh_value_p = max(0.0, (max(0.0, cheap_ref_imp_p) * eta_dc_to_ac) - float(wear_cost_p))
+
+    soc_curr = (float(midnight_start_pct) / 100.0) * cap_kwh
+    live_start_kwh = (float(live_start_pct) / 100.0) * cap_kwh
+
+    total_cost_p = 0.0
+    chg_kwh = 0.0
+    exp_kwh = 0.0
+    peak_imp_kwh = 0.0
+    dwell_hi_hrs = 0.0
+    floor_hrs = 0.0
+    peak_soc_pct = 0.0
+
+    for idx in range(min(96, len(plan_96))):
+        if idx == t_now and t_now > 0:
+            soc_curr = live_start_kwh
+
+        row = plan_96[idx]
+        p_imp = float(import_p[idx]) if idx < len(import_p) else 25.0
+        p_exp = (float(export_p[idx]) if idx < len(export_p) else 12.0) + (
+            float(flex_export_bonus_p_horizon[idx]) if idx < len(flex_export_bonus_p_horizon) else 0.0
+        )
+        is_op = bool(offpeak_mask[idx]) if idx < len(offpeak_mask) else False
+
+        # Past slots before now use historical/actual slot costs unchanged across candidates
+        if idx < t_now:
+            if idx < len(actual_slots) and actual_slots[idx].get("has_data"):
+                rec = actual_slots[idx]
+                total_cost_p += (float(rec.get("import_gbp", 0.0)) - float(rec.get("export_gbp", 0.0))) * 100.0
+            else:
+                total_cost_p += float(row.get("cost", 0.0)) * 100.0
+            soc_pct_past = float(row.get("soc", 0.0))
+            if soc_pct_past >= 90.0:
+                dwell_hi_hrs += 0.5
+            peak_soc_pct = max(peak_soc_pct, soc_pct_past)
+            continue
+
+        slot_hrs = t_now_rem_hrs if idx == t_now else 0.5
+        frac = slot_hrs / 0.5
+        pv = max(0.0, float(real_solar_96[idx])) * frac
+        ld = max(0.0, float(real_load_96[idx])) * frac
+
+        state = str(row.get("state") or "─")
+        plan_kw = max(0.0, float(row.get("kw") or 0.0))
+        is_yield = bool(flex_vpp_yield_mask[idx]) if idx < len(flex_vpp_yield_mask) else False
+
+        # Resolve committed charge target ceiling for this slot
+        raw_lim = row.get("limit")
+        if raw_lim not in (None, ""):
+            try:
+                grid_cap_kwh = (max(0.0, min(100.0, float(raw_lim))) / 100.0) * cap_kwh
+            except (ValueError, TypeError):
+                grid_cap_kwh = default_grid_cap_kwh
+        else:
+            grid_cap_kwh = default_grid_cap_kwh
+
+        grid_imp = 0.0
+        grid_exp = 0.0
+        act_chg = 0.0
+        act_dis = 0.0
+
+        if not is_yield and state == "📥" and plan_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
+            eff_chg_kw = min(plan_kw, float(max_charge_kw))
+            chg_req = min(
+                eff_chg_kw * slot_hrs,
+                max(0.0, (grid_cap_kwh - soc_curr) / eta_ac_to_dc),
+            )
+            act_chg = chg_req * eta_ac_to_dc
+            soc_curr += act_chg
+            grid_imp += chg_req
+            chg_kwh += act_chg
+            if pv > ld:
+                sol_bat = min((pv - ld) * eta_bat_1way, max(0.0, cap_kwh - soc_curr))
+                soc_curr += sol_bat
+                grid_exp += max(0.0, (pv - ld) - (sol_bat / eta_bat_1way))
+            else:
+                grid_imp += ld - pv
+        else:
+            if not is_yield and state == "📤" and plan_kw >= 0.5:
+                eff_exp_kw = min(plan_kw, float(max_export_kw))
+                grid_exp_vol = min(
+                    eff_exp_kw * slot_hrs,
+                    max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac,
+                )
+                act_dis = grid_exp_vol / eta_dc_to_ac
+                soc_curr -= act_dis
+                grid_exp += grid_exp_vol
+                exp_kwh += grid_exp_vol
+
+            net = pv - ld
+            if net > 0.0:
+                sol_bat = min(net * eta_bat_1way, max(0.0, cap_kwh - soc_curr))
+                soc_curr += sol_bat
+                grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
+            else:
+                house_ac_from_batt = min(-net, max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac)
+                bat_house = house_ac_from_batt / eta_dc_to_ac
+                soc_curr -= bat_house
+                shortfall = (-net) - house_ac_from_batt
+                grid_imp += shortfall
+                if shortfall > 0.01 and (not is_op) and p_imp > 15.0:
+                    peak_imp_kwh += shortfall
+
+        total_cost_p += (grid_imp * p_imp) - (grid_exp * p_exp)
+
+        soc_pct = (soc_curr / cap_kwh) * 100.0
+        peak_soc_pct = max(peak_soc_pct, soc_pct)
+        if soc_pct >= 90.0:
+            dwell_hi_hrs += slot_hrs
+        if soc_curr <= floor_kwh + (0.015 * cap_kwh):
+            floor_hrs += slot_hrs
+
+    cash_48h_gbp = round((total_cost_p / 100.0) + (2.0 * standing_gbp), 2)
+    # Energy-normalized 48h cost credits leftover stored energy at hour 48 so draining the battery
+    # at midnight cannot masquerade as real financial savings!
+    terminal_credit_gbp = ((soc_curr - live_start_kwh) * terminal_kwh_value_p) / 100.0
+    econ_adj_48h_gbp = round(cash_48h_gbp - terminal_credit_gbp, 3)
+    efc = round((chg_kwh + exp_kwh) / max(1.0, 2.0 * cap_kwh), 2)
+
+    return {
+        "cash_48h_gbp": cash_48h_gbp,
+        "econ_adj_48h_gbp": econ_adj_48h_gbp,
+        "end_soc_pct": round((soc_curr / cap_kwh) * 100.0, 1),
+        "peak_soc_pct": round(peak_soc_pct, 1),
+        "peak_import_kwh": round(peak_imp_kwh, 2),
+        "cycles_48h": efc,
+        "dwell_hrs": round(dwell_hi_hrs, 1),
+        "floor_exposure_hrs": round(floor_hrs, 1),
+    }
+
+
+def _describe_tactical_profile(tac: dict[str, Any], is_current: bool = False) -> str:
+    if is_current:
+        return "Current Live"
+    cap_txt = f"{int(round(float(tac['max_grid_charge_soc'])))}% Cap"
+    mode_s = _format_ctrl_val("offpeak_charge_mode", tac["offpeak_charge_mode"])
+    sol_s = _format_ctrl_val("solar_forecast_estimate", tac["solar_forecast_estimate"])
+    if sol_s.startswith("Auto"):
+        sol_s = "Auto PV"
+    return f"{cap_txt} · {mode_s} · {sol_s}"
+
+
 async def async_optimize_daily_strategy(
     coordinator: GridIQCoordinator,
     *,
@@ -1002,7 +1217,11 @@ async def async_optimize_daily_strategy(
     apply_changes: bool = False,
     now: datetime.datetime | None = None,
 ) -> dict[str, Any]:
-    """Evaluate diverse tactical strategies across Expected + P10 Stress forecasts & longevity KPIs."""
+    """Optimize tactical strategy via 2-stage coordinate descent & open-loop P10 stress replay.
+
+    Keeps physical/DNO limits AND battery-chemistry degradation settings (battery_wear_cost,
+    high_soc_dwell_penalty, efficiencies) strictly frozen at the user's configured values.
+    """
     if now is None:
         now = dt_util.now().replace(tzinfo=None, microsecond=0)
     elif now.tzinfo is not None:
@@ -1021,8 +1240,9 @@ async def async_optimize_daily_strategy(
     live_cap_kwh, live_inv_eff, live_dc_rte = get_effective_split_efficiencies(coordinator)
     live_wear_raw = float(defaults["battery_wear_cost"])
     live_wear_p = live_wear_raw * 100.0 if live_wear_raw < 1.0 else live_wear_raw
+    # User's fixed battery-chemistry dwell penalty (NEVER mutated by Mode 2)
+    fixed_dwell_pen_p = max(0.0, float(defaults["high_soc_dwell_penalty"]))
 
-    # Expected forecast (P50 solar + smart load) vs Stress forecast (P10 solar + 1.15x load)
     exp_load_96, live_out_96 = _build_load_horizon_with_temp(
         coordinator,
         ctx,
@@ -1039,107 +1259,132 @@ async def async_optimize_daily_strategy(
     )
     weekly_bal = bool(defaults["weekly_balance_enabled"]) and (not ctx["solar_balanced_recently"])
 
-    # Curated tactical candidates (always includes Current Live as candidate 0!)
     current_tac = {k: defaults[k] for k in TACTICAL_AUTO_KEYS}
-    candidates: list[tuple[str, dict[str, Any]]] = [
-        ("Current Live", dict(current_tac)),
-        (
-            "Shield (Ultra-Protective)",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
-                "solar_forecast_estimate": "P10 (Conservative)",
-                "min_target_soc": max(20.0, float(defaults["min_target_soc"])),
-                "max_grid_charge_soc": 90.0,
-                "peak_arbitrage_topup": False,
-                "high_soc_dwell_penalty": 0.15,
-            },
-        ),
-        (
-            "Longevity JIT (LFP Care)",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_JIT,
-                "solar_forecast_estimate": "Auto (Risk-Blended)",
-                "min_target_soc": 20.0,
-                "max_grid_charge_soc": 90.0,
-                "peak_arbitrage_topup": False,
-                "high_soc_dwell_penalty": 0.10,
-            },
-        ),
-        (
-            "Balanced Adaptive",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
-                "solar_forecast_estimate": "Auto (Risk-Blended)",
-                "min_target_soc": 20.0,
-                "max_grid_charge_soc": 95.0,
-                "peak_arbitrage_topup": False,
-                "high_soc_dwell_penalty": 0.05,
-            },
-        ),
-        (
-            "Balanced JIT",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_JIT,
-                "solar_forecast_estimate": "Auto (Risk-Blended)",
-                "min_target_soc": 18.0,
-                "max_grid_charge_soc": 95.0,
-                "peak_arbitrage_topup": False,
-                "high_soc_dwell_penalty": 0.05,
-            },
-        ),
-        (
-            "Smart Arbitrage",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_JIT,
-                "solar_forecast_estimate": "P50 (Expected)",
-                "min_target_soc": 15.0,
-                "max_grid_charge_soc": 95.0,
-                "peak_arbitrage_topup": True,
-                "high_soc_dwell_penalty": 0.0,
-            },
-        ),
-        (
-            "Max Profit Yield",
-            {
-                "offpeak_charge_mode": OFFPEAK_MODE_FULL,
-                "solar_forecast_estimate": "P50 (Expected)",
-                "min_target_soc": 12.0,
-                "max_grid_charge_soc": 100.0,
-                "peak_arbitrage_topup": True,
-                "high_soc_dwell_penalty": 0.0,
-            },
-        ),
+    current_key = tuple(current_tac[k] for k in TACTICAL_AUTO_KEYS)
+
+    # Broad Stage-1 seed portfolio spanning 80%->100% cap, 10%->30% floor, all modes & solar bands
+    stage1_seeds: list[dict[str, Any]] = [
+        dict(current_tac),
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,
+            "solar_forecast_estimate": "Auto (Risk-Blended)",
+            "min_target_soc": 20.0,
+            "max_grid_charge_soc": 80.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
+            "solar_forecast_estimate": "P50 (Expected)",
+            "min_target_soc": 15.0,
+            "max_grid_charge_soc": 80.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,
+            "solar_forecast_estimate": "Auto (Risk-Blended)",
+            "min_target_soc": 20.0,
+            "max_grid_charge_soc": 85.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
+            "solar_forecast_estimate": "P10 (Conservative)",
+            "min_target_soc": 25.0,
+            "max_grid_charge_soc": 90.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,
+            "solar_forecast_estimate": "Auto (Risk-Blended)",
+            "min_target_soc": 20.0,
+            "max_grid_charge_soc": 90.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
+            "solar_forecast_estimate": "Auto (Risk-Blended)",
+            "min_target_soc": 20.0,
+            "max_grid_charge_soc": 95.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 10.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_JIT,
+            "solar_forecast_estimate": "P50 (Expected)",
+            "min_target_soc": 15.0,
+            "max_grid_charge_soc": 95.0,
+            "peak_arbitrage_topup": True,
+            "arbitrage_margin": 5.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_FULL,
+            "solar_forecast_estimate": "P50 (Expected)",
+            "min_target_soc": 10.0,
+            "max_grid_charge_soc": 100.0,
+            "peak_arbitrage_topup": True,
+            "arbitrage_margin": 0.0,
+        },
+        {
+            "offpeak_charge_mode": OFFPEAK_MODE_GENTLE,
+            "solar_forecast_estimate": "P10 (Conservative)",
+            "min_target_soc": 30.0,
+            "max_grid_charge_soc": 100.0,
+            "peak_arbitrage_topup": False,
+            "arbitrage_margin": 20.0,
+        },
     ]
 
-    def _score_candidates_sync() -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = []
+    def _run_two_stage_search_sync() -> tuple[dict[str, Any], dict[str, Any], int]:
         # Weights shift smoothly with Strategy Appetite (0.0 Protective -> 1.0 Profit-First)
         w_risk = 1.60 * (1.0 - alpha) + 0.15 * alpha
         w_dwell = 0.08 * (1.0 - alpha) + 0.005 * alpha
         w_cycle = 0.70 * (1.0 - alpha) + 0.05 * alpha
+        w_floor = 0.15 * (1.0 - alpha)
 
-        for name, tac in candidates:
-            sol_mode = str(tac["solar_forecast_estimate"])
+        memo: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+        def _eval_one(tac: dict[str, Any]) -> dict[str, Any]:
+            # Enforce hard safety bounds: floor >= 10%, ceiling >= floor + 20%
+            clean = dict(tac)
+            clean["min_target_soc"] = max(10.0, min(50.0, float(clean["min_target_soc"])))
+            clean["max_grid_charge_soc"] = max(
+                min(100.0, clean["min_target_soc"] + 20.0),
+                min(100.0, float(clean["max_grid_charge_soc"])),
+            )
+            clean["arbitrage_margin"] = max(0.0, min(50.0, float(clean["arbitrage_margin"])))
+            clean["peak_arbitrage_topup"] = bool(clean["peak_arbitrage_topup"])
+
+            ckey = tuple(clean[k] for k in TACTICAL_AUTO_KEYS)
+            if ckey in memo:
+                return memo[ckey]
+
+            sol_mode = str(clean["solar_forecast_estimate"])
             cand_sol_96 = list(ctx["pv_by_mode"].get(sol_mode, p50_solar_96))
-            # 1. Expected evaluation
-            kpi_exp = _evaluate_scenario_sync(
+
+            # 1. Solve candidate's COMMITTED 96-slot plan under its own forecast belief
+            plan_kpi = _evaluate_scenario_sync(
                 start_sim_dt=ctx["start_sim_dt"],
                 rates_spec=ctx["live_rates_spec"],
                 midnight_start_pct=ctx["midnight_start_pct"],
                 live_start_pct=ctx["live_start_pct"],
                 battery_cap_kwh=live_cap_kwh,
-                floor_pct=float(tac["min_target_soc"]),
-                max_grid_soc=float(tac["max_grid_charge_soc"]),
+                floor_pct=float(clean["min_target_soc"]),
+                max_grid_soc=float(clean["max_grid_charge_soc"]),
                 max_charge_kw=float(defaults["max_charge_rate"]),
                 max_export_kw=float(defaults["max_export_rate"]),
                 inverter_eff=live_inv_eff,
                 battery_dc_rte=live_dc_rte,
-                arbitrage_margin_pct=float(defaults["arbitrage_margin"]),
+                arbitrage_margin_pct=float(clean["arbitrage_margin"]),
                 wear_cost_p=live_wear_p,
-                offpeak_mode_key=resolve_offpeak_charge_mode(tac),
-                peak_arbitrage_enabled=bool(tac["peak_arbitrage_topup"]),
+                offpeak_mode_key=resolve_offpeak_charge_mode(clean),
+                peak_arbitrage_enabled=bool(clean["peak_arbitrage_topup"]),
                 weekly_balance_needed=weekly_bal,
-                high_soc_dwell_penalty_p=float(tac["high_soc_dwell_penalty"]),
+                high_soc_dwell_penalty_p=fixed_dwell_pen_p,
                 load_horizon=exp_load_96,
                 solar_horizon=cand_sol_96,
                 free_session_horizon=ctx["free_session_horizon"],
@@ -1159,72 +1404,114 @@ async def async_optimize_daily_strategy(
                 flex_power_down_mask=ctx["flex_power_down_mask"],
                 flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
                 flex_event_labels=ctx["flex_event_labels"],
+                return_plan=True,
             )
-            # 2. P10 + 15% Load Stress evaluation (measures downside weather/load regret)
-            kpi_stress = _evaluate_scenario_sync(
-                start_sim_dt=ctx["start_sim_dt"],
+            committed_plan = plan_kpi["_plan_96"]
+
+            # 2. Replay that EXACT frozen schedule open-loop against Expected Reality (P50 + Smart Load)
+            exp_rep = _replay_committed_plan_open_loop(
+                committed_plan,
+                real_solar_96=p50_solar_96,
+                real_load_96=exp_load_96,
                 rates_spec=ctx["live_rates_spec"],
-                midnight_start_pct=ctx["midnight_start_pct"],
-                live_start_pct=ctx["live_start_pct"],
                 battery_cap_kwh=live_cap_kwh,
-                floor_pct=float(tac["min_target_soc"]),
-                max_grid_soc=float(tac["max_grid_charge_soc"]),
+                floor_pct=float(clean["min_target_soc"]),
+                max_grid_soc=float(clean["max_grid_charge_soc"]),
                 max_charge_kw=float(defaults["max_charge_rate"]),
                 max_export_kw=float(defaults["max_export_rate"]),
                 inverter_eff=live_inv_eff,
                 battery_dc_rte=live_dc_rte,
-                arbitrage_margin_pct=float(defaults["arbitrage_margin"]),
                 wear_cost_p=live_wear_p,
-                offpeak_mode_key=resolve_offpeak_charge_mode(tac),
-                peak_arbitrage_enabled=bool(tac["peak_arbitrage_topup"]),
-                weekly_balance_needed=weekly_bal,
-                high_soc_dwell_penalty_p=float(tac["high_soc_dwell_penalty"]),
-                load_horizon=stress_load_96,
-                solar_horizon=p10_solar_96,
-                free_session_horizon=ctx["free_session_horizon"],
-                free_overlap_hrs_horizon=ctx["free_overlap_hrs_horizon"],
-                free_cap_import_kwh_horizon=ctx["free_cap_import_kwh_horizon"],
-                intelligent_slot_horizon=ctx["intelligent_slot_horizon"],
+                midnight_start_pct=ctx["midnight_start_pct"],
+                live_start_pct=ctx["live_start_pct"],
                 t_now=ctx["clock_slot"],
                 t_now_rem_hrs=ctx["t_now_rem_hrs"],
-                actual_spend_gbp=ctx["actual_spend_gbp"],
-                actual_rebate_gbp=ctx["actual_rebate_gbp"],
                 actual_slots=ctx["actual_slots"],
-                charge_grid_6x7=ctx["charge_grid_6x7"],
-                discharge_grid_6x7=ctx["discharge_grid_6x7"],
-                batt_temp_horizon=live_batt_temp_96,
                 flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"],
-                flex_power_up_mask=ctx["flex_power_up_mask"],
-                flex_power_down_mask=ctx["flex_power_down_mask"],
                 flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
-                flex_event_labels=ctx["flex_event_labels"],
             )
-            stress_regret_gbp = max(0.0, kpi_stress["total_48h_net_gbp"] - kpi_exp["total_48h_net_gbp"])
-            # Lower composite cost = better strategy for chosen risk/profit appetite
-            composite_cost = (
-                kpi_exp["total_48h_net_gbp"]
-                + (w_risk * stress_regret_gbp)
-                + (w_dwell * kpi_exp["high_soc_dwell_hrs"])
-                + (w_cycle * kpi_exp["estimated_cycles_48h"])
-                + (0.12 * (1.0 - alpha) * kpi_stress["floor_exposure_hrs"])
-            )
-            results.append({
-                "name": name,
-                "tactical": tac,
-                "expected_48h_gbp": kpi_exp["total_48h_net_gbp"],
-                "stress_48h_gbp": kpi_stress["total_48h_net_gbp"],
-                "stress_regret_gbp": round(stress_regret_gbp, 2),
-                "cycles_48h": kpi_exp["estimated_cycles_48h"],
-                "dwell_hrs": kpi_exp["high_soc_dwell_hrs"],
-                "floor_exposure_hrs": kpi_stress["floor_exposure_hrs"],
-                "composite_score": round(composite_cost, 3),
-            })
-        return results
 
-    scored = await coordinator.hass.async_add_executor_job(_score_candidates_sync)
-    baseline_rec = scored[0]
-    # Small hysteresis (£0.08 composite improvement) so we don't churn live settings for noise
-    best = min(scored, key=lambda r: r["composite_score"])
+            # 3. Replay that EXACT frozen schedule open-loop against Stress Reality (P10 + 1.15x Load)
+            stress_rep = _replay_committed_plan_open_loop(
+                committed_plan,
+                real_solar_96=p10_solar_96,
+                real_load_96=stress_load_96,
+                rates_spec=ctx["live_rates_spec"],
+                battery_cap_kwh=live_cap_kwh,
+                floor_pct=float(clean["min_target_soc"]),
+                max_grid_soc=float(clean["max_grid_charge_soc"]),
+                max_charge_kw=float(defaults["max_charge_rate"]),
+                max_export_kw=float(defaults["max_export_rate"]),
+                inverter_eff=live_inv_eff,
+                battery_dc_rte=live_dc_rte,
+                wear_cost_p=live_wear_p,
+                midnight_start_pct=ctx["midnight_start_pct"],
+                live_start_pct=ctx["live_start_pct"],
+                t_now=ctx["clock_slot"],
+                t_now_rem_hrs=ctx["t_now_rem_hrs"],
+                actual_slots=ctx["actual_slots"],
+                flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"],
+                flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
+            )
+
+            stress_regret_gbp = max(
+                0.0, stress_rep["econ_adj_48h_gbp"] - exp_rep["econ_adj_48h_gbp"]
+            )
+            composite_cost = (
+                exp_rep["econ_adj_48h_gbp"]
+                + (w_risk * stress_regret_gbp)
+                + (w_dwell * exp_rep["dwell_hrs"])
+                + (w_cycle * exp_rep["cycles_48h"])
+                + (w_floor * stress_rep["floor_exposure_hrs"])
+            )
+            rec = {
+                "name": _describe_tactical_profile(clean, is_current=(ckey == current_key)),
+                "tactical": clean,
+                "expected_48h_gbp": exp_rep["cash_48h_gbp"],
+                "expected_adj_48h_gbp": round(exp_rep["econ_adj_48h_gbp"], 2),
+                "stress_48h_gbp": stress_rep["cash_48h_gbp"],
+                "stress_regret_gbp": round(stress_regret_gbp, 2),
+                "stress_peak_import_kwh": stress_rep["peak_import_kwh"],
+                "cycles_48h": exp_rep["cycles_48h"],
+                "dwell_hrs": exp_rep["dwell_hrs"],
+                "floor_exposure_hrs": stress_rep["floor_exposure_hrs"],
+                "composite_score": round(composite_cost, 3),
+            }
+            memo[ckey] = rec
+            return rec
+
+        # Stage 1: Evaluate diverse anchor portfolio
+        baseline_rec = _eval_one(current_tac)
+        stage1_results = [baseline_rec]
+        for seed in stage1_seeds[1:]:
+            stage1_results.append(_eval_one(seed))
+
+        # Stage 2: Coordinate-descent polish across every tactical knob from top 2 Stage-1 winners
+        top_seeds = sorted(stage1_results, key=lambda r: r["composite_score"])[:2]
+        global_best = top_seeds[0]
+        for start_rec in top_seeds:
+            cur_best = start_rec
+            for knob, domain in _OPT_DOMAINS.items():
+                knob_best = cur_best
+                for val in domain:
+                    if not _values_differ(knob, cur_best["tactical"][knob], val):
+                        continue
+                    trial = dict(cur_best["tactical"])
+                    trial[knob] = val
+                    cand_rec = _eval_one(trial)
+                    if cand_rec["composite_score"] < knob_best["composite_score"] - 1e-4:
+                        knob_best = cand_rec
+                cur_best = knob_best
+            if cur_best["composite_score"] < global_best["composite_score"]:
+                global_best = cur_best
+
+        return baseline_rec, global_best, len(memo)
+
+    baseline_rec, best, candidates_evaluated = await coordinator.hass.async_add_executor_job(
+        _run_two_stage_search_sync
+    )
+
+    # Small hysteresis (£0.08 composite improvement) so live settings don't churn over forecast noise
     if best["name"] != "Current Live" and (baseline_rec["composite_score"] - best["composite_score"]) < 0.08:
         best = baseline_rec
 
@@ -1256,6 +1543,8 @@ async def async_optimize_daily_strategy(
         "appetite_label": appetite_lbl,
         "recommended_profile": best["name"],
         "recommended_tactical": best["tactical"],
+        "candidates_evaluated": candidates_evaluated,
+        "stress_method": "open_loop_p10_115pct",
         "baseline": baseline_rec,
         "recommended": best,
         "changes": changes,

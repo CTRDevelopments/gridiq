@@ -4343,14 +4343,86 @@ async def test_apply_what_if_strategy_enforces_server_side_allowlist_and_blocks_
 
 
 @pytest.mark.asyncio
-async def test_daily_strategy_auto_optimizer_scores_expected_and_p10_stress_by_appetite(
+async def test_daily_strategy_auto_optimizer_open_loop_stress_keeps_chemistry_fixed_and_explores_80_pct(
     fake_hass: Any,
 ) -> None:
-    """Daily Strategy Optimizer evaluates Expected + P10 Stress KPIs and respects Risk-Profit Appetite."""
-    from custom_components.gridiq.engines.what_if import async_optimize_daily_strategy
+    """Mode 2 freezes high_soc_dwell_penalty & wear, explores 80-100% / 10-30%, and runs open-loop P10 replay."""
+    from custom_components.gridiq.engines.what_if import (
+        TACTICAL_AUTO_KEYS,
+        _replay_committed_plan_open_loop,
+        async_optimize_daily_strategy,
+    )
 
+    # 1. Chemistry longevity parameters must NEVER be in TACTICAL_AUTO_KEYS
+    assert "high_soc_dwell_penalty" not in TACTICAL_AUTO_KEYS
+    assert "battery_wear_cost" not in TACTICAL_AUTO_KEYS
+    assert "max_grid_charge_soc" in TACTICAL_AUTO_KEYS
+    assert "min_target_soc" in TACTICAL_AUTO_KEYS
+    assert "arbitrage_margin" in TACTICAL_AUTO_KEYS
+
+    # 2. Direct open-loop stress test: an under-charged 80% overnight plan hit by cloudy P10 + heavy load
+    #    must incur real peak import shortfall & higher cost than a 95% charged plan!
+    rates_spec = {
+        "import_p": [7.0 if (i % 48 < 11 or i % 48 == 47) else 34.0 for i in range(96)],
+        "export_p": [12.0] * 96,
+        "offpeak_mask": [(i % 48 < 11 or i % 48 == 47) for i in range(96)],
+        "standing_charge_p": 50.0,
+    }
+    plan_80 = [{"state": "📥" if (i % 48 < 11) else "─", "kw": 12.0 if (i % 48 < 11) else 0.0, "limit": 80 if (i % 48 < 11) else "", "cost": 0.0, "soc": 50.0} for i in range(96)]
+    plan_95 = [{"state": "📥" if (i % 48 < 11) else "─", "kw": 12.0 if (i % 48 < 11) else 0.0, "limit": 95 if (i % 48 < 11) else "", "cost": 0.0, "soc": 50.0} for i in range(96)]
+    cloudy_p10 = [0.05] * 96
+    heavy_load = [1.8] * 96  # 1.8 kWh/30m = 3.6 kW continuous -> drains 80% battery before evening ends
+
+    rep_80 = _replay_committed_plan_open_loop(
+        plan_80,
+        real_solar_96=cloudy_p10,
+        real_load_96=heavy_load,
+        rates_spec=rates_spec,
+        battery_cap_kwh=77.0,
+        floor_pct=20.0,
+        max_grid_soc=80.0,
+        max_charge_kw=20.0,
+        max_export_kw=10.0,
+        inverter_eff=0.96,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+        midnight_start_pct=25.0,
+        live_start_pct=25.0,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        actual_slots=[],
+        flex_export_bonus_p_horizon=[0.0] * 96,
+        flex_vpp_yield_mask=[False] * 96,
+    )
+    rep_95 = _replay_committed_plan_open_loop(
+        plan_95,
+        real_solar_96=cloudy_p10,
+        real_load_96=heavy_load,
+        rates_spec=rates_spec,
+        battery_cap_kwh=77.0,
+        floor_pct=20.0,
+        max_grid_soc=95.0,
+        max_charge_kw=20.0,
+        max_export_kw=10.0,
+        inverter_eff=0.96,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+        midnight_start_pct=25.0,
+        live_start_pct=25.0,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        actual_slots=[],
+        flex_export_bonus_p_horizon=[0.0] * 96,
+        flex_vpp_yield_mask=[False] * 96,
+    )
+    assert rep_80["peak_import_kwh"] > rep_95["peak_import_kwh"]
+    assert rep_80["floor_exposure_hrs"] > rep_95["floor_exposure_hrs"]
+    assert rep_80["econ_adj_48h_gbp"] > rep_95["econ_adj_48h_gbp"]
+
+    # 3. Full 2-stage optimizer respects fixed high_soc_dwell_penalty, enforces floor >= 10%, and evaluates >10 plans
     coord = _make_coordinator(fake_hass, {})
     coord.controls["dispatcher_enable"] = False
+    coord.controls["high_soc_dwell_penalty"] = 0.25
     now = datetime.datetime(2026, 12, 16, 16, 15, 0)
 
     prot = await async_optimize_daily_strategy(coord, appetite_pct=10.0, apply_changes=False, now=now)
@@ -4358,12 +4430,13 @@ async def test_daily_strategy_auto_optimizer_scores_expected_and_p10_stress_by_a
 
     assert prot["appetite_label"] == "Protective"
     assert prof["appetite_label"] == "Profit-First"
-    assert "stress_regret_gbp" in prot["recommended"]
-    assert "cycles_48h" in prot["recommended"]
-    assert "dwell_hrs" in prot["recommended"]
-    # Review mode must not auto-apply changes
+    assert prot["stress_method"] == "open_loop_p10_115pct"
+    assert prot["candidates_evaluated"] >= 12
+    assert prot["recommended_tactical"]["min_target_soc"] >= 10.0
+    assert prof["recommended_tactical"]["min_target_soc"] >= 10.0
+    assert "high_soc_dwell_penalty" not in prot["recommended_tactical"]
+    assert coord.controls["high_soc_dwell_penalty"] == 0.25
     assert prot["auto_applied"] is False
-    assert prof["auto_applied"] is False
 
 
 def test_beta15_frontend_and_websocket_wiring() -> None:

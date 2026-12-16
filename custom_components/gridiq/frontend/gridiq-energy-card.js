@@ -4058,16 +4058,16 @@ export function registerEnergyCard(shared) {
             const dRisk = Number(r.stress_regret_gbp) - Number(b.stress_regret_gbp);
             return `
               <div class="stats-grid-4" style="margin-top:10px;">
-                <div class="stat-tile"><div class="stat-label">RECOMMENDED PROFILE</div><div class="stat-val cyan" style="font-size:15px;">${this._escHtml(rec.recommended_profile)}</div><div class="stat-sub">Appetite: <strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div></div>
+                <div class="stat-tile"><div class="stat-label">RECOMMENDED PROFILE</div><div class="stat-val cyan" style="font-size:14px;">${this._escHtml(rec.recommended_profile)}</div><div class="stat-sub">${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans tested · ` : }<strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div></div>
                 <div class="stat-tile"><div class="stat-label">EXPECTED 48H NET</div><div class="stat-val ${dExp <= 0 ? 'green' : 'amber'}">£${Number(r.expected_48h_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.expected_48h_gbp).toFixed(2)} (${dExp >= 0 ? '+' : ''}£${dExp.toFixed(2)})</div></div>
-                <div class="stat-tile"><div class="stat-label">P10 STRESS RISK</div><div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">£${Number(r.stress_regret_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.stress_regret_gbp).toFixed(2)} · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h</div></div>
+                <div class="stat-tile" data-tip="Open-loop replay of the frozen plan against P10 cloudy solar + 15% higher household load (no hindsight re-charging)."><div class="stat-label">OPEN-LOOP P10 RISK</div><div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">£${Number(r.stress_regret_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.stress_regret_gbp).toFixed(2)} · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h${r.stress_peak_import_kwh > 0 ? ` · ${Number(r.stress_peak_import_kwh).toFixed(1)} kWh pk` : ''}</div></div>
                 <div class="stat-tile"><div class="stat-label">LONGEVITY (48H)</div><div class="stat-val purple">${Number(r.cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% Dwell: <strong>${Number(r.dwell_hrs).toFixed(1)}h</strong> (Live ${Number(b.dwell_hrs).toFixed(1)}h)</div></div>
               </div>
               <div class="wi-diff-chips" style="margin-top:8px;">
                 ${changes.length ? changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('') : '<span class="var-pill var-ahead">Current live settings are already optimal for this appetite</span>'}
               </div>
             `;
-          })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to stress-test tactical settings across Expected (P50) and Cloudy (+15% load, P10) forecasts.</div>'}
+          })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to run 2-stage coordinate search (80–100% cap, 10–30% floor, modes, solar bands &amp; margins) with open-loop P10 cloud stress replay. Your battery wear &amp; dwell chemistry settings stay fixed.</div>'}
         `;
       }
 
