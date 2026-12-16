@@ -104,7 +104,7 @@ export function registerEnergyCard(shared) {
       this._loadSurfPitch = 0.50;
 
       // Solar 3-Tab Damping & Option B 3D Sky Obstruction Map state
-      this._solarDampTab = 'profile'; // 'profile' | 'sky3d' | 'changes'
+      this._solarDampTab = 'sky3d'; // 'sky3d' | 'profile' | 'changes'
       this._solarDampZoom = 'daylight'; // 'daylight' | '24h'
       this._solarDampData = null;
       this._solarDampFetching = false;
@@ -122,6 +122,8 @@ export function registerEnergyCard(shared) {
       this._wiApplyStatus = '';
       this._optResult = null;
       this._optRunning = false;
+      this._optProgress = { pct: 0, done: 0, total: 0, stage: '' };
+      this._optPollTimer = null;
       this._optConfirmApply = false;
       this._optApplyStatus = '';
 
@@ -1095,6 +1097,54 @@ export function registerEnergyCard(shared) {
         color: #a5d6a7;
         border: 1px solid rgba(129, 199, 132, 0.32);
       }
+
+      .wi-prog-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 11px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 700;
+        background: rgba(0, 229, 255, 0.13);
+        color: #4dd0e1;
+        border: 1px solid rgba(77, 208, 225, 0.36);
+      }
+      .wi-prog-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #00e5ff;
+        box-shadow: 0 0 8px #00e5ff;
+        animation: pulse 1.1s infinite ease-in-out;
+      }
+      .sky-intro {
+        margin: 0 0 8px;
+        padding: 8px 10px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .sky-intro-title {
+        font-size: 12px;
+        font-weight: 700;
+        color: #f1f3f5;
+        margin-bottom: 2px;
+      }
+      .sky-intro-sub {
+        font-size: 11px;
+        line-height: 1.4;
+        color: rgba(255, 255, 255, 0.65);
+      }
+      .wi-brain-card {
+        margin-top: 10px;
+        cursor: default;
+      }
+      .wi-brain-card:hover {
+        transform: none;
+        border-color: rgba(255, 255, 255, 0.09);
+      }
+
       .wi-diff-skip {
         background: rgba(179, 136, 255, 0.12);
         color: #ce93d8;
@@ -3892,13 +3942,64 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    _fmtGbp(val) {
+      const n = Number(val || 0);
+      if (!Number.isFinite(n)) return '£0.00';
+      return n < -0.004 ? `-£${Math.abs(n).toFixed(2)}` : `£${Math.abs(n).toFixed(2)}`;
+    }
+
+    _fmtVsLiveDiff(newVal, liveVal) {
+      const d = Number(newVal || 0) - Number(liveVal || 0);
+      if (Math.abs(d) < 0.005) return 'Same as Live';
+      return d < 0 ? `Saves £${Math.abs(d).toFixed(2)}` : `+£${d.toFixed(2)} more`;
+    }
+
+    _updateOptProgressDom() {
+      const el = this.shadowRoot && this.shadowRoot.querySelector('[data-opt-progress-txt]');
+      if (!el) return;
+      const p = this._optProgress || {};
+      const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
+      const cntTxt = p.done > 0 ? ` · ${p.done} plans` : '';
+      el.textContent = `${pct}% complete${cntTxt}`;
+    }
+
     async _runStrategyOptimizer() {
       if (!this._hass || !this._nativeMode || this._optRunning) return;
       this._optRunning = true;
+      this._optProgress = { pct: 5, done: 0, total: 40, stage: 'Starting…' };
       this._optConfirmApply = false;
       this._optApplyStatus = '';
       this._lastWatchedSig = '';
       this._render();
+
+      const pollProgress = async () => {
+        if (!this._optRunning || !this._hass) return;
+        try {
+          const pMsg = { type: 'gridiq/get_optimize_progress' };
+          if (this._wsMeta && this._wsMeta.entry_id) pMsg.entry_id = this._wsMeta.entry_id;
+          const pRes = await this._hass.callWS(pMsg);
+          if (pRes && typeof pRes === 'object' && this._optRunning) {
+            const nextPct = Number(pRes.pct || 0);
+            const curPct = Number((this._optProgress && this._optProgress.pct) || 0);
+            this._optProgress = {
+              pct: Math.max(curPct, Math.min(99, nextPct || Math.min(95, curPct + 6))),
+              done: Number(pRes.done || 0),
+              total: Number(pRes.total || 40),
+              stage: String(pRes.stage || ''),
+            };
+            this._updateOptProgressDom();
+          }
+        } catch (_) {
+          // Gentle fallback increment if progress endpoint unavailable
+          const curPct = Number((this._optProgress && this._optProgress.pct) || 5);
+          this._optProgress.pct = Math.min(92, curPct + 7);
+          this._updateOptProgressDom();
+        }
+      };
+
+      if (this._optPollTimer) clearInterval(this._optPollTimer);
+      this._optPollTimer = setInterval(pollProgress, 250);
+
       try {
         const appetite = this._num('strategy_appetite_pct', 50);
         const msg = { type: 'gridiq/optimize_strategy', appetite_pct: appetite, apply_changes: false };
@@ -3908,7 +4009,12 @@ export function registerEnergyCard(shared) {
       } catch (e) {
         this._optApplyStatus = `Optimizer error: ${e && e.message ? e.message : 'unavailable'}`;
       } finally {
+        if (this._optPollTimer) {
+          clearInterval(this._optPollTimer);
+          this._optPollTimer = null;
+        }
         this._optRunning = false;
+        this._optProgress = { pct: 100, done: 0, total: 0, stage: 'Complete' };
         this._lastWatchedSig = '';
         this._render();
       }
@@ -4037,8 +4143,9 @@ export function registerEnergyCard(shared) {
             ` : ''}
           </div>
           <div class="wi-action-row">
-            <button type="button" class="wi-run-btn" data-opt-run ${this._optRunning ? 'disabled' : ''}>${this._optRunning ? 'Evaluating Stress Scenarios…' : 'Suggest Optimal Strategy'}</button>
-            ${hasRec && changes.length ? `<button type="button" class="wi-apply-btn" data-opt-apply-start>Apply Recommended Strategy</button>` : ''}
+            <button type="button" class="wi-run-btn" data-opt-run ${this._optRunning ? 'disabled' : ''}>${this._optRunning ? 'Optimising…' : 'Suggest Optimal Strategy'}</button>
+            ${this._optRunning ? `<span class="wi-prog-pill"><span class="wi-prog-dot"></span><span data-opt-progress-txt>${Number((this._optProgress && this._optProgress.pct) || 5)}% complete</span></span>` : ''}
+            ${!this._optRunning && hasRec && changes.length ? `<button type="button" class="wi-apply-btn" data-opt-apply-start>Apply Recommended Strategy</button>` : ''}
           </div>
           ${this._optConfirmApply && hasRec && changes.length ? `
             <div class="wi-confirm-box">
@@ -4054,20 +4161,57 @@ export function registerEnergyCard(shared) {
           ${hasRec ? (() => {
             const b = rec.baseline;
             const r = rec.recommended;
-            const dExp = Number(r.expected_48h_gbp) - Number(b.expected_48h_gbp);
-            const dRisk = Number(r.stress_regret_gbp) - Number(b.stress_regret_gbp);
+            const bExp = Number(b.expected_48h_gbp || 0);
+            const rExp = Number(r.expected_48h_gbp || 0);
+            const dExp = rExp - bExp;
+            const bRisk = Number(b.stress_regret_gbp || 0);
+            const rRisk = Number(r.stress_regret_gbp || 0);
+            const dRisk = rRisk - bRisk;
+            const horizonTxt = rec.horizon_label || 'Today + Tomorrow (48h)';
+            const fallbackHead = changes.length
+              ? `Recommended ${rec.recommended_profile}: ${this._fmtVsLiveDiff(rExp, bExp)} over ${horizonTxt}.`
+              : `Your current live settings are already optimal for ${horizonTxt}.`;
+            const fallbackSub = `Covers ${horizonTxt} · ${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans tested · ` : ''}${rec.appetite_label} (${Number(rec.appetite_pct).toFixed(0)}%)`;
+            const brainHead = rec.brain_headline || fallbackHead;
+            const brainSub = rec.brain_subline || fallbackSub;
+            const riskDiffTxt = Math.abs(dRisk) < 0.01
+              ? 'same risk'
+              : (dRisk < 0 ? `£${Math.abs(dRisk).toFixed(2)} lower risk` : `+£${dRisk.toFixed(2)} risk`);
             return `
+              <div class="brain-card wi-brain-card">
+                <div class="brain-icon">🧠</div>
+                <div class="brain-text">
+                  <div class="brain-title">${this._escHtml(brainHead)}</div>
+                  <div class="brain-sub">${this._escHtml(brainSub)}</div>
+                </div>
+              </div>
               <div class="stats-grid-4" style="margin-top:10px;">
-                <div class="stat-tile"><div class="stat-label">RECOMMENDED PROFILE</div><div class="stat-val cyan" style="font-size:14px;">${this._escHtml(rec.recommended_profile)}</div><div class="stat-sub">${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans tested · ` : ''}<strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div></div>
-                <div class="stat-tile"><div class="stat-label">EXPECTED 48H NET</div><div class="stat-val ${dExp <= 0 ? 'green' : 'amber'}">£${Number(r.expected_48h_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.expected_48h_gbp).toFixed(2)} (${dExp >= 0 ? '+' : ''}£${dExp.toFixed(2)})</div></div>
-                <div class="stat-tile" data-tip="Open-loop replay of the frozen plan against P10 cloudy solar + 15% higher household load (no hindsight re-charging)."><div class="stat-label">OPEN-LOOP P10 RISK</div><div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">£${Number(r.stress_regret_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(b.stress_regret_gbp).toFixed(2)} · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h${r.stress_peak_import_kwh > 0 ? ` · ${Number(r.stress_peak_import_kwh).toFixed(1)} kWh pk` : ''}</div></div>
-                <div class="stat-tile"><div class="stat-label">LONGEVITY (48H)</div><div class="stat-val purple">${Number(r.cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% Dwell: <strong>${Number(r.dwell_hrs).toFixed(1)}h</strong> (Live ${Number(b.dwell_hrs).toFixed(1)}h)</div></div>
+                <div class="stat-tile" data-tip="Best safe combination of Charge Cap, Reserve Floor, Off-Peak Mode, Solar Band, Margin, and Peak Top-Up across ${this._escHtml(horizonTxt)}. Hardware limits and battery wear/dwell settings are never changed.">
+                  <div class="stat-label">RECOMMENDED PROFILE</div>
+                  <div class="stat-val cyan" style="font-size:14px;">${this._escHtml(rec.recommended_profile)}</div>
+                  <div class="stat-sub">${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans · ` : ''}<strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div>
+                </div>
+                <div class="stat-tile" data-tip="Projected net electricity cost across ${this._escHtml(horizonTxt)} (including standing charges) under expected solar (P50) and smart household load. A negative amount (e.g. -£0.56) means net export profit; the subline shows savings vs. your current live settings.">
+                  <div class="stat-label">EXPECTED 48H NET</div>
+                  <div class="stat-val ${dExp <= 0 ? 'green' : 'amber'}">${this._fmtGbp(rExp)}${rExp < -0.004 ? ' <span style="font-size:11px;font-weight:600;opacity:0.85;">profit</span>' : ''}</div>
+                  <div class="stat-sub">Live ${this._fmtGbp(bExp)} · <strong>${this._fmtVsLiveDiff(rExp, bExp)}</strong></div>
+                </div>
+                <div class="stat-tile" data-tip="How much extra your 48h bill would jump if the weather turns cloudy (Solcast P10) and your home uses 15% more power than expected—tested using the exact overnight charge this plan commits to, with no hindsight re-charging.">
+                  <div class="stat-label">CLOUDY-DAY RISK (P10)</div>
+                  <div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">${this._fmtGbp(rRisk)}</div>
+                  <div class="stat-sub">Live ${this._fmtGbp(bRisk)} (${riskDiffTxt}) · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h${r.stress_peak_import_kwh > 0 ? ` · ${Number(r.stress_peak_import_kwh).toFixed(1)} kWh pk` : ''}</div>
+                </div>
+                <div class="stat-tile" data-tip="Estimated battery wear over ${this._escHtml(horizonTxt)}: Equivalent Full Cycles (1.0 cyc = one full 0→100→0% throughput) and total hours spent sitting above 90% SoC.">
+                  <div class="stat-label">LONGEVITY (48H)</div>
+                  <div class="stat-val purple">${Number(r.cycles_48h).toFixed(2)} cyc</div>
+                  <div class="stat-sub">&gt;90% Dwell: <strong>${Number(r.dwell_hrs).toFixed(1)}h</strong> (Live ${Number(b.dwell_hrs).toFixed(1)}h)</div>
+                </div>
               </div>
               <div class="wi-diff-chips" style="margin-top:8px;">
                 ${changes.length ? changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('') : '<span class="var-pill var-ahead">Current live settings are already optimal for this appetite</span>'}
               </div>
             `;
-          })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to run 2-stage coordinate search (80–100% cap, 10–30% floor, modes, solar bands &amp; margins) with open-loop P10 cloud stress replay. Your battery wear &amp; dwell chemistry settings stay fixed.</div>'}
+          })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to test safe combinations across <strong>Today + Tomorrow (48h)</strong> against both expected solar and cloudy-day stress. Your hardware limits and battery chemistry settings stay fixed.</div>'}
         `;
       }
 
@@ -4176,10 +4320,10 @@ export function registerEnergyCard(shared) {
           const savNb = Number((res.no_battery && res.no_battery.savings_vs_no_battery_48h_gbp) || 0);
           return `
             <div class="stats-grid-4" style="margin-top:10px;">
-              <div class="stat-tile"><div class="stat-label">TODAY NET (WHAT-IF)</div><div class="stat-val ${dTod <= 0 ? 'green' : 'amber'}">£${Number(res.what_if.today_net_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(res.live.today_net_gbp).toFixed(2)} (${dTod >= 0 ? '+' : ''}£${dTod.toFixed(2)})</div></div>
-              <div class="stat-tile"><div class="stat-label">48H NET (WHAT-IF)</div><div class="stat-val ${d48 <= 0 ? 'green' : 'amber'}">£${Number(res.what_if.total_48h_net_gbp).toFixed(2)}</div><div class="stat-sub">Live £${Number(res.live.total_48h_net_gbp).toFixed(2)} (${d48 >= 0 ? '+' : ''}£${d48.toFixed(2)})</div></div>
-              <div class="stat-tile"><div class="stat-label">VS NO-BATTERY (48H)</div><div class="stat-val cyan">${savNb >= 0 ? `Save £${savNb.toFixed(2)}` : `£${Math.abs(savNb).toFixed(2)}`}</div><div class="stat-sub">No-Batt bill: <strong>£${Number(res.no_battery.total_48h_net_gbp).toFixed(2)}</strong></div></div>
-              <div class="stat-tile"><div class="stat-label">CYCLES &amp; DWELL (48H)</div><div class="stat-val purple">${Number(res.what_if.estimated_cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% SoC: <strong>${Number(res.what_if.high_soc_dwell_hrs).toFixed(1)}h</strong> · Peak ${Number(res.what_if.peak_soc_pct).toFixed(0)}%</div></div>
+              <div class="stat-tile" data-tip="Projected net electricity bill for Today under your What-If settings (negative = net export profit) compared against your live baseline."><div class="stat-label">TODAY NET (WHAT-IF)</div><div class="stat-val ${dTod <= 0 ? 'green' : 'amber'}">${this._fmtGbp(res.what_if.today_net_gbp)}</div><div class="stat-sub">Live ${this._fmtGbp(res.live.today_net_gbp)} · <strong>${this._fmtVsLiveDiff(res.what_if.today_net_gbp, res.live.today_net_gbp)}</strong></div></div>
+              <div class="stat-tile" data-tip="Projected 48-hour net electricity bill across Today + Tomorrow under your What-If settings compared against your live baseline."><div class="stat-label">48H NET (WHAT-IF)</div><div class="stat-val ${d48 <= 0 ? 'green' : 'amber'}">${this._fmtGbp(res.what_if.total_48h_net_gbp)}</div><div class="stat-sub">Live ${this._fmtGbp(res.live.total_48h_net_gbp)} · <strong>${this._fmtVsLiveDiff(res.what_if.total_48h_net_gbp, res.live.total_48h_net_gbp)}</strong></div></div>
+              <div class="stat-tile" data-tip="Total 48-hour savings compared to having solar only with zero battery storage under the same tariff and weather."><div class="stat-label">VS NO-BATTERY (48H)</div><div class="stat-val cyan">${savNb >= 0 ? `Save £${savNb.toFixed(2)}` : `+£${Math.abs(savNb).toFixed(2)}`}</div><div class="stat-sub">No-Batt bill: <strong>${this._fmtGbp(res.no_battery.total_48h_net_gbp)}</strong></div></div>
+              <div class="stat-tile" data-tip="Estimated battery cycling (Equivalent Full Cycles) and hours spent above 90% SoC over Today + Tomorrow."><div class="stat-label">CYCLES &amp; DWELL (48H)</div><div class="stat-val purple">${Number(res.what_if.estimated_cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% SoC: <strong>${Number(res.what_if.high_soc_dwell_hrs).toFixed(1)}h</strong> · Peak ${Number(res.what_if.peak_soc_pct).toFixed(0)}%</div></div>
             </div>
             ${this._buildWhatIfOverlaySvg(res)}
           `;
@@ -4313,24 +4457,25 @@ export function registerEnergyCard(shared) {
             </div>
           `;
           const wiPill = this._wiResult
-            ? `48h: ${Number(this._wiResult.delta.total_48h_gbp) >= 0 ? '+' : ''}£${Number(this._wiResult.delta.total_48h_gbp).toFixed(2)} vs Live`
+            ? `48h: ${this._fmtVsLiveDiff(this._wiResult.what_if.total_48h_net_gbp, this._wiResult.live.total_48h_net_gbp)}`
             : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : '48h Sandbox & KPI Optimizer');
           const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
           const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
           return [
             wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
-            wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `<div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>`),
+            wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `
+              <div class="diag-strip" style="margin-top:0;margin-bottom:10px;padding-top:0;border-top:none;">
+                <span class="rates-legend-inline">
+                  <span class="rate-leg-item"><span class="rate-act-tag rate-act-exp">${RATE_BADGE_SVGS.export}</span>Export</span>
+                  <span class="rate-leg-item"><span class="rate-act-tag rate-act-peak">${RATE_BADGE_SVGS.peak}</span>Peak Top-Up</span>
+                  <span class="rate-leg-item"><span class="rate-act-tag rate-act-chg">${RATE_BADGE_SVGS.charge}</span>Charge</span>
+                </span>
+                <span>Source: <strong>${testReplay ? 'Test Replay' : srcReadable}</strong></span>
+              </div>
+              <div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>
+            `),
           ].join('');
         })()}
-
-        <div class="diag-strip">
-          <span class="rates-legend-inline">
-            <span class="rate-leg-item"><span class="rate-act-tag rate-act-exp">${RATE_BADGE_SVGS.export}</span>Export</span>
-            <span class="rate-leg-item"><span class="rate-act-tag rate-act-peak">${RATE_BADGE_SVGS.peak}</span>Peak Top-Up</span>
-            <span class="rate-leg-item"><span class="rate-act-tag rate-act-chg">${RATE_BADGE_SVGS.charge}</span>Charge</span>
-          </span>
-          <span>Source: <strong>${testReplay ? 'Test Replay' : srcReadable}</strong></span>
-        </div>
       `;
     }
 
@@ -4531,7 +4676,7 @@ export function registerEnergyCard(shared) {
 
       const nE = grid.length;
       const nA = grid[0].length;
-      const W = 480, H = 250, cx = W * 0.50, cy = H * 0.57, scale = 128;
+      const W = 480, H = 250, cx = W * 0.50, cy = H * 0.56, scale = 142;
       const yaw = this._skySurfYaw, pitch = this._skySurfPitch;
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
       const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
@@ -4653,6 +4798,10 @@ export function registerEnergyCard(shared) {
         : `Sun below horizon (${Number(sun.el).toFixed(1)}°) · Gold line = Today's Arc`;
 
       return `
+        <div class="sky-intro">
+          <div class="sky-intro-title">3D Horizon &amp; Shading Map (Sun Azimuth × Elevation)</div>
+          <div class="sky-intro-sub">Shows how much of Solcast's forecast reaches your panels at each sun compass angle and height. Dips mark real obstructions (trees, roofs, chimneys) that your array clears as the sun climbs higher in spring and summer.</div>
+        </div>
         <div class="surf-wrap" data-sky-surf-drag>
           <svg viewBox="0 0 ${W} ${H}" class="surf-svg sky-surf-svg" aria-label="3D Sky Obstruction Map">
             ${svgInner}
@@ -4751,7 +4900,7 @@ export function registerEnergyCard(shared) {
 
     _renderSolarDampingCard() {
       const snap = this._getSolarDampingSnapshot();
-      const tab = this._solarDampTab || 'profile';
+      const tab = this._solarDampTab || 'sky3d';
       const zoomDay = this._solarDampZoom !== '24h';
       const factors = snap.factors || [];
       const dampedHrs = factors.filter((v) => v < 0.995).length;
@@ -4770,8 +4919,8 @@ export function registerEnergyCard(shared) {
           </div>
           <div class="bl-toolbar">
             <div class="seg-group">
-              <button type="button" class="seg-btn ${tab === 'profile' ? 'active' : ''}" data-sd-tab="profile">Shading Profile</button>
               <button type="button" class="seg-btn ${tab === 'sky3d' ? 'active' : ''}" data-sd-tab="sky3d">3D Sky Map</button>
+              <button type="button" class="seg-btn ${tab === 'profile' ? 'active' : ''}" data-sd-tab="profile">Shading Profile</button>
               <button type="button" class="seg-btn ${tab === 'changes' ? 'active' : ''}" data-sd-tab="changes">Recent Changes</button>
             </div>
             <div class="seg-group">

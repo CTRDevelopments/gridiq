@@ -1210,6 +1210,110 @@ def _describe_tactical_profile(tac: dict[str, Any], is_current: bool = False) ->
     return f"{cap_txt} · {mode_s} · {sol_s}"
 
 
+def get_optimize_progress(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Return live progress snapshot for an in-flight Mode 2 Strategy Auto-Optimize run."""
+    raw = getattr(coordinator, "_opt_progress", None)
+    if not isinstance(raw, dict):
+        return {"running": False, "pct": 0, "done": 0, "total": 0, "stage": ""}
+    return dict(raw)
+
+
+def _fmt_gbp_plain(val: float) -> str:
+    v = round(float(val), 2)
+    return f"-£{abs(v):.2f}" if v < -0.004 else f"£{abs(v):.2f}"
+
+
+def _build_strategy_brain_summary(
+    *,
+    baseline: dict[str, Any],
+    recommended: dict[str, Any],
+    changes: list[dict[str, Any]],
+    horizon_label: str,
+    remaining_hours: float,
+    tomorrow_rates_confirmed: bool,
+    appetite_pct: float,
+    appetite_label: str,
+    candidates_evaluated: int,
+) -> tuple[str, str]:
+    """Build a Live-tab Brain-style plain-English verdict explaining why this plan won."""
+    rem_txt = f"{remaining_hours:.0f}h remaining"
+    rate_txt = "Tomorrow rates confirmed" if tomorrow_rates_confirmed else "Tomorrow rates estimated (confirm ~16:00)"
+
+    if not changes:
+        headline = (
+            f"Current live settings are already optimal for {horizon_label} "
+            f"({_fmt_gbp_plain(baseline['expected_48h_gbp'])} expected net)."
+        )
+        subline = (
+            f"Horizon: {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested "
+            f"at {appetite_pct:.0f}% {appetite_label} · {rate_txt}."
+        )
+        return headline, subline
+
+    b_exp = float(baseline["expected_48h_gbp"])
+    r_exp = float(recommended["expected_48h_gbp"])
+    save_gbp = round(b_exp - r_exp, 2)
+
+    b_risk = float(baseline["stress_regret_gbp"])
+    r_risk = float(recommended["stress_regret_gbp"])
+    risk_drop = round(b_risk - r_risk, 2)
+
+    b_dwell = float(baseline["dwell_hrs"])
+    r_dwell = float(recommended["dwell_hrs"])
+    d_dwell = round(r_dwell - b_dwell, 1)
+
+    b_cyc = float(baseline["cycles_48h"])
+    r_cyc = float(recommended["cycles_48h"])
+    d_cyc = round(r_cyc - b_cyc, 2)
+
+    # Plain-English financial sentence (dates live cleanly in subline)
+    if b_exp >= 0.0 and r_exp < 0.0:
+        money_part = (
+            f"turns your expected 48h bill from a £{b_exp:.2f} cost "
+            f"into £{abs(r_exp):.2f} profit (saves £{save_gbp:.2f})"
+        )
+    elif save_gbp >= 0.05:
+        money_part = (
+            f"saves £{save_gbp:.2f} over 48h "
+            f"({_fmt_gbp_plain(b_exp)} → {_fmt_gbp_plain(r_exp)})"
+        )
+    elif save_gbp <= -0.05:
+        money_part = (
+            f"trades £{abs(save_gbp):.2f} of expected 48h bill ({_fmt_gbp_plain(b_exp)} → {_fmt_gbp_plain(r_exp)}) "
+            f"for stronger protection"
+        )
+    else:
+        money_part = f"keeps your expected 48h bill steady ({_fmt_gbp_plain(r_exp)})"
+
+    # Separate benefits vs trade-offs so the sentence reads naturally
+    gains: list[str] = []
+    tradeoffs: list[str] = []
+    if risk_drop >= 0.05:
+        gains.append(f"cuts cloudy-day risk by £{risk_drop:.2f}")
+    elif risk_drop <= -0.05:
+        tradeoffs.append(f"adding £{abs(risk_drop):.2f} cloudy-day risk")
+
+    if d_dwell <= -0.5:
+        gains.append(f"cuts >90% SoC dwell by {abs(d_dwell):.1f}h")
+    elif d_dwell >= 0.5:
+        tradeoffs.append(f"adding +{d_dwell:.1f}h above 90% SoC")
+
+    if not gains and not tradeoffs and abs(d_cyc) >= 0.03:
+        if d_cyc < 0:
+            gains.append(f"saves {abs(d_cyc):.2f} battery cycles")
+        else:
+            tradeoffs.append(f"using +{d_cyc:.2f} battery cycles")
+
+    gain_txt = f" and {' and '.join(gains)}" if gains else ""
+    trade_txt = f", while {' and '.join(tradeoffs)}" if tradeoffs else ""
+    headline = f"Switching to {recommended['name']} {money_part}{gain_txt}{trade_txt}."
+    subline = (
+        f"Covers {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested for "
+        f"{appetite_pct:.0f}% {appetite_label} · {rate_txt} · Hardware & battery chemistry unchanged."
+    )
+    return headline, subline
+
+
 async def async_optimize_daily_strategy(
     coordinator: GridIQCoordinator,
     *,
@@ -1258,6 +1362,16 @@ async def async_optimize_daily_strategy(
         ctx["batt_temp_c"], live_out_96, ctx["thermal_model"], is_measured=ctx["batt_temp_measured"]
     )
     weekly_bal = bool(defaults["weekly_balance_enabled"]) and (not ctx["solar_balanced_recently"])
+
+    # Initialize live progress tracker so UI can show % complete while worker thread runs
+    est_total = len(TACTICAL_AUTO_KEYS) * 5 + 10
+    coordinator._opt_progress = {
+        "running": True,
+        "pct": 5,
+        "done": 0,
+        "total": est_total,
+        "stage": "Preparing 48h forecasts…",
+    }
 
     current_tac = {k: defaults[k] for k in TACTICAL_AUTO_KEYS}
     current_key = tuple(current_tac[k] for k in TACTICAL_AUTO_KEYS)
@@ -1347,6 +1461,7 @@ async def async_optimize_daily_strategy(
         w_floor = 0.15 * (1.0 - alpha)
 
         memo: dict[tuple[Any, ...], dict[str, Any]] = {}
+        stage_label = ["Stage 1/2: Sweeping anchor strategies…"]
 
         def _eval_one(tac: dict[str, Any]) -> dict[str, Any]:
             # Enforce hard safety bounds: floor >= 10%, ceiling >= floor + 20%
@@ -1478,6 +1593,16 @@ async def async_optimize_daily_strategy(
                 "composite_score": round(composite_cost, 3),
             }
             memo[ckey] = rec
+            done_cnt = len(memo)
+            tot_cnt = max(done_cnt + 1, est_total)
+            pct_now = min(96, max(8, int((done_cnt / tot_cnt) * 95)))
+            coordinator._opt_progress = {
+                "running": True,
+                "pct": pct_now,
+                "done": done_cnt,
+                "total": tot_cnt,
+                "stage": stage_label[0],
+            }
             return rec
 
         # Stage 1: Evaluate diverse anchor portfolio
@@ -1487,6 +1612,7 @@ async def async_optimize_daily_strategy(
             stage1_results.append(_eval_one(seed))
 
         # Stage 2: Coordinate-descent polish across every tactical knob from top 2 Stage-1 winners
+        stage_label[0] = "Stage 2/2: Polishing individual settings…"
         top_seeds = sorted(stage1_results, key=lambda r: r["composite_score"])[:2]
         global_best = top_seeds[0]
         for start_rec in top_seeds:
@@ -1507,9 +1633,18 @@ async def async_optimize_daily_strategy(
 
         return baseline_rec, global_best, len(memo)
 
-    baseline_rec, best, candidates_evaluated = await coordinator.hass.async_add_executor_job(
-        _run_two_stage_search_sync
-    )
+    try:
+        baseline_rec, best, candidates_evaluated = await coordinator.hass.async_add_executor_job(
+            _run_two_stage_search_sync
+        )
+    finally:
+        coordinator._opt_progress = {
+            "running": False,
+            "pct": 100,
+            "done": int(getattr(coordinator, "_opt_progress", {}).get("done", 0)),
+            "total": int(getattr(coordinator, "_opt_progress", {}).get("total", est_total)),
+            "stage": "Complete",
+        }
 
     # Small hysteresis (£0.08 composite improvement) so live settings don't churn over forecast noise
     if best["name"] != "Current Live" and (baseline_rec["composite_score"] - best["composite_score"]) < 0.08:
@@ -1538,6 +1673,27 @@ async def async_optimize_daily_strategy(
         if appetite <= 30.0
         else ("Profit-First" if appetite >= 70.0 else "Balanced")
     )
+    today_lbl = now.strftime("%a %d %b")
+    tmrw_lbl = (now + datetime.timedelta(days=1)).strftime("%a %d %b")
+    horizon_label = f"Today ({today_lbl}) + Tomorrow ({tmrw_lbl})"
+    end_48h = ctx["start_sim_dt"] + datetime.timedelta(hours=48)
+    remaining_hours = round(max(1.0, (end_48h - now).total_seconds() / 3600.0), 1)
+    conf_imp = ctx["live_rates_spec"].get("confirmed_import_mask") or []
+    conf_exp = ctx["live_rates_spec"].get("confirmed_export_mask") or []
+    tomorrow_rates_confirmed = bool(
+        len(conf_imp) >= 96 and all(conf_imp[48:96]) and len(conf_exp) >= 96 and all(conf_exp[48:96])
+    )
+    brain_headline, brain_subline = _build_strategy_brain_summary(
+        baseline=baseline_rec,
+        recommended=best,
+        changes=changes,
+        horizon_label=horizon_label,
+        remaining_hours=remaining_hours,
+        tomorrow_rates_confirmed=tomorrow_rates_confirmed,
+        appetite_pct=round(appetite, 0),
+        appetite_label=appetite_lbl,
+        candidates_evaluated=candidates_evaluated,
+    )
     payload = {
         "appetite_pct": round(appetite, 0),
         "appetite_label": appetite_lbl,
@@ -1545,6 +1701,11 @@ async def async_optimize_daily_strategy(
         "recommended_tactical": best["tactical"],
         "candidates_evaluated": candidates_evaluated,
         "stress_method": "open_loop_p10_115pct",
+        "horizon_label": horizon_label,
+        "remaining_hours": remaining_hours,
+        "tomorrow_rates_confirmed": tomorrow_rates_confirmed,
+        "brain_headline": brain_headline,
+        "brain_subline": brain_subline,
         "baseline": baseline_rec,
         "recommended": best,
         "changes": changes,

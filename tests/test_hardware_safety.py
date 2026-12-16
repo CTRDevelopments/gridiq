@@ -4450,6 +4450,7 @@ def test_beta15_frontend_and_websocket_wiring() -> None:
         "gridiq/get_solar_damping",
         "gridiq/run_what_if",
         "gridiq/optimize_strategy",
+        "gridiq/get_optimize_progress",
         "gridiq/apply_what_if_strategy",
     ):
         assert cmd in init_txt
@@ -4462,3 +4463,7 @@ def test_beta15_frontend_and_websocket_wiring() -> None:
     assert "_renderWhatIfSandboxBody" in js_en
     assert "_buildWhatIfOverlaySvg" in js_en
     assert "Skipped hypothetical:" in js_en
+    assert "3D Horizon &amp; Shading Map" in js_en
+    assert "data-opt-progress-txt" in js_en
+    assert "CLOUDY-DAY RISK (P10)" in js_en
+    assert ": }" not in js_en  # Guard against empty ternary syntax errors

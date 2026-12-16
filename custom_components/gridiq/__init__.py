@@ -126,6 +126,7 @@ from .engines.what_if import (
     async_apply_safe_strategy,
     async_optimize_daily_strategy,
     async_run_what_if,
+    get_optimize_progress,
     get_what_if_defaults,
 )
 from .engines.heatpump_profiles import get_profile_summary
@@ -777,6 +778,25 @@ async def _ws_optimize_strategy(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/get_optimize_progress",
+        vol.Optional("entry_id"): str,
+    }
+)
+@callback
+def _ws_get_optimize_progress(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return live progress (%) for an active Mode 2 Strategy Auto-Optimize run."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    connection.send_result(msg["id"], get_optimize_progress(coordinator))
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/apply_what_if_strategy",
         vol.Optional("entry_id"): str,
         vol.Required("strategy"): dict,
@@ -1133,6 +1153,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, _ws_get_solar_damping)
         websocket_api.async_register_command(hass, _ws_run_what_if)
         websocket_api.async_register_command(hass, _ws_optimize_strategy)
+        websocket_api.async_register_command(hass, _ws_get_optimize_progress)
         websocket_api.async_register_command(hass, _ws_apply_what_if_strategy)
         websocket_api.async_register_command(hass, _ws_get_flexibility)
         websocket_api.async_register_command(hass, _ws_join_flexibility_event)
