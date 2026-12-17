@@ -4639,7 +4639,7 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
 # =============================================================================
 
 
-def test_mini_bmw_cardata_adapter_registration_and_capabilities() -> None:
+def test_mini_bmw_cardata_adapter_registration_and_capabilities(fake_hass: Any) -> None:
     """MINI / BMW CarData adapter is registered, read-only (no wake), and handles CarData states."""
     from custom_components.gridiq.adapters.base import VehiclePlugState
     from custom_components.gridiq.adapters.registry import (
@@ -4660,12 +4660,13 @@ def test_mini_bmw_cardata_adapter_registration_and_capabilities() -> None:
     opt_vals = [o["value"] for o in get_vehicle_select_options()]
     assert "mini_bmw" in opt_vals
 
-    assert adapter._interpret_plug_state("CHARGINGACTIVE", {}, (), ()) == VehiclePlugState.PLUGGED
-    assert adapter._interpret_plug_state("FINISHED_FULLY_CHARGED", {}, (), ()) == VehiclePlugState.PLUGGED
-    assert adapter._interpret_plug_state("PLUGGED_IN_NOT_CHARGING", {}, (), ()) == VehiclePlugState.PLUGGED
-    assert adapter._interpret_plug_state("WAITING_FOR_CHARGING", {}, (), ()) == VehiclePlugState.PLUGGED
-    assert adapter._interpret_plug_state("NOCHARGING", {}, (), ()) == VehiclePlugState.UNPLUGGED
-    assert adapter._interpret_plug_state("DISCONNECTED", {}, (), ()) == VehiclePlugState.UNPLUGGED
+    eid = "sensor.mini_cooper_se_charging_status"
+    assert adapter.parse_plug_state(fake_hass, eid, "CHARGINGACTIVE") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, eid, "FINISHED_FULLY_CHARGED") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, eid, "PLUGGED_IN_NOT_CHARGING") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, eid, "WAITING_FOR_CHARGING") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, eid, "NOCHARGING") == VehiclePlugState.UNPLUGGED
+    assert adapter.parse_plug_state(fake_hass, eid, "DISCONNECTED") == VehiclePlugState.UNPLUGGED
 
 
 def test_mini_bmw_cardata_discovery_excludes_account_hub(fake_hass: Any) -> None:

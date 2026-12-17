@@ -68,6 +68,7 @@ def _install_ha_stubs_if_needed() -> None:
         vol_mod.Range = lambda **kw: (lambda v: v)
         vol_mod.Length = lambda **kw: (lambda v: v)
         vol_mod.Match = lambda *a, **kw: (lambda v: v)
+        vol_mod.In = lambda container, msg=None: (lambda v: v)
         vol_mod.UNDEFINED = object()
         vol_mod.PREVENT_EXTRA = "prevent"
         sys.modules["voluptuous"] = vol_mod
