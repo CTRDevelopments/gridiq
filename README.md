@@ -2,7 +2,7 @@
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-90%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-38%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, **physics-based battery & thermal modeling**, **smart EV charging coordination**, and **heat pump Model Predictive Control (MPC)**—built around strict hardware safety invariants and non-destructive baseline restoration.
 
