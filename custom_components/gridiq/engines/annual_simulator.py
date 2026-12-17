@@ -1350,7 +1350,7 @@ async def async_run_annual_simulation(
         pb_txt = f" · est. payback {payback['payback_years']:.1f} yrs" if payback["payback_years"] is not None else ""
         brain_headline = (
             f"Projected annual net bill is {_fmt_gbp_plain(ann['gridiq_gbp'])} — "
-            f"{sav_txt} (including ~£{max(0.0, ideal_bonus):,.0f}/yr extra from GridIQ vs. a dumb off-peak timer){pb_txt}."
+            f"{sav_txt} (including ~£{max(0.0, ideal_bonus):,.0f}/yr extra from GridIQ vs. a standard off-peak timer){pb_txt}."
         )
         src_txt = "Open-Meteo archive" if weather_source == "open_meteo_archive" else "seasonal fallback"
         tar_txt = "matched Kraken Agile history" if tariff_src == "kraken_agile_history" else "current tariff shape"

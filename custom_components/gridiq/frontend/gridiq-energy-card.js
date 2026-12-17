@@ -4523,7 +4523,7 @@ export function registerEnergyCard(shared) {
           : [
               { k: 'no_sys_gbp', col: 'rgba(239, 83, 80, 0.72)', lbl: 'No System' },
               { k: 'pv_only_gbp', col: 'rgba(255, 213, 79, 0.76)', lbl: 'PV Only' },
-              { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Dumb Timer' },
+              { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Standard Timer' },
               { k: 'gridiq_gbp', col: '#69f0ae', lbl: 'GridIQ' },
             ];
         const bw = Math.max(3, (slotW * 0.78) / series.length);
@@ -4820,9 +4820,9 @@ export function registerEnergyCard(shared) {
               <div class="stat-sub">No-Sys: £${Math.round(Number(ann.no_sys_gbp || 0)).toLocaleString()} · Band £${Math.round(Number(rb.realistic_savings_gbp || 0)).toLocaleString()}–£${Math.round(Number(rb.ideal_savings_gbp || 0)).toLocaleString()}</div>
             </div>
             <div class="stat-tile" data-tip="Extra annual savings earned by GridIQ's DP optimiser over a standard off-peak timer battery (zero arbitrage / zero solar void).">
-              <div class="stat-label">GRIDIQ VS DUMB TIMER</div>
+              <div class="stat-label">GRIDIQ VS STANDARD TIMER</div>
               <div class="stat-val green">+£${Math.round(Number(ann.gridiq_bonus_vs_dumb_gbp || 0)).toLocaleString()}/yr</div>
-              <div class="stat-sub">Dumb bill: <strong>£${Math.round(Number(ann.dumb_gbp || 0)).toLocaleString()}</strong> · SC ${Number(ann.solar_self_consumption_pct || 0).toFixed(0)}%</div>
+              <div class="stat-sub">Standard bill: <strong>£${Math.round(Number(ann.dumb_gbp || 0)).toLocaleString()}</strong> · SC ${Number(ann.solar_self_consumption_pct || 0).toFixed(0)}%</div>
             </div>
             <div class="stat-tile" data-tip="15-year degradation-adjusted payback (when System Cost &gt; £0) and estimated annual Equivalent Full Cycles.">
               <div class="stat-label">PAYBACK &amp; CYCLES</div>
