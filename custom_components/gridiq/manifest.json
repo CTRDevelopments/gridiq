@@ -2,6 +2,7 @@
   "domain": "gridiq",
   "name": "GridIQ Energy Controller",
   "after_dependencies": [
+    "goodwe",
     "logbook",
     "modbus",
     "mqtt",
@@ -26,5 +27,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.18"
+  "version": "0.8.0-beta.19"
 }

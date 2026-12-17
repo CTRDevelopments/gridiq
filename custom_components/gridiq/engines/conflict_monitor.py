@@ -22,6 +22,10 @@ from ..const import (
     CONF_EV_MODE_ENTITY,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
@@ -88,6 +92,11 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SOLAX_PASSIVE_GRID_ENTITY, "inverter", "Sofar Passive Grid Power", "number", 75.0, 30.0, "W"),
     (CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY, "inverter", "Sofar Passive Max Battery", "number", 75.0, 30.0, "W"),
     (CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY, "inverter", "Sofar Passive Min Battery", "number", 75.0, 30.0, "W"),
+    # Inverter / ESS — GoodWe (EMS Mode & Eco Mode)
+    (CONF_GOODWE_EMS_MODE_ENTITY, "inverter", "GoodWe EMS Mode", "text", 0.0, 35.0, ""),
+    (CONF_GOODWE_EMS_POWER_ENTITY, "inverter", "GoodWe EMS Power Limit", "number", 75.0, 35.0, "W"),
+    (CONF_GOODWE_ECO_POWER_ENTITY, "inverter", "GoodWe Eco Power", "number", 2.0, 35.0, "%"),
+    (CONF_GOODWE_ECO_SOC_ENTITY, "inverter", "GoodWe Eco Target SoC", "number", 2.0, 35.0, "%"),
     # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),

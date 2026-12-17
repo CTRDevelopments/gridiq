@@ -121,6 +121,12 @@ from .const import (
     CONF_ENABLE_AXLE_VPP,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_GOODWE_CONTROL_METHOD,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
+    CONF_GOODWE_RATED_POWER_KW,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
@@ -193,6 +199,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WORK_MODE_ENTITY,
     DEFAULT_ENABLE_AGILE_FORECAST,
+    DEFAULT_GOODWE_RATED_POWER_KW,
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
     DEFAULT_HEATPUMP_MODEL,
@@ -211,7 +218,11 @@ from .const import (
     HEATPUMP_BACKEND_GENERIC,
     HEATPUMP_BACKEND_MONITOR,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    GOODWE_CTRL_AUTO,
+    GOODWE_CTRL_ECO,
+    GOODWE_CTRL_EMS,
     INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
@@ -260,6 +271,30 @@ _PHASE_OPTIONS = [
     {"value": PHASE_SINGLE, "label": "Single-Phase Supply"},
     {"value": PHASE_THREE, "label": "Three-Phase Supply (L1 / L2 / L3)"},
 ]
+
+_GOODWE_CONTROL_METHOD_OPTIONS = [
+    {
+        "value": GOODWE_CTRL_AUTO,
+        "label": "Auto-Detect Best Method (EMS Mode Preferred)",
+    },
+    {
+        "value": GOODWE_CTRL_EMS,
+        "label": "GoodWe EMS Mode (Experimental Integration — Direct Watts)",
+    },
+    {
+        "value": GOODWE_CTRL_ECO,
+        "label": "Standard Operation Mode + Eco Power / SoC (Built-In Integration)",
+    },
+]
+
+_GOODWE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+)
 
 _SOLAX_CONTROL_METHOD_OPTIONS = [
     {
@@ -430,7 +465,7 @@ def _validate_inverter_required_fields(
         if backend_id == INVERTER_BACKEND_GENERIC:
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-        elif backend_id == INVERTER_BACKEND_SOLAX_MODBUS:
+        elif backend_id in (INVERTER_BACKEND_SOLAX_MODBUS, INVERTER_BACKEND_GOODWE):
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         else:
@@ -500,7 +535,8 @@ def _unified_inverter_schema(
     is_three = defaults.get(CONF_PHASE_MODE) == PHASE_THREE
     is_generic = backend == INVERTER_BACKEND_GENERIC
     is_solax = backend == INVERTER_BACKEND_SOLAX_MODBUS
-    show_polarity = is_generic or is_solax
+    is_goodwe = backend == INVERTER_BACKEND_GOODWE
+    show_polarity = is_generic or is_solax or is_goodwe
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -659,6 +695,34 @@ def _unified_inverter_schema(
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_GOODWE:
+        schema.update(
+            {
+                vol.Required(
+                    CONF_GOODWE_CONTROL_METHOD,
+                    default=defaults.get(CONF_GOODWE_CONTROL_METHOD, GOODWE_CTRL_AUTO),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_GOODWE_CONTROL_METHOD_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                _opt(CONF_GOODWE_EMS_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GOODWE_EMS_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GOODWE_ECO_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_GOODWE_ECO_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_GOODWE_RATED_POWER_KW,
+                    default=float(defaults.get(CONF_GOODWE_RATED_POWER_KW) or DEFAULT_GOODWE_RATED_POWER_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
             }
         )
     elif backend == INVERTER_BACKEND_MODBUS:
@@ -1564,6 +1628,19 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         has_work_mode = bool(self._data.get(CONF_WORK_MODE_ENTITY))
         return has_mode1 or has_passive or has_work_mode
 
+    def _has_all_required_goodwe_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_GOODWE, phase_mode
+        ):
+            return False
+        has_ems = bool(
+            self._data.get(CONF_GOODWE_EMS_MODE_ENTITY)
+            and self._data.get(CONF_GOODWE_EMS_POWER_ENTITY)
+        )
+        has_op = bool(self._data.get(CONF_WORK_MODE_ENTITY))
+        return has_ems or has_op
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: Choose inverter system, supply topology, and optional modules."""
         default_backend = detect_default_inverter_adapter_id(self.hass)
@@ -1592,6 +1669,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or (
                     selected_backend == INVERTER_BACKEND_SOLAX_MODBUS
                     and self._has_all_required_solax_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_GOODWE
+                    and self._has_all_required_goodwe_entities()
                 )
             ):
                 return await self.async_step_tariffs()
@@ -2082,6 +2163,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.append(CONF_MIN_SOC_ENTITY)
             elif prev_backend == INVERTER_BACKEND_SOLAX_MODBUS:
                 visible_optional.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_GOODWE:
+                visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:
                 visible_optional.extend(
                     (

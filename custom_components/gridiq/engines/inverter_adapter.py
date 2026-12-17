@@ -28,6 +28,10 @@ from ..adapters.discovery import (
     read_str,
 )
 from ..adapters.inverters.base_ha_entity import BaseHAEntityInverterAdapter
+from ..adapters.inverters.goodwe import (
+    _GOODWE_EMS_OPTIONS,
+    _GOODWE_OP_OPTIONS,
+)
 from ..adapters.inverters.solax_modbus import (
     _MODE1_OPTIONS,
     _WORK_MODE_OPTIONS,
@@ -85,6 +89,10 @@ from ..const import (
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
@@ -103,6 +111,8 @@ from ..const import (
     CONF_SOLAX_RC_POWER_ENTITY,
     CONF_WORK_MODE_ENTITY,
     EV_BACKEND_VICTRON_GX,
+    GOODWE_CTRL_EMS,
+    INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     SOLAX_CTRL_MODE1,
@@ -184,7 +194,7 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
             changed = True
 
     if baseline.get("original_charge_limit") is None:
-        chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY)
+        chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or cfg.get(CONF_GOODWE_EMS_POWER_ENTITY)
         if chg_eid:
             val = read_float(hass, str(chg_eid))
             if val is not None and val >= 0.0:
@@ -200,7 +210,13 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
                 changed = True
 
     if baseline.get("original_work_mode") is None:
-        wm_eid = cfg.get(CONF_WORK_MODE_ENTITY)
+        wm_eid = (
+            cfg.get(CONF_GOODWE_EMS_MODE_ENTITY)
+            if adapter.adapter_id == INVERTER_BACKEND_GOODWE
+            and hasattr(adapter, "_effective_control_method")
+            and adapter._effective_control_method(cfg) == GOODWE_CTRL_EMS
+            else cfg.get(CONF_WORK_MODE_ENTITY)
+        )
         if wm_eid:
             wm_val = read_str(hass, str(wm_eid))
             if wm_val:
@@ -464,6 +480,115 @@ def _pre_record_solax_intent(
             )
 
 
+
+def _pre_record_goodwe_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected GoodWe EMS / Operation Mode & DoD writes for the conflict monitor."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+    method = (
+        adapter._effective_control_method(cfg)
+        if hasattr(adapter, "_effective_control_method")
+        else ""
+    )
+
+    if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+        hw_val = (
+            adapter.convert_min_soc_to_hw(hass, cfg, float(min_soc_val))
+            if hasattr(adapter, "convert_min_soc_to_hw")
+            else float(min_soc_val)
+        )
+        _record_expected_write(
+            coordinator, CONF_MIN_SOC_ENTITY, float(hw_val), adapter="inverter"
+        )
+
+    if method == GOODWE_CTRL_EMS and cfg.get(CONF_GOODWE_EMS_MODE_ENTITY):
+        ems_mode_eid = str(cfg[CONF_GOODWE_EMS_MODE_ENTITY])
+        op_eid = str(cfg.get(CONF_WORK_MODE_ENTITY) or "")
+        if op_eid and intent_key != "safe_park":
+            gen_opt = resolve_select_option(hass, op_eid, _GOODWE_OP_OPTIONS["self_use"])
+            if gen_opt:
+                _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, gen_opt, adapter="inverter")
+
+        if intent_key in ("self_use", "safe_park", "idle", "normal"):
+            opt = (
+                intent.restore_work_mode
+                if intent_key == "safe_park" and intent.restore_work_mode
+                else resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["self_use"])
+            )
+            if opt:
+                _record_expected_write(coordinator, CONF_GOODWE_EMS_MODE_ENTITY, opt, adapter="inverter")
+            if intent.restore_charge_limit is not None:
+                _record_expected_write(
+                    coordinator, CONF_GOODWE_EMS_POWER_ENTITY, float(intent.restore_charge_limit), adapter="inverter"
+                )
+        elif intent_key in ("hold_battery", "hold"):
+            _record_expected_write(coordinator, CONF_GOODWE_EMS_POWER_ENTITY, 0.0, adapter="inverter")
+            opt = resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["hold"])
+            if opt:
+                _record_expected_write(coordinator, CONF_GOODWE_EMS_MODE_ENTITY, opt, adapter="inverter")
+        elif intent_key in ("force_charge", "charge"):
+            rated = adapter._resolve_rated_power_kw(hass, cfg) if hasattr(adapter, "_resolve_rated_power_kw") else 5.0
+            kw = float(target_kw) if (target_kw is not None and float(target_kw) > 0.0) else rated
+            _record_expected_write(coordinator, CONF_GOODWE_EMS_POWER_ENTITY, float(round(kw * 1000.0)), adapter="inverter")
+            opt = (
+                adapter.resolve_ems_charge_option(hass, cfg, ems_mode_eid)
+                if hasattr(adapter, "resolve_ems_charge_option")
+                else resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["force_charge_day"])
+            )
+            if opt:
+                _record_expected_write(coordinator, CONF_GOODWE_EMS_MODE_ENTITY, opt, adapter="inverter")
+        elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+            rated = adapter._resolve_rated_power_kw(hass, cfg) if hasattr(adapter, "_resolve_rated_power_kw") else 5.0
+            kw = float(target_kw) if (target_kw is not None and float(target_kw) > 0.0) else rated
+            _record_expected_write(coordinator, CONF_GOODWE_EMS_POWER_ENTITY, float(round(kw * 1000.0)), adapter="inverter")
+            opt = resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["force_export"])
+            if opt:
+                _record_expected_write(coordinator, CONF_GOODWE_EMS_MODE_ENTITY, opt, adapter="inverter")
+        return
+
+    op_eid = str(cfg.get(CONF_WORK_MODE_ENTITY) or "")
+    if intent_key in ("self_use", "safe_park", "idle", "normal"):
+        if op_eid:
+            opt = (
+                intent.restore_work_mode
+                if intent_key == "safe_park" and intent.restore_work_mode
+                else resolve_select_option(hass, op_eid, _GOODWE_OP_OPTIONS["self_use"])
+            )
+            if opt:
+                _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, opt, adapter="inverter")
+    elif intent_key in ("hold_battery", "hold"):
+        if op_eid:
+            opt = resolve_select_option(hass, op_eid, _GOODWE_OP_OPTIONS["hold"])
+            if opt:
+                _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, opt, adapter="inverter")
+    elif intent_key in ("force_charge", "charge"):
+        if cfg.get(CONF_GOODWE_ECO_SOC_ENTITY):
+            t_soc = float(min_soc_val if min_soc_val is not None else 100.0)
+            _record_expected_write(coordinator, CONF_GOODWE_ECO_SOC_ENTITY, max(10.0, min(100.0, t_soc)), adapter="inverter")
+        if cfg.get(CONF_GOODWE_ECO_POWER_ENTITY) and hasattr(adapter, "compute_eco_power_pct"):
+            pct = float(adapter.compute_eco_power_pct(hass, cfg, target_kw))
+            _record_expected_write(coordinator, CONF_GOODWE_ECO_POWER_ENTITY, pct, adapter="inverter")
+        if op_eid:
+            opt = resolve_select_option(hass, op_eid, _GOODWE_OP_OPTIONS["force_charge"])
+            if opt:
+                _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, opt, adapter="inverter")
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        if cfg.get(CONF_GOODWE_ECO_POWER_ENTITY) and hasattr(adapter, "compute_eco_power_pct"):
+            pct = float(adapter.compute_eco_power_pct(hass, cfg, target_kw))
+            _record_expected_write(coordinator, CONF_GOODWE_ECO_POWER_ENTITY, pct, adapter="inverter")
+        if op_eid:
+            opt = resolve_select_option(hass, op_eid, _GOODWE_OP_OPTIONS["force_export"])
+            if opt:
+                _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, opt, adapter="inverter")
+
+
 def _pre_record_inverter_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
@@ -497,6 +622,12 @@ def _pre_record_inverter_intent(
 
     if adapter_id == INVERTER_BACKEND_SOLAX_MODBUS:
         _pre_record_solax_intent(
+            coordinator, adapter, intent, intent_key, target_kw, min_soc_val
+        )
+        return
+
+    if adapter_id == INVERTER_BACKEND_GOODWE:
+        _pre_record_goodwe_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return
@@ -1207,13 +1338,18 @@ async def write_ess_min_soc(
     min_soc_eid = coordinator.config.get(CONF_MIN_SOC_ENTITY)
     if not min_soc_eid or not isinstance(adapter, BaseHAEntityInverterAdapter):
         return True
+    hw_val = (
+        adapter.convert_min_soc_to_hw(coordinator.hass, coordinator.config, float(snapped_soc_pct))
+        if hasattr(adapter, "convert_min_soc_to_hw")
+        else float(snapped_soc_pct)
+    )
     _record_expected_write(
-        coordinator, CONF_MIN_SOC_ENTITY, float(snapped_soc_pct), adapter="inverter"
+        coordinator, CONF_MIN_SOC_ENTITY, float(hw_val), adapter="inverter"
     )
     ok, _ = await adapter._async_set_number(
         coordinator.hass,
         str(min_soc_eid),
-        float(snapped_soc_pct),
+        float(hw_val),
         tolerance=0.5,
     )
     return ok

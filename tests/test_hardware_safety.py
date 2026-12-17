@@ -4901,3 +4901,393 @@ def test_beta17_frontend_services_and_websocket_wiring() -> None:
                 prev_ch = ch
             idx += 1
         assert not in_tpl and not stk, f"Unclosed JS syntax in {js_file.name}"
+
+
+# =============================================================================
+# 25. V0.8.0-BETA.19: ZERO-TOUCH GOODWE INVERTER ADAPTER (BUILT-IN & EMS MODE)
+# =============================================================================
+
+
+def test_goodwe_zero_touch_discovery_and_polarity_conventions(fake_hass: Any) -> None:
+    """GoodWe adapter auto-discovers telemetry, DoD (on-grid only), EMS/Eco entities & sign polarity."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import (
+        get_inverter_adapter,
+        get_inverter_select_options,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_BATTERY_TEMP,
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+        CONF_GOODWE_ECO_SOC_ENTITY,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_INVERT_GRID_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_DAILY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_GOODWE,
+    )
+
+    opt_vals = [o["value"] for o in get_inverter_select_options()]
+    assert INVERTER_BACKEND_GOODWE in opt_vals
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+
+    gw_entities = [
+        ("sensor.goodwe_battery_state_of_charge", "65", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.goodwe_battery_power", "2500", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.goodwe_battery_temperature", "22.5", {"device_class": "temperature", "unit_of_measurement": "°C"}),
+        ("sensor.goodwe_pv_power", "3200", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.goodwe_pv1_power", "1600", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.goodwe_today_s_pv_generation", "12.4", {"device_class": "energy", "unit_of_measurement": "kWh"}),
+        ("sensor.goodwe_on_grid_export_power", "1200", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.goodwe_house_consumption", "4500", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("select.goodwe_inverter_operation_mode", "general", {"options": ["general", "off_grid", "backup", "eco_charge", "eco_discharge"]}),
+        ("select.goodwe_ems_mode", "auto", {"options": ["auto", "battery_standby", "charge_pv", "charge_battery", "buy_power", "discharge_pv", "sell_power", "discharge_battery"]}),
+        ("number.goodwe_ems_power_limit", "10000", {"min": 0, "max": 10000, "step": 100, "unit_of_measurement": "W"}),
+        ("number.goodwe_eco_mode_power", "100", {"min": 0, "max": 100, "step": 1, "unit_of_measurement": "%"}),
+        ("number.goodwe_eco_mode_soc", "100", {"min": 0, "max": 100, "step": 1, "unit_of_measurement": "%"}),
+        ("number.goodwe_depth_of_discharge_on_grid", "80", {"min": 0, "max": 89, "step": 1, "unit_of_measurement": "%", "friendly_name": "Depth of discharge (on-grid)"}),
+        ("number.goodwe_depth_of_discharge_backup", "90", {"min": 0, "max": 90, "step": 1, "unit_of_measurement": "%", "friendly_name": "Depth of discharge (backup)"}),
+    ]
+    for eid, val, attrs in gw_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="goodwe",
+            device_id="goodwe_dev_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+            name=attrs.get("friendly_name"),
+        )
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_GOODWE)
+    disc = adapter.discover(fake_hass)
+
+    assert disc[CONF_BATTERY_SOC] == "sensor.goodwe_battery_state_of_charge"
+    assert disc[CONF_BATTERY_POWER] == "sensor.goodwe_battery_power"
+    assert disc[CONF_INVERT_BATTERY_POWER] is True
+    assert disc[CONF_BATTERY_TEMP] == "sensor.goodwe_battery_temperature"
+    assert disc[CONF_PV_POWER] == "sensor.goodwe_pv_power"
+    assert disc[CONF_PV_DAILY] == "sensor.goodwe_today_s_pv_generation"
+    assert disc[CONF_GRID_POWER] == "sensor.goodwe_on_grid_export_power"
+    assert disc[CONF_INVERT_GRID_POWER] is True
+    assert disc[CONF_HOME_POWER] == "sensor.goodwe_house_consumption"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.goodwe_inverter_operation_mode"
+    assert disc[CONF_GOODWE_EMS_MODE_ENTITY] == "select.goodwe_ems_mode"
+    assert disc[CONF_GOODWE_EMS_POWER_ENTITY] == "number.goodwe_ems_power_limit"
+    assert disc[CONF_GOODWE_ECO_POWER_ENTITY] == "number.goodwe_eco_mode_power"
+    assert disc[CONF_GOODWE_ECO_SOC_ENTITY] == "number.goodwe_eco_mode_soc"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.goodwe_depth_of_discharge_on_grid"
+    assert disc[CONF_GOODWE_CONTROL_METHOD] == GOODWE_CTRL_EMS
+    assert disc[CONF_GOODWE_RATED_POWER_KW] == 10.0
+
+    # Verify sign inversion normalizes GoodWe telemetry into GridIQ canonical signs:
+    # +2500 W battery discharge -> -2.5 kW, +1200 W grid export -> -1.2 kW
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.battery_soc_pct == 65.0
+    assert tel.battery_power_kw == -2.5
+    assert tel.grid_power_kw == -1.2
+    assert tel.pv_power_kw == 3.2
+    assert tel.home_power_kw == 4.5
+
+
+@pytest.mark.asyncio
+async def test_goodwe_dod_conversion_on_baseline_dispatch_manual_and_restore(fake_hass: Any) -> None:
+    """GoodWe converts DoD (80% DoD == 20% Min SoC) cleanly across baseline, dispatch, manual & restore."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_ECO,
+        INVERTER_BACKEND_GOODWE,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        async_execute_inverter_intent,
+        capture_inverter_baseline,
+        write_ess_min_soc,
+    )
+
+    fake_hass.states.set(
+        "select.goodwe_inverter_operation_mode",
+        "general",
+        {"options": ["general", "backup", "eco_charge", "eco_discharge"]},
+    )
+    fake_hass.states.set(
+        "number.goodwe_depth_of_discharge_on_grid",
+        "80",
+        {"min": 0, "max": 89, "step": 1, "unit_of_measurement": "%", "friendly_name": "Depth of discharge (on-grid)"},
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE,
+        CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_ECO,
+        CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+        CONF_MIN_SOC_ENTITY: "number.goodwe_depth_of_discharge_on_grid",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+
+    baseline, changed = capture_inverter_baseline(coord)
+    assert changed is True
+    assert baseline["original_min_soc_pct"] == 20.0
+    assert baseline["original_work_mode"] == "general"
+
+    fake_hass.services.calls.clear()
+    ok = await write_ess_min_soc(coord, 80)
+    assert ok is True
+    num_calls = [c for c in fake_hass.services.calls if c[0] == "number" and c[1] == "set_value"]
+    assert num_calls[-1][2]["value"] == 20.0
+
+    fake_hass.states.set(
+        "number.goodwe_depth_of_discharge_on_grid",
+        "20",
+        {"min": 0, "max": 89, "step": 1, "unit_of_measurement": "%", "friendly_name": "Depth of discharge (on-grid)"},
+    )
+    fake_hass.services.calls.clear()
+    outcome = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.SAFE_PARK,
+            target_soc_pct=baseline["original_min_soc_pct"],
+            restore_work_mode=baseline["original_work_mode"],
+        ),
+    )
+    assert outcome.applied is True
+    num_calls = [c for c in fake_hass.services.calls if c[0] == "number" and c[1] == "set_value"]
+    assert num_calls[-1][2]["value"] == 80.0
+
+
+@pytest.mark.asyncio
+async def test_goodwe_ems_mode_daylight_vs_night_and_general_clash_guard(fake_hass: Any) -> None:
+    """GoodWe EMS Mode keeps op_mode='general', picks charge_pv in daylight / charge_battery at night & discharge_pv for export."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_GOODWE,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import async_execute_inverter_intent
+
+    fake_hass.states.set(
+        "select.goodwe_inverter_operation_mode",
+        "eco_charge",  # Deliberately non-general to verify clash guard resets to general!
+        {"options": ["general", "backup", "eco_charge", "eco_discharge"]},
+    )
+    fake_hass.states.set(
+        "select.goodwe_ems_mode",
+        "auto",
+        {"options": ["auto", "battery_standby", "charge_pv", "charge_battery", "buy_power", "discharge_pv", "sell_power", "discharge_battery"]},
+    )
+    fake_hass.states.set(
+        "number.goodwe_ems_power_limit",
+        "10000",
+        {"min": 0, "max": 10000, "step": 100, "unit_of_measurement": "W"},
+    )
+    fake_hass.states.set(
+        "number.goodwe_depth_of_discharge_on_grid",
+        "80",
+        {"min": 0, "max": 89, "step": 1, "unit_of_measurement": "%"},
+    )
+    fake_hass.states.set("sensor.goodwe_pv_power", "2400", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE,
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_EMS,
+            CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+            CONF_GOODWE_EMS_MODE_ENTITY: "select.goodwe_ems_mode",
+            CONF_GOODWE_EMS_POWER_ENTITY: "number.goodwe_ems_power_limit",
+            CONF_MIN_SOC_ENTITY: "number.goodwe_depth_of_discharge_on_grid",
+            CONF_PV_POWER: "sensor.goodwe_pv_power",
+            CONF_GOODWE_RATED_POWER_KW: 10.0,
+        },
+    )
+
+    # 1. Daylight Force Charge (PV 2.4 kW) -> sets op_mode=general, 4500 W, charge_pv (never curtails PV)
+    fake_hass.services.calls.clear()
+    res_day = await async_execute_inverter_intent(
+        coord, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=4.5)
+    )
+    assert res_day.applied is True
+    assert ("select", "select_option", {"entity_id": "select.goodwe_inverter_operation_mode", "option": "general"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.goodwe_ems_power_limit", "value": 4500.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.goodwe_ems_mode", "option": "charge_pv"}) in fake_hass.services.calls
+
+    # 2. Night Force Charge (PV 0 W) -> prefers charge_battery for exact grid-charge tracking
+    fake_hass.states.set("sensor.goodwe_pv_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("select.goodwe_inverter_operation_mode", "general", {"options": ["general", "backup", "eco_charge", "eco_discharge"]})
+    fake_hass.services.calls.clear()
+    res_night = await async_execute_inverter_intent(
+        coord, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=5.0)
+    )
+    assert res_night.applied is True
+    assert ("select", "select_option", {"entity_id": "select.goodwe_ems_mode", "option": "charge_battery"}) in fake_hass.services.calls
+
+    # 3. Force Export 6.2 kW down to 25% Min SoC -> 75% DoD + 6200 W + discharge_pv (avoids discharge_battery PV throttle)
+    fake_hass.services.calls.clear()
+    res_exp = await async_execute_inverter_intent(
+        coord, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=6.2, target_soc_pct=25.0)
+    )
+    assert res_exp.applied is True
+    assert ("number", "set_value", {"entity_id": "number.goodwe_depth_of_discharge_on_grid", "value": 75.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.goodwe_ems_power_limit", "value": 6200.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.goodwe_ems_mode", "option": "discharge_pv"}) in fake_hass.services.calls
+
+    # 4. Hold Battery -> 0 W + battery_standby
+    fake_hass.services.calls.clear()
+    res_hold = await async_execute_inverter_intent(
+        coord, InverterIntent(intent=InverterIntentType.HOLD_BATTERY)
+    )
+    assert res_hold.applied is True
+    assert ("number", "set_value", {"entity_id": "number.goodwe_ems_power_limit", "value": 0.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.goodwe_ems_mode", "option": "battery_standby"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_goodwe_eco_mode_scales_power_pct_and_writes_soc_before_mode(fake_hass: Any) -> None:
+    """Built-in GoodWe Eco Mode scales kW -> % (min 1%, avoiding 0% fallback bug) and writes eco_soc before eco_charge."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+        CONF_GOODWE_ECO_SOC_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_ECO,
+        INVERTER_BACKEND_GOODWE,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import async_execute_inverter_intent
+
+    fake_hass.states.set(
+        "select.goodwe_inverter_operation_mode",
+        "general",
+        {"options": ["general", "backup", "eco_charge", "eco_discharge"]},
+    )
+    fake_hass.states.set("number.goodwe_eco_mode_power", "100", {"min": 0, "max": 100, "step": 1})
+    fake_hass.states.set("number.goodwe_eco_mode_soc", "100", {"min": 0, "max": 100, "step": 1})
+    fake_hass.states.set("number.goodwe_depth_of_discharge_on_grid", "80", {"min": 0, "max": 89, "step": 1})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE,
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_ECO,
+            CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+            CONF_GOODWE_ECO_POWER_ENTITY: "number.goodwe_eco_mode_power",
+            CONF_GOODWE_ECO_SOC_ENTITY: "number.goodwe_eco_mode_soc",
+            CONF_MIN_SOC_ENTITY: "number.goodwe_depth_of_discharge_on_grid",
+            CONF_GOODWE_RATED_POWER_KW: 5.0,
+        },
+    )
+
+    fake_hass.services.calls.clear()
+    res = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=2.5, target_soc_pct=95.0),
+    )
+    assert res.applied is True
+    call_eids = [c[2]["entity_id"] for c in fake_hass.services.calls]
+    assert call_eids.index("number.goodwe_eco_mode_soc") < call_eids.index("select.goodwe_inverter_operation_mode")
+    assert ("number", "set_value", {"entity_id": "number.goodwe_eco_mode_soc", "value": 95.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.goodwe_eco_mode_power", "value": 50.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.goodwe_inverter_operation_mode", "option": "eco_charge"}) in fake_hass.services.calls
+
+    fake_hass.services.calls.clear()
+    res_tiny = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=0.01, target_soc_pct=90.0),
+    )
+    assert res_tiny.applied is True
+    assert ("number", "set_value", {"entity_id": "number.goodwe_eco_mode_power", "value": 1.0}) in fake_hass.services.calls
+
+
+def test_goodwe_auto_method_switches_seamlessly_between_native_and_ems(fake_hass: Any) -> None:
+    """GOODWE_CTRL_AUTO selects Eco Mode when only native entities exist and EMS Mode when EMS entities exist."""
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_AUTO,
+        GOODWE_CTRL_ECO,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_GOODWE,
+    )
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_GOODWE)
+    # Native built-in GoodWe only -> Eco / Operation Mode
+    assert adapter._effective_control_method(
+        {
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_AUTO,
+            CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+        }
+    ) == GOODWE_CTRL_ECO
+    # Experimental mletenay GoodWe EMS present alongside native -> EMS Mode
+    assert adapter._effective_control_method(
+        {
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_AUTO,
+            CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+            CONF_GOODWE_EMS_MODE_ENTITY: "select.goodwe_ems_mode",
+            CONF_GOODWE_EMS_POWER_ENTITY: "number.goodwe_ems_power_limit",
+        }
+    ) == GOODWE_CTRL_EMS
+
+
+def test_goodwe_config_flow_schema_and_translations() -> None:
+    """GoodWe config flow exposes EMS/Eco/DoD/Rated Power fields and matching en.json labels."""
+    import json as _json
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+        CONF_GOODWE_ECO_SOC_ENTITY,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        INVERTER_BACKEND_GOODWE,
+    )
+
+    schema = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE})
+    keys = {k.schema if hasattr(k, "schema") else k for k in schema.schema}
+    for k in (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+        CONF_GOODWE_ECO_SOC_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+    ):
+        assert k in keys, f"Missing {k} in GoodWe config schema"
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    en_json = _json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    for sec in ("config", "options"):
+        data_keys = en_json[sec]["step"]["inverter"]["data"]
+        assert "goodwe_control_method" in data_keys
+        assert "goodwe_ems_mode_entity" in data_keys
+        assert "goodwe_eco_power_entity" in data_keys
+        assert "goodwe_rated_power_kw" in data_keys

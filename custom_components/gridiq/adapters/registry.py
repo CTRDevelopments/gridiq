@@ -18,6 +18,8 @@ from ..const import (
     CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INVERTER_BACKEND,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_EMS_MODE_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     EV_BACKEND_GENERIC,
@@ -26,6 +28,7 @@ from ..const import (
     HEATPUMP_BACKEND_MONITOR,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
@@ -42,6 +45,7 @@ from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
 from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.goodwe import GoodWeInverterAdapter
 from .inverters.solax_modbus import SolaxModbusInverterAdapter
 from .inverters.victron_gx import VictronGXInverterAdapter
 from .inverters.victron_modbus import VictronModbusInverterAdapter
@@ -62,6 +66,7 @@ from .vehicles.tesla import TeslaVehicleAdapter
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
     SolaxModbusInverterAdapter(),
+    GoodWeInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )
@@ -149,6 +154,15 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_SOLAX_MODBUS]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_GOODWE_EMS_MODE_ENTITY,
+            CONF_GOODWE_ECO_POWER_ENTITY,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_GOODWE]
 
     return _INVERTER_MAP[INVERTER_BACKEND_MODBUS]
 

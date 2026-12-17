@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-90%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-96%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
 
@@ -80,7 +80,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Two-Step Inline Confirmation:** High-risk **System Control Mode** changes (`Auto`, `Charge`, `Export`, `Stop`), direct **Hardware Overrides** (`Inverter Grid Mode`, `Battery Min SoC`), and What-If / Playbook strategy promotions require an explicit inline confirmation tap.
 - **Crash-Proof Control Persistence:** Every dashboard switch, slider, and dropdown persists directly in GridIQ's `.storage/gridiq_data` (`persisted_controls`)—completely immune to Home Assistant `core.restore_state` resets after a failed setup or reload.
 - **Non-Destructive Baselines & Verified Restores:** Minimum SoC is never written until the pre-existing reserve is read and saved; `Stop`, reloads, and removals only restore fields GridIQ actually modified and never overwrite manual storm-prep reserves or VE.Bus Off states.
-- **Automated Safety Regression Suite:** Backed by **90 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **96 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ---
 
@@ -88,7 +88,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 
 | Domain | Adapters | Notes |
 |---|---|---|
-| **Inverters & Batteries** | **Victron GX** (HA / MQTT), **Victron Modbus TCP**, **SolaX Modbus** (SolaX, Solis, Growatt, Sofar), **Generic Home Assistant Inverter** | Supports 1-phase & 3-phase (up to `60 kW` / `65 kW` GX MQTT grid setpoint), split import/export meters, Victron Reg 2901 readback, SolaX Mode 1 RAM / Sofar Passive / Work Mode, optional Min Cell Temp & BMS CCL/DCL, and `max_writable_reserve_soc`. |
+| **Inverters & Batteries** | **Victron GX** (HA / MQTT), **Victron Modbus TCP**, **SolaX Modbus** (SolaX, Solis, Growatt, Sofar), **GoodWe Inverter** (ET / EH / ES / EM / BT / BH — Built-In & Experimental EMS), **Generic Home Assistant Inverter** | Supports 1-phase & 3-phase (up to `60 kW` / `65 kW` GX MQTT grid setpoint), split import/export meters, Victron Reg 2901 readback, SolaX Mode 1 RAM / Sofar Passive / Work Mode, GoodWe Experimental EMS Mode (direct W, daylight/night PV-safe selection, zero custom YAML) & Built-In Operation/Eco Mode (auto `DoD = 100 - Min SoC` & sign conventions), optional Min Cell Temp & BMS CCL/DCL, and `max_writable_reserve_soc`. |
 | **EV Chargers** | **Victron EVCS**, **Generic Home Assistant EV Charger**, **Advisory / Monitor-Only** | Capability-gated current modulation (auto-discovers live `charge_current_setpoint` over static `max_charging_current`), display lock, and 3-phase overload protection. |
 | **EV Vehicles** | **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Generic EV** | Up to 2 named vehicles plus Guest detection with geofence away-veto, read-only CarData telemetry handling, and per-vehicle max amps. |
 | **Heat Pumps & DHW** | **Vaillant (eBUSd / MQTT)**, **Generic Home Assistant Heat Pump** (myVAILLANT, MelCloud, Daikin, Nibe, etc.), **Autonomous / Monitor-Only** | Built-in datasheet COP curves, optional solar immersion diverter boost, and verified readback restores. |

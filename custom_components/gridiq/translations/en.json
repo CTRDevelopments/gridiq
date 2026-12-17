@@ -75,7 +75,13 @@
           "battery_temperature": "Battery / Min Cell Temperature Sensor (Optional)",
           "battery_voltage_entity": "Battery DC Voltage Sensor (Optional)",
           "bms_charge_limit_entity": "BMS Charge Current / Power Limit Sensor (Optional)",
-          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)"
+          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)",
+          "goodwe_control_method": "GoodWe Control Method",
+          "goodwe_ems_mode_entity": "GoodWe EMS Mode Entity (select — Experimental Integration)",
+          "goodwe_ems_power_entity": "GoodWe EMS Power Limit Entity (number, W — Experimental Integration)",
+          "goodwe_eco_power_entity": "GoodWe Eco Mode Power Entity (number, % — Built-In Integration)",
+          "goodwe_eco_soc_entity": "GoodWe Eco Mode Target SoC Entity (number, % — Built-In Integration)",
+          "goodwe_rated_power_kw": "GoodWe Inverter Rated Power (kW — for Eco Mode % Scaling)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -111,7 +117,7 @@
           "solax_passive_min_batt_entity": "Sofar HYD Passive Mode minimum battery power limit number entity (Watts).",
           "solax_passive_update_entity": "Sofar HYD Passive Mode commit button pressed after updating grid/battery limits.",
           "work_mode_entity": "Optional inverter operating mode select entity (e.g. Self Use / Backup / Force Charge / Force Discharge). Leave all control entities blank for Advisory-Only mode.",
-          "min_soc_entity": "Optional number entity controlling minimum battery reserve SoC (%).",
+          "min_soc_entity": "Optional number entity controlling minimum battery reserve SoC (%) — on GoodWe, map Depth of Discharge (on-grid) and GridIQ automatically converts DoD = 100 - Min SoC.",
           "charge_power_limit_entity": "Optional number entity (W or kW) limiting grid charge power.",
           "discharge_power_limit_entity": "Optional number entity (W or kW) limiting battery discharge / export power.",
           "force_charge_switch_entity": "Optional switch entity to enable forced grid charging.",
@@ -123,7 +129,13 @@
           "battery_temperature": "Optional minimum cell or battery pack temperature sensor (°C or °F) used for 7×6 SoC × Temperature curves and thermal enclosure learning (auto-disabled if blank; defaults to 20 °C).",
           "battery_voltage_entity": "Optional live DC bus / battery voltage sensor (V), used with BMS Current Limits (A) to convert live CCL/DCL into kW.",
           "bms_charge_limit_entity": "Optional read-only BMS charge limit sensor (e.g. Victron CCL in A, or SolaX BMS Max Charge Current). Populates the 7×6 charge rate curve automatically when available; auto-disabled if blank.",
-          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank."
+          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank.",
+          "goodwe_control_method": "Auto-Detect prefers Experimental GoodWe EMS Mode (mletenay integration — direct Watts, zero EEPROM wear, daylight-safe PV handling) when EMS entities exist, otherwise uses Built-In Operation Mode (general / backup / eco_charge / eco_discharge) with Eco Power (%) and Eco SoC (%).",
+          "goodwe_ems_mode_entity": "GoodWe Experimental integration select.*_ems_mode entity (auto / battery_standby / charge_pv / buy_power / charge_battery / discharge_pv / sell_power).",
+          "goodwe_ems_power_entity": "GoodWe Experimental integration number.*_ems_power_limit entity in Watts.",
+          "goodwe_eco_power_entity": "Built-in GoodWe number.*_eco_mode_power entity (0–100%). GridIQ automatically scales target kW into % using Inverter Rated Power.",
+          "goodwe_eco_soc_entity": "Built-in GoodWe number.*_eco_mode_soc entity (0–100%). Written automatically before switching to eco_charge.",
+          "goodwe_rated_power_kw": "Rated AC inverter power in kW (e.g. 5.0 kW for GW5000-EH or 10.0 kW for GW10K-ET), used to scale target kW into Eco Mode % and full-rate EMS power."
         }
       },
       "tariffs": {
@@ -398,7 +410,13 @@
           "battery_temperature": "Battery / Min Cell Temperature Sensor (Optional)",
           "battery_voltage_entity": "Battery DC Voltage Sensor (Optional)",
           "bms_charge_limit_entity": "BMS Charge Current / Power Limit Sensor (Optional)",
-          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)"
+          "bms_discharge_limit_entity": "BMS Discharge Current / Power Limit Sensor (Optional)",
+          "goodwe_control_method": "GoodWe Control Method",
+          "goodwe_ems_mode_entity": "GoodWe EMS Mode Entity (select — Experimental Integration)",
+          "goodwe_ems_power_entity": "GoodWe EMS Power Limit Entity (number, W — Experimental Integration)",
+          "goodwe_eco_power_entity": "GoodWe Eco Mode Power Entity (number, % — Built-In Integration)",
+          "goodwe_eco_soc_entity": "GoodWe Eco Mode Target SoC Entity (number, % — Built-In Integration)",
+          "goodwe_rated_power_kw": "GoodWe Inverter Rated Power (kW — for Eco Mode % Scaling)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -413,7 +431,14 @@
           "battery_temperature": "Optional minimum cell or battery pack temperature sensor (°C or °F) used for 7×6 SoC × Temperature curves and thermal enclosure learning (auto-disabled if blank; defaults to 20 °C).",
           "battery_voltage_entity": "Optional live DC bus / battery voltage sensor (V), used with BMS Current Limits (A) to convert live CCL/DCL into kW.",
           "bms_charge_limit_entity": "Optional read-only BMS charge limit sensor (e.g. Victron CCL in A, or SolaX BMS Max Charge Current). Populates the 7×6 charge rate curve automatically when available; auto-disabled if blank.",
-          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank."
+          "bms_discharge_limit_entity": "Optional read-only BMS discharge limit sensor (e.g. Victron DCL in A, or SolaX BMS Max Discharge Current). Populates the 7×6 discharge rate curve automatically when available; auto-disabled if blank.",
+          "goodwe_control_method": "Auto-Detect prefers Experimental GoodWe EMS Mode (mletenay integration — direct Watts, zero EEPROM wear, daylight-safe PV handling) when EMS entities exist, otherwise uses Built-In Operation Mode (general / backup / eco_charge / eco_discharge) with Eco Power (%) and Eco SoC (%).",
+          "goodwe_ems_mode_entity": "GoodWe Experimental integration select.*_ems_mode entity (auto / battery_standby / charge_pv / buy_power / charge_battery / discharge_pv / sell_power).",
+          "goodwe_ems_power_entity": "GoodWe Experimental integration number.*_ems_power_limit entity in Watts.",
+          "goodwe_eco_power_entity": "Built-in GoodWe number.*_eco_mode_power entity (0–100%). GridIQ automatically scales target kW into % using Inverter Rated Power.",
+          "goodwe_eco_soc_entity": "Built-in GoodWe number.*_eco_mode_soc entity (0–100%). Written automatically before switching to eco_charge.",
+          "goodwe_rated_power_kw": "Rated AC inverter power in kW (e.g. 5.0 kW for GW5000-EH or 10.0 kW for GW10K-ET), used to scale target kW into Eco Mode % and full-rate EMS power.",
+          "min_soc_entity": "Optional number entity controlling minimum battery reserve SoC (%) — on GoodWe, map Depth of Discharge (on-grid) and GridIQ automatically converts DoD = 100 - Min SoC."
         }
       },
       "tariffs": {

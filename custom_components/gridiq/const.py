@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.18"
+VERSION = "0.8.0-beta.19"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -16,6 +16,7 @@ PHASE_THREE = "three_phase"
 INVERTER_BACKEND_VICTRON_GX = "victron_gx"
 INVERTER_BACKEND_MODBUS = "victron_modbus"
 INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
+INVERTER_BACKEND_GOODWE = "goodwe"
 INVERTER_BACKEND_GENERIC = "generic_manual"
 
 # SolaX Modbus Control Mechanisms
@@ -23,6 +24,11 @@ SOLAX_CTRL_AUTO = "auto"
 SOLAX_CTRL_MODE1 = "mode1_remotecontrol"
 SOLAX_CTRL_SOFAR_PASSIVE = "sofar_passive"
 SOLAX_CTRL_WORK_MODE = "work_mode"
+
+# GoodWe Inverter Control Mechanisms
+GOODWE_CTRL_AUTO = "auto"
+GOODWE_CTRL_EMS = "ems"
+GOODWE_CTRL_ECO = "eco_mode"
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
@@ -162,6 +168,15 @@ CONF_SOLAX_PASSIVE_GRID_ENTITY = "solax_passive_grid_entity"
 CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY = "solax_passive_max_batt_entity"
 CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY = "solax_passive_min_batt_entity"
 CONF_SOLAX_PASSIVE_UPDATE_ENTITY = "solax_passive_update_entity"
+
+# GoodWe Inverter Control Entities (Built-In Operation Mode & Experimental EMS Mode)
+CONF_GOODWE_CONTROL_METHOD = "goodwe_control_method"
+CONF_GOODWE_EMS_MODE_ENTITY = "goodwe_ems_mode_entity"
+CONF_GOODWE_EMS_POWER_ENTITY = "goodwe_ems_power_entity"
+CONF_GOODWE_ECO_POWER_ENTITY = "goodwe_eco_power_entity"
+CONF_GOODWE_ECO_SOC_ENTITY = "goodwe_eco_soc_entity"
+CONF_GOODWE_RATED_POWER_KW = "goodwe_rated_power_kw"
+DEFAULT_GOODWE_RATED_POWER_KW = 5.0
 
 # Generic / Entity-Driven Inverter Control Entities & Mode Option Mappings
 CONF_WORK_MODE_ENTITY = "work_mode_entity"

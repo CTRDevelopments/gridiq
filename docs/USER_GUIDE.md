@@ -8,7 +8,7 @@ Welcome to the **GridIQ Energy Controller** User Guide. This guide covers instal
 
 - **Minimum Home Assistant Version:** `2024.12.0` (`2026.11+` includes the built-in **Home Assistant Marketplace** under **Settings → Marketplace**).
 - **Recommended Companion Integrations:**
-  - Your inverter/battery integration (e.g. **Victron GX / Victron MQTT**, **Victron Modbus**, **SolaX Modbus**, or any Home Assistant entity-based inverter).
+  - Your inverter/battery integration (e.g. **Victron GX / Victron MQTT**, **Victron Modbus**, **SolaX Modbus**, **GoodWe Inverter** built-in or experimental EMS, or any Home Assistant entity-based inverter).
   - **Solcast Solar** (optional, strongly recommended for P10/P50/P90 forecasts, **Auto (Risk-Blended)** mode, adaptive hourly solar damping, and the Option B **3D Sky Obstruction Map**).
   - **Weather entity** with hourly forecasts (used for heat pump demand forecasting, outdoor-coupled battery temperature projection, and residual household thermal load scaling).
   - **Octopus Energy (BottlecapDave `v19.x`)** (optional — unlocks exact account rates, Intelligent Dispatching slots, Octoplus Power Up / Power Down / Weekend Happy Hour events, and Octopoints tracking; GridIQ also fetches public regional Kraken rates automatically).
@@ -31,7 +31,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
 ![GridIQ Options Hub Menu](images/config-hub-menu.png)
 
 ### 2.1 Inverter, Battery & Grid
-1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, or **Generic Home Assistant Inverter**.
+1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, or **Generic Home Assistant Inverter**.
 2. **Auto-Populate Entities:** Enable the auto-populate toggle when changing hardware or after upgrading to discover matching sensors and control entities automatically.
 3. **Core Telemetry:**
    - **Battery State of Charge (%)** & **Battery Charge/Discharge Power (W/kW)** (with polarity invert toggle if your inverter reports positive discharge).
@@ -46,6 +46,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
    - **Victron GX:** Grid Setpoint (`number`, supporting up to `±65 kW` on 3-phase GX MQTT while honoring the entity's live `min`/`max`), ESS Minimum SoC (`number`), VE.Bus Mode (`select`), and optional Grid Switch Position.
    - **Victron Modbus TCP:** Hub name, GX Slave ID (`100`), VE.Bus Slave ID (`227`), and optional **Register 2901 Minimum SoC readback sensor** (supports both raw `0.1%` scale such as `200 = 20%` and `%` scale).
    - **SolaX Modbus:** Choose **Auto-Detect** (prefers RAM-only Mode 1 Remote Control for zero EEPROM wear → Sofar HYD Passive Mode → Work Mode + Min SoC).
+   - **GoodWe Inverter (ET / EH / ES / EM / BT / BH):** Works zero-touch simultaneously with both the **built-in Home Assistant GoodWe integration** (Operation Mode `general` / `backup` / `eco_charge` / `eco_discharge` + `eco_mode_power` % scaling + `eco_mode_soc` written prior to charging) and the **experimental `mletenay/home-assistant-goodwe-inverter` EMS integration** (the same integration used under the hood by Predbat GoodWe EMS setups—exposing `select.*_ems_mode` + `number.*_ems_power_limit` in direct Watts, preferred automatically with zero custom HA scripts needed). When EMS Mode is active, GridIQ automatically keeps `inverter_operation_mode` in `general` to prevent clashes, picks daylight-safe (`charge_pv` / `buy_power`) vs. night (`charge_battery`) charging modes, prefers PV-safe `discharge_pv` / `sell_power` for export, and automatically converts GoodWe's inverted **`Depth of Discharge (on-grid)`** (`DoD = 100 - Min SoC`) across baseline capture, dispatch, manual overrides, and `Stop`/unload restores.
    - **Generic Home Assistant Inverter:** Map any combination of Work Mode `select`, Minimum SoC `number`, Charge/Discharge Power Limit `number`s, Force Charge/Discharge `switch`es, and custom mode option keywords.
 
 ![Inverter & BMS Configuration](images/setup-inverter-gx.png)
