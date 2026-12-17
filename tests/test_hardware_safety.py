@@ -4586,6 +4586,9 @@ async def test_annual_simulator_full_run_stateless_and_saved_runs_cap(fake_hass:
     assert len(res["terrain_3d"]["cost_grid"][0]) == 24
     assert res["annual"]["gridiq_gbp"] <= res["annual"]["dumb_gbp"] + 50.0
     assert "reality_band" in res and "value_streams" in res and "payback" in res
+    if res["annual"]["solar_kwh"] > 100:
+        assert res["annual"]["solar_self_consumption_pct"] > 0.0
+        assert res["annual"]["self_sufficiency_pct"] > 0.0
 
     for i in range(7):
         runs = await async_save_annual_run(coord, f"Run {i}")
@@ -4622,4 +4625,8 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
     assert "4-Season Strategy Playbook" in js_en
     assert "UK Tariff Tournament" in js_en
     assert "Battery Sizing Sweet-Spot" in js_en
+    assert "getAttribute('data-ann-2d')" in js_en
+    assert "getAttribute('data-ann-3d')" in js_en
+    assert "dataset.ann2d" not in js_en
+    assert "dataset.ann3d" not in js_en
     assert ": }" not in js_en

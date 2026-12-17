@@ -601,11 +601,13 @@ def _simulate_dumb_timer_day(
     battery_dc_rte: float,
     start_soc_kwh: float,
 ) -> dict[str, Any]:
-    """Simple off-peak timer battery (charges to ceiling during off-peak; zero export arbitrage)."""
+    """Simple off-peak timer battery run in 2-day periodic steady state (Day 2 measured)."""
     eta_bat_1way = math.sqrt(max(0.5, battery_dc_rte))
     eta_ac_to_dc = inverter_eff * eta_bat_1way
     eta_dc_to_ac = inverter_eff * eta_bat_1way
 
+    # Warm up on Day 1 (steps 0..47), measure Day 2 (steps 48..95) so leftover battery SoC
+    # carries over naturally across identical days instead of overbilling refilling from floor!
     soc = max(floor_kwh, min(battery_cap_kwh, start_soc_kwh))
     cost_p = 0.0
     grid_imp_kwh = 0.0
@@ -613,7 +615,8 @@ def _simulate_dumb_timer_day(
     chg_kwh = 0.0
     dis_kwh = 0.0
 
-    for i in range(48):
+    for step in range(96):
+        i = step % 48
         pv = float(solar_48[i])
         ld = float(load_48[i])
         imp_r = float(import_p[i])
@@ -627,10 +630,13 @@ def _simulate_dumb_timer_day(
             act = req * eta_ac_to_dc
             soc += act
             g_imp += req
-            chg_kwh += act
+            if step >= 48:
+                chg_kwh += act
             if pv > ld:
                 sb = min((pv - ld) * eta_bat_1way, max(0.0, battery_cap_kwh - soc))
                 soc += sb
+                if step >= 48:
+                    chg_kwh += sb
                 g_exp += max(0.0, (pv - ld) - (sb / eta_bat_1way))
             else:
                 g_imp += ld - pv
@@ -639,18 +645,21 @@ def _simulate_dumb_timer_day(
             if net >= 0.0:
                 sb = min(net * eta_bat_1way, max(0.0, battery_cap_kwh - soc))
                 soc += sb
-                chg_kwh += sb
+                if step >= 48:
+                    chg_kwh += sb
                 g_exp += max(0.0, net - (sb / eta_bat_1way))
             else:
                 from_bat = min(-net, max(0.0, soc - floor_kwh) * eta_dc_to_ac)
                 act_d = from_bat / eta_dc_to_ac
                 soc -= act_d
-                dis_kwh += act_d
+                if step >= 48:
+                    dis_kwh += act_d
                 g_imp += (-net) - from_bat
 
-        grid_imp_kwh += g_imp
-        grid_exp_kwh += g_exp
-        cost_p += (g_imp * imp_r) - (g_exp * exp_r)
+        if step >= 48:
+            grid_imp_kwh += g_imp
+            grid_exp_kwh += g_exp
+            cost_p += (g_imp * imp_r) - (g_exp * exp_r)
 
     net_gbp = (cost_p + standing_charge_p) / 100.0
     efc = (chg_kwh + dis_kwh) / max(1.0, 2.0 * battery_cap_kwh)
@@ -913,7 +922,7 @@ def _run_annual_eval_sync(
             max_charge_kw=max_charge_kw,
             inverter_eff=inverter_eff,
             battery_dc_rte=battery_dc_rte,
-            start_soc_kwh=d_floor_kwh + 0.08 * battery_cap_kwh,
+            start_soc_kwh=d_floor_kwh,
         )
 
         start_dt = datetime.datetime(d_obj.year, d_obj.month, d_obj.day, 0, 0, 0)
@@ -924,8 +933,8 @@ def _run_annual_eval_sync(
         dp_res = _solve_single_pairing_dp(
             rates_spec,
             start_sim_dt=start_dt,
-            midnight_start_kwh=d_floor_kwh + 0.08 * battery_cap_kwh,
-            live_start_kwh=d_floor_kwh + 0.08 * battery_cap_kwh,
+            midnight_start_kwh=d_floor_kwh,
+            live_start_kwh=d_floor_kwh,
             battery_capacity_kwh=battery_cap_kwh,
             floor_kwh=d_floor_kwh,
             max_grid_charge_kwh=d_max_grid_kwh,
@@ -961,22 +970,54 @@ def _run_annual_eval_sync(
 
         plan_48 = list(dp_res.get("plan") or [])
         gridiq_gbp = float(dp_res.get("today_net_gbp", dumb_res["net_gbp"]))
+        # Energy-conserving normalization: credit any positive Day-1 carryover above d_floor_kwh
+        # at the DP terminal value so sunny days carrying SoC into Day 2 are accounted fairly.
+        end_day1_kwh = (float(dp_res.get("end_of_day_soc_pct", d_floor_pct)) / 100.0) * battery_cap_kwh
+        delta_soc_kwh = end_day1_kwh - d_floor_kwh
+        if abs(delta_soc_kwh) > 0.05:
+            op_rates_d = [imp_48[k] for k in range(48) if op_48[k]]
+            cheap_ref_p = min(op_rates_d) if op_rates_d else min(imp_48)
+            eta_dc_ac = inverter_eff * math.sqrt(max(0.5, battery_dc_rte))
+            term_val_p = max(0.0, (max(0.0, cheap_ref_p) * eta_dc_ac) - wear_cost_p)
+            gridiq_gbp -= (delta_soc_kwh * term_val_p) / 100.0
         soc_48 = [float(r.get("soc", 20.0)) for r in plan_48[:48]]
         day_efc = sum(abs(soc_48[i] - soc_48[i - 1]) for i in range(1, len(soc_48))) / 200.0 if len(soc_48) > 1 else 0.0
         day_dwell = sum(0.5 for s in soc_48 if s >= 90.0)
         day_imp = 0.0
         day_exp = 0.0
+        day_pv_consumed = 0.0
         for i, row in enumerate(plan_48[:48]):
             st = row.get("state")
             kw = float(row.get("kw", 0.0))
+            soc_pct_i = float(row.get("soc", 0.0))
+            pv_i = float(solar_48[i])
+            ld_i = float(load_48[i])
+
+            # Direct PV served to load + excess PV stored into remaining battery headroom
+            # (keeps grid-to-grid Agile arbitrage exports separate from solar self-consumption!)
+            pv_direct_i = min(pv_i, ld_i)
+            pv_excess_i = max(0.0, pv_i - ld_i)
+            if pv_excess_i > 0.0:
+                if st == "📤" or soc_pct_i >= 99.0:
+                    pv_to_batt_i = 0.0
+                else:
+                    headroom_kwh = max(0.0, battery_cap_kwh * (1.0 - soc_pct_i / 100.0))
+                    if st == "📥":
+                        # Reserve headroom taken by scheduled AC grid charging in this half-hour
+                        headroom_kwh = max(0.0, headroom_kwh - (kw * 0.5 * inverter_eff))
+                    pv_to_batt_i = min(pv_excess_i, headroom_kwh)
+            else:
+                pv_to_batt_i = 0.0
+            day_pv_consumed += pv_direct_i + pv_to_batt_i
+
             if st == "📤":
                 day_exp += kw * 0.5
             elif st == "📥":
                 day_imp += kw * 0.5
-            elif solar_48[i] > load_48[i] and float(row.get("soc", 0.0)) >= 99.0:
-                day_exp += solar_48[i] - load_48[i]
-            elif load_48[i] > solar_48[i] and float(row.get("soc", 0.0)) <= d_floor_pct + 1.0:
-                day_imp += load_48[i] - solar_48[i]
+            elif pv_i > ld_i and soc_pct_i >= 99.0:
+                day_exp += pv_i - ld_i
+            elif ld_i > pv_i and soc_pct_i <= d_floor_pct + 1.0:
+                day_imp += ld_i - pv_i
 
         offpeak_shift_save = max(0.0, pv_only_gbp - dumb_res["net_gbp"])
         arb_export_save = max(0.0, dumb_res["net_gbp"] - gridiq_gbp)
@@ -993,7 +1034,7 @@ def _run_annual_eval_sync(
         mb["ev_kwh"] += ev_daily_kwh * weight
         mb["import_kwh"] += day_imp * weight
         mb["export_kwh"] += day_exp * weight
-        mb["direct_pv_kwh"] += direct_pv_kwh * weight
+        mb["direct_pv_kwh"] += day_pv_consumed * weight
         mb["cycles"] += day_efc * weight
         mb["dwell_hrs"] += day_dwell * weight
         mb["ev_smart_save_gbp"] += ev_smart_save_gbp * weight
@@ -1066,8 +1107,8 @@ def _run_annual_eval_sync(
 
     total_savings = tot_no_sys - tot_gridiq
     gridiq_bonus = tot_dumb - tot_gridiq
-    pv_self_cons_pct = round(max(0.0, min(100.0, ((tot_solar - tot_exp) / max(1.0, tot_solar)) * 100.0)), 1) if tot_solar > 1.0 else 0.0
-    self_suff_pct = round(max(0.0, min(100.0, ((tot_solar - tot_exp) / max(1.0, tot_load)) * 100.0)), 1) if tot_load > 1.0 else 0.0
+    pv_self_cons_pct = round(max(0.0, min(100.0, (tot_direct_pv / max(1.0, tot_solar)) * 100.0)), 1) if tot_solar > 1.0 else 0.0
+    self_suff_pct = round(max(0.0, min(100.0, (tot_direct_pv / max(1.0, tot_load)) * 100.0)), 1) if tot_load > 1.0 else 0.0
 
     return {
         "annual": {

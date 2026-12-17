@@ -4439,60 +4439,111 @@ export function registerEnergyCard(shared) {
     _buildAnnual2DBarsSvg(sim) {
       const rows = Array.isArray(sim && sim.monthly) ? sim.monthly : [];
       if (!rows.length) return '<div class="ac-log-empty">Run the 12-Month Simulator to plot monthly totals.</div>';
-      const isEnergy = this._ann2dMode === 'energy';
+      const mode2d = this._ann2dMode || 'bills';
+      const isEnergy = mode2d === 'energy';
+      const isSingleMetric = mode2d === 'cost' || mode2d === 'surplus' || mode2d === 'soc';
 
-      const W = 520, H = 220, padL = 44, padR = 12, padT = 16, padB = 26;
+      const W = 520, H = 220, padL = 48, padR = 12, padT = 16, padB = 26;
       const plotW = W - padL - padR, plotH = H - padT - padB;
       const slotW = plotW / rows.length;
 
+      // Support single-metric 2D hourly-mean slices (matches 3D Terrain metric pills!)
+      let singleVals = null;
+      let singleColor = '#69f0ae';
+      let singleLabel = '';
+      let singleUnit = '';
+      if (isSingleMetric) {
+        const t3d = (sim && sim.terrain_3d) || {};
+        const mat = mode2d === 'surplus' ? t3d.surplus_grid : (mode2d === 'soc' ? t3d.soc_grid : t3d.cost_grid);
+        singleVals = rows.map((_, mi) => {
+          const arr = Array.isArray(mat) && Array.isArray(mat[mi]) ? mat[mi] : [];
+          return arr.length ? arr.reduce((a, b) => a + Number(b || 0), 0) / arr.length : 0;
+        });
+        if (mode2d === 'surplus') { singleColor = '#ffd54f'; singleLabel = 'Avg Hourly Surplus'; singleUnit = 'kW'; }
+        else if (mode2d === 'soc') { singleColor = '#4dd0e1'; singleLabel = 'Avg Battery SoC'; singleUnit = '%'; }
+        else { singleColor = '#ff7043'; singleLabel = 'Avg Net Cost'; singleUnit = '£/h'; }
+      }
+
       let minV = 0, maxV = 10;
-      if (isEnergy) {
+      if (isSingleMetric) {
+        if (mode2d === 'soc') { minV = 0; maxV = 100; }
+        else {
+          minV = Math.min(0, ...singleVals) * 1.15;
+          maxV = Math.max(mode2d === 'cost' ? 0.05 : 0.2, ...singleVals) * 1.15;
+        }
+      } else if (isEnergy) {
         maxV = Math.max(100, ...rows.map((r) => Math.max(Number(r.solar_kwh || 0), Number(r.import_kwh || 0), Number(r.export_kwh || 0), Number(r.hp_kwh || 0)))) * 1.12;
       } else {
         const allB = rows.flatMap((r) => [Number(r.no_sys_gbp || 0), Number(r.pv_only_gbp || 0), Number(r.dumb_gbp || 0), Number(r.gridiq_gbp || 0)]);
         minV = Math.min(0, ...allB) * 1.12;
         maxV = Math.max(20, ...allB) * 1.12;
       }
-      const span = Math.max(1, maxV - minV);
+      const span = Math.max(1e-4, maxV - minV);
       const yFor = (v) => padT + (1 - (v - minV) / span) * plotH;
       const zeroY = yFor(0);
 
       const gridSvg = Array.from({ length: 5 }, (_, i) => {
         const val = minV + (span * i) / 4;
         const y = yFor(val);
-        const lbl = isEnergy ? `${Math.round(val)}` : (val < 0 ? `-£${Math.abs(val).toFixed(0)}` : `£${val.toFixed(0)}`);
-        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${Math.abs(val) < 0.5 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.09)'}" stroke-width="1" stroke-dasharray="${Math.abs(val) < 0.5 ? '' : '3 3'}" /><text x="${padL - 5}" y="${(y + 3).toFixed(1)}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="end">${lbl}</text>`;
+        let lbl = '';
+        if (mode2d === 'soc') lbl = `${Math.round(val)}%`;
+        else if (mode2d === 'surplus') lbl = `${val.toFixed(1)}kW`;
+        else if (mode2d === 'cost') lbl = val < -0.004 ? `-£${Math.abs(val).toFixed(2)}` : `£${val.toFixed(2)}`;
+        else if (isEnergy) lbl = `${Math.round(val)}`;
+        else lbl = val < -0.5 ? `-£${Math.abs(val).toFixed(0)}` : `£${val.toFixed(0)}`;
+        const isZero = Math.abs(val) < (mode2d === 'cost' ? 0.005 : 0.5);
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${isZero ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.09)'}" stroke-width="1" stroke-dasharray="${isZero ? '' : '3 3'}" /><text x="${padL - 5}" y="${(y + 3).toFixed(1)}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="end">${lbl}</text>`;
       }).join('');
 
-      const series = isEnergy
-        ? [
-            { k: 'solar_kwh', col: '#ffd54f', lbl: 'Solar kWh' },
-            { k: 'import_kwh', col: '#ff7043', lbl: 'Import kWh' },
-            { k: 'export_kwh', col: '#b388ff', lbl: 'Export kWh' },
-            { k: 'hp_kwh', col: '#4dd0e1', lbl: 'HP kWh' },
-          ]
-        : [
-            { k: 'no_sys_gbp', col: 'rgba(239, 83, 80, 0.72)', lbl: 'No System' },
-            { k: 'pv_only_gbp', col: 'rgba(255, 213, 79, 0.76)', lbl: 'PV Only' },
-            { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Dumb Timer' },
-            { k: 'gridiq_gbp', col: '#69f0ae', lbl: 'GridIQ' },
-          ];
-
-      const bw = Math.max(3, (slotW * 0.78) / series.length);
-      const barsSvg = rows.map((r, mi) => {
-        const xBase = padL + mi * slotW + slotW * 0.11;
-        const rects = series.map((s, si) => {
-          const val = Number(r[s.k] || 0);
-          const x = xBase + si * bw;
+      let barsSvg = '';
+      let capLeft = '';
+      let capRight = '';
+      if (isSingleMetric) {
+        const bw = Math.max(12, slotW * 0.62);
+        barsSvg = rows.map((r, mi) => {
+          const val = Number(singleVals[mi] || 0);
+          const cx = padL + (mi + 0.5) * slotW;
           const yVal = yFor(val);
           const topY = val >= 0 ? yVal : zeroY;
-          const bh = Math.max(1.5, Math.abs(zeroY - yVal));
-          const tip = isEnergy ? `${r.label} ${s.lbl}: ${Math.round(val)} kWh` : `${r.label} ${s.lbl}: ${this._fmtGbp(val)}`;
-          return `<rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${Math.max(2, bw - 1).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${s.col}"><title>${this._escHtml(tip)}</title></rect>`;
+          const bh = Math.max(2, Math.abs(zeroY - yVal));
+          const col = mode2d === 'cost' ? (val < 0 ? '#69f0ae' : '#ff7043') : (mode2d === 'surplus' ? (val < 0 ? '#7986cb' : '#ffd54f') : singleColor);
+          const valTxt = mode2d === 'cost' ? this._fmtGbp(val) : `${val.toFixed(mode2d === 'soc' ? 0 : 2)}${singleUnit}`;
+          return `<rect x="${(cx - bw / 2).toFixed(1)}" y="${topY.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${col}"><title>${this._escHtml(`${r.label} ${singleLabel}: ${valTxt}`)}</title></rect><text x="${cx.toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="8.8" text-anchor="middle">${this._escHtml(r.label)}</text>`;
         }).join('');
-        const lbl = `<text x="${(padL + (mi + 0.5) * slotW).toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="8.8" text-anchor="middle">${this._escHtml(r.label)}</text>`;
-        return rects + lbl;
-      }).join('');
+        capLeft = `<span style="color:${singleColor}">■</span> ${singleLabel} (${singleUnit})`;
+        capRight = mode2d === 'cost' ? 'Below £0 = net export profit' : (mode2d === 'surplus' ? 'Above 0 = PV surplus · Below 0 = net demand' : 'Monthly mean battery SoC');
+      } else {
+        const series = isEnergy
+          ? [
+              { k: 'solar_kwh', col: '#ffd54f', lbl: 'Solar kWh' },
+              { k: 'import_kwh', col: '#ff7043', lbl: 'Import kWh' },
+              { k: 'export_kwh', col: '#b388ff', lbl: 'Export kWh' },
+              { k: 'hp_kwh', col: '#4dd0e1', lbl: 'HP kWh' },
+            ]
+          : [
+              { k: 'no_sys_gbp', col: 'rgba(239, 83, 80, 0.72)', lbl: 'No System' },
+              { k: 'pv_only_gbp', col: 'rgba(255, 213, 79, 0.76)', lbl: 'PV Only' },
+              { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Dumb Timer' },
+              { k: 'gridiq_gbp', col: '#69f0ae', lbl: 'GridIQ' },
+            ];
+        const bw = Math.max(3, (slotW * 0.78) / series.length);
+        barsSvg = rows.map((r, mi) => {
+          const xBase = padL + mi * slotW + slotW * 0.11;
+          const rects = series.map((s, si) => {
+            const val = Number(r[s.k] || 0);
+            const x = xBase + si * bw;
+            const yVal = yFor(val);
+            const topY = val >= 0 ? yVal : zeroY;
+            const bh = Math.max(1.5, Math.abs(zeroY - yVal));
+            const tip = isEnergy ? `${r.label} ${s.lbl}: ${Math.round(val)} kWh` : `${r.label} ${s.lbl}: ${this._fmtGbp(val)}`;
+            return `<rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${Math.max(2, bw - 1).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${s.col}"><title>${this._escHtml(tip)}</title></rect>`;
+          }).join('');
+          const lbl = `<text x="${(padL + (mi + 0.5) * slotW).toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="8.8" text-anchor="middle">${this._escHtml(r.label)}</text>`;
+          return rects + lbl;
+        }).join('');
+        capLeft = series.map((s) => `<span style="color:${s.col}">■</span> ${s.lbl}`).join(' · ');
+        capRight = isEnergy ? 'Monthly totals (kWh)' : 'Monthly net bill incl. standing charge (below £0 = profit)';
+      }
 
       return `
         <div class="surf-wrap" style="cursor:default;">
@@ -4500,8 +4551,8 @@ export function registerEnergyCard(shared) {
             ${gridSvg}${barsSvg}
           </svg>
           <div class="surf-caption" style="flex-wrap:wrap;gap:8px;">
-            <span>${series.map((s) => `<span style="color:${s.col}">■</span> ${s.lbl}`).join(' · ')}</span>
-            <span>${isEnergy ? 'Monthly totals (kWh)' : 'Monthly net bill incl. standing charge (below £0 = profit)'}</span>
+            <span>${capLeft}</span>
+            <span>${capRight}</span>
           </div>
         </div>
       `;
@@ -4632,24 +4683,51 @@ export function registerEnergyCard(shared) {
 
       let curveSvg = '';
       if (series.length) {
-        const W = 500, H = 155, padL = 48, padR = 12, padT = 14, padB = 24;
+        const W = 500, H = 170, padL = 52, padR = 14, padT = 16, padB = 26;
         const plotW = W - padL - padR, plotH = H - padT - padB;
-        const vals = series.map((r) => Number(r.cumulative_gbp || 0));
-        const minC = Math.min(-Number(pb.system_cost_gbp || 0), 0, ...vals) * 1.08;
-        const maxC = Math.max(200, ...vals) * 1.08;
+        const capCost = Math.max(0, Number(pb.system_cost_gbp || 0));
+        // Prepend Year 0 (-system_cost) so the payback trajectory visibly starts at initial outlay
+        const pts = [{ year: 0, savings_gbp: 0, cumulative_gbp: -capCost, soh_pct: 100.0 }, ...series];
+        const vals = pts.map((r) => Number(r.cumulative_gbp || 0));
+        const minC = Math.min(-capCost, 0, ...vals) * 1.08;
+        const maxC = Math.max(500, ...vals) * 1.08;
         const span = Math.max(10, maxC - minC);
-        const xFor = (i) => padL + (i / Math.max(1, series.length - 1)) * plotW;
+        const xFor = (yr) => padL + (yr / Math.max(1, pts.length - 1)) * plotW;
         const yFor = (v) => padT + (1 - (v - minC) / span) * plotH;
         const zY = yFor(0);
-        const path = series.map((r, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}`).join(' ');
-        const ticks = [0, 4, 9, 14].filter((i) => i < series.length).map((i) => `<text x="${xFor(i).toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="middle">Yr ${series[i].year}</text>`).join('');
+        const fmtK = (v) => {
+          const av = Math.abs(v);
+          const s = av >= 1000 ? `£${(av / 1000).toFixed(av >= 10000 ? 0 : 1)}k` : `£${Math.round(av)}`;
+          return v < -0.5 ? `-${s}` : s;
+        };
+        const segs = [];
+        for (let i = 1; i < pts.length; i++) {
+          const p0 = pts[i - 1], p1 = pts[i];
+          const v0 = Number(p0.cumulative_gbp), v1 = Number(p1.cumulative_gbp);
+          const x0 = xFor(p0.year), y0 = yFor(v0), x1 = xFor(p1.year), y1 = yFor(v1);
+          if (v0 < 0 && v1 > 0) {
+            const frac = (-v0) / (v1 - v0);
+            const xm = x0 + frac * (x1 - x0);
+            segs.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${xm.toFixed(1)}" y2="${zY.toFixed(1)}" stroke="#ef5350" stroke-width="2.2" stroke-linecap="round" />`);
+            segs.push(`<line x1="${xm.toFixed(1)}" y1="${zY.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="#69f0ae" stroke-width="2.2" stroke-linecap="round" />`);
+          } else {
+            segs.push(`<line x1="${x0.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${x1.toFixed(1)}" y2="${y1.toFixed(1)}" stroke="${v1 >= 0 ? '#69f0ae' : '#ef5350'}" stroke-width="2.2" stroke-linecap="round" />`);
+          }
+        }
+        const beYr = pb.payback_years != null ? Number(pb.payback_years) : null;
+        const beSvg = beYr != null && beYr > 0 && beYr <= 15
+          ? `<circle cx="${xFor(beYr).toFixed(1)}" cy="${zY.toFixed(1)}" r="4.5" fill="#ffd54f" stroke="#111318" stroke-width="1.4"><title>Break-even: ${beYr.toFixed(1)} yrs</title></circle><text x="${(xFor(beYr) + 7).toFixed(1)}" y="${(zY - 6).toFixed(1)}" fill="#ffe082" font-size="8.5" font-weight="700">${beYr.toFixed(1)}y break-even</text>`
+          : '';
+        const yTicks = [minC / 1.08, 0, maxC / 1.08].filter((v, idx, arr) => idx === 1 || Math.abs(v) > 250 || arr.length < 3);
+        const yTickSvg = yTicks.map((tv) => `<line x1="${padL}" y1="${yFor(tv).toFixed(1)}" x2="${W - padR}" y2="${yFor(tv).toFixed(1)}" stroke="${tv === 0 ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.09)'}" stroke-width="1" stroke-dasharray="${tv === 0 ? '3 2' : '2 3'}" /><text x="${padL - 6}" y="${(yFor(tv) + 3).toFixed(1)}" fill="${tv === 0 ? '#fff' : 'rgba(255,255,255,0.58)'}" font-size="8.5" text-anchor="end">${fmtK(tv)}</text>`).join('');
+        const xTicks = [0, 5, 10, 15].map((yr) => `<text x="${xFor(yr).toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="middle">Yr ${yr}</text>`).join('');
         curveSvg = `
           <svg viewBox="0 0 ${W} ${H}" class="surf-svg" style="margin-top:10px;" aria-label="15-Year Cumulative Cashflow">
-            <line x1="${padL}" y1="${zY.toFixed(1)}" x2="${W - padR}" y2="${zY.toFixed(1)}" stroke="rgba(255,255,255,0.34)" stroke-width="1" stroke-dasharray="3 2" />
-            <text x="${padL - 5}" y="${(zY + 3).toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="8.5" text-anchor="end">£0</text>
-            <path d="${path}" fill="none" stroke="#69f0ae" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-            ${series.map((r, i) => `<circle cx="${xFor(i).toFixed(1)}" cy="${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}" r="2.8" fill="#69f0ae"><title>Year ${r.year}: £${Number(r.savings_gbp).toLocaleString()} saved · Cumulative £${Number(r.cumulative_gbp).toLocaleString()} · SoH ${r.soh_pct}%</title></circle>`).join('')}
-            ${ticks}
+            ${yTickSvg}
+            ${segs.join('')}
+            ${pts.map((r) => `<circle cx="${xFor(r.year).toFixed(1)}" cy="${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}" r="${r.year === 0 ? '3.2' : '2.4'}" fill="${Number(r.cumulative_gbp) >= 0 ? '#69f0ae' : '#ef5350'}"><title>Year ${r.year}: ${r.year === 0 ? `Initial outlay -£${Math.round(capCost).toLocaleString()}` : `£${Number(r.savings_gbp).toLocaleString()} saved · Cumulative ${this._fmtGbp(r.cumulative_gbp)} · SoH ${r.soh_pct}%`}</title></circle>`).join('')}
+            ${beSvg}
+            ${xTicks}
           </svg>
         `;
       }
@@ -4666,7 +4744,7 @@ export function registerEnergyCard(shared) {
           `).join('')}
           ${curveSvg}
           <div class="surf-caption" style="margin-top:6px;">
-            <span>15-Yr Degradation-Adjusted Net: <strong>£${Number(pb.year15_net_gbp || 0).toLocaleString()}</strong> (fade ~${Number(pb.annual_fade_pct || 1.1).toFixed(2)}%/yr · ${Number(pb.inflation_pct || 3).toFixed(1)}% elec inflation)</span>
+            <span>15-Yr Nominal Net (undiscounted): <strong>${this._fmtGbp(pb.year15_net_gbp || 0)}</strong> (fade ~${Number(pb.annual_fade_pct || 1.1).toFixed(2)}%/yr · ${Number(pb.inflation_pct || 3).toFixed(1)}% inflation · excl. inverter swap)</span>
             <span>Est. Year-10 Battery Health: <strong>${Number(pb.year10_soh_pct || 90).toFixed(1)}%</strong></span>
           </div>
         </div>
@@ -4698,7 +4776,7 @@ export function registerEnergyCard(shared) {
             </select>
           </div>
           <div class="ctrl-box" data-tip="Typical weekly EV charging energy added to off-peak slots (smart) vs peak average (no-system baseline)."><div class="slider-top"><span class="ctrl-label">Weekly EV Charge</span><span class="slider-val blue">${Number(opts.weekly_ev_kwh).toFixed(0)} kWh/wk</span></div><input type="range" min="0" max="250" step="10" value="${opts.weekly_ev_kwh}" data-ann-field="weekly_ev_kwh" data-ann-type="float" /></div>
-          <div class="ctrl-box" data-tip="Optional total installed system or battery upgrade cost (£) for 15-year degradation-adjusted payback calculation."><div class="slider-top"><span class="ctrl-label">System / Upgrade Cost</span><span class="slider-val amber">£${Number(opts.system_cost_gbp).toLocaleString()}</span></div><input type="range" min="0" max="30000" step="250" value="${opts.system_cost_gbp}" data-ann-field="system_cost_gbp" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Optional total installed system or battery upgrade cost (£) for 15-year degradation-adjusted payback calculation."><div class="slider-top"><span class="ctrl-label">System / Upgrade Cost</span><span class="slider-val amber">£${Number(opts.system_cost_gbp).toLocaleString()}</span></div><input type="range" min="0" max="60000" step="250" value="${opts.system_cost_gbp}" data-ann-field="system_cost_gbp" data-ann-type="float" /></div>
           <div class="ctrl-box" data-tip="Assumed annual electricity price inflation for the 15-year cashflow curve."><div class="slider-top"><span class="ctrl-label">Elec. Price Inflation</span><span class="slider-val cyan">${Number(opts.inflation_pct).toFixed(1)}%/yr</span></div><input type="range" min="0" max="10" step="0.5" value="${opts.inflation_pct}" data-ann-field="inflation_pct" data-ann-type="float" /></div>
           <div class="ctrl-box" data-tip="Forecast-surprise haircut applied to GridIQ's optimisation bonus to show a conservative 'Realistic vs Ideal' savings band."><div class="slider-top"><span class="ctrl-label">Reality Haircut</span><span class="slider-val purple">${Number(opts.reality_haircut_pct).toFixed(0)}%</span></div><input type="range" min="0" max="20" step="1" value="${opts.reality_haircut_pct}" data-ann-field="reality_haircut_pct" data-ann-type="float" /></div>
           ${hasHp ? `<div class="toggle-card ${opts.include_heat_pump ? 'on-green' : ''}" data-ann-bool="include_heat_pump" data-tip="Includes your calibrated heat pump HTC/gamma model, EN 14511 COP curve &amp; daily DHW demand across every month."><div><div class="ctrl-title">Include Heat Pump &amp; DHW</div><div class="ctrl-sub">${opts.include_heat_pump ? 'Seasonal HTC/COP modelled' : 'House load + EV only'}</div></div><div class="switch ${opts.include_heat_pump ? 'checked' : ''}"></div></div>` : ''}
@@ -4762,10 +4840,13 @@ export function registerEnergyCard(shared) {
               </div>
               <div class="seg-group">
                 ${view === '2d' ? `
-                  <button type="button" class="seg-btn ${this._ann2dMode === 'bills' ? 'active' : ''}" data-ann-2d="bills">Bills (£)</button>
-                  <button type="button" class="seg-btn ${this._ann2dMode === 'energy' ? 'active' : ''}" data-ann-2d="energy">Energy (kWh)</button>
+                  <button type="button" class="seg-btn ${(this._ann2dMode || 'bills') === 'bills' ? 'active' : ''}" data-ann-2d="bills">Bills</button>
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'energy' ? 'active' : ''}" data-ann-2d="energy">Energy</button>
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'cost' ? 'active' : ''}" data-ann-2d="cost">£/h</button>
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'surplus' ? 'active' : ''}" data-ann-2d="surplus">Surplus</button>
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'soc' ? 'active' : ''}" data-ann-2d="soc">SoC%</button>
                 ` : (view === '3d' ? `
-                  <button type="button" class="seg-btn ${this._ann3dMetric === 'cost' ? 'active' : ''}" data-ann-3d="cost">£/h</button>
+                  <button type="button" class="seg-btn ${(this._ann3dMetric || 'cost') === 'cost' ? 'active' : ''}" data-ann-3d="cost">£/h</button>
                   <button type="button" class="seg-btn ${this._ann3dMetric === 'surplus' ? 'active' : ''}" data-ann-3d="surplus">Surplus</button>
                   <button type="button" class="seg-btn ${this._ann3dMetric === 'soc' ? 'active' : ''}" data-ann-3d="soc">SoC%</button>
                   <button type="button" class="seg-btn" data-ann-reset>Reset</button>
@@ -4819,7 +4900,7 @@ export function registerEnergyCard(shared) {
               <div class="ann-season-card ${s.is_current_season ? 'cur' : ''}">
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                   <strong style="font-size:12px;">${this._escHtml(s.season)}${s.is_current_season ? ' · Now' : ''}</strong>
-                  <span style="font-size:10px;color:#4dd0e1;">${Number(s.season_uplift_gbp || 0) >= 0 ? '+' : ''}£${Math.round(Number(s.season_uplift_gbp || 0))}/qtr</span>
+                  <span style="font-size:10px;color:${Number(s.season_uplift_gbp || 0) >= 0 ? '#4dd0e1' : '#ffab91'};">${Number(s.season_uplift_gbp || 0) >= 0 ? `+£${Math.round(Number(s.season_uplift_gbp || 0))}` : `-£${Math.abs(Math.round(Number(s.season_uplift_gbp || 0)))}`}/qtr</span>
                 </div>
                 <div style="font-size:10.5px;color:rgba(255,255,255,0.62);margin:2px 0 5px;">${this._escHtml(s.desc)} · ${this._escHtml(s.anchor_date)}</div>
                 <div style="font-size:11.5px;font-weight:700;color:#69f0ae;">${this._escHtml(s.profile)}</div>
@@ -8071,12 +8152,12 @@ export function registerEnergyCard(shared) {
         this._render();
       }));
       bodyEl.querySelectorAll('[data-ann-2d]').forEach((btn) => btn.addEventListener('click', () => {
-        this._ann2dMode = btn.dataset.ann2d;
+        this._ann2dMode = btn.getAttribute('data-ann-2d') || 'bills';
         this._lastWatchedSig = '';
         this._render();
       }));
       bodyEl.querySelectorAll('[data-ann-3d]').forEach((btn) => btn.addEventListener('click', () => {
-        this._ann3dMetric = btn.dataset.ann3d;
+        this._ann3dMetric = btn.getAttribute('data-ann-3d') || 'cost';
         this._lastWatchedSig = '';
         this._render();
       }));
