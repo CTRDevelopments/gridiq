@@ -31,9 +31,9 @@
   * **`Recent Changes` (2D):** Diverging percentage-point delta bars anchored flush to an explicit `0%` baseline with clean rounded `%` ticks.
 * **`Auto (Risk-Blended)` Solcast Selection:** Dynamically blends Solcast `P10`, `P50`, and `P90` bands based on forecast spread.
 
-| 3D Sky Obstruction Map | Shading Profile & Recent Changes |
+| 3D Sky Obstruction Map | Shading Profile (2D) |
 |---|---|
-| ![Solar 3D Sky Map](docs/images/solar-3d-sky-map.png) | ![Solar Damping](docs/images/solar-damping.png) |
+| ![Solar 3D Sky Map](docs/images/solar-damping.png) | ![Solar Shading Profile](docs/images/solar-shading-profile.png) |
 
 ### 3. Smart Household Load Learning & 3D Load Surface
 * **35-Day Weekday / Weekend Split:** Maintains rolling residual household load history with a 14-day exponential recency half-life and symmetric outlier rejection (automatically discarding away-from-home days and freak one-off spikes).
@@ -67,9 +67,17 @@ Located inside collapsible accordions on the **Rates** tab:
 * **Mode 2 — `Auto-Optimize KPI`:** 2-stage coordinate descent search exploring **Max Grid Charge SoC (`80–100%`)**, **End-of-Day Min SoC (`10–30%`)**, **Solar Estimate**, **Off-Peak Mode**, **Peak Top-Up**, and **Minimum Profit Margin** with **open-loop P10 cloud stress replay** and a **`Strategy Risk-Profit Appetite`** slider (`0% Protective` → `100% Profit-First`). Battery chemistry and hardware parameters (`high_soc_dwell_penalty`, `battery_wear_cost`, efficiencies, DNO limits) stay strictly frozen. Optional **`Daily Auto-Optimize (16:15)`** switch (default **OFF**).
 * **Mode 3 — `12-Month ROI`:** Trailing 12-month simulation using cached **Open-Meteo** hourly weather and regional **Octopus Agile** half-hourly rates (`Fast 48 sample days` or `Full Year 365 days`). Evaluates 4 counterfactuals (*No PV/No Battery*, *PV Only*, *Dumb Timer*, *GridIQ*), **15-year degradation-adjusted payback** (LFP/NMC fade + electricity inflation `%`), **Reality Band** forecast-error haircut, **Value-Stream Breakdown**, drag-to-orbit **`3D Terrain` (`Month × Hour`)**, **Saved Run Comparison** (up to 5 runs), **`4-Season Playbook`**, and **`Tariff Tournament & Sizing`**.
 
-| What-If & Auto-Optimize KPI | 12-Month ROI & 3D Terrain | 4-Season Playbook & Tournament |
-|---|---|---|
-| ![What-If Unified Results](docs/images/whatif-unified-results.png) | ![Annual ROI 3D Terrain](docs/images/annual-roi-3d-terrain.png) | ![Annual Playbook Tournament](docs/images/annual-playbook-tournament.png) |
+| Mode 1 — What-If Sandbox | Mode 2 — Auto-Optimize KPI |
+|---|---|
+| ![What-If Sandbox](docs/images/whatif-sandbox.png) | ![Auto-Optimize KPI](docs/images/whatif-auto-optimize.png) |
+
+| 12-Month ROI (2D Monthly) | 12-Month ROI (3D Terrain) |
+|---|---|
+| ![Annual ROI 2D](docs/images/annual-roi-2d.png) | ![Annual ROI 3D](docs/images/annual-roi-3d.png) |
+
+| Payback & 4-Season Playbook | Tariff Tournament & Sizing |
+|---|---|
+| ![Payback & 4-Season Playbook](docs/images/annual-payback-playbook-seasonal.png) | ![Tariff Tournament & Sizing](docs/images/annual-payback-playbook-tariff-tournament.png) |
 
 ### 7. Safety & Crash-Proof Persistence
 * **Two-Step Inline Confirmation:** Switching to `Live` mode, pushing hardware overrides, or applying What-If / Optimizer recommendations always requires explicit inline confirmation.
@@ -98,7 +106,7 @@ Located inside collapsible accordions on the **Rates** tab:
 
 ## Installation & Initial Setup
 
-1. **MarketPlace:** Add this repository as a custom integration in MarketPlace (**Integrations → ⋮ → Custom repositories → Integration**).
+1. **HACS:** Add this repository as a custom integration in HACS (**Integrations → ⋮ → Custom repositories → Integration**).
 2. **Download & Restart:** Install **GridIQ Energy Controller** (select **`dev`** branch for `v0.8.0-beta.x` pre-releases, or `main` for stable `v0.7.4`) and restart Home Assistant.
 3. **Add Integration:** Go to **Settings → Devices & Services → Add Integration → GridIQ Energy Controller**.
 4. **Configure Hub:** Use the step-by-step configuration hub to map your inverter, battery, tariffs, solar forecast, EV charger, and optional heat pump.
@@ -123,4 +131,3 @@ Located inside collapsible accordions on the **Rates** tab:
 ## Full Documentation
 
 * **[User Guide](docs/USER_GUIDE.md)** — Complete setup walkthrough, dashboard reference, What-If & 12-Month ROI methodology, multi-year LFP/NMC battery fade assumptions, safety invariants, and troubleshooting.
-* **[Screenshot Capture Checklist](docs/SCREENSHOT_CHECKLIST.md)** — Reference list of `docs/images/` captures for releases.
