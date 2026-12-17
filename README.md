@@ -83,6 +83,8 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Shadow Mode (Selectable & Auto-Enforced 7-Day Learning Guard):** Automatically keeps brand-new installs in read-only **Shadow Mode** (zero inverter writes, full 48h DP planning, Agenda & live *"would command"* previews) until **7 completed days** of weekday/weekend home usage history are learned (with an optional 2-step **Go Live Early** override for experienced users or seeded profiles), and can be toggled on/off anytime from **Controls → Master Control** or `switch.gridiq_shadow_mode`.
 - **Automated Safety Regression Suite:** Backed by **100 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
+![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
+
 ---
 
 ## Supported Hardware
@@ -130,6 +132,7 @@ For step-by-step setup, tuning, multi-year battery degradation assumptions, and 
 
 | View | Preview |
 |---|---|
+| **Shadow Mode (Read-Only Learning)** | ![Shadow Mode](docs/images/shadow-mode.png) |
 | **Timed Plan Overrides & Quick Presets** | ![Timed Plan Overrides](docs/images/plan-overrides.png) |
 | **48h Cross-Day DP Foresight** | ![48h DP Foresight](docs/images/dp-cross-day-foresight.png) |
 | **Agenda & Half-Hourly Schedule** | ![Agenda Schedule](docs/images/agenda-schedule.png) |

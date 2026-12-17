@@ -116,6 +116,8 @@ GridIQ includes a selectable **Shadow Mode** (`switch.gridiq_shadow_mode`, also 
 - **Go Live Early (2-Step Confirm):** Experienced users or migrators who want immediate hardware control before Day 7 can tap **Go Live Early** directly on the Live Shadow Mode banner and confirm.
 - **Safe Handback on Manual Shadow Mode:** Turning Shadow Mode ON manually from live control performs a clean one-shot restore of your saved inverter baseline before halting further writes.
 
+![GridIQ Shadow Mode Banner](images/shadow-mode.png)
+
 #### Timed Plan Overrides & Quick Presets (Live & Agenda Tabs)
 Below the **System Control Mode** buttons on the **Live** tab sits a collapsible **`Quick Plan Overrides (Timed)`** drawer. Every preset is stored in `.storage/gridiq_data` (`active_plan_override`) so it survives Home Assistant restarts, displays a live amber/cyan countdown banner with a one-tap **`Cancel Override`** button on both the **Live** and **Agenda** tabs, and automatically reverts to normal **`Auto`** optimization on expiry—without modifying any of your saved sliders or switches:
 
@@ -289,7 +291,7 @@ Under **Controls → Household Load Learning**, GridIQ models your **residual ho
   - **3D Surface (`Hour 00–23` × `Outdoor Temp <0° → ≥20°C` → `Load kW`):** Drag the mesh to orbit, switch between **Weekday** and **Weekend** surfaces, or click **Reset**. Solid white borders denote observed `(temp, hour)` quads; dashed borders denote thermally extrapolated cells; the glowing amber pin marks your current hour, outdoor temperature, and predicted kW.
   - **2D Curves:** Overlays **Weekday** (cyan), **Weekend** (violet), **Today's Active Forecast** (amber dashed), and **Today's Actuals** (green hourly bars).
 - **Controls Inside the Accordion:**
-  - **Smart Load Forecaster** (Switch, default `ON` — switch OFF for shadow mode / legacy flat rolling average).
+  - **Smart Load Forecaster** (Switch, default `ON` — switch OFF for preview / read-only mode using the legacy flat rolling average).
   - **Load Forecast Scaling** (`80%–130%`, step `5%`, default `100%` — apply a manual buffer or away-mode reduction without altering learned history).
   - **Live Load Drift Cap** (`0%–40%`, step `5%`, default `25%` — set to `0%` to disable intraday drift).
 
@@ -299,7 +301,7 @@ Under **Controls → Household Load Learning**, GridIQ models your **residual ho
 
 ## 8. Battery Health, 7×6 Rate Curves & Pack Thermal Learner
 
-Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles for **Learned Usable Capacity**, **Learned Round-Trip Efficiency**, and the **Apply Learned Battery Stats** toggle (off = Shadow Mode read-only; on = feeds learned capacity, split efficiencies, and 7×6 curves into the planner and 48h DP solver), followed by the **Battery Learning Logbook & 3D Rate Curves** drawer:
+Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles for **Learned Usable Capacity**, **Learned Round-Trip Efficiency**, and the **Apply Learned Battery Stats** toggle (off = preview / read-only; on = feeds learned capacity, split efficiencies, and 7×6 curves into the planner and 48h DP solver), followed by the **Battery Learning Logbook & 3D Rate Curves** drawer:
 
 ![GridIQ 3D Battery Rate Surface](images/battery-learning-3d.png)
 
