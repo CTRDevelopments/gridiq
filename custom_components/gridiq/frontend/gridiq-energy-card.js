@@ -127,6 +127,25 @@ export function registerEnergyCard(shared) {
       this._optConfirmApply = false;
       this._optApplyStatus = '';
 
+      // 12-Month Annual What-If & ROI Simulator state (v0.8.0-beta.16)
+      this._annOpts = null;
+      this._annResult = null;
+      this._annPlaybook = null;
+      this._annTournament = null;
+      this._annSavedRuns = null;
+      this._annRunning = false;
+      this._annActiveTask = ''; // 'annual' | 'playbook' | 'tournament'
+      this._annProgress = { pct: 0, done: 0, total: 1, stage: '', task: '' };
+      this._annPollTimer = null;
+      this._annView = '2d'; // '2d' | '3d' | 'payback'
+      this._ann2dMode = 'bills'; // 'bills' | 'energy'
+      this._ann3dMetric = 'cost'; // 'cost' | 'surplus' | 'soc'
+      this._annYaw = -0.62;
+      this._annPitch = 0.50;
+      this._annSaveLabel = '';
+      this._annStatus = '';
+      this._annPbConfirm = false;
+
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
       this._tariffPlansFetching = false;
@@ -520,7 +539,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}|rs:${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}`,
+          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}|rs:${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}|an:${this._annRunning ? 1 : 0}:${this._annActiveTask}:${this._annView}:${this._ann2dMode}:${this._ann3dMetric}:${this._annPbConfirm ? 1 : 0}:${this._annYaw.toFixed(2)}:${this._annPitch.toFixed(2)}`,
         };
       }
 
@@ -1140,6 +1159,107 @@ export function registerEnergyCard(shared) {
         margin-top: 10px;
         cursor: default;
       }
+
+      /* 12-Month Annual ROI, Playbook & Tournament Styles */
+      .ann-subpanel {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .ann-subhead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 8px;
+      }
+      .ann-subtitle {
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        color: #f1f3f5;
+      }
+      .ann-tbl-wrap {
+        width: 100%;
+        overflow-x: auto;
+      }
+      .ann-tbl {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 11px;
+      }
+      .ann-tbl th {
+        text-align: left;
+        padding: 5px 7px;
+        font-size: 9.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: rgba(255, 255, 255, 0.56);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+        white-space: nowrap;
+      }
+      .ann-tbl td {
+        padding: 6px 7px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        white-space: nowrap;
+      }
+      .ann-tbl tr.ann-row-hi {
+        background: rgba(0, 229, 255, 0.08);
+      }
+      .ann-del-btn {
+        background: transparent;
+        border: 1px solid rgba(239, 83, 80, 0.35);
+        color: #ef9a9a;
+        border-radius: 5px;
+        padding: 2px 6px;
+        font-size: 10px;
+        cursor: pointer;
+      }
+      .ann-season-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 8px;
+      }
+      .ann-season-card {
+        padding: 9px 10px;
+        border-radius: 9px;
+        background: rgba(0, 0, 0, 0.22);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .ann-season-card.cur {
+        border-color: rgba(77, 208, 225, 0.52);
+        background: rgba(0, 188, 212, 0.08);
+      }
+      .ann-vs-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 5px 0;
+        font-size: 11px;
+      }
+      .ann-vs-lbl { width: 155px; flex-shrink: 0; color: rgba(255, 255, 255, 0.78); }
+      .ann-vs-track {
+        flex: 1;
+        height: 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .ann-vs-fill { height: 100%; border-radius: 999px; }
+      .ann-vs-val { width: 68px; text-align: right; font-weight: 700; flex-shrink: 0; }
+      .ann-save-inp {
+        background: rgba(0, 0, 0, 0.28);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 7px;
+        color: #f1f3f5;
+        padding: 5px 8px;
+        font-size: 11px;
+        width: 170px;
+      }
+
       .wi-brain-card:hover {
         transform: none;
         border-color: rgba(255, 255, 255, 0.09);
@@ -4178,6 +4298,609 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+
+    _getAnnualState() {
+      const wsAnn = (this._wsMeta && this._wsMeta.annual_state) || {};
+      const hasLast = (o) => Boolean(o && typeof o === 'object' && Object.keys(o).length > 0);
+      return {
+        sim: this._annResult || (hasLast(wsAnn.last_simulation) ? wsAnn.last_simulation : null),
+        playbook: this._annPlaybook || (hasLast(wsAnn.last_playbook) ? wsAnn.last_playbook : null),
+        tournament: this._annTournament || (hasLast(wsAnn.last_tournament) ? wsAnn.last_tournament : null),
+        savedRuns: Array.isArray(this._annSavedRuns)
+          ? this._annSavedRuns
+          : (Array.isArray(wsAnn.saved_runs) ? wsAnn.saved_runs : []),
+        defaults: wsAnn.defaults || {
+          sample_mode: 'fast',
+          weekly_ev_kwh: 60,
+          include_heat_pump: Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump),
+          system_cost_gbp: 0,
+          inflation_pct: 3,
+          reality_haircut_pct: 8,
+        },
+        cacheSummary: wsAnn.cache_summary || {},
+      };
+    }
+
+    _ensureAnnualOpts() {
+      if (!this._annOpts) {
+        const d = this._getAnnualState().defaults;
+        this._annOpts = {
+          sample_mode: d.sample_mode || 'fast',
+          weekly_ev_kwh: Number(d.weekly_ev_kwh ?? 60),
+          include_heat_pump: Boolean(d.include_heat_pump),
+          system_cost_gbp: Number(d.system_cost_gbp ?? 0),
+          inflation_pct: Number(d.inflation_pct ?? 3),
+          reality_haircut_pct: Number(d.reality_haircut_pct ?? 8),
+        };
+      }
+      return this._annOpts;
+    }
+
+    _updateAnnProgressDom() {
+      const el = this.shadowRoot && this.shadowRoot.querySelector('[data-ann-progress-txt]');
+      if (!el) return;
+      const p = this._annProgress || {};
+      const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
+      const detail = p.stage ? ` · ${p.stage}` : '';
+      el.textContent = `${pct}% complete${detail}`;
+    }
+
+    async _runAnnualTask(task, wsType, payload = {}) {
+      if (!this._hass || !this._nativeMode || this._annRunning) return;
+      this._annRunning = true;
+      this._annActiveTask = task;
+      this._annStatus = '';
+      this._annPbConfirm = false;
+      this._annProgress = { pct: 3, done: 0, total: 1, stage: 'Starting…', task };
+      this._lastWatchedSig = '';
+      this._render();
+
+      const poll = async () => {
+        if (!this._annRunning || !this._hass) return;
+        try {
+          const pMsg = { type: 'gridiq/get_annual_progress' };
+          if (this._wsMeta && this._wsMeta.entry_id) pMsg.entry_id = this._wsMeta.entry_id;
+          const pRes = await this._hass.callWS(pMsg);
+          if (pRes && typeof pRes === 'object' && this._annRunning) {
+            const curPct = Number((this._annProgress && this._annProgress.pct) || 0);
+            const nextPct = Number(pRes.pct || 0);
+            this._annProgress = {
+              pct: Math.max(curPct, Math.min(99, nextPct)),
+              done: Number(pRes.done || 0),
+              total: Number(pRes.total || 1),
+              stage: String(pRes.stage || ''),
+              task: String(pRes.task || task),
+            };
+            this._updateAnnProgressDom();
+          }
+        } catch (_) {
+          const curPct = Number((this._annProgress && this._annProgress.pct) || 4);
+          const step = curPct < 75 ? 4 : (curPct < 92 ? 2 : 1);
+          this._annProgress.pct = Math.min(97, curPct + step);
+          this._updateAnnProgressDom();
+        }
+      };
+
+      if (this._annPollTimer) clearInterval(this._annPollTimer);
+      this._annPollTimer = setInterval(poll, 250);
+
+      try {
+        const msg = { type: wsType, ...payload };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          if (task === 'annual') this._annResult = res;
+          else if (task === 'playbook') this._annPlaybook = res;
+          else if (task === 'tournament') this._annTournament = res;
+        }
+      } catch (e) {
+        this._annStatus = `Annual simulator error: ${e && e.message ? e.message : 'unavailable'}`;
+      } finally {
+        if (this._annPollTimer) {
+          clearInterval(this._annPollTimer);
+          this._annPollTimer = null;
+        }
+        this._annRunning = false;
+        this._annActiveTask = '';
+        this._annProgress = { pct: 100, done: 1, total: 1, stage: 'Complete', task };
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _saveAnnualRun() {
+      if (!this._hass || !this._nativeMode) return;
+      try {
+        const msg = { type: 'gridiq/save_annual_run', label: this._annSaveLabel || '' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && Array.isArray(res.saved_runs)) this._annSavedRuns = res.saved_runs;
+        this._annSaveLabel = '';
+        this._annStatus = 'Saved annual run snapshot for comparison.';
+      } catch (e) {
+        this._annStatus = `Save failed: ${e && e.message ? e.message : 'error'}`;
+      }
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    async _deleteAnnualRun(runId) {
+      if (!this._hass || !this._nativeMode || !runId) return;
+      try {
+        const msg = { type: 'gridiq/delete_annual_run', run_id: runId };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && Array.isArray(res.saved_runs)) this._annSavedRuns = res.saved_runs;
+      } catch (_) {}
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    _buildAnnual2DBarsSvg(sim) {
+      const rows = Array.isArray(sim && sim.monthly) ? sim.monthly : [];
+      if (!rows.length) return '<div class="ac-log-empty">Run the 12-Month Simulator to plot monthly totals.</div>';
+      const isEnergy = this._ann2dMode === 'energy';
+
+      const W = 520, H = 220, padL = 44, padR = 12, padT = 16, padB = 26;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const slotW = plotW / rows.length;
+
+      let minV = 0, maxV = 10;
+      if (isEnergy) {
+        maxV = Math.max(100, ...rows.map((r) => Math.max(Number(r.solar_kwh || 0), Number(r.import_kwh || 0), Number(r.export_kwh || 0), Number(r.hp_kwh || 0)))) * 1.12;
+      } else {
+        const allB = rows.flatMap((r) => [Number(r.no_sys_gbp || 0), Number(r.pv_only_gbp || 0), Number(r.dumb_gbp || 0), Number(r.gridiq_gbp || 0)]);
+        minV = Math.min(0, ...allB) * 1.12;
+        maxV = Math.max(20, ...allB) * 1.12;
+      }
+      const span = Math.max(1, maxV - minV);
+      const yFor = (v) => padT + (1 - (v - minV) / span) * plotH;
+      const zeroY = yFor(0);
+
+      const gridSvg = Array.from({ length: 5 }, (_, i) => {
+        const val = minV + (span * i) / 4;
+        const y = yFor(val);
+        const lbl = isEnergy ? `${Math.round(val)}` : (val < 0 ? `-£${Math.abs(val).toFixed(0)}` : `£${val.toFixed(0)}`);
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${Math.abs(val) < 0.5 ? 'rgba(255,255,255,0.34)' : 'rgba(255,255,255,0.09)'}" stroke-width="1" stroke-dasharray="${Math.abs(val) < 0.5 ? '' : '3 3'}" /><text x="${padL - 5}" y="${(y + 3).toFixed(1)}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="end">${lbl}</text>`;
+      }).join('');
+
+      const series = isEnergy
+        ? [
+            { k: 'solar_kwh', col: '#ffd54f', lbl: 'Solar kWh' },
+            { k: 'import_kwh', col: '#ff7043', lbl: 'Import kWh' },
+            { k: 'export_kwh', col: '#b388ff', lbl: 'Export kWh' },
+            { k: 'hp_kwh', col: '#4dd0e1', lbl: 'HP kWh' },
+          ]
+        : [
+            { k: 'no_sys_gbp', col: 'rgba(239, 83, 80, 0.72)', lbl: 'No System' },
+            { k: 'pv_only_gbp', col: 'rgba(255, 213, 79, 0.76)', lbl: 'PV Only' },
+            { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Dumb Timer' },
+            { k: 'gridiq_gbp', col: '#69f0ae', lbl: 'GridIQ' },
+          ];
+
+      const bw = Math.max(3, (slotW * 0.78) / series.length);
+      const barsSvg = rows.map((r, mi) => {
+        const xBase = padL + mi * slotW + slotW * 0.11;
+        const rects = series.map((s, si) => {
+          const val = Number(r[s.k] || 0);
+          const x = xBase + si * bw;
+          const yVal = yFor(val);
+          const topY = val >= 0 ? yVal : zeroY;
+          const bh = Math.max(1.5, Math.abs(zeroY - yVal));
+          const tip = isEnergy ? `${r.label} ${s.lbl}: ${Math.round(val)} kWh` : `${r.label} ${s.lbl}: ${this._fmtGbp(val)}`;
+          return `<rect x="${x.toFixed(1)}" y="${topY.toFixed(1)}" width="${Math.max(2, bw - 1).toFixed(1)}" height="${bh.toFixed(1)}" rx="1.5" fill="${s.col}"><title>${this._escHtml(tip)}</title></rect>`;
+        }).join('');
+        const lbl = `<text x="${(padL + (mi + 0.5) * slotW).toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.62)" font-size="8.8" text-anchor="middle">${this._escHtml(r.label)}</text>`;
+        return rects + lbl;
+      }).join('');
+
+      return `
+        <div class="surf-wrap" style="cursor:default;">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="12-Month Comparison Chart">
+            ${gridSvg}${barsSvg}
+          </svg>
+          <div class="surf-caption" style="flex-wrap:wrap;gap:8px;">
+            <span>${series.map((s) => `<span style="color:${s.col}">■</span> ${s.lbl}`).join(' · ')}</span>
+            <span>${isEnergy ? 'Monthly totals (kWh)' : 'Monthly net bill incl. standing charge (below £0 = profit)'}</span>
+          </div>
+        </div>
+      `;
+    }
+
+    _annualTerrainColor(norm, metric) {
+      const r = Math.max(0, Math.min(1, norm));
+      if (metric === 'cost') {
+        if (r < 0.5) {
+          const t = r / 0.5;
+          return `hsl(${Math.round(152 + t * 42)}, ${Math.round(72 - t * 18)}%, ${Math.round(44 - t * 12)}%)`;
+        }
+        const t = (r - 0.5) / 0.5;
+        return `hsl(${Math.round(42 - t * 36)}, ${Math.round(80 + t * 6)}%, ${Math.round(48 - t * 4)}%)`;
+      }
+      if (metric === 'surplus') {
+        if (r < 0.5) {
+          const t = r / 0.5;
+          return `hsl(${Math.round(235 - t * 50)}, ${Math.round(52 + t * 16)}%, ${Math.round(28 + t * 14)}%)`;
+        }
+        const t = (r - 0.5) / 0.5;
+        return `hsl(${Math.round(180 - t * 136)}, ${Math.round(78 + t * 12)}%, ${Math.round(44 + t * 10)}%)`;
+      }
+      return `hsl(${Math.round(215 - r * 72)}, ${Math.round(58 + r * 28)}%, ${Math.round(26 + r * 26)}%)`;
+    }
+
+    _buildAnnualTerrain3DSvg(sim, innerOnly = false) {
+      const t3d = (sim && sim.terrain_3d) || {};
+      const metric = this._ann3dMetric || 'cost';
+      const rawGrid = metric === 'surplus' ? t3d.surplus_grid : (metric === 'soc' ? t3d.soc_grid : t3d.cost_grid);
+      const months = t3d.months || ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      if (!Array.isArray(rawGrid) || rawGrid.length < 12) {
+        return '<div class="ac-log-empty">Run the 12-Month Simulator to build the 3D Annual Terrain.</div>';
+      }
+      const grid = rawGrid.map((row) => {
+        const out = [];
+        for (let b = 0; b < 12; b++) out.push(0.5 * (Number(row[b * 2] || 0) + Number(row[b * 2 + 1] || 0)));
+        return out;
+      });
+      const flat = grid.flat();
+      const minV = metric === 'soc' ? 0 : Math.min(...flat);
+      const maxV = metric === 'soc' ? 100 : Math.max(minV + 0.1, ...flat);
+      const span = Math.max(1e-4, maxV - minV);
+
+      const W = 480, H = 250, cx = W * 0.50, cy = H * 0.57, scale = 138;
+      const yaw = this._annYaw, pitch = this._annPitch;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.28;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return { px: cx + x1 * scale, py: cy - z2 * scale, depth: y2 };
+      };
+
+      const floorCorners = [project(-0.5, -0.5, 0), project(0.5, -0.5, 0), project(0.5, 0.5, 0), project(-0.5, 0.5, 0)];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+      const hrLbl = project(0.0, -0.65, 0);
+      const moLbl = project(-0.67, 0.0, 0);
+      const zLbl = project(-0.56, -0.56, 0.76);
+      const unitTxt = metric === 'cost' ? '£/h' : (metric === 'surplus' ? 'kW' : '% SoC');
+
+      const quads = [];
+      for (let m = 0; m < 11; m++) {
+        for (let b = 0; b < 11; b++) {
+          const vals = [grid[m][b], grid[m][b + 1], grid[m + 1][b + 1], grid[m + 1][b]];
+          const pts = [
+            [b / 11 - 0.5, m / 11 - 0.5, ((vals[0] - minV) / span) * 0.72],
+            [(b + 1) / 11 - 0.5, m / 11 - 0.5, ((vals[1] - minV) / span) * 0.72],
+            [(b + 1) / 11 - 0.5, (m + 1) / 11 - 0.5, ((vals[2] - minV) / span) * 0.72],
+            [b / 11 - 0.5, (m + 1) / 11 - 0.5, ((vals[3] - minV) / span) * 0.72],
+          ];
+          const proj = pts.map(([x, y, z]) => project(x, y, z));
+          const avgD = (proj[0].depth + proj[1].depth + proj[2].depth + proj[3].depth) * 0.25;
+          const avgV = (vals[0] + vals[1] + vals[2] + vals[3]) * 0.25;
+          quads.push({
+            proj,
+            avgD,
+            norm: (avgV - minV) / span,
+            tip: `${months[m]} · ${String(b * 2).padStart(2, '0')}–${String(b * 2 + 2).padStart(2, '0')}h: ${avgV.toFixed(metric === 'cost' ? 2 : 1)} ${unitTxt}`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.avgD - a.avgD);
+
+      const quadsSvg = quads.map((q) => {
+        const poly = q.proj.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+        const fill = this._annualTerrainColor(q.norm, metric);
+        return `<polygon points="${poly}" fill="${fill}" fill-opacity="0.90" stroke="rgba(255,255,255,0.28)" stroke-width="0.72"><title>${this._escHtml(q.tip)}</title></polygon>`;
+      }).join('');
+
+      const svgInner = `
+        <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+        ${quadsSvg}
+        <text x="${zLbl.px.toFixed(1)}" y="${zLbl.py.toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">${this._escHtml(unitTxt)}</text>
+        <text x="${hrLbl.px.toFixed(1)}" y="${hrLbl.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Hour (00:00 → 23:00)</text>
+        <text x="${moLbl.px.toFixed(1)}" y="${moLbl.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Month (Jan → Dec)</text>
+      `;
+      if (innerOnly) return svgInner;
+
+      return `
+        <div class="surf-wrap" data-ann-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg ann-surf-svg" aria-label="3D Annual Energy Terrain">
+            ${svgInner}
+          </svg>
+          <div class="surf-caption">
+            <span>Drag mesh to orbit · Month (Jan→Dec) × Hour (00→23)</span>
+            <span>Metric: <strong>${metric === 'cost' ? 'Net Cost (£/h)' : (metric === 'surplus' ? 'Surplus PV (kW)' : 'Avg SoC (%)')}</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    _buildAnnualPaybackAndStreamsHtml(sim) {
+      const vs = (sim && sim.value_streams) || {};
+      const pb = (sim && sim.payback) || {};
+      const streams = [
+        { lbl: 'Solar Self-Consumption', val: Number(vs.solar_self_consumption_gbp || 0), col: '#ffd54f' },
+        { lbl: 'Off-Peak &amp; HP/DHW Shift', val: Number(vs.offpeak_shift_gbp || 0), col: '#4dd0e1' },
+        { lbl: 'EV Smart Charging', val: Number(vs.ev_smart_charging_gbp || 0), col: '#b388ff' },
+        { lbl: 'Peak Export Arbitrage', val: Number(vs.peak_export_arbitrage_gbp || 0), col: '#69f0ae' },
+      ];
+      const maxS = Math.max(50, ...streams.map((s) => s.val));
+      const series = Array.isArray(pb.series) ? pb.series : [];
+
+      let curveSvg = '';
+      if (series.length) {
+        const W = 500, H = 155, padL = 48, padR = 12, padT = 14, padB = 24;
+        const plotW = W - padL - padR, plotH = H - padT - padB;
+        const vals = series.map((r) => Number(r.cumulative_gbp || 0));
+        const minC = Math.min(-Number(pb.system_cost_gbp || 0), 0, ...vals) * 1.08;
+        const maxC = Math.max(200, ...vals) * 1.08;
+        const span = Math.max(10, maxC - minC);
+        const xFor = (i) => padL + (i / Math.max(1, series.length - 1)) * plotW;
+        const yFor = (v) => padT + (1 - (v - minC) / span) * plotH;
+        const zY = yFor(0);
+        const path = series.map((r, i) => `${i === 0 ? 'M' : 'L'}${xFor(i).toFixed(1)},${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}`).join(' ');
+        const ticks = [0, 4, 9, 14].filter((i) => i < series.length).map((i) => `<text x="${xFor(i).toFixed(1)}" y="${H - 6}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="middle">Yr ${series[i].year}</text>`).join('');
+        curveSvg = `
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" style="margin-top:10px;" aria-label="15-Year Cumulative Cashflow">
+            <line x1="${padL}" y1="${zY.toFixed(1)}" x2="${W - padR}" y2="${zY.toFixed(1)}" stroke="rgba(255,255,255,0.34)" stroke-width="1" stroke-dasharray="3 2" />
+            <text x="${padL - 5}" y="${(zY + 3).toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="8.5" text-anchor="end">£0</text>
+            <path d="${path}" fill="none" stroke="#69f0ae" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            ${series.map((r, i) => `<circle cx="${xFor(i).toFixed(1)}" cy="${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}" r="2.8" fill="#69f0ae"><title>Year ${r.year}: £${Number(r.savings_gbp).toLocaleString()} saved · Cumulative £${Number(r.cumulative_gbp).toLocaleString()} · SoH ${r.soh_pct}%</title></circle>`).join('')}
+            ${ticks}
+          </svg>
+        `;
+      }
+
+      return `
+        <div class="surf-wrap" style="cursor:default;">
+          <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:rgba(255,255,255,0.85);">Annual Savings Value-Stream Breakdown</div>
+          ${streams.map((s) => `
+            <div class="ann-vs-row">
+              <span class="ann-vs-lbl">${s.lbl}</span>
+              <div class="ann-vs-track"><div class="ann-vs-fill" style="width:${Math.min(100, Math.round((s.val / maxS) * 100))}%;background:${s.col};"></div></div>
+              <span class="ann-vs-val" style="color:${s.col};">£${Math.round(s.val).toLocaleString()}</span>
+            </div>
+          `).join('')}
+          ${curveSvg}
+          <div class="surf-caption" style="margin-top:6px;">
+            <span>15-Yr Degradation-Adjusted Net: <strong>£${Number(pb.year15_net_gbp || 0).toLocaleString()}</strong> (fade ~${Number(pb.annual_fade_pct || 1.1).toFixed(2)}%/yr · ${Number(pb.inflation_pct || 3).toFixed(1)}% elec inflation)</span>
+            <span>Est. Year-10 Battery Health: <strong>${Number(pb.year10_soh_pct || 90).toFixed(1)}%</strong></span>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderAnnualRoiTab(modeSwitchHtml) {
+      const st = this._getAnnualState();
+      const opts = this._ensureAnnualOpts();
+      const sim = st.sim;
+      const pb = st.playbook;
+      const tour = st.tournament;
+      const savedRuns = st.savedRuns;
+      const hasHp = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump);
+      const isRunAnn = this._annRunning && this._annActiveTask === 'annual';
+      const isRunPb = this._annRunning && this._annActiveTask === 'playbook';
+      const isRunTour = this._annRunning && this._annActiveTask === 'tournament';
+      const progPillHtml = this._annRunning
+        ? `<span class="wi-prog-pill"><span class="wi-prog-dot"></span><span data-ann-progress-txt>${Number((this._annProgress && this._annProgress.pct) || 3)}% complete${this._annProgress && this._annProgress.stage ? ` · ${this._escHtml(this._annProgress.stage)}` : ''}</span></span>`
+        : '';
+
+      const controlsHtml = `
+        <div class="sliders-grid-3" style="margin-top:8px;">
+          <div class="ctrl-box no-mb" data-tip="Fast (48 sampled days) picks Sunny, Typical, Cold &amp; Weekend days per month (~3–5s). Full 365-Day simulates every day of the trailing year (~20–30s).">
+            <label class="ctrl-label">Simulation Accuracy</label>
+            <select class="ctrl-select" data-ann-field="sample_mode">
+              <option value="fast" ${opts.sample_mode === 'fast' ? 'selected' : ''}>Fast (48 sample days · ~4s)</option>
+              <option value="full" ${opts.sample_mode === 'full' ? 'selected' : ''}>Full Year (365 days · ~25s)</option>
+            </select>
+          </div>
+          <div class="ctrl-box" data-tip="Typical weekly EV charging energy added to off-peak slots (smart) vs peak average (no-system baseline)."><div class="slider-top"><span class="ctrl-label">Weekly EV Charge</span><span class="slider-val blue">${Number(opts.weekly_ev_kwh).toFixed(0)} kWh/wk</span></div><input type="range" min="0" max="250" step="10" value="${opts.weekly_ev_kwh}" data-ann-field="weekly_ev_kwh" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Optional total installed system or battery upgrade cost (£) for 15-year degradation-adjusted payback calculation."><div class="slider-top"><span class="ctrl-label">System / Upgrade Cost</span><span class="slider-val amber">£${Number(opts.system_cost_gbp).toLocaleString()}</span></div><input type="range" min="0" max="30000" step="250" value="${opts.system_cost_gbp}" data-ann-field="system_cost_gbp" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Assumed annual electricity price inflation for the 15-year cashflow curve."><div class="slider-top"><span class="ctrl-label">Elec. Price Inflation</span><span class="slider-val cyan">${Number(opts.inflation_pct).toFixed(1)}%/yr</span></div><input type="range" min="0" max="10" step="0.5" value="${opts.inflation_pct}" data-ann-field="inflation_pct" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Forecast-surprise haircut applied to GridIQ's optimisation bonus to show a conservative 'Realistic vs Ideal' savings band."><div class="slider-top"><span class="ctrl-label">Reality Haircut</span><span class="slider-val purple">${Number(opts.reality_haircut_pct).toFixed(0)}%</span></div><input type="range" min="0" max="20" step="1" value="${opts.reality_haircut_pct}" data-ann-field="reality_haircut_pct" data-ann-type="float" /></div>
+          ${hasHp ? `<div class="toggle-card ${opts.include_heat_pump ? 'on-green' : ''}" data-ann-bool="include_heat_pump" data-tip="Includes your calibrated heat pump HTC/gamma model, EN 14511 COP curve &amp; daily DHW demand across every month."><div><div class="ctrl-title">Include Heat Pump &amp; DHW</div><div class="ctrl-sub">${opts.include_heat_pump ? 'Seasonal HTC/COP modelled' : 'House load + EV only'}</div></div><div class="switch ${opts.include_heat_pump ? 'checked' : ''}"></div></div>` : ''}
+        </div>
+        <div class="wi-action-row">
+          <button type="button" class="wi-run-btn" data-ann-run ${this._annRunning ? 'disabled' : ''}>${isRunAnn ? 'Simulating Year…' : 'Run 12-Month ROI'}</button>
+          <button type="button" class="wi-apply-btn" data-ann-playbook ${this._annRunning ? 'disabled' : ''}>${isRunPb ? 'Optimising Seasons…' : '4-Season Playbook'}</button>
+          <button type="button" class="wi-apply-btn" data-ann-tournament ${this._annRunning ? 'disabled' : ''}>${isRunTour ? 'Ranking Tariffs…' : 'Tariff Tournament &amp; Sizing'}</button>
+          ${progPillHtml}
+        </div>
+        ${this._annStatus ? `<div class="diag-strip" style="margin-top:8px;"><span>${this._escHtml(this._annStatus)}</span></div>` : ''}
+      `;
+
+      let simHtml = '';
+      if (sim && sim.annual) {
+        const ann = sim.annual;
+        const rb = sim.reality_band || {};
+        const pay = sim.payback || {};
+        const view = this._annView || '2d';
+        const mHtml = view === '3d'
+          ? this._buildAnnualTerrain3DSvg(sim)
+          : (view === 'payback' ? this._buildAnnualPaybackAndStreamsHtml(sim) : this._buildAnnual2DBarsSvg(sim));
+
+        simHtml = `
+          <div class="brain-card wi-brain-card">
+            <div class="brain-icon">🧠</div>
+            <div class="brain-text">
+              <div class="brain-title">${this._escHtml(sim.brain_headline || '')}</div>
+              <div class="brain-sub">${this._escHtml(sim.brain_subline || '')}</div>
+            </div>
+          </div>
+          <div class="stats-grid-4" style="margin-top:10px;">
+            <div class="stat-tile" data-tip="Projected full-year net electricity bill with GridIQ (incl. standing charges). Negative = net annual export profit. Ideal vs Realistic band applies your Reality Haircut.">
+              <div class="stat-label">ANNUAL NET (GRIDIQ)</div>
+              <div class="stat-val ${Number(ann.gridiq_gbp) <= Number(ann.dumb_gbp) ? 'green' : 'amber'}">${this._fmtGbp(ann.gridiq_gbp)}</div>
+              <div class="stat-sub">Realistic: <strong>${this._fmtGbp(rb.realistic_bill_gbp)}</strong> · SS ${Number(ann.self_sufficiency_pct || 0).toFixed(0)}%</div>
+            </div>
+            <div class="stat-tile" data-tip="Total annual savings compared to No PV / No Battery on the same tariff, heat pump, and EV load.">
+              <div class="stat-label">SAVINGS VS NO SYSTEM</div>
+              <div class="stat-val cyan">£${Math.round(Number(ann.savings_vs_no_sys_gbp || 0)).toLocaleString()}/yr</div>
+              <div class="stat-sub">No-Sys: £${Math.round(Number(ann.no_sys_gbp || 0)).toLocaleString()} · Band £${Math.round(Number(rb.realistic_savings_gbp || 0)).toLocaleString()}–£${Math.round(Number(rb.ideal_savings_gbp || 0)).toLocaleString()}</div>
+            </div>
+            <div class="stat-tile" data-tip="Extra annual savings earned by GridIQ's DP optimiser over a standard off-peak timer battery (zero arbitrage / zero solar void).">
+              <div class="stat-label">GRIDIQ VS DUMB TIMER</div>
+              <div class="stat-val green">+£${Math.round(Number(ann.gridiq_bonus_vs_dumb_gbp || 0)).toLocaleString()}/yr</div>
+              <div class="stat-sub">Dumb bill: <strong>£${Math.round(Number(ann.dumb_gbp || 0)).toLocaleString()}</strong> · SC ${Number(ann.solar_self_consumption_pct || 0).toFixed(0)}%</div>
+            </div>
+            <div class="stat-tile" data-tip="15-year degradation-adjusted payback (when System Cost &gt; £0) and estimated annual Equivalent Full Cycles.">
+              <div class="stat-label">PAYBACK &amp; CYCLES</div>
+              <div class="stat-val purple">${pay.payback_years != null ? `${Number(pay.payback_years).toFixed(1)} yrs` : `${Number(ann.cycles_yr || 0).toFixed(0)} cyc/yr`}</div>
+              <div class="stat-sub">${Number(ann.cycles_yr || 0).toFixed(0)} cyc/yr · Yr-10 SoH <strong>${Number(pay.year10_soh_pct || 90).toFixed(0)}%</strong></div>
+            </div>
+          </div>
+
+          <div class="ann-subpanel">
+            <div class="bl-toolbar">
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${view === '2d' ? 'active' : ''}" data-ann-view="2d">2D Monthly</button>
+                <button type="button" class="seg-btn ${view === '3d' ? 'active' : ''}" data-ann-view="3d">3D Terrain</button>
+                <button type="button" class="seg-btn ${view === 'payback' ? 'active' : ''}" data-ann-view="payback">Payback &amp; Streams</button>
+              </div>
+              <div class="seg-group">
+                ${view === '2d' ? `
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'bills' ? 'active' : ''}" data-ann-2d="bills">Bills (£)</button>
+                  <button type="button" class="seg-btn ${this._ann2dMode === 'energy' ? 'active' : ''}" data-ann-2d="energy">Energy (kWh)</button>
+                ` : (view === '3d' ? `
+                  <button type="button" class="seg-btn ${this._ann3dMetric === 'cost' ? 'active' : ''}" data-ann-3d="cost">£/h</button>
+                  <button type="button" class="seg-btn ${this._ann3dMetric === 'surplus' ? 'active' : ''}" data-ann-3d="surplus">Surplus</button>
+                  <button type="button" class="seg-btn ${this._ann3dMetric === 'soc' ? 'active' : ''}" data-ann-3d="soc">SoC%</button>
+                  <button type="button" class="seg-btn" data-ann-reset>Reset</button>
+                ` : '')}
+              </div>
+            </div>
+            ${mHtml}
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;">
+              <input type="text" class="ann-save-inp" placeholder="Label (e.g. 115 kWh + Flux)" value="${this._escHtml(this._annSaveLabel || '')}" data-ann-save-label />
+              <button type="button" class="wi-preset-btn" data-ann-save-btn>Pin Snapshot to Compare</button>
+              <button type="button" class="wi-preset-btn" data-ann-refresh-cache ${this._annRunning ? 'disabled' : ''}>↻ Refresh Archive</button>
+            </div>
+          </div>
+        `;
+      } else {
+        simHtml = `<div class="ac-log-empty" style="margin-top:10px;">Inherits your current <strong>What-If Sandbox</strong> hardware, tariff &amp; strategy settings. Tap <strong>Run 12-Month ROI</strong> (~4s) to project full-year bills, 4 counterfactuals, heat pump demand, 3D annual terrain &amp; 15-year payback.</div>`;
+      }
+
+      const savedHtml = savedRuns.length ? `
+        <div class="ann-subpanel">
+          <div class="ann-subhead"><span class="ann-subtitle">Saved Run Comparison (${savedRuns.length}/5)</span></div>
+          <div class="ann-tbl-wrap">
+            <table class="ann-tbl">
+              <thead><tr><th>Snapshot</th><th>Pack / Exp</th><th>Annual Net</th><th>Saved vs No-Sys</th><th>GridIQ Bonus</th><th>Cycles</th><th></th></tr></thead>
+              <tbody>
+                ${savedRuns.map((r) => `
+                  <tr>
+                    <td><strong>${this._escHtml(r.label)}</strong></td>
+                    <td>${Number(r.battery_cap_kwh || 0).toFixed(0)} kWh / ${Number(r.max_export_kw || 0).toFixed(1)} kW</td>
+                    <td><strong>${this._fmtGbp(r.gridiq_gbp)}</strong></td>
+                    <td style="color:#4dd0e1;">£${Math.round(Number(r.savings_vs_no_sys_gbp || 0)).toLocaleString()}</td>
+                    <td style="color:#69f0ae;">+£${Math.round(Number(r.gridiq_bonus_vs_dumb_gbp || 0)).toLocaleString()}</td>
+                    <td>${Number(r.cycles_yr || 0).toFixed(0)}/yr</td>
+                    <td><button type="button" class="ann-del-btn" data-ann-del="${this._escHtml(r.id)}">✕</button></td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : '';
+
+      const pbHtml = pb && Array.isArray(pb.seasons) && pb.seasons.length ? `
+        <div class="ann-subpanel">
+          <div class="ann-subhead">
+            <span class="ann-subtitle">4-Season Strategy Playbook (Open-Loop P10 Tested)</span>
+            <span class="var-pill var-ahead">Est. ${Number(pb.estimated_annual_uplift_gbp || 0) >= 0 ? '+' : ''}£${Math.round(Number(pb.estimated_annual_uplift_gbp || 0))}/yr vs Static Live</span>
+          </div>
+          <div class="ann-season-grid">
+            ${pb.seasons.map((s) => `
+              <div class="ann-season-card ${s.is_current_season ? 'cur' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <strong style="font-size:12px;">${this._escHtml(s.season)}${s.is_current_season ? ' · Now' : ''}</strong>
+                  <span style="font-size:10px;color:#4dd0e1;">${Number(s.season_uplift_gbp || 0) >= 0 ? '+' : ''}£${Math.round(Number(s.season_uplift_gbp || 0))}/qtr</span>
+                </div>
+                <div style="font-size:10.5px;color:rgba(255,255,255,0.62);margin:2px 0 5px;">${this._escHtml(s.desc)} · ${this._escHtml(s.anchor_date)}</div>
+                <div style="font-size:11.5px;font-weight:700;color:#69f0ae;">${this._escHtml(s.profile)}</div>
+                <div style="font-size:10px;color:rgba(255,255,255,0.58);margin-top:3px;">Risk £${Number(s.regret_gbp || 0).toFixed(2)} · &gt;90% ${Number(s.dwell_hrs || 0).toFixed(1)}h</div>
+              </div>
+            `).join('')}
+          </div>
+          ${Array.isArray(pb.current_season_changes) && pb.current_season_changes.length ? `
+            <div class="wi-action-row">
+              <button type="button" class="wi-apply-btn" data-ann-pb-apply-start>Apply ${this._escHtml(pb.current_season)} Strategy to Live</button>
+            </div>
+            ${this._annPbConfirm ? `
+              <div class="wi-confirm-box">
+                <strong>Confirm apply ${this._escHtml(pb.current_season)} playbook settings to live:</strong>
+                <div class="wi-diff-chips">${pb.current_season_changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('')}</div>
+                <div class="wi-confirm-actions">
+                  <button type="button" class="wi-confirm-yes" data-ann-pb-apply-confirm>Confirm &amp; Apply</button>
+                  <button type="button" class="wi-confirm-no" data-ann-pb-apply-cancel>Cancel</button>
+                </div>
+              </div>
+            ` : ''}
+          ` : '<div style="font-size:11px;color:#81c784;margin-top:6px;">Your live settings already match the current season playbook.</div>'}
+        </div>
+      ` : '';
+
+      const tourHtml = tour && Array.isArray(tour.tariffs) && tour.tariffs.length ? `
+        <div class="ann-subpanel">
+          <div class="ann-subhead"><span class="ann-subtitle">UK Tariff Tournament (Your Home Profile)</span></div>
+          <div class="ann-tbl-wrap">
+            <table class="ann-tbl">
+              <thead><tr><th>Rank</th><th>Tariff Pairing</th><th>Est. Annual Net</th><th>vs Active</th><th>Cycles</th></tr></thead>
+              <tbody>
+                ${tour.tariffs.map((t, i) => `
+                  <tr class="${t.is_active ? 'ann-row-hi' : ''}">
+                    <td>#${i + 1}</td>
+                    <td><strong>${this._escHtml(t.label)}</strong>${t.is_active ? ' <span class="wi-badge">Active</span>' : ''}</td>
+                    <td><strong>${this._fmtGbp(t.annual_bill_gbp)}</strong></td>
+                    <td style="color:${Number(t.delta_vs_active_gbp) <= 0 ? '#69f0ae' : '#ffab91'};">${t.is_active ? 'Baseline' : `${Number(t.delta_vs_active_gbp) <= 0 ? '' : '+'}£${Math.round(Number(t.delta_vs_active_gbp))}`}</td>
+                    <td>${Number(t.cycles_yr || 0).toFixed(0)}/yr</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="ann-subhead" style="margin-top:12px;"><span class="ann-subtitle">Battery Sizing Sweet-Spot &amp; DNO Export (G98 vs G99)</span></div>
+          <div class="stats-grid" style="gap:10px;">
+            <div class="ann-tbl-wrap">
+              <table class="ann-tbl">
+                <thead><tr><th>Battery</th><th>Annual Net</th><th>Marginal £/kWh/yr</th></tr></thead>
+                <tbody>
+                  ${(tour.sizing || []).map((s) => `
+                    <tr class="${s.is_current ? 'ann-row-hi' : ''}">
+                      <td><strong>${Number(s.capacity_kwh).toFixed(0)} kWh</strong> (${s.mult}×)</td>
+                      <td>${this._fmtGbp(s.annual_bill_gbp)}</td>
+                      <td>${s.marginal_gbp_per_kwh_yr ? `£${Number(s.marginal_gbp_per_kwh_yr).toFixed(2)}` : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="ann-tbl-wrap">
+              <table class="ann-tbl">
+                <thead><tr><th>Export Limit</th><th>Annual Net</th><th>Value vs G98</th></tr></thead>
+                <tbody>
+                  ${(tour.dno_export || []).map((e) => `
+                    <tr class="${e.is_current ? 'ann-row-hi' : ''}">
+                      <td><strong>${this._escHtml(e.label)}</strong></td>
+                      <td>${this._fmtGbp(e.annual_bill_gbp)}</td>
+                      <td style="color:${Number(e.value_vs_g98_gbp || 0) >= 0 ? '#69f0ae' : '#ffab91'};">${e.value_vs_g98_gbp != null ? `£${Math.round(Number(e.value_vs_g98_gbp))}/yr` : '—'}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ` : '';
+
+      return `${modeSwitchHtml}${controlsHtml}${simHtml}${savedHtml}${pbHtml}${tourHtml}`;
+    }
+
     _renderWhatIfSandboxBody() {
       const defPack = this._getWhatIfDefaults();
       const ov = this._ensureWhatIfOverrides();
@@ -4190,10 +4913,15 @@ export function registerEnergyCard(shared) {
           <div class="seg-group">
             <button type="button" class="seg-btn ${mode === 'sandbox' ? 'active' : ''}" data-wi-mode="sandbox">What-If Sandbox</button>
             <button type="button" class="seg-btn ${mode === 'optimize' ? 'active' : ''}" data-wi-mode="optimize">Auto-Optimize KPI</button>
+            <button type="button" class="seg-btn ${mode === 'annual' ? 'active' : ''}" data-wi-mode="annual">12-Month ROI</button>
           </div>
           <span class="wi-badge">SANDBOX — READ-ONLY</span>
         </div>
       `;
+
+      if (mode === 'annual') {
+        return this._renderAnnualRoiTab(modeSwitchHtml);
+      }
 
       if (mode === 'optimize') {
         const autoOptSt = this._st('daily_auto_optimize_strategy');
@@ -4537,9 +5265,10 @@ export function registerEnergyCard(shared) {
               ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
             </div>
           `;
+          const _annSnap = this._getAnnualState().sim;
           const wiPill = this._wiResult
             ? `48h: ${this._fmtVsLiveDiff(this._wiResult.what_if.total_48h_net_gbp, this._wiResult.live.total_48h_net_gbp)}`
-            : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : '48h Sandbox & KPI Optimizer');
+            : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : (_annSnap && _annSnap.annual ? `Annual: ${this._fmtGbp(_annSnap.annual.gridiq_gbp)}/yr` : '48h Sandbox, KPI & 12m ROI'));
           const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
           const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
           return [
@@ -7273,6 +8002,141 @@ export function registerEnergyCard(shared) {
         const rec = this._optResult || this._getWhatIfDefaults().last_recommendation;
         if (rec && rec.recommended_tactical) this._applySafeStrategy(rec.recommended_tactical, 'opt');
       }));
+
+
+      // 12-Month Annual ROI, 3D Terrain, Playbook & Tournament events (v0.8.0-beta.16)
+      bodyEl.querySelectorAll('[data-ann-field]').forEach((inp) => {
+        const updateAnn = () => {
+          const ao = this._ensureAnnualOpts();
+          const f = inp.dataset.annField;
+          ao[f] = inp.dataset.annType === 'float' ? parseFloat(inp.value) : inp.value;
+        };
+        inp.addEventListener('input', () => {
+          updateAnn();
+          if (inp.type === 'range') {
+            this._isSliding = true;
+            const lbl = inp.parentElement && inp.parentElement.querySelector('.slider-val');
+            if (lbl) {
+              const f = inp.dataset.annField, v = parseFloat(inp.value);
+              if (f === 'weekly_ev_kwh') lbl.textContent = `${v.toFixed(0)} kWh/wk`;
+              else if (f === 'system_cost_gbp') lbl.textContent = `£${Math.round(v).toLocaleString()}`;
+              else if (f === 'inflation_pct') lbl.textContent = `${v.toFixed(1)}%/yr`;
+              else lbl.textContent = `${v.toFixed(0)}%`;
+            }
+          }
+        });
+        inp.addEventListener('change', () => {
+          this._isSliding = false;
+          updateAnn();
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
+      bodyEl.querySelectorAll('[data-ann-bool]').forEach((el) => el.addEventListener('click', () => {
+        const ao = this._ensureAnnualOpts();
+        const k = el.dataset.annBool;
+        ao[k] = !Boolean(ao[k]);
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-run]').forEach((btn) => btn.addEventListener('click', () => {
+        this._runAnnualTask('annual', 'gridiq/run_annual_simulation', {
+          options: { ...this._ensureAnnualOpts(), overrides: this._ensureWhatIfOverrides() },
+          force_refresh: false,
+        });
+      }));
+      bodyEl.querySelectorAll('[data-ann-refresh-cache]').forEach((btn) => btn.addEventListener('click', () => {
+        this._runAnnualTask('annual', 'gridiq/run_annual_simulation', {
+          options: { ...this._ensureAnnualOpts(), overrides: this._ensureWhatIfOverrides() },
+          force_refresh: true,
+        });
+      }));
+      bodyEl.querySelectorAll('[data-ann-playbook]').forEach((btn) => btn.addEventListener('click', () => {
+        const ao = this._ensureAnnualOpts();
+        this._runAnnualTask('playbook', 'gridiq/run_seasonal_playbook', {
+          appetite_pct: this._num('strategy_appetite_pct', 50),
+          weekly_ev_kwh: Number(ao.weekly_ev_kwh || 60),
+          include_heat_pump: Boolean(ao.include_heat_pump),
+        });
+      }));
+      bodyEl.querySelectorAll('[data-ann-tournament]').forEach((btn) => btn.addEventListener('click', () => {
+        const ao = this._ensureAnnualOpts();
+        this._runAnnualTask('tournament', 'gridiq/run_annual_tournament', {
+          options: { weekly_ev_kwh: Number(ao.weekly_ev_kwh || 60), include_heat_pump: Boolean(ao.include_heat_pump) },
+        });
+      }));
+      bodyEl.querySelectorAll('[data-ann-view]').forEach((btn) => btn.addEventListener('click', () => {
+        this._annView = btn.dataset.annView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-2d]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ann2dMode = btn.dataset.ann2d;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-3d]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ann3dMetric = btn.dataset.ann3d;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-reset]').forEach((btn) => btn.addEventListener('click', () => {
+        this._annYaw = -0.62;
+        this._annPitch = 0.50;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-save-label]').forEach((inp) => {
+        inp.addEventListener('input', () => { this._annSaveLabel = inp.value; });
+      });
+      bodyEl.querySelectorAll('[data-ann-save-btn]').forEach((btn) => btn.addEventListener('click', () => this._saveAnnualRun()));
+      bodyEl.querySelectorAll('[data-ann-del]').forEach((btn) => btn.addEventListener('click', () => this._deleteAnnualRun(btn.dataset.annDel)));
+      bodyEl.querySelectorAll('[data-ann-pb-apply-start]').forEach((btn) => btn.addEventListener('click', () => {
+        this._annPbConfirm = true;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-pb-apply-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._annPbConfirm = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ann-pb-apply-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        const pb = this._getAnnualState().playbook;
+        if (pb && pb.current_season_tactical) {
+          this._annPbConfirm = false;
+          this._applySafeStrategy(pb.current_season_tactical, 'opt');
+        }
+      }));
+      bodyEl.querySelectorAll('[data-ann-surf-drag]').forEach((el) => {
+        let dragging = false, lastX = 0, lastY = 0, rafPending = false;
+        const redrawAnnInPlace = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.ann-surf-svg');
+          const sim = this._getAnnualState().sim;
+          if (svgEl && sim) svgEl.innerHTML = this._buildAnnualTerrain3DSvg(sim, true);
+        };
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true; this._isPointerDown = true; lastX = e.clientX; lastY = e.clientY;
+          e.preventDefault();
+          if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX, dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          this._annYaw += dx * 0.012;
+          this._annPitch = Math.max(0.15, Math.min(1.25, this._annPitch + dy * 0.01));
+          if (!rafPending) { rafPending = true; requestAnimationFrame(redrawAnnInPlace); }
+        });
+        const stopDrag = (e) => {
+          if (!dragging) return;
+          dragging = false; this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) { try { el.releasePointerCapture(e.pointerId); } catch (_) {} }
+        };
+        el.addEventListener('pointerup', stopDrag);
+        el.addEventListener('pointercancel', stopDrag);
+      });
 
       this._bindCommonEvents(bodyEl);
     }

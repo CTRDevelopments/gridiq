@@ -101,6 +101,13 @@ def _default_data() -> dict[str, Any]:
         "solar_sky_grid": {},
         # Latest Daily Strategy Auto-Optimizer KPI scorecard & recommendation
         "last_strategy_recommendation": {},
+        # 30-day cached Open-Meteo 12m weather + regional Kraken Agile history
+        "annual_sim_cache": {},
+        # Latest 12-month simulation, 4-season playbook, tariff tournament & up to 5 pinned runs
+        "last_annual_simulation": {},
+        "last_seasonal_playbook": {},
+        "last_annual_tournament": {},
+        "annual_saved_runs": [],
         # Date-keyed daily PV generation records {"YYYY-MM-DD": [24 floats]}
         "pv_daily_history": {},
         # Single-day restart-proof PV yield accumulator (auto-reset at midnight)
@@ -189,6 +196,16 @@ class GridIQStorage:
             defaults["solar_sky_grid"] = {}
         if not isinstance(defaults.get("last_strategy_recommendation"), dict):
             defaults["last_strategy_recommendation"] = {}
+        if not isinstance(defaults.get("annual_sim_cache"), dict):
+            defaults["annual_sim_cache"] = {}
+        if not isinstance(defaults.get("last_annual_simulation"), dict):
+            defaults["last_annual_simulation"] = {}
+        if not isinstance(defaults.get("last_seasonal_playbook"), dict):
+            defaults["last_seasonal_playbook"] = {}
+        if not isinstance(defaults.get("last_annual_tournament"), dict):
+            defaults["last_annual_tournament"] = {}
+        if not isinstance(defaults.get("annual_saved_runs"), list):
+            defaults["annual_saved_runs"] = []
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()

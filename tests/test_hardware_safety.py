@@ -4473,3 +4473,153 @@ def test_beta15_frontend_and_websocket_wiring() -> None:
     assert "_renderUnifiedScenarioResults" in js_en
     assert "_ws_registered_cmds" in init_txt
     assert ": }" not in js_en  # Guard against empty ternary syntax errors
+
+
+# =============================================================================
+# 23. V0.8.0-BETA.16: 12-MONTH ANNUAL WHAT-IF, ROI, 4-SEASON PLAYBOOK & TARIFF TOURNAMENT
+# =============================================================================
+
+
+def test_annual_simulator_stratified_sampling_and_payback_degradation() -> None:
+    """Fast 48-day sampling weights cleanly to ~365 days; 15-yr payback accounts for fade & inflation."""
+    from custom_components.gridiq.engines.annual_simulator import (
+        _compute_payback_projection,
+        _generate_fallback_weather_days,
+        _select_sample_days,
+    )
+
+    days = _generate_fallback_weather_days(datetime.date(2026, 12, 10), 52.85, -1.55)
+    assert len(days) == 365
+    fast_samples = _select_sample_days(days, "fast")
+    assert len(fast_samples) == 48
+    weight_sum = sum(w for _, w in fast_samples)
+    assert 364.0 <= weight_sum <= 366.0
+
+    full_samples = _select_sample_days(days, "full")
+    assert len(full_samples) == 365
+
+    pb = _compute_payback_projection(
+        system_cost_gbp=12000.0,
+        year1_savings_gbp=2000.0,
+        annual_cycles=260.0,
+        annual_dwell_hrs=1200.0,
+        inflation_pct=3.0,
+        is_nmc=False,
+    )
+    assert pb["payback_years"] is not None
+    assert 5.0 <= pb["payback_years"] <= 7.5
+    assert 75.0 <= pb["year10_soh_pct"] <= 95.0
+    assert len(pb["series"]) == 15
+
+
+def test_annual_simulator_heatpump_and_dumb_timer_counterfactuals() -> None:
+    """HP demand rises in winter vs summer and Dumb Timer handles off-peak charging cleanly."""
+    from custom_components.gridiq.engines.annual_simulator import (
+        _estimate_hp_hourly_kwh,
+        _simulate_dumb_timer_day,
+    )
+
+    op_mask = [(i < 12) for i in range(48)]
+    winter_hp = _estimate_hp_hourly_kwh(
+        [0.0] * 24, [10.0] * 24,
+        htc_w_per_k=350.0, solar_gamma=330.0, target_temp_c=21.0,
+        summer_cutoff_c=17.0, max_output_kw=7.0, dhw_setpoint_c=50.0, offpeak_mask_48=op_mask,
+    )
+    summer_hp = _estimate_hp_hourly_kwh(
+        [21.0] * 24, [500.0] * 24,
+        htc_w_per_k=350.0, solar_gamma=330.0, target_temp_c=21.0,
+        summer_cutoff_c=17.0, max_output_kw=7.0, dhw_setpoint_c=50.0, offpeak_mask_48=op_mask,
+    )
+    assert sum(winter_hp) > sum(summer_hp) * 5.0
+
+    dumb = _simulate_dumb_timer_day(
+        import_p=[7.0 if op_mask[i] else 30.0 for i in range(48)],
+        export_p=[15.0] * 48,
+        offpeak_mask=op_mask,
+        standing_charge_p=50.0,
+        load_48=[0.6] * 48,
+        solar_48=[0.0] * 48,
+        battery_cap_kwh=40.0,
+        floor_kwh=8.0,
+        max_grid_charge_kwh=38.0,
+        max_charge_kw=10.0,
+        inverter_eff=0.96,
+        battery_dc_rte=0.92,
+        start_soc_kwh=10.0,
+    )
+    assert dumb["net_gbp"] > 0.0
+    assert dumb["efc"] > 0.4
+
+
+@pytest.mark.asyncio
+async def test_annual_simulator_full_run_stateless_and_saved_runs_cap(fake_hass: Any) -> None:
+    """Annual simulation returns 4 counterfactuals, 12x24 3D terrain, Reality Band & enforces 5-run cap."""
+    import time as _time
+    from custom_components.gridiq.engines.annual_simulator import (
+        _generate_fallback_weather_days,
+        async_delete_annual_run,
+        async_run_annual_simulation,
+        async_save_annual_run,
+    )
+    from custom_components.gridiq.engines.solar_damping import _get_location_lat_lon
+
+    coord = _make_coordinator(fake_hass, {})
+    lat, lon = _get_location_lat_lon(coord)
+    coord.storage.data["annual_sim_cache"] = {
+        "lat_lon_key": f"{lat:.2f},{lon:.2f}",
+        "weather_fetched_ts": _time.time(),
+        "weather_source": "seasonal_fallback",
+        "weather_days": _generate_fallback_weather_days(
+            datetime.date(2026, 12, 10), lat, lon
+        ),
+    }
+    orig_controls = dict(coord.controls)
+
+    res = await async_run_annual_simulation(
+        coord,
+        {"sample_mode": "fast", "weekly_ev_kwh": 60.0, "include_heat_pump": True, "system_cost_gbp": 15000.0},
+    )
+    assert coord.controls == orig_controls
+    assert res["days_simulated"] == 48
+    assert len(res["monthly"]) == 12
+    assert len(res["terrain_3d"]["cost_grid"]) == 12
+    assert len(res["terrain_3d"]["cost_grid"][0]) == 24
+    assert res["annual"]["gridiq_gbp"] <= res["annual"]["dumb_gbp"] + 50.0
+    assert "reality_band" in res and "value_streams" in res and "payback" in res
+
+    for i in range(7):
+        runs = await async_save_annual_run(coord, f"Run {i}")
+    assert len(runs) == 5
+    runs_after_del = await async_delete_annual_run(coord, runs[0]["id"])
+    assert len(runs_after_del) == 4
+
+
+def test_beta16_frontend_and_websocket_wiring() -> None:
+    """Verify all 6 Annual ROI WebSocket commands, progress pill, 3D terrain & JS syntax."""
+    import json as _json
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest["version"] == "0.8.0-beta.16"
+    for cmd in (
+        "gridiq/run_annual_simulation",
+        "gridiq/get_annual_progress",
+        "gridiq/run_seasonal_playbook",
+        "gridiq/run_annual_tournament",
+        "gridiq/save_annual_run",
+        "gridiq/delete_annual_run",
+    ):
+        assert cmd in init_txt
+        assert cmd in js_en
+
+    assert "12-Month ROI" in js_en
+    assert "data-ann-progress-txt" in js_en
+    assert "_buildAnnualTerrain3DSvg" in js_en
+    assert "_buildAnnual2DBarsSvg" in js_en
+    assert "_buildAnnualPaybackAndStreamsHtml" in js_en
+    assert "4-Season Strategy Playbook" in js_en
+    assert "UK Tariff Tournament" in js_en
+    assert "Battery Sizing Sweet-Spot" in js_en
+    assert ": }" not in js_en

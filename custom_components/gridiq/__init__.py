@@ -122,6 +122,15 @@ from .engines.flexibility import (
 )
 from .engines.load_forecaster import get_load_learning_payload
 from .engines.solar_damping import get_solar_damping_payload
+from .engines.annual_simulator import (
+    async_delete_annual_run,
+    async_run_annual_simulation,
+    async_run_annual_tournament,
+    async_run_seasonal_playbook,
+    async_save_annual_run,
+    get_annual_progress,
+    get_annual_state,
+)
 from .engines.what_if import (
     async_apply_safe_strategy,
     async_optimize_daily_strategy,
@@ -695,6 +704,7 @@ def _ws_get_config(
             "load_learning": get_load_learning_payload(coordinator),
             "solar_damping": get_solar_damping_payload(coordinator),
             "what_if_defaults": get_what_if_defaults(coordinator),
+            "annual_state": get_annual_state(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -814,6 +824,142 @@ async def _ws_apply_what_if_strategy(
         return
     res = await async_apply_safe_strategy(coordinator, dict(msg.get("strategy") or {}))
     connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/run_annual_simulation",
+        vol.Optional("entry_id"): str,
+        vol.Optional("options", default={}): dict,
+        vol.Optional("force_refresh", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_run_annual_simulation(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Run stateless 12-Month Annual What-If & ROI Simulation."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_run_annual_simulation(
+        coordinator,
+        dict(msg.get("options") or {}),
+        force_refresh_cache=bool(msg.get("force_refresh", False)),
+    )
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_annual_progress",
+        vol.Optional("entry_id"): str,
+    }
+)
+@callback
+def _ws_get_annual_progress(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return live progress (%) for an active Annual ROI / Playbook / Tournament run."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    connection.send_result(msg["id"], get_annual_progress(coordinator))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/run_seasonal_playbook",
+        vol.Optional("entry_id"): str,
+        vol.Optional("appetite_pct"): vol.Coerce(float),
+        vol.Optional("weekly_ev_kwh"): vol.Coerce(float),
+        vol.Optional("include_heat_pump"): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_run_seasonal_playbook(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Run 4-Season Strategy Playbook optimizer (Winter/Spring/Summer/Autumn)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_run_seasonal_playbook(
+        coordinator,
+        appetite_pct=msg.get("appetite_pct"),
+        weekly_ev_kwh=float(msg.get("weekly_ev_kwh", 60.0)),
+        include_hp=msg.get("include_heat_pump"),
+    )
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/run_annual_tournament",
+        vol.Optional("entry_id"): str,
+        vol.Optional("options", default={}): dict,
+    }
+)
+@websocket_api.async_response
+async def _ws_run_annual_tournament(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Run regional UK Tariff Tournament, Battery Sizing & DNO G98/G99 export sweeps."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    res = await async_run_annual_tournament(coordinator, dict(msg.get("options") or {}))
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/save_annual_run",
+        vol.Optional("entry_id"): str,
+        vol.Optional("label", default=""): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_save_annual_run(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pin the latest annual simulation result into saved runs (max 5)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    runs = await async_save_annual_run(coordinator, str(msg.get("label") or ""))
+    connection.send_result(msg["id"], {"saved_runs": runs})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/delete_annual_run",
+        vol.Optional("entry_id"): str,
+        vol.Required("run_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_delete_annual_run(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Delete a saved annual simulation snapshot."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    runs = await async_delete_annual_run(coordinator, str(msg["run_id"]))
+    connection.send_result(msg["id"], {"saved_runs": runs})
 
 
 @websocket_api.websocket_command(
@@ -1156,6 +1302,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/optimize_strategy", _ws_optimize_strategy),
         ("gridiq/get_optimize_progress", _ws_get_optimize_progress),
         ("gridiq/apply_what_if_strategy", _ws_apply_what_if_strategy),
+        ("gridiq/run_annual_simulation", _ws_run_annual_simulation),
+        ("gridiq/get_annual_progress", _ws_get_annual_progress),
+        ("gridiq/run_seasonal_playbook", _ws_run_seasonal_playbook),
+        ("gridiq/run_annual_tournament", _ws_run_annual_tournament),
+        ("gridiq/save_annual_run", _ws_save_annual_run),
+        ("gridiq/delete_annual_run", _ws_delete_annual_run),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),
