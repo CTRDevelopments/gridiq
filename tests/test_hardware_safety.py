@@ -4605,7 +4605,8 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
     js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.8.0-beta.17"
+    from custom_components.gridiq.const import VERSION
+    assert manifest["version"] == VERSION
     for cmd in (
         "gridiq/run_annual_simulation",
         "gridiq/get_annual_progress",
@@ -4782,7 +4783,8 @@ def test_beta17_frontend_services_and_websocket_wiring() -> None:
     js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.8.0-beta.17"
+    from custom_components.gridiq.const import VERSION
+    assert manifest["version"] == VERSION
     for cmd in ("gridiq/set_plan_override", "gridiq/clear_plan_override"):
         assert cmd in init_txt
         assert cmd in js_en
