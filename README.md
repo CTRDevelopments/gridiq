@@ -2,9 +2,9 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-85%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-90%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 
-**GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
+**GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
 
 ![GridIQ Live Overview](docs/images/dashboard-overview.png)
 
@@ -22,9 +22,20 @@
 All three planning modes live inside a clean collapsible accordion on the **Rates** tab (**What-If Scenario Sandbox & Strategy Optimizer**) with live `% complete` progress tracking and zero side effects on running automation:
 - **Mode 1 — Stateless 48h What-If Sandbox (`SANDBOX — READ-ONLY`):** Test any GridIQ strategy, hardware/DNO limit, tariff swap, or weather/EV/65p-spike stress scenario in memory—even while live dispatch stays on `Auto`. Includes 7 one-tap presets, a unified **🧠 Brain Summary**, 4 KPI tiles (**48h Net**, **Cloudy-Day Risk P10**, **vs. No-Battery**, **Longevity**), and a dual-overlay **48h SoC & Export Trajectory** plot. Safe software-only strategy tweaks can be promoted via two-step inline confirmation listing every **`Setting: Old → New`** change while physically blocking hardware and DNO keys server-side.
 - **Mode 2 — Open-Loop Stress-Tested Daily Strategy Auto-Optimizer:** Runs a 2-stage coordinate-descent search across safe daily tactical levers (`80–100%` charge cap, `10–30%` reserve floor, off-peak mode, solar band, profit margin, and peak top-up) while keeping hardware limits and battery-chemistry degradation inputs (`high_soc_dwell_penalty`, `battery_wear_cost`, efficiencies) strictly frozen. Every candidate's committed plan is replayed open-loop (no hindsight re-charging) against **Expected (`P50`)** and **Cloudy Stress (`P10` + `+15%` load)** realities, weighted by your **`Strategy Risk-Profit Appetite`** slider (`0% Protective` → `100% Profit-First`) with an optional **`Daily Auto-Optimize (16:15)`** switch (default `OFF`).
-- **Mode 3 — 12-Month Annual What-If, ROI, 4-Season Playbook & Tariff Tournament:** Uses 30-day cached **Open-Meteo** historical hourly weather and matched regional **Kraken Agile** half-hourly history (with automatic offline fallbacks), calibrated **Heat Pump + DHW**, **Smart Load**, **Option B 3D Sky Map** shading, and **EV charging** to compare four full-year counterfactuals (**No System**, **PV Only**, **Standard Timer** in periodic steady state, and **GridIQ**). Includes **Fast (`48` stratified days)** or **Full Year (`365` days)** accuracy, **2D Monthly** (`Bills` | `Energy` | `£/h` | `Surplus` | `SoC%`), drag-to-orbit **3D Annual Terrain** (`Month × Hour`), **15-year degradation-adjusted payback & value-stream breakdown**, **Reality Band** forecast-error haircut, **4-Season Strategy Playbook**, **UK Tariff Tournament + Battery Sizing Sweet-Spot + DNO G98/G99 Export Sweep**, and up to **5 pinned run snapshots**.
+- **Mode 3 — 12-Month Annual What-If, ROI, 4-Season Playbook & Tariff Tournament:** Uses 30-day cached **Open-Meteo** historical hourly weather and matched regional **Kraken Agile** half-hourly history (with automatic offline fallbacks), calibrated **Heat Pump + DHW**, **Smart Load**, **Option B 3D Sky Map** shading, and **EV charging** to compare four full-year counterfactuals (**No System**, **PV Only**, **Standard Timer** in periodic steady state, and **GridIQ**). Includes **Fast (`48` stratified days)** or **Full Year (`365` days)** accuracy, **2D Monthly** (`Bills` | `Energy` | `£/h` | `Surplus` | `SoC%`), drag-to-orbit **3D Annual Terrain** (`Month × Hour`), **15-year battery + solar panel fade (`0.5%/yr` default) payback curve with annual saving (`£/yr`) bars & value-stream breakdown**, **Reality Band** forecast-error haircut, **4-Season Strategy Playbook**, **UK Tariff Tournament + Battery Sizing Sweet-Spot + DNO G98/G99 Export Sweep**, and up to **5 pinned run snapshots**.
 
 ![GridIQ 12-Month Annual ROI — 2D Monthly Comparison](docs/images/annual-roi-2d.png)
+
+### Timed Plan Overrides & Quick Presets
+- **One-Tap Auto-Expiring Presets (Live & Agenda Tabs):** Temporarily adapt GridIQ's 48h plan without touching your saved control defaults—persisted in `.storage/gridiq_data` across restarts and automatically reverting to `Auto` when the timer expires:
+  - **Storm / Backup Prep:** Charges to `100%` (adjustable), holds an elevated backup reserve (`80%` default), and pauses voluntary export.
+  - **Guests / High-Load Day:** Applies a temporary `+25%` household load buffer (default until midnight `23:59`) across the 48h DP solver, overnight planner, and dynamic reserve floor.
+  - **Holiday / Away Mode:** Drops household load forecast to `50%`, relaxes heat-pump targets by `-4 °C` (protected by a hard `14 °C` frost floor), pauses DHW boosts, and leaves full export arbitrage active (`24h`–`14d`).
+  - **Hold Battery (No Export):** Temporarily sets voluntary battery export to `0 kW` while keeping solar self-consumption and normal off-peak charging intact.
+  - **Timed Boost:** One-off timed grid charge (to Target SoC) or timed export (down to Reserve Floor) for `2h–24h`.
+- **Automation Ready:** Trigger or cancel any preset from Home Assistant automations (e.g. Met Office weather warnings or calendar away helpers) via **`gridiq.set_plan_override`** and **`gridiq.clear_plan_override`**.
+
+![GridIQ Timed Plan Overrides & Quick Presets](docs/images/plan-overrides.png)
 
 ### 3-Tab Solar Damping & Option B 3D Sky Obstruction Map
 - **3D Sky Map (Default View):** Tracks Home Assistant's built-in `sun.sun` `azimuth` and `elevation` coordinates into a persistent 84-cell (`7 × 12`) `solar_sky_grid` (`Sun Azimuth 60° E → 300° W` × `Sun Elevation 0° → 65°` → `Transmittance 0–100%`), seeding day-1 horizon obstructions from your hourly damping factors and overlaying **today's golden solar arc** with a glowing **live sun pin**.
@@ -61,7 +72,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Passive Solar Gain & Commissioning Tests:** Passively calibrates solar heat gain ($\gamma$) from live indoor temperature and supports Decay, Step, and Emitter commissioning tests with restart-safe deadlines and verified readback restores.
 
 ### Multi-Vehicle EV Charging Controller (`custom:gridiq-ev-card`)
-- **Up to 2 Vehicles + Guest:** Auto-discovers **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, and **Generic EV** profiles with geofence veto, wake/refresh orchestration, and per-vehicle target SoC.
+- **Up to 2 Vehicles + Guest:** Auto-discovers **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData Streamline)**, and **Generic EV** profiles with geofence away-veto, capability-aware wake/refresh (automatically disabled for read-only CarData streams), and per-vehicle target SoC & amp limits.
 - **Supplier Smart-Slot, Solar Excess & 22 kW 3-Phase Coordination:** Coordinates house battery gentle charging and holds alongside active 3-phase EVs (up to `22 kW`), dynamically modulates Solar Excess charging above your house battery buffer, enforces per-phase overload protection, and immediately cuts off unauthorized charger auto-starts outside approved windows.
 
 ### Hardware Safety, Collapsible Controls & Crash-Proof Persistence
@@ -69,7 +80,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Two-Step Inline Confirmation:** High-risk **System Control Mode** changes (`Auto`, `Charge`, `Export`, `Stop`), direct **Hardware Overrides** (`Inverter Grid Mode`, `Battery Min SoC`), and What-If / Playbook strategy promotions require an explicit inline confirmation tap.
 - **Crash-Proof Control Persistence:** Every dashboard switch, slider, and dropdown persists directly in GridIQ's `.storage/gridiq_data` (`persisted_controls`)—completely immune to Home Assistant `core.restore_state` resets after a failed setup or reload.
 - **Non-Destructive Baselines & Verified Restores:** Minimum SoC is never written until the pre-existing reserve is read and saved; `Stop`, reloads, and removals only restore fields GridIQ actually modified and never overwrite manual storm-prep reserves or VE.Bus Off states.
-- **Automated Safety Regression Suite:** Backed by **85 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **90 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ---
 
@@ -79,7 +90,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 |---|---|---|
 | **Inverters & Batteries** | **Victron GX** (HA / MQTT), **Victron Modbus TCP**, **SolaX Modbus** (SolaX, Solis, Growatt, Sofar), **Generic Home Assistant Inverter** | Supports 1-phase & 3-phase (up to `60 kW` / `65 kW` GX MQTT grid setpoint), split import/export meters, Victron Reg 2901 readback, SolaX Mode 1 RAM / Sofar Passive / Work Mode, optional Min Cell Temp & BMS CCL/DCL, and `max_writable_reserve_soc`. |
 | **EV Chargers** | **Victron EVCS**, **Generic Home Assistant EV Charger**, **Advisory / Monitor-Only** | Capability-gated current modulation (auto-discovers live `charge_current_setpoint` over static `max_charging_current`), display lock, and 3-phase overload protection. |
-| **EV Vehicles** | **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **Generic EV** | Up to 2 named vehicles plus Guest detection with geofence away-veto. |
+| **EV Vehicles** | **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Generic EV** | Up to 2 named vehicles plus Guest detection with geofence away-veto, read-only CarData telemetry handling, and per-vehicle max amps. |
 | **Heat Pumps & DHW** | **Vaillant (eBUSd / MQTT)**, **Generic Home Assistant Heat Pump** (myVAILLANT, MelCloud, Daikin, Nibe, etc.), **Autonomous / Monitor-Only** | Built-in datasheet COP curves, optional solar immersion diverter boost, and verified readback restores. |
 | **Solar, Tariffs & Flexibility** | **Solcast Solar**, UK regional **Kraken API**, **Octopus Energy (BottlecapDave `v19.x`)**, **Axle Energy VPP**, **Open-Meteo Archive**, Custom ToU periods | Adaptive Solcast hourly damping + Option B 3D Sky Obstruction Map, `Auto (Risk-Blended)` P50→P10 forecast, optional Agile Days 2–3 forecast, 12-Month historical weather/Agile ROI simulator, Octoplus Power Up/Down & Happy Hour auto-cap, and optional HA **Workday** holiday detection. |
 
@@ -118,6 +129,7 @@ For step-by-step setup, tuning, multi-year battery degradation assumptions, and 
 
 | View | Preview |
 |---|---|
+| **Timed Plan Overrides & Quick Presets** | ![Timed Plan Overrides](docs/images/plan-overrides.png) |
 | **48h Cross-Day DP Foresight** | ![48h DP Foresight](docs/images/dp-cross-day-foresight.png) |
 | **Agenda & Half-Hourly Schedule** | ![Agenda Schedule](docs/images/agenda-schedule.png) |
 | **Grid Flexibility & Octoplus Events** | ![Grid Flexibility Panel](docs/images/flexibility-panel.png) |

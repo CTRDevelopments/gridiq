@@ -1,6 +1,6 @@
 # GridIQ User Guide
 
-Welcome to the **GridIQ Energy Controller** User Guide. This guide covers installation via the **Home Assistant Marketplace**, hardware & tariff mapping, the **48h What-If Sandbox**, **Daily Strategy Auto-Optimizer**, **12-Month Annual ROI Simulator** (including multi-year battery degradation assumptions), **3D Sky Obstruction Mapping**, Grid Flexibility (Octopus Octoplus & Axle VPP), Smart Household Load Learning, Battery & Heat Pump physics models, EV coordination, Lovelace dashboards, services, and troubleshooting.
+Welcome to the **GridIQ Energy Controller** User Guide. This guide covers installation via the **Home Assistant Marketplace**, hardware & tariff mapping, **Timed Plan Overrides & Quick Presets**, the **48h What-If Sandbox**, **Daily Strategy Auto-Optimizer**, **12-Month Annual ROI Simulator** (including multi-year battery & solar degradation assumptions), **3D Sky Obstruction Mapping**, Grid Flexibility (Octopus Octoplus & Axle VPP), Smart Household Load Learning, Battery & Heat Pump physics models, EV coordination, Lovelace dashboards, services, and troubleshooting.
 
 ---
 
@@ -76,7 +76,8 @@ Every section can be revisited at any time via **Settings → Devices & Services
 - **Victron EVCS Setup Tips (Important):**
   - **Current Limit Entity:** Ensure **EV Charger Current Limit Entity** is mapped to your EVCS's live setpoint entity (e.g. `number.<name>_charge_current_setpoint` / `set_current`), **not** the static hardware ceiling (`max_charging_current`). GridIQ auto-discovery excludes `max_charging_current` automatically.
   - **Disable Hardware AutoStart:** In **VictronConnect** or the **Victron EVCS web interface → Charging settings**, set **EV Charger autostart** to **Disabled**. This prevents the wallbox from briefly pulling full current (e.g. `22 kW`) on plug-in before Home Assistant can pause it outside off-peak or smart slots.
-- **Vehicles (Up to 2 + Guest):** Select **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, or **Generic EV (Any Home Assistant Vehicle)**, choose **Supplier Smart-Managed** vs. **GridIQ Smart-Managed**, and map Plugged-In, Battery SoC, Location Tracker (geofence away-veto), and optional Wake/Refresh buttons.
+- **Vehicles (Up to 2 + Guest):** Select **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, or **Generic EV (Any Home Assistant Vehicle)**, choose **Supplier Smart-Managed** vs. **GridIQ Smart-Managed**, and map Plugged-In, Battery SoC, Location Tracker (geofence away-veto), per-vehicle Max Amps, and optional Wake/Refresh buttons.
+- **MINI / BMW CarData Notes:** BMW Group replaced the legacy ConnectedDrive polling API with **BMW CarData** (a live MQTT telemetry stream + 50-request/day REST fallback). GridIQ auto-discovers vehicle entities from Marketplace CarData integrations (**BavarianData** `bavariandata`, **BimmerData Streamline** `cardata` / `bmw_cardata`, plus legacy `bmw_connected_drive`) while automatically ignoring account-only hub devices (`stream_connection_status`, `api_quota`). Because CarData is strictly read-only, GridIQ disables vehicle wake commands (`supports_wake=False`), drives charging purely through your wallbox, and defaults the profile to `32 A` so `7.4 kW` single-phase MINIs are not throttled while `11 kW` 3-phase vehicles self-limit naturally.
 
 ---
 
@@ -107,6 +108,19 @@ title: GridIQ Thermal
 Displays your live battery SoC bar, dynamic reserve floor, real-time PV/Grid/Home/Battery power flows, the **🧠 Brain** live status summary, today's live import spend, export rebate, and net electricity cost, plus **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**) protected by **two-step inline confirmation** (`Tap a mode to confirm`) so accidental taps never interrupt power.
 
 ![GridIQ Live Overview](images/dashboard-overview.png)
+
+#### Timed Plan Overrides & Quick Presets (Live & Agenda Tabs)
+Below the **System Control Mode** buttons on the **Live** tab sits a collapsible **`Quick Plan Overrides (Timed)`** drawer. Every preset is stored in `.storage/gridiq_data` (`active_plan_override`) so it survives Home Assistant restarts, displays a live amber/cyan countdown banner with a one-tap **`Cancel Override`** button on both the **Live** and **Agenda** tabs, and automatically reverts to normal **`Auto`** optimization on expiry—without modifying any of your saved sliders or switches:
+
+| Preset | Temporary Behaviour | Default Duration (Editable) |
+|---|---|---|
+| **⛈️ Storm / Backup Prep** | Forces grid charge up to Target SoC (`100%` default), holds an elevated Backup Reserve Floor (`80%` default), and pauses voluntary battery export (`0 kW`). | `12h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **🏠 Guests / High-Load Day** | Multiplies residual household load forecast by **`1.25×` (+25%)** across the 48h DP solver, overnight planner, and dynamic reserve floor. | `Midnight (23:59)` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **✈️ Holiday / Away Mode** | Drops household load forecast to **`50%`**, shifts heat-pump targets by **`-4 °C`** (hard **`14 °C`** frost-protection floor), pauses DHW boosts, and keeps full export arbitrage active. | `3 Days` (`24h`, `3d`, `7d`, `14d`) |
+| **🛡️ Hold Battery (No Export)** | Temporarily blocks voluntary battery export (`0 kW`) while keeping solar self-consumption and normal off-peak charging intact. | `6h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **⚡ Timed Boost** | One-off timed grid **Charge to Target SoC** (export paused) or timed **Export down to Reserve Floor** (respecting EV export freeze & phase overload guards). | `2h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+
+![GridIQ Timed Plan Overrides & Quick Presets](images/plan-overrides.png)
 
 ### 4.2 Agenda Tab
 Switches between **Today**, **Tomorrow**, and **48h** views:
@@ -207,7 +221,7 @@ Inherits your current **What-If Sandbox** hardware, tariff, and strategy overrid
 - **Interactive Visualizations & Saved Runs:**
   - **`2D Monthly`:** Switch across **Bills (£)**, **Energy (kWh)**, **£/h**, **Surplus (kW)**, and **SoC%** monthly bar views.
   - **`3D Terrain`:** Drag-to-orbit **`Month (Jan → Dec)` × `Hour (00:00 → 23:00)`** mesh for **£/h**, **Surplus**, and **SoC%**.
-  - **`Payback & Streams`:** Annual savings split into **Solar Self-Consumption**, **Off-Peak & HP/DHW Shift**, **EV Smart Charging**, and **Peak Export Arbitrage**, plus the 15-year cumulative cashflow curve (starting at Year 0 `-System Cost`, up to `£60,000`, coral below `£0`, emerald above `£0`, with golden break-even pin).
+  - **`Payback & Streams`:** Annual savings split into **Solar Self-Consumption**, **Off-Peak & HP/DHW Shift**, **EV Smart Charging**, and **Peak Export Arbitrage**, plus the 15-year cumulative cashflow curve (starting at Year 0 `-System Cost`, up to `£60,000`, coral below `£0`, emerald above `£0`, golden break-even pin, and translucent vertical **Annual Saving `£/yr` bars** plotted against a right-hand axis so yearly returns vs. degradation are immediately visible).
   - **Saved Run Comparison:** Pin up to **5 labeled annual runs** in persistent storage to compare hardware or tariff upgrades side-by-side.
 - **Optional 1-Click Annual Sweeps:**
   - **`4-Season Playbook`:** Runs open-loop P10 optimization on Winter, Spring, Summer, and Autumn anchor days to generate a seasonal rulebook, quarterly uplift estimate, and two-step **`Apply <Current Season> Strategy to Live`** confirmation.
@@ -221,21 +235,22 @@ Inherits your current **What-If Sandbox** hardware, tariff, and strategy overrid
 
 ![GridIQ UK Tariff Tournament & Hardware Sizing](images/annual-payback-playbook-tariff-tournament.png)
 
-### 5.4 Multi-Year Battery Fade, Reality Band & Payback Assumptions
-Because 15-year financial projections are sensitive to underlying assumptions, GridIQ models battery degradation transparently rather than assuming zero capacity fade:
+### 5.4 Multi-Year Battery & Solar Panel Fade, Reality Band & Payback Assumptions
+Because 15-year financial projections are sensitive to underlying assumptions, GridIQ models both battery and solar PV degradation transparently—weighted by your **actual simulated value-stream split** rather than assuming zero fade:
 
 | Parameter / Formula | LFP Profile *(default when `High-SoC Dwell Penalty < 0.18 p/kWh/h`)* | NMC Profile *(selected when `High-SoC Dwell Penalty ≥ 0.18 p/kWh/h`)* | Notes |
 |---|---|---|---|
 | **Base Calendar Fade (`cal_fade`)** | `0.80% / yr` (`0.008`) | `1.40% / yr` (`0.014`) | Annual baseline SEI / calendar ageing. |
 | **Cycle Fade (`cyc_fade`)** | `0.0035% / cycle` (`0.000035`) | `0.0090% / cycle` (`0.00009`) | Multiplied by simulated annual Equivalent Full Cycles (`cycles_yr`). |
 | **High-SoC Dwell Multiplier** | `1 + min(0.5, (dwell_hrs / 8760) × 0.4)` | `1 + min(0.5, (dwell_hrs / 8760) × 1.2)` | Reflects accelerated calendar ageing from sitting above `90%` SoC. |
-| **Combined Annual Fade (`annual_fade`)** | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | Capped at `4.5%/yr`; State of Health (`SoH`) floored at `65.0%`. |
-| **Savings Scaling with Capacity** | `0.35 + 0.65 × SoH(y)` | `0.35 + 0.65 × SoH(y)` | Assumes ~65% of annual savings scale with usable battery capacity and ~35% come from direct solar PV and fixed/EV tariff structure. |
-| **Electricity Price Inflation** | User slider (`0%–10%/yr`, default `3.0%/yr`) | User slider (`0%–10%/yr`, default `3.0%/yr`) | Compounds savings annually by `(1 + inflation)^(y - 1)`. |
+| **Combined Battery Fade (`annual_fade`)** | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | Capped at `4.5%/yr`; battery State of Health (`SoH`) floored at `65.0%`. |
+| **Solar Panel Fade (`solar_fade_pct`)** | User slider (`0.0%–1.5%/yr`, default `0.5%/yr`) | User slider (`0.0%–1.5%/yr`, default `0.5%/yr`) | Applied to the simulated solar self-consumption share (`pv_soh` floored at `70.0%`; `92.5%` at Year 15 under `0.5%/yr`). |
+| **Value-Stream Degradation Weighting** | `ev_share + solar_share × pv_soh(y) + batt_share × batt_soh(y)` | `ev_share + solar_share × pv_soh(y) + batt_share × batt_soh(y)` | Battery shift & arbitrage scale with `batt_soh`, solar self-consumption scales with `pv_soh`, and EV off-peak tariff savings stay non-degrading. |
+| **Electricity Price Inflation** | User slider (`0%–10%/yr`, default `3.0%/yr`) | User slider (`0%–10%/yr`, default `3.0%/yr`) | Compounds savings annually by `(1 + inflation)^(y - 1)`. Setting to `0.0%` shows returns in real (today's-money) pounds. |
 | **Reality Band (Forecast Haircut)** | User slider (`0%–20%`, default `8%`) | User slider (`0%–20%`, default `8%`) | Applies a conservative forecast-surprise haircut (`2 × haircut%` off GridIQ's bonus vs. Standard Timer) because annual replays have perfect hindsight of weather and Agile prices. |
 
 > **Calibration Reference & Important Exclusions:**
-> - **Worked Example (`£12,000` system, `£2,000/yr` Year-1 savings, `260 cycles/yr`, `1,200 hrs/yr` above 90% SoC, `3.0%/yr` inflation):** Under LFP constants (`0.008` calendar + `0.000035`/cycle), annual fade is **`1.75%/yr`**, yielding **`82.5%` Year-10 SoH** and **`5.8 years` payback** (`£21,784` 15-year nominal net). Under NMC constants (`0.014` calendar + `0.00009`/cycle), higher wear produces **`3.97%/yr` fade**, hitting the **`65.0%` SoH floor** by Year 10 with **`6.0 years` payback** (`£18,895` 15-year nominal net). *(Early pre-release constants of `0.009` + `0.000075`/cycle overstated LFP wear at `71.0%` Year-10 SoH and were recalibrated to match published LFP field longevity.)*
+> - **Worked Example (`£12,000` system, `£2,000/yr` Year-1 savings, `260 cycles/yr`, `1,200 hrs/yr` above 90% SoC, `3.0%/yr` inflation, `0.5%/yr` solar fade across a 25% solar / 65% battery / 10% EV split):** Under LFP constants (`0.008` calendar + `0.000035`/cycle), battery fade is **`1.75%/yr`**, yielding **`82.5%` Year-10 Battery SoH**, **`92.5%` Year-15 PV output**, and **`5.8 years` payback** (`£21,410` 15-year nominal net, vs. `£21,784` with `0.0%` solar fade). Under NMC constants (`0.014` calendar + `0.00009`/cycle), higher wear produces **`3.97%/yr` fade**, hitting the **`65.0%` SoH floor** by Year 10 with **`6.0 years` payback**. *(Early pre-release constants of `0.009` + `0.000075`/cycle overstated LFP wear at `71.0%` Year-10 SoH and were recalibrated to match published LFP field longevity.)*
 > - **Nominal (Undiscounted) Cashflow:** The 15-year cumulative net figure is **nominal (undiscounted)** and does **not** include capital discount rates, financing interest, or mid-life inverter replacement costs (typically Year 10–15). Treat it as a structured comparison tool rather than formal financial advice.
 
 ---
@@ -349,6 +364,8 @@ GridIQ is engineered so it never leaves your hardware or settings in an unexpect
 | `gridiq.predict_heatpump_load` | Refresh the 24-hour heat pump demand & COP forecast. |
 | `gridiq.optimize_dhw` / `gridiq.boost_dhw` | Recalculate daily DHW schedule or trigger an immediate DHW cylinder boost. |
 | `gridiq.run_ev_controller` / `gridiq.refresh_ev_vehicles` | Run EV charging control or trigger vehicle wake/poll buttons. |
+| `gridiq.set_plan_override` | Activate an auto-expiring Timed Plan Override (`storm_prep`, `guests_high_load`, `holiday_away`, `hold_no_export`, or `timed_boost`) with optional duration, target/reserve SoC, load scale, or note. |
+| `gridiq.clear_plan_override` | Cancel any active Timed Plan Override and immediately resume normal `Auto` planning and dispatch. |
 
 ### Admin-Only Seeding Services
 Restricted to Home Assistant administrators with strict input validation:
@@ -366,6 +383,7 @@ Restricted to Home Assistant administrators with strict input validation:
 - **Household Load Learning says `Flat (HP Sep.)` or `Learning…`:** Residual thermal scaling requires `≥ 18` logged temperature hours spanning `≥ 3.5 °C` and a meaningful correlation (`r ≥ 0.25`). If your heat pump is metered separately, a `Flat (HP Sep.)` reading is healthy—it confirms zero double-counting.
 - **3D Sky Map, 3D Load Surface, or 3D Rate Surface shows dashed borders:** Dashed quads indicate seeded/extrapolated curves; solid white borders appear automatically as real observations accumulate in each `(Azimuth, Elevation)`, `(Temp, Hour)`, or `(Temp, SoC)` cell.
 - **12-Month ROI shows `seasonal fallback` instead of `Open-Meteo archive`:** Indicates Open-Meteo was temporarily unreachable from your Home Assistant host during the fetch. Tap **↻ Refresh Archive** inside the **12-Month ROI** tab once connectivity returns to populate and cache 30 days of live local archive weather.
+- **MINI / BMW CarData vehicle shows no wake button or does not auto-discover:** BMW CarData is strictly read-only, so GridIQ hides the wake button automatically and controls charging through your wallbox. Ensure you have installed **BavarianData** (`bavariandata`) or **BimmerData Streamline** (`cardata`) from Marketplace, that the vehicle device (not just the CarData account status hub) has created its battery/charging sensors, and then re-run **Configure → EV Charging** with rediscovery enabled.
 - **Running the automated test suite locally:**
   ```bash
   pytest tests/test_hardware_safety.py
