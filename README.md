@@ -98,7 +98,7 @@ Located inside collapsible accordions on the **Rates** tab:
 
 ## Installation & Initial Setup
 
-1. **HACS:** Add this repository as a custom integration in HACS (**Integrations → ⋮ → Custom repositories → Integration**).
+1. **MarketPlace:** Add this repository as a custom integration in MarketPlace (**Integrations → ⋮ → Custom repositories → Integration**).
 2. **Download & Restart:** Install **GridIQ Energy Controller** (select **`dev`** branch for `v0.8.0-beta.x` pre-releases, or `main` for stable `v0.7.4`) and restart Home Assistant.
 3. **Add Integration:** Go to **Settings → Devices & Services → Add Integration → GridIQ Energy Controller**.
 4. **Configure Hub:** Use the step-by-step configuration hub to map your inverter, battery, tariffs, solar forecast, EV charger, and optional heat pump.
