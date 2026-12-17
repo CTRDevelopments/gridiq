@@ -110,6 +110,12 @@ Displays your live battery SoC bar, dynamic reserve floor, real-time PV/Grid/Hom
 
 ![GridIQ Live Overview](images/dashboard-overview.png)
 
+#### Shadow Mode (Read-Only Learning & Paper-Trading)
+GridIQ includes a selectable **Shadow Mode** (`switch.gridiq_shadow_mode`, also available in **Controls → Master Control**) that runs the entire 48h DP optimizer, Agenda, Smart Load Forecaster, Solcast Damping, and Battery Learner with **zero inverter writes**—showing an indigo **Shadow Mode** banner on the **Live** and **Agenda** tabs with a live preview of what GridIQ *would* command:
+- **Automatic 7-Day Onboarding Guard:** On brand-new installations with fewer than **7 completed days** of historical home usage (one full Mon–Sun week covering both Weekday and Weekend profiles), GridIQ automatically enforces Shadow Mode while it learns your home. Once Day 7 completes (or if you seed 7+ days via `gridiq.seed_models` / `gridiq.seed_load_profile`), GridIQ unlocks live control automatically.
+- **Go Live Early (2-Step Confirm):** Experienced users or migrators who want immediate hardware control before Day 7 can tap **Go Live Early** directly on the Live Shadow Mode banner and confirm.
+- **Safe Handback on Manual Shadow Mode:** Turning Shadow Mode ON manually from live control performs a clean one-shot restore of your saved inverter baseline before halting further writes.
+
 #### Timed Plan Overrides & Quick Presets (Live & Agenda Tabs)
 Below the **System Control Mode** buttons on the **Live** tab sits a collapsible **`Quick Plan Overrides (Timed)`** drawer. Every preset is stored in `.storage/gridiq_data` (`active_plan_override`) so it survives Home Assistant restarts, displays a live amber/cyan countdown banner with a one-tap **`Cancel Override`** button on both the **Live** and **Agenda** tabs, and automatically reverts to normal **`Auto`** optimization on expiry—without modifying any of your saved sliders or switches:
 

@@ -157,6 +157,11 @@ export function registerEnergyCard(shared) {
       this._ovActiveCache = null;
       this._ovStatusMsg = '';
 
+      // Shadow Mode (Read-Only Learning & Paper-Trading) UI state (v0.8.0-beta.19)
+      this._shadowBusy = false;
+      this._shadowConfirmLive = false;
+      this._shadowCache = null;
+
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
       this._tariffPlansFetching = false;
@@ -503,7 +508,7 @@ export function registerEnergyCard(shared) {
         const solcastRemIds = this._isSolcastEnabled() ? this._getSolcastRemainingEntityIds() : [];
         return {
           structuralKeys: [
-            'dispatcher_enable', 'ess_mode', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'intelligent_dispatching', 'free_energy_cap',
+            'dispatcher_enable', 'shadow_mode', 'ess_mode', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'intelligent_dispatching', 'free_energy_cap',
             'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
             'predicted_hp', 'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'overnight_target',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
@@ -518,7 +523,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}`,
+          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}`,
         };
       }
 
@@ -535,7 +540,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}`,
         };
       }
 
@@ -574,7 +579,7 @@ export function registerEnergyCard(shared) {
 
       return {
         structuralKeys: [
-          'dispatcher_enable', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'offpeak_charge_mode', 'gentle_offpeak_charging',
+          'dispatcher_enable', 'shadow_mode', 'ess_mode', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'offpeak_charge_mode', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
@@ -588,7 +593,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}`,
       };
     }
 
@@ -1271,6 +1276,60 @@ export function registerEnergyCard(shared) {
         width: 170px;
       }
 
+
+
+      /* Shadow Mode (Read-Only Learning & Paper-Trading) Banner */
+      .sh-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 11px 13px;
+        margin-bottom: 10px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, rgba(124, 77, 255, 0.20), rgba(0, 188, 212, 0.12));
+        border: 1px solid rgba(179, 136, 255, 0.50);
+      }
+      .sh-banner-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+      .sh-banner-ico { font-size: 19px; flex-shrink: 0; margin-top: 1px; }
+      .sh-banner-title { font-size: 12.5px; font-weight: 700; color: #d1c4e9; }
+      .sh-banner-sub { font-size: 11px; color: rgba(255, 255, 255, 0.80); margin-top: 2px; line-height: 1.38; }
+      .sh-prog-track {
+        height: 5px;
+        width: 100%;
+        max-width: 240px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.12);
+        margin-top: 6px;
+        overflow: hidden;
+      }
+      .sh-prog-fill {
+        height: 100%;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #b388ff, #4dd0e1);
+      }
+      .sh-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+      .sh-live-btn {
+        background: rgba(105, 240, 174, 0.16);
+        border: 1px solid rgba(105, 240, 174, 0.50);
+        color: #69f0ae;
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .sh-warn-btn {
+        background: rgba(255, 193, 7, 0.16);
+        border: 1px solid rgba(255, 193, 7, 0.50);
+        color: #ffe082;
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
 
       /* Timed Plan Overrides & Quick Presets (v0.8.0-beta.17) */
       .ov-banner {
@@ -5994,6 +6053,91 @@ export function registerEnergyCard(shared) {
     }
 
 
+
+    _getShadowModeState() {
+      const wsSh = (this._wsMeta && this._wsMeta.shadow_mode) || null;
+      const base = this._shadowCache || wsSh || {};
+      const dispActive = this._attr('dispatcher_sensor', 'shadow_mode_active', null);
+      const swOn = this._st('shadow_mode') ? this._isOn('shadow_mode') : Boolean(base.manual);
+      const forced = dispActive !== null
+        ? Boolean(this._attr('dispatcher_sensor', 'shadow_mode_forced', base.forced || false))
+        : Boolean(base.forced);
+      const daysLogged = Number(this._attr('dispatcher_sensor', 'shadow_mode_days_logged', base.days_logged ?? 0));
+      const minDays = Number(this._attr('dispatcher_sensor', 'shadow_mode_min_days', base.min_days ?? 7));
+      const active = dispActive !== null ? Boolean(dispActive) : Boolean(base.active || swOn || forced);
+      const reason = String(this._attr('dispatcher_sensor', 'shadow_mode_reason', base.reason || ''));
+      return {
+        active,
+        manual: swOn,
+        forced,
+        days_logged: daysLogged,
+        min_days: minDays,
+        days_remaining: Math.max(0, minDays - daysLogged),
+        reason,
+      };
+    }
+
+    async _setShadowMode(enabled, bypassMinDays = null) {
+      if (!this._hass || !this._nativeMode || this._shadowBusy) return;
+      this._shadowBusy = true;
+      this._shadowConfirmLive = false;
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/set_shadow_mode', enabled: Boolean(enabled) };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        if (bypassMinDays !== null) msg.bypass_min_days = Boolean(bypassMinDays);
+        const res = await this._hass.callWS(msg);
+        if (res && res.shadow_mode) {
+          this._shadowCache = res.shadow_mode;
+          if (this._wsMeta) this._wsMeta.shadow_mode = res.shadow_mode;
+        }
+      } catch (e) {
+        console.warn('[GridIQ] set_shadow_mode failed:', e);
+      } finally {
+        this._shadowBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _renderShadowModeBanner() {
+      if (!this._nativeMode) return '';
+      const sh = this._getShadowModeState();
+      if (!sh.active) return '';
+      const decSum = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
+      const pct = Math.min(100, Math.round((sh.days_logged / Math.max(1, sh.min_days)) * 100));
+      const titleTxt = sh.forced
+        ? `Shadow Mode Active — Learning Home Usage (${sh.days_logged}/${sh.min_days} days)`
+        : 'Shadow Mode Active — Read-Only Paper Trading';
+      const subTxt = sh.forced
+        ? `Zero inverter writes while GridIQ learns your weekday & weekend consumption (${sh.days_remaining} day${sh.days_remaining === 1 ? '' : 's'} left until automatic unlock).`
+        : 'Zero inverter writes — full 48h DP planning, Agenda & learning models are running in read-only mode.';
+
+      let actionsHtml = '';
+      if (sh.forced) {
+        actionsHtml = this._shadowConfirmLive
+          ? `<button type="button" class="sh-live-btn" data-shadow-go-live-confirm ${this._shadowBusy ? 'disabled' : ''}>${this._shadowBusy ? 'Switching…' : `Confirm Go Live (${sh.days_logged}/${sh.min_days}d)`}</button><button type="button" class="ov-cancel-btn" data-shadow-cancel-confirm>Cancel</button>`
+          : `<button type="button" class="sh-warn-btn" data-shadow-go-live-ask ${this._shadowBusy ? 'disabled' : ''}>Go Live Early</button>`;
+      } else {
+        actionsHtml = `<button type="button" class="sh-live-btn" data-shadow-exit ${this._shadowBusy ? 'disabled' : ''}>${this._shadowBusy ? 'Switching…' : 'Go Live'}</button>`;
+      }
+
+      return `
+        <div class="sh-banner">
+          <div class="sh-banner-left">
+            <span class="sh-banner-ico">👻</span>
+            <div>
+              <div class="sh-banner-title">${this._escHtml(titleTxt)}</div>
+              <div class="sh-banner-sub">${this._escHtml(subTxt)}${decSum ? `<br/><em>${this._escHtml(decSum)}</em>` : ''}</div>
+              ${sh.forced ? `<div class="sh-prog-track"><div class="sh-prog-fill" style="width:${pct}%"></div></div>` : ''}
+            </div>
+          </div>
+          <div class="sh-actions">${actionsHtml}</div>
+        </div>
+      `;
+    }
+
     _getActivePlanOverride() {
       const dispOv = this._attr('dispatcher_sensor', 'active_plan_override', null);
       const wsOv = (this._wsMeta && this._wsMeta.plan_override && this._wsMeta.plan_override.active) || null;
@@ -6203,7 +6347,7 @@ export function registerEnergyCard(shared) {
       const alerts = [];
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here or select Auto to resume.</div></div></div>`);
-      } else if (hwApplied === false && reasonCode !== 'advisory_only' && decisionSummary) {
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
       }
       if (freeActive) {
@@ -6334,6 +6478,7 @@ export function registerEnergyCard(shared) {
             </div>
           </div>
 
+          ${this._renderShadowModeBanner()}
           ${this._renderPlanOverrideBanner()}
           ${this._renderLiveFlexibilityBanner()}
 
@@ -6527,6 +6672,7 @@ export function registerEnergyCard(shared) {
       const meteredSuffix = isViewingActive && !isTomorrow && actualSlotsUsed > 0 ? ` · ${actualSlotsUsed} metered` : '';
 
       return `
+        ${this._renderShadowModeBanner()}
         ${this._renderPlanOverrideBanner()}
         ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Offline Test Replay Mode Active</div><div class="alert-sub">Agenda reflects replayed spike rates (live peak charging is blocked). Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
 
@@ -7620,6 +7766,13 @@ export function registerEnergyCard(shared) {
             <div><div class="ctrl-title">GridIQ Dispatcher</div><div class="ctrl-sub">${dispatcherOn ? 'Live & Automating' : 'Stopped (Manual Mode)'}</div></div>
             <div class="switch ${dispatcherOn ? 'checked' : ''}"></div>
           </div>
+          ${(() => {
+            const sh = this._getShadowModeState();
+            const shSub = sh.forced
+              ? `Auto-Enforced (${sh.days_logged}/${sh.min_days}d history) · Tap Live Banner to Go Live Early`
+              : (sh.active ? 'Active · Zero Inverter Writes (Read-Only)' : 'Off · Live Inverter Control');
+            return `<div class="toggle-card ${sh.active ? 'on-purple' : ''}" data-shadow-toggle data-tip="Shadow Mode runs full 48h DP optimization and learning with zero inverter writes. Automatically enforced until 7 completed days of home usage are learned (unless Go Live Early is confirmed)."><div><div class="ctrl-title">Shadow Mode (Read-Only)</div><div class="ctrl-sub">${this._escHtml(shSub)}</div></div><div class="switch ${sh.active ? 'checked' : ''}"></div></div>`;
+          })()}
           ${hasOffGridSwitch ? `<div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
             <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
             <div class="switch ${offGridOn ? 'checked' : ''}"></div>
@@ -8494,6 +8647,36 @@ export function registerEnergyCard(shared) {
         el.addEventListener('pointercancel', stopDrag);
       });
 
+
+
+      // Shadow Mode (Read-Only Learning) events (v0.8.0-beta.19)
+      bodyEl.querySelectorAll('[data-shadow-go-live-ask]').forEach((btn) => btn.addEventListener('click', () => {
+        this._shadowConfirmLive = true;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-shadow-cancel-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        this._shadowConfirmLive = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-shadow-go-live-confirm]').forEach((btn) => btn.addEventListener('click', () => {
+        this._setShadowMode(false, true);
+      }));
+      bodyEl.querySelectorAll('[data-shadow-exit]').forEach((btn) => btn.addEventListener('click', () => {
+        this._setShadowMode(false);
+      }));
+      bodyEl.querySelectorAll('[data-shadow-toggle]').forEach((card) => card.addEventListener('click', () => {
+        const sh = this._getShadowModeState();
+        if (sh.forced && !sh.manual) {
+          this._shadowConfirmLive = true;
+          this._activeTab = 'live';
+          this._lastWatchedSig = '';
+          this._render();
+          return;
+        }
+        this._setShadowMode(!sh.manual);
+      }));
 
       // Timed Plan Overrides & Quick Presets events (v0.8.0-beta.17)
       bodyEl.querySelectorAll('[data-ov-toggle]').forEach((btn) => btn.addEventListener('click', () => {

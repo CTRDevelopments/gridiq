@@ -52,7 +52,11 @@ from .flexibility import (
     get_active_vpp_yield_event,
     resolve_session_import_cap_kwh,
 )
-from .load_forecaster import compute_load_model, predict_hourly_load_kwh
+from .load_forecaster import (
+    compute_load_model,
+    get_shadow_mode_status,
+    predict_hourly_load_kwh,
+)
 from .helpers import (
     extract_free_energy_sessions,
     extract_rates_lookup,
@@ -467,6 +471,26 @@ async def _dispatch_inverter_intent(
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
     eff_caps = adapter.effective_capabilities(coordinator.config)
+
+    shadow_info = get_shadow_mode_status(coordinator)
+    if shadow_info["active"] and intent.intent != InverterIntentType.SAFE_PARK:
+        target_export_w = int(round(signed_export_kw * 1000.0))
+        coordinator.data["modbus_export_register"] = 0
+        coordinator.data["modbus_export_register_attrs"] = {
+            "inverter_backend": backend,
+            "intent": intent.intent.value,
+            "shadow_mode_active": True,
+            "would_command_export_w": target_export_w,
+            "would_command_soc_pct": min_soc_pct if min_soc_pct is not None else intent.target_soc_pct,
+            "display": f"Shadow Mode (Would {adapter.format_dispatch_display(intent, target_export_w)})",
+        }
+        would_txt = intent.reason or f"{intent.intent.value} ({signed_export_kw:+.2f} kW)"
+        return DispatchOutcome(
+            applied=False,
+            reason_code="shadow_mode",
+            decision_summary=f"Shadow Mode (read-only) — would: {would_txt}",
+            details={"shadow_mode": shadow_info, "would_export_kw": round(signed_export_kw, 2)},
+        )
     step_pct = eff_caps.min_soc_step_pct
     max_writable_soc = eff_caps.max_writable_reserve_soc
 
@@ -612,11 +636,30 @@ def _apply_outcome_to_attrs(
     """Attach localized decision_summary, reason_code, and hardware error visibility to attrs."""
     attrs["hardware_applied"] = outcome.applied and vebus_ok
     attrs["decision_reason_code"] = outcome.reason_code
+    if outcome.reason_code == "shadow_mode":
+        sh = outcome.details.get("shadow_mode") or {}
+        attrs["shadow_mode_active"] = True
+        attrs["shadow_mode_forced"] = bool(sh.get("forced", False))
+        attrs["shadow_mode_manual"] = bool(sh.get("manual", False))
+        attrs["shadow_mode_days_logged"] = int(sh.get("days_logged", 0))
+        attrs["shadow_mode_min_days"] = int(sh.get("min_days", 7))
+        attrs["shadow_mode_reason"] = str(sh.get("reason", ""))
+        attrs["export_mode"] = (
+            f"Shadow Mode ({sh.get('days_logged', 0)}/{sh.get('min_days', 7)}d Learning)"
+            if sh.get("forced")
+            else "Shadow Mode (Read-Only)"
+        )
+    else:
+        attrs["shadow_mode_active"] = False
 
     if not vebus_ok and vebus_error:
         attrs["decision_summary"] = vebus_error
         attrs["debug_status"] = vebus_error
         attrs["decision_reason_code"] = "grid_relay_write_failed"
+    elif not outcome.applied and outcome.reason_code == "shadow_mode":
+        sh_msg = outcome.decision_summary or f"Shadow Mode (read-only) — would: {default_summary}"
+        attrs["decision_summary"] = sh_msg
+        attrs["debug_status"] = sh_msg
     elif not outcome.applied and outcome.reason_code == "advisory_only":
         attrs["decision_summary"] = f"{default_summary} (Advisory only — no inverter control entities)"
     elif not outcome.applied:
@@ -635,6 +678,10 @@ async def _set_vebus_grid_mode(
     """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop when supported."""
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
+
+    if get_shadow_mode_status(coordinator)["active"]:
+        coordinator.data["grid_switch_debug"] = "Shadow Mode (Read-Only)"
+        return True, False
 
     if not adapter.capabilities.supports_island_mode:
         coordinator.data["grid_switch_debug"] = "On-Grid (Fixed)"
@@ -825,7 +872,7 @@ async def async_write_manual_min_soc(
 async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
     """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
     controls = coordinator.controls
-    if not controls.get("dispatcher_enable", True):
+    if not controls.get("dispatcher_enable", True) or get_shadow_mode_status(coordinator)["active"]:
         return
     if str(controls.get("ess_mode", "Auto")) != "Auto":
         return
@@ -985,6 +1032,19 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         return
 
+    shadow_info = get_shadow_mode_status(coordinator, now=now)
+    coordinator.data["shadow_mode"] = shadow_info
+    if shadow_info["active"]:
+        # If transitioning from active live control into Shadow Mode, hand back the saved baseline once
+        if coordinator.storage.get_inverter_baseline().get("active_control"):
+            await async_restore_inverter_baseline(
+                coordinator,
+                reason="GridIQ Shadow Mode — Restored Original Inverter Settings",
+                clear_baseline=True,
+                only_modified=True,
+            )
+            await coordinator.storage.async_save()
+
     # Read normalized telemetry from active inverter & charger adapters
     inv_tel = read_inverter_telemetry(coordinator)
     charger_tel = read_charger_telemetry(coordinator)
@@ -1039,11 +1099,15 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
         state_changed = True
 
-    # Capture fresh original inverter reserve / power limits / work mode before first write
-    baseline, baseline_changed = capture_inverter_baseline(coordinator)
-    if not baseline.get("active_control"):
-        baseline["active_control"] = True
-        baseline_changed = True
+    # Capture fresh original inverter reserve / power limits / work mode before first write (skipped in Shadow Mode)
+    if shadow_info["active"]:
+        baseline = coordinator.storage.get_inverter_baseline()
+        baseline_changed = False
+    else:
+        baseline, baseline_changed = capture_inverter_baseline(coordinator)
+        if not baseline.get("active_control"):
+            baseline["active_control"] = True
+            baseline_changed = True
 
     if baseline_changed or state_changed:
         await coordinator.storage.async_save()

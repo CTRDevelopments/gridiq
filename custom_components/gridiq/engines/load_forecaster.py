@@ -13,6 +13,8 @@ from ..const import (
     CONF_WEATHER_ENTITY,
     DEFAULT_LOAD_DRIFT_CAP_PCT,
     DEFAULT_LOAD_FORECAST_SCALING_PCT,
+    DEFAULT_SHADOW_MIN_HISTORY_DAYS,
+    DEFAULT_SHADOW_MODE,
     DEFAULT_SMART_LOAD_FORECASTER,
     LOAD_COOL_BASE_C,
     LOAD_HEAT_BASE_C,
@@ -665,4 +667,75 @@ def get_load_learning_payload(
         },
         "heat_pump_separated": bool(coordinator.heat_pump_enabled),
         "last_updated": now_dt.isoformat(),
+    }
+
+
+def count_completed_usage_days(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> int:
+    """Count distinct completed historical days (excluding today) with valid home usage data."""
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None)
+    today_date = now.date()
+    today_str = today_date.strftime("%Y-%m-%d")
+    history = (coordinator.storage.data or {}).get("daily_usage_history") or {}
+    if not isinstance(history, dict):
+        return 0
+    valid_days = 0
+    for d_str, vals in history.items():
+        if d_str == today_str or not isinstance(vals, list) or len(vals) != 24:
+            continue
+        try:
+            d_obj = datetime.date.fromisoformat(str(d_str))
+        except ValueError:
+            continue
+        age_days = max(0, (today_date - d_obj).days)
+        if age_days > 45:
+            continue
+        if any(float(v or 0.0) > 0.01 for v in vals):
+            valid_days += 1
+    return valid_days
+
+
+def get_shadow_mode_status(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Evaluate effective Shadow Mode (read-only learning) state.
+
+    Shadow Mode is active when either:
+    1. Manually enabled via the Shadow Mode toggle (`controls["shadow_mode"] == True`), OR
+    2. Auto-enforced because fewer than `DEFAULT_SHADOW_MIN_HISTORY_DAYS` (7 full Mon-Sun days)
+       of completed home usage history exist and the user has not explicitly clicked Go Live Early.
+    """
+    min_days = int(DEFAULT_SHADOW_MIN_HISTORY_DAYS)
+    days_logged = count_completed_usage_days(coordinator, now=now)
+    bypass = coordinator.storage.get_shadow_mode_bypass()
+    manual = bool(coordinator.controls.get("shadow_mode", DEFAULT_SHADOW_MODE))
+    forced = (days_logged < min_days) and (not bypass)
+    active = manual or forced
+    days_rem = max(0, min_days - days_logged)
+
+    if forced and manual:
+        reason = f"Learning Home Usage ({days_logged}/{min_days} days) & Manual Shadow Mode ON — zero inverter writes."
+    elif forced:
+        reason = (
+            f"Auto-Learning ({days_logged}/{min_days} days logged) — GridIQ is building your weekday/weekend "
+            f"load & solar profile before taking live inverter control ({days_rem}d remaining)."
+        )
+    elif manual:
+        reason = "Shadow Mode enabled manually — running full 48h DP planning & learning with zero inverter writes."
+    else:
+        reason = "Live Control active."
+
+    return {
+        "active": active,
+        "manual": manual,
+        "forced": forced,
+        "bypass_min_days": bypass,
+        "days_logged": days_logged,
+        "min_days": min_days,
+        "days_remaining": days_rem,
+        "reason": reason,
     }

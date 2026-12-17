@@ -110,6 +110,8 @@ def _default_data() -> dict[str, Any]:
         "annual_saved_runs": [],
         # Auto-expiring Timed Plan Override & Quick Preset (v0.8.0-beta.17)
         "active_plan_override": {},
+        # Shadow Mode onboarding bypass flag (allows experienced users to go live before 7d history)
+        "shadow_mode_bypass_min_days": False,
         # Date-keyed daily PV generation records {"YYYY-MM-DD": [24 floats]}
         "pv_daily_history": {},
         # Single-day restart-proof PV yield accumulator (auto-reset at midnight)
@@ -210,6 +212,7 @@ class GridIQStorage:
             defaults["annual_saved_runs"] = []
         if not isinstance(defaults.get("active_plan_override"), dict):
             defaults["active_plan_override"] = {}
+        defaults["shadow_mode_bypass_min_days"] = bool(defaults.get("shadow_mode_bypass_min_days", False))
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -252,6 +255,14 @@ class GridIQStorage:
     def clear_plan_override(self) -> None:
         """Clear any active timed plan override in memory."""
         self.data["active_plan_override"] = {}
+
+    def get_shadow_mode_bypass(self) -> bool:
+        """Return True if the user explicitly opted to go live before 7 days of usage history."""
+        return bool(self.data.get("shadow_mode_bypass_min_days", False))
+
+    def set_shadow_mode_bypass(self, bypass: bool) -> None:
+        """Persist whether the minimum-history Shadow Mode guard is bypassed."""
+        self.data["shadow_mode_bypass_min_days"] = bool(bypass)
 
     def get_persisted_controls(self) -> dict[str, Any]:
         """Return dictionary of persisted dashboard control values."""

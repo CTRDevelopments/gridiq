@@ -116,6 +116,7 @@ from .const import (
     DEFAULT_MIN_TARGET_SOC,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_OFFPEAK_CHARGE_MODE,
+    DEFAULT_SHADOW_MODE,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
@@ -314,6 +315,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": init_dispatcher_enable,
+            "shadow_mode": bool(
+                self.storage.get_persisted_control("shadow_mode")
+                if self.storage.has_persisted_control("shadow_mode")
+                else DEFAULT_SHADOW_MODE
+            ),
             "ess_mode": init_ess_mode,
             "off_grid_idle_enable": bool(
                 resolve_inverter_adapter(merged_cfg).capabilities.supports_island_mode
@@ -528,6 +534,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_session_cost_gbp": 0.0,
             "ev_smart_slot_hours": 0.0,
             "active_plan_override": None,
+            "shadow_mode": None,
         }
 
         # Warn-only adapter conflict & one-way write-verification monitor

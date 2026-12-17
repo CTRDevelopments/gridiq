@@ -798,7 +798,8 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
             )
             target_w = round(target_kw * 1000.0)
             if ems_pwr_eid:
-                ok, _ = await self._async_set_number(hass, ems_pwr_eid, target_w, tolerance=5.0)
+                # 100 W deadband protects GoodWe Flash/EEPROM from minor power ripples
+                ok, _ = await self._async_set_number(hass, ems_pwr_eid, target_w, tolerance=100.0)
                 if ok:
                     actions.append(f"ems_power={int(target_w)}W")
                     any_ok = True
@@ -826,7 +827,8 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
             )
             target_w = round(target_kw * 1000.0)
             if ems_pwr_eid:
-                ok, _ = await self._async_set_number(hass, ems_pwr_eid, target_w, tolerance=5.0)
+                # 100 W deadband protects GoodWe Flash/EEPROM from minor power ripples
+                ok, _ = await self._async_set_number(hass, ems_pwr_eid, target_w, tolerance=100.0)
                 if ok:
                     actions.append(f"ems_power={int(target_w)}W")
                     any_ok = True
@@ -859,8 +861,17 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
         op_mode_eid = str(config.get(CONF_WORK_MODE_ENTITY) or "")
         eco_pwr_eid = str(config.get(CONF_GOODWE_ECO_POWER_ENTITY) or "")
         eco_soc_eid = str(config.get(CONF_GOODWE_ECO_SOC_ENTITY) or "")
+        ems_mode_eid = str(config.get(CONF_GOODWE_EMS_MODE_ENTITY) or "")
         actions: list[str] = []
         any_ok = False
+        # If mletenay EMS entity is also present while Operation/Eco mode is forced,
+        # keep ems_mode in auto so EMS commands do not override Operation Mode.
+        if ems_mode_eid and intent.intent != InverterIntentType.SAFE_PARK:
+            auto_opt = resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["self_use"])
+            if auto_opt:
+                ok_ems, chg_ems = await self._async_set_select(hass, ems_mode_eid, auto_opt)
+                if ok_ems and chg_ems:
+                    actions.append(f"ems_mode={auto_opt}")
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if op_mode_eid:

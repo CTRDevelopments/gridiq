@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
+    DEFAULT_SHADOW_MODE,
     DEFAULT_SMART_LOAD_FORECASTER,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
@@ -56,6 +57,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:engine",
         control_key="dispatcher_enable",
         default_on=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="shadow_mode",
+        name="Shadow Mode (Read-Only Learning)",
+        icon="mdi:ghost-outline",
+        control_key="shadow_mode",
+        default_on=DEFAULT_SHADOW_MODE,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(

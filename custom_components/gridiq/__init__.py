@@ -120,7 +120,7 @@ from .engines.flexibility import (
     async_join_flexibility_event,
     get_flexibility_payload,
 )
-from .engines.load_forecaster import get_load_learning_payload
+from .engines.load_forecaster import get_load_learning_payload, get_shadow_mode_status
 from .engines.solar_damping import get_solar_damping_payload
 from .engines.annual_simulator import (
     async_delete_annual_run,
@@ -253,6 +253,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev_smart_slot_hours": "ev_smart_slot_hours",
     # Switches
     "dispatcher": "dispatcher_enable",
+    "shadow_mode": "shadow_mode",
     "off_grid_idle": "off_grid_idle_enable",
     "peak_arbitrage_topup": "peak_arbitrage_topup",
     "gentle_offpeak_charging": "gentle_offpeak_charging",
@@ -714,6 +715,7 @@ def _ws_get_config(
             "what_if_defaults": get_what_if_defaults(coordinator),
             "annual_state": get_annual_state(coordinator),
             "plan_override": get_plan_override_payload(coordinator),
+            "shadow_mode": get_shadow_mode_status(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -969,6 +971,37 @@ async def _ws_delete_annual_run(
         return
     runs = await async_delete_annual_run(coordinator, str(msg["run_id"]))
     connection.send_result(msg["id"], {"saved_runs": runs})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/set_shadow_mode",
+        vol.Optional("entry_id"): str,
+        vol.Required("enabled"): bool,
+        vol.Optional("bypass_min_days"): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_shadow_mode(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Toggle Shadow Mode (read-only learning) or explicitly Go Live Early (< 7d history)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    enabled = bool(msg["enabled"])
+    coordinator.controls["shadow_mode"] = enabled
+    coordinator.storage.set_persisted_control("shadow_mode", enabled)
+    if msg.get("bypass_min_days") is not None:
+        coordinator.storage.set_shadow_mode_bypass(bool(msg["bypass_min_days"]))
+    await coordinator.storage.async_save()
+    status = get_shadow_mode_status(coordinator)
+    coordinator.data["shadow_mode"] = status
+    await coordinator.async_run_dispatcher()
+    coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(msg["id"], {"shadow_mode": status})
 
 
 @websocket_api.websocket_command(
@@ -1380,6 +1413,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/delete_annual_run", _ws_delete_annual_run),
         ("gridiq/set_plan_override", _ws_set_plan_override),
         ("gridiq/clear_plan_override", _ws_clear_plan_override),
+        ("gridiq/set_shadow_mode", _ws_set_shadow_mode),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),

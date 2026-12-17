@@ -119,9 +119,15 @@ from custom_components.gridiq.storage import GridIQStorage
 
 
 def _make_coordinator(
-    hass: Any, config: dict[str, Any], storage: GridIQStorage | None = None
+    hass: Any,
+    config: dict[str, Any],
+    storage: GridIQStorage | None = None,
+    *,
+    shadow_bypass: bool = True,
 ) -> GridIQCoordinator:
     store = storage if storage is not None else GridIQStorage(hass)
+    if shadow_bypass and not store.get_shadow_mode_bypass():
+        store.set_shadow_mode_bypass(True)
     entry = ConfigEntry(entry_id="test_hub", data=config, options={})
     return GridIQCoordinator(hass, entry, store)
 
@@ -5291,3 +5297,205 @@ def test_goodwe_config_flow_schema_and_translations() -> None:
         assert "goodwe_ems_mode_entity" in data_keys
         assert "goodwe_eco_power_entity" in data_keys
         assert "goodwe_rated_power_kw" in data_keys
+
+
+# =============================================================================
+# 26. V0.8.0-BETA.19: SHADOW MODE (SELECTABLE + 7-DAY AUTO-ONBOARDING GUARD)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_shadow_mode_auto_enforced_under_7_days_with_zero_writes(fake_hass: Any) -> None:
+    """Brand-new install (< 7 completed usage days) is auto-forced into Shadow Mode with zero hardware writes."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+    from custom_components.gridiq.engines.load_forecaster import get_shadow_mode_status
+
+    fake_hass.states.set("sensor.batt_soc", "75")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "500")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -20000, "max": 20000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+    }
+    coord = _make_coordinator(fake_hass, cfg, shadow_bypass=False)
+    today = datetime.date(2026, 12, 17)
+    for delta in (1, 2, 3):
+        d = (today - datetime.timedelta(days=delta)).isoformat()
+        coord.storage.data["daily_usage_history"][d] = [0.8] * 24
+
+    sh = get_shadow_mode_status(coord, now=datetime.datetime(2026, 12, 17, 15, 0, 0))
+    assert sh["active"] is True
+    assert sh["forced"] is True
+    assert sh["days_logged"] == 3
+    assert sh["days_remaining"] == 4
+
+    fake_hass.services.calls.clear()
+    await async_execute_dispatch(coord)
+    assert len(fake_hass.services.calls) == 0
+    assert not coord.storage.get_inverter_baseline().get("active_control")
+    attrs = coord.data["target_export_attrs"]
+    assert attrs["shadow_mode_active"] is True
+    assert attrs["shadow_mode_forced"] is True
+    assert attrs["decision_reason_code"] == "shadow_mode"
+
+
+@pytest.mark.asyncio
+async def test_shadow_mode_unlocks_at_7_days_and_supports_manual_toggle_with_handback(fake_hass: Any) -> None:
+    """Reaching 7 completed usage days unlocks live control; manually toggling Shadow Mode restores baseline once."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+    from custom_components.gridiq.engines.load_forecaster import get_shadow_mode_status
+
+    fake_hass.states.set("sensor.batt_soc", "75")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "500")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -20000, "max": 20000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+    }
+    coord = _make_coordinator(fake_hass, cfg, shadow_bypass=False)
+    today = datetime.date(2026, 12, 17)
+    for delta in range(1, 8):
+        d = (today - datetime.timedelta(days=delta)).isoformat()
+        coord.storage.data["daily_usage_history"][d] = [0.9] * 24
+
+    sh = get_shadow_mode_status(coord, now=datetime.datetime(2026, 12, 17, 15, 0, 0))
+    assert sh["active"] is False
+    assert sh["forced"] is False
+    assert sh["days_logged"] == 7
+
+    # Simulate an active baseline from earlier live operation, then user turns Shadow Mode ON manually
+    coord.storage.data.setdefault("hardware_baselines", {})["inverter"] = {
+        "active_control": True,
+        "original_min_soc_pct": 25.0,
+        "modified_fields": ["min_soc"],
+    }
+    coord.controls["shadow_mode"] = True
+    fake_hass.services.calls.clear()
+    await async_execute_dispatch(coord)
+    # One-shot restore writes saved 25% Min SoC once, then clears active_control and stays cleared!
+    assert not coord.storage.get_inverter_baseline().get("active_control")
+    assert any(c[2].get("entity_id") == "number.gx_min_soc" and c[2].get("value") == 25.0 for c in fake_hass.services.calls)
+
+    # Subsequent tick in manual Shadow Mode performs ZERO hardware writes!
+    fake_hass.services.calls.clear()
+    await async_execute_dispatch(coord)
+    assert len(fake_hass.services.calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_goodwe_ems_100w_flash_deadband_and_eco_mode_auto_ems_guard(fake_hass: Any) -> None:
+    """GoodWe EMS skips writes within 100W deadband (Flash protection), and forced Eco Mode sets ems_mode=auto."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_GOODWE_EMS_POWER_ENTITY,
+        CONF_GOODWE_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_ECO,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_GOODWE,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import async_execute_inverter_intent
+
+    fake_hass.states.set("select.goodwe_ems_mode", "charge_battery", {"options": ["auto", "charge_battery", "discharge_pv"]})
+    fake_hass.states.set("number.goodwe_ems_power_limit", "4500", {"min": 0, "max": 10000, "step": 100, "unit_of_measurement": "W"})
+    coord_ems = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE,
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_EMS,
+            CONF_GOODWE_EMS_MODE_ENTITY: "select.goodwe_ems_mode",
+            CONF_GOODWE_EMS_POWER_ENTITY: "number.goodwe_ems_power_limit",
+            CONF_GOODWE_RATED_POWER_KW: 10.0,
+        },
+    )
+    fake_hass.services.calls.clear()
+    res_db = await async_execute_inverter_intent(
+        coord_ems, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=4.55)
+    )
+    assert res_db.applied is True
+    assert not any(c[0] == "number" and c[1] == "set_value" for c in fake_hass.services.calls)
+
+    fake_hass.states.set("select.goodwe_ems_mode", "discharge_pv", {"options": ["auto", "charge_battery", "discharge_pv"]})
+    fake_hass.states.set("select.goodwe_inverter_operation_mode", "general", {"options": ["general", "backup", "eco_charge", "eco_discharge"]})
+    fake_hass.states.set("number.goodwe_eco_mode_power", "100", {"min": 0, "max": 100, "step": 1})
+    coord_eco = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE,
+            CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_ECO,
+            CONF_GOODWE_EMS_MODE_ENTITY: "select.goodwe_ems_mode",
+            CONF_WORK_MODE_ENTITY: "select.goodwe_inverter_operation_mode",
+            CONF_GOODWE_ECO_POWER_ENTITY: "number.goodwe_eco_mode_power",
+            CONF_GOODWE_RATED_POWER_KW: 5.0,
+        },
+    )
+    fake_hass.services.calls.clear()
+    res_eco = await async_execute_inverter_intent(
+        coord_eco, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0)
+    )
+    assert res_eco.applied is True
+    assert ("select", "select_option", {"entity_id": "select.goodwe_ems_mode", "option": "auto"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.goodwe_inverter_operation_mode", "option": "eco_charge"}) in fake_hass.services.calls
+
+
+def test_shadow_mode_frontend_ws_and_switch_wiring() -> None:
+    """Verify Shadow Mode switch, WS command, Live/Agenda banner & Controls toggle wiring."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    sw_txt = (cc_dir / "switch.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    assert "gridiq/set_shadow_mode" in init_txt
+    assert "gridiq/set_shadow_mode" in js_en
+    assert 'key="shadow_mode"' in sw_txt
+    assert "_renderShadowModeBanner" in js_en
+    assert "Shadow Mode (Read-Only)" in js_en
+    assert "Go Live Early" in js_en
