@@ -12,7 +12,7 @@
    * **Desktop Browser:** Hard refresh (`Ctrl+Shift+R` on Windows/Linux, `Cmd+Shift+R` on macOS).
    * **HA Companion App:** **Settings → Companion App → Debugging → Reset frontend cache**, then pull down to refresh.
 
-![GridIQ Live Overview](docs/images/dashboard-overview.png)
+![GridIQ Live Overview](images/dashboard-overview.png)
 
 ---
 
@@ -22,7 +22,7 @@ Open **Settings → Devices & Services → GridIQ Energy Controller → Configur
 
 | Configuration Hub | Inverter / GX Setup | Off-Peak Periods |
 |---|---|---|
-| ![Config Hub](docs/images/config-hub-menu.png) | ![Inverter Setup](docs/images/setup-inverter-gx.png) | ![Off-Peak Periods](docs/images/config-offpeak-periods.png) |
+| ![Config Hub](images/config-hub-menu.png) | ![Inverter Setup](images/setup-inverter-gx.png) | ![Off-Peak Periods](images/config-offpeak-periods.png) |
 
 ### 2.1 Inverter, Battery & DNO Limits
 * Map your battery **SoC (%)**, **Charge/Discharge Power (W)**, **Grid Power (W)**, **House Load (W)**, **Solar PV (W)**, and **Battery Temperature (°C)**.
@@ -35,13 +35,13 @@ Open **Settings → Devices & Services → GridIQ Energy Controller → Configur
 
 | EV Live Card | EV Fleet & Controls |
 |---|---|
-| ![EV Live](docs/images/ev-card-live.png) | ![EV Fleet](docs/images/ev-card-fleet.png) |
+| ![EV Live](images/ev-card-live.png) | ![EV Fleet](images/ev-card-fleet.png) |
 
 ### 2.3 Heat Pump & Thermal Twin (Optional)
 * Enable the Heat Pump adapter to let GridIQ calibrate building heat loss (`HTC`), thermal mass (`Tau`), solar gain (`Gamma`), `EN 14511` COP curves, and DHW schedules.
 * Enable **HP Battery Quarantine** if you want to prevent heavy heat-pump defrost/heating cycles from draining battery energy earmarked for peak export arbitrage.
 
-![Thermal Card](docs/images/thermal-card.png)
+![Thermal Card](images/thermal-card.png)
 
 ---
 
@@ -53,7 +53,7 @@ Open **Settings → Devices & Services → GridIQ Energy Controller → Configur
 
 | Agenda Schedule | Cross-Day DP Foresight |
 |---|---|
-| ![Agenda](docs/images/agenda-schedule.png) | ![DP Foresight](docs/images/dp-cross-day-foresight.png) |
+| ![Agenda](images/agenda-schedule.png) | ![DP Foresight](images/dp-cross-day-foresight.png) |
 
 ### 3.2 Controls Tab (Collapsible Accordions)
 All settings are grouped into clean collapsible accordions with live summary pills:
@@ -66,11 +66,11 @@ All settings are grouped into clean collapsible accordions with live summary pil
 
 | Controls Accordions | Expanded Controls |
 |---|---|
-| ![Controls Accordions](docs/images/controls-accordions.png) | ![Controls Tab](docs/images/controls-tab.png) |
+| ![Controls Accordions](images/controls-accordions.png) | ![Controls Tab](images/controls-tab.png) |
 
 | 3D Battery Rate Surface | Battery Learning Heatmap |
 |---|---|
-| ![Battery Learning 3D](docs/images/battery-learning-3d.png) | ![Battery Learning Heatmap](docs/images/battery-learning-heatmap.png) |
+| ![Battery Learning 3D](images/battery-learning-3d.png) | ![Battery Learning Heatmap](images/battery-learning-heatmap.png) |
 
 ---
 
@@ -84,9 +84,9 @@ The **Solar** tab combines solar damping into a single 3-tab **`Solar Damping & 
 2. **`Shading Profile` (2D):** Opens in an automatic **`Daylight`** zoom (`first solar hour − 1h` to `last solar hour + 1h`) with a **`Daylight` / `24h`** toggle. Bars are colour-coded by transmittance severity (**emerald/cyan** `≥ 95%`, **amber** `60–94%`, **coral** `< 60%`) with ghosted red shading-loss caps to `100%`, today's translucent **Solcast kW curve**, dimmed night ghost rails, and a dashed **`Now`** marker.
 3. **`Recent Changes` (2D):** Diverging percentage-point delta bars anchored flush to an explicit **`0%`** baseline with rounded `%` Y-ticks and mini value labels (`+6.1%`, `-0.4%`).
 
-| 3D Sky Obstruction Map | Shading Profile & Recent Changes |
+| 3D Sky Obstruction Map | Shading Profile (2D) |
 |---|---|
-| ![Solar 3D Sky Map](docs/images/solar-3d-sky-map.png) | ![Solar Damping](docs/images/solar-damping.png) |
+| ![Solar 3D Sky Map](images/solar-damping.png) | ![Solar Shading Profile](images/solar-shading-profile.png) |
 
 ---
 
@@ -99,7 +99,7 @@ The **Solar** tab combines solar damping into a single 3-tab **`Solar Damping & 
   * **Power Up (`TURN_UP`) & Axle VPP Sessions:** Automatically uncapped.
 * **Auto-Join vs. Manual:** Use one-tap **Join** on active/upcoming event cards, or enable **Auto-Join** in **Controls → Grid Flexibility**.
 
-![Grid Flexibility Panel](docs/images/flexibility-panel.png)
+![Grid Flexibility Panel](images/flexibility-panel.png)
 
 ---
 
@@ -117,13 +117,13 @@ Located inside **Controls → Household Load Learning** with a live summary pill
 
 | 3D Load Surface (`Hour × Temp`) | 2D Curves View |
 |---|---|
-| ![Load Learning 3D](docs/images/load-learning-3d.png) | ![Load Learning 2D](docs/images/load-learning-2d.png) |
+| ![Load Learning 3D](images/load-learning-3d.png) | ![Load Learning 2D](images/load-learning-2d.png) |
 
 ---
 
 ## 7. Rates Tab — What-If Sandbox & Auto-Optimize KPI
 
-![Rates Curve](docs/images/rates-curve.png)
+![Rates Curve](images/rates-curve.png)
 
 The **Rates** tab keeps the pairing picker, 4 KPI tiles, and Rate Curve at the top, followed by two collapsible accordions:
 1. **`What-If Scenario Sandbox & Strategy Optimizer`**
@@ -150,7 +150,9 @@ The **Rates** tab keeps the pairing picker, 4 KPI tiles, and Rate Curve at the t
 ### 7.3 Unified Results Layout (Both Modes)
 Both Mode 1 and Mode 2 share a **`🧠` Brain Summary**, identical 4-tile KPI grid with plain-English hover tooltips (**`48H NET (EXPECTED)`**, **`CLOUDY-DAY RISK (P10)`**, **`VS NO-BATTERY (48H)`**, **`LONGEVITY (48H)`**), **`Setting: Old → New`** change chips, and the **48-Hour SoC & Export Trajectory Overlay SVG**.
 
-![What-If Unified Results](docs/images/whatif-unified-results.png)
+| Mode 1 — What-If Sandbox | Mode 2 — Auto-Optimize KPI |
+|---|---|
+| ![What-If Sandbox](images/whatif-sandbox.png) | ![Auto-Optimize KPI](images/whatif-auto-optimize.png) |
 
 ---
 
@@ -186,9 +188,13 @@ To keep payback projections honest rather than assuming zero battery ageing over
 * **`4-Season Playbook`:** Runs Mode 2's open-loop P10 optimizer on Winter, Spring, Summer, and Autumn anchor days; apply the current season's winning knobs with explicit `Setting: Old → New` confirmation.
 * **`Tariff Tournament & Sizing`:** Ranks major regional UK tariff pairings, sweeps **`0.5× / 1.0× / 1.5× / 2.0×`** battery capacity, and quantifies **`3.68 kW` (G98) vs. current vs. `15 / 30 kW`** DNO export value.
 
-| 12-Month ROI & 3D Annual Terrain | 4-Season Playbook & Tariff Tournament |
+| 12-Month ROI (2D Monthly) | 12-Month ROI (3D Terrain) |
 |---|---|
-| ![Annual ROI 3D Terrain](docs/images/annual-roi-3d-terrain.png) | ![Annual Playbook Tournament](docs/images/annual-playbook-tournament.png) |
+| ![Annual ROI 2D](images/annual-roi-2d.png) | ![Annual ROI 3D](images/annual-roi-3d.png) |
+
+| Payback & 4-Season Playbook | Tariff Tournament & Sizing |
+|---|---|
+| ![Payback & 4-Season Playbook](images/annual-payback-playbook-seasonal.png) | ![Tariff Tournament & Sizing](images/annual-payback-playbook-tariff-tournament.png) |
 
 ---
 
@@ -198,7 +204,7 @@ To keep payback projections honest rather than assuming zero battery ageing over
 * **Crash-Proof `persisted_controls`:** Every dashboard slider, switch, and select is saved into `.storage/gridiq_data` so settings survive startup crashes and reloads.
 * **Adapter Conflict Detection:** Displays a clear warning banner if an external automation overrides GridIQ's inverter setpoint.
 
-![Adapter Conflict Banner](docs/images/adapter-conflict-banner.png)
+![Adapter Conflict Banner](images/adapter-conflict-banner.png)
 
 ---
 
