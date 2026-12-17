@@ -373,6 +373,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 manual_override_note="",
             )
             await self.coordinator.storage.async_save()
+        elif self.entity_description.key == "shadow_mode":
+            monitor = getattr(self.coordinator, "conflict_monitor", None)
+            if monitor is not None:
+                monitor.clear_adapter_expectations("inverter")
         elif self.entity_description.key == "gentle_offpeak_charging":
             self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
             self.coordinator.storage.set_persisted_control("offpeak_charge_mode", OFFPEAK_MODE_GENTLE)

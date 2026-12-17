@@ -12,7 +12,7 @@ from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_DHW_CYLINDER_TEMP,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     DEFAULT_HEATPUMP_MODEL,
 )
 from .heatpump_profiles import get_heatpump_profile
@@ -98,7 +98,7 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         )
 
     diverter_available = caps.supports_diverter_boost or bool(
-        coordinator.config.get(CONF_EDDI_POWER)
+        coordinator.config.get(CONF_DIVERTER_POWER)
     )
     prev_attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
 

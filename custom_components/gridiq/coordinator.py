@@ -34,12 +34,12 @@ from .adapters.tariffs import (
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
     CONF_ACTIVE_TARIFF_PAIRING,
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_COMPARE_TARIFF_PAIRINGS,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
@@ -77,7 +77,7 @@ from .const import (
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OUTDOOR_TEMP,
-    CONF_INTELLIGENT_DISPATCHING,
+    CONF_SMART_SLOT_SENSOR,
     CONF_OFFPEAK_SCHEDULE,
     CONF_PHASE_L1,
     CONF_PHASE_L2,
@@ -267,7 +267,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_current_write_ts: datetime.datetime | None = None
         self._ev_solar_low_since_ts: datetime.datetime | None = None
         self._ev_overload_paused_ts: datetime.datetime | None = None
-        self._ev_iog_paused_for_solar: bool = False
+        self._ev_smart_tariff_paused_for_solar: bool = False
         self._ev_last_power_active: bool = False
         self._ev_last_power_kw: float = 0.0
         self._ev_last_power_dispatch_ts: datetime.datetime | None = None
@@ -1165,7 +1165,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         tariff_eids = [
             eid
             for eid in (
-                self.get_entity_id(CONF_INTELLIGENT_DISPATCHING),
+                self.get_entity_id(CONF_SMART_SLOT_SENSOR),
                 self.get_entity_id(CONF_OFFPEAK_SCHEDULE),
                 self.get_entity_id(CONF_FREE_ENERGY_CALENDAR),
                 self.get_entity_id(CONF_POWER_DOWN_CALENDAR),
@@ -1240,7 +1240,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Watch account rate sensors AND companion BottlecapDave next_day_rates event entities
         agile_rate_eids: list[str] = []
-        for conf_k in (CONF_AGILE_EXPORT_RATES, CONF_AGILE_IMPORT_RATES):
+        for conf_k in (CONF_EXPORT_RATE_SENSOR, CONF_IMPORT_RATE_SENSOR):
             eid = self.get_entity_id(conf_k)
             if not eid:
                 continue
@@ -1983,8 +1983,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.heat_pump_enabled
             else 0.0
         )
-        eddi_kw = max(0.0, self.get_power_kw(CONF_EDDI_POWER, 0.0))
-        home_kw = max(0.0, gross_home_kw - ev_kw - hp_kw - eddi_kw)
+        diverter_kw = max(0.0, self.get_power_kw(CONF_DIVERTER_POWER, 0.0))
+        home_kw = max(0.0, gross_home_kw - ev_kw - hp_kw - diverter_kw)
 
         if self._last_usage_sample_ts is None:
             self._last_usage_sample_ts = now

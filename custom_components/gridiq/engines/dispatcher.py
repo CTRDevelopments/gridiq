@@ -18,12 +18,12 @@ from ..adapters.base import (
 )
 from ..adapters.tariffs.base_tariff import ResolvedTariffRates
 from ..const import (
-    CONF_AGILE_EXPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
     CONF_EV_WIRING_POSITION,
     EV_WIRING_AC_IN,
-    CONF_INTELLIGENT_DISPATCHING,
+    CONF_SMART_SLOT_SENSOR,
     CONF_OFFPEAK_SCHEDULE,
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
@@ -35,8 +35,8 @@ from ..const import (
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_PHASE_OVERLOAD_KW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
-    VEBUS_OFF_GRID,
-    VEBUS_ON_GRID,
+    GRID_MODE_OFF_GRID,
+    GRID_MODE_ON_GRID,
 )
 from .battery_learner import (
     build_effective_rate_grid,
@@ -73,10 +73,10 @@ from .inverter_adapter import (
     get_active_inverter_adapter,
     read_charger_telemetry,
     read_inverter_telemetry,
-    read_vebus_mode,
-    read_vebus_raw_state,
+    read_grid_connection_mode,
+    read_grid_connection_raw_state,
     write_ess_min_soc,
-    write_vebus_mode,
+    write_grid_connection_mode,
 )
 
 if TYPE_CHECKING:
@@ -92,14 +92,14 @@ POST_CONNECT_REASSERT_SEC = 45.0
 PRECONNECT_LOOKAHEAD_SEC = 90
 EV_EXPORT_FREEZE_THRESHOLD_KW = 0.5
 
-_VEBUS_MODE_LABELS: dict[int, str] = {
+_GRID_MODE_LABELS: dict[int, str] = {
     1: "Charger Only",
     2: "Off-Grid (Inverter Only)",
     3: "On-Grid (Connected)",
     4: "Off",
 }
 
-_VEBUS_MODE_OPTIONS: dict[int, str] = {
+_GRID_MODE_OPTIONS: dict[int, str] = {
     1: "1 - Charger Only",
     2: "2 - Inverter Only",
     3: "3 - On",
@@ -475,8 +475,8 @@ async def _dispatch_inverter_intent(
     shadow_info = get_shadow_mode_status(coordinator)
     if shadow_info["active"] and intent.intent != InverterIntentType.SAFE_PARK:
         target_export_w = int(round(signed_export_kw * 1000.0))
-        coordinator.data["modbus_export_register"] = 0
-        coordinator.data["modbus_export_register_attrs"] = {
+        coordinator.data["inverter_dispatch_command"] = f"Shadow ({adapter.format_dispatch_display(intent, target_export_w)})"
+        coordinator.data["inverter_dispatch_attrs"] = {
             "inverter_backend": backend,
             "intent": intent.intent.value,
             "shadow_mode_active": True,
@@ -510,7 +510,7 @@ async def _dispatch_inverter_intent(
 
     has_soc_target = (eff_min_soc_pct is not None) or (eff_intent.target_soc_pct is not None)
     snapped_soc_pct: int | None = None
-    modbus_soc_val: int | None = None
+    hw_soc_register_val: int | None = None
     if has_soc_target:
         eff_soc = (
             float(eff_min_soc_pct)
@@ -522,7 +522,7 @@ async def _dispatch_inverter_intent(
         )
         if eff_intent.target_soc_pct is not None:
             eff_intent = replace(eff_intent, target_soc_pct=float(snapped_soc_pct))
-        modbus_soc_val = snapped_soc_pct * 10
+        hw_soc_register_val = snapped_soc_pct * 10
 
     target_export_w = max(-32000, min(32000, int(round(signed_export_kw * 1000.0))))
 
@@ -602,8 +602,8 @@ async def async_restore_inverter_baseline(
         else None
     )
 
-    if not filter_mods or "vebus_mode" in modified:
-        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+    if not filter_mods or "grid_mode" in modified or "vebus_mode" in modified:
+        await _set_grid_connection_mode(coordinator, GRID_MODE_ON_GRID, reason)
 
     outcome = await _dispatch_inverter_intent(
         coordinator,
@@ -630,11 +630,11 @@ def _apply_outcome_to_attrs(
     outcome: DispatchOutcome,
     *,
     default_summary: str,
-    vebus_ok: bool = True,
-    vebus_error: str = "",
+    grid_relay_ok: bool = True,
+    grid_relay_error: str = "",
 ) -> dict[str, Any]:
     """Attach localized decision_summary, reason_code, and hardware error visibility to attrs."""
-    attrs["hardware_applied"] = outcome.applied and vebus_ok
+    attrs["hardware_applied"] = outcome.applied and grid_relay_ok
     attrs["decision_reason_code"] = outcome.reason_code
     if outcome.reason_code == "shadow_mode":
         sh = outcome.details.get("shadow_mode") or {}
@@ -652,9 +652,9 @@ def _apply_outcome_to_attrs(
     else:
         attrs["shadow_mode_active"] = False
 
-    if not vebus_ok and vebus_error:
-        attrs["decision_summary"] = vebus_error
-        attrs["debug_status"] = vebus_error
+    if not grid_relay_ok and grid_relay_error:
+        attrs["decision_summary"] = grid_relay_error
+        attrs["debug_status"] = grid_relay_error
         attrs["decision_reason_code"] = "grid_relay_write_failed"
     elif not outcome.applied and outcome.reason_code == "shadow_mode":
         sh_msg = outcome.decision_summary or f"Shadow Mode (read-only) — would: {default_summary}"
@@ -672,10 +672,10 @@ def _apply_outcome_to_attrs(
     return attrs
 
 
-async def _set_vebus_grid_mode(
+async def _set_grid_connection_mode(
     coordinator: GridIQCoordinator, desired_mode: int, reason: str = ""
 ) -> tuple[bool, bool]:
-    """Switch VE.Bus mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop when supported."""
+    """Switch Grid Relay mode (1=Charger, 2=Inverter, 3=On, 4=Off) with 5s soft-stop when supported."""
     adapter = get_active_inverter_adapter(coordinator)
     backend = adapter.adapter_id
 
@@ -688,9 +688,9 @@ async def _set_vebus_grid_mode(
         coordinator.data["grid_switch_debug_attrs"] = {
             "inverter_backend": backend,
             "supports_island_mode": False,
-            "read_sensor_raw": read_vebus_raw_state(coordinator),
+            "read_sensor_raw": read_grid_connection_raw_state(coordinator),
             "read_sensor_int": None,
-            "desired_mode": VEBUS_ON_GRID,
+            "desired_mode": GRID_MODE_ON_GRID,
             "current_reason": reason or "Inverter does not support off-grid islanding",
             "last_transition": "N/A",
             "last_transition_time": "Never",
@@ -698,10 +698,10 @@ async def _set_vebus_grid_mode(
         }
         return True, False
 
-    raw_pos = read_vebus_raw_state(coordinator)
-    current_mode = read_vebus_mode(coordinator)
+    raw_pos = read_grid_connection_raw_state(coordinator)
+    current_mode = read_grid_connection_mode(coordinator)
 
-    mode_label = _VEBUS_MODE_LABELS.get(desired_mode, f"Mode {desired_mode}")
+    mode_label = _GRID_MODE_LABELS.get(desired_mode, f"Mode {desired_mode}")
     prev_attrs = coordinator.data.get("grid_switch_debug_attrs", {})
     prev_transition = prev_attrs.get("last_transition", "None")
     prev_time = prev_attrs.get("last_transition_time", "Never")
@@ -710,9 +710,9 @@ async def _set_vebus_grid_mode(
     transitioned_from_offgrid = False
 
     if current_mode != desired_mode:
-        if desired_mode in (VEBUS_OFF_GRID, 4) and current_mode not in (VEBUS_OFF_GRID, 4):
+        if desired_mode in (GRID_MODE_OFF_GRID, 4) and current_mode not in (GRID_MODE_OFF_GRID, 4):
             _LOGGER.info(
-                "GridIQ Soft-Stop (%s): Zeroing export for %ss before switching VE.Bus to %s",
+                "GridIQ Soft-Stop (%s): Zeroing export for %ss before switching Grid Relay to %s",
                 backend,
                 SOFT_STOP_DELAY_SEC,
                 mode_label,
@@ -730,18 +730,18 @@ async def _set_vebus_grid_mode(
             )
             await asyncio.sleep(SOFT_STOP_DELAY_SEC)
 
-        ok = await write_vebus_mode(coordinator, desired_mode)
+        ok = await write_grid_connection_mode(coordinator, desired_mode)
         if ok:
-            if desired_mode != VEBUS_ON_GRID:
-                coordinator.storage.mark_inverter_field_modified("vebus_mode")
-            if current_mode == VEBUS_OFF_GRID and desired_mode == VEBUS_ON_GRID:
+            if desired_mode != GRID_MODE_ON_GRID:
+                coordinator.storage.mark_inverter_field_modified("grid_mode")
+            if current_mode == GRID_MODE_OFF_GRID and desired_mode == GRID_MODE_ON_GRID:
                 transitioned_from_offgrid = True
             prev_transition = f"{current_mode} -> {desired_mode} ({mode_label})"
             prev_time = str(dt_util.now().replace(microsecond=0))
             prev_reason = reason
 
-    if desired_mode in _VEBUS_MODE_OPTIONS:
-        coordinator.controls["inverter_grid_mode"] = _VEBUS_MODE_OPTIONS[desired_mode]
+    if desired_mode in _GRID_MODE_OPTIONS:
+        coordinator.controls["inverter_grid_mode"] = _GRID_MODE_OPTIONS[desired_mode]
 
     coordinator.data["grid_switch_debug"] = mode_label
     coordinator.data["grid_switch_debug_attrs"] = {
@@ -766,24 +766,24 @@ async def async_write_manual_grid_mode(
     adapter = get_active_inverter_adapter(coordinator)
     if not adapter.capabilities.supports_island_mode:
         _LOGGER.info(
-            "Ignoring VE.Bus mode write (%s) — inverter '%s' does not support islanding",
+            "Ignoring Grid Relay mode write (%s) — inverter '%s' does not support islanding",
             mode_int,
             adapter.display_name,
         )
         return False
 
-    if mode_int not in _VEBUS_MODE_LABELS:
-        _LOGGER.warning("Ignoring invalid manual VE.Bus mode: %s", mode_int)
+    if mode_int not in _GRID_MODE_LABELS:
+        _LOGGER.warning("Ignoring invalid manual Grid Relay mode: %s", mode_int)
         return False
 
     async with coordinator._dispatch_lock:
-        mode_label = _VEBUS_MODE_LABELS[mode_int]
+        mode_label = _GRID_MODE_LABELS[mode_int]
         _LOGGER.info(
-            "GridIQ Manual Override: Setting VE.Bus Mode -> %s (%s) and pausing Auto Dispatch",
+            "GridIQ Manual Override: Setting Grid Relay Mode -> %s (%s) and pausing Auto Dispatch",
             mode_int,
             mode_label,
         )
-        ok, _ = await _set_vebus_grid_mode(
+        ok, _ = await _set_grid_connection_mode(
             coordinator, mode_int, f"Manual Override ({mode_label})"
         )
 
@@ -808,7 +808,7 @@ async def async_write_manual_grid_mode(
         target_attrs["ess_mode"] = "Stop"
         target_attrs["export_mode"] = "Manual Hardware Override"
         target_attrs["grid_connection_mode"] = mode_label
-        target_attrs["decision_reason_code"] = "manual_vebus_override"
+        target_attrs["decision_reason_code"] = "manual_grid_mode_override"
         target_attrs["debug_status"] = msg
         target_attrs["decision_summary"] = msg
         coordinator.data["target_export_kw"] = 0.0
@@ -870,7 +870,7 @@ async def async_write_manual_min_soc(
 
 
 async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
-    """Pre-connect VE.Bus On-Grid 90s before a scheduled charge/export half-hour slot."""
+    """Pre-connect Grid Relay On-Grid 90s before a scheduled charge/export half-hour slot."""
     controls = coordinator.controls
     if not controls.get("dispatcher_enable", True) or get_shadow_mode_status(coordinator)["active"]:
         return
@@ -882,19 +882,19 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
     adapter = get_active_inverter_adapter(coordinator)
     if not adapter.capabilities.supports_island_mode:
         return
-    if read_vebus_mode(coordinator) != VEBUS_OFF_GRID:
+    if read_grid_connection_mode(coordinator) != GRID_MODE_OFF_GRID:
         return
 
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     reason = _get_upcoming_on_grid_reason(coordinator, now, PRECONNECT_LOOKAHEAD_SEC)
     if reason:
         _LOGGER.info(
-            "GridIQ %s — switching VE.Bus On-Grid early for AC-In sync", reason
+            "GridIQ %s — switching Grid Relay On-Grid early for AC-In sync", reason
         )
         hw_min_soc_pct, _ = _resolve_effective_hw_min_soc(
             coordinator, float(controls.get("min_target_soc", 20.0))
         )
-        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+        await _set_grid_connection_mode(coordinator, GRID_MODE_ON_GRID, reason)
         await _dispatch_inverter_intent(
             coordinator,
             InverterIntent(
@@ -1026,7 +1026,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "dynamic_reserve_floor_pct": round(user_terminal_floor_pct, 1),
             "terminal_reserve_floor_pct": round(user_terminal_floor_pct, 1),
             "hardware_applied": True,
-            "decision_reason_code": "manual_vebus_override" if override_note else "kill_switch_parked",
+            "decision_reason_code": "manual_grid_mode_override" if override_note else "kill_switch_parked",
             "decision_summary": park_msg,
             "debug_status": park_msg,
         }
@@ -1035,6 +1035,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     shadow_info = get_shadow_mode_status(coordinator, now=now)
     coordinator.data["shadow_mode"] = shadow_info
     if shadow_info["active"]:
+        monitor = getattr(coordinator, "conflict_monitor", None)
+        if monitor is not None:
+            monitor.clear_adapter_expectations("inverter")
         # If transitioning from active live control into Shadow Mode, hand back the saved baseline once
         if coordinator.storage.get_inverter_baseline().get("active_control"):
             await async_restore_inverter_baseline(
@@ -1043,6 +1046,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 clear_baseline=True,
                 only_modified=True,
             )
+            if monitor is not None:
+                monitor.clear_adapter_expectations("inverter")
             await coordinator.storage.async_save()
 
     # Read normalized telemetry from active inverter & charger adapters
@@ -1166,12 +1171,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # BRANCH 0B: MANUAL FORCE CHARGE / FORCE EXPORT OVERRIDES
     # -------------------------------------------------------------------------
     if ess_mode == "Force Charge":
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Manual Override: Force Charge"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, "Manual Override: Force Charge"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Manual Force Charge."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for Manual Force Charge."
+            if not grid_relay_ok
             else ""
         )
 
@@ -1243,19 +1248,19 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
     if ess_mode == "Force Export":
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Manual Override: Force Export"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, "Manual Override: Force Export"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Manual Force Export."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for Manual Force Export."
+            if not grid_relay_ok
             else ""
         )
 
@@ -1351,7 +1356,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         coordinator.data["target_export_kw"] = manual_exp_kw
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid and manual_exp_kw > 0.1:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -1372,12 +1377,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 float(plan_ov.get("min_soc_floor_pct") or hw_min_soc_pct),
             )
             if current_soc_pct < ov_target_soc - 0.5:
-                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-                    coordinator, VEBUS_ON_GRID, f"Timed Override: {ov_lbl}"
+                grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+                    coordinator, GRID_MODE_ON_GRID, f"Timed Override: {ov_lbl}"
                 )
-                vebus_err = (
+                grid_relay_err = (
                     f"Holding 0 W — failed reconnecting grid relay for {ov_lbl}."
-                    if not vebus_ok
+                    if not grid_relay_ok
                     else ""
                 )
                 if is_phase_overloaded:
@@ -1437,7 +1442,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 }
                 coordinator.data["target_export_kw"] = ov_signed_kw
                 coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                    attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
                 )
                 if from_offgrid:
                     coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -1449,12 +1454,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 float(plan_ov.get("min_soc_floor_pct") or hw_min_soc_pct),
             )
             if current_soc_pct > ov_floor_soc + 0.5:
-                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-                    coordinator, VEBUS_ON_GRID, f"Timed Override: {ov_lbl}"
+                grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+                    coordinator, GRID_MODE_ON_GRID, f"Timed Override: {ov_lbl}"
                 )
-                vebus_err = (
+                grid_relay_err = (
                     f"Holding 0 W — failed reconnecting grid relay for {ov_lbl}."
-                    if not vebus_ok
+                    if not grid_relay_ok
                     else ""
                 )
                 exp_kw = round(eff_max_exp_kw_now, 2)
@@ -1493,7 +1498,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 }
                 coordinator.data["target_export_kw"] = exp_kw
                 coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                    attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
                 )
                 if from_offgrid:
                     coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -1610,7 +1615,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
         )
     )
-    supplier_slot_sensor_on = coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+    supplier_slot_sensor_on = coordinator.is_on(CONF_SMART_SLOT_SENSOR)
     smart_slot_active = bool(
         supplier_slot_sensor_on or coordinator.data.get("smart_slot_active", False)
     )
@@ -1641,12 +1646,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
         session_used_kwh = coordinator.get_free_energy_session_import_kwh(free_start_dt)
         free_end_lbl = free_end_dt.strftime("%H:%M")
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Force Charge: Free Energy Window"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, "Force Charge: Free Energy Window"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Free Energy."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for Free Energy."
+            if not grid_relay_ok
             else ""
         )
 
@@ -1752,7 +1757,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -1763,12 +1768,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if active_flex_down is not None:
         coordinator.storage.mark_flex_event_day(now.strftime("%Y-%m-%d"))
     if active_flex_down is not None and not is_ev_actively_charging and not is_phase_overloaded:
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, f"Flexibility Export: {active_flex_down.label}"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, f"Flexibility Export: {active_flex_down.label}"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for {active_flex_down.label}."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for {active_flex_down.label}."
+            if not grid_relay_ok
             else ""
         )
         flex_end_lbl = active_flex_down.end.strftime("%H:%M")
@@ -1822,7 +1827,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         coordinator.data["target_export_kw"] = flex_exp_kw
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -1858,12 +1863,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             raw_target_soc = max(terminal_floor_pct, current_soc_pct)
 
         snapped_target_soc = _snap_soc(raw_target_soc, step_pct=soc_step)
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Scheduled Off-Peak Charging"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, "Scheduled Off-Peak Charging"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Off-Peak Charge."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for Off-Peak Charge."
+            if not grid_relay_ok
             else ""
         )
 
@@ -2112,7 +2117,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             }
 
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -2120,12 +2125,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     # 1C: Dynamic Supplier Smart Slot (Octopus IOG or E.ON Next Drive Smart Passive Slot)
     if is_smart_slot_charge or is_smart_slot_ev_hold:
-        vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-            coordinator, VEBUS_ON_GRID, "Dynamic Supplier Smart Slot"
+        grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+            coordinator, GRID_MODE_ON_GRID, "Dynamic Supplier Smart Slot"
         )
-        vebus_err = (
-            f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for Smart Slot."
-            if not vebus_ok
+        grid_relay_err = (
+            f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for Smart Slot."
+            if not grid_relay_ok
             else ""
         )
 
@@ -2175,7 +2180,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-            attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+            attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
         )
         if from_offgrid:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -2208,14 +2213,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     else ""
                 )
                 chg_label = "Peak Arbitrage Charge" if is_peak_topup_row else "Scheduled DP Charge"
-                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+                grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
                     coordinator,
-                    VEBUS_ON_GRID,
+                    GRID_MODE_ON_GRID,
                     f"{chg_label} ({dp_chg_kw:.1f}kW -> {snapped_limit_soc}%)",
                 )
-                vebus_err = (
-                    f"Holding 0 W — failed reconnecting grid relay from '{read_vebus_raw_state(coordinator)}' for {chg_label}."
-                    if not vebus_ok
+                grid_relay_err = (
+                    f"Holding 0 W — failed reconnecting grid relay from '{read_grid_connection_raw_state(coordinator)}' for {chg_label}."
+                    if not grid_relay_ok
                     else ""
                 )
                 coordinator.data["target_export_kw"] = 0.0
@@ -2304,7 +2309,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     }
 
                 coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                    attrs, outcome, default_summary=summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
                 )
                 if from_offgrid:
                     coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
@@ -2399,7 +2404,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if active_rates is not None and len(active_rates.export_p) > slot_idx_now:
         current_slot_export_p = float(active_rates.export_p[slot_idx_now])
     else:
-        exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        exp_lookup = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
         slot_dt_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
         current_slot_export_p = exp_lookup.get(slot_dt_floor, sell_price_p)
 
@@ -2565,7 +2570,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             f"On-Grid, export frozen while EV is actively charging ({ev_power_kw:.1f} kW)."
         )
 
-    desired_vebus_mode = VEBUS_ON_GRID
+    desired_grid_mode = GRID_MODE_ON_GRID
     grid_mode_reason = (
         f"EV Charging Active ({ev_power_kw:.1f}kW — On-Grid Export Frozen)"
         if is_ev_actively_charging
@@ -2577,7 +2582,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator, now, PRECONNECT_LOOKAHEAD_SEC
         )
         if is_phase_overloaded:
-            desired_vebus_mode = VEBUS_ON_GRID
+            desired_grid_mode = GRID_MODE_ON_GRID
             grid_mode_reason = (
                 f"Phase Overload Fallback ({max_phase_kw:.2f}kW > {DEFAULT_PHASE_OVERLOAD_KW}kW)"
             )
@@ -2588,13 +2593,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 f"{DEFAULT_PHASE_OVERLOAD_KW:.1f} kW off-grid threshold."
             )
         elif upcoming_on_grid:
-            desired_vebus_mode = VEBUS_ON_GRID
+            desired_grid_mode = GRID_MODE_ON_GRID
             grid_mode_reason = upcoming_on_grid
             target_export_kw = 0.0
             debug_status = upcoming_on_grid
             decision_summary = f"On-Grid — {upcoming_on_grid}."
         else:
-            desired_vebus_mode = VEBUS_OFF_GRID
+            desired_grid_mode = GRID_MODE_OFF_GRID
             grid_mode_reason = "Off-Grid Idle Mode Active (Zero Grid Import)"
             target_export_kw = 0.0
             debug_status = "Off-Grid Islanded (Zero Import)"
@@ -2603,19 +2608,19 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     elif is_idle_anti_import_state and caps.supports_island_mode and not off_grid_idle_enabled:
         grid_mode_reason = f"Off-Grid Switch OFF (Holding {int(idle_buffer_w)}W Buffer)"
 
-    vebus_ok, from_offgrid = await _set_vebus_grid_mode(
-        coordinator, desired_vebus_mode, grid_mode_reason
+    grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
+        coordinator, desired_grid_mode, grid_mode_reason
     )
-    vebus_err = (
-        f"Holding 0 W — failed switching grid relay from '{read_vebus_raw_state(coordinator)}' "
-        f"to '{_VEBUS_MODE_LABELS.get(desired_vebus_mode, desired_vebus_mode)}'."
-        if not vebus_ok
+    grid_relay_err = (
+        f"Holding 0 W — failed switching grid relay from '{read_grid_connection_raw_state(coordinator)}' "
+        f"to '{_GRID_MODE_LABELS.get(desired_grid_mode, desired_grid_mode)}'."
+        if not grid_relay_ok
         else ""
     )
 
     final_export_kw = round(max(0.0, min(target_export_kw, max_export_rate_kw)), 2)
 
-    if desired_vebus_mode == VEBUS_OFF_GRID and caps.supports_island_mode:
+    if desired_grid_mode == GRID_MODE_OFF_GRID and caps.supports_island_mode:
         final_intent = InverterIntent(
             intent=InverterIntentType.ISLAND_OFF_GRID,
             target_power_kw=None,
@@ -2671,12 +2676,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             if is_ev_actively_charging
             else (
                 "Off-Grid Islanded"
-                if desired_vebus_mode == VEBUS_OFF_GRID
+                if desired_grid_mode == GRID_MODE_OFF_GRID
                 else ("48h DP Optimized" if has_dp_plan else "Flat Spread")
             )
         ),
         "grid_connection_mode": (
-            "Off-Grid (Inverter Only)" if desired_vebus_mode == VEBUS_OFF_GRID else "On-Grid"
+            "Off-Grid (Inverter Only)" if desired_grid_mode == GRID_MODE_OFF_GRID else "On-Grid"
         ),
         "max_phase_load_kw": round(max_phase_kw, 2),
         "phase_loads_kw": phase_loads,
@@ -2705,12 +2710,10 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
     coordinator.data["target_export_kw"] = final_export_kw
     coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
-        attrs, outcome, default_summary=decision_summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+        attrs, outcome, default_summary=decision_summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
     )
 
     if from_offgrid and final_export_kw > 0.1:
         coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
 
 
-# Backwards-compatible alias
-async_write_manual_vebus_mode = async_write_manual_grid_mode

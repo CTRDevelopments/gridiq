@@ -26,7 +26,7 @@ from ..const import (
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
-    CONF_INTELLIGENT_DISPATCHING,
+    CONF_SMART_SLOT_SENSOR,
     CONF_OUTDOOR_TEMP,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -168,7 +168,7 @@ def _extract_intelligent_dispatch_horizon(
 ) -> list[bool]:
     """Identify 30-min slots overlapping supplier smart dispatch windows."""
     horizon = [False] * 96
-    intel_eid = _get_entity_id_safe(coordinator, CONF_INTELLIGENT_DISPATCHING)
+    intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
     if not intel_eid:
         return horizon
 
@@ -493,7 +493,7 @@ async def _async_resolve_today_slot_actuals(
     exp_eid = _get_entity_id_safe(coordinator, CONF_GRID_EXPORT_DAILY)
     pwr_eid = _get_entity_id_safe(coordinator, CONF_GRID_POWER)
     soc_eid = _get_entity_id_safe(coordinator, CONF_BATTERY_SOC)
-    intel_eid = _get_entity_id_safe(coordinator, CONF_INTELLIGENT_DISPATCHING)
+    intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
 
     query_eids: list[str] = []
     if imp_eid:

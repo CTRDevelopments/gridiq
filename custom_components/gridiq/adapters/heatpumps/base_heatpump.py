@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HP_CLIMATE_ENTITY,
     CONF_HP_COOLING_ENABLED,
@@ -70,7 +70,7 @@ def read_entity_power_kw(hass: HomeAssistant, entity_id: str | None) -> float | 
 
 def has_diverter_configured(config: dict[str, Any]) -> bool:
     """Return True if a solar immersion diverter (e.g. Eddi) is mapped."""
-    return bool(config.get(CONF_DIVERTER_BOOST_ENTITY) or config.get(CONF_EDDI_POWER))
+    return bool(config.get(CONF_DIVERTER_BOOST_ENTITY) or config.get(CONF_DIVERTER_POWER))
 
 
 def has_live_cop_configured(config: dict[str, Any]) -> bool:

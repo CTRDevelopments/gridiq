@@ -508,7 +508,7 @@ export function registerEnergyCard(shared) {
         const solcastRemIds = this._isSolcastEnabled() ? this._getSolcastRemainingEntityIds() : [];
         return {
           structuralKeys: [
-            'dispatcher_enable', 'shadow_mode', 'ess_mode', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'intelligent_dispatching', 'free_energy_cap',
+            'dispatcher_enable', 'shadow_mode', 'ess_mode', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'smart_slot_sensor', 'free_energy_cap',
             'grid_switch_position', 'simulator_sensor', 'daily_usage_hourly', 'solcast_today',
             'predicted_hp', 'tariff_strategy', 'solar_forecast_estimate', 'dispatcher_sensor', 'overnight_target',
             'battery_capacity', 'apply_learned_battery', 'learned_battery_capacity',
@@ -516,7 +516,7 @@ export function registerEnergyCard(shared) {
           ],
           fastKeys: [
             'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'solar_damping_status',
-            'home_power', 'heat_pump_power', 'ev_power', 'eddi_power', 'grid_power', 'grid_export_daily',
+            'home_power', 'heat_pump_power', 'ev_power', 'diverter_power', 'grid_power', 'grid_export_daily',
             'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
             'active_export_rate', 'active_import_rate', 'standing_charge',
             'phase_l1', 'phase_l2', 'phase_l3',
@@ -548,7 +548,7 @@ export function registerEnergyCard(shared) {
         const slotBucket = Math.floor(Date.now() / 1800000);
         return {
           structuralKeys: [
-            'simulator_sensor', 'dispatcher_sensor', 'agile_export_rates', 'agile_import_rates',
+            'simulator_sensor', 'dispatcher_sensor', 'export_rate_sensor', 'import_rate_sensor',
             'tariff_strategy', 'peak_buy_price', 'inverter_efficiency', 'round_trip_efficiency', 'arbitrage_margin',
             'daily_auto_optimize_strategy', 'strategy_appetite_pct',
           ],
@@ -587,7 +587,7 @@ export function registerEnergyCard(shared) {
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
           'idle_export_buffer', 'peak_buy_price', 'offpeak_buy_price',
           'flat_export_price', 'standing_charge', 'standing_charge_sensor',
-          'agile_import_rates', 'agile_export_rates', 'arbitrage_margin', 'battery_wear_cost', 'high_soc_dwell_penalty',
+          'import_rate_sensor', 'export_rate_sensor', 'arbitrage_margin', 'battery_wear_cost', 'high_soc_dwell_penalty',
           'inverter_efficiency', 'round_trip_efficiency', 'flex_auto_join_octoplus', 'flex_export_bonus_p', 'octoplus_points_entity', 'simulator_sensor', 'dispatcher_sensor',
         ],
         fastKeys: [],
@@ -2513,9 +2513,9 @@ export function registerEnergyCard(shared) {
         });
       }
 
-      const eddiSt = this._st('eddi_power');
+      const eddiSt = this._st('diverter_power');
       if (eddiSt && eddiSt.state !== 'unavailable') {
-        const eddiKw = Math.max(0, this._readKw('eddi_power'));
+        const eddiKw = Math.max(0, this._readKw('diverter_power'));
         subLoads.push({
           id: 'diverter',
           label: 'Diverter',
@@ -4117,8 +4117,8 @@ export function registerEnergyCard(shared) {
 
     _formatRateSourceLabel(src) {
       if (src === 'ha_sensor') {
-        const impEid = String((this._config && this._config.entities && this._config.entities.agile_import_rates) || '').toLowerCase();
-        const expEid = String((this._config && this._config.entities && this._config.entities.agile_export_rates) || '').toLowerCase();
+        const impEid = String((this._config && this._config.entities && this._config.entities.import_rate_sensor || this._config.entities.agile_import_rates) || '').toLowerCase();
+        const expEid = String((this._config && this._config.entities && this._config.entities.export_rate_sensor || this._config.entities.agile_export_rates) || '').toLowerCase();
         if (impEid.includes('octopus') || expEid.includes('octopus')) return 'Octopus Account (Live)';
         return 'Live Account Tariff';
       }
@@ -6329,7 +6329,7 @@ export function registerEnergyCard(shared) {
       const freeActive = this._isOn('free_energy_calendar');
       const evSmartSlotActive = Boolean(this._attr('ev_status_sensor', 'smart_slot_active', false));
       const smartSlotWholeHouse = Boolean(this._attr('ev_status_sensor', 'smart_slot_whole_house', true));
-      const intDispatchActive = this._isOn('intelligent_dispatching') || evSmartSlotActive;
+      const intDispatchActive = this._isOn('smart_slot_sensor') || evSmartSlotActive;
       const freeCap = this._num('free_energy_cap', 0);
 
       const hwApplied = this._attr('dispatcher_sensor', 'hardware_applied', true);

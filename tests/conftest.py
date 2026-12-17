@@ -217,10 +217,12 @@ def _install_ha_stubs_if_needed() -> None:
             entry_id: str = "test_entry",
             data: dict[str, Any] | None = None,
             options: dict[str, Any] | None = None,
+            version: int = 2,
         ) -> None:
             self.entry_id = entry_id
             self.data = dict(data or {})
             self.options = dict(options or {})
+            self.version = version
 
         def async_on_unload(self, cb: Any) -> None:
             pass
@@ -581,10 +583,26 @@ class FakeServices:
 
 
 class FakeConfigEntries:
-    """Minimal config_entries stub for adapter platform availability checks."""
+    """Minimal config_entries stub for adapter platform availability checks & migrations."""
 
     def async_entries(self, domain: str | None = None) -> list[Any]:
         return []
+
+    def async_update_entry(
+        self,
+        entry: Any,
+        *,
+        data: dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
+        version: int | None = None,
+    ) -> bool:
+        if data is not None:
+            entry.data = dict(data)
+        if options is not None:
+            entry.options = dict(options)
+        if version is not None:
+            entry.version = int(version)
+        return True
 
 
 class FakeHass:

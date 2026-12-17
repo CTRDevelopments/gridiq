@@ -37,15 +37,15 @@ from .const import (
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
@@ -81,8 +81,8 @@ from .const import (
     CONF_HP_THERMAL_POWER,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
-    CONF_INTELLIGENT_DISPATCHING,
-    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_SMART_SLOT_SENSOR,
+    CONF_SMART_CHARGE_SWITCH,
     CONF_INVERT_GRID_POWER,
     CONF_NET_COST_TODAY,
     CONF_OFFPEAK_SCHEDULE,
@@ -177,8 +177,8 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_HOME_POWER: "home_power",
     CONF_SOLCAST_TODAY: "solcast_today",
     CONF_SOLCAST_TOMORROW: "solcast_tomorrow",
-    CONF_AGILE_IMPORT_RATES: "agile_import_rates",
-    CONF_AGILE_EXPORT_RATES: "agile_export_rates",
+    CONF_IMPORT_RATE_SENSOR: "import_rate_sensor",
+    CONF_EXPORT_RATE_SENSOR: "export_rate_sensor",
     CONF_STANDING_CHARGE_SENSOR: "standing_charge_sensor",
     CONF_PHASE_L1: "phase_l1",
     CONF_PHASE_L2: "phase_l2",
@@ -190,7 +190,7 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_HP_WATER_HEATER_ENTITY: "hp_water_heater_entity",
     CONF_DIVERTER_BOOST_ENTITY: "diverter_boost_entity",
     CONF_EV_POWER: "ev_power",
-    CONF_EDDI_POWER: "eddi_power",
+    CONF_DIVERTER_POWER: "diverter_power",
     CONF_NET_COST_TODAY: "net_cost_today",
     CONF_ACTUAL_SPEND_TODAY: "actual_spend_today",
     CONF_ACTUAL_REBATE_TODAY: "actual_rebate_today",
@@ -198,8 +198,8 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_POWER_DOWN_CALENDAR: "power_down_calendar",
     CONF_OCTOPLUS_POINTS_ENTITY: "octoplus_points_entity",
     CONF_AXLE_EVENT_ENTITY: "axle_event_entity",
-    CONF_INTELLIGENT_DISPATCHING: "intelligent_dispatching",
-    CONF_INTELLIGENT_SMART_CHARGE_SWITCH: "intelligent_smart_charge_switch",
+    CONF_SMART_SLOT_SENSOR: "smart_slot_sensor",
+    CONF_SMART_CHARGE_SWITCH: "smart_charge_switch",
     CONF_OFFPEAK_SCHEDULE: "octopus_off_peak",
     CONF_INDOOR_TEMP: "indoor_temp",
     CONF_OUTDOOR_TEMP: "outdoor_temp",
@@ -664,8 +664,8 @@ def _ws_get_config(
                 "agile_forecast_enabled": bool(
                     cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)
                 ),
-                "has_account_import_sensor": bool(cfg.get(CONF_AGILE_IMPORT_RATES)),
-                "has_account_export_sensor": bool(cfg.get(CONF_AGILE_EXPORT_RATES)),
+                "has_account_import_sensor": bool(cfg.get(CONF_IMPORT_RATE_SENSOR)),
+                "has_account_export_sensor": bool(cfg.get(CONF_EXPORT_RATE_SENSOR)),
                 "has_standing_charge_sensor": bool(cfg.get(CONF_STANDING_CHARGE_SENSOR)),
             },
             "heatpump_profile": get_profile_summary(active_hp_model),
@@ -992,6 +992,10 @@ async def _ws_set_shadow_mode(
     if coordinator is None:
         return
     enabled = bool(msg["enabled"])
+    if enabled:
+        monitor = getattr(coordinator, "conflict_monitor", None)
+        if monitor is not None:
+            monitor.clear_adapter_expectations("inverter")
     coordinator.controls["shadow_mode"] = enabled
     coordinator.storage.set_persisted_control("shadow_mode", enabled)
     if msg.get("bypass_min_days") is not None:
@@ -1379,6 +1383,64 @@ def _migrate_legacy_entity_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -
             )
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Skipping unique_id migration for %s: %s", old_eid, err)
+
+
+
+_CONFIG_ENTRY_KEY_MIGRATIONS_V2: dict[str, str] = {
+    "eddi_power": CONF_DIVERTER_POWER,
+    "agile_import_rates": CONF_IMPORT_RATE_SENSOR,
+    "agile_export_rates": CONF_EXPORT_RATE_SENSOR,
+    "intelligent_dispatching": CONF_SMART_SLOT_SENSOR,
+    "intelligent_smart_charge_switch": CONF_SMART_CHARGE_SWITCH,
+}
+
+
+def _migrate_config_dict_v1_to_v2(mapping: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Rename legacy brand-named ConfigEntry keys & values to brand-agnostic v2 names."""
+    out = dict(mapping)
+    changed = False
+    for old_key, new_key in _CONFIG_ENTRY_KEY_MIGRATIONS_V2.items():
+        if old_key in out:
+            val = out.pop(old_key)
+            if new_key not in out or out.get(new_key) in (None, ""):
+                out[new_key] = val
+            changed = True
+    for ev_ctrl_key in ("ev1_control", "ev2_control"):
+        if out.get(ev_ctrl_key) == "octopus_iog":
+            out[ev_ctrl_key] = "supplier_smart"
+            changed = True
+    return out, changed
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Seamlessly migrate v1 ConfigEntry keys/values to manufacturer-agnostic v2 schema."""
+    version = int(getattr(entry, "version", 1) or 1)
+    if version >= 2:
+        return True
+
+    new_data, data_changed = _migrate_config_dict_v1_to_v2(dict(entry.data or {}))
+    new_options, opt_changed = _migrate_config_dict_v1_to_v2(dict(entry.options or {}))
+
+    if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_update_entry"):
+        hass.config_entries.async_update_entry(
+            entry,
+            data=new_data,
+            options=new_options,
+            version=2,
+        )
+    else:
+        entry.data = new_data
+        entry.options = new_options
+        entry.version = 2
+
+    _LOGGER.info(
+        "GridIQ migrated ConfigEntry %s from v%s -> v2 (data_changed=%s, options_changed=%s)",
+        entry.entry_id,
+        version,
+        data_changed,
+        opt_changed,
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

@@ -55,7 +55,7 @@ _REVERT_WINDOW_SEC = 65.0
 _OWN_CONTEXT_TTL_SEC = 90.0
 _UNAVAILABLE_STATES = frozenset({"unknown", "unavailable", "", "none"})
 
-_VEBUS_CANONICAL: dict[str, str] = {
+_GRID_MODE_CANONICAL: dict[str, str] = {
     "1": "charger_only",
     "1 - charger only": "charger_only",
     "charger only": "charger_only",
@@ -84,8 +84,8 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     # Inverter / ESS — Victron GX & Generic
     (CONF_GX_GRID_SETPOINT_ENTITY, "inverter", "ESS Grid Setpoint", "number", 75.0, 20.0, "W"),
     (CONF_GX_MIN_SOC_ENTITY, "inverter", "ESS Minimum SoC", "number", 2.5, 20.0, "%"),
-    (CONF_GX_VEBUS_MODE_ENTITY, "inverter", "VE.Bus Mode", "vebus", 0.0, 25.0, ""),
-    (CONF_GRID_SWITCH_POSITION, "inverter", "VE.Bus Switch Position", "vebus", 0.0, 25.0, ""),
+    (CONF_GX_VEBUS_MODE_ENTITY, "inverter", "VE.Bus Mode", "grid_mode", 0.0, 25.0, ""),
+    (CONF_GRID_SWITCH_POSITION, "inverter", "VE.Bus Switch Position", "grid_mode", 0.0, 25.0, ""),
     # Inverter / ESS — SolaX Modbus (Mode 1 RAM & Sofar Passive)
     (CONF_SOLAX_RC_MODE_ENTITY, "inverter", "SolaX Remote Control Mode", "text", 0.0, 30.0, ""),
     (CONF_SOLAX_RC_POWER_ENTITY, "inverter", "SolaX Remote Active Power", "number", 75.0, 30.0, "W"),
@@ -146,13 +146,13 @@ class _WriteExpectation:
     context_id: str | None = None
 
 
-def _norm_vebus(raw: Any) -> str:
+def _norm_grid_mode(raw: Any) -> str:
     txt = str(raw if raw is not None else "").strip().lower()
-    if txt in _VEBUS_CANONICAL:
-        return _VEBUS_CANONICAL[txt]
+    if txt in _GRID_MODE_CANONICAL:
+        return _GRID_MODE_CANONICAL[txt]
     try:
         num = str(int(round(float(txt))))
-        return _VEBUS_CANONICAL.get(num, txt)
+        return _GRID_MODE_CANONICAL.get(num, txt)
     except (ValueError, TypeError):
         return txt
 
@@ -202,8 +202,8 @@ def _values_match(actual: Any, expected: Any, kind: str, tolerance: float) -> bo
         e_b = _norm_bool(expected)
         return a_b is not None and e_b is not None and a_b == e_b
 
-    if kind == "vebus":
-        return _norm_vebus(actual) == _norm_vebus(expected)
+    if kind == "grid_mode":
+        return _norm_grid_mode(actual) == _norm_grid_mode(expected)
 
     e_str = str(expected).strip().lower()
     return a_str == e_str or a_str.replace("_", " ") == e_str.replace("_", " ")
@@ -221,8 +221,8 @@ def _format_val(val: Any, kind: str, unit: str) -> str:
         if f is not None:
             num_txt = f"{f:.0f}" if abs(f) >= 100 or abs(f - round(f)) < 0.05 else f"{f:.1f}"
             return f"{num_txt}{unit}" if unit else num_txt
-    if kind == "vebus":
-        canon = _norm_vebus(val)
+    if kind == "grid_mode":
+        canon = _norm_grid_mode(val)
         pretty = {
             "charger_only": "Charger Only",
             "inverter_only": "Inverter Only (Off-Grid)",
@@ -398,13 +398,23 @@ class AdapterConflictMonitor:
         if unsub is not None:
             unsub()
 
+    def clear_adapter_expectations(self, adapter: str) -> None:
+        """Cancel pending settle timers & clear stale write expectations for an adapter."""
+        for eid, meta in list(self._watched.items()):
+            if meta.adapter == adapter:
+                self._cancel_settle_timer(eid)
+                self._expectations.pop(eid, None)
+
     def _is_adapter_guard_suppressed(self, adapter: str) -> bool:
-        """Suppress false alarms when GridIQ is intentionally paused or yielding control."""
+        """Suppress false alarms when GridIQ is intentionally paused, in Shadow Mode, or yielding control."""
         controls = self._coordinator.controls
         if adapter == "inverter":
             if not controls.get("dispatcher_enable", True):
                 return True
             if str(controls.get("ess_mode", "Auto")) != "Auto":
+                return True
+            from .load_forecaster import get_shadow_mode_status
+            if get_shadow_mode_status(self._coordinator)["active"]:
                 return True
             from .flexibility import get_active_vpp_yield_event
             if get_active_vpp_yield_event(self._coordinator) is not None:

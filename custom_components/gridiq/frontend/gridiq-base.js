@@ -26,15 +26,15 @@ export const GRIDIQ_DEFAULTS = {
     solcast_today: '',
     solcast_tomorrow: '',
     solar_damping_status: '',
-    agile_import_rates: '',
-    agile_export_rates: '',
+    import_rate_sensor: '',
+    export_rate_sensor: '',
     standing_charge_sensor: '',
     phase_l1: '',
     phase_l2: '',
     phase_l3: '',
     heat_pump_power: '',
     ev_power: '',
-    eddi_power: '',
+    diverter_power: '',
     actual_spend_today: '',
     actual_rebate_today: '',
     net_cost_today: '',
@@ -47,8 +47,8 @@ export const GRIDIQ_DEFAULTS = {
     simulator_sensor: '',
     dispatch_command: '',
     free_energy_calendar: '',
-    intelligent_dispatching: '',
-    intelligent_smart_charge_switch: '',
+    smart_slot_sensor: '',
+    smart_charge_switch: '',
     octopus_off_peak: '',
 
     // Master & Inverter Controls
@@ -314,7 +314,14 @@ export class GridIQBaseElement extends HTMLElement {
   }
 
   _resolveEntityId(key) {
-    const configured = this._config.entities[key];
+    const LEGACY_ALIASES = {
+      diverter_power: 'eddi_power',
+      import_rate_sensor: 'agile_import_rates',
+      export_rate_sensor: 'agile_export_rates',
+      smart_slot_sensor: 'intelligent_dispatching',
+      smart_charge_switch: 'intelligent_smart_charge_switch',
+    };
+    const configured = this._config.entities[key] || (LEGACY_ALIASES[key] ? this._config.entities[LEGACY_ALIASES[key]] : '');
     if (configured) return configured;
 
     const spec = ENTITY_FALLBACK_SUFFIXES[key];

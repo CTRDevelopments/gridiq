@@ -5499,3 +5499,170 @@ def test_shadow_mode_frontend_ws_and_switch_wiring() -> None:
     assert "_renderShadowModeBanner" in js_en
     assert "Shadow Mode (Read-Only)" in js_en
     assert "Go Live Early" in js_en
+
+
+# =============================================================================
+# 27. V0.8.0-BETA.20: SHADOW MODE CONFLICT SUPPRESSION, V1->V2 MIGRATION & AGNOSTIC CORE
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_shadow_mode_suppresses_conflict_monitor_warnings_during_handback_and_active(
+    fake_hass: Any,
+) -> None:
+    """Enabling Shadow Mode while exporting (-5000W -> 0W) and external changes during Shadow Mode trigger ZERO warnings."""
+    from homeassistant.core import Context, Event, State
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+
+    fake_hass.states.set("sensor.batt_soc", "80")
+    fake_hass.states.set("sensor.batt_pwr", "-5000")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.grid_pwr", "-5000")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "-5000", {"min": -20000, "max": 20000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+    }
+    coord = _make_coordinator(fake_hass, cfg, shadow_bypass=True)
+    monitor = AdapterConflictMonitor(coord)
+    coord.conflict_monitor = monitor
+    monitor.async_setup()
+
+    # Simulate live export expectation (-5000W) and active inverter baseline
+    monitor.record_expected_write(entity_id="number.gx_grid_setpoint", expected=-5000.0, adapter="inverter")
+    coord.storage.data.setdefault("hardware_baselines", {})["inverter"] = {
+        "active_control": True,
+        "original_min_soc_pct": 20.0,
+        "modified_fields": ["grid_setpoint", "min_soc"],
+    }
+
+    # Now user enables Shadow Mode -> dispatcher restores baseline (-5000W -> 0W) and clears expectations
+    coord.controls["shadow_mode"] = True
+    assert monitor._is_adapter_guard_suppressed("inverter") is True
+    await async_execute_dispatch(coord)
+
+    # Simulate HA state change event -5000 -> 0 arriving from the inverter after handback
+    ev = Event(
+        {
+            "entity_id": "number.gx_grid_setpoint",
+            "old_state": State("number.gx_grid_setpoint", "-5000"),
+            "new_state": State("number.gx_grid_setpoint", "0"),
+        },
+        context=Context(user_id=None, parent_id=None, context_id="ext_device_1"),
+    )
+    monitor._handle_state_changed(ev)
+    assert (coord.storage.data.get("adapter_events") or []) == []
+    assert coord.data.get("inverter_dispatch_command", "").startswith("Shadow (")
+
+
+@pytest.mark.asyncio
+async def test_config_entry_v1_to_v2_migration_renames_legacy_keys_without_data_loss(
+    fake_hass: Any,
+) -> None:
+    """async_migrate_entry upgrades v1 ConfigEntry keys & 'octopus_iog' control to v2 cleanly."""
+    from homeassistant.config_entries import ConfigEntry
+    from custom_components.gridiq import async_migrate_entry
+    from custom_components.gridiq.config_flow import GridIQConfigFlow
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_POWER,
+        CONF_EXPORT_RATE_SENSOR,
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_SMART_CHARGE_SWITCH,
+        CONF_SMART_SLOT_SENSOR,
+        EV_CONTROL_SUPPLIER_SMART,
+    )
+
+    assert GridIQConfigFlow.VERSION == 2
+
+    entry = ConfigEntry(
+        entry_id="mig_test",
+        version=1,
+        data={
+            "eddi_power": "sensor.myenergi_eddi_power",
+            "agile_import_rates": "event.octopus_import_rates",
+            "agile_export_rates": "event.octopus_export_rates",
+            "intelligent_dispatching": "binary_sensor.octopus_dispatching",
+            "intelligent_smart_charge_switch": "switch.octopus_smart_charge",
+            "ev1_control": "octopus_iog",
+            "battery_soc": "sensor.battery_soc",
+        },
+        options={
+            "ev2_control": "octopus_iog",
+            "eddi_power": "sensor.myenergi_eddi_power_opt",
+        },
+    )
+
+    ok = await async_migrate_entry(fake_hass, entry)
+    assert ok is True
+    assert entry.version == 2
+
+    assert entry.data[CONF_DIVERTER_POWER] == "sensor.myenergi_eddi_power"
+    assert entry.data[CONF_IMPORT_RATE_SENSOR] == "event.octopus_import_rates"
+    assert entry.data[CONF_EXPORT_RATE_SENSOR] == "event.octopus_export_rates"
+    assert entry.data[CONF_SMART_SLOT_SENSOR] == "binary_sensor.octopus_dispatching"
+    assert entry.data[CONF_SMART_CHARGE_SWITCH] == "switch.octopus_smart_charge"
+    assert entry.data["ev1_control"] == EV_CONTROL_SUPPLIER_SMART
+    assert entry.data["battery_soc"] == "sensor.battery_soc"
+    for old_k in (
+        "eddi_power",
+        "agile_import_rates",
+        "agile_export_rates",
+        "intelligent_dispatching",
+        "intelligent_smart_charge_switch",
+    ):
+        assert old_k not in entry.data
+
+    assert entry.options[CONF_DIVERTER_POWER] == "sensor.myenergi_eddi_power_opt"
+    assert entry.options["ev2_control"] == EV_CONTROL_SUPPLIER_SMART
+    assert "eddi_power" not in entry.options
+
+
+def test_core_engines_internal_nomenclature_brand_agnostic() -> None:
+    """Core engines & config flow use brand-agnostic internal symbols (no vebus/modbus_export_register/eddi/iog leaks)."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    disp_txt = (cc_dir / "engines" / "dispatcher.py").read_text(encoding="utf-8")
+    cm_txt = (cc_dir / "engines" / "conflict_monitor.py").read_text(encoding="utf-8")
+    ev_txt = (cc_dir / "engines" / "ev_engine.py").read_text(encoding="utf-8")
+    dhw_txt = (cc_dir / "engines" / "dhw_engine.py").read_text(encoding="utf-8")
+    cf_txt = (cc_dir / "config_flow.py").read_text(encoding="utf-8")
+
+    assert "_set_grid_connection_mode" in disp_txt
+    assert "GRID_MODE_ON_GRID" in disp_txt
+    assert "_set_vebus_grid_mode" not in disp_txt
+    assert "VEBUS_ON_GRID" not in disp_txt
+    assert "modbus_export_register" not in disp_txt
+    assert "CONF_AGILE_" not in disp_txt
+    assert "CONF_INTELLIGENT_" not in disp_txt
+
+    assert "_norm_grid_mode" in cm_txt
+    assert "_norm_vebus" not in cm_txt
+    assert "_VEBUS_CANONICAL" not in cm_txt
+
+    assert "iog_smart_charge_paused" not in ev_txt
+    assert "last_iog_window_id" not in ev_txt
+    assert "CONF_INTELLIGENT_" not in ev_txt
+
+    assert "CONF_EDDI_POWER" not in dhw_txt
+    assert "override_gx_entities" not in cf_txt
+    assert "rediscover_victron_gx" not in cf_txt

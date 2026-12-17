@@ -58,8 +58,8 @@ from ..const import (
     CONF_EV_PHASE_MODE,
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
-    CONF_INTELLIGENT_DISPATCHING,
-    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_SMART_SLOT_SENSOR,
+    CONF_SMART_CHARGE_SWITCH,
     CONF_OFFPEAK_SCHEDULE,
     CONF_SMART_SLOT_CAP_HOURS,
     CONF_SMART_SLOT_PASSIVE_WALLBOX,
@@ -156,9 +156,9 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "session_solar_kwh": 0.0,
             "session_cost_gbp": 0.0,
             "solar_active": False,
-            "iog_smart_charge_paused": False,
-            "last_iog_window_id": None,
-            "iog_used_seconds": 0.0,
+            "smart_charge_paused": False,
+            "last_smart_window_id": None,
+            "smart_used_seconds": 0.0,
         }
         coordinator._ev_runtime = rt  # type: ignore[attr-defined]
     return rt
@@ -353,7 +353,7 @@ def _parse_supplier_dispatches(
 
     Returns (has_sensor, slot_active, planned_dispatches, completed_dispatches).
     """
-    eid = coordinator.get_entity_id(CONF_INTELLIGENT_DISPATCHING)
+    eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
     if not eid:
         return False, False, [], []
     st = coordinator.hass.states.get(eid)
@@ -451,9 +451,9 @@ async def _sync_supplier_smart_charge_switch(
 ) -> None:
     """Pause optional supplier Smart Charge switch during profitable solar excess and restore afterward."""
     rt = _get_runtime(coordinator)
-    sw_eid = coordinator.get_entity_id(CONF_INTELLIGENT_SMART_CHARGE_SWITCH)
+    sw_eid = coordinator.get_entity_id(CONF_SMART_CHARGE_SWITCH)
     if not sw_eid:
-        rt["iog_smart_charge_paused"] = False
+        rt["smart_charge_paused"] = False
         return
 
     st = coordinator.hass.states.get(sw_eid)
@@ -467,14 +467,14 @@ async def _sync_supplier_smart_charge_switch(
                 await coordinator.hass.services.async_call(
                     "switch", "turn_off", {"entity_id": sw_eid}, blocking=True
                 )
-                rt["iog_smart_charge_paused"] = True
+                rt["smart_charge_paused"] = True
                 _LOGGER.info(
                     "GridIQ EV: paused supplier Smart Charge (%s) for profitable solar excess",
                     sw_eid,
                 )
             except Exception as err:
                 _LOGGER.warning("GridIQ failed pausing supplier Smart Charge %s: %s", sw_eid, err)
-    elif rt.get("iog_smart_charge_paused"):
+    elif rt.get("smart_charge_paused"):
         if not is_on and coordinator.hass.services.has_service("switch", "turn_on"):
             try:
                 await coordinator.hass.services.async_call(
@@ -483,7 +483,7 @@ async def _sync_supplier_smart_charge_switch(
                 _LOGGER.info("GridIQ EV: restored supplier Smart Charge (%s)", sw_eid)
             except Exception as err:
                 _LOGGER.warning("GridIQ failed restoring supplier Smart Charge %s: %s", sw_eid, err)
-        rt["iog_smart_charge_paused"] = False
+        rt["smart_charge_paused"] = False
 
 
 async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, Any]:
@@ -690,13 +690,13 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     smart_slot_active = bool(sensor_slot_active or passive_slot_active)
 
     win_id = _current_midday_window_id(now_local)
-    if rt["last_iog_window_id"] != win_id:
-        rt["last_iog_window_id"] = win_id
-        rt["iog_used_seconds"] = 0.0
+    if rt["last_smart_window_id"] != win_id:
+        rt["last_smart_window_id"] = win_id
+        rt["smart_used_seconds"] = 0.0
     if smart_slot_active and charger_charging and dt_s > 0:
-        rt["iog_used_seconds"] += dt_s
+        rt["smart_used_seconds"] += dt_s
 
-    smart_used_hours = round(rt["iog_used_seconds"] / 3600.0, 2)
+    smart_used_hours = round(rt["smart_used_seconds"] / 3600.0, 2)
     smart_cap_enabled = smart_slot_cap_hours > 0.0
     smart_cap_reached = bool(smart_cap_enabled and smart_used_hours >= smart_slot_cap_hours)
 
@@ -1003,7 +1003,7 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
         "smart_slot_used_hours": smart_used_hours,
         "smart_slot_cap_hours": smart_slot_cap_hours,
         "smart_slot_cap_reached": smart_cap_reached,
-        "smart_slot_paused_by_gridiq": bool(rt.get("iog_smart_charge_paused", False)),
+        "smart_slot_paused_by_gridiq": bool(rt.get("smart_charge_paused", False)),
         "planned_dispatches": planned_dispatches,
         "completed_dispatches": completed_dispatches,
         "current_export_rate_p": current_export_rate_p,

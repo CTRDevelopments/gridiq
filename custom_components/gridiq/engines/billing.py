@@ -17,14 +17,14 @@ from ..adapters.tariffs.catalog import (
 from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
     CONF_ACTIVE_TARIFF_PAIRING,
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
     CONF_BATTERY_SOC,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
-    CONF_INTELLIGENT_DISPATCHING,
+    CONF_SMART_SLOT_SENSOR,
     CONF_OFFPEAK_SCHEDULE,
     CONF_TARIFF_REGION,
     DEFAULT_ENABLE_AGILE_FORECAST,
@@ -173,7 +173,7 @@ def _resolve_active_rates(
             break
 
     is_intelligent_slot = bool(
-        coordinator.is_on(CONF_INTELLIGENT_DISPATCHING)
+        coordinator.is_on(CONF_SMART_SLOT_SENSOR)
         or coordinator.data.get("smart_slot_active", False)
     )
 
@@ -234,7 +234,7 @@ def _resolve_active_rates(
 
     flat_export_raw = float(controls.get("flat_export_price", 0.12))
     flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
-    exp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+    exp_lookup = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
     if slot_dt_floor in exp_lookup:
         export_rate_gbp = float(exp_lookup[slot_dt_floor]) / 100.0
         export_mode = "Sensor Export"
@@ -251,7 +251,7 @@ def _resolve_active_rates(
     else:
         is_scheduled_offpeak = is_native_offpeak
 
-    imp_lookup = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
+    imp_lookup = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
     if is_in_free_window:
         import_rate_gbp = 0.0
         import_mode = "Free Energy"

@@ -37,7 +37,7 @@ const EV_WATCHED_KEYS = [
   'phase_l1',
   'phase_l2',
   'phase_l3',
-  'intelligent_dispatching',
+  'smart_slot_sensor',
   'active_import_rate',
   'active_export_rate',
   'offpeak_buy_price',
@@ -247,7 +247,7 @@ export function registerEvCard(shared) {
         `);
       }
 
-      if (capHours > 0 && (attrs.smart_slot_cap_reached ?? attrs.iog_cap_reached) && attrs.detected_vehicle_control === 'octopus_iog') {
+      if (capHours > 0 && (attrs.smart_slot_cap_reached ?? attrs.iog_cap_reached) && (attrs.detected_vehicle_control === 'supplier_smart' || attrs.detected_vehicle_control === 'octopus_iog')) {
         alerts.push(`
           <div class="alert alert-amber">
             <span class="alert-dot"></span>
@@ -501,7 +501,7 @@ export function registerEvCard(shared) {
         : (charging ? 'pill-green' : (connected ? 'pill-amber' : 'pill-cyan'));
 
       const ownerBadge = connected
-        ? (vehCtrl === 'octopus_iog'
+        ? ((vehCtrl === 'supplier_smart' || vehCtrl === 'octopus_iog')
             ? `<span class="var-pill var-ahead">${passiveMode ? 'Supplier App' : 'Supplier Smart'}</span>`
             : (attrs.detection_pending
                 ? '<span class="var-pill var-amber">Identifying…</span>'
@@ -684,7 +684,7 @@ export function registerEvCard(shared) {
       const hasAnyRefresh = vehicles.some((v) => v.has_refresh);
       const fleetCardsHtml = vehicles.length
         ? `<div class="ev-fleet-grid">${vehicles.map((v) => {
-            const isSupplier = v.control === 'octopus_iog';
+            const isSupplier = v.control === 'supplier_smart' || v.control === 'octopus_iog';
             const targetKey = v.id === 'ev2' ? 'ev2_target_soc' : 'ev1_target_soc';
             const targetSoc = Math.round(this._num(targetKey, Number(v.target_soc_pct || 80)));
             const soc = v.soc_pct != null ? Number(v.soc_pct) : null;

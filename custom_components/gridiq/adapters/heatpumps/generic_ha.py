@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HP_CLIMATE_ENTITY,
@@ -150,7 +150,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_WATER_HEATER_ENTITY,
             CONF_HP_DHW_BOOST_ENTITY,
             CONF_HP_COOLING_ENABLED,
-            CONF_EDDI_POWER,
+            CONF_DIVERTER_POWER,
             CONF_DIVERTER_BOOST_ENTITY,
             CONF_ROOM_TEMP_SENSORS,
         )
@@ -318,12 +318,12 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
             # Optional decoupled myenergi Eddi solar diverter detection
             if platform == "myenergi" or "eddi" in low:
                 if (
-                    CONF_EDDI_POWER not in suggestions
+                    CONF_DIVERTER_POWER not in suggestions
                     and eid.startswith("sensor.")
                     and "power" in low
                     and "eddi" in low
                 ):
-                    suggestions[CONF_EDDI_POWER] = eid
+                    suggestions[CONF_DIVERTER_POWER] = eid
                 elif (
                     CONF_DIVERTER_BOOST_ENTITY not in suggestions
                     and "eddi" in low
@@ -868,7 +868,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_FLOW_TEMP,
             CONF_DHW_CYLINDER_TEMP,
             CONF_HP_COOLING_ENABLED,
-            CONF_EDDI_POWER,
+            CONF_DIVERTER_POWER,
             CONF_ROOM_TEMP_SENSORS,
         )
 

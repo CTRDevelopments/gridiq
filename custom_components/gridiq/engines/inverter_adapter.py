@@ -60,8 +60,8 @@ from ..adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from ..const import (
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_EV1_ADAPTER,
@@ -101,8 +101,8 @@ from ..const import (
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_VEBUS_MODE_ENTITY,
-    CONF_INTELLIGENT_DISPATCHING,
-    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_SMART_SLOT_SENSOR,
+    CONF_SMART_CHARGE_SWITCH,
     CONF_MIN_SOC_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
@@ -157,7 +157,7 @@ def _record_expected_write(
     )
 
 
-def _record_vebus_expected(
+def _record_grid_mode_expected(
     coordinator: GridIQCoordinator, expected: Any
 ) -> None:
     """Record VE.Bus mode expectation on the writable GX select (never double-watch read-only sensor)."""
@@ -651,15 +651,15 @@ def _pre_record_inverter_intent(
         _record_expected_write(
             coordinator, CONF_GX_GRID_SETPOINT_ENTITY, 0.0, adapter="inverter"
         )
-        _record_vebus_expected(coordinator, "inverter_only")
+        _record_grid_mode_expected(coordinator, "inverter_only")
         return
 
     if intent_key in ("connect_on_grid", "on_grid", "grid_connect"):
-        _record_vebus_expected(coordinator, "on")
+        _record_grid_mode_expected(coordinator, "on")
         return
 
     if is_victron_gx and coordinator.config.get(CONF_GX_VEBUS_MODE_ENTITY):
-        _record_vebus_expected(coordinator, "on")
+        _record_grid_mode_expected(coordinator, "on")
 
     def _expected_power_for_entity(conf_key: str, kw_val: float) -> float:
         eid = coordinator.config.get(conf_key)
@@ -981,7 +981,7 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
                 return score
 
             import_rate_candidates.sort(key=_rate_score, reverse=True)
-            discovered[CONF_AGILE_IMPORT_RATES] = import_rate_candidates[0]["entity_id"]
+            discovered[CONF_IMPORT_RATE_SENSOR] = import_rate_candidates[0]["entity_id"]
 
         export_rate_candidates = [
             c
@@ -1017,7 +1017,7 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
                 return score
 
             export_rate_candidates.sort(key=_exp_rate_score, reverse=True)
-            discovered[CONF_AGILE_EXPORT_RATES] = export_rate_candidates[0]["entity_id"]
+            discovered[CONF_EXPORT_RATE_SENSOR] = export_rate_candidates[0]["entity_id"]
 
         iog_dispatch = match_best_entity(
             candidates,
@@ -1027,7 +1027,7 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
             exclude=("off_peak",),
         )
         if iog_dispatch:
-            discovered[CONF_INTELLIGENT_DISPATCHING] = iog_dispatch
+            discovered[CONF_SMART_SLOT_SENSOR] = iog_dispatch
 
     cal_candidates: list[tuple[int, str]] = []
     for st in hass.states.async_all("calendar"):
@@ -1103,7 +1103,7 @@ def discover_ev_vehicles(hass: HomeAssistant) -> dict[str, Any]:
 
     smart_sw = discover_iog_smart_charge_switch(hass)
     if smart_sw:
-        discovered[CONF_INTELLIGENT_SMART_CHARGE_SWITCH] = smart_sw
+        discovered[CONF_SMART_CHARGE_SWITCH] = smart_sw
 
     slots = (
         (
@@ -1210,7 +1210,7 @@ async def async_execute_inverter_intent(
         if intent.target_soc_pct is not None:
             storage.mark_inverter_field_modified("min_soc")
         if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
-            storage.mark_inverter_field_modified("vebus_mode")
+            storage.mark_inverter_field_modified("grid_mode")
             storage.mark_inverter_field_modified("grid_setpoint")
         elif intent.intent in (
             InverterIntentType.FORCE_CHARGE,
@@ -1243,7 +1243,7 @@ async def async_execute_charger_intent(
 # ---------------------------------------------------------------------------
 
 
-def read_vebus_mode(coordinator: GridIQCoordinator) -> int | None:
+def read_grid_connection_mode(coordinator: GridIQCoordinator) -> int | None:
     """Read live VE.Bus inverter switch position (1..4) when supported by active adapter."""
     adapter = get_active_inverter_adapter(coordinator)
     if hasattr(adapter, "read_vebus_mode"):
@@ -1255,7 +1255,7 @@ def read_vebus_mode(coordinator: GridIQCoordinator) -> int | None:
         return None
 
 
-def read_vebus_raw_state(coordinator: GridIQCoordinator) -> str:
+def read_grid_connection_raw_state(coordinator: GridIQCoordinator) -> str:
     """Return raw diagnostic string for the inverter operating / VE.Bus mode."""
     adapter = get_active_inverter_adapter(coordinator)
     if hasattr(adapter, "read_vebus_raw_state"):
@@ -1355,7 +1355,7 @@ async def write_ess_min_soc(
     return ok
 
 
-async def write_vebus_mode(
+async def write_grid_connection_mode(
     coordinator: GridIQCoordinator, desired_mode: int
 ) -> bool:
     """Switch VE.Bus inverter mode (1=Charger, 2=Inverter, 3=On, 4=Off) when supported."""
@@ -1363,7 +1363,7 @@ async def write_vebus_mode(
     if not adapter.capabilities.supports_island_mode:
         return True
     if hasattr(adapter, "async_write_vebus_mode"):
-        _record_vebus_expected(coordinator, int(desired_mode))
+        _record_grid_mode_expected(coordinator, int(desired_mode))
         return await adapter.async_write_vebus_mode(
             coordinator.hass, coordinator.config, int(desired_mode)
         )

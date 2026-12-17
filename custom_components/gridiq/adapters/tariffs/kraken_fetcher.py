@@ -15,8 +15,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from ...const import (
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
+    CONF_SMART_SLOT_SENSOR,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_PEAK_BUY_GBP,
@@ -643,8 +644,8 @@ def resolve_pairing_rates(
     # 1. Custom / Manual / HA-Sensor pairing
     if pairing.is_custom:
         offpeak_windows = get_offpeak_windows(coordinator)
-        ha_imp = extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
-        ha_exp = extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        ha_imp = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
+        ha_exp = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
         ha_sc = read_standing_charge_p(coordinator)
 
         imp_out: list[float] = []
@@ -693,7 +694,7 @@ def resolve_pairing_rates(
             export_source="ha_sensor" if ha_exp else "manual",
             import_is_dynamic=bool(ha_imp),
             export_is_dynamic=bool(ha_exp),
-            supports_smart_slots=bool(coordinator.get_entity_id("intelligent_dispatching")),
+            supports_smart_slots=bool(coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)),
             fetched_at=dt_util.now().strftime("%H:%M"),
         )
 
@@ -714,12 +715,12 @@ def resolve_pairing_rates(
 
     # Active pairing can pull exact account-specific rates (e.g. BottlecapDave Loyal IOG 6.6p)
     ha_imp_lookup = (
-        extract_rates_lookup(coordinator, CONF_AGILE_IMPORT_RATES)
+        extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
         if is_active_pairing
         else {}
     )
     ha_exp_lookup = (
-        extract_rates_lookup(coordinator, CONF_AGILE_EXPORT_RATES)
+        extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
         if is_active_pairing
         else {}
     )

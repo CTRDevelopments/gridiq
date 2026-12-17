@@ -84,7 +84,7 @@ export function registerThermalCard(shared) {
 
       const isMonitor = backend === 'monitor';
       const isVaillant = backend === 'vaillant_ebusd';
-      const hasDiverter = Boolean(this._st('diverter_boost_entity') || this._st('eddi_power'));
+      const hasDiverter = Boolean(this._st('diverter_boost_entity') || this._st('diverter_power'));
       const hasLiveCop = Boolean(this._hasValidEntity('heat_pump_power') && this._hasValidEntity('hp_thermal_power'));
 
       const caps = rawCaps && typeof rawCaps === 'object'

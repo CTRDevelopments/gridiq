@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.19"
+VERSION = "0.8.0-beta.20"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -43,9 +43,8 @@ HEATPUMP_BACKEND_MONITOR = "monitor"
 EV_WIRING_AC_OUT = "ac_out"
 EV_WIRING_AC_IN = "ac_in"
 
-# Vehicle Control Modes (keep stored value 'octopus_iog' for rollback compatibility)
-EV_CONTROL_OCTOPUS_IOG = "octopus_iog"
-EV_CONTROL_SUPPLIER_SMART = EV_CONTROL_OCTOPUS_IOG
+# Vehicle Control Modes
+EV_CONTROL_SUPPLIER_SMART = "supplier_smart"
 EV_CONTROL_GRIDIQ = "gridiq_smart"
 
 # EV Vehicle Make / Profile Adapters
@@ -121,13 +120,13 @@ CONF_ENABLE_AGILE_FORECAST = "enable_agile_forecast"
 CONF_SOLCAST_TODAY = "solcast_today"
 CONF_SOLCAST_TOMORROW = "solcast_tomorrow"
 CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"
-CONF_AGILE_IMPORT_RATES = "agile_import_rates"
-CONF_AGILE_EXPORT_RATES = "agile_export_rates"
+CONF_IMPORT_RATE_SENSOR = "import_rate_sensor"
+CONF_EXPORT_RATE_SENSOR = "export_rate_sensor"
 CONF_STANDING_CHARGE_SENSOR = "standing_charge_sensor"
 CONF_OFFPEAK_SCHEDULE = "offpeak_schedule"
 CONF_OFFPEAK_WINDOWS = "offpeak_windows"
-CONF_INTELLIGENT_DISPATCHING = "intelligent_dispatching"
-CONF_INTELLIGENT_SMART_CHARGE_SWITCH = "intelligent_smart_charge_switch"
+CONF_SMART_SLOT_SENSOR = "smart_slot_sensor"
+CONF_SMART_CHARGE_SWITCH = "smart_charge_switch"
 CONF_SMART_SLOT_CAP_HOURS = "smart_slot_cap_hours"
 CONF_SMART_SLOT_WHOLE_HOUSE = "smart_slot_whole_house"
 CONF_SMART_SLOT_PASSIVE_WALLBOX = "smart_slot_passive_wallbox"
@@ -145,7 +144,7 @@ CONF_ACTUAL_SPEND_TODAY = "actual_spend_today"
 CONF_ACTUAL_REBATE_TODAY = "actual_rebate_today"
 CONF_NET_COST_TODAY = "net_cost_today"
 CONF_EV_POWER = "ev_power"
-CONF_EDDI_POWER = "eddi_power"
+CONF_DIVERTER_POWER = "diverter_power"
 
 # Victron GX Core Integration Control Entities
 CONF_GX_GRID_SETPOINT_ENTITY = "gx_grid_setpoint_entity"
@@ -355,8 +354,8 @@ DEFAULT_EV_MODBUS_SLAVE = 1
 REG_GRID_SETPOINT = 2700
 REG_MIN_SOC = 2901
 REG_VEBUS_SWITCH = 33
-VEBUS_OFF_GRID = 2
-VEBUS_ON_GRID = 3
+GRID_MODE_OFF_GRID = 2
+GRID_MODE_ON_GRID = 3
 
 # Victron EVCS Modbus Holding Registers
 REG_EVCS_AC_POSITION = 5026

@@ -51,8 +51,8 @@ from .const import (
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
-    CONF_AGILE_EXPORT_RATES,
-    CONF_AGILE_IMPORT_RATES,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -67,7 +67,7 @@ from .const import (
     CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EBUSD_ROOM_SETPOINT_ENTITY,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
@@ -155,8 +155,8 @@ from .const import (
     CONF_HP_THERMAL_POWER,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
-    CONF_INTELLIGENT_DISPATCHING,
-    CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+    CONF_SMART_SLOT_SENSOR,
+    CONF_SMART_CHARGE_SWITCH,
     CONF_INVERT_BATTERY_POWER,
     CONF_INVERT_GRID_POWER,
     CONF_INVERTER_BACKEND,
@@ -382,7 +382,7 @@ _SOLAX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
 _CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
 
 _TRANSIENT_KEYS: tuple[str, ...] = (
-    "rediscover_victron_gx",
+    "rediscover_inverter",
     "rediscover_octopus",
     "rediscover_heatpump",
     "rediscover_ev",
@@ -518,7 +518,7 @@ def _system_setup_schema(
             )
         ] = selector.BooleanSelector()
 
-    schema[vol.Optional("override_gx_entities", default=False)] = (
+    schema[vol.Optional("override_discovered_entities", default=False)] = (
         selector.BooleanSelector()
     )
     return vol.Schema(schema)
@@ -559,7 +559,7 @@ def _unified_inverter_schema(
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )
         )
-        schema[vol.Optional("rediscover_victron_gx", default=False)] = (
+        schema[vol.Optional("rediscover_inverter", default=False)] = (
             selector.BooleanSelector()
         )
 
@@ -877,12 +877,12 @@ def _tariffs_schema(
             ),
             # Optional Active-Account Rate Sensors (e.g. BottlecapDave for Loyal/Fixed rates)
             vol.Optional(
-                CONF_AGILE_IMPORT_RATES,
-                description=_opt_suggested(defaults, CONF_AGILE_IMPORT_RATES),
+                CONF_IMPORT_RATE_SENSOR,
+                description=_opt_suggested(defaults, CONF_IMPORT_RATE_SENSOR),
             ): _entity_sel(["sensor", "event"]),
             vol.Optional(
-                CONF_AGILE_EXPORT_RATES,
-                description=_opt_suggested(defaults, CONF_AGILE_EXPORT_RATES),
+                CONF_EXPORT_RATE_SENSOR,
+                description=_opt_suggested(defaults, CONF_EXPORT_RATE_SENSOR),
             ): _entity_sel(["sensor", "event"]),
             vol.Optional(
                 CONF_STANDING_CHARGE_SENSOR,
@@ -904,8 +904,8 @@ def _tariffs_schema(
     schema.update(
         {
             vol.Optional(
-                CONF_INTELLIGENT_DISPATCHING,
-                description=_opt_suggested(defaults, CONF_INTELLIGENT_DISPATCHING),
+                CONF_SMART_SLOT_SENSOR,
+                description=_opt_suggested(defaults, CONF_SMART_SLOT_SENSOR),
             ): _entity_sel("binary_sensor"),
             vol.Optional(
                 CONF_SMART_SLOT_CAP_HOURS,
@@ -973,8 +973,8 @@ def _tariffs_schema(
                 description=_opt_suggested(defaults, CONF_NET_COST_TODAY),
             ): _entity_sel("sensor"),
             vol.Optional(
-                CONF_EDDI_POWER,
-                description=_opt_suggested(defaults, CONF_EDDI_POWER),
+                CONF_DIVERTER_POWER,
+                description=_opt_suggested(defaults, CONF_DIVERTER_POWER),
             ): _entity_sel("sensor", "power"),
         }
     )
@@ -1368,8 +1368,8 @@ def _ev_schema(
 
     schema[
         vol.Optional(
-            CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
-            description=_opt_suggested(defaults, CONF_INTELLIGENT_SMART_CHARGE_SWITCH),
+            CONF_SMART_CHARGE_SWITCH,
+            description=_opt_suggested(defaults, CONF_SMART_CHARGE_SWITCH),
         )
     ] = _entity_sel("switch")
 
@@ -1582,18 +1582,18 @@ def _apply_vehicle_profile_to_slot(
 class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle the multi-step setup wizard for GridIQ."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._offpeak_windows: list[dict[str, Any]] = [
             dict(w) for w in DEFAULT_OFFPEAK_WINDOWS
         ]
-        self._gx_detected_count: int = 0
+        self._inverter_detected_count: int = 0
         self._octopus_detected_count: int = 0
         self._hp_detected_count: int = 0
         self._ev_detected_count: int = 0
-        self._override_gx_entities: bool = False
+        self._override_discovered_entities: bool = False
 
     def _has_all_required_gx_entities(self) -> bool:
         backend_id = str(self._data.get(CONF_INVERTER_BACKEND) or INVERTER_BACKEND_GENERIC)
@@ -1649,19 +1649,19 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             clean_input = dict(user_input)
-            self._override_gx_entities = bool(clean_input.pop("override_gx_entities", False))
+            self._override_discovered_entities = bool(clean_input.pop("override_discovered_entities", False))
             self._data.update(clean_input)
             self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
-            self._gx_detected_count = 0
+            self._inverter_detected_count = 0
 
             selected_backend = str(self._data.get(CONF_INVERTER_BACKEND) or default_backend)
             discovered = discover_inverter_entities(self.hass, selected_backend)
-            self._gx_detected_count = len(discovered)
+            self._inverter_detected_count = len(discovered)
             for k, v in discovered.items():
                 if k not in self._data or self._data.get(k) in (None, ""):
                     self._data[k] = v
 
-            if not self._override_gx_entities and (
+            if not self._override_discovered_entities and (
                 (
                     selected_backend == INVERTER_BACKEND_VICTRON_GX
                     and self._has_all_required_gx_entities()
@@ -1715,9 +1715,9 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_tariffs()
 
         adapter_name = get_inverter_adapter(backend_id).display_name
-        if self._gx_detected_count > 0:
+        if self._inverter_detected_count > 0:
             status_msg = (
-                f"Auto-detected {self._gx_detected_count} entities for {adapter_name}. "
+                f"Auto-detected {self._inverter_detected_count} entities for {adapter_name}. "
                 "Review or adjust any entity below before continuing."
             )
         else:
@@ -2132,7 +2132,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             new_backend = str(user_input.get(CONF_INVERTER_BACKEND, prev_backend))
             prev_phase = str(current.get(CONF_PHASE_MODE, PHASE_SINGLE))
             new_phase = str(user_input.get(CONF_PHASE_MODE, prev_phase))
-            rediscover = bool(user_input.get("rediscover_victron_gx", False))
+            rediscover = bool(user_input.get("rediscover_inverter", False))
 
             visible_optional: list[str] = [
                 CONF_BATTERY_SOC,
@@ -2257,15 +2257,15 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_TARIFF_POSTCODE,
                 CONF_SOLCAST_TODAY,
                 CONF_SOLCAST_TOMORROW,
-                CONF_AGILE_IMPORT_RATES,
-                CONF_AGILE_EXPORT_RATES,
+                CONF_IMPORT_RATE_SENSOR,
+                CONF_EXPORT_RATE_SENSOR,
                 CONF_STANDING_CHARGE_SENSOR,
-                CONF_INTELLIGENT_DISPATCHING,
+                CONF_SMART_SLOT_SENSOR,
                 CONF_FREE_ENERGY_CALENDAR,
                 CONF_ACTUAL_SPEND_TODAY,
                 CONF_ACTUAL_REBATE_TODAY,
                 CONF_NET_COST_TODAY,
-                CONF_EDDI_POWER,
+                CONF_DIVERTER_POWER,
             ]
             if prev_is_custom:
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
@@ -2495,7 +2495,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_EV_POWER,
                 CONF_EV_STATUS_ENTITY,
                 CONF_EV_SESSION_ENERGY_ENTITY,
-                CONF_INTELLIGENT_SMART_CHARGE_SWITCH,
+                CONF_SMART_CHARGE_SWITCH,
                 CONF_EV1_NAME,
                 CONF_EV1_PLUGGED_ENTITY,
                 CONF_EV1_SOC_ENTITY,

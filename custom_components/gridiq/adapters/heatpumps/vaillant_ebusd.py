@@ -14,7 +14,7 @@ from ...const import (
     CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EBUSD_ROOM_SETPOINT_ENTITY,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HP_COOLING_ENABLED,
@@ -127,7 +127,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_FLOW_TEMP,
             CONF_DHW_CYLINDER_TEMP,
             CONF_HP_COOLING_ENABLED,
-            CONF_EDDI_POWER,
+            CONF_DIVERTER_POWER,
             CONF_DIVERTER_BOOST_ENTITY,
             CONF_ROOM_TEMP_SENSORS,
         )
@@ -206,12 +206,12 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             # Optional decoupled myenergi Eddi solar diverter detection
             if platform == "myenergi" or "eddi" in low:
                 if (
-                    CONF_EDDI_POWER not in suggestions
+                    CONF_DIVERTER_POWER not in suggestions
                     and eid.startswith("sensor.")
                     and "power" in low
                     and "eddi" in low
                 ):
-                    suggestions[CONF_EDDI_POWER] = eid
+                    suggestions[CONF_DIVERTER_POWER] = eid
                 elif (
                     CONF_DIVERTER_BOOST_ENTITY not in suggestions
                     and "eddi" in low
