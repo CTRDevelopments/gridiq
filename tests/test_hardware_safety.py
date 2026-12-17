@@ -4605,7 +4605,7 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
     js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
 
-    assert manifest["version"] == "0.8.0-beta.16"
+    assert manifest["version"] == "0.8.0-beta.17"
     for cmd in (
         "gridiq/run_annual_simulation",
         "gridiq/get_annual_progress",
@@ -4627,6 +4627,169 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
     assert "Battery Sizing Sweet-Spot" in js_en
     assert "getAttribute('data-ann-2d')" in js_en
     assert "getAttribute('data-ann-3d')" in js_en
+    assert "solar_fade_pct" in js_en
+    assert "Annual Saving (£/yr)" in js_en
     assert "dataset.ann2d" not in js_en
     assert "dataset.ann3d" not in js_en
+    assert ": }" not in js_en
+
+
+# =============================================================================
+# 24. V0.8.0-BETA.17: MINI / BMW (CARDATA) EV ADAPTER & TIMED PLAN OVERRIDES
+# =============================================================================
+
+
+def test_mini_bmw_cardata_adapter_registration_and_capabilities() -> None:
+    """MINI / BMW CarData adapter is registered, read-only (no wake), and handles CarData states."""
+    from custom_components.gridiq.adapters.base import VehiclePlugState
+    from custom_components.gridiq.adapters.registry import (
+        get_vehicle_adapter,
+        get_vehicle_select_options,
+    )
+    from custom_components.gridiq.const import VEHICLE_ADAPTER_MINI_BMW
+
+    adapter = get_vehicle_adapter(VEHICLE_ADAPTER_MINI_BMW)
+    assert adapter.adapter_id == "mini_bmw"
+    assert adapter.capabilities.supports_wake is False
+    assert adapter.capabilities.wake_settle_s == 0.0
+    assert adapter.default_max_amps == 32
+    assert "bavariandata" in adapter.platforms
+    assert "cardata" in adapter.platforms
+    assert "bmw_cardata" in adapter.platforms
+
+    opt_vals = [o["value"] for o in get_vehicle_select_options()]
+    assert "mini_bmw" in opt_vals
+
+    assert adapter._interpret_plug_state("CHARGINGACTIVE", {}, (), ()) == VehiclePlugState.PLUGGED
+    assert adapter._interpret_plug_state("FINISHED_FULLY_CHARGED", {}, (), ()) == VehiclePlugState.PLUGGED
+    assert adapter._interpret_plug_state("PLUGGED_IN_NOT_CHARGING", {}, (), ()) == VehiclePlugState.PLUGGED
+    assert adapter._interpret_plug_state("WAITING_FOR_CHARGING", {}, (), ()) == VehiclePlugState.PLUGGED
+    assert adapter._interpret_plug_state("NOCHARGING", {}, (), ()) == VehiclePlugState.UNPLUGGED
+    assert adapter._interpret_plug_state("DISCONNECTED", {}, (), ()) == VehiclePlugState.UNPLUGGED
+
+
+def test_mini_bmw_cardata_discovery_excludes_account_hub(fake_hass: Any) -> None:
+    """MINI / BMW discovery finds BavarianData / CarData vehicles and ignores account-only hubs."""
+    from custom_components.gridiq.adapters.vehicles.mini_bmw import MiniBMWVehicleAdapter
+
+    adapter = MiniBMWVehicleAdapter()
+    assert adapter._is_account_hub_device(
+        [
+            {"blob": "sensor.bavariandata_stream_connection_status"},
+            {"blob": "sensor.bavariandata_api_quota_remaining"},
+        ]
+    ) is True
+    assert adapter._is_account_hub_device(
+        [
+            {"blob": "sensor.mini_cooper_se_battery_level"},
+            {"blob": "binary_sensor.mini_cooper_se_plug_connected"},
+        ]
+    ) is False
+
+
+def test_plan_override_presets_validation_and_auto_expiry(fake_hass: Any) -> None:
+    """All 5 Timed Plan Override presets build cleanly and auto-expire without mutating controls."""
+    from custom_components.gridiq.const import (
+        PLAN_OVERRIDE_GUESTS_HIGH_LOAD,
+        PLAN_OVERRIDE_HOLD_NO_EXPORT,
+        PLAN_OVERRIDE_HOLIDAY_AWAY,
+        PLAN_OVERRIDE_STORM_PREP,
+        PLAN_OVERRIDE_TIMED_BOOST,
+    )
+    from custom_components.gridiq.engines.plan_overrides import (
+        build_plan_override_record,
+        check_and_prune_expired_override,
+        get_active_plan_override,
+    )
+
+    now = datetime.datetime(2026, 12, 17, 14, 0, 0)
+    storm = build_plan_override_record(PLAN_OVERRIDE_STORM_PREP, duration_hours=12, now=now)
+    assert storm["action"] == "charge"
+    assert storm["target_soc_pct"] == 100.0
+    assert storm["min_soc_floor_pct"] == 80.0
+    assert storm["block_export"] is True
+
+    guests = build_plan_override_record(PLAN_OVERRIDE_GUESTS_HIGH_LOAD, until_midnight=True, now=now)
+    assert guests["load_scale_mult"] == 1.25
+    assert guests["expires_at"].endswith("23:59:00")
+
+    holiday = build_plan_override_record(PLAN_OVERRIDE_HOLIDAY_AWAY, duration_hours=72, now=now)
+    assert holiday["load_scale_mult"] == 0.50
+    assert holiday["hp_temp_offset_c"] == -4.0
+    assert holiday["pause_dhw"] is True
+    assert holiday["block_export"] is False
+
+    hold = build_plan_override_record(PLAN_OVERRIDE_HOLD_NO_EXPORT, duration_hours=6, now=now)
+    assert hold["block_export"] is True
+    assert hold["action"] is None
+
+    boost_exp = build_plan_override_record(
+        PLAN_OVERRIDE_TIMED_BOOST, duration_hours=2, action="export", reserve_soc_pct=30.0, now=now
+    )
+    assert boost_exp["action"] == "export"
+    assert boost_exp["min_soc_floor_pct"] == 30.0
+
+    coord = _make_coordinator(fake_hass, {})
+    orig_controls = dict(coord.controls)
+    coord.storage.set_plan_override(storm)
+    assert get_active_plan_override(coord, now=now + datetime.timedelta(hours=6)) is not None
+    assert get_active_plan_override(coord, now=now + datetime.timedelta(hours=13)) is None
+    assert check_and_prune_expired_override(coord, now=now + datetime.timedelta(hours=13)) is True
+    assert coord.storage.get_plan_override() == {}
+    assert coord.controls == orig_controls
+
+
+@pytest.mark.asyncio
+async def test_plan_override_set_clear_and_load_forecaster_integration(fake_hass: Any) -> None:
+    """Activating Guests (+25%) or Holiday (50%) scales load forecast without mutating controls."""
+    from custom_components.gridiq.const import (
+        PLAN_OVERRIDE_GUESTS_HIGH_LOAD,
+        PLAN_OVERRIDE_HOLIDAY_AWAY,
+    )
+    from custom_components.gridiq.engines.load_forecaster import compute_load_model
+    from custom_components.gridiq.engines.plan_overrides import (
+        async_clear_plan_override,
+        async_set_plan_override,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now = datetime.datetime(2026, 12, 17, 14, 0, 0)
+    base_scale = compute_load_model(coord, now=now)["scale_mult"]
+
+    await async_set_plan_override(
+        coord, PLAN_OVERRIDE_GUESTS_HIGH_LOAD, duration_hours=6, replan_now=False, now=now
+    )
+    guest_scale = compute_load_model(coord, now=now)["scale_mult"]
+    assert abs(guest_scale - (base_scale * 1.25)) < 0.01
+
+    await async_set_plan_override(
+        coord, PLAN_OVERRIDE_HOLIDAY_AWAY, duration_hours=48, replan_now=False, now=now
+    )
+    hol_scale = compute_load_model(coord, now=now)["scale_mult"]
+    assert abs(hol_scale - (base_scale * 0.50)) < 0.01
+
+    await async_clear_plan_override(coord, replan_now=False)
+    assert abs(compute_load_model(coord, now=now)["scale_mult"] - base_scale) < 0.001
+
+
+def test_beta17_frontend_services_and_websocket_wiring() -> None:
+    """Verify beta.17 version, MINI/BMW adapter, Timed Plan Override WS/services & clean JS."""
+    import json as _json
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    svc_txt = (cc_dir / "services.yaml").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
+
+    assert manifest["version"] == "0.8.0-beta.17"
+    for cmd in ("gridiq/set_plan_override", "gridiq/clear_plan_override"):
+        assert cmd in init_txt
+        assert cmd in js_en
+    for svc in ("set_plan_override", "clear_plan_override"):
+        assert svc in init_txt
+        assert f"{svc}:" in svc_txt
+
+    assert "Quick Plan Overrides (Timed)" in js_en
+    assert "_renderPlanOverrideBanner" in js_en
+    assert "_renderPlanOverrideDrawer" in js_en
     assert ": }" not in js_en

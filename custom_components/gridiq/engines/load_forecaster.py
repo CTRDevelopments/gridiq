@@ -391,7 +391,11 @@ def compute_load_model(
             float(controls.get("load_drift_cap", DEFAULT_LOAD_DRIFT_CAP_PCT)),
         ),
     )
-    scale_mult = scaling_pct / 100.0
+    from .plan_overrides import get_active_plan_override
+
+    ov = get_active_plan_override(coordinator, now=now)
+    ov_load_mult = float(ov.get("load_scale_mult", 1.0)) if ov else 1.0
+    scale_mult = max(0.30, min(2.00, (scaling_pct / 100.0) * ov_load_mult))
 
     def _eval_base_plus_thermal(d_type: str, hour: int, temp_c: float | None) -> float:
         base_val = (

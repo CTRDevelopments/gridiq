@@ -131,6 +131,12 @@ from .engines.annual_simulator import (
     get_annual_progress,
     get_annual_state,
 )
+from .engines.plan_overrides import (
+    PLAN_OVERRIDE_PRESETS,
+    async_clear_plan_override,
+    async_set_plan_override,
+    get_plan_override_payload,
+)
 from .engines.what_if import (
     async_apply_safe_strategy,
     async_optimize_daily_strategy,
@@ -342,6 +348,8 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "boost_dhw",
     "run_ev_controller",
     "refresh_ev_vehicles",
+    "set_plan_override",
+    "clear_plan_override",
     "seed_models",
     "seed_load_profile",
     "seed_calibration_history",
@@ -705,6 +713,7 @@ def _ws_get_config(
             "solar_damping": get_solar_damping_payload(coordinator),
             "what_if_defaults": get_what_if_defaults(coordinator),
             "annual_state": get_annual_state(coordinator),
+            "plan_override": get_plan_override_payload(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -960,6 +969,67 @@ async def _ws_delete_annual_run(
         return
     runs = await async_delete_annual_run(coordinator, str(msg["run_id"]))
     connection.send_result(msg["id"], {"saved_runs": runs})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/set_plan_override",
+        vol.Optional("entry_id"): str,
+        vol.Required("preset"): str,
+        vol.Optional("duration_hours"): vol.Coerce(float),
+        vol.Optional("until_midnight", default=False): bool,
+        vol.Optional("target_soc_pct"): vol.Coerce(float),
+        vol.Optional("reserve_soc_pct"): vol.Coerce(float),
+        vol.Optional("load_scale_pct"): vol.Coerce(float),
+        vol.Optional("action"): str,
+        vol.Optional("note", default=""): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_plan_override(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Activate a timed plan override preset (auto-expires back to Auto)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    try:
+        active = await async_set_plan_override(
+            coordinator,
+            str(msg["preset"]),
+            duration_hours=msg.get("duration_hours"),
+            until_midnight=bool(msg.get("until_midnight", False)),
+            target_soc_pct=msg.get("target_soc_pct"),
+            reserve_soc_pct=msg.get("reserve_soc_pct"),
+            load_scale_pct=msg.get("load_scale_pct"),
+            action=msg.get("action"),
+            note=str(msg.get("note") or ""),
+        )
+        connection.send_result(msg["id"], {"active": active})
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_format", str(err))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/clear_plan_override",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_clear_plan_override(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Cancel any active timed plan override and immediately resume Auto."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    await async_clear_plan_override(coordinator)
+    connection.send_result(msg["id"], {"active": None})
 
 
 @websocket_api.websocket_command(
@@ -1308,6 +1378,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/run_annual_tournament", _ws_run_annual_tournament),
         ("gridiq/save_annual_run", _ws_save_annual_run),
         ("gridiq/delete_annual_run", _ws_delete_annual_run),
+        ("gridiq/set_plan_override", _ws_set_plan_override),
+        ("gridiq/clear_plan_override", _ws_clear_plan_override),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),
@@ -1392,6 +1464,27 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 only_home=bool(call.data.get("only_home", False)),
                 reason="manual",
             )
+
+    async def handle_set_plan_override(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            try:
+                await async_set_plan_override(
+                    coordinator,
+                    str(call.data["preset"]),
+                    duration_hours=call.data.get("duration_hours"),
+                    until_midnight=bool(call.data.get("until_midnight", False)),
+                    target_soc_pct=call.data.get("target_soc_pct"),
+                    reserve_soc_pct=call.data.get("reserve_soc_pct"),
+                    load_scale_pct=call.data.get("load_scale_pct"),
+                    action=call.data.get("action"),
+                    note=str(call.data.get("note") or ""),
+                )
+            except ValueError as err:
+                raise HomeAssistantError(str(err)) from err
+
+    async def handle_clear_plan_override(call: ServiceCall) -> None:
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            await async_clear_plan_override(coordinator)
 
     async def handle_seed_models(call: ServiceCall) -> None:
         """Admin-only: seed solar damping, hourly load profile, Tau, solar gain, and/or HTC."""
@@ -1527,6 +1620,26 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "boost_dhw": (handle_dhw_boost, None),
         "run_ev_controller": (handle_ev_run, None),
         "refresh_ev_vehicles": (handle_ev_refresh, None),
+        "set_plan_override": (
+            handle_set_plan_override,
+            vol.Schema(
+                {
+                    vol.Optional("entry_id"): str,
+                    vol.Required("preset"): vol.In(tuple(PLAN_OVERRIDE_PRESETS.keys())),
+                    vol.Optional("duration_hours"): vol.Coerce(float),
+                    vol.Optional("until_midnight", default=False): bool,
+                    vol.Optional("target_soc_pct"): vol.All(vol.Coerce(float), vol.Range(min=10.0, max=100.0)),
+                    vol.Optional("reserve_soc_pct"): vol.All(vol.Coerce(float), vol.Range(min=10.0, max=100.0)),
+                    vol.Optional("load_scale_pct"): vol.All(vol.Coerce(float), vol.Range(min=30.0, max=200.0)),
+                    vol.Optional("action"): vol.In(("charge", "export")),
+                    vol.Optional("note", default=""): str,
+                }
+            ),
+        ),
+        "clear_plan_override": (
+            handle_clear_plan_override,
+            vol.Schema({vol.Optional("entry_id"): str}),
+        ),
     }
     for srv_name, (handler, schema) in standard_services.items():
         hass.services.async_register(DOMAIN, srv_name, handler, schema=schema)

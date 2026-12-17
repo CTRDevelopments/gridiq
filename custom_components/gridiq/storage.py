@@ -108,6 +108,8 @@ def _default_data() -> dict[str, Any]:
         "last_seasonal_playbook": {},
         "last_annual_tournament": {},
         "annual_saved_runs": [],
+        # Auto-expiring Timed Plan Override & Quick Preset (v0.8.0-beta.17)
+        "active_plan_override": {},
         # Date-keyed daily PV generation records {"YYYY-MM-DD": [24 floats]}
         "pv_daily_history": {},
         # Single-day restart-proof PV yield accumulator (auto-reset at midnight)
@@ -206,6 +208,8 @@ class GridIQStorage:
             defaults["last_annual_tournament"] = {}
         if not isinstance(defaults.get("annual_saved_runs"), list):
             defaults["annual_saved_runs"] = []
+        if not isinstance(defaults.get("active_plan_override"), dict):
+            defaults["active_plan_override"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -236,6 +240,19 @@ class GridIQStorage:
     # -------------------------------------------------------------------------
     # PERSISTED DISPATCH STATE, HARDWARE BASELINES & CALIBRATION SNAPSHOTS
     # -------------------------------------------------------------------------
+    def get_plan_override(self) -> dict[str, Any]:
+        """Return raw persisted timed plan override dict (empty if none active)."""
+        raw = self.data.get("active_plan_override")
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def set_plan_override(self, override: dict[str, Any]) -> None:
+        """Store an active timed plan override in memory (call async_save to persist)."""
+        self.data["active_plan_override"] = dict(override) if isinstance(override, dict) else {}
+
+    def clear_plan_override(self) -> None:
+        """Clear any active timed plan override in memory."""
+        self.data["active_plan_override"] = {}
+
     def get_persisted_controls(self) -> dict[str, Any]:
         """Return dictionary of persisted dashboard control values."""
         raw = self.data.get("persisted_controls")

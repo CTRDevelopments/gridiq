@@ -886,10 +886,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         or controls.get("tariff_strategy", "Intelligent Octopus Go + Agile Outgoing")
     )
 
+    from .plan_overrides import check_and_prune_expired_override, get_active_plan_override
+
+    if check_and_prune_expired_override(coordinator, now=now):
+        coordinator.hass.async_create_task(coordinator.storage.async_save())
+        coordinator.hass.async_create_task(coordinator.async_run_tariff_simulation())
+    plan_ov = get_active_plan_override(coordinator, now=now)
+    coordinator.data["active_plan_override"] = plan_ov
+
     user_terminal_floor_pct = float(controls.get("min_target_soc", 20.0))
+    if plan_ov and plan_ov.get("min_soc_floor_pct") is not None:
+        user_terminal_floor_pct = max(user_terminal_floor_pct, float(plan_ov["min_soc_floor_pct"]))
     max_grid_charge_soc = float(
         controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC)
     )
+    if plan_ov and plan_ov.get("target_soc_pct") is not None:
+        max_grid_charge_soc = max(max_grid_charge_soc, float(plan_ov["target_soc_pct"]))
     prev_floor_pct = float(
         coordinator.data.get("target_export_attrs", {}).get(
             "dynamic_reserve_floor_pct", user_terminal_floor_pct
@@ -1050,6 +1062,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     max_export_rate_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
     )
+    if plan_ov and plan_ov.get("block_export"):
+        max_export_rate_kw = 0.0
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
     charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
         coordinator
@@ -1278,6 +1292,148 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         if from_offgrid and manual_exp_kw > 0.1:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
+
+    # -------------------------------------------------------------------------
+    # BRANCH 0C: ACTIVE TIMED PLAN OVERRIDE (STORM PREP / TIMED BOOST)
+    # -------------------------------------------------------------------------
+    if ess_mode == "Auto" and plan_ov and plan_ov.get("action") in ("charge", "export"):
+        ov_act = str(plan_ov.get("action"))
+        ov_lbl = str(plan_ov.get("label") or plan_ov.get("preset"))
+        ov_ends = str(plan_ov.get("ends_label") or "")
+
+        if ov_act == "charge":
+            ov_target_soc = float(plan_ov.get("target_soc_pct") or 100.0)
+            ov_floor_soc = max(
+                hw_min_soc_pct,
+                float(plan_ov.get("min_soc_floor_pct") or hw_min_soc_pct),
+            )
+            if current_soc_pct < ov_target_soc - 0.5:
+                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+                    coordinator, VEBUS_ON_GRID, f"Timed Override: {ov_lbl}"
+                )
+                vebus_err = (
+                    f"Holding 0 W — failed reconnecting grid relay for {ov_lbl}."
+                    if not vebus_ok
+                    else ""
+                )
+                if is_phase_overloaded:
+                    summary = (
+                        f"On-Grid, {ov_lbl} paused — phase load {max_phase_kw:.1f} kW "
+                        f"exceeds {DEFAULT_PHASE_OVERLOAD_KW:.1f} kW limit (until {ov_ends})."
+                    )
+                    hold_soc = min(100.0, max(ov_floor_soc, current_soc_pct))
+                    outcome = await _dispatch_inverter_intent(
+                        coordinator,
+                        InverterIntent(
+                            intent=InverterIntentType.HOLD_SOC,
+                            target_power_kw=None,
+                            target_soc_pct=hold_soc,
+                            reason=summary,
+                            **_get_restore_kwargs(coordinator),
+                        ),
+                        signed_export_kw=0.0,
+                        min_soc_pct=hold_soc,
+                    )
+                    ov_signed_kw = 0.0
+                else:
+                    chg_kw = max(0.0, eff_max_chg_kw_now)
+                    ov_signed_kw = -round(chg_kw, 2)
+                    summary = (
+                        f"On-Grid, {ov_lbl} charging at {chg_kw:.1f} kW toward "
+                        f"{ov_target_soc:.0f}% SoC (currently {current_soc_pct:.1f}%, until {ov_ends})."
+                    )
+                    outcome = await _dispatch_inverter_intent(
+                        coordinator,
+                        InverterIntent(
+                            intent=InverterIntentType.FORCE_CHARGE,
+                            target_power_kw=chg_kw,
+                            target_soc_pct=ov_target_soc,
+                            reason=summary,
+                            **_get_restore_kwargs(coordinator),
+                        ),
+                        signed_export_kw=ov_signed_kw,
+                        min_soc_pct=ov_target_soc,
+                    )
+                attrs = {
+                    "last_calculated": str(now),
+                    "inverter_backend": backend,
+                    "inverter_capabilities": caps.to_dict(),
+                    "ess_mode": "Auto",
+                    "active_strategy_mode": active_strategy,
+                    "export_mode": f"Timed Override: {ov_lbl}",
+                    "grid_connection_mode": "On-Grid",
+                    "max_phase_load_kw": round(max_phase_kw, 2),
+                    "phase_loads_kw": phase_loads,
+                    "dynamic_reserve_floor_pct": round(ov_floor_soc, 1),
+                    "terminal_reserve_floor_pct": round(ov_floor_soc, 1),
+                    "hardware_min_soc_floor_pct": round(ov_floor_soc, 1),
+                    "max_export_rate_kw": 0.0,
+                    "active_plan_override": plan_ov,
+                    "debug_status": f"{ov_lbl} (Charging → {ov_target_soc:.0f}%)",
+                }
+                coordinator.data["target_export_kw"] = ov_signed_kw
+                coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                )
+                if from_offgrid:
+                    coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+                return
+
+        elif ov_act == "export" and not is_ev_actively_charging and eff_max_exp_kw_now > 0.05:
+            ov_floor_soc = max(
+                hw_min_soc_pct,
+                float(plan_ov.get("min_soc_floor_pct") or hw_min_soc_pct),
+            )
+            if current_soc_pct > ov_floor_soc + 0.5:
+                vebus_ok, from_offgrid = await _set_vebus_grid_mode(
+                    coordinator, VEBUS_ON_GRID, f"Timed Override: {ov_lbl}"
+                )
+                vebus_err = (
+                    f"Holding 0 W — failed reconnecting grid relay for {ov_lbl}."
+                    if not vebus_ok
+                    else ""
+                )
+                exp_kw = round(eff_max_exp_kw_now, 2)
+                summary = (
+                    f"On-Grid, {ov_lbl} exporting {exp_kw:.1f} kW down to "
+                    f"{ov_floor_soc:.0f}% reserve (currently {current_soc_pct:.1f}%, until {ov_ends})."
+                )
+                outcome = await _dispatch_inverter_intent(
+                    coordinator,
+                    InverterIntent(
+                        intent=InverterIntentType.FORCE_EXPORT,
+                        target_power_kw=exp_kw,
+                        target_soc_pct=ov_floor_soc,
+                        reason=summary,
+                        **_get_restore_kwargs(coordinator),
+                    ),
+                    signed_export_kw=exp_kw,
+                    min_soc_pct=ov_floor_soc,
+                )
+                attrs = {
+                    "last_calculated": str(now),
+                    "inverter_backend": backend,
+                    "inverter_capabilities": caps.to_dict(),
+                    "ess_mode": "Auto",
+                    "active_strategy_mode": active_strategy,
+                    "export_mode": f"Timed Override: {ov_lbl}",
+                    "grid_connection_mode": "On-Grid",
+                    "max_phase_load_kw": round(max_phase_kw, 2),
+                    "phase_loads_kw": phase_loads,
+                    "dynamic_reserve_floor_pct": round(ov_floor_soc, 1),
+                    "terminal_reserve_floor_pct": round(ov_floor_soc, 1),
+                    "hardware_min_soc_floor_pct": round(ov_floor_soc, 1),
+                    "max_export_rate_kw": round(max_export_rate_kw, 2),
+                    "active_plan_override": plan_ov,
+                    "debug_status": f"{ov_lbl} (Exporting → {ov_floor_soc:.0f}%)",
+                }
+                coordinator.data["target_export_kw"] = exp_kw
+                coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+                    attrs, outcome, default_summary=summary, vebus_ok=vebus_ok, vebus_error=vebus_err
+                )
+                if from_offgrid:
+                    coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
+                return
 
     off_grid_idle_enabled = bool(
         caps.supports_island_mode and controls.get("off_grid_idle_enable", False)
@@ -2479,6 +2635,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),
         "effective_max_export_kw": round(eff_max_exp_kw_now, 2),
         "ev_export_freeze_active": is_ev_actively_charging,
+        "active_plan_override": plan_ov,
         "debug_status": debug_status,
     }
 

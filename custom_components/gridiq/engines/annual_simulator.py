@@ -24,6 +24,7 @@ from ..const import (
     DEFAULT_ANNUAL_ELECTRICITY_INFLATION_PCT,
     DEFAULT_ANNUAL_EV_WEEKLY_KWH,
     DEFAULT_ANNUAL_REALITY_HAIRCUT_PCT,
+    DEFAULT_ANNUAL_SOLAR_FADE_PCT,
     DEFAULT_ANNUAL_SYSTEM_COST_GBP,
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_DESIGN_HTC,
@@ -141,6 +142,7 @@ def get_annual_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "include_heat_pump": bool(coordinator.heat_pump_enabled),
             "system_cost_gbp": DEFAULT_ANNUAL_SYSTEM_COST_GBP,
             "inflation_pct": DEFAULT_ANNUAL_ELECTRICITY_INFLATION_PCT,
+            "solar_fade_pct": DEFAULT_ANNUAL_SOLAR_FADE_PCT,
             "reality_haircut_pct": DEFAULT_ANNUAL_REALITY_HAIRCUT_PCT,
         },
     }
@@ -679,12 +681,20 @@ def _compute_payback_projection(
     annual_dwell_hrs: float,
     inflation_pct: float,
     is_nmc: bool = False,
+    solar_fade_pct: float = DEFAULT_ANNUAL_SOLAR_FADE_PCT,
+    solar_share: float = 0.25,
+    battery_share: float = 0.65,
 ) -> dict[str, Any]:
-    """Build 15-year degradation-adjusted cashflow & battery SoH projection."""
+    """Build 15-year battery + solar degradation-adjusted cashflow & SoH projection."""
     cal_fade = 0.014 if is_nmc else 0.008
     cyc_fade = 0.00009 if is_nmc else 0.000035
     dwell_factor = 1.0 + min(0.5, (annual_dwell_hrs / 8760.0) * (1.2 if is_nmc else 0.4))
     annual_fade = min(0.045, (cal_fade * dwell_factor) + (annual_cycles * cyc_fade))
+
+    pv_fade = max(0.0, min(0.03, float(solar_fade_pct) / 100.0))
+    s_share = max(0.0, min(1.0, float(solar_share)))
+    b_share = max(0.0, min(1.0 - s_share, float(battery_share)))
+    t_share = max(0.0, 1.0 - s_share - b_share)  # EV / pure tariff shift (non-degrading)
 
     infl = max(0.0, min(0.15, float(inflation_pct) / 100.0))
     years: list[dict[str, Any]] = []
@@ -692,8 +702,9 @@ def _compute_payback_projection(
     payback_year: float | None = None
 
     for y in range(1, 16):
-        soh = max(0.65, 1.0 - annual_fade * (y - 0.5))
-        cap_eff = 0.35 + 0.65 * soh
+        batt_soh = max(0.65, 1.0 - annual_fade * (y - 0.5))
+        pv_soh = max(0.70, 1.0 - pv_fade * (y - 0.5))
+        cap_eff = t_share + (s_share * pv_soh) + (b_share * batt_soh)
         sav_y = year1_savings_gbp * cap_eff * ((1.0 + infl) ** (y - 1))
         prev_cum = cum
         cum += sav_y
@@ -706,16 +717,20 @@ def _compute_payback_projection(
                 "savings_gbp": round(sav_y, 0),
                 "cumulative_gbp": round(cum, 0),
                 "soh_pct": round(max(65.0, (1.0 - annual_fade * y) * 100.0), 1),
+                "pv_soh_pct": round(max(70.0, (1.0 - pv_fade * y) * 100.0), 1),
             }
         )
 
     year10_soh = years[9]["soh_pct"] if len(years) >= 10 else 90.0
+    year15_pv_soh = years[-1]["pv_soh_pct"] if years else 92.5
     return {
         "system_cost_gbp": round(max(0.0, float(system_cost_gbp)), 0),
         "inflation_pct": round(float(inflation_pct), 1),
         "annual_fade_pct": round(annual_fade * 100.0, 2),
+        "solar_fade_pct": round(pv_fade * 100.0, 2),
         "payback_years": payback_year,
         "year10_soh_pct": year10_soh,
+        "year15_pv_soh_pct": year15_pv_soh,
         "year15_net_gbp": round(cum, 0),
         "series": years,
     }
@@ -1218,6 +1233,7 @@ async def async_run_annual_simulation(
     include_hp = bool(opts.get("include_heat_pump", coordinator.heat_pump_enabled))
     system_cost_gbp = max(0.0, min(150000.0, float(opts.get("system_cost_gbp", DEFAULT_ANNUAL_SYSTEM_COST_GBP))))
     inflation_pct = max(0.0, min(15.0, float(opts.get("inflation_pct", DEFAULT_ANNUAL_ELECTRICITY_INFLATION_PCT))))
+    solar_fade_pct = max(0.0, min(2.0, float(opts.get("solar_fade_pct", DEFAULT_ANNUAL_SOLAR_FADE_PCT))))
     haircut_pct = _compute_annual_reality_haircut_pct(coordinator, opts.get("reality_haircut_pct"))
 
     _set_progress(
@@ -1337,6 +1353,13 @@ async def async_run_annual_simulation(
         realistic_bill = round(float(ann["no_sys_gbp"]) - realistic_sav, 0)
 
         is_nmc = float(merged.get("high_soc_dwell_penalty", 0.0)) >= 0.18
+        vs = res.get("value_streams") or {}
+        vs_pv_val = max(0.0, float(vs.get("solar_self_consumption_gbp", 0.0)))
+        vs_batt_val = max(0.0, float(vs.get("offpeak_shift_gbp", 0.0))) + max(0.0, float(vs.get("peak_export_arbitrage_gbp", 0.0)))
+        vs_ev_val = max(0.0, float(vs.get("ev_smart_charging_gbp", 0.0)))
+        vs_tot = vs_pv_val + vs_batt_val + vs_ev_val
+        sol_share = (vs_pv_val / vs_tot) if vs_tot > 1.0 else (0.25 if pv_kwp > 0.1 else 0.0)
+        batt_share = (vs_batt_val / vs_tot) if vs_tot > 1.0 else 0.65
         payback = _compute_payback_projection(
             system_cost_gbp=system_cost_gbp,
             year1_savings_gbp=max(0.0, ideal_sav),
@@ -1344,6 +1367,9 @@ async def async_run_annual_simulation(
             annual_dwell_hrs=float(ann["dwell_hrs_yr"]),
             inflation_pct=inflation_pct,
             is_nmc=is_nmc,
+            solar_fade_pct=solar_fade_pct,
+            solar_share=sol_share,
+            battery_share=batt_share,
         )
 
         sav_txt = f"saves ~£{ideal_sav:,.0f}/yr vs. no solar/battery" if ideal_sav >= 0 else f"£{abs(ideal_sav):,.0f}/yr above no-system baseline"

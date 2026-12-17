@@ -227,8 +227,12 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
     c_wh = tau * htc
 
-    t_offpeak = float(controls.get("target_temp_offpeak", 21.5))
-    t_standard = float(controls.get("target_temp_day", 21.0))
+    from .plan_overrides import get_active_plan_override
+
+    _ov_hp = get_active_plan_override(coordinator)
+    _hp_off_c = float(_ov_hp.get("hp_temp_offset_c", 0.0)) if _ov_hp else 0.0
+    t_offpeak = max(14.0, float(controls.get("target_temp_offpeak", 21.5)) + _hp_off_c)
+    t_standard = max(14.0, float(controls.get("target_temp_day", 21.0)) + _hp_off_c)
     t_cooling = float(controls.get("target_temp_cooling", 23.0))
     flow_cooling = float(controls.get("target_flow_cooling", 15.0))
     room_mod = (
@@ -590,8 +594,12 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     telemetry = adapter.read_telemetry(coordinator.hass, coordinator.config)
     fidelity = _build_sensor_fidelity(coordinator, telemetry)
 
-    t_offpeak = float(controls.get("target_temp_offpeak", 21.5))
-    t_day = float(controls.get("target_temp_day", 21.0))
+    from .plan_overrides import get_active_plan_override
+
+    _ov_mpc = get_active_plan_override(coordinator)
+    _mpc_off_c = float(_ov_mpc.get("hp_temp_offset_c", 0.0)) if _ov_mpc else 0.0
+    t_offpeak = max(14.0, float(controls.get("target_temp_offpeak", 21.5)) + _mpc_off_c)
+    t_day = max(14.0, float(controls.get("target_temp_day", 21.0)) + _mpc_off_c)
 
     now = dt_util.now().replace(tzinfo=None)
     is_native_offpeak = is_dt_in_offpeak(now, get_offpeak_windows(coordinator))

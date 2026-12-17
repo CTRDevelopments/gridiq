@@ -57,13 +57,21 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
     charge_grid_6x7, _, _, _, _, _ = build_effective_rate_grid(coordinator)
     charge_curve_slice, _ = build_effective_rate_curves(coordinator, temp_c=batt_temp_c)
+    from .plan_overrides import get_active_plan_override
+
+    plan_ov = get_active_plan_override(coordinator, now=now)
     floor_pct = float(controls.get("min_target_soc", 20.0))
+    if plan_ov and plan_ov.get("min_soc_floor_pct") is not None:
+        floor_pct = max(floor_pct, float(plan_ov["min_soc_floor_pct"]))
     floor_kwh = (floor_pct / 100.0) * battery_size_kwh
     solar_estimate_mode = str(controls.get("solar_forecast_estimate", "P50 (Expected)"))
 
+    raw_max_grid_soc = float(controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC))
+    if plan_ov and plan_ov.get("target_soc_pct") is not None:
+        raw_max_grid_soc = max(raw_max_grid_soc, float(plan_ov["target_soc_pct"]))
     max_grid_soc = max(
-        floor_pct + 5.0,
-        min(100.0, float(controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC))),
+        min(100.0, floor_pct + 5.0),
+        min(100.0, raw_max_grid_soc),
     )
     weekly_balance_enabled = bool(
         controls.get("weekly_balance_enabled", DEFAULT_WEEKLY_BALANCE_ENABLED)

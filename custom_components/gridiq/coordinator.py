@@ -527,6 +527,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_detected_vehicle": "Disconnected",
             "ev_session_cost_gbp": 0.0,
             "ev_smart_slot_hours": 0.0,
+            "active_plan_override": None,
         }
 
         # Warn-only adapter conflict & one-way write-verification monitor

@@ -53,6 +53,7 @@ from .vehicles.base_vehicle import (
     VEHICLE_ADAPTER_GENERIC,
 )
 from .vehicles.generic_ev import GenericEVVehicleAdapter
+from .vehicles.mini_bmw import MiniBMWVehicleAdapter
 from .vehicles.porsche import PorscheVehicleAdapter
 from .vehicles.tesla import TeslaVehicleAdapter
 
@@ -74,6 +75,7 @@ _CHARGER_ADAPTERS: tuple[BaseChargerAdapter, ...] = (
 _VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
     TeslaVehicleAdapter(),
     PorscheVehicleAdapter(),
+    MiniBMWVehicleAdapter(),
     GenericEVVehicleAdapter(),
 )
 

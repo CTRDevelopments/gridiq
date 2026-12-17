@@ -2203,13 +2203,23 @@ async def async_run_simulation(
         controls.get("solar_forecast_estimate", DEFAULT_SOLAR_FORECAST_ESTIMATE)
     )
 
+    from .plan_overrides import get_active_plan_override
+
+    plan_ov = get_active_plan_override(coordinator, now=now)
     floor_pct = float(controls.get("min_target_soc", 20.0))
+    if plan_ov and plan_ov.get("min_soc_floor_pct") is not None:
+        floor_pct = max(floor_pct, float(plan_ov["min_soc_floor_pct"]))
     floor_kwh = (floor_pct / 100.0) * battery_cap_kwh
 
+    raw_max_grid_soc = float(controls.get("max_grid_charge_soc", 95.0))
+    if plan_ov and plan_ov.get("target_soc_pct") is not None:
+        raw_max_grid_soc = max(raw_max_grid_soc, float(plan_ov["target_soc_pct"]))
     max_grid_soc = max(
-        floor_pct + 5.0,
-        min(100.0, float(controls.get("max_grid_charge_soc", 95.0))),
+        min(100.0, floor_pct + 5.0),
+        min(100.0, raw_max_grid_soc),
     )
+    if plan_ov and plan_ov.get("block_export"):
+        max_export_kw = 0.0
     max_grid_charge_kwh = (max_grid_soc / 100.0) * battery_cap_kwh
 
     weekly_balance_enabled = bool(controls.get("weekly_balance_enabled", True))

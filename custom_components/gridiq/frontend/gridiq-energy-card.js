@@ -146,6 +146,17 @@ export function registerEnergyCard(shared) {
       this._annStatus = '';
       this._annPbConfirm = false;
 
+      // Timed Plan Overrides & Quick Presets state (v0.8.0-beta.17)
+      this._ovDrawerOpen = false;
+      this._ovPreset = 'storm_prep';
+      this._ovDuration = '12'; // hours string or 'midnight'
+      this._ovBoostAction = 'charge';
+      this._ovTargetSoc = 100;
+      this._ovReserveSoc = 80;
+      this._ovBusy = false;
+      this._ovActiveCache = null;
+      this._ovStatusMsg = '';
+
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
       this._tariffPlansFetching = false;
@@ -507,7 +518,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}`,
+          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}`,
         };
       }
 
@@ -524,7 +535,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}`,
         };
       }
 
@@ -1258,6 +1269,68 @@ export function registerEnergyCard(shared) {
         padding: 5px 8px;
         font-size: 11px;
         width: 170px;
+      }
+
+
+      /* Timed Plan Overrides & Quick Presets (v0.8.0-beta.17) */
+      .ov-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        padding: 10px 12px;
+        margin-bottom: 10px;
+        border-radius: 11px;
+        background: linear-gradient(135deg, rgba(255, 179, 0, 0.16), rgba(0, 188, 212, 0.12));
+        border: 1px solid rgba(255, 193, 7, 0.45);
+      }
+      .ov-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
+      .ov-banner-ico { font-size: 19px; flex-shrink: 0; }
+      .ov-banner-title { font-size: 12.5px; font-weight: 700; color: #ffe082; }
+      .ov-banner-sub { font-size: 11px; color: rgba(255, 255, 255, 0.78); margin-top: 2px; line-height: 1.35; }
+      .ov-cancel-btn {
+        background: rgba(239, 83, 80, 0.16);
+        border: 1px solid rgba(239, 83, 80, 0.45);
+        color: #ffab91;
+        border-radius: 8px;
+        padding: 6px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .ov-preset-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+        gap: 7px;
+        margin-bottom: 10px;
+      }
+      .ov-preset-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        padding: 8px 9px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        color: #e8eaed;
+        cursor: pointer;
+        text-align: left;
+      }
+      .ov-preset-btn.active {
+        background: rgba(0, 229, 255, 0.12);
+        border-color: rgba(77, 208, 225, 0.55);
+      }
+      .ov-preset-name { font-size: 11.5px; font-weight: 700; }
+      .ov-preset-hint { font-size: 10px; color: rgba(255, 255, 255, 0.60); }
+      .ov-dur-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin: 6px 0 8px;
       }
 
       .wi-brain-card:hover {
@@ -4315,6 +4388,7 @@ export function registerEnergyCard(shared) {
           include_heat_pump: Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump),
           system_cost_gbp: 0,
           inflation_pct: 3,
+          solar_fade_pct: 0.5,
           reality_haircut_pct: 8,
         },
         cacheSummary: wsAnn.cache_summary || {},
@@ -4330,6 +4404,7 @@ export function registerEnergyCard(shared) {
           include_heat_pump: Boolean(d.include_heat_pump),
           system_cost_gbp: Number(d.system_cost_gbp ?? 0),
           inflation_pct: Number(d.inflation_pct ?? 3),
+          solar_fade_pct: Number(d.solar_fade_pct ?? 0.5),
           reality_haircut_pct: Number(d.reality_haircut_pct ?? 8),
         };
       }
@@ -4683,11 +4758,10 @@ export function registerEnergyCard(shared) {
 
       let curveSvg = '';
       if (series.length) {
-        const W = 500, H = 170, padL = 52, padR = 14, padT = 16, padB = 26;
+        const W = 500, H = 182, padL = 52, padR = 44, padT = 18, padB = 26;
         const plotW = W - padL - padR, plotH = H - padT - padB;
         const capCost = Math.max(0, Number(pb.system_cost_gbp || 0));
-        // Prepend Year 0 (-system_cost) so the payback trajectory visibly starts at initial outlay
-        const pts = [{ year: 0, savings_gbp: 0, cumulative_gbp: -capCost, soh_pct: 100.0 }, ...series];
+        const pts = [{ year: 0, savings_gbp: 0, cumulative_gbp: -capCost, soh_pct: 100.0, pv_soh_pct: 100.0 }, ...series];
         const vals = pts.map((r) => Number(r.cumulative_gbp || 0));
         const minC = Math.min(-capCost, 0, ...vals) * 1.08;
         const maxC = Math.max(500, ...vals) * 1.08;
@@ -4700,6 +4774,20 @@ export function registerEnergyCard(shared) {
           const s = av >= 1000 ? `£${(av / 1000).toFixed(av >= 10000 ? 0 : 1)}k` : `£${Math.round(av)}`;
           return v < -0.5 ? `-${s}` : s;
         };
+
+        // Background vertical Annual Saving bars (Yr 1..15) scaled cleanly to right-hand axis
+        const maxAnnSav = Math.max(100, ...series.map((r) => Math.max(0, Number(r.savings_gbp || 0))));
+        const barMaxH = Math.max(24, (zY - padT) * 0.48);
+        const barW = Math.max(6, (plotW / 15) * 0.56);
+        const annBarsSvg = series.map((r) => {
+          const sv = Math.max(0, Number(r.savings_gbp || 0));
+          const bh = Math.max(2, (sv / maxAnnSav) * barMaxH);
+          const cx = xFor(r.year);
+          const pvTxt = r.pv_soh_pct != null ? ` · PV ${r.pv_soh_pct}%` : '';
+          return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${(zY - bh).toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="rgba(77, 208, 225, 0.24)" stroke="rgba(77, 208, 225, 0.42)" stroke-width="0.7"><title>Year ${r.year} Annual Saving: £${Math.round(sv).toLocaleString()}/yr · Batt SoH ${r.soh_pct}%${pvTxt}</title></rect>`;
+        }).join('');
+        const rightAxisSvg = `<line x1="${W - padR}" y1="${(zY - barMaxH).toFixed(1)}" x2="${W - padR}" y2="${zY.toFixed(1)}" stroke="rgba(77, 208, 225, 0.28)" stroke-width="1" /><text x="${W - padR + 4}" y="${(zY - barMaxH + 3).toFixed(1)}" fill="rgba(77, 208, 225, 0.78)" font-size="8" text-anchor="start">${fmtK(maxAnnSav)}/y</text>`;
+
         const segs = [];
         for (let i = 1; i < pts.length; i++) {
           const p0 = pts[i - 1], p1 = pts[i];
@@ -4715,23 +4803,33 @@ export function registerEnergyCard(shared) {
           }
         }
         const beYr = pb.payback_years != null ? Number(pb.payback_years) : null;
-        const beSvg = beYr != null && beYr > 0 && beYr <= 15
-          ? `<circle cx="${xFor(beYr).toFixed(1)}" cy="${zY.toFixed(1)}" r="4.5" fill="#ffd54f" stroke="#111318" stroke-width="1.4"><title>Break-even: ${beYr.toFixed(1)} yrs</title></circle><text x="${(xFor(beYr) + 7).toFixed(1)}" y="${(zY - 6).toFixed(1)}" fill="#ffe082" font-size="8.5" font-weight="700">${beYr.toFixed(1)}y break-even</text>`
-          : '';
+        let beSvg = '';
+        if (beYr != null && beYr > 0 && beYr <= 15) {
+          const bx = xFor(beYr);
+          const lblY = Math.min(H - padB - 4, zY + 13);
+          const anchor = beYr > 11 ? 'end' : 'start';
+          const tx = beYr > 11 ? bx - 6 : bx + 6;
+          beSvg = `<circle cx="${bx.toFixed(1)}" cy="${zY.toFixed(1)}" r="4.5" fill="#ffd54f" stroke="#111318" stroke-width="1.4"><title>Break-even: ${beYr.toFixed(1)} yrs</title></circle><text x="${tx.toFixed(1)}" y="${lblY.toFixed(1)}" fill="#ffe082" font-size="8.5" font-weight="700" text-anchor="${anchor}">${beYr.toFixed(1)}y break-even</text>`;
+        }
         const yTicks = [minC / 1.08, 0, maxC / 1.08].filter((v, idx, arr) => idx === 1 || Math.abs(v) > 250 || arr.length < 3);
         const yTickSvg = yTicks.map((tv) => `<line x1="${padL}" y1="${yFor(tv).toFixed(1)}" x2="${W - padR}" y2="${yFor(tv).toFixed(1)}" stroke="${tv === 0 ? 'rgba(255,255,255,0.36)' : 'rgba(255,255,255,0.09)'}" stroke-width="1" stroke-dasharray="${tv === 0 ? '3 2' : '2 3'}" /><text x="${padL - 6}" y="${(yFor(tv) + 3).toFixed(1)}" fill="${tv === 0 ? '#fff' : 'rgba(255,255,255,0.58)'}" font-size="8.5" text-anchor="end">${fmtK(tv)}</text>`).join('');
         const xTicks = [0, 5, 10, 15].map((yr) => `<text x="${xFor(yr).toFixed(1)}" y="${H - 7}" fill="rgba(255,255,255,0.58)" font-size="8.5" text-anchor="middle">Yr ${yr}</text>`).join('');
         curveSvg = `
-          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" style="margin-top:10px;" aria-label="15-Year Cumulative Cashflow">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg" style="margin-top:10px;" aria-label="15-Year Cumulative Cashflow and Annual Savings">
             ${yTickSvg}
+            ${annBarsSvg}
+            ${rightAxisSvg}
             ${segs.join('')}
-            ${pts.map((r) => `<circle cx="${xFor(r.year).toFixed(1)}" cy="${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}" r="${r.year === 0 ? '3.2' : '2.4'}" fill="${Number(r.cumulative_gbp) >= 0 ? '#69f0ae' : '#ef5350'}"><title>Year ${r.year}: ${r.year === 0 ? `Initial outlay -£${Math.round(capCost).toLocaleString()}` : `£${Number(r.savings_gbp).toLocaleString()} saved · Cumulative ${this._fmtGbp(r.cumulative_gbp)} · SoH ${r.soh_pct}%`}</title></circle>`).join('')}
+            ${pts.map((r) => `<circle cx="${xFor(r.year).toFixed(1)}" cy="${yFor(Number(r.cumulative_gbp || 0)).toFixed(1)}" r="${r.year === 0 ? '3.2' : '2.4'}" fill="${Number(r.cumulative_gbp) >= 0 ? '#69f0ae' : '#ef5350'}"><title>Year ${r.year}: ${r.year === 0 ? `Initial outlay -£${Math.round(capCost).toLocaleString()}` : `£${Math.round(Number(r.savings_gbp)).toLocaleString()}/yr saved · Cumulative ${Number(r.cumulative_gbp) < 0 ? `-£${Math.abs(Math.round(Number(r.cumulative_gbp))).toLocaleString()}` : `£${Math.round(Number(r.cumulative_gbp)).toLocaleString()}`} · Batt SoH ${r.soh_pct}%${r.pv_soh_pct != null ? ` · PV ${r.pv_soh_pct}%` : ''}`}</title></circle>`).join('')}
             ${beSvg}
             ${xTicks}
           </svg>
         `;
       }
 
+      const net15 = Number(pb.year15_net_gbp || 0);
+      const net15Str = net15 < -0.5 ? `-£${Math.abs(Math.round(net15)).toLocaleString()}` : `£${Math.round(net15).toLocaleString()}`;
+      const pvFadeStr = pb.solar_fade_pct != null ? ` · PV fade ${Number(pb.solar_fade_pct).toFixed(1)}%/yr` : '';
       return `
         <div class="surf-wrap" style="cursor:default;">
           <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:rgba(255,255,255,0.85);">Annual Savings Value-Stream Breakdown</div>
@@ -4743,9 +4841,12 @@ export function registerEnergyCard(shared) {
             </div>
           `).join('')}
           ${curveSvg}
-          <div class="surf-caption" style="margin-top:6px;">
-            <span>15-Yr Nominal Net (undiscounted): <strong>${this._fmtGbp(pb.year15_net_gbp || 0)}</strong> (fade ~${Number(pb.annual_fade_pct || 1.1).toFixed(2)}%/yr · ${Number(pb.inflation_pct || 3).toFixed(1)}% inflation · excl. inverter swap)</span>
-            <span>Est. Year-10 Battery Health: <strong>${Number(pb.year10_soh_pct || 90).toFixed(1)}%</strong></span>
+          <div class="surf-caption" style="margin-top:6px;flex-wrap:wrap;gap:6px;">
+            <span><span style="color:#69f0ae">━</span> Cumulative Net · <span style="color:#4dd0e1">▮</span> Annual Saving (£/yr) · <span style="color:#ffd54f">●</span> Break-Even</span>
+            <span>Est. Year-10 Batt SoH: <strong>${Number(pb.year10_soh_pct || 90).toFixed(1)}%</strong>${pb.year15_pv_soh_pct != null ? ` · Yr-15 PV: <strong>${Number(pb.year15_pv_soh_pct).toFixed(1)}%</strong>` : ''}</span>
+          </div>
+          <div class="surf-caption" style="margin-top:3px;">
+            <span>15-Yr Nominal Net (undiscounted): <strong>${net15Str}</strong> (Batt fade ~${Number(pb.annual_fade_pct || 1.1).toFixed(2)}%/yr${pvFadeStr} · ${Number(pb.inflation_pct || 3).toFixed(1)}% inflation · excl. inverter swap)</span>
           </div>
         </div>
       `;
@@ -4777,7 +4878,8 @@ export function registerEnergyCard(shared) {
           </div>
           <div class="ctrl-box" data-tip="Typical weekly EV charging energy added to off-peak slots (smart) vs peak average (no-system baseline)."><div class="slider-top"><span class="ctrl-label">Weekly EV Charge</span><span class="slider-val blue">${Number(opts.weekly_ev_kwh).toFixed(0)} kWh/wk</span></div><input type="range" min="0" max="250" step="10" value="${opts.weekly_ev_kwh}" data-ann-field="weekly_ev_kwh" data-ann-type="float" /></div>
           <div class="ctrl-box" data-tip="Optional total installed system or battery upgrade cost (£) for 15-year degradation-adjusted payback calculation."><div class="slider-top"><span class="ctrl-label">System / Upgrade Cost</span><span class="slider-val amber">£${Number(opts.system_cost_gbp).toLocaleString()}</span></div><input type="range" min="0" max="60000" step="250" value="${opts.system_cost_gbp}" data-ann-field="system_cost_gbp" data-ann-type="float" /></div>
-          <div class="ctrl-box" data-tip="Assumed annual electricity price inflation for the 15-year cashflow curve."><div class="slider-top"><span class="ctrl-label">Elec. Price Inflation</span><span class="slider-val cyan">${Number(opts.inflation_pct).toFixed(1)}%/yr</span></div><input type="range" min="0" max="10" step="0.5" value="${opts.inflation_pct}" data-ann-field="inflation_pct" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Assumed annual electricity price inflation for the 15-year cashflow curve (default 3.0%/yr)."><div class="slider-top"><span class="ctrl-label">Elec. Price Inflation</span><span class="slider-val cyan">${Number(opts.inflation_pct).toFixed(1)}%/yr</span></div><input type="range" min="0" max="10" step="0.5" value="${opts.inflation_pct}" data-ann-field="inflation_pct" data-ann-type="float" /></div>
+          <div class="ctrl-box" data-tip="Annual solar PV panel output degradation applied to the solar self-consumption share over 15 years (typical modern panels: 0.4–0.6%/yr)."><div class="slider-top"><span class="ctrl-label">Solar Panel Fade</span><span class="slider-val amber">${Number(opts.solar_fade_pct).toFixed(1)}%/yr</span></div><input type="range" min="0" max="1.5" step="0.1" value="${opts.solar_fade_pct}" data-ann-field="solar_fade_pct" data-ann-type="float" /></div>
           <div class="ctrl-box" data-tip="Forecast-surprise haircut applied to GridIQ's optimisation bonus to show a conservative 'Realistic vs Ideal' savings band."><div class="slider-top"><span class="ctrl-label">Reality Haircut</span><span class="slider-val purple">${Number(opts.reality_haircut_pct).toFixed(0)}%</span></div><input type="range" min="0" max="20" step="1" value="${opts.reality_haircut_pct}" data-ann-field="reality_haircut_pct" data-ann-type="float" /></div>
           ${hasHp ? `<div class="toggle-card ${opts.include_heat_pump ? 'on-green' : ''}" data-ann-bool="include_heat_pump" data-tip="Includes your calibrated heat pump HTC/gamma model, EN 14511 COP curve &amp; daily DHW demand across every month."><div><div class="ctrl-title">Include Heat Pump &amp; DHW</div><div class="ctrl-sub">${opts.include_heat_pump ? 'Seasonal HTC/COP modelled' : 'House load + EV only'}</div></div><div class="switch ${opts.include_heat_pump ? 'checked' : ''}"></div></div>` : ''}
         </div>
@@ -5891,6 +5993,176 @@ export function registerEnergyCard(shared) {
       return ` style="--shim-base:${shim.vars.base};--shim-glow:${shim.vars.glow};--shim-bright:${shim.vars.bright};--shim-tint:${shim.vars.tint};"`;
     }
 
+
+    _getActivePlanOverride() {
+      const dispOv = this._attr('dispatcher_sensor', 'active_plan_override', null);
+      const wsOv = (this._wsMeta && this._wsMeta.plan_override && this._wsMeta.plan_override.active) || null;
+      const cand = this._ovActiveCache !== null ? this._ovActiveCache : (dispOv || wsOv);
+      if (!cand || !cand.preset || !cand.expires_at) return null;
+      const expMs = Date.parse(cand.expires_at);
+      if (Number.isFinite(expMs) && Date.now() >= expMs) return null;
+      return cand;
+    }
+
+    async _activatePlanOverride() {
+      if (!this._hass || !this._nativeMode || this._ovBusy) return;
+      this._ovBusy = true;
+      this._ovStatusMsg = '';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/set_plan_override', preset: this._ovPreset };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        if (this._ovDuration === 'midnight') {
+          msg.until_midnight = true;
+        } else {
+          msg.duration_hours = parseFloat(this._ovDuration) || 6;
+        }
+        if (this._ovPreset === 'storm_prep') {
+          msg.target_soc_pct = Number(this._ovTargetSoc || 100);
+          msg.reserve_soc_pct = Number(this._ovReserveSoc || 80);
+        } else if (this._ovPreset === 'timed_boost') {
+          msg.action = this._ovBoostAction || 'charge';
+          if (msg.action === 'export') msg.reserve_soc_pct = Number(this._ovReserveSoc || 20);
+          else msg.target_soc_pct = Number(this._ovTargetSoc || 100);
+        }
+        const res = await this._hass.callWS(msg);
+        this._ovActiveCache = (res && res.active) || null;
+        this._ovDrawerOpen = false;
+        this._ovStatusMsg = '';
+      } catch (e) {
+        this._ovStatusMsg = `Override error: ${e && e.message ? e.message : 'failed'}`;
+      } finally {
+        this._ovBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _clearPlanOverride() {
+      if (!this._hass || !this._nativeMode || this._ovBusy) return;
+      this._ovBusy = true;
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/clear_plan_override' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        await this._hass.callWS(msg);
+        if (this._wsMeta && this._wsMeta.plan_override) this._wsMeta.plan_override.active = null;
+        this._ovActiveCache = null;
+      } catch (e) {
+        this._ovStatusMsg = `Clear error: ${e && e.message ? e.message : 'failed'}`;
+      } finally {
+        this._ovBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _renderPlanOverrideBanner() {
+      const ov = this._getActivePlanOverride();
+      if (!ov) return '';
+      const endsTxt = ov.ends_label ? `Ends ${ov.ends_label}` : '';
+      const remTxt = ov.remaining_label ? ` (${ov.remaining_label})` : '';
+      return `
+        <div class="ov-banner">
+          <div class="ov-banner-left">
+            <span class="ov-banner-ico">${this._escHtml(ov.icon || '⏱️')}</span>
+            <div>
+              <div class="ov-banner-title">Timed Override: ${this._escHtml(ov.label || ov.preset)} · ${this._escHtml(endsTxt + remTxt)}</div>
+              <div class="ov-banner-sub">${this._escHtml(ov.summary || '')} · Auto-reverts to Auto when timer finishes.</div>
+            </div>
+          </div>
+          <button type="button" class="ov-cancel-btn" data-ov-clear ${this._ovBusy ? 'disabled' : ''}>${this._ovBusy ? 'Clearing…' : 'Cancel Override'}</button>
+        </div>
+      `;
+    }
+
+    _renderPlanOverrideDrawer() {
+      if (!this._nativeMode) return '';
+      const activeOv = this._getActivePlanOverride();
+      const open = Boolean(this._ovDrawerOpen);
+      const sel = this._ovPreset || 'storm_prep';
+      const presets = [
+        { k: 'storm_prep', ico: '⛈️', name: 'Storm Prep', hint: '100% chg · 80% res', defDur: '12' },
+        { k: 'guests_high_load', ico: '🏠', name: 'High-Load Day', hint: '+25% load buffer', defDur: 'midnight' },
+        { k: 'holiday_away', ico: '✈️', name: 'Holiday Away', hint: '50% load · full arb', defDur: '72' },
+        { k: 'hold_no_export', ico: '🛡️', name: 'Hold Battery', hint: 'Pause export (0 kW)', defDur: '6' },
+        { k: 'timed_boost', ico: '⚡', name: 'Timed Boost', hint: '1-off chg / export', defDur: '2' },
+      ];
+      const durPills = sel === 'holiday_away'
+        ? [
+            { v: '24', l: '24h' },
+            { v: '72', l: '3 Days' },
+            { v: '168', l: '7 Days' },
+            { v: '336', l: '14 Days' },
+          ]
+        : [
+            { v: '2', l: '2h' },
+            { v: '6', l: '6h' },
+            { v: '12', l: '12h' },
+            { v: 'midnight', l: 'Midnight' },
+            { v: '24', l: '24h' },
+          ];
+      const pillSummary = activeOv
+        ? `${activeOv.short_label || activeOv.label} · ${activeOv.remaining_label || ''}`
+        : 'Storm · Guests · Holiday · Hold';
+
+      return `
+        <div class="ctrl-acc ${open ? 'open' : ''}" style="margin-top:10px;">
+          <button type="button" class="ctrl-acc-head" data-ov-toggle aria-expanded="${open ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">Quick Plan Overrides (Timed)</span>
+              <span class="ctrl-acc-summary ${activeOv ? 'warn' : ''}">${this._escHtml(pillSummary)}</span>
+            </div>
+            <span class="ctrl-acc-chev">${open ? '▴' : '▾'}</span>
+          </button>
+          ${open ? `
+            <div class="ctrl-acc-body">
+              <div class="ov-preset-grid">
+                ${presets.map((p) => `
+                  <button type="button" class="ov-preset-btn ${sel === p.k ? 'active' : ''}" data-ov-preset="${p.k}" data-ov-defdur="${p.defDur}">
+                    <span class="ov-preset-name">${p.ico} ${p.name}</span>
+                    <span class="ov-preset-hint">${p.hint}</span>
+                  </button>
+                `).join('')}
+              </div>
+              <div class="ov-dur-row">
+                <span style="font-size:11px;color:rgba(255,255,255,0.65);font-weight:600;">Duration:</span>
+                <div class="seg-group">
+                  ${durPills.map((d) => `<button type="button" class="seg-btn ${String(this._ovDuration) === d.v ? 'active' : ''}" data-ov-dur="${d.v}">${d.l}</button>`).join('')}
+                </div>
+              </div>
+              ${sel === 'storm_prep' ? `
+                <div class="sliders-grid-2" style="margin-bottom:8px;">
+                  <div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">Charge Target</span><span class="slider-val cyan">${Number(this._ovTargetSoc).toFixed(0)}%</span></div><input type="range" min="60" max="100" step="5" value="${this._ovTargetSoc}" data-ov-slider="target" /></div>
+                  <div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">Backup Reserve Floor</span><span class="slider-val amber">${Number(this._ovReserveSoc).toFixed(0)}%</span></div><input type="range" min="50" max="100" step="5" value="${this._ovReserveSoc}" data-ov-slider="reserve" /></div>
+                </div>
+              ` : ''}
+              ${sel === 'timed_boost' ? `
+                <div class="ov-dur-row">
+                  <span style="font-size:11px;color:rgba(255,255,255,0.65);font-weight:600;">Action:</span>
+                  <div class="seg-group">
+                    <button type="button" class="seg-btn ${this._ovBoostAction === 'charge' ? 'active' : ''}" data-ov-action="charge">Charge to ${Number(this._ovTargetSoc).toFixed(0)}%</button>
+                    <button type="button" class="seg-btn ${this._ovBoostAction === 'export' ? 'active' : ''}" data-ov-action="export">Export to ${Number(this._ovReserveSoc).toFixed(0)}%</button>
+                  </div>
+                </div>
+                <div class="ctrl-box no-mb" style="margin-bottom:8px;">
+                  <div class="slider-top"><span class="ctrl-label">${this._ovBoostAction === 'export' ? 'Export Reserve Floor' : 'Charge Target SoC'}</span><span class="slider-val cyan">${Number(this._ovBoostAction === 'export' ? this._ovReserveSoc : this._ovTargetSoc).toFixed(0)}%</span></div>
+                  <input type="range" min="${this._ovBoostAction === 'export' ? 10 : 30}" max="${this._ovBoostAction === 'export' ? 90 : 100}" step="5" value="${this._ovBoostAction === 'export' ? this._ovReserveSoc : this._ovTargetSoc}" data-ov-slider="${this._ovBoostAction === 'export' ? 'reserve' : 'target'}" />
+                </div>
+              ` : ''}
+              <div class="wi-action-row" style="margin-top:6px;">
+                <button type="button" class="wi-run-btn" data-ov-activate ${this._ovBusy ? 'disabled' : ''}>${this._ovBusy ? 'Activating…' : 'Activate Timed Override'}</button>
+                ${activeOv ? `<button type="button" class="ov-cancel-btn" data-ov-clear ${this._ovBusy ? 'disabled' : ''}>Cancel Active</button>` : ''}
+              </div>
+              ${this._ovStatusMsg ? `<div class="diag-strip" style="margin-top:6px;"><span>${this._escHtml(this._ovStatusMsg)}</span></div>` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
     _renderLiveTab() {
       const invCaps = this._getInverterCapabilities();
       const supportsIsland = Boolean(invCaps.supports_island_mode);
@@ -6062,6 +6334,7 @@ export function registerEnergyCard(shared) {
             </div>
           </div>
 
+          ${this._renderPlanOverrideBanner()}
           ${this._renderLiveFlexibilityBanner()}
 
           <div class="brain-card" data-nav="agenda">
@@ -6071,6 +6344,7 @@ export function registerEnergyCard(shared) {
           </div>
 
           ${this._renderEssModeCard(activeMode, activePairingLabel)}
+          ${this._renderPlanOverrideDrawer()}
         </div>
       `;
     }
@@ -6247,6 +6521,7 @@ export function registerEnergyCard(shared) {
             const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}${isUnconfirmed ? '<span class="est-tag">EST</span>' : ''}`;
 
             return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(meta.label)}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
+        ${this._renderPlanOverrideBanner()}
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${horizon}.</td></tr>`;
 
@@ -8101,7 +8376,7 @@ export function registerEnergyCard(shared) {
               const f = inp.dataset.annField, v = parseFloat(inp.value);
               if (f === 'weekly_ev_kwh') lbl.textContent = `${v.toFixed(0)} kWh/wk`;
               else if (f === 'system_cost_gbp') lbl.textContent = `£${Math.round(v).toLocaleString()}`;
-              else if (f === 'inflation_pct') lbl.textContent = `${v.toFixed(1)}%/yr`;
+              else if (f === 'inflation_pct' || f === 'solar_fade_pct') lbl.textContent = `${v.toFixed(1)}%/yr`;
               else lbl.textContent = `${v.toFixed(0)}%`;
             }
           }
@@ -8218,6 +8493,50 @@ export function registerEnergyCard(shared) {
         el.addEventListener('pointerup', stopDrag);
         el.addEventListener('pointercancel', stopDrag);
       });
+
+
+      // Timed Plan Overrides & Quick Presets events (v0.8.0-beta.17)
+      bodyEl.querySelectorAll('[data-ov-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ovDrawerOpen = !this._ovDrawerOpen;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ov-preset]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ovPreset = btn.getAttribute('data-ov-preset') || 'storm_prep';
+        this._ovDuration = btn.getAttribute('data-ov-defdur') || '6';
+        if (this._ovPreset === 'storm_prep') { this._ovTargetSoc = 100; this._ovReserveSoc = 80; }
+        else if (this._ovPreset === 'timed_boost') { this._ovTargetSoc = 100; this._ovReserveSoc = 20; }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ov-dur]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ovDuration = btn.getAttribute('data-ov-dur') || '6';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ov-action]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ovBoostAction = btn.getAttribute('data-ov-action') || 'charge';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ov-slider]').forEach((inp) => {
+        inp.addEventListener('input', () => {
+          this._isSliding = true;
+          const k = inp.getAttribute('data-ov-slider');
+          const v = parseFloat(inp.value);
+          if (k === 'target') this._ovTargetSoc = v;
+          else this._ovReserveSoc = v;
+          const lbl = inp.parentElement && inp.parentElement.querySelector('.slider-val');
+          if (lbl) lbl.textContent = `${v.toFixed(0)}%`;
+        });
+        inp.addEventListener('change', () => {
+          this._isSliding = false;
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
+      bodyEl.querySelectorAll('[data-ov-activate]').forEach((btn) => btn.addEventListener('click', () => this._activatePlanOverride()));
+      bodyEl.querySelectorAll('[data-ov-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearPlanOverride()));
 
       this._bindCommonEvents(bodyEl);
     }

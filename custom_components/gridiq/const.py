@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.16"
+VERSION = "0.8.0-beta.17"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -45,6 +45,7 @@ EV_CONTROL_GRIDIQ = "gridiq_smart"
 # EV Vehicle Make / Profile Adapters
 VEHICLE_ADAPTER_TESLA = "tesla"
 VEHICLE_ADAPTER_PORSCHE = "porsche"
+VEHICLE_ADAPTER_MINI_BMW = "mini_bmw"
 VEHICLE_ADAPTER_GENERIC = "generic_ev"
 
 EV_MODES: list[str] = [
@@ -292,7 +293,16 @@ ANNUAL_SAVED_RUNS_MAX = 5
 DEFAULT_ANNUAL_EV_WEEKLY_KWH = 60.0
 DEFAULT_ANNUAL_SYSTEM_COST_GBP = 0.0
 DEFAULT_ANNUAL_ELECTRICITY_INFLATION_PCT = 3.0
+DEFAULT_ANNUAL_SOLAR_FADE_PCT = 0.5
 DEFAULT_ANNUAL_REALITY_HAIRCUT_PCT = 8.0
+
+# Timed Plan Overrides & Quick Presets (v0.8.0-beta.17)
+PLAN_OVERRIDE_STORM_PREP = "storm_prep"
+PLAN_OVERRIDE_GUESTS_HIGH_LOAD = "guests_high_load"
+PLAN_OVERRIDE_HOLIDAY_AWAY = "holiday_away"
+PLAN_OVERRIDE_HOLD_NO_EXPORT = "hold_no_export"
+PLAN_OVERRIDE_TIMED_BOOST = "timed_boost"
+PLAN_OVERRIDE_MIN_FROST_TEMP_C = 14.0
 
 DEFAULT_HEATPUMP_MODEL = "Vaillant aroTHERM plus 7kW"
 DEFAULT_DESIGN_HTC = 350.0

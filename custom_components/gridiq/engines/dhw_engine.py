@@ -70,6 +70,18 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL))
     )
 
+    from .plan_overrides import get_active_plan_override
+
+    _ov_dhw = get_active_plan_override(coordinator)
+    if _ov_dhw and _ov_dhw.get("pause_dhw"):
+        coordinator.data["dhw_result"] = "Paused (Away)"
+        coordinator.data["dhw_result_attrs"] = {
+            "recommended_method": "Paused (Holiday / Away Override)",
+            "recommended_start": None,
+            "plan_override": _ov_dhw.get("label"),
+        }
+        return
+
     schedule_mode = str(controls.get("hp_dhw_schedule", "Auto (Optimizer)"))
     vol_liters = float(controls.get("dhw_volume", 300.0))
     target_temp = float(controls.get("dhw_setpoint", 50.0))

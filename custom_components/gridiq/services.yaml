@@ -268,3 +268,112 @@ seed_calibration_history:
       required: false
       selector:
         object: {}
+
+set_plan_override:
+  name: Set Timed Plan Override
+  description: >-
+    Activate an auto-expiring Timed Plan Override preset (Storm / Backup Prep,
+    Guests / High-Load Day, Holiday / Away Mode, Hold Battery No Export, or
+    Timed Boost) without altering your saved control defaults.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry (leave blank if you only have one hub).
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    preset:
+      name: Override Preset
+      description: Temporary plan preset to activate.
+      required: true
+      selector:
+        select:
+          options:
+            - label: Storm / Backup Prep (100% Charge + 80% Reserve)
+              value: storm_prep
+            - label: Guests / High-Load Day (+25% Load Buffer)
+              value: guests_high_load
+            - label: Holiday / Away Mode (50% Load, HP Setback, Full Arbitrage)
+              value: holiday_away
+            - label: Hold Battery (No Voluntary Export)
+              value: hold_no_export
+            - label: Timed Boost (Charge or Export)
+              value: timed_boost
+    duration_hours:
+      name: Duration (Hours)
+      description: Hours before automatically returning to Auto (leave blank for preset default).
+      required: false
+      selector:
+        number:
+          min: 0.5
+          max: 720
+          step: 0.5
+          unit_of_measurement: h
+          mode: box
+    until_midnight:
+      name: Until Midnight (23:59)
+      description: Expire automatically at 23:59 today instead of using duration_hours.
+      required: false
+      default: false
+      selector:
+        boolean: {}
+    target_soc_pct:
+      name: Target Charge SoC (%)
+      description: Optional target SoC for Storm Prep or Timed Boost Charge (20-100%).
+      required: false
+      selector:
+        number:
+          min: 20
+          max: 100
+          step: 5
+          unit_of_measurement: "%"
+    reserve_soc_pct:
+      name: Reserve Floor SoC (%)
+      description: Optional elevated reserve floor for Storm Prep, Hold Battery, or Timed Export.
+      required: false
+      selector:
+        number:
+          min: 10
+          max: 100
+          step: 5
+          unit_of_measurement: "%"
+    load_scale_pct:
+      name: Temporary Load Scale (%)
+      description: Optional temporary load multiplier (e.g. 125 for +25%, 50 for Holiday Away).
+      required: false
+      selector:
+        number:
+          min: 30
+          max: 200
+          step: 5
+          unit_of_measurement: "%"
+    action:
+      name: Timed Boost Action
+      description: Only for timed_boost — choose charge or export.
+      required: false
+      selector:
+        select:
+          options:
+            - label: Charge from Grid
+              value: charge
+            - label: Export to Grid
+              value: export
+    note:
+      name: Optional Note
+      description: Short label shown on the dashboard banner (e.g. Met Office Amber Warning).
+      required: false
+      selector:
+        text: {}
+
+clear_plan_override:
+  name: Clear Timed Plan Override
+  description: Cancel any active timed plan override and immediately resume normal Auto optimization.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry.
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
