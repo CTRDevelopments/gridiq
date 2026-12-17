@@ -4794,3 +4794,108 @@ def test_beta17_frontend_services_and_websocket_wiring() -> None:
     assert "_renderPlanOverrideBanner" in js_en
     assert "_renderPlanOverrideDrawer" in js_en
     assert ": }" not in js_en
+
+    # Guard ALL frontend JS bundles against `${` outside template literals or unbalanced tokens
+    for js_file in sorted((cc_dir / "frontend").glob("*.js")):
+        code = js_file.read_text(encoding="utf-8")
+        n = len(code)
+        idx = 0
+        line_no = 1
+        stk: list[tuple[str, int]] = []
+        in_tpl = False
+        prev_ch = ""
+        while idx < n:
+            ch = code[idx]
+            if in_tpl:
+                if ch == "\\":
+                    if idx + 1 < n and code[idx + 1] == "\n":
+                        line_no += 1
+                    idx += 2
+                    continue
+                if ch == "`":
+                    in_tpl = False
+                    prev_ch = "`"
+                    idx += 1
+                    continue
+                if ch == "$" and idx + 1 < n and code[idx + 1] == "{":
+                    stk.append(("${", line_no))
+                    in_tpl = False
+                    prev_ch = "{"
+                    idx += 2
+                    continue
+                if ch == "\n":
+                    line_no += 1
+                idx += 1
+                continue
+            if ch == "\n":
+                line_no += 1
+                idx += 1
+                continue
+            if ch in " \t\r":
+                idx += 1
+                continue
+            if ch == "/" and idx + 1 < n and code[idx + 1] == "/":
+                while idx < n and code[idx] != "\n":
+                    idx += 1
+                continue
+            if ch == "/" and idx + 1 < n and code[idx + 1] == "*":
+                idx += 2
+                while idx + 1 < n and not (code[idx] == "*" and code[idx + 1] == "/"):
+                    if code[idx] == "\n":
+                        line_no += 1
+                    idx += 1
+                idx += 2
+                continue
+            if ch == "/" and prev_ch in ("", "(", "[", "{", ",", "=", ":", ";", "!", "&", "|", "?", "+", "-", "*", "~"):
+                idx += 1
+                in_cls = False
+                while idx < n and code[idx] != "\n":
+                    if code[idx] == "\\":
+                        idx += 2
+                        continue
+                    if code[idx] == "[":
+                        in_cls = True
+                    elif code[idx] == "]":
+                        in_cls = False
+                    elif code[idx] == "/" and not in_cls:
+                        idx += 1
+                        while idx < n and code[idx].isalpha():
+                            idx += 1
+                        break
+                    idx += 1
+                prev_ch = "r"
+                continue
+            if ch in ("'", '"'):
+                q = ch
+                idx += 1
+                while idx < n:
+                    if code[idx] == "\\":
+                        idx += 2
+                        continue
+                    if code[idx] == q:
+                        idx += 1
+                        break
+                    idx += 1
+                prev_ch = "s"
+                continue
+            if ch == "`":
+                in_tpl = True
+                idx += 1
+                continue
+            assert not (ch == "$" and idx + 1 < n and code[idx + 1] == "{"), (
+                f"{js_file.name}:L{line_no} has '${{' outside a template literal"
+            )
+            if ch in "([{":
+                stk.append((ch, line_no))
+                prev_ch = ch
+            elif ch in ")]}":
+                top, _ = stk.pop()
+                if ch == "}" and top == "${":
+                    in_tpl = True
+                else:
+                    assert {"(": ")", "[": "]", "{": "}"}[top] == ch
+                    prev_ch = ch
+            else:
+                prev_ch = ch
+            idx += 1
+        assert not in_tpl and not stk, f"Unclosed JS syntax in {js_file.name}"

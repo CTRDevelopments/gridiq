@@ -75,15 +75,24 @@ window.customIcons.gridiq = {
     const loadModule = (file) => import(new URL(`${file}${qs}`, baseDir).href);
 
     const shared = await loadModule('gridiq-base.js');
-    const [energyMod, thermalMod, evMod] = await Promise.all([
-      loadModule('gridiq-energy-card.js'),
-      loadModule('gridiq-thermal-card.js'),
-      loadModule('gridiq-ev-card.js'),
-    ]);
-
-    energyMod.registerEnergyCard(shared);
-    thermalMod.registerThermalCard(shared);
-    evMod.registerEvCard(shared);
+    const modules = [
+      ['gridiq-energy-card.js', 'registerEnergyCard'],
+      ['gridiq-thermal-card.js', 'registerThermalCard'],
+      ['gridiq-ev-card.js', 'registerEvCard'],
+    ];
+    const results = await Promise.allSettled(modules.map(([f]) => loadModule(f)));
+    results.forEach((res, idx) => {
+      const [file, fnName] = modules[idx];
+      if (res.status === 'fulfilled' && res.value && typeof res.value[fnName] === 'function') {
+        try {
+          res.value[fnName](shared);
+        } catch (regErr) {
+          console.error(`[GridIQ] Failed to register ${file}:`, regErr);
+        }
+      } else {
+        console.error(`[GridIQ] Failed to load ${file}:`, res.reason || 'missing register function');
+      }
+    });
   } catch (err) {
     console.error('[GridIQ] Failed to load modular frontend cards:', err);
   }
