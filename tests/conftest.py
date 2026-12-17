@@ -68,6 +68,7 @@ def _install_ha_stubs_if_needed() -> None:
         vol_mod.Range = lambda **kw: (lambda v: v)
         vol_mod.Length = lambda **kw: (lambda v: v)
         vol_mod.Match = lambda *a, **kw: (lambda v: v)
+        vol_mod.In = lambda container, msg=None: (lambda v: v)
         vol_mod.UNDEFINED = object()
         vol_mod.PREVENT_EXTRA = "prevent"
         sys.modules["voluptuous"] = vol_mod
@@ -163,6 +164,10 @@ def _install_ha_stubs_if_needed() -> None:
         )
         context: Any = None
 
+        @property
+        def name(self) -> str:
+            return str(self.attributes.get("friendly_name") or self.entity_id)
+
     class Context:
         def __init__(
             self,
@@ -250,10 +255,80 @@ def _install_ha_stubs_if_needed() -> None:
     fe_mod.add_extra_js_url = lambda *a, **kw: None
     http_mod = types.ModuleType("homeassistant.components.http")
     http_mod.StaticPathConfig = lambda *a, **kw: None
+    comp_mod.__path__ = []  # mark as package
+
+    @dataclass(frozen=True, kw_only=True)
+    class _BaseEntityDescription:
+        key: str = ""
+        name: str | None = None
+        icon: str | None = None
+        entity_category: Any = None
+        device_class: Any = None
+        native_unit_of_measurement: str | None = None
+        native_min_value: float | None = None
+        native_max_value: float | None = None
+        native_step: float | None = None
+        mode: Any = None
+        options: list[str] | None = None
+
+    class _BaseEntity:
+        _attr_native_value: float | None = None
+        _attr_is_on: bool | None = None
+
+        @property
+        def native_min_value(self) -> float | None:
+            return getattr(self.entity_description, "native_min_value", None)
+
+        @property
+        def native_max_value(self) -> float | None:
+            return getattr(self.entity_description, "native_max_value", None)
+
+        @property
+        def native_value(self) -> float | None:
+            return self._attr_native_value
+
+        @property
+        def is_on(self) -> bool | None:
+            return self._attr_is_on
+
+        async def async_added_to_hass(self) -> None:
+            return None
+
+        def async_write_ha_state(self) -> None:
+            return None
+
+    class RestoreEntity:
+        async def async_get_last_state(self) -> Any:
+            return None
+
+    num_mod = types.ModuleType("homeassistant.components.number")
+    num_mod.NumberEntity = _BaseEntity
+    num_mod.NumberEntityDescription = _BaseEntityDescription
+    num_mod.NumberMode = types.SimpleNamespace(AUTO="auto", BOX="box", SLIDER="slider")
+
+    sw_mod = types.ModuleType("homeassistant.components.switch")
+    sw_mod.SwitchEntity = _BaseEntity
+    sw_mod.SwitchEntityDescription = _BaseEntityDescription
+
+    sel_mod = types.ModuleType("homeassistant.components.select")
+    sel_mod.SelectEntity = _BaseEntity
+    sel_mod.SelectEntityDescription = _BaseEntityDescription
+
+    rs_mod = types.ModuleType("homeassistant.helpers.restore_state")
+    rs_mod.RestoreEntity = RestoreEntity
+
+    ep_mod = types.ModuleType("homeassistant.helpers.entity_platform")
+    ep_mod.AddEntitiesCallback = Any
+
     sys.modules["homeassistant.components"] = comp_mod
     sys.modules["homeassistant.components.websocket_api"] = ws_mod
     sys.modules["homeassistant.components.frontend"] = fe_mod
     sys.modules["homeassistant.components.http"] = http_mod
+    sys.modules["homeassistant.components.number"] = num_mod
+    sys.modules["homeassistant.components.switch"] = sw_mod
+    sys.modules["homeassistant.components.select"] = sel_mod
+    sys.modules["homeassistant.helpers.restore_state"] = rs_mod
+    sys.modules["homeassistant.helpers.entity_platform"] = ep_mod
 
     # homeassistant.helpers.*
     helpers_mod = types.ModuleType("homeassistant.helpers")
@@ -344,6 +419,17 @@ def _install_ha_stubs_if_needed() -> None:
             self.data = data
 
     duc_mod.DataUpdateCoordinator = DataUpdateCoordinator
+    class CoordinatorEntity:
+        def __class_getitem__(cls, item: Any) -> Any:
+            return cls
+
+        def __init__(self, coordinator: Any) -> None:
+            self.coordinator = coordinator
+
+        async def async_added_to_hass(self) -> None:
+            return None
+
+    duc_mod.CoordinatorEntity = CoordinatorEntity
     sys.modules["homeassistant.helpers.update_coordinator"] = duc_mod
 
     sel_mod = types.ModuleType("homeassistant.helpers.selector")
@@ -355,6 +441,8 @@ def _install_ha_stubs_if_needed() -> None:
         "SelectSelectorMode",
         "BooleanSelector",
         "TextSelector",
+        "TextSelectorConfig",
+        "TextSelectorType",
         "NumberSelector",
         "NumberSelectorConfig",
         "NumberSelectorMode",
@@ -374,6 +462,8 @@ def _install_ha_stubs_if_needed() -> None:
                 },
             ),
         )
+    sel_mod.TextSelectorType.PASSWORD = "password"
+    sel_mod.TextSelectorType.TEXT = "text"
     sys.modules["homeassistant.helpers.selector"] = sel_mod
 
     aio_mod = types.ModuleType("homeassistant.helpers.aiohttp_client")
@@ -450,6 +540,11 @@ class FakeServices:
             ("mqtt", "publish"),
         }
         self.on_call: Any = None
+        self._handlers: dict[tuple[str, str], Any] = {}
+
+    def async_register(self, domain: str, service: str, handler: Any, schema: Any = None) -> None:
+        self._available.add((domain, service))
+        self._handlers[(domain, service)] = handler
 
     def set_available(self, domain: str, service: str, available: bool) -> None:
         if available:
@@ -467,9 +562,19 @@ class FakeServices:
         service_data: dict[str, Any] | None = None,
         blocking: bool = False,
         return_response: bool = False,
+        target: dict[str, Any] | None = None,
     ) -> Any:
+        import inspect
         payload = dict(service_data or {})
+        if target and "entity_id" in target and "entity_id" not in payload:
+            payload["entity_id"] = target["entity_id"]
         self.calls.append((domain, service, payload))
+        handler = self._handlers.get((domain, service))
+        if callable(handler):
+            res = handler(payload)
+            if inspect.isawaitable(res):
+                return await res
+            return res
         if callable(self.on_call):
             return self.on_call(domain, service, payload)
         return None
