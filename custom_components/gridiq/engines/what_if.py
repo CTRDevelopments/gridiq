@@ -250,6 +250,14 @@ def _compute_no_battery_bill_gbp(
     return today_gbp, total_48h_gbp
 
 
+def _compute_efc_from_soc(soc_series: list[float]) -> float:
+    """Compute true Equivalent Full Cycles from a 96-slot SoC % curve (200% total |ΔSoC| = 1.0 cyc)."""
+    if len(soc_series) < 2:
+        return 0.0
+    total_delta = sum(abs(float(soc_series[i]) - float(soc_series[i - 1])) for i in range(1, len(soc_series)))
+    return round(total_delta / 200.0, 2)
+
+
 def _extract_dp_kpis(
     res: dict[str, Any],
     battery_cap_kwh: float,
@@ -294,7 +302,7 @@ def _extract_dp_kpis(
                 net_def = max(0.0, float(row.get("load", 0.0)) - float(row.get("pv", 0.0)))
                 peak_imp_kwh += net_def
 
-    efc = round((chg_kwh + exp_kwh) / max(1.0, 2.0 * battery_cap_kwh), 2)
+    efc = _compute_efc_from_soc(soc_series)
     peak_soc = round(max(soc_series), 1) if soc_series else 0.0
     min_soc = round(min(soc_series), 1) if soc_series else 0.0
 
@@ -856,6 +864,7 @@ async def async_run_what_if(
             flex_power_down_mask=ctx["flex_power_down_mask"],
             flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
             flex_event_labels=ctx["flex_event_labels"],
+            return_plan=True,
         )
         wi_kpi = _evaluate_scenario_sync(
             start_sim_dt=ctx["start_sim_dt"],
@@ -894,7 +903,60 @@ async def async_run_what_if(
             flex_power_down_mask=ctx["flex_power_down_mask"],
             flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
             flex_event_labels=ctx["flex_event_labels"],
+            return_plan=True,
         )
+        live_plan = live_kpi.pop("_plan_96", [])
+        wi_plan = wi_kpi.pop("_plan_96", [])
+        p50_sol = list(ctx["pv_by_mode"]["P50 (Expected)"])
+        p10_sol = list(ctx["pv_by_mode"]["P10 (Conservative)"])
+        wi_p50_sol = [round(v * sol_scale, 4) for v in p50_sol]
+        wi_p10_sol = [round(v * sol_scale, 4) for v in p10_sol]
+        live_exp_rep = _replay_committed_plan_open_loop(
+            live_plan, real_solar_96=p50_sol, real_load_96=live_load_96,
+            rates_spec=ctx["live_rates_spec"], battery_cap_kwh=live_cap_kwh,
+            floor_pct=float(defaults["min_target_soc"]), max_grid_soc=float(defaults["max_grid_charge_soc"]),
+            max_charge_kw=float(defaults["max_charge_rate"]), max_export_kw=float(defaults["max_export_rate"]),
+            inverter_eff=live_inv_eff, battery_dc_rte=live_dc_rte, wear_cost_p=live_wear_p,
+            midnight_start_pct=ctx["midnight_start_pct"], live_start_pct=ctx["live_start_pct"],
+            t_now=ctx["clock_slot"], t_now_rem_hrs=ctx["t_now_rem_hrs"], actual_slots=ctx["actual_slots"],
+            flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"], flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
+        )
+        live_stress_rep = _replay_committed_plan_open_loop(
+            live_plan, real_solar_96=p10_sol, real_load_96=[round(v * 1.15, 4) for v in live_load_96],
+            rates_spec=ctx["live_rates_spec"], battery_cap_kwh=live_cap_kwh,
+            floor_pct=float(defaults["min_target_soc"]), max_grid_soc=float(defaults["max_grid_charge_soc"]),
+            max_charge_kw=float(defaults["max_charge_rate"]), max_export_kw=float(defaults["max_export_rate"]),
+            inverter_eff=live_inv_eff, battery_dc_rte=live_dc_rte, wear_cost_p=live_wear_p,
+            midnight_start_pct=ctx["midnight_start_pct"], live_start_pct=ctx["live_start_pct"],
+            t_now=ctx["clock_slot"], t_now_rem_hrs=ctx["t_now_rem_hrs"], actual_slots=ctx["actual_slots"],
+            flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"], flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
+        )
+        wi_exp_rep = _replay_committed_plan_open_loop(
+            wi_plan, real_solar_96=wi_p50_sol, real_load_96=wi_load_96,
+            rates_spec=wi_rates_spec, battery_cap_kwh=wi_cap_kwh,
+            floor_pct=float(merged["min_target_soc"]), max_grid_soc=float(merged["max_grid_charge_soc"]),
+            max_charge_kw=wi_max_chg, max_export_kw=wi_max_exp,
+            inverter_eff=wi_inv_eff, battery_dc_rte=wi_dc_rte, wear_cost_p=wi_wear_p,
+            midnight_start_pct=ctx["midnight_start_pct"], live_start_pct=ctx["live_start_pct"],
+            t_now=ctx["clock_slot"], t_now_rem_hrs=ctx["t_now_rem_hrs"], actual_slots=ctx["actual_slots"],
+            flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"], flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
+        )
+        wi_stress_rep = _replay_committed_plan_open_loop(
+            wi_plan, real_solar_96=wi_p10_sol, real_load_96=[round(v * 1.15, 4) for v in wi_load_96],
+            rates_spec=wi_rates_spec, battery_cap_kwh=wi_cap_kwh,
+            floor_pct=float(merged["min_target_soc"]), max_grid_soc=float(merged["max_grid_charge_soc"]),
+            max_charge_kw=wi_max_chg, max_export_kw=wi_max_exp,
+            inverter_eff=wi_inv_eff, battery_dc_rte=wi_dc_rte, wear_cost_p=wi_wear_p,
+            midnight_start_pct=ctx["midnight_start_pct"], live_start_pct=ctx["live_start_pct"],
+            t_now=ctx["clock_slot"], t_now_rem_hrs=ctx["t_now_rem_hrs"], actual_slots=ctx["actual_slots"],
+            flex_export_bonus_p_horizon=ctx["flex_export_bonus_p_horizon"], flex_vpp_yield_mask=ctx["flex_vpp_yield_mask"],
+        )
+        live_kpi["stress_regret_gbp"] = round(max(0.0, live_stress_rep["econ_adj_48h_gbp"] - live_exp_rep["econ_adj_48h_gbp"]), 2)
+        live_kpi["stress_floor_exposure_hrs"] = live_stress_rep["floor_exposure_hrs"]
+        live_kpi["stress_peak_import_kwh"] = live_stress_rep["peak_import_kwh"]
+        wi_kpi["stress_regret_gbp"] = round(max(0.0, wi_stress_rep["econ_adj_48h_gbp"] - wi_exp_rep["econ_adj_48h_gbp"]), 2)
+        wi_kpi["stress_floor_exposure_hrs"] = wi_stress_rep["floor_exposure_hrs"]
+        wi_kpi["stress_peak_import_kwh"] = wi_stress_rep["peak_import_kwh"]
         return live_kpi, wi_kpi
 
     live_kpi, wi_kpi = await coordinator.hass.async_add_executor_job(_run_both_sync)
@@ -936,10 +998,50 @@ async def async_run_what_if(
         elif str(dv) != str(mv):
             skipped_hypothetical.append(hlabel)
 
+    today_lbl = now.strftime("%a %d %b")
+    tmrw_lbl = (now + datetime.timedelta(days=1)).strftime("%a %d %b")
+    horizon_label = f"Today ({today_lbl}) + Tomorrow ({tmrw_lbl})"
+    end_48h = ctx["start_sim_dt"] + datetime.timedelta(hours=48)
+    remaining_hours = round(max(1.0, (end_48h - now).total_seconds() / 3600.0), 1)
+    conf_imp = wi_rates_spec.get("confirmed_import_mask") or []
+    conf_exp = wi_rates_spec.get("confirmed_export_mask") or []
+    tomorrow_rates_confirmed = bool(
+        len(conf_imp) >= 96 and all(conf_imp[48:96]) and len(conf_exp) >= 96 and all(conf_exp[48:96])
+    )
+    has_any_change = bool(safe_changes or skipped_hypothetical)
+    wi_brain_head, wi_brain_sub = _build_strategy_brain_summary(
+        baseline={
+            "expected_48h_gbp": live_kpi["total_48h_net_gbp"],
+            "stress_regret_gbp": live_kpi.get("stress_regret_gbp", 0.0),
+            "dwell_hrs": live_kpi["high_soc_dwell_hrs"],
+            "cycles_48h": live_kpi["estimated_cycles_48h"],
+        },
+        recommended={
+            "name": "your What-If scenario",
+            "expected_48h_gbp": wi_kpi["total_48h_net_gbp"],
+            "stress_regret_gbp": wi_kpi.get("stress_regret_gbp", 0.0),
+            "dwell_hrs": wi_kpi["high_soc_dwell_hrs"],
+            "cycles_48h": wi_kpi["estimated_cycles_48h"],
+        },
+        changes=safe_changes if has_any_change else [],
+        horizon_label=horizon_label,
+        remaining_hours=remaining_hours,
+        tomorrow_rates_confirmed=tomorrow_rates_confirmed,
+        appetite_pct=None,
+        appetite_label=wi_rates_spec["label"],
+        candidates_evaluated=None,
+        is_what_if=True,
+        has_any_change=has_any_change,
+    )
     return {
         "sandbox": True,
         "clock_slot": ctx["clock_slot"],
         "tariff_label": wi_rates_spec["label"],
+        "horizon_label": horizon_label,
+        "remaining_hours": remaining_hours,
+        "tomorrow_rates_confirmed": tomorrow_rates_confirmed,
+        "brain_headline": wi_brain_head,
+        "brain_subline": wi_brain_sub,
         "live": live_kpi,
         "what_if": wi_kpi,
         "no_battery": {
@@ -1073,13 +1175,14 @@ def _replay_committed_plan_open_loop(
     soc_curr = (float(midnight_start_pct) / 100.0) * cap_kwh
     live_start_kwh = (float(live_start_pct) / 100.0) * cap_kwh
 
+    today_cost_p = 0.0
     total_cost_p = 0.0
-    chg_kwh = 0.0
-    exp_kwh = 0.0
     peak_imp_kwh = 0.0
     dwell_hi_hrs = 0.0
     floor_hrs = 0.0
     peak_soc_pct = 0.0
+    soc_series: list[float] = []
+    exp_series: list[float] = []
 
     for idx in range(min(96, len(plan_96))):
         if idx == t_now and t_now > 0:
@@ -1096,10 +1199,15 @@ def _replay_committed_plan_open_loop(
         if idx < t_now:
             if idx < len(actual_slots) and actual_slots[idx].get("has_data"):
                 rec = actual_slots[idx]
-                total_cost_p += (float(rec.get("import_gbp", 0.0)) - float(rec.get("export_gbp", 0.0))) * 100.0
+                slot_c = (float(rec.get("import_gbp", 0.0)) - float(rec.get("export_gbp", 0.0))) * 100.0
             else:
-                total_cost_p += float(row.get("cost", 0.0)) * 100.0
+                slot_c = float(row.get("cost", 0.0)) * 100.0
+            total_cost_p += slot_c
+            if idx < 48:
+                today_cost_p += slot_c
             soc_pct_past = float(row.get("soc", 0.0))
+            soc_series.append(round(soc_pct_past, 1))
+            exp_series.append(round(float(row.get("kw", 0.0)), 2) if row.get("state") == "📤" else 0.0)
             if soc_pct_past >= 90.0:
                 dwell_hi_hrs += 0.5
             peak_soc_pct = max(peak_soc_pct, soc_pct_past)
@@ -1124,10 +1232,10 @@ def _replay_committed_plan_open_loop(
         else:
             grid_cap_kwh = default_grid_cap_kwh
 
+        soc_start_pct = (soc_curr / cap_kwh) * 100.0
         grid_imp = 0.0
         grid_exp = 0.0
-        act_chg = 0.0
-        act_dis = 0.0
+        grid_exp_vol = 0.0
 
         if not is_yield and state == "📥" and plan_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
             eff_chg_kw = min(plan_kw, float(max_charge_kw))
@@ -1138,7 +1246,6 @@ def _replay_committed_plan_open_loop(
             act_chg = chg_req * eta_ac_to_dc
             soc_curr += act_chg
             grid_imp += chg_req
-            chg_kwh += act_chg
             if pv > ld:
                 sol_bat = min((pv - ld) * eta_bat_1way, max(0.0, cap_kwh - soc_curr))
                 soc_curr += sol_bat
@@ -1155,7 +1262,6 @@ def _replay_committed_plan_open_loop(
                 act_dis = grid_exp_vol / eta_dc_to_ac
                 soc_curr -= act_dis
                 grid_exp += grid_exp_vol
-                exp_kwh += grid_exp_vol
 
             net = pv - ld
             if net > 0.0:
@@ -1171,23 +1277,28 @@ def _replay_committed_plan_open_loop(
                 if shortfall > 0.01 and (not is_op) and p_imp > 15.0:
                     peak_imp_kwh += shortfall
 
-        total_cost_p += (grid_imp * p_imp) - (grid_exp * p_exp)
+        slot_c = (grid_imp * p_imp) - (grid_exp * p_exp)
+        total_cost_p += slot_c
+        if idx < 48:
+            today_cost_p += slot_c
 
+        soc_series.append(round(soc_start_pct, 1))
+        exp_series.append(round(grid_exp_vol / max(0.05, slot_hrs), 2) if grid_exp_vol > 0.02 else 0.0)
         soc_pct = (soc_curr / cap_kwh) * 100.0
-        peak_soc_pct = max(peak_soc_pct, soc_pct)
+        peak_soc_pct = max(peak_soc_pct, soc_start_pct, soc_pct)
         if soc_pct >= 90.0:
             dwell_hi_hrs += slot_hrs
         if soc_curr <= floor_kwh + (0.015 * cap_kwh):
             floor_hrs += slot_hrs
 
+    today_cash_gbp = round((today_cost_p / 100.0) + standing_gbp, 2)
     cash_48h_gbp = round((total_cost_p / 100.0) + (2.0 * standing_gbp), 2)
-    # Energy-normalized 48h cost credits leftover stored energy at hour 48 so draining the battery
-    # at midnight cannot masquerade as real financial savings!
     terminal_credit_gbp = ((soc_curr - live_start_kwh) * terminal_kwh_value_p) / 100.0
     econ_adj_48h_gbp = round(cash_48h_gbp - terminal_credit_gbp, 3)
-    efc = round((chg_kwh + exp_kwh) / max(1.0, 2.0 * cap_kwh), 2)
+    efc = _compute_efc_from_soc(soc_series)
 
     return {
+        "today_net_gbp": today_cash_gbp,
         "cash_48h_gbp": cash_48h_gbp,
         "econ_adj_48h_gbp": econ_adj_48h_gbp,
         "end_soc_pct": round((soc_curr / cap_kwh) * 100.0, 1),
@@ -1196,6 +1307,8 @@ def _replay_committed_plan_open_loop(
         "cycles_48h": efc,
         "dwell_hrs": round(dwell_hi_hrs, 1),
         "floor_exposure_hrs": round(floor_hrs, 1),
+        "soc_96": soc_series,
+        "export_kw_96": exp_series,
     }
 
 
@@ -1231,23 +1344,33 @@ def _build_strategy_brain_summary(
     horizon_label: str,
     remaining_hours: float,
     tomorrow_rates_confirmed: bool,
-    appetite_pct: float,
+    appetite_pct: float | None,
     appetite_label: str,
-    candidates_evaluated: int,
+    candidates_evaluated: int | None,
+    is_what_if: bool = False,
+    has_any_change: bool | None = None,
 ) -> tuple[str, str]:
-    """Build a Live-tab Brain-style plain-English verdict explaining why this plan won."""
+    """Build a Live-tab Brain-style plain-English verdict for Mode 1 What-If or Mode 2 Auto-Optimize."""
     rem_txt = f"{remaining_hours:.0f}h remaining"
     rate_txt = "Tomorrow rates confirmed" if tomorrow_rates_confirmed else "Tomorrow rates estimated (confirm ~16:00)"
+    any_chg = bool(has_any_change) if has_any_change is not None else bool(changes)
 
-    if not changes:
-        headline = (
-            f"Current live settings are already optimal for {horizon_label} "
-            f"({_fmt_gbp_plain(baseline['expected_48h_gbp'])} expected net)."
-        )
-        subline = (
-            f"Horizon: {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested "
-            f"at {appetite_pct:.0f}% {appetite_label} · {rate_txt}."
-        )
+    if not any_chg:
+        if is_what_if:
+            headline = (
+                f"What-If matches your current live settings "
+                f"({_fmt_gbp_plain(baseline['expected_48h_gbp'])} expected 48h net)."
+            )
+            subline = f"Covers {horizon_label} ({rem_txt}) · Tariff: {appetite_label} · {rate_txt} · Tweak any slider or preset to compare."
+        else:
+            headline = (
+                f"Current live settings are already optimal for 48h "
+                f"({_fmt_gbp_plain(baseline['expected_48h_gbp'])} expected net)."
+            )
+            subline = (
+                f"Covers {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested "
+                f"for {appetite_pct:.0f}% {appetite_label} · {rate_txt} · Hardware & battery chemistry unchanged."
+            )
         return headline, subline
 
     b_exp = float(baseline["expected_48h_gbp"])
@@ -1306,11 +1429,15 @@ def _build_strategy_brain_summary(
 
     gain_txt = f" and {' and '.join(gains)}" if gains else ""
     trade_txt = f", while {' and '.join(tradeoffs)}" if tradeoffs else ""
-    headline = f"Switching to {recommended['name']} {money_part}{gain_txt}{trade_txt}."
-    subline = (
-        f"Covers {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested for "
-        f"{appetite_pct:.0f}% {appetite_label} · {rate_txt} · Hardware & battery chemistry unchanged."
-    )
+    prefix = "Your What-If scenario" if is_what_if else f"Switching to {recommended['name']}"
+    headline = f"{prefix} {money_part}{gain_txt}{trade_txt}."
+    if is_what_if:
+        subline = f"Covers {horizon_label} ({rem_txt}) · Tariff: {appetite_label} · {rate_txt} · Read-only sandbox."
+    else:
+        subline = (
+            f"Covers {horizon_label} ({rem_txt}) · {candidates_evaluated} plans tested for "
+            f"{appetite_pct:.0f}% {appetite_label} · {rate_txt} · Hardware & battery chemistry unchanged."
+        )
     return headline, subline
 
 
@@ -1330,6 +1457,16 @@ async def async_optimize_daily_strategy(
         now = dt_util.now().replace(tzinfo=None, microsecond=0)
     elif now.tzinfo is not None:
         now = now.replace(tzinfo=None, microsecond=0)
+
+    # Reset progress immediately at entry so repeat runs never flash a stale 100% or stall
+    total_planned_steps = 10 + (2 * sum(len(d) - 1 for d in _OPT_DOMAINS.values()))
+    coordinator._opt_progress = {
+        "running": True,
+        "pct": 3,
+        "done": 0,
+        "total": total_planned_steps,
+        "stage": "Preparing 48h forecasts…",
+    }
 
     appetite = (
         float(appetite_pct)
@@ -1363,14 +1500,12 @@ async def async_optimize_daily_strategy(
     )
     weekly_bal = bool(defaults["weekly_balance_enabled"]) and (not ctx["solar_balanced_recently"])
 
-    # Initialize live progress tracker so UI can show % complete while worker thread runs
-    est_total = len(TACTICAL_AUTO_KEYS) * 5 + 10
     coordinator._opt_progress = {
         "running": True,
-        "pct": 5,
+        "pct": 6,
         "done": 0,
-        "total": est_total,
-        "stage": "Preparing 48h forecasts…",
+        "total": total_planned_steps,
+        "stage": "Stage 1/2: Sweeping anchor strategies…",
     }
 
     current_tac = {k: defaults[k] for k in TACTICAL_AUTO_KEYS}
@@ -1462,6 +1597,18 @@ async def async_optimize_daily_strategy(
 
         memo: dict[tuple[Any, ...], dict[str, Any]] = {}
         stage_label = ["Stage 1/2: Sweeping anchor strategies…"]
+        steps_done = [0]
+
+        def _tick_progress() -> None:
+            steps_done[0] += 1
+            pct_now = min(98, max(6, int(round(6 + (steps_done[0] / max(1, total_planned_steps)) * 92))))
+            coordinator._opt_progress = {
+                "running": True,
+                "pct": pct_now,
+                "done": len(memo),
+                "total": total_planned_steps,
+                "stage": stage_label[0],
+            }
 
         def _eval_one(tac: dict[str, Any]) -> dict[str, Any]:
             # Enforce hard safety bounds: floor >= 10%, ceiling >= floor + 20%
@@ -1582,34 +1729,31 @@ async def async_optimize_daily_strategy(
             rec = {
                 "name": _describe_tactical_profile(clean, is_current=(ckey == current_key)),
                 "tactical": clean,
+                "today_net_gbp": exp_rep["today_net_gbp"],
                 "expected_48h_gbp": exp_rep["cash_48h_gbp"],
+                "total_48h_net_gbp": exp_rep["cash_48h_gbp"],
                 "expected_adj_48h_gbp": round(exp_rep["econ_adj_48h_gbp"], 2),
                 "stress_48h_gbp": stress_rep["cash_48h_gbp"],
                 "stress_regret_gbp": round(stress_regret_gbp, 2),
                 "stress_peak_import_kwh": stress_rep["peak_import_kwh"],
                 "cycles_48h": exp_rep["cycles_48h"],
                 "dwell_hrs": exp_rep["dwell_hrs"],
+                "peak_soc_pct": exp_rep["peak_soc_pct"],
                 "floor_exposure_hrs": stress_rep["floor_exposure_hrs"],
+                "soc_96": exp_rep["soc_96"],
+                "export_kw_96": exp_rep["export_kw_96"],
                 "composite_score": round(composite_cost, 3),
             }
             memo[ckey] = rec
-            done_cnt = len(memo)
-            tot_cnt = max(done_cnt + 1, est_total)
-            pct_now = min(96, max(8, int((done_cnt / tot_cnt) * 95)))
-            coordinator._opt_progress = {
-                "running": True,
-                "pct": pct_now,
-                "done": done_cnt,
-                "total": tot_cnt,
-                "stage": stage_label[0],
-            }
             return rec
 
         # Stage 1: Evaluate diverse anchor portfolio
         baseline_rec = _eval_one(current_tac)
+        _tick_progress()
         stage1_results = [baseline_rec]
         for seed in stage1_seeds[1:]:
             stage1_results.append(_eval_one(seed))
+            _tick_progress()
 
         # Stage 2: Coordinate-descent polish across every tactical knob from top 2 Stage-1 winners
         stage_label[0] = "Stage 2/2: Polishing individual settings…"
@@ -1625,6 +1769,7 @@ async def async_optimize_daily_strategy(
                     trial = dict(cur_best["tactical"])
                     trial[knob] = val
                     cand_rec = _eval_one(trial)
+                    _tick_progress()
                     if cand_rec["composite_score"] < knob_best["composite_score"] - 1e-4:
                         knob_best = cand_rec
                 cur_best = knob_best
@@ -1642,7 +1787,7 @@ async def async_optimize_daily_strategy(
             "running": False,
             "pct": 100,
             "done": int(getattr(coordinator, "_opt_progress", {}).get("done", 0)),
-            "total": int(getattr(coordinator, "_opt_progress", {}).get("total", est_total)),
+            "total": int(getattr(coordinator, "_opt_progress", {}).get("total", total_planned_steps)),
             "stage": "Complete",
         }
 
@@ -1694,6 +1839,13 @@ async def async_optimize_daily_strategy(
         appetite_label=appetite_lbl,
         candidates_evaluated=candidates_evaluated,
     )
+    nobatt_today_gbp, nobatt_48h_gbp = _compute_no_battery_bill_gbp(
+        ctx["live_rates_spec"]["import_p"],
+        ctx["live_rates_spec"]["export_p"],
+        float(ctx["live_rates_spec"]["standing_charge_p"]),
+        exp_load_96,
+        p50_solar_96,
+    )
     payload = {
         "appetite_pct": round(appetite, 0),
         "appetite_label": appetite_lbl,
@@ -1701,11 +1853,18 @@ async def async_optimize_daily_strategy(
         "recommended_tactical": best["tactical"],
         "candidates_evaluated": candidates_evaluated,
         "stress_method": "open_loop_p10_115pct",
+        "clock_slot": ctx["clock_slot"],
+        "tariff_label": ctx["live_rates_spec"]["label"],
         "horizon_label": horizon_label,
         "remaining_hours": remaining_hours,
         "tomorrow_rates_confirmed": tomorrow_rates_confirmed,
         "brain_headline": brain_headline,
         "brain_subline": brain_subline,
+        "no_battery": {
+            "today_net_gbp": nobatt_today_gbp,
+            "total_48h_net_gbp": nobatt_48h_gbp,
+            "savings_vs_no_battery_48h_gbp": round(nobatt_48h_gbp - float(best["expected_48h_gbp"]), 2),
+        },
         "baseline": baseline_rec,
         "recommended": best,
         "changes": changes,

@@ -4432,6 +4432,10 @@ async def test_daily_strategy_auto_optimizer_open_loop_stress_keeps_chemistry_fi
     assert prof["appetite_label"] == "Profit-First"
     assert prot["stress_method"] == "open_loop_p10_115pct"
     assert prot["candidates_evaluated"] >= 12
+    assert len(prot["baseline"]["soc_96"]) == 96
+    assert len(prot["recommended"]["soc_96"]) == 96
+    assert "total_48h_net_gbp" in prot["no_battery"]
+    assert prot["brain_headline"] and prot["horizon_label"]
     assert prot["recommended_tactical"]["min_target_soc"] >= 10.0
     assert prof["recommended_tactical"]["min_target_soc"] >= 10.0
     assert "high_soc_dwell_penalty" not in prot["recommended_tactical"]
@@ -4466,4 +4470,6 @@ def test_beta15_frontend_and_websocket_wiring() -> None:
     assert "3D Horizon &amp; Shading Map" in js_en
     assert "data-opt-progress-txt" in js_en
     assert "CLOUDY-DAY RISK (P10)" in js_en
+    assert "_renderUnifiedScenarioResults" in js_en
+    assert "_ws_registered_cmds" in init_txt
     assert ": }" not in js_en  # Guard against empty ternary syntax errors

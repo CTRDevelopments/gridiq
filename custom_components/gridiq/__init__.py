@@ -1145,23 +1145,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = GridIQCoordinator(hass, entry, storage)
     hass.data[DOMAIN][entry.entry_id] = coordinator
 
-    if not hass.data[DOMAIN].get("_ws_registered"):
-        websocket_api.async_register_command(hass, _ws_get_config)
-        websocket_api.async_register_command(hass, _ws_get_tariff_plans)
-        websocket_api.async_register_command(hass, _ws_get_battery_learning)
-        websocket_api.async_register_command(hass, _ws_get_load_learning)
-        websocket_api.async_register_command(hass, _ws_get_solar_damping)
-        websocket_api.async_register_command(hass, _ws_run_what_if)
-        websocket_api.async_register_command(hass, _ws_optimize_strategy)
-        websocket_api.async_register_command(hass, _ws_get_optimize_progress)
-        websocket_api.async_register_command(hass, _ws_apply_what_if_strategy)
-        websocket_api.async_register_command(hass, _ws_get_flexibility)
-        websocket_api.async_register_command(hass, _ws_join_flexibility_event)
-        websocket_api.async_register_command(hass, _ws_get_adapter_events)
-        websocket_api.async_register_command(hass, _ws_dismiss_adapter_events)
-        websocket_api.async_register_command(hass, _ws_reapply_adapter)
-        websocket_api.async_register_command(hass, _ws_clear_adapter_events)
-        hass.data[DOMAIN]["_ws_registered"] = True
+    ws_reg: set[str] = hass.data[DOMAIN].setdefault("_ws_registered_cmds", set())
+    for cmd_name, cmd_fn in (
+        ("gridiq/get_config", _ws_get_config),
+        ("gridiq/get_tariff_plans", _ws_get_tariff_plans),
+        ("gridiq/get_battery_learning", _ws_get_battery_learning),
+        ("gridiq/get_load_learning", _ws_get_load_learning),
+        ("gridiq/get_solar_damping", _ws_get_solar_damping),
+        ("gridiq/run_what_if", _ws_run_what_if),
+        ("gridiq/optimize_strategy", _ws_optimize_strategy),
+        ("gridiq/get_optimize_progress", _ws_get_optimize_progress),
+        ("gridiq/apply_what_if_strategy", _ws_apply_what_if_strategy),
+        ("gridiq/get_flexibility", _ws_get_flexibility),
+        ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
+        ("gridiq/get_adapter_events", _ws_get_adapter_events),
+        ("gridiq/dismiss_adapter_events", _ws_dismiss_adapter_events),
+        ("gridiq/reapply_adapter", _ws_reapply_adapter),
+        ("gridiq/clear_adapter_events", _ws_clear_adapter_events),
+    ):
+        if cmd_name not in ws_reg:
+            websocket_api.async_register_command(hass, cmd_fn)
+            ws_reg.add(cmd_name)
+    hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     if getattr(coordinator, "_controls_migration_dirty", False):

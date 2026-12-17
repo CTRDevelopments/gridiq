@@ -3959,8 +3959,8 @@ export function registerEnergyCard(shared) {
       if (!el) return;
       const p = this._optProgress || {};
       const pct = Math.max(0, Math.min(100, Number(p.pct || 0)));
-      const cntTxt = p.done > 0 ? ` · ${p.done} plans` : '';
-      el.textContent = `${pct}% complete${cntTxt}`;
+      const detail = p.done > 0 ? ` · ${p.done} plans` : (p.stage ? ` · ${p.stage}` : '');
+      el.textContent = `${pct}% complete${detail}`;
     }
 
     async _runStrategyOptimizer() {
@@ -3982,17 +3982,18 @@ export function registerEnergyCard(shared) {
             const nextPct = Number(pRes.pct || 0);
             const curPct = Number((this._optProgress && this._optProgress.pct) || 0);
             this._optProgress = {
-              pct: Math.max(curPct, Math.min(99, nextPct || Math.min(95, curPct + 6))),
+              pct: pRes.running ? Math.max(curPct, Math.min(99, nextPct)) : Math.max(curPct, Math.min(99, nextPct || curPct)),
               done: Number(pRes.done || 0),
-              total: Number(pRes.total || 40),
+              total: Number(pRes.total || 44),
               stage: String(pRes.stage || ''),
             };
             this._updateOptProgressDom();
           }
         } catch (_) {
-          // Gentle fallback increment if progress endpoint unavailable
+          // Gentle asymptotic fallback only if WS progress endpoint is temporarily unreachable
           const curPct = Number((this._optProgress && this._optProgress.pct) || 5);
-          this._optProgress.pct = Math.min(92, curPct + 7);
+          const step = curPct < 75 ? 4 : (curPct < 90 ? 2 : 1);
+          this._optProgress.pct = Math.min(97, curPct + step);
           this._updateOptProgressDom();
         }
       };
@@ -4048,7 +4049,7 @@ export function registerEnergyCard(shared) {
       this._render();
     }
 
-    _buildWhatIfOverlaySvg(res) {
+    _buildWhatIfOverlaySvg(res, curveLabel = 'What-If') {
       const liveSoc = (res && res.live && res.live.soc_96) || [];
       const wiSoc = (res && res.what_if && res.what_if.soc_96) || [];
       const wiExp = (res && res.what_if && res.what_if.export_kw_96) || [];
@@ -4094,10 +4095,86 @@ export function registerEnergyCard(shared) {
             ${xTicks}
           </svg>
           <div class="surf-caption">
-            <span><span style="color:#4dd0e1">╌</span> Live Baseline SoC · <span style="color:#69f0ae">━</span> What-If SoC · <span style="color:#b388ff">▮</span> What-If Export</span>
+            <span><span style="color:#4dd0e1">╌</span> Live Baseline SoC · <span style="color:#69f0ae">━</span> ${this._escHtml(curveLabel)} SoC · <span style="color:#b388ff">▮</span> ${this._escHtml(curveLabel)} Export</span>
             <span>Tariff: <strong>${this._escHtml(res.tariff_label || '')}</strong></span>
           </div>
         </div>
+      `;
+    }
+
+
+    _renderUnifiedScenarioResults({
+      modeLabel,
+      profileBadge = '',
+      brainHead,
+      brainSub,
+      horizonTxt,
+      live48h,
+      cand48h,
+      candToday,
+      liveToday,
+      liveRisk,
+      candRisk,
+      candFloorHrs,
+      candPeakImpKwh,
+      noBatt,
+      liveCycles,
+      candCycles,
+      liveDwellHrs,
+      candDwellHrs,
+      candPeakSoc,
+      changes = [],
+      skippedHyp = [],
+      emptyChangesMsg = '',
+      overlayData = null,
+    }) {
+      const d48 = Number(cand48h) - Number(live48h);
+      const dRisk = Number(candRisk) - Number(liveRisk);
+      const riskDiffTxt = Math.abs(dRisk) < 0.01
+        ? 'same risk'
+        : (dRisk < 0 ? `£${Math.abs(dRisk).toFixed(2)} lower` : `+£${dRisk.toFixed(2)} risk`);
+      const hasNoBatt = Boolean(noBatt && noBatt.total_48h_net_gbp != null);
+      const savNb = hasNoBatt ? Number(noBatt.savings_vs_no_battery_48h_gbp || 0) : 0;
+
+      return `
+        <div class="brain-card wi-brain-card">
+          <div class="brain-icon">🧠</div>
+          <div class="brain-text">
+            <div class="brain-title">${this._escHtml(brainHead)}</div>
+            <div class="brain-sub">${this._escHtml(brainSub)}</div>
+          </div>
+        </div>
+        <div class="stats-grid-4" style="margin-top:10px;">
+          <div class="stat-tile" data-tip="Projected net electricity cost across ${this._escHtml(horizonTxt)} (including standing charges) under expected solar (P50) and smart household load. A negative amount (e.g. -£0.56) means net export profit; Today's share is shown alongside Live savings.">
+            <div class="stat-label">48H NET (EXPECTED)</div>
+            <div class="stat-val ${d48 <= 0 ? 'green' : 'amber'}">${this._fmtGbp(cand48h)}${cand48h < -0.004 ? ' <span style="font-size:11px;font-weight:600;opacity:0.85;">profit</span>' : ''}</div>
+            <div class="stat-sub">Live ${this._fmtGbp(live48h)} · <strong>${this._fmtVsLiveDiff(cand48h, live48h)}</strong>${candToday != null ? ` · Today ${this._fmtGbp(candToday)}` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="How much extra your 48h bill would jump if the weather turns cloudy (Solcast P10) and your home uses 15% more power than expected—tested using the exact overnight charge this plan commits to, with no hindsight re-charging.">
+            <div class="stat-label">CLOUDY-DAY RISK (P10)</div>
+            <div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">${this._fmtGbp(candRisk)}</div>
+            <div class="stat-sub">Live ${this._fmtGbp(liveRisk)} (${riskDiffTxt}) · Floor ${Number(candFloorHrs || 0).toFixed(1)}h${Number(candPeakImpKwh || 0) > 0 ? ` · ${Number(candPeakImpKwh).toFixed(1)} kWh pk` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="Total 48-hour savings compared to having solar only with zero battery storage under the same tariff and weather across ${this._escHtml(horizonTxt)}.">
+            <div class="stat-label">VS NO-BATTERY (48H)</div>
+            <div class="stat-val cyan">${hasNoBatt ? (savNb >= 0 ? `Save £${savNb.toFixed(2)}` : `+£${Math.abs(savNb).toFixed(2)}`) : '—'}</div>
+            <div class="stat-sub">${hasNoBatt ? `No-Batt bill: <strong>${this._fmtGbp(noBatt.total_48h_net_gbp)}</strong>` : 'Run fresh check to compute'}</div>
+          </div>
+          <div class="stat-tile" data-tip="Estimated battery wear over ${this._escHtml(horizonTxt)}: Equivalent Full Cycles (1.0 cyc = 200% total SoC swing) and total hours spent sitting above 90% SoC.">
+            <div class="stat-label">LONGEVITY (48H)</div>
+            <div class="stat-val purple">${Number(candCycles || 0).toFixed(2)} cyc</div>
+            <div class="stat-sub">&gt;90% Dwell: <strong>${Number(candDwellHrs || 0).toFixed(1)}h</strong> (Live ${Number(liveDwellHrs || 0).toFixed(1)}h)${candPeakSoc ? ` · Peak ${Number(candPeakSoc).toFixed(0)}%` : ''}</div>
+          </div>
+        </div>
+        ${(profileBadge || changes.length || skippedHyp.length || emptyChangesMsg) ? `
+          <div class="wi-diff-chips" style="margin-top:8px;">
+            ${profileBadge ? `<span class="wi-badge">${this._escHtml(profileBadge)}</span>` : ''}
+            ${changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('')}
+            ${skippedHyp.length ? `<span class="wi-diff-chip wi-diff-skip">Hypothetical only: ${this._escHtml(skippedHyp.join(', '))}</span>` : ''}
+            ${!changes.length && !skippedHyp.length && emptyChangesMsg ? `<span class="var-pill var-ahead">${this._escHtml(emptyChangesMsg)}</span>` : ''}
+          </div>
+        ` : ''}
+        ${overlayData ? this._buildWhatIfOverlaySvg(overlayData, modeLabel) : ''}
       `;
     }
 
@@ -4163,54 +4240,42 @@ export function registerEnergyCard(shared) {
             const r = rec.recommended;
             const bExp = Number(b.expected_48h_gbp || 0);
             const rExp = Number(r.expected_48h_gbp || 0);
-            const dExp = rExp - bExp;
-            const bRisk = Number(b.stress_regret_gbp || 0);
-            const rRisk = Number(r.stress_regret_gbp || 0);
-            const dRisk = rRisk - bRisk;
             const horizonTxt = rec.horizon_label || 'Today + Tomorrow (48h)';
             const fallbackHead = changes.length
-              ? `Recommended ${rec.recommended_profile}: ${this._fmtVsLiveDiff(rExp, bExp)} over ${horizonTxt}.`
-              : `Your current live settings are already optimal for ${horizonTxt}.`;
+              ? `Recommended ${rec.recommended_profile}: ${this._fmtVsLiveDiff(rExp, bExp)} over 48h.`
+              : `Your current live settings are already optimal for 48h.`;
             const fallbackSub = `Covers ${horizonTxt} · ${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans tested · ` : ''}${rec.appetite_label} (${Number(rec.appetite_pct).toFixed(0)}%)`;
-            const brainHead = rec.brain_headline || fallbackHead;
-            const brainSub = rec.brain_subline || fallbackSub;
-            const riskDiffTxt = Math.abs(dRisk) < 0.01
-              ? 'same risk'
-              : (dRisk < 0 ? `£${Math.abs(dRisk).toFixed(2)} lower risk` : `+£${dRisk.toFixed(2)} risk`);
-            return `
-              <div class="brain-card wi-brain-card">
-                <div class="brain-icon">🧠</div>
-                <div class="brain-text">
-                  <div class="brain-title">${this._escHtml(brainHead)}</div>
-                  <div class="brain-sub">${this._escHtml(brainSub)}</div>
-                </div>
-              </div>
-              <div class="stats-grid-4" style="margin-top:10px;">
-                <div class="stat-tile" data-tip="Best safe combination of Charge Cap, Reserve Floor, Off-Peak Mode, Solar Band, Margin, and Peak Top-Up across ${this._escHtml(horizonTxt)}. Hardware limits and battery wear/dwell settings are never changed.">
-                  <div class="stat-label">RECOMMENDED PROFILE</div>
-                  <div class="stat-val cyan" style="font-size:14px;">${this._escHtml(rec.recommended_profile)}</div>
-                  <div class="stat-sub">${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans · ` : ''}<strong>${this._escHtml(rec.appetite_label)}</strong> (${Number(rec.appetite_pct).toFixed(0)}%)</div>
-                </div>
-                <div class="stat-tile" data-tip="Projected net electricity cost across ${this._escHtml(horizonTxt)} (including standing charges) under expected solar (P50) and smart household load. A negative amount (e.g. -£0.56) means net export profit; the subline shows savings vs. your current live settings.">
-                  <div class="stat-label">EXPECTED 48H NET</div>
-                  <div class="stat-val ${dExp <= 0 ? 'green' : 'amber'}">${this._fmtGbp(rExp)}${rExp < -0.004 ? ' <span style="font-size:11px;font-weight:600;opacity:0.85;">profit</span>' : ''}</div>
-                  <div class="stat-sub">Live ${this._fmtGbp(bExp)} · <strong>${this._fmtVsLiveDiff(rExp, bExp)}</strong></div>
-                </div>
-                <div class="stat-tile" data-tip="How much extra your 48h bill would jump if the weather turns cloudy (Solcast P10) and your home uses 15% more power than expected—tested using the exact overnight charge this plan commits to, with no hindsight re-charging.">
-                  <div class="stat-label">CLOUDY-DAY RISK (P10)</div>
-                  <div class="stat-val ${dRisk <= 0 ? 'green' : 'amber'}">${this._fmtGbp(rRisk)}</div>
-                  <div class="stat-sub">Live ${this._fmtGbp(bRisk)} (${riskDiffTxt}) · Floor ${Number(r.floor_exposure_hrs).toFixed(1)}h${r.stress_peak_import_kwh > 0 ? ` · ${Number(r.stress_peak_import_kwh).toFixed(1)} kWh pk` : ''}</div>
-                </div>
-                <div class="stat-tile" data-tip="Estimated battery wear over ${this._escHtml(horizonTxt)}: Equivalent Full Cycles (1.0 cyc = one full 0→100→0% throughput) and total hours spent sitting above 90% SoC.">
-                  <div class="stat-label">LONGEVITY (48H)</div>
-                  <div class="stat-val purple">${Number(r.cycles_48h).toFixed(2)} cyc</div>
-                  <div class="stat-sub">&gt;90% Dwell: <strong>${Number(r.dwell_hrs).toFixed(1)}h</strong> (Live ${Number(b.dwell_hrs).toFixed(1)}h)</div>
-                </div>
-              </div>
-              <div class="wi-diff-chips" style="margin-top:8px;">
-                ${changes.length ? changes.map((c) => `<span class="wi-diff-chip">${this._escHtml(c.summary)}</span>`).join('') : '<span class="var-pill var-ahead">Current live settings are already optimal for this appetite</span>'}
-              </div>
-            `;
+            const hasCurves = Array.isArray(b.soc_96) && b.soc_96.length > 0 && Array.isArray(r.soc_96) && r.soc_96.length > 0;
+            return this._renderUnifiedScenarioResults({
+              modeLabel: 'Optimal',
+              profileBadge: `${rec.recommended_profile} · ${rec.candidates_evaluated ? `${Number(rec.candidates_evaluated)} plans · ` : ''}${rec.appetite_label} (${Number(rec.appetite_pct).toFixed(0)}%)`,
+              brainHead: rec.brain_headline || fallbackHead,
+              brainSub: rec.brain_subline || fallbackSub,
+              horizonTxt,
+              live48h: bExp,
+              cand48h: rExp,
+              candToday: r.today_net_gbp != null ? Number(r.today_net_gbp) : null,
+              liveToday: b.today_net_gbp != null ? Number(b.today_net_gbp) : null,
+              liveRisk: Number(b.stress_regret_gbp || 0),
+              candRisk: Number(r.stress_regret_gbp || 0),
+              candFloorHrs: Number(r.floor_exposure_hrs || 0),
+              candPeakImpKwh: Number(r.stress_peak_import_kwh || 0),
+              noBatt: rec.no_battery || null,
+              liveCycles: Number(b.cycles_48h || 0),
+              candCycles: Number(r.cycles_48h || 0),
+              liveDwellHrs: Number(b.dwell_hrs || 0),
+              candDwellHrs: Number(r.dwell_hrs || 0),
+              candPeakSoc: r.peak_soc_pct != null ? Number(r.peak_soc_pct) : null,
+              changes,
+              skippedHyp: [],
+              emptyChangesMsg: 'Current live settings are already optimal for this appetite',
+              overlayData: hasCurves ? {
+                live: { soc_96: b.soc_96 },
+                what_if: { soc_96: r.soc_96, export_kw_96: r.export_kw_96 || [] },
+                clock_slot: rec.clock_slot ?? 0,
+                tariff_label: rec.tariff_label || '',
+              } : null,
+            });
           })() : '<div class="ac-log-empty" style="margin-top:10px;">Tap <strong>Suggest Optimal Strategy</strong> to test safe combinations across <strong>Today + Tomorrow (48h)</strong> against both expected solar and cloudy-day stress. Your hardware limits and battery chemistry settings stay fixed.</div>'}
         `;
       }
@@ -4315,18 +4380,34 @@ export function registerEnergyCard(shared) {
         ` : ''}
         ${this._wiApplyStatus ? `<div class="diag-strip" style="margin-top:8px;"><span>${this._escHtml(this._wiApplyStatus)}</span></div>` : ''}
         ${res ? (() => {
-          const dTod = Number(res.delta.today_gbp || 0);
-          const d48 = Number(res.delta.total_48h_gbp || 0);
-          const savNb = Number((res.no_battery && res.no_battery.savings_vs_no_battery_48h_gbp) || 0);
-          return `
-            <div class="stats-grid-4" style="margin-top:10px;">
-              <div class="stat-tile" data-tip="Projected net electricity bill for Today under your What-If settings (negative = net export profit) compared against your live baseline."><div class="stat-label">TODAY NET (WHAT-IF)</div><div class="stat-val ${dTod <= 0 ? 'green' : 'amber'}">${this._fmtGbp(res.what_if.today_net_gbp)}</div><div class="stat-sub">Live ${this._fmtGbp(res.live.today_net_gbp)} · <strong>${this._fmtVsLiveDiff(res.what_if.today_net_gbp, res.live.today_net_gbp)}</strong></div></div>
-              <div class="stat-tile" data-tip="Projected 48-hour net electricity bill across Today + Tomorrow under your What-If settings compared against your live baseline."><div class="stat-label">48H NET (WHAT-IF)</div><div class="stat-val ${d48 <= 0 ? 'green' : 'amber'}">${this._fmtGbp(res.what_if.total_48h_net_gbp)}</div><div class="stat-sub">Live ${this._fmtGbp(res.live.total_48h_net_gbp)} · <strong>${this._fmtVsLiveDiff(res.what_if.total_48h_net_gbp, res.live.total_48h_net_gbp)}</strong></div></div>
-              <div class="stat-tile" data-tip="Total 48-hour savings compared to having solar only with zero battery storage under the same tariff and weather."><div class="stat-label">VS NO-BATTERY (48H)</div><div class="stat-val cyan">${savNb >= 0 ? `Save £${savNb.toFixed(2)}` : `+£${Math.abs(savNb).toFixed(2)}`}</div><div class="stat-sub">No-Batt bill: <strong>${this._fmtGbp(res.no_battery.total_48h_net_gbp)}</strong></div></div>
-              <div class="stat-tile" data-tip="Estimated battery cycling (Equivalent Full Cycles) and hours spent above 90% SoC over Today + Tomorrow."><div class="stat-label">CYCLES &amp; DWELL (48H)</div><div class="stat-val purple">${Number(res.what_if.estimated_cycles_48h).toFixed(2)} cyc</div><div class="stat-sub">&gt;90% SoC: <strong>${Number(res.what_if.high_soc_dwell_hrs).toFixed(1)}h</strong> · Peak ${Number(res.what_if.peak_soc_pct).toFixed(0)}%</div></div>
-            </div>
-            ${this._buildWhatIfOverlaySvg(res)}
-          `;
+          const horizonTxt = res.horizon_label || 'Today + Tomorrow (48h)';
+          const fallbackHead = `What-If Scenario: ${this._fmtVsLiveDiff(res.what_if.total_48h_net_gbp, res.live.total_48h_net_gbp)} over 48h.`;
+          const fallbackSub = `Covers ${horizonTxt} · Tariff: ${res.tariff_label || ''}`;
+          return this._renderUnifiedScenarioResults({
+            modeLabel: 'What-If',
+            profileBadge: '',
+            brainHead: res.brain_headline || fallbackHead,
+            brainSub: res.brain_subline || fallbackSub,
+            horizonTxt,
+            live48h: Number(res.live.total_48h_net_gbp || 0),
+            cand48h: Number(res.what_if.total_48h_net_gbp || 0),
+            candToday: Number(res.what_if.today_net_gbp || 0),
+            liveToday: Number(res.live.today_net_gbp || 0),
+            liveRisk: Number(res.live.stress_regret_gbp || 0),
+            candRisk: Number(res.what_if.stress_regret_gbp || 0),
+            candFloorHrs: Number(res.what_if.stress_floor_exposure_hrs ?? res.what_if.floor_exposure_hrs ?? 0),
+            candPeakImpKwh: Number(res.what_if.stress_peak_import_kwh ?? 0),
+            noBatt: res.no_battery || null,
+            liveCycles: Number(res.live.estimated_cycles_48h || 0),
+            candCycles: Number(res.what_if.estimated_cycles_48h || 0),
+            liveDwellHrs: Number(res.live.high_soc_dwell_hrs || 0),
+            candDwellHrs: Number(res.what_if.high_soc_dwell_hrs || 0),
+            candPeakSoc: Number(res.what_if.peak_soc_pct || 0),
+            changes: safeChanges,
+            skippedHyp,
+            emptyChangesMsg: 'Matches current live settings (tweak any control or preset above)',
+            overlayData: res,
+          });
         })() : ''}
       `;
     }
