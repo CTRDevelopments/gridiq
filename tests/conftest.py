@@ -316,6 +316,33 @@ def _install_ha_stubs_if_needed() -> None:
     sel_mod.SelectEntity = _BaseEntity
     sel_mod.SelectEntityDescription = _BaseEntityDescription
 
+    @dataclass(frozen=True, kw_only=True)
+    class _SensorEntityDescription(_BaseEntityDescription):
+        device_class: Any = None
+        native_unit_of_measurement: Any = None
+        state_class: Any = None
+        suggested_display_precision: int | None = None
+
+    sens_mod = types.ModuleType("homeassistant.components.sensor")
+
+    class _SensorDeviceClass:
+        POWER = "power"
+        ENERGY = "energy"
+        ENERGY_STORAGE = "energy_storage"
+        MONETARY = "monetary"
+        DURATION = "duration"
+        TEMPERATURE = "temperature"
+
+    class _SensorStateClass:
+        MEASUREMENT = "measurement"
+        TOTAL = "total"
+        TOTAL_INCREASING = "total_increasing"
+
+    sens_mod.SensorDeviceClass = _SensorDeviceClass
+    sens_mod.SensorStateClass = _SensorStateClass
+    sens_mod.SensorEntity = _BaseEntity
+    sens_mod.SensorEntityDescription = _SensorEntityDescription
+
     rs_mod = types.ModuleType("homeassistant.helpers.restore_state")
     rs_mod.RestoreEntity = RestoreEntity
 
@@ -329,6 +356,7 @@ def _install_ha_stubs_if_needed() -> None:
     sys.modules["homeassistant.components.number"] = num_mod
     sys.modules["homeassistant.components.switch"] = sw_mod
     sys.modules["homeassistant.components.select"] = sel_mod
+    sys.modules["homeassistant.components.sensor"] = sens_mod
     sys.modules["homeassistant.helpers.restore_state"] = rs_mod
     sys.modules["homeassistant.helpers.entity_platform"] = ep_mod
 

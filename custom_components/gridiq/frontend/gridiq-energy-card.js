@@ -112,7 +112,10 @@ export function registerEnergyCard(shared) {
       this._skySurfPitch = 0.50;
 
       // Rates Accordions, 48h What-If Sandbox & Daily Strategy Auto-Optimizer state
-      this._ratesSections = { whatif: false, schedule: false };
+      this._ratesSections = { ledger: false, whatif: false, schedule: false };
+      this._ledgerData = null;
+      this._ledgerFetching = false;
+      this._ledgerView = 'chart'; // 'chart' | 'log'
       this._wiMode = 'sandbox'; // 'sandbox' | 'optimize'
       this._wiParamTab = 'strategy'; // 'strategy' | 'hardware' | 'stress'
       this._wiOverrides = null;
@@ -548,14 +551,14 @@ export function registerEnergyCard(shared) {
         const slotBucket = Math.floor(Date.now() / 1800000);
         return {
           structuralKeys: [
-            'simulator_sensor', 'dispatcher_sensor', 'export_rate_sensor', 'import_rate_sensor',
+            'simulator_sensor', 'dispatcher_sensor', 'yesterday_score', 'verified_30d_savings', 'export_rate_sensor', 'import_rate_sensor',
             'tariff_strategy', 'peak_buy_price', 'inverter_efficiency', 'round_trip_efficiency', 'arbitrage_margin',
             'daily_auto_optimize_strategy', 'strategy_appetite_pct',
           ],
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}|rs:${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}|an:${this._annRunning ? 1 : 0}:${this._annActiveTask}:${this._annView}:${this._ann2dMode}:${this._ann3dMetric}:${this._annPbConfirm ? 1 : 0}:${this._annYaw.toFixed(2)}:${this._annPitch.toFixed(2)}`,
+          extra: `${this._ratesMode}|${this._ratesHorizon}|${this._ratesFilter}|${this._selectedPairingId}|tp:${this._tariffPlansLastFetchMs}|s:${slotBucket}|ac:${acSig}|rs:${this._ratesSections.ledger ? 1 : 0}${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|lg:${this._ledgerView}:${this._ledgerData ? this._ledgerData.total_days_logged : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}|an:${this._annRunning ? 1 : 0}:${this._annActiveTask}:${this._annView}:${this._ann2dMode}:${this._ann3dMetric}:${this._annPbConfirm ? 1 : 0}:${this._annYaw.toFixed(2)}:${this._annPitch.toFixed(2)}`,
         };
       }
 
@@ -1277,6 +1280,54 @@ export function registerEnergyCard(shared) {
       }
 
 
+
+
+      /* Verified Daily Savings & Hindsight Score Ledger (v0.8.0-beta.23) */
+      .lg-grade-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        padding: 2px 7px;
+        border-radius: 99px;
+        font-size: 11px;
+        font-weight: 800;
+        margin-left: 5px;
+      }
+      .lg-grade-a { background: rgba(105, 240, 174, 0.18); color: #69f0ae; border: 1px solid rgba(105, 240, 174, 0.45); }
+      .lg-grade-b { background: rgba(77, 208, 225, 0.18); color: #4dd0e1; border: 1px solid rgba(77, 208, 225, 0.45); }
+      .lg-grade-c { background: rgba(255, 213, 79, 0.18); color: #ffd54f; border: 1px solid rgba(255, 213, 79, 0.45); }
+      .lg-grade-d { background: rgba(255, 138, 128, 0.18); color: #ff8a80; border: 1px solid rgba(255, 138, 128, 0.45); }
+      .lg-grade-sh { background: rgba(179, 136, 255, 0.20); color: #d1c4e9; border: 1px solid rgba(179, 136, 255, 0.50); }
+      .lg-table-wrap { overflow-x: auto; margin-top: 8px; }
+      .lg-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+      .lg-table th {
+        text-align: left;
+        padding: 6px 7px;
+        color: rgba(255, 255, 255, 0.58);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .lg-table td {
+        padding: 6px 7px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        color: rgba(255, 255, 255, 0.88);
+        white-space: nowrap;
+      }
+      .lg-watchdog-banner {
+        margin-top: 10px;
+        padding: 9px 11px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.10);
+        font-size: 11.5px;
+        color: rgba(255, 255, 255, 0.84);
+      }
+      .lg-watchdog-banner.switch-alert {
+        background: rgba(105, 240, 174, 0.10);
+        border-color: rgba(105, 240, 174, 0.45);
+      }
 
       /* Shadow Mode (Read-Only Learning & Paper-Trading) Banner */
       .sh-banner {
@@ -5513,8 +5564,17 @@ export function registerEnergyCard(shared) {
             ? `48h: ${this._fmtVsLiveDiff(this._wiResult.what_if.total_48h_net_gbp, this._wiResult.live.total_48h_net_gbp)}`
             : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : (_annSnap && _annSnap.annual ? `Annual: ${this._fmtGbp(_annSnap.annual.gridiq_gbp)}/yr` : '48h Sandbox, KPI & 12m ROI'));
           const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
+          const _lg = this._getSavingsLedgerState();
+          const _lgY = _lg.yesterday;
+          const lgPill = _lgY
+            ? (_lgY.operating_mode === 'shadow'
+              ? `Shadow Potential: +£${Number(_lgY.shadow_potential_gbp || 0).toFixed(2)} (${_lg.total_days_logged}d)`
+              : `Yesterday: ${Number(_lgY.score_pct || 0).toFixed(0)}% (${_lgY.grade || ''}) · £${Number(_lgY.regret_gbp || 0).toFixed(2)} from Oracle`)
+            : 'Awaiting 1st Midnight Rollover';
+          const lgCls = _lgY && _lgY.operating_mode !== 'shadow' && Number(_lgY.score_pct || 0) >= 85 ? 'ok' : '';
           const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
           return [
+            wrapRateAcc('ledger', 'Verified Savings &amp; Daily Score Ledger', lgPill, Boolean(rs.ledger), this._renderSavingsLedgerBody(), lgCls),
             wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
             wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `
               <div class="diag-strip" style="margin-top:0;margin-bottom:10px;padding-top:0;border-top:none;">
@@ -6054,6 +6114,211 @@ export function registerEnergyCard(shared) {
     }
 
 
+
+
+    _getSavingsLedgerState() {
+      if (this._ledgerData && typeof this._ledgerData === 'object') return this._ledgerData;
+      if (this._wsMeta && this._wsMeta.savings_ledger && typeof this._wsMeta.savings_ledger === 'object') {
+        return this._wsMeta.savings_ledger;
+      }
+      return {
+        total_days_logged: 0,
+        live_days_30d: 0,
+        shadow_days_30d: 0,
+        avg_score_30d: null,
+        avg_grade_30d: null,
+        avg_regret_30d_gbp: 0,
+        total_savings_vs_no_battery_30d_gbp: 0,
+        gridiq_gain_vs_self_use_30d_gbp: 0,
+        shadow_potential_30d_gbp: 0,
+        yesterday: null,
+        tariff_watchdog: {},
+        days: [],
+      };
+    }
+
+    async _fetchSavingsLedger(force = false) {
+      if (!this._hass || !this._nativeMode || this._ledgerFetching) return;
+      if (!force && this._ledgerData) return;
+      this._ledgerFetching = true;
+      try {
+        const msg = { type: 'gridiq/get_savings_ledger' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._ledgerData = res;
+          if (this._wsMeta) this._wsMeta.savings_ledger = res;
+          this._lastWatchedSig = '';
+          this._render();
+        }
+      } catch (e) {
+        console.warn('[GridIQ] get_savings_ledger failed:', e);
+      } finally {
+        this._ledgerFetching = false;
+      }
+    }
+
+    _gradeClass(grade, mode) {
+      if (mode === 'shadow') return 'lg-grade-sh';
+      if (grade === 'A+' || grade === 'A') return 'lg-grade-a';
+      if (grade === 'B') return 'lg-grade-b';
+      if (grade === 'C') return 'lg-grade-c';
+      return 'lg-grade-d';
+    }
+
+    _buildLedgerScoreChartSvg(days) {
+      if (!Array.isArray(days) || !days.length) return '';
+      const W = 540;
+      const H = 138;
+      const padL = 34;
+      const padR = 10;
+      const padT = 14;
+      const padB = 26;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+      const n = days.length;
+      const slotW = plotW / Math.max(1, n);
+      const barW = Math.max(5, Math.min(18, slotW * 0.72));
+
+      const gridLines = [0, 50, 85, 100].map((pct) => {
+        const y = padT + plotH * (1 - pct / 100);
+        return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="${pct === 85 ? 'rgba(105,240,174,0.28)' : 'rgba(255,255,255,0.08)'}" stroke-dasharray="${pct === 85 ? '3,3' : '0'}"/><text x="${padL - 5}" y="${(y + 3).toFixed(1)}" text-anchor="end" font-size="9" fill="rgba(255,255,255,0.52)">${pct}%</text>`;
+      }).join('');
+
+      const bars = days.map((d, idx) => {
+        const isSh = d.operating_mode === 'shadow';
+        const val = isSh ? 100 : Math.max(4, Math.min(100, Number(d.score_pct || 0)));
+        const h = (val / 100) * plotH;
+        const x = padL + idx * slotW + (slotW - barW) / 2;
+        const y = padT + plotH - h;
+        const fill = isSh
+          ? 'rgba(179,136,255,0.65)'
+          : (val >= 85 ? '#69f0ae' : (val >= 72 ? '#4dd0e1' : (val >= 55 ? '#ffd54f' : '#ff8a80')));
+        const lblDate = String(d.date || '').slice(5);
+        const showTick = n <= 10 || idx === 0 || idx === n - 1 || idx % Math.ceil(n / 7) === 0;
+        const tip = isSh
+          ? `${d.date} · Shadow Mode · Potential +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
+          : `${d.date} · ${Number(d.score_pct || 0).toFixed(0)}% (${d.grade}) · £${Number(d.regret_gbp || 0).toFixed(2)} from Oracle · ${d.reason_label || ''}`;
+        return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}"><title>${this._escHtml(tip)}</title></rect>${showTick ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="8.5" fill="rgba(255,255,255,0.55)">${this._escHtml(lblDate)}</text>` : ''}</g>`;
+      }).join('');
+
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:8px;">${gridLines}${bars}</svg>`;
+    }
+
+    _renderSavingsLedgerBody() {
+      const lg = this._getSavingsLedgerState();
+      const days = Array.isArray(lg.days) ? lg.days : [];
+      const yday = lg.yesterday;
+      const wd = lg.tariff_watchdog || {};
+
+      if (!days.length) {
+        return `
+          <div class="diag-strip" style="margin-top:0;border-top:none;padding-top:0;">
+            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three hindsight benchmarks: <strong>No Battery</strong>, <strong>Self-Use Battery</strong>, and the <strong>Perfect-Hindsight Oracle DP</strong> (SoC-normalized for fairness). Check back after your first midnight rollover!</span>
+          </div>
+          <div style="margin-top:8px;">
+            <button type="button" class="wi-apply-btn" data-ledger-refresh>↻ Refresh Ledger</button>
+          </div>
+        `;
+      }
+
+      const yIsSh = yday && yday.operating_mode === 'shadow';
+      const yValHtml = yday
+        ? (yIsSh
+          ? `+£${Number(yday.shadow_potential_gbp || 0).toFixed(2)}<span class="lg-grade-badge lg-grade-sh">Shadow</span>`
+          : `${Number(yday.score_pct || 0).toFixed(0)}%<span class="lg-grade-badge ${this._gradeClass(yday.grade, yday.operating_mode)}">${this._escHtml(yday.grade || '')}</span>`)
+        : '—';
+      const ySubTxt = yday
+        ? (yIsSh
+          ? `${yday.date} · Would have saved vs read-only`
+          : `${yday.date} · £${Number(yday.regret_gbp || 0).toFixed(2)} from Oracle · ${yday.reason_label || ''}`)
+        : 'Awaiting first day';
+
+      const avg30Txt = lg.avg_score_30d != null
+        ? `${Number(lg.avg_score_30d).toFixed(0)}% (${lg.avg_grade_30d || ''}) · £${Number(lg.avg_regret_30d_gbp || 0).toFixed(2)}/d gap`
+        : `${lg.shadow_days_30d || 0} Shadow day${lg.shadow_days_30d === 1 ? '' : 's'}`;
+
+      const tile4Html = lg.shadow_days_30d > 0 && lg.live_days_30d === 0
+        ? `
+          <div class="stat-tile" data-tip="Estimated savings GridIQ would have delivered over your Shadow Mode learning days (90% of Perfect-Hindsight Oracle capture).">
+            <div class="stat-label">SHADOW POTENTIAL (${lg.shadow_days_30d}D)</div>
+            <div class="stat-val purple">+£${Number(lg.shadow_potential_30d_gbp || 0).toFixed(2)}</div>
+            <div class="stat-sub">Ready when you Go Live</div>
+          </div>
+        `
+        : `
+          <div class="stat-tile" data-tip="30-Day Verified Tariff Watchdog: ranks your configured comparison tariffs against your real metered 48-slot import/export history.">
+            <div class="stat-label">30D BEST VERIFIED TARIFF</div>
+            <div class="stat-val ${wd.consider_switching ? 'green' : 'cyan'}" style="font-size:13.5px;">${this._escHtml(wd.best_pairing_label || 'Active Tariff')}</div>
+            <div class="stat-sub">${wd.consider_switching ? `Save ~£${Number(wd.switch_monthly_savings_gbp || 0).toFixed(0)}/mo` : `${lg.live_days_30d || 0}d verified · ${avg30Txt}`}</div>
+          </div>
+        `;
+
+      const rankings = Array.isArray(wd.rankings) ? wd.rankings : [];
+      const wdHtml = rankings.length > 1
+        ? `
+          <div class="lg-watchdog-banner ${wd.consider_switching ? 'switch-alert' : ''}">
+            <strong>${wd.consider_switching ? '💡 30-Day Tariff Switch Opportunity:' : '🔍 30-Day Verified Tariff Watchdog:'}</strong>
+            ${wd.consider_switching
+              ? `<strong>${this._escHtml(wd.best_pairing_label)}</strong> beat your active tariff by <strong>~£${Number(wd.switch_monthly_savings_gbp || 0).toFixed(2)}/month</strong> across ${lg.live_days_30d} verified live days.`
+              : `Comparing real metered usage across ${rankings.length} tariffs (${lg.live_days_30d}/${wd.min_days_required || 14} live days needed before switch alerts).`}
+            <div style="margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;font-size:11px;opacity:0.9;">
+              ${rankings.slice(0, 4).map((r, i) => `<span>${i === 0 ? '🏆 ' : ''}${this._escHtml(r.label)}: <strong>${this._fmtGbp(r.net_gbp)}</strong> (${r.days}d)</span>`).join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+      const view = this._ledgerView || 'chart';
+      const rowsHtml = [...days].reverse().slice(0, 30).map((d) => {
+        const isSh = d.operating_mode === 'shadow';
+        const scoreCell = isSh
+          ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span> +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
+          : `<strong>${Number(d.score_pct || 0).toFixed(0)}%</strong><span class="lg-grade-badge ${this._gradeClass(d.grade, d.operating_mode)}">${this._escHtml(d.grade || '')}</span> · £${Number(d.regret_gbp || 0).toFixed(2)} gap`;
+        return `
+          <tr>
+            <td>${this._escHtml(d.date)}</td>
+            <td>${this._fmtGbp(d.actual_net_gbp)}</td>
+            <td style="color:${Number(d.gridiq_gain_vs_self_use_gbp || 0) >= 0 ? '#69f0ae' : '#ff8a80'};">${Number(d.gridiq_gain_vs_self_use_gbp || 0) >= 0 ? '+' : ''}£${Number(d.gridiq_gain_vs_self_use_gbp || 0).toFixed(2)}</td>
+            <td>${this._fmtGbp(d.oracle_net_gbp)}</td>
+            <td>${scoreCell}</td>
+            <td>${this._escHtml(d.reason_label || '')}</td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="stats-grid-4">
+          <div class="stat-tile" data-tip="End-of-day score showing both Opportunity Capture % (Grade) and exact £ gap to the Perfect-Hindsight Oracle DP (SoC-normalized).">
+            <div class="stat-label">${yIsSh ? "YESTERDAY (SHADOW)" : "YESTERDAY'S SCORE"}</div>
+            <div class="stat-val">${yValHtml}</div>
+            <div class="stat-sub">${this._escHtml(ySubTxt)}</div>
+          </div>
+          <div class="stat-tile" data-tip="Verified 30-day savings added by GridIQ's smart control over a standard manufacturer Self-Use battery (SoC-normalized).">
+            <div class="stat-label">30D GRIDIQ GAIN (VS SELF-USE)</div>
+            <div class="stat-val green">${Number(lg.gridiq_gain_vs_self_use_30d_gbp || 0) >= 0 ? '+' : ''}£${Number(lg.gridiq_gain_vs_self_use_30d_gbp || 0).toFixed(2)}</div>
+            <div class="stat-sub">${lg.live_days_30d || 0} live day${lg.live_days_30d === 1 ? '' : 's'} · ${avg30Txt}</div>
+          </div>
+          <div class="stat-tile" data-tip="Verified 30-day total savings from your battery + GridIQ combined compared to No Battery on the same tariff & solar.">
+            <div class="stat-label">30D TOTAL (VS NO BATTERY)</div>
+            <div class="stat-val cyan">${Number(lg.total_savings_vs_no_battery_30d_gbp || 0) >= 0 ? '+' : ''}£${Number(lg.total_savings_vs_no_battery_30d_gbp || 0).toFixed(2)}</div>
+            <div class="stat-sub">All-time: <strong>+£${Number(lg.total_savings_vs_no_battery_all_gbp || 0).toFixed(2)}</strong> (${lg.total_days_logged || 0}d)</div>
+          </div>
+          ${tile4Html}
+        </div>
+        <div class="bl-toolbar" style="margin-top:10px;">
+          <div class="seg-group">
+            <button type="button" class="seg-btn ${view === 'chart' ? 'active' : ''}" data-ledger-view="chart">30-Day Score Chart</button>
+            <button type="button" class="seg-btn ${view === 'log' ? 'active' : ''}" data-ledger-view="log">Day-by-Day Log (${days.length})</button>
+          </div>
+          <button type="button" class="seg-btn" data-ledger-refresh>↻ Refresh</button>
+        </div>
+        ${view === 'chart'
+          ? this._buildLedgerScoreChartSvg(days)
+          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Self-Use</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`}
+        ${wdHtml}
+      `;
+    }
 
     _getShadowModeState() {
       const wsSh = (this._wsMeta && this._wsMeta.shadow_mode) || null;
@@ -8412,8 +8677,17 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-rate-sec]').forEach((btn) => btn.addEventListener('click', () => {
         const k = btn.dataset.rateSec;
         this._ratesSections[k] = !this._ratesSections[k];
+        if (k === 'ledger' && this._ratesSections.ledger) this._fetchSavingsLedger(false);
         this._lastWatchedSig = '';
         this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-view]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ledgerView = btn.dataset.ledgerView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-refresh]').forEach((btn) => btn.addEventListener('click', () => {
+        this._fetchSavingsLedger(true);
       }));
       bodyEl.querySelectorAll('[data-wi-mode]').forEach((btn) => btn.addEventListener('click', () => {
         this._wiMode = btn.dataset.wiMode;

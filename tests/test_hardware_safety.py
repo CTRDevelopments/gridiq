@@ -5960,3 +5960,377 @@ def test_audi_skoda_and_edf_config_flow_and_frontend_wiring() -> None:
     cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
     js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "EDF Energy Account (Live)" in js_en
+
+
+# =============================================================================
+# 29. V0.8.0-BETA.23: HA ENERGY DASHBOARD SENSORS & VERIFIED SAVINGS LEDGER
+# =============================================================================
+
+
+def test_ha_energy_dashboard_battery_power_standard_polarity_and_daily_integrators(
+    fake_hass: Any,
+) -> None:
+    """GridIQ exposes HA Energy Dashboard sensors with Standard battery polarity (+discharge/-charge) & clean integration."""
+    from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_GENERIC,
+    )
+    from custom_components.gridiq.sensor import SENSORS, GridIQSensor
+
+    by_key = {d.key: d for d in SENSORS}
+    for energy_key in (
+        "daily_grid_import",
+        "daily_grid_export",
+        "daily_solar_pv",
+        "daily_battery_charge",
+        "daily_battery_discharge",
+        "daily_home_consumption",
+    ):
+        assert energy_key in by_key
+        assert by_key[energy_key].device_class == SensorDeviceClass.ENERGY
+        assert by_key[energy_key].state_class == SensorStateClass.TOTAL_INCREASING
+
+    assert by_key["battery_power"].device_class == SensorDeviceClass.POWER
+    assert by_key["solar_pv_power"].device_class == SensorDeviceClass.POWER
+
+    fake_hass.states.set("sensor.batt_soc", "50")
+    fake_hass.states.set("sensor.batt_pwr", "3000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "4200", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "1000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "2200", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+        },
+    )
+    batt_sensor = GridIQSensor(coord, by_key["battery_power"])
+    pv_sensor = GridIQSensor(coord, by_key["solar_pv_power"])
+    assert batt_sensor.native_value == -3.0
+    assert pv_sensor.native_value == 4.2
+
+    t0 = datetime.datetime(2026, 12, 18, 10, 0, 0)
+    t1 = datetime.datetime(2026, 12, 18, 10, 30, 0)
+    t2 = datetime.datetime(2026, 12, 18, 11, 0, 0)
+    coord._integrate_battery_energy_sample(t0)
+    coord._integrate_battery_energy_sample(t1)
+    assert coord.data["daily_battery_charge_kwh"] == pytest.approx(1.5, abs=0.01)
+    assert coord.data["daily_battery_discharge_kwh"] == 0.0
+
+    fake_hass.states.set("sensor.batt_pwr", "-2000", {"unit_of_measurement": "W"})
+    assert batt_sensor.native_value == 2.0
+    coord._integrate_battery_energy_sample(t2)
+    assert coord.data["daily_battery_charge_kwh"] > 1.5
+    assert coord.data["daily_battery_discharge_kwh"] > 0.0
+
+    coord._integrate_gross_home_energy_sample(t0)
+    coord._integrate_gross_home_energy_sample(t1)
+    assert coord.data["daily_home_consumption_kwh"] == pytest.approx(1.1, abs=0.01)
+
+
+def test_hindsight_oracle_score_dual_display_and_soc_normalization() -> None:
+    """Verified daily hindsight score shows both % (Grade) and £ gap to Oracle with fair SoC normalization."""
+    from custom_components.gridiq.engines.savings_ledger import (
+        compute_daily_hindsight_entry,
+    )
+
+    import_p = [7.0 if i < 11 else 28.0 for i in range(48)]
+    export_p = [15.0] * 48
+    load_48 = [0.5] * 48
+    solar_48 = [0.0] * 48
+
+    probe = compute_daily_hindsight_entry(
+        date_str="2026-12-17",
+        actual_spend_gbp=3.00,
+        actual_rebate_gbp=0.0,
+        import_kwh=24.0,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=load_48,
+        solar_48=solar_48,
+        import_p=import_p,
+        export_p=export_p,
+        start_soc_pct=20.0,
+        end_soc_pct=20.0,
+        battery_cap_kwh=20.0,
+        floor_soc_pct=15.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+    )
+    assert probe["no_battery_net_gbp"] > probe["oracle_net_gbp"] + 2.0
+    assert probe["naive_battery_net_gbp"] > probe["oracle_net_gbp"] + 2.0
+
+    near_opt_bill = probe["oracle_net_gbp"] + 0.25
+    good = compute_daily_hindsight_entry(
+        date_str="2026-12-17",
+        actual_spend_gbp=near_opt_bill,
+        actual_rebate_gbp=0.0,
+        import_kwh=25.0,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=load_48,
+        solar_48=solar_48,
+        import_p=import_p,
+        export_p=export_p,
+        start_soc_pct=20.0,
+        end_soc_pct=20.0,
+        battery_cap_kwh=20.0,
+        floor_soc_pct=15.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+    )
+    assert good["score_pct"] >= 85.0
+    assert good["grade"] in ("A", "A+")
+    assert good["regret_gbp"] == pytest.approx(0.25, abs=0.02)
+    assert "%" in good["score_display"]
+    assert "from Oracle" in good["score_display"]
+    assert good["gridiq_gain_vs_self_use_gbp"] > 2.0
+
+
+def test_hindsight_quiet_day_and_root_cause_tags() -> None:
+    """Quiet flat-rate days use absolute regret fallback, and forecast misses get accurate root-cause tags."""
+    from custom_components.gridiq.engines.savings_ledger import (
+        compute_daily_hindsight_entry,
+    )
+
+    import_p = [24.0] * 48
+    export_p = [15.0] * 48
+    load_48 = [0.2] * 48
+    solar_48 = [0.5 if 16 <= i < 36 else 0.0 for i in range(48)]
+
+    quiet = compute_daily_hindsight_entry(
+        date_str="2026-06-15",
+        actual_spend_gbp=0.65,
+        actual_rebate_gbp=0.0,
+        import_kwh=0.2,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=load_48,
+        solar_48=solar_48,
+        import_p=import_p,
+        export_p=export_p,
+        start_soc_pct=80.0,
+        end_soc_pct=80.0,
+        battery_cap_kwh=15.0,
+        floor_soc_pct=20.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+    )
+    assert quiet["scoring_basis"] == "quiet_day"
+
+    miss = compute_daily_hindsight_entry(
+        date_str="2026-10-10",
+        actual_spend_gbp=6.50,
+        actual_rebate_gbp=0.0,
+        import_kwh=22.0,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=[0.5] * 48,
+        solar_48=[0.1 if 20 <= i < 40 else 0.0 for i in range(48)],
+        import_p=[7.0 if i < 11 else 28.0 for i in range(48)],
+        export_p=[15.0] * 48,
+        start_soc_pct=20.0,
+        end_soc_pct=20.0,
+        battery_cap_kwh=20.0,
+        floor_soc_pct=15.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+        forecast_pv_kwh=12.0,
+    )
+    assert miss["reason_code"] == "solar_forecast_miss"
+    assert "Solar Forecast Miss" in miss["reason_label"]
+
+
+def test_shadow_mode_ledger_tracks_potential_without_polluting_live_average(
+    fake_hass: Any,
+) -> None:
+    """Shadow Mode days record realistic Shadow Potential (+£X.XX) and stay isolated from live 30d score average."""
+    from custom_components.gridiq.engines.savings_ledger import (
+        compute_daily_hindsight_entry,
+        get_savings_ledger_payload,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    sh_entry = compute_daily_hindsight_entry(
+        date_str="2026-12-16",
+        actual_spend_gbp=6.50,
+        actual_rebate_gbp=0.0,
+        import_kwh=24.0,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=[0.5] * 48,
+        solar_48=[0.0] * 48,
+        import_p=[7.0 if i < 11 else 28.0 for i in range(48)],
+        export_p=[15.0] * 48,
+        start_soc_pct=20.0,
+        end_soc_pct=20.0,
+        battery_cap_kwh=20.0,
+        floor_soc_pct=15.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+        operating_mode="shadow",
+    )
+    assert sh_entry["operating_mode"] == "shadow"
+    assert sh_entry["shadow_potential_gbp"] > 1.5
+    assert sh_entry["reason_code"] == "shadow_mode"
+    assert "Shadow" in sh_entry["score_display"]
+
+    coord.storage.upsert_savings_ledger_entry(sh_entry)
+    payload = get_savings_ledger_payload(coord)
+    assert payload["shadow_days_30d"] == 1
+    assert payload["live_days_30d"] == 0
+    assert payload["avg_score_30d"] is None
+    assert payload["shadow_potential_30d_gbp"] == sh_entry["shadow_potential_gbp"]
+
+
+def test_billing_midnight_rollover_automatically_records_ledger_and_updates_sensors(
+    fake_hass: Any,
+) -> None:
+    """Rolling daily_billing past midnight automatically persists yesterday into savings_ledger and updates sensors."""
+    from custom_components.gridiq.const import CONF_BATTERY_SOC, CONF_GRID_POWER
+    from custom_components.gridiq.engines.billing import (
+        empty_slot_actuals,
+        update_billing_in_memory,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "35")
+    fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+        },
+    )
+    slots = empty_slot_actuals()
+    slots[2]["import_kwh"] = 12.0
+    slots[2]["import_gbp"] = 0.84
+    slots[2]["has_data"] = True
+    coord.storage.data["daily_usage_history"]["2026-12-17"] = [0.6] * 24
+    coord.storage.data["daily_billing"] = {
+        "date": "2026-12-17",
+        "standing_charge_gbp": 0.60,
+        "import_cost_gbp": 1.80,
+        "rebate_gbp": 0.30,
+        "import_kwh": 14.4,
+        "export_kwh": 2.0,
+        "start_soc_pct": 30.0,
+        "end_soc_pct": 35.0,
+        "live_ticks": 100,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 11 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+
+    update_billing_in_memory(coord, now=datetime.datetime(2026, 12, 18, 0, 1, 0))
+    ledger = coord.storage.get_savings_ledger()
+    assert len(ledger) == 1
+    assert ledger[0]["date"] == "2026-12-17"
+    assert coord.data["yesterday_score_pct"] is not None
+    assert coord.data["yesterday_score_attrs"]["date"] == "2026-12-17"
+    assert coord.data["verified_30d_savings_attrs"]["live_days_30d"] == 1
+
+
+def test_verified_30d_tariff_watchdog_requires_14_live_days_and_10gbp_gain(
+    fake_hass: Any,
+) -> None:
+    """Tariff Switch Watchdog stays quiet under 14 days and alerts once >=14 live days show >=£10/mo savings."""
+    from custom_components.gridiq.const import CONF_ACTIVE_TARIFF_PAIRING
+    from custom_components.gridiq.engines.savings_ledger import (
+        get_savings_ledger_payload,
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_ACTIVE_TARIFF_PAIRING: "octopus_iog__outgoing_fixed"},
+    )
+    for d in range(1, 11):
+        coord.storage.upsert_savings_ledger_entry(
+            {
+                "date": f"2026-11-{d:02d}",
+                "operating_mode": "live",
+                "score_pct": 90.0,
+                "grade": "A",
+                "regret_gbp": 0.20,
+                "savings_vs_no_battery_gbp": 3.0,
+                "gridiq_gain_vs_self_use_gbp": 1.5,
+                "tariff_actuals": {
+                    "octopus_iog__outgoing_fixed": {"label": "Intelligent Go + Outgoing", "net_gbp": 3.50},
+                    "edf_goelectric__export_12m": {"label": "EDF GoElectric + Export 12m", "net_gbp": 2.90},
+                },
+            }
+        )
+    wd_10 = get_savings_ledger_payload(coord)["tariff_watchdog"]
+    assert wd_10["consider_switching"] is False
+
+    for d in range(11, 16):
+        coord.storage.upsert_savings_ledger_entry(
+            {
+                "date": f"2026-11-{d:02d}",
+                "operating_mode": "live",
+                "score_pct": 90.0,
+                "grade": "A",
+                "regret_gbp": 0.20,
+                "savings_vs_no_battery_gbp": 3.0,
+                "gridiq_gain_vs_self_use_gbp": 1.5,
+                "tariff_actuals": {
+                    "octopus_iog__outgoing_fixed": {"label": "Intelligent Go + Outgoing", "net_gbp": 3.50},
+                    "edf_goelectric__export_12m": {"label": "EDF GoElectric + Export 12m", "net_gbp": 2.90},
+                },
+            }
+        )
+    wd_15 = get_savings_ledger_payload(coord)["tariff_watchdog"]
+    assert wd_15["consider_switching"] is True
+    assert wd_15["best_pairing_id"] == "edf_goelectric__export_12m"
+    assert wd_15["switch_monthly_savings_gbp"] == pytest.approx(18.0, abs=0.1)
+
+
+def test_savings_ledger_frontend_ws_and_energy_dashboard_docs_wiring() -> None:
+    """Verify gridiq/get_savings_ledger WS, Rates tab accordion UI, and HA Energy Dashboard documentation."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    root_dir = Path(__file__).resolve().parents[1]
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    guide_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+
+    assert "gridiq/get_savings_ledger" in init_txt
+    assert "gridiq/get_savings_ledger" in js_en
+    assert "_renderSavingsLedgerBody" in js_en
+    assert "Verified Savings &amp; Daily Score Ledger" in js_en
+    assert "sensor.gridiq_daily_battery_charge" in guide_txt
+    assert "sensor.gridiq_battery_power" in guide_txt

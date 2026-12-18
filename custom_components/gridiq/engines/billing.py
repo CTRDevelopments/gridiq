@@ -358,6 +358,32 @@ def _ensure_today_bucket(
             "import_kwh": round(float(billing.get("import_kwh", 0.0)), 3),
             "export_kwh": round(float(billing.get("export_kwh", 0.0)), 3),
         }
+        prev_ledger_snapshot = {
+            "date": prev_date_str,
+            "spend_gbp": prev_spend,
+            "rebate_gbp": prev_rebate,
+            "standing_charge_gbp": prev_standing,
+            "import_kwh": float(billing.get("import_kwh", 0.0)),
+            "export_kwh": float(billing.get("export_kwh", 0.0)),
+            "start_soc_pct": billing.get("start_soc_pct"),
+            "end_soc_pct": billing.get("end_soc_pct"),
+            "live_ticks": int(billing.get("live_ticks", 0)),
+            "shadow_ticks": int(billing.get("shadow_ticks", 0)),
+            "override_ticks": int(billing.get("override_ticks", 0)),
+            "active_pairing_id": billing.get("active_pairing_id"),
+            "active_pairing_label": billing.get("active_pairing_label"),
+            "forecast_load_kwh": billing.get("forecast_load_kwh"),
+            "forecast_pv_kwh": billing.get("forecast_pv_kwh"),
+            "slot_import_rates_p": list(billing.get("slot_import_rates_p") or []),
+            "slot_export_rates_p": list(billing.get("slot_export_rates_p") or []),
+            "slot_actuals": list(prev_slots) if isinstance(prev_slots, list) else [],
+            "compare_tariff_rates": dict(billing.get("compare_tariff_rates") or {}),
+        }
+        try:
+            from .savings_ledger import record_completed_day_ledger
+            record_completed_day_ledger(coordinator, prev_ledger_snapshot)
+        except Exception as err:  # pragma: no cover - defensive
+            _LOGGER.warning("GridIQ daily savings ledger rollover failed: %s", err)
 
     billing["date"] = date_str
     billing["standing_charge_gbp"] = round(standing_gbp, 4)
@@ -369,6 +395,17 @@ def _ensure_today_bucket(
     billing["offpeak_import_kwh"] = 0.0
     billing["free_import_kwh"] = 0.0
     billing["slot_actuals"] = empty_slot_actuals()
+    curr_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+    billing["start_soc_pct"] = round(curr_soc, 1) if curr_soc is not None else None
+    billing["end_soc_pct"] = billing["start_soc_pct"]
+    billing["live_ticks"] = 0
+    billing["shadow_ticks"] = 0
+    billing["override_ticks"] = 0
+    billing["forecast_load_kwh"] = None
+    billing["forecast_pv_kwh"] = None
+    billing["slot_import_rates_p"] = []
+    billing["slot_export_rates_p"] = []
+    billing["compare_tariff_rates"] = {}
 
 
 def update_billing_in_memory(
@@ -523,6 +560,57 @@ def update_billing_in_memory(
         float(slot_rec.get("import_kwh", 0.0)),
         float(slot_rec.get("export_kwh", 0.0)),
     )
+
+    # Track daily SoC endpoints, operating mode, actual slot rates & comparison tariffs for midnight ledger
+    live_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+    if live_soc is not None:
+        if billing.get("start_soc_pct") is None:
+            billing["start_soc_pct"] = round(live_soc, 1)
+        billing["end_soc_pct"] = round(live_soc, 1)
+    billing["active_pairing_id"] = _resolve_active_pairing_id(coordinator)
+    billing["active_pairing_label"] = pairing_label
+    from .load_forecaster import get_shadow_mode_status
+    if get_shadow_mode_status(coordinator, now=now)["active"]:
+        billing["shadow_ticks"] = int(billing.get("shadow_ticks", 0)) + 1
+    elif (
+        str(coordinator.controls.get("ess_mode", "Auto")) != "Auto"
+        or not bool(coordinator.controls.get("dispatcher_enable", True))
+        or bool((coordinator.storage.get_plan_override() or {}).get("preset"))
+    ):
+        billing["override_ticks"] = int(billing.get("override_ticks", 0)) + 1
+    else:
+        billing["live_ticks"] = int(billing.get("live_ticks", 0)) + 1
+    imp_arr = billing.get("slot_import_rates_p")
+    if not isinstance(imp_arr, list) or len(imp_arr) != 48:
+        imp_arr = [round(new_import_rate * 100.0, 2)] * 48
+        billing["slot_import_rates_p"] = imp_arr
+    exp_arr = billing.get("slot_export_rates_p")
+    if not isinstance(exp_arr, list) or len(exp_arr) != 48:
+        exp_arr = [round(new_export_rate * 100.0, 2)] * 48
+        billing["slot_export_rates_p"] = exp_arr
+    imp_arr[slot_idx] = round(new_import_rate * 100.0, 2)
+    exp_arr[slot_idx] = round(new_export_rate * 100.0, 2)
+    t_plans = coordinator.data.get("tariff_plans")
+    if isinstance(t_plans, dict):
+        cmp_map = billing.setdefault("compare_tariff_rates", {})
+        for pid, pdata in t_plans.items():
+            if not isinstance(pdata, dict):
+                continue
+            p_imp = pdata.get("import_p") or pdata.get("today_import_p")
+            p_exp = pdata.get("export_p") or pdata.get("today_export_p")
+            if isinstance(p_imp, list) and len(p_imp) >= 48 and isinstance(p_exp, list) and len(p_exp) >= 48:
+                cmp_map[str(pid)] = {
+                    "label": str(pdata.get("label") or pid),
+                    "import_p": [float(x) for x in p_imp[:48]],
+                    "export_p": [float(x) for x in p_exp[:48]],
+                    "standing_p": float(pdata.get("standing_charge_p", standing_gbp * 100.0)),
+                }
+    if billing.get("forecast_pv_kwh") is None:
+        sim_attrs = coordinator.data.get("simulator_attrs") or {}
+        if sim_attrs.get("today_solar_kwh") is not None:
+            billing["forecast_pv_kwh"] = round(float(sim_attrs["today_solar_kwh"]), 2)
+        if sim_attrs.get("today_load_kwh") is not None:
+            billing["forecast_load_kwh"] = round(float(sim_attrs["today_load_kwh"]), 2)
 
     total_spend_gbp = float(billing.get("import_cost_gbp", 0.0)) + standing_gbp
     total_rebate_gbp = float(billing.get("rebate_gbp", 0.0))

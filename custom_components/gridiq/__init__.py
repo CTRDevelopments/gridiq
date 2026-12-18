@@ -121,6 +121,7 @@ from .engines.flexibility import (
     get_flexibility_payload,
 )
 from .engines.load_forecaster import get_load_learning_payload, get_shadow_mode_status
+from .engines.savings_ledger import get_savings_ledger_payload
 from .engines.solar_damping import get_solar_damping_payload
 from .engines.annual_simulator import (
     async_delete_annual_run,
@@ -237,6 +238,8 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "daily_electricity_spend": "actual_spend_today",
     "daily_electricity_rebate": "actual_rebate_today",
     "daily_net_electricity_cost": "net_cost_today",
+    "yesterday_optimization_score": "yesterday_score",
+    "verified_30d_savings": "verified_30d_savings",
     "active_target_temperature": "active_target_temp",
     "predicted_heatpump_load": "predicted_hp",
     "predicted_hp_off_peak_usage": "hp_offpeak_usage",
@@ -716,6 +719,7 @@ def _ws_get_config(
             "annual_state": get_annual_state(coordinator),
             "plan_override": get_plan_override_payload(coordinator),
             "shadow_mode": get_shadow_mode_status(coordinator),
+            "savings_ledger": get_savings_ledger_payload(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -971,6 +975,27 @@ async def _ws_delete_annual_run(
         return
     runs = await async_delete_annual_run(coordinator, str(msg["run_id"]))
     connection.send_result(msg["id"], {"saved_runs": runs})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_savings_ledger",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_savings_ledger(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return Verified Daily Savings, End-of-Day Hindsight Score & 30-Day Tariff Watchdog."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    payload = get_savings_ledger_payload(coordinator)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.websocket_command(
@@ -1476,6 +1501,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/set_plan_override", _ws_set_plan_override),
         ("gridiq/clear_plan_override", _ws_clear_plan_override),
         ("gridiq/set_shadow_mode", _ws_set_shadow_mode),
+        ("gridiq/get_savings_ledger", _ws_get_savings_ledger),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),

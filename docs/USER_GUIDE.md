@@ -151,6 +151,13 @@ The **Rates** tab displays your active tariff pairing selector, DNO region badge
 
 ![GridIQ Rates Comparison](images/rates-curve.png)
 
+#### Verified Savings & Daily Score Ledger (Rates Tab)
+Inside the **Rates** tab, expand **Verified Savings & Daily Score Ledger** to track GridIQ's verified real-world performance (`sensor.gridiq_yesterday_optimization_score` and `sensor.gridiq_verified_30d_savings`):
+- **Three SoC-Normalized Counterfactuals:** At `00:01` each night, GridIQ replays yesterday's exact actual household load, actual solar PV, and actual half-hourly rates across three baselines — **No Battery**, **Naive Self-Use Battery** (solar-only charge, zero arbitrage), and a **Perfect-Hindsight Oracle DP** — adjusting every scenario for start-vs-end battery SoC so carrying energy into tomorrow never skews the score.
+- **Dual Score & Regret Metric:** Shows both **Opportunity Capture % + Grade** (`A+`–`D`) and the exact **£ left on the table vs. Oracle** (with an automatic *"Why?"* tag highlighting *Spot On*, *Solar Forecast Miss*, *Unexpected Load Spike*, or *Manual / Timed Override*).
+- **Shadow Mode Potential:** Days completed in read-only **Shadow Mode** are tracked separately without distorting your Live averages, displaying estimated **Shadow Potential (+£X.XX)** so new users see real savings before unlocking live control.
+- **30-Day Verified Tariff Switch Watchdog:** Scores your real metered half-hourly import/export slots across your configured comparison tariffs and only flags a switch opportunity once **14+ live days** show **≥ £10/month** savings.
+
 ### 4.4 Solar Tab — 3-Tab Solar Damping & Option B 3D Sky Obstruction Map
 The **Solar** tab displays your hourly Solcast forecast, the **Solar Forecast Estimate** selector (**`Auto (Risk-Blended)`**, **`P10`**, **`P50`**, **`P90`**), and a unified 3-tab **Solar Damping & Sky Map** card:
 1. **`3D Sky Map` (Default Tab — Option B Azimuth × Elevation):**
@@ -397,6 +404,28 @@ Restricted to Home Assistant administrators with strict input validation:
   ```bash
   pytest tests/test_hardware_safety.py
   ```
+
+---
+
+## 13b. Connecting GridIQ to Home Assistant's Built-In Energy Dashboard
+
+GridIQ exposes restart-proof, brand-agnostic `kWh` (`state_class: total_increasing`) and normalized `kW` sensors for every section of **Settings → Dashboards → Energy** — eliminating the need for manual YAML `platform: integration` Riemann sum helpers or polarity-inverting templates:
+
+| HA Energy Dashboard Section | Field | GridIQ Entity | Sign / Tracking Setting |
+|---|---|---|---|
+| **Electricity Grid** | Energy imported from grid | `Daily Grid Import Energy` (`sensor.gridiq_daily_grid_import`) | — |
+| **Electricity Grid** | Energy exported to grid | `Daily Grid Export Energy` (`sensor.gridiq_daily_grid_export`) | — |
+| **Electricity Grid** | Type of power measurement | `Total Grid Power` (`sensor.gridiq_total_grid_power`) | **Standard** (`+` import / `-` export) |
+| **Electricity Grid** | Cost tracking | `Active Import Rate` (`sensor.gridiq_active_import_rate`) | **Use an entity with current price** (`£/kWh`) |
+| **Electricity Grid** | Export compensation | `Active Export Rate` (`sensor.gridiq_active_export_rate`) | **Use an entity with current price** (`£/kWh`) |
+| **Solar Panels** | Solar production energy | `Daily Solar PV Energy` (`sensor.gridiq_daily_solar_pv`) | — |
+| **Solar Panels** | Solar power (optional) | `Solar PV Power` (`sensor.gridiq_solar_pv_power`) | Standard (`≥ 0 kW`) |
+| **Home Battery Storage** | Energy going into battery | `Daily Battery Charge Energy` (`sensor.gridiq_daily_battery_charge`) | — |
+| **Home Battery Storage** | Energy coming out of battery | `Daily Battery Discharge Energy` (`sensor.gridiq_daily_battery_discharge`) | — |
+| **Home Battery Storage** | Type of power measurement | `Battery Power` (`sensor.gridiq_battery_power`) | **Standard** (`+` discharging / `-` charging — auto-normalized for all inverter brands!) |
+| **Home Consumption** *(optional)* | Whole-home meter | `Daily Home Consumption Energy` (`sensor.gridiq_daily_home_consumption`) + `Total Home Demand Power` | Standard |
+
+> **History Tip:** If your Energy Dashboard already points to older `daily_*` Utility Meter helpers, repointing each helper's `source` rather than replacing the entity ID inside **Settings → Dashboards → Energy** preserves all historical bars seamlessly.
 
 ---
 

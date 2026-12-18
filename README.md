@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-109%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-116%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
@@ -76,13 +76,19 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Up to 2 Vehicles + Guest:** Auto-discovers **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData Streamline)**, and **Generic EV** profiles with geofence away-veto, capability-aware wake/refresh (automatically disabled for read-only CarData streams), and per-vehicle target SoC & amp limits.
 - **Supplier Smart-Slot, Solar Excess & 22 kW 3-Phase Coordination:** Coordinates house battery gentle charging and holds alongside active 3-phase EVs (up to `22 kW`), dynamically modulates Solar Excess charging above your house battery buffer, enforces per-phase overload protection, and immediately cuts off unauthorized charger auto-starts outside approved windows.
 
+### Verified Daily Savings Ledger, Hindsight Oracle Score & Native HA Energy Dashboard Sensors
+- **Automated Midnight Hindsight Post-Mortem (`00:01`):** Every completed day is automatically scored against three SoC-normalized counterfactuals over your real metered load, solar, and half-hourly prices: **No Battery**, **Naive Self-Use Battery**, and a **Perfect-Hindsight 48-Slot Oracle DP**.
+- **Dual Score + £ Regret + Root-Cause Tag:** Displays both your **Opportunity Capture Score & Grade** (`A+`–`D`) and the exact **£ gap to the Perfect Oracle** (e.g. `91% (A) · £0.35 from Oracle`), paired with an automatic *"Why?"* tag (*Spot On*, *Solar Forecast Miss*, *Unexpected Load Spike*, *Manual / Timed Override*, or *Shadow Mode*).
+- **Shadow Mode Potential & 30-Day Tariff Switch Watchdog:** Read-only **Shadow Mode** days log *"Shadow Potential: +£X.XX"* so new users can see what going live would save them, while the rolling **30-Day Verified Tariff Watchdog** ranks real metered bills across your comparison tariffs and only alerts after `≥ 14` verified live days with `≥ £10/month` savings.
+- **Zero-YAML Home Assistant Energy Dashboard Support:** Exposes restart-proof `total_increasing` `kWh` sensors (`Daily Grid Import/Export`, `Daily Solar PV`, `Daily Battery Charge/Discharge`, `Daily Home Consumption`), normalized live power sensors (including `Battery Power` in Home Assistant's **Standard** `+discharging / -charging` sign convention), and live `£/kWh` import/export rates — no manual Riemann sum templates required.
+
 ### Hardware Safety, Collapsible Controls & Crash-Proof Persistence
 - **Zero Brand Logic in Core Engines:** All hardware differences live behind dynamic `InverterCapabilities` (`effective_capabilities(config)`), automatically disabling optional features when a hardware integration does not expose those telemetry streams.
 - **Two-Step Inline Confirmation:** High-risk **System Control Mode** changes (`Auto`, `Charge`, `Export`, `Stop`), direct **Hardware Overrides** (`Inverter Grid Mode`, `Battery Min SoC`), and What-If / Playbook strategy promotions require an explicit inline confirmation tap.
 - **Crash-Proof Control Persistence:** Every dashboard switch, slider, and dropdown persists directly in GridIQ's `.storage/gridiq_data` (`persisted_controls`)—completely immune to Home Assistant `core.restore_state` resets after a failed setup or reload.
 - **Non-Destructive Baselines & Verified Restores:** Minimum SoC is never written until the pre-existing reserve is read and saved; `Stop`, reloads, and removals only restore fields GridIQ actually modified and never overwrite manual storm-prep reserves or VE.Bus Off states.
 - **Shadow Mode (Selectable & Auto-Enforced 7-Day Learning Guard):** Automatically keeps brand-new installs in read-only **Shadow Mode** (zero inverter writes, full 48h DP planning, Agenda & live *"would command"* previews) until **7 completed days** of weekday/weekend home usage history are learned (with an optional 2-step **Go Live Early** override for experienced users or seeded profiles), and can be toggled on/off anytime from **Controls → Master Control** or `switch.gridiq_shadow_mode`.
-- **Automated Safety Regression Suite:** Backed by **109 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **116 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 

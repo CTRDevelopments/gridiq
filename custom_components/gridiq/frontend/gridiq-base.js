@@ -38,6 +38,8 @@ export const GRIDIQ_DEFAULTS = {
     actual_spend_today: '',
     actual_rebate_today: '',
     net_cost_today: '',
+    yesterday_score: '',
+    verified_30d_savings: '',
     active_import_rate: '',
     active_export_rate: '',
 

@@ -132,6 +132,14 @@ def _default_data() -> dict[str, Any]:
         "tau_runs": [],
         "solar_gain_runs": [],
         "daily_billing": {},
+        # Verified Daily Savings & End-of-Day Hindsight Score Ledger (rolling 365 days)
+        "savings_ledger": [],
+        # Native HA Energy Dashboard daily battery & whole-home kWh integrators
+        "battery_energy_date": "",
+        "today_battery_charge_kwh": 0.0,
+        "today_battery_discharge_kwh": 0.0,
+        "home_energy_date": "",
+        "today_gross_home_kwh": 0.0,
         # Rolling 35-day 48-slot metered grid import/export history for Octopus baselines
         "flex_baseline_history": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -213,6 +221,8 @@ class GridIQStorage:
         if not isinstance(defaults.get("active_plan_override"), dict):
             defaults["active_plan_override"] = {}
         defaults["shadow_mode_bypass_min_days"] = bool(defaults.get("shadow_mode_bypass_min_days", False))
+        if not isinstance(defaults.get("savings_ledger"), list):
+            defaults["savings_ledger"] = []
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -905,3 +915,33 @@ class GridIQStorage:
             "baseline_net_kwh": round(total_imp - total_exp, 3),
             "per_slot_net_kwh": per_slot_net,
         }
+
+    # -------------------------------------------------------------------------
+    # VERIFIED DAILY SAVINGS & HINDSIGHT SCORE LEDGER (ROLLING 365 DAYS)
+    # -------------------------------------------------------------------------
+    def get_savings_ledger(self) -> list[dict[str, Any]]:
+        """Return persisted daily savings & hindsight score records sorted ascending by date."""
+        raw = self.data.get("savings_ledger")
+        if not isinstance(raw, list):
+            raw = []
+            self.data["savings_ledger"] = raw
+        return raw
+
+    def upsert_savings_ledger_entry(
+        self, entry: dict[str, Any], *, max_days: int = 365
+    ) -> list[dict[str, Any]]:
+        """Insert or update a completed day's hindsight ledger entry, deduplicated by date."""
+        date_str = str(entry.get("date") or "").strip()
+        if not date_str:
+            return self.get_savings_ledger()
+        ledger = [
+            rec
+            for rec in self.get_savings_ledger()
+            if isinstance(rec, dict) and str(rec.get("date") or "") != date_str
+        ]
+        ledger.append(dict(entry))
+        ledger.sort(key=lambda r: str(r.get("date") or ""))
+        if len(ledger) > max_days:
+            ledger = ledger[-max_days:]
+        self.data["savings_ledger"] = ledger
+        return ledger

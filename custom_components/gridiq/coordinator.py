@@ -312,6 +312,23 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         else:
             init_pv_today_kwh = 0.0
 
+        if self.storage.data.get("battery_energy_date") == today_str:
+            init_batt_chg_kwh = float(self.storage.data.get("today_battery_charge_kwh", 0.0))
+            init_batt_dis_kwh = float(self.storage.data.get("today_battery_discharge_kwh", 0.0))
+        else:
+            self.storage.data["battery_energy_date"] = today_str
+            self.storage.data["today_battery_charge_kwh"] = 0.0
+            self.storage.data["today_battery_discharge_kwh"] = 0.0
+            init_batt_chg_kwh = 0.0
+            init_batt_dis_kwh = 0.0
+
+        if self.storage.data.get("home_energy_date") == today_str:
+            init_gross_home_kwh = float(self.storage.data.get("today_gross_home_kwh", 0.0))
+        else:
+            self.storage.data["home_energy_date"] = today_str
+            self.storage.data["today_gross_home_kwh"] = 0.0
+            init_gross_home_kwh = 0.0
+
         # Live values of native switch, number, and select controls
         self.controls: dict[str, Any] = {
             "dispatcher_enable": init_dispatcher_enable,
@@ -406,6 +423,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_usage_sample_ts: datetime.datetime | None = None
         self._last_grid_energy_ts: datetime.datetime | None = None
         self._last_grid_energy_kw: float | None = None
+        self._last_batt_energy_ts: datetime.datetime | None = None
+        self._last_batt_energy_kw: float | None = None
+        self._last_home_energy_ts: datetime.datetime | None = None
+        self._last_home_energy_kw: float | None = None
         self._last_pv_energy_ts: datetime.datetime | None = None
         self._last_pv_energy_kw: float | None = None
         self._last_billing_power_ts: datetime.datetime | None = None
@@ -478,9 +499,19 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             },
             "total_home_power_kw": 0.0,
             "total_grid_power_kw": 0.0,
+            "battery_power_ha_kw": 0.0,
+            "solar_pv_power_kw": 0.0,
             "daily_grid_import_kwh": round(init_grid_imp_kwh, 3),
             "daily_grid_export_kwh": round(init_grid_exp_kwh, 3),
             "daily_pv_today_kwh": round(init_pv_today_kwh, 3),
+            "daily_battery_charge_kwh": round(init_batt_chg_kwh, 3),
+            "daily_battery_discharge_kwh": round(init_batt_dis_kwh, 3),
+            "daily_home_consumption_kwh": round(init_gross_home_kwh, 3),
+            "yesterday_score_pct": None,
+            "yesterday_score_attrs": {},
+            "verified_30d_savings_gbp": 0.0,
+            "verified_30d_savings_attrs": {},
+            "savings_ledger": None,
             "learned_battery_capacity_kwh": init_learned_cap,
             "learned_battery_capacity_attrs": {
                 "samples_count": int(batt_learn.get("capacity_samples_count", 0))
@@ -536,6 +567,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "active_plan_override": None,
             "shadow_mode": None,
         }
+        try:
+            from .engines.savings_ledger import publish_ledger_sensor_state
+            publish_ledger_sensor_state(self)
+        except Exception:
+            pass
 
         # Warn-only adapter conflict & one-way write-verification monitor
         self.conflict_monitor = AdapterConflictMonitor(self)
@@ -689,6 +725,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             inv_tel = read_inverter_telemetry(self)
             self.data["total_home_power_kw"] = round(inv_tel.home_power_kw, 3)
             self.data["total_grid_power_kw"] = round(inv_tel.grid_power_kw, 3)
+            ha_batt_kw = round(-inv_tel.battery_power_kw, 3)
+            self.data["battery_power_ha_kw"] = 0.0 if ha_batt_kw == 0.0 else ha_batt_kw
+            self.data["solar_pv_power_kw"] = round(max(0.0, inv_tel.pv_power_kw), 3)
             if conf_key == CONF_HOME_POWER:
                 return inv_tel.home_power_kw
             if conf_key == CONF_GRID_POWER:
@@ -822,6 +861,90 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.storage.data["today_grid_export_kwh"] = round(exp_kwh, 5)
         self.data["daily_grid_import_kwh"] = round(imp_kwh, 3)
         self.data["daily_grid_export_kwh"] = round(exp_kwh, 3)
+
+    def _integrate_battery_energy_sample(self, now: datetime.datetime | None = None) -> None:
+        """Integrate battery power (+charging / -discharging) into daily charge & discharge kWh."""
+        if now is None:
+            now = dt_util.now().replace(tzinfo=None)
+        today_str = now.strftime("%Y-%m-%d")
+        curr_kw = self.get_power_kw(CONF_BATTERY_POWER, 0.0)
+
+        if self.storage.data.get("battery_energy_date") != today_str:
+            self.storage.data["battery_energy_date"] = today_str
+            self.storage.data["today_battery_charge_kwh"] = 0.0
+            self.storage.data["today_battery_discharge_kwh"] = 0.0
+            self._last_batt_energy_ts = now
+            self._last_batt_energy_kw = curr_kw
+            self.data["daily_battery_charge_kwh"] = 0.0
+            self.data["daily_battery_discharge_kwh"] = 0.0
+            return
+
+        if self._last_batt_energy_ts is None or self._last_batt_energy_kw is None:
+            self._last_batt_energy_ts = now
+            self._last_batt_energy_kw = curr_kw
+            return
+
+        elapsed_hrs = max(
+            0.0, min(0.5, (now - self._last_batt_energy_ts).total_seconds() / 3600.0)
+        )
+        p0 = float(self._last_batt_energy_kw)
+        p1 = float(curr_kw)
+        self._last_batt_energy_ts = now
+        self._last_batt_energy_kw = p1
+
+        chg_delta = 0.0
+        dis_delta = 0.0
+        if elapsed_hrs > 0.0:
+            if p0 >= 0.0 and p1 >= 0.0:
+                chg_delta = 0.5 * (p0 + p1) * elapsed_hrs
+            elif p0 <= 0.0 and p1 <= 0.0:
+                dis_delta = 0.5 * (abs(p0) + abs(p1)) * elapsed_hrs
+            else:
+                t_zero = abs(p0) / (abs(p0) + abs(p1))
+                if p0 > 0.0:
+                    chg_delta = 0.5 * p0 * (elapsed_hrs * t_zero)
+                    dis_delta = 0.5 * abs(p1) * (elapsed_hrs * (1.0 - t_zero))
+                else:
+                    dis_delta = 0.5 * abs(p0) * (elapsed_hrs * t_zero)
+                    chg_delta = 0.5 * p1 * (elapsed_hrs * (1.0 - t_zero))
+
+        chg_kwh = float(self.storage.data.get("today_battery_charge_kwh", 0.0)) + chg_delta
+        dis_kwh = float(self.storage.data.get("today_battery_discharge_kwh", 0.0)) + dis_delta
+        self.storage.data["today_battery_charge_kwh"] = round(chg_kwh, 5)
+        self.storage.data["today_battery_discharge_kwh"] = round(dis_kwh, 5)
+        self.data["daily_battery_charge_kwh"] = round(chg_kwh, 3)
+        self.data["daily_battery_discharge_kwh"] = round(dis_kwh, 3)
+
+    def _integrate_gross_home_energy_sample(self, now: datetime.datetime | None = None) -> None:
+        """Integrate whole-home gross demand power into HA Energy Dashboard daily kWh."""
+        if now is None:
+            now = dt_util.now().replace(tzinfo=None)
+        today_str = now.strftime("%Y-%m-%d")
+        curr_kw = max(0.0, self.get_power_kw(CONF_HOME_POWER, 0.0))
+
+        if self.storage.data.get("home_energy_date") != today_str:
+            self.storage.data["home_energy_date"] = today_str
+            self.storage.data["today_gross_home_kwh"] = 0.0
+            self._last_home_energy_ts = now
+            self._last_home_energy_kw = curr_kw
+            self.data["daily_home_consumption_kwh"] = 0.0
+            return
+
+        if self._last_home_energy_ts is None or self._last_home_energy_kw is None:
+            self._last_home_energy_ts = now
+            self._last_home_energy_kw = curr_kw
+            return
+
+        elapsed_hrs = max(
+            0.0, min(0.5, (now - self._last_home_energy_ts).total_seconds() / 3600.0)
+        )
+        avg_kw = 0.5 * (float(self._last_home_energy_kw) + curr_kw)
+        self._last_home_energy_ts = now
+        self._last_home_energy_kw = curr_kw
+
+        home_kwh = float(self.storage.data.get("today_gross_home_kwh", 0.0)) + (avg_kw * elapsed_hrs)
+        self.storage.data["today_gross_home_kwh"] = round(home_kwh, 5)
+        self.data["daily_home_consumption_kwh"] = round(home_kwh, 3)
 
     def get_str(self, conf_key: str, default: str = "") -> str:
         """Safely read a mapped entity's state string."""
@@ -1892,6 +2015,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _async_midnight_cycle(self) -> None:
         self._integrate_pv_energy_sample()
+        self._integrate_battery_energy_sample()
+        self._integrate_gross_home_energy_sample()
         self.conflict_monitor._publish_summary()
         await self.async_refresh_tariffs(force=True)
         await self.async_update_billing()
@@ -1956,6 +2081,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now = dt_util.now().replace(tzinfo=None)
         self._integrate_grid_energy_sample()
         self._integrate_pv_energy_sample()
+        self._integrate_battery_energy_sample(now)
+        self._integrate_gross_home_energy_sample(now)
 
         curr_soc = self.get_float_or_none(CONF_BATTERY_SOC)
         if curr_soc is not None and curr_soc >= 99.5:
@@ -2134,6 +2261,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Update live import/export rates and integrate daily spend, rebate, and net cost."""
         async with self._billing_lock:
             self._integrate_grid_energy_sample()
+            self._integrate_battery_energy_sample()
+            self._integrate_gross_home_energy_sample()
             try:
                 from .engines.billing import async_update_daily_billing
 
