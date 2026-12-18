@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.24"
+VERSION = "0.8.0-beta.25"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -17,6 +17,7 @@ INVERTER_BACKEND_VICTRON_GX = "victron_gx"
 INVERTER_BACKEND_MODBUS = "victron_modbus"
 INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
 INVERTER_BACKEND_GOODWE = "goodwe"
+INVERTER_BACKEND_SIGENERGY = "sigenergy"
 INVERTER_BACKEND_GENERIC = "generic_manual"
 
 # SolaX Modbus Control Mechanisms
@@ -30,8 +31,14 @@ GOODWE_CTRL_AUTO = "auto"
 GOODWE_CTRL_EMS = "ems"
 GOODWE_CTRL_ECO = "eco_mode"
 
+# Sigenergy SigenStor Local Modbus (TypQxQ/Sigenergy-Local-Modbus, domain `sigen`)
+CONF_SIGEN_REMOTE_EMS_SWITCH = "sigen_remote_ems_switch"
+CONF_SIGEN_EMS_MODE_ENTITY = "sigen_ems_mode_entity"
+CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY = "sigen_charge_cutoff_soc_entity"
+
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
+EV_BACKEND_OHME = "ohme"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 

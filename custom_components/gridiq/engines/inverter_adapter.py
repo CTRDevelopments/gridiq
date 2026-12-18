@@ -104,6 +104,9 @@ from ..const import (
     CONF_SMART_SLOT_SENSOR,
     CONF_SMART_CHARGE_SWITCH,
     CONF_MIN_SOC_ENTITY,
+    CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+    CONF_SIGEN_EMS_MODE_ENTITY,
+    CONF_SIGEN_REMOTE_EMS_SWITCH,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -111,9 +114,11 @@ from ..const import (
     CONF_SOLAX_RC_POWER_ENTITY,
     CONF_STANDING_CHARGE_SENSOR,
     CONF_WORK_MODE_ENTITY,
+    EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     GOODWE_CTRL_EMS,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     SOLAX_CTRL_MODE1,
@@ -484,6 +489,61 @@ def _pre_record_solax_intent(
 
 
 
+
+def _pre_record_sigenergy_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected Sigenergy Remote EMS writes for the conflict monitor."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+    mode_eid = str(cfg.get(CONF_SIGEN_EMS_MODE_ENTITY) or "").strip()
+
+    if intent_key != "safe_park" and cfg.get(CONF_SIGEN_REMOTE_EMS_SWITCH):
+        _record_expected_write(
+            coordinator, CONF_SIGEN_REMOTE_EMS_SWITCH, True, adapter="inverter"
+        )
+    if mode_eid and hasattr(adapter, "resolve_ems_option"):
+        opt = (
+            intent.restore_work_mode
+            if intent_key == "safe_park" and intent.restore_work_mode
+            else adapter.resolve_ems_option(hass, cfg, mode_eid, intent.intent)
+        )
+        if opt:
+            _record_expected_write(
+                coordinator, CONF_SIGEN_EMS_MODE_ENTITY, opt, adapter="inverter"
+            )
+    if intent_key in ("hold_battery", "hold") and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+        _record_expected_write(
+            coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter"
+        )
+    elif intent_key in ("force_charge", "charge") and target_kw is not None and target_kw > 0.0:
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
+            val = adapter._convert_kw_to_entity_units(
+                hass, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+            )
+            _record_expected_write(
+                coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter"
+            )
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge") and target_kw is not None and target_kw > 0.0:
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
+            val = adapter._convert_kw_to_entity_units(
+                hass, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+            )
+            _record_expected_write(
+                coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter"
+            )
+    if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+        clamped = float(max(0.0, min(95.0, float(min_soc_val))))
+        _record_expected_write(
+            coordinator, CONF_MIN_SOC_ENTITY, clamped, adapter="inverter"
+        )
+
+
 def _pre_record_goodwe_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
@@ -631,6 +691,12 @@ def _pre_record_inverter_intent(
 
     if adapter_id == INVERTER_BACKEND_GOODWE:
         _pre_record_goodwe_intent(
+            coordinator, adapter, intent, intent_key, target_kw, min_soc_val
+        )
+        return
+
+    if adapter_id == INVERTER_BACKEND_SIGENERGY:
+        _pre_record_sigenergy_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return

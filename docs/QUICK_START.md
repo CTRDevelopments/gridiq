@@ -16,11 +16,12 @@ Make sure you already have these working in Home Assistant:
    * **Victron GX / Cerbo** (`victron_gx` / `victron_mqtt`) — *Zero-Touch*
    * **SolaX / Solis / Growatt / Sofar** (`solax_modbus`) — *Zero-Touch*
    * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Zero-Touch*
-   * **Other brands (Sigenergy, GivEnergy, FoxESS, Sunsynk, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
+   * **Sigenergy SigenStor** (`Sigenergy ESS` / `TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`) — *Zero-Touch* *(start with Read-Only Mode ON during your 7-day Shadow Mode trial!)*
+   * **Other brands (GivEnergy, FoxESS, Sunsynk, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
 3. **Optional (Recommended):**
    * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.
    * **Octopus Energy (`BottlecapDave`)** or **EDF Energy UK (`stevekirtley/HomeAssistant-EDFEnergy`)** — optional; GridIQ already fetches UK regional tariff rates automatically from your postcode with **no API key needed**, and auto-discovers your account sensors if either integration is installed.
-   * **EV & Charger (Optional):** Zero-touch vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
+   * **EV & Charger (Optional):** Zero-touch charger support for **Victron EVCS** and **Ohme (Home Pro / Home / Go / ePod via Core HA Ohme)**, plus zero-touch vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
 
 ---
 

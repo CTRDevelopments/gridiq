@@ -6738,3 +6738,363 @@ def test_edf_power_perks_and_event_alerts_frontend_ws_and_docs_wiring() -> None:
     assert "QUICK_START.md" in guide_txt
     assert "EDF Power Perks" in readme_txt
     assert "EDF Energy Power Perks" in guide_txt
+
+
+# =============================================================================
+# 31. V0.8.0-BETA.25: ZERO-TOUCH OHME EV CHARGER & SIGENERGY SIGENSTOR ADAPTERS
+# =============================================================================
+
+
+def test_ohme_charger_adapter_discovery_and_status_parsing(fake_hass: Any) -> None:
+    """Ohme adapter auto-discovers Core HA `ohme` entities, sets single-phase & parses all Core statuses."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import ChargerState
+    from custom_components.gridiq.adapters.registry import (
+        get_charger_adapter,
+        get_charger_select_options,
+    )
+    from custom_components.gridiq.const import (
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_PHASE_MODE,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_OHME,
+        PHASE_SINGLE,
+    )
+
+    assert EV_BACKEND_OHME in [o["value"] for o in get_charger_select_options()]
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    ohme_entities = [
+        ("sensor.ohme_home_pro_power", "7.2", {"device_class": "power", "unit_of_measurement": "kW"}),
+        ("sensor.ohme_home_pro_status", "Charging", {}),
+        ("select.ohme_home_pro_charge_mode", "Max charge", {"options": ["Smart charge", "Max charge", "Paused"]}),
+        ("select.ohme_home_pro_vehicle", "Skoda Enyaq", {"options": ["Skoda Enyaq"]}),
+        ("switch.ohme_home_pro_lock_buttons", "off", {}),
+    ]
+    for eid, val, attrs in ohme_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="ohme",
+            device_id="ohme_pro_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    adapter = get_charger_adapter(EV_BACKEND_OHME)
+    assert adapter.capabilities.supports_current_modulation is False
+    assert adapter.capabilities.supports_three_phase is False
+    assert adapter.is_available(fake_hass) is True
+
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_EV_POWER] == "sensor.ohme_home_pro_power"
+    assert disc[CONF_EV_STATUS_ENTITY] == "sensor.ohme_home_pro_status"
+    assert disc[CONF_EV_MODE_ENTITY] == "select.ohme_home_pro_charge_mode"
+    assert disc[CONF_EV_PHASE_MODE] == PHASE_SINGLE
+
+    assert adapter._parse_status("Unplugged", 0.0, disc) == (ChargerState.DISCONNECTED, False, False)
+    assert adapter._parse_status("Pending approval", 0.0, disc) == (ChargerState.CONNECTED_IDLE, True, False)
+    assert adapter._parse_status("Plugged in", 0.0, disc) == (ChargerState.CONNECTED_IDLE, True, False)
+    assert adapter._parse_status("Charging", 7.2, disc) == (ChargerState.CHARGING, True, True)
+    assert adapter._parse_status("Finished charging", 0.0, disc) == (ChargerState.CHARGED, True, False)
+
+
+@pytest.mark.asyncio
+async def test_ohme_charger_start_stop_and_unplugged_unavailable_guard(fake_hass: Any) -> None:
+    """Ohme START selects Max charge, STOP selects Paused, and unavailable select (unplugged) fails cleanly."""
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType
+    from custom_components.gridiq.adapters.registry import get_charger_adapter
+    from custom_components.gridiq.const import CONF_EV_MODE_ENTITY, EV_BACKEND_OHME
+
+    adapter = get_charger_adapter(EV_BACKEND_OHME)
+    cfg = {CONF_EV_MODE_ENTITY: "select.ohme_home_pro_charge_mode"}
+
+    fake_hass.states.set("select.ohme_home_pro_charge_mode", "unavailable", {"options": ["Smart charge", "Max charge", "Paused"]})
+    out_unp = await adapter.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.START, target_amps=32))
+    assert out_unp.applied is False
+    assert out_unp.reason_code == "ohme_unplugged_unavailable"
+    assert fake_hass.services.calls == []
+
+    fake_hass.states.set("select.ohme_home_pro_charge_mode", "Paused", {"options": ["Smart charge", "Max charge", "Paused"]})
+    out_start = await adapter.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.START, target_amps=32))
+    assert out_start.applied is True
+    assert fake_hass.services.calls[-1] == ("select", "select_option", {"entity_id": "select.ohme_home_pro_charge_mode", "option": "Max charge"})
+
+    fake_hass.states.set("select.ohme_home_pro_charge_mode", "Max charge", {"options": ["Smart charge", "Max charge", "Paused"]})
+    out_stop = await adapter.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert out_stop.applied is True
+    assert fake_hass.services.calls[-1] == ("select", "select_option", {"entity_id": "select.ohme_home_pro_charge_mode", "option": "Paused"})
+
+    out_cur = await adapter.async_execute_intent(fake_hass, cfg, ChargerIntent(intent=ChargerIntentType.SET_CURRENT, target_amps=16))
+    assert out_cur.applied is True
+    assert out_cur.reason_code == "ohme_fixed_rate"
+
+
+def test_sigenergy_adapter_zero_touch_discovery_and_polarity(fake_hass: Any) -> None:
+    """Sigenergy adapter discovers plant telemetry, daily energy & Remote EMS controls with native sign polarity."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import (
+        get_inverter_adapter,
+        get_inverter_select_options,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_GRID_EXPORT_DAILY,
+        CONF_GRID_IMPORT_DAILY,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_INVERT_GRID_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_DAILY,
+        CONF_PV_POWER,
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    assert INVERTER_BACKEND_SIGENERGY in [o["value"] for o in get_inverter_select_options()]
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    sigen_entities = [
+        ("sensor.sigen_plant_battery_state_of_charge", "65", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.sigen_plant_battery_power", "2.5", {"device_class": "power", "unit_of_measurement": "kW"}),
+        ("sensor.sigen_plant_pv_power", "4.1", {"device_class": "power", "unit_of_measurement": "kW"}),
+        ("sensor.sigen_plant_daily_pv_energy", "12.4", {"device_class": "energy", "unit_of_measurement": "kWh"}),
+        ("sensor.sigen_plant_grid_sensor_active_power", "-0.6", {"device_class": "power", "unit_of_measurement": "kW"}),
+        ("sensor.sigen_plant_consumed_power", "1.0", {"device_class": "power", "unit_of_measurement": "kW"}),
+        ("sensor.sigen_plant_daily_grid_import_energy", "5.2", {"device_class": "energy", "unit_of_measurement": "kWh"}),
+        ("sensor.sigen_plant_daily_grid_export_energy", "3.1", {"device_class": "energy", "unit_of_measurement": "kWh"}),
+        ("switch.sigen_plant_remote_ems_enable", "off", {}),
+        ("select.sigen_plant_remote_ems_control_mode", "Maximum Self Consumption", {"options": [
+            "Maximum Self Consumption",
+            "Command Charging (Grid First)",
+            "Command Charging (PV First)",
+            "Command Discharging (PV First)",
+            "Command Discharging (ESS First)",
+        ]}),
+        ("number.sigen_plant_ess_max_charging_limit", "5.0", {"unit_of_measurement": "kW", "min": 0, "max": 10}),
+        ("number.sigen_plant_ess_max_discharging_limit", "5.0", {"unit_of_measurement": "kW", "min": 0, "max": 10}),
+        ("number.sigen_plant_ess_discharge_cut_off_state_of_charge", "10", {"unit_of_measurement": "%", "min": 0, "max": 100}),
+        ("number.sigen_plant_ess_charge_cut_off_state_of_charge", "100", {"unit_of_measurement": "%", "min": 0, "max": 100}),
+    ]
+    for eid, val, attrs in sigen_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="sigen",
+            device_id="sigen_plant_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.sigen_plant_battery_state_of_charge"
+    assert disc[CONF_BATTERY_POWER] == "sensor.sigen_plant_battery_power"
+    assert disc[CONF_INVERT_BATTERY_POWER] is False
+    assert disc[CONF_PV_POWER] == "sensor.sigen_plant_pv_power"
+    assert disc[CONF_PV_DAILY] == "sensor.sigen_plant_daily_pv_energy"
+    assert disc[CONF_GRID_POWER] == "sensor.sigen_plant_grid_sensor_active_power"
+    assert disc[CONF_INVERT_GRID_POWER] is False
+    assert disc[CONF_HOME_POWER] == "sensor.sigen_plant_consumed_power"
+    assert disc[CONF_GRID_IMPORT_DAILY] == "sensor.sigen_plant_daily_grid_import_energy"
+    assert disc[CONF_GRID_EXPORT_DAILY] == "sensor.sigen_plant_daily_grid_export_energy"
+    assert disc[CONF_SIGEN_REMOTE_EMS_SWITCH] == "switch.sigen_plant_remote_ems_enable"
+    assert disc[CONF_SIGEN_EMS_MODE_ENTITY] == "select.sigen_plant_remote_ems_control_mode"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.sigen_plant_ess_max_charging_limit"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.sigen_plant_ess_max_discharging_limit"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.sigen_plant_ess_discharge_cut_off_state_of_charge"
+    assert disc[CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY] == "number.sigen_plant_ess_charge_cut_off_state_of_charge"
+
+
+@pytest.mark.asyncio
+async def test_sigenergy_hold_battery_never_writes_100pct_cutoff_and_zeroes_discharge_limit(
+    fake_hass: Any,
+) -> None:
+    """HOLD_BATTERY freezes discharge via max_discharging_limit=0.0 and NEVER sets discharge_cut_off=100%."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_MIN_SOC_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    fake_hass.states.set("sensor.sigen_plant_battery_state_of_charge", "60")
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set("select.sigen_plant_remote_ems_control_mode", "Command Charging (Grid First)", {
+        "options": ["Maximum Self Consumption", "Command Charging (Grid First)", "Command Discharging (ESS First)"]
+    })
+    fake_hass.states.set("number.sigen_plant_ess_max_discharging_limit", "5.0", {"unit_of_measurement": "kW", "min": 0, "max": 10})
+    fake_hass.states.set("number.sigen_plant_ess_discharge_cut_off_state_of_charge", "15", {"unit_of_measurement": "%", "min": 0, "max": 100})
+
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.sigen_plant_battery_state_of_charge",
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+        CONF_MIN_SOC_ENTITY: "number.sigen_plant_ess_discharge_cut_off_state_of_charge",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+    out = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.HOLD_BATTERY, target_soc_pct=100.0),
+    )
+    assert out.applied is True
+    assert out.reason_code == "sigen_hold"
+    assert ("select", "select_option", {"entity_id": "select.sigen_plant_remote_ems_control_mode", "option": "Maximum Self Consumption"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.sigen_plant_ess_max_discharging_limit", "value": 0.0}) in fake_hass.services.calls
+
+    soc_writes = [
+        c[2]["value"]
+        for c in fake_hass.services.calls
+        if c[0] == "number" and c[2].get("entity_id") == "number.sigen_plant_ess_discharge_cut_off_state_of_charge"
+    ]
+    assert soc_writes and all(v <= 58.0 for v in soc_writes)
+
+
+@pytest.mark.asyncio
+async def test_sigenergy_daylight_vs_night_modes_and_remote_ems_handshake(fake_hass: Any) -> None:
+    """Sigenergy enables Remote EMS first, picks PV-First in daylight & Grid/ESS-First at night."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_PV_POWER,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    opts = [
+        "Maximum Self Consumption",
+        "Command Charging (Grid First)",
+        "Command Charging (PV First)",
+        "Command Discharging (PV First)",
+        "Command Discharging (ESS First)",
+    ]
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "off")
+    fake_hass.states.set("select.sigen_plant_remote_ems_control_mode", "Maximum Self Consumption", {"options": opts})
+    fake_hass.states.set("number.sigen_plant_ess_max_charging_limit", "2.0", {"unit_of_measurement": "kW", "min": 0, "max": 10})
+    fake_hass.states.set("number.sigen_plant_ess_max_discharging_limit", "2.0", {"unit_of_measurement": "kW", "min": 0, "max": 10})
+    fake_hass.states.set("sensor.sigen_plant_pv_power", "0.0", {"unit_of_measurement": "kW"})
+
+    cfg = {
+        CONF_PV_POWER: "sensor.sigen_plant_pv_power",
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_charging_limit",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+
+    out_night = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=4.5)
+    )
+    assert out_night.applied is True
+    assert fake_hass.services.calls[0] == ("switch", "turn_on", {"entity_id": "switch.sigen_plant_remote_ems_enable"})
+    assert ("select", "select_option", {"entity_id": "select.sigen_plant_remote_ems_control_mode", "option": "Command Charging (Grid First)"}) in fake_hass.services.calls
+
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set("sensor.sigen_plant_pv_power", "3.2", {"unit_of_measurement": "kW"})
+    fake_hass.services.calls.clear()
+    out_day_exp = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=5.0)
+    )
+    assert out_day_exp.applied is True
+    assert ("select", "select_option", {"entity_id": "select.sigen_plant_remote_ems_control_mode", "option": "Command Discharging (PV First)"}) in fake_hass.services.calls
+
+
+def test_sigenergy_unset_sentinel_filter_and_readonly_shadow_graceful_fallback(
+    fake_hass: Any,
+) -> None:
+    """0xFFFFFFFF sentinel (4294967.295 kW) is sanitized to None; Read-Only SigenStor stays safely advisory."""
+    from custom_components.gridiq.adapters.inverters.sigenergy import sanitize_sigen_limit_kw
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import INVERTER_BACKEND_SIGENERGY
+
+    assert sanitize_sigen_limit_kw(4294967.295) is None
+    assert sanitize_sigen_limit_kw(-1.0) is None
+    assert sanitize_sigen_limit_kw(5.0) == 5.0
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+    caps_ro = adapter.effective_capabilities({})
+    assert caps_ro.supports_direct_export_kw is False
+    assert caps_ro.supports_direct_charge_kw is False
+    assert caps_ro.supports_hold_mode is False
+
+
+def test_sigenergy_and_ohme_config_flow_schema_and_docs_wiring() -> None:
+    """Config flow renders Sigenergy Remote EMS fields, hides manual CSV states for Ohme, and docs list both."""
+    from custom_components.gridiq.config_flow import _ev_schema, _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGER_CONNECTED_STATES,
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        EV_BACKEND_OHME,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    inv_s = _unified_inverter_schema(
+        {CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY}, is_options=True
+    )
+    inv_keys = {k.schema if hasattr(k, "schema") else k for k in inv_s.schema}
+    assert CONF_SIGEN_REMOTE_EMS_SWITCH in inv_keys
+    assert CONF_SIGEN_EMS_MODE_ENTITY in inv_keys
+
+    ev_s = _ev_schema({CONF_EV_CHARGER_BACKEND: EV_BACKEND_OHME}, is_options=True)
+    ev_keys = {k.schema if hasattr(k, "schema") else k for k in ev_s.schema}
+    assert CONF_EV_CHARGER_CONNECTED_STATES not in ev_keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    assert "Sigenergy SigenStor" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "Ohme" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "Sigenergy SigenStor" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+    assert "Ohme" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_sigenergy_self_use_restores_zeroed_discharge_limit_after_hold(
+    fake_hass: Any,
+) -> None:
+    """Returning from HOLD_BATTERY to SELF_USE restores ess_max_discharging_limit from 0 kW back to rated max."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set("select.sigen_plant_remote_ems_control_mode", "Maximum Self Consumption", {"options": ["Maximum Self Consumption"]})
+    fake_hass.states.set("number.sigen_plant_ess_max_discharging_limit", "0.0", {"unit_of_measurement": "kW", "min": 0, "max": 8.0})
+
+    cfg = {
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+    out = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SELF_USE)
+    )
+    assert out.applied is True
+    assert ("number", "set_value", {"entity_id": "number.sigen_plant_ess_max_discharging_limit", "value": 8.0}) in fake_hass.services.calls

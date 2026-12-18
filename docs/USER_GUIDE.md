@@ -53,6 +53,11 @@ Every section can be revisited at any time via **Settings → Devices & Services
 
 ![Inverter & BMS Configuration](images/setup-inverter-gx.png)
 
+- **Sigenergy SigenStor (`TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`):**
+  - Install **Sigenergy ESS** from Home Assistant Marketplace/HACS, enable Modbus TCP in the mySigen app (or via your installer), and reserve a static IP for the inverter.
+  - Leave `sigen` in **Read-Only Mode** during GridIQ's 7-day Shadow Mode trial. When ready to go live, disable Read-Only Mode in `sigen` options, enable the Remote EMS switch/select/limit entities in Home Assistant, and tick **Rediscover Inverter Entities** in GridIQ.
+  - GridIQ handles the Remote EMS enable handshake & transient `unavailable` settle window automatically, selects daylight PV-First vs. night Grid/ESS-First modes, filters Sigenergy's `0xFFFFFFFF` (`4,294,967.295 kW`) unset register sentinel, and freezes battery discharge via `ess_max_discharging_limit = 0 kW` (never setting `discharge_cut_off = 100%`, which triggers forced peak grid-charging on SigenStor firmware).
+
 ### 2.2 Tariffs, Forecasts & Grid Flexibility
 - Enter your **UK Postcode** or select your **DNO Region** (`A–P`), pick your **Active Tariff Pairing**, and select any **Comparison Pairings** to evaluate side-by-side in the 48h DP simulator.
 - Optionally map **Account Import / Export Rate sensors**, **Standing Charge**, **Intelligent Dispatching**, and **Free Energy / Octoplus Power Up Calendar** entities for exact account pricing.
@@ -83,6 +88,8 @@ Every section can be revisited at any time via **Settings → Devices & Services
 - **MINI / BMW CarData Notes:** BMW Group replaced the legacy ConnectedDrive polling API with **BMW CarData** (a live MQTT telemetry stream + 50-request/day REST fallback). GridIQ auto-discovers vehicle entities from Marketplace CarData integrations (**BavarianData** `bavariandata`, **BimmerData Streamline** `cardata` / `bmw_cardata`, plus legacy `bmw_connected_drive`) while automatically ignoring account-only hub devices (`stream_connection_status`, `api_quota`). Because CarData is strictly read-only, GridIQ disables vehicle wake commands (`supports_wake=False`), drives charging purely through your wallbox, and defaults the profile to `32 A` so `7.4 kW` single-phase MINIs are not throttled while `11 kW` 3-phase vehicles self-limit naturally.
 
 ---
+
+- **Ohme EV Charger (`ohme` — Official Core HA Integration):** Zero-touch support for **Ohme Home Pro, Home, Go, and ePod**. Auto-discovers `sensor.*_power`, `sensor.*_status`, and `select.*_charge_mode`, starting/pausing GridIQ-managed sessions via `Max charge` / `Paused` while preserving `Smart charge` when a vehicle is set to **Supplier Smart-Managed** mode (e.g. Intelligent Octopus Go).
 
 ## 3. Adding the Lovelace Dashboard Cards
 

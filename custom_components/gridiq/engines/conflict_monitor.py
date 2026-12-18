@@ -35,6 +35,9 @@ from ..const import (
     CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_MIN_SOC_ENTITY,
+    CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+    CONF_SIGEN_EMS_MODE_ENTITY,
+    CONF_SIGEN_REMOTE_EMS_SWITCH,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -97,6 +100,10 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_GOODWE_EMS_POWER_ENTITY, "inverter", "GoodWe EMS Power Limit", "number", 75.0, 35.0, "W"),
     (CONF_GOODWE_ECO_POWER_ENTITY, "inverter", "GoodWe Eco Power", "number", 2.0, 35.0, "%"),
     (CONF_GOODWE_ECO_SOC_ENTITY, "inverter", "GoodWe Eco Target SoC", "number", 2.0, 35.0, "%"),
+    # Inverter / ESS — Sigenergy SigenStor (Remote EMS)
+    (CONF_SIGEN_REMOTE_EMS_SWITCH, "inverter", "Sigenergy Remote EMS Enable", "bool", 0.0, 35.0, ""),
+    (CONF_SIGEN_EMS_MODE_ENTITY, "inverter", "Sigenergy Remote EMS Mode", "text", 0.0, 35.0, ""),
+    (CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY, "inverter", "Sigenergy Charge Cutoff SoC", "number", 2.0, 35.0, "%"),
     # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),
