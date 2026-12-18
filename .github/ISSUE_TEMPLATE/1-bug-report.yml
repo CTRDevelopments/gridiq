@@ -1,1 +1,79 @@
+name: "🐛 Bug Report"
+description: Report a bug, unexpected inverter/EV/heat pump command, or dashboard error in GridIQ.
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! For general setup help or new hardware requests, please use **[GitHub Discussions](https://github.com/CTRDevelopments/gridiq/discussions)** instead.
 
+  - type: input
+    id: gridiq_version
+    attributes:
+      label: GridIQ Version
+      description: Found in Settings → Devices & Services → GridIQ or Home Assistant Marketplace.
+      placeholder: "e.g. v0.8.0-beta.21"
+    validations:
+      required: true
+
+  - type: input
+    id: ha_version
+    attributes:
+      label: Home Assistant Version
+      placeholder: "e.g. 2026.12.0 (HAOS)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: inverter_adapter
+    attributes:
+      label: Inverter / Battery Adapter
+      options:
+        - "Victron GX / MQTT (Zero-Touch)"
+        - "SolaX Modbus (Zero-Touch)"
+        - "GoodWe — Built-In & EMS (Zero-Touch)"
+        - "Victron Direct Modbus TCP"
+        - "Generic Home Assistant Inverter (Manual / Advisory)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: shadow_mode
+    attributes:
+      label: Was Shadow Mode Active?
+      options:
+        - "No — Live Control"
+        - "Yes — Auto-Enforced (< 7 days history)"
+        - "Yes — Manually Enabled"
+        - "Not sure"
+    validations:
+      required: true
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What Happened & What Did You Expect?
+      description: Clear description of the problem, steps to reproduce, and what GridIQ actually did vs. what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Home Assistant Logs / Browser Console Errors
+      description: Paste any relevant lines from Settings → System → Logs (or F12 browser console for card errors). Please redact postcodes or API keys.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Quick Checks
+      options:
+        - label: I have hard-refreshed my browser / reset the HA Companion App frontend cache after updating.
+          required: false
+        - label: I have searched existing Issues and Discussions to make sure this isn't already reported.
+          required: true
