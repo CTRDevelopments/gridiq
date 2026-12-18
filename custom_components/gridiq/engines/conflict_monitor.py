@@ -413,7 +413,12 @@ class AdapterConflictMonitor:
                 self._expectations.pop(eid, None)
 
     def _is_adapter_guard_suppressed(self, adapter: str) -> bool:
-        """Suppress false alarms when GridIQ is intentionally paused, in Shadow Mode, or yielding control."""
+        """Suppress false alarms when GridIQ is paused, in Shadow Mode, commissioning, or yielding control."""
+        if adapter in ("inverter", "ev") and (
+            getattr(self._coordinator, "commissioning_active", False)
+            or time.monotonic() < float(getattr(self._coordinator, "_commissioning_grace_until", 0.0))
+        ):
+            return True
         controls = self._coordinator.controls
         if adapter == "inverter":
             if not controls.get("dispatcher_enable", True):
@@ -469,6 +474,9 @@ class AdapterConflictMonitor:
         if old_raw.lower() in _UNAVAILABLE_STATES and prev_valid is not None:
             if _values_match(new_raw, prev_valid, meta.kind, meta.tolerance):
                 return
+
+        if self._is_adapter_guard_suppressed(meta.adapter):
+            return
 
         exp = self._expectations.get(entity_id)
         if exp is None:

@@ -7597,3 +7597,177 @@ def test_commissioning_drift_detection_and_ws_frontend_docs_wiring(fake_hass: An
     assert "gridiq/start_commissioning" in js_ev
     assert "Charge-Only Mode" in (root_dir / "README.md").read_text(encoding="utf-8")
     assert "Charge-Only" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+
+# =============================================================================
+# 33. V0.8.0-BETA.27: CONFLICT SUPPRESSION, VICTRON ESS CHARGE PHYSICS & ACCORDION UI
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_conflict_monitor_suppresses_warnings_during_and_after_commissioning(
+    fake_hass: Any,
+) -> None:
+    """Conflict monitor stays completely silent during active commissioning AND the 20s post-restore grace window."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import async_start_commissioning
+
+    fake_hass.states.set("sensor.batt_soc", "55")
+    fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+
+    # Pre-arm an expectation as if normal dispatcher had just written 0W / 20%
+    coord.conflict_monitor.async_setup()
+    coord.conflict_monitor.record_expected_write(
+        entity_id="number.gx_sp", expected=0.0, adapter="inverter"
+    )
+    coord.conflict_monitor.record_expected_write(
+        entity_id="number.gx_min_soc", expected=20.0, adapter="inverter"
+    )
+
+    sim_state = {"sp": 0.0, "min_soc": 20.0}
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "number" and data.get("entity_id") == "number.gx_sp":
+            sim_state["sp"] = float(data["value"])
+            fake_hass.states.set("number.gx_sp", str(sim_state["sp"]), {"min": -15000, "max": 15000})
+            if sim_state["sp"] >= 1000.0:
+                fake_hass.states.set("sensor.batt_pwr", "1400", {"unit_of_measurement": "W"})
+            elif sim_state["min_soc"] >= 55.0:
+                fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+            else:
+                fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+        elif domain == "number" and data.get("entity_id") == "number.gx_min_soc":
+            sim_state["min_soc"] = float(data["value"])
+            fake_hass.states.set("number.gx_min_soc", str(sim_state["min_soc"]), {"min": 10, "max": 100})
+            if sim_state["min_soc"] >= 55.0 and sim_state["sp"] < 1000.0:
+                fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+
+    fake_hass.services.on_call = _on_call
+
+    await async_start_commissioning(coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0)
+
+    # Zero conflict warnings generated AND post-restore grace is active!
+    assert coord.conflict_monitor.get_payload()["active_count"] == 0
+    assert coord.conflict_monitor._is_adapter_guard_suppressed("inverter") is True
+
+
+@pytest.mark.asyncio
+async def test_commissioning_victron_force_charge_never_raises_min_soc_above_live_soc(
+    fake_hass: Any,
+) -> None:
+    """Victron Force Charge test pulse must NOT raise min_soc above live_soc (prevents 20 kW ESS Recharge surge)."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import async_start_commissioning
+
+    fake_hass.states.set("sensor.batt_soc", "28")
+    fake_hass.states.set("sensor.batt_pwr", "-1900", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "2000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "10", {"min": 10, "max": 100})
+
+    soc_during_charge: list[float] = []
+    sim_state = {"sp": 0.0, "min_soc": 10.0}
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "number" and data.get("entity_id") == "number.gx_sp":
+            sim_state["sp"] = float(data["value"])
+            fake_hass.states.set("number.gx_sp", str(sim_state["sp"]), {"min": -15000, "max": 15000})
+            if sim_state["sp"] >= 2500.0:
+                fake_hass.states.set("sensor.batt_pwr", "1500", {"unit_of_measurement": "W"})
+                fake_hass.states.set("sensor.grid_pwr", "3500", {"unit_of_measurement": "W"})
+            elif sim_state["min_soc"] >= 28.0:
+                fake_hass.states.set("sensor.batt_pwr", "-300", {"unit_of_measurement": "W"})
+                fake_hass.states.set("sensor.grid_pwr", "1700", {"unit_of_measurement": "W"})
+            else:
+                fake_hass.states.set("sensor.batt_pwr", "-1900", {"unit_of_measurement": "W"})
+        elif domain == "number" and data.get("entity_id") == "number.gx_min_soc":
+            sim_state["min_soc"] = float(data["value"])
+            fake_hass.states.set("number.gx_min_soc", str(sim_state["min_soc"]), {"min": 10, "max": 100})
+            if sim_state["sp"] >= 2500.0:
+                soc_during_charge.append(sim_state["min_soc"])
+            elif sim_state["min_soc"] >= 28.0:
+                fake_hass.states.set("sensor.batt_pwr", "-300", {"unit_of_measurement": "W"})
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+
+    res = await async_start_commissioning(coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0)
+    assert soc_during_charge == []  # min_soc was NEVER written while Force Charge setpoint was active!
+    card = res["commissioning"]["scorecards"]["inverter"]
+    assert card["overall"] == "verified"
+
+
+def test_beta27_collapsible_commissioning_accordion_shadow_layout_and_docs_images() -> None:
+    """Verify Commissioning uses native collapsible .ctrl-acc accordion, Shadow Banner stacks cleanly, and docs embed commissioning-scorecard.png."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    root_dir = Path(__file__).resolve().parents[1]
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    assert "wrapAcc('commissioning', 'Hardware Commissioning &amp; Scorecard'" in js_en
+    assert "flex-direction: column;" in js_en
+    assert "data-comm-toggle-card" in js_en
+    assert "docs/images/commissioning-scorecard.png" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "images/commissioning-scorecard.png" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "images/commissioning-scorecard.png" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")

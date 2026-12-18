@@ -81,6 +81,7 @@ export function registerEnergyCard(shared) {
       this._pendingGridMode = null;
       this._pendingEssMode = null;
       this._ctrlSections = {
+        commissioning: false,
         hardware: false,
         learning: false,
         load: false,
@@ -601,7 +602,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${this._commStatusMsg}|`,
       };
     }
 
@@ -1336,6 +1337,7 @@ export function registerEnergyCard(shared) {
 
 
       /* 2-Minute Hardware Commissioning Scorecard & Charge-Only Mode (v0.8.0-beta.26) */
+      .ctrl-grid-3 > .toggle-card, .ctrl-grid-3 > .ctrl-box { height: 100%; box-sizing: border-box; }
       .cm-panel {
         margin-top: 10px;
         padding: 12px 14px;
@@ -1375,27 +1377,27 @@ export function registerEnergyCard(shared) {
       /* Shadow Mode (Read-Only Learning & Paper-Trading) Banner */
       .sh-banner {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
+        flex-direction: column;
+        align-items: stretch;
         gap: 10px;
-        flex-wrap: wrap;
-        padding: 11px 13px;
+        padding: 12px 14px;
         margin-bottom: 10px;
-        border-radius: 11px;
+        border-radius: 12px;
         background: linear-gradient(135deg, rgba(124, 77, 255, 0.20), rgba(0, 188, 212, 0.12));
         border: 1px solid rgba(179, 136, 255, 0.50);
       }
-      .sh-banner-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+      .sh-banner-left { display: flex; align-items: flex-start; gap: 10px; width: 100%; min-width: 0; }
+      .sh-banner-left > div { flex: 1; min-width: 0; }
       .sh-banner-ico { font-size: 19px; flex-shrink: 0; margin-top: 1px; }
-      .sh-banner-title { font-size: 12.5px; font-weight: 700; color: #d1c4e9; }
-      .sh-banner-sub { font-size: 11px; color: rgba(255, 255, 255, 0.80); margin-top: 2px; line-height: 1.38; }
+      .sh-banner-title { font-size: 13px; font-weight: 700; color: #d1c4e9; line-height: 1.3; }
+      .sh-banner-sub { font-size: 11.5px; color: rgba(255, 255, 255, 0.82); margin-top: 3px; line-height: 1.42; word-break: normal; }
       .sh-prog-track {
         height: 5px;
         width: 100%;
-        max-width: 240px;
+        max-width: 280px;
         border-radius: 99px;
         background: rgba(255, 255, 255, 0.12);
-        margin-top: 6px;
+        margin-top: 7px;
         overflow: hidden;
       }
       .sh-prog-fill {
@@ -1403,7 +1405,7 @@ export function registerEnergyCard(shared) {
         border-radius: 99px;
         background: linear-gradient(90deg, #b388ff, #4dd0e1);
       }
-      .sh-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; }
+      .sh-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
       .sh-live-btn {
         background: rgba(105, 240, 174, 0.16);
         border: 1px solid rgba(105, 240, 174, 0.50);
@@ -6454,6 +6456,7 @@ export function registerEnergyCard(shared) {
       if (!this._hass || !this._nativeMode || this._commBusy) return;
       this._commBusy = true;
       this._commDrawerOpen = true;
+      if (this._ctrlSections) this._ctrlSections.commissioning = true;
       this._commStatusMsg = `Running 2-min ${domain === 'ev_charger' ? 'EV Charger' : 'Inverter'} self-test…`;
       this._lastWatchedSig = '';
       this._render();
@@ -6506,15 +6509,37 @@ export function registerEnergyCard(shared) {
       }
     }
 
-    _renderCommissioningPanel(compact = false) {
-      if (!this._nativeMode) return '';
+    _getCommissioningSummaryMeta() {
       const cm = this._getCommissioningState();
       const invCard = (cm.scorecards && cm.scorecards.inverter) || null;
       const evCard = (cm.scorecards && cm.scorecards.ev_charger) || null;
-      const hasEv = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.ev);
       const sess = cm.session;
       const isLiveSess = Boolean(sess && ['running', 'awaiting_confirm', 'awaiting_opt_in', 'halted_on_fail'].includes(sess.state));
+      let pillTxt = 'Not Tested Yet';
+      let pillCls = '';
+      if (isLiveSess) {
+        pillTxt = sess.state === 'halted_on_fail'
+          ? 'Test Halted — Action Needed'
+          : (sess.state === 'awaiting_confirm' || sess.state === 'awaiting_opt_in' ? 'Awaiting Confirmation' : 'Test Running…');
+        pillCls = 'warn';
+      } else if (invCard) {
+        if (invCard.drift_detected) {
+          pillTxt = invCard.drift_note || 'Hardware Changed — Re-Test';
+          pillCls = 'warn';
+        } else {
+          pillTxt = `${invCard.overall === 'verified' ? '✓ ' : (invCard.overall === 'failed' ? '✕ ' : '')}${invCard.badge || 'Tested'}`;
+          pillCls = invCard.overall === 'verified' ? 'ok' : (invCard.overall === 'failed' ? 'warn' : '');
+        }
+      }
+      if (evCard && !isLiveSess) {
+        pillTxt += ` · EV ${evCard.overall === 'verified' ? '✓' : '✕'}`;
+      }
+      return { cm, invCard, evCard, sess, isLiveSess, pillTxt, pillCls };
+    }
 
+    _renderCommissioningBody() {
+      const { invCard, evCard, sess, isLiveSess } = this._getCommissioningSummaryMeta();
+      const hasEv = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.ev);
       const badgeHtml = (card, emptyLbl) => {
         if (!card) return `<span class="cm-badge">${this._escHtml(emptyLbl)}</span>`;
         if (card.drift_detected) return `<span class="cm-badge warn">⚠ ${this._escHtml(card.drift_note || 'Hardware Changed — Re-Test Recommended')}</span>`;
@@ -6523,13 +6548,13 @@ export function registerEnergyCard(shared) {
         return `<span class="cm-badge ${cls}">${ico} ${this._escHtml(card.badge || '')}</span>`;
       };
 
-      const stepsToShow = isLiveSess
+      const activeSteps = isLiveSess
         ? (sess.steps || [])
-        : (this._commDrawerOpen && invCard && Array.isArray(invCard.steps) ? invCard.steps : []);
+        : (invCard && Array.isArray(invCard.steps) ? invCard.steps : []);
 
       const statusIco = { passed: '✓', confirmed: '✓', failed: '✕', failed_overridden: '⚠', skipped: '—', running: '⏳', awaiting_confirm: '❓', awaiting_opt_in: '⚡', pending: '○' };
-      const stepsHtml = stepsToShow.length
-        ? `<div class="cm-step-list">${stepsToShow.map((s) => `
+      const stepsHtml = activeSteps.length
+        ? `<div class="cm-step-list">${activeSteps.map((s) => `
             <div class="cm-step">
               <div class="cm-step-top">
                 <span>${statusIco[s.status] || '•'} ${this._escHtml(s.title)}</span>
@@ -6540,7 +6565,7 @@ export function registerEnergyCard(shared) {
               ${s.diagnosis ? `<div class="cm-step-diag">💡 ${this._escHtml(s.diagnosis)}</div>` : ''}
             </div>
           `).join('')}</div>`
-        : '';
+        : '<div class="cm-step-ev" style="margin-top:6px;">Runs a non-destructive 2-minute check (telemetry polarity, Min SoC, 1.5 kW charge, hold, export &amp; optional off-grid) and automatically restores your inverter baseline.</div>';
 
       let interactiveBtns = '';
       if (this._commShadowUnlockAsk) {
@@ -6581,31 +6606,44 @@ export function registerEnergyCard(shared) {
         ? `<div class="cm-actions"><button type="button" class="cm-btn green" data-comm-act="go_live_charge_only" ${this._commBusy ? 'disabled' : ''}>⚡ Go Live in Charge-Only Mode</button></div>`
         : '';
 
-      if (compact) {
-        if (!isLiveSess && !this._commShadowUnlockAsk && !this._commDrawerOpen) return '';
-        return `<div class="cm-panel"><div class="cm-head"><span class="cm-title">Hardware Commissioning Scorecard</span><div class="cm-pills">${badgeHtml(invCard, 'Not Tested Yet')}</div></div>${stepsHtml}${interactiveBtns}${chargeOnlyBridge}</div>`;
-      }
-
       return `
-        <div class="cm-panel">
-          <div class="cm-head">
-            <span class="cm-title">2-Minute Hardware Commissioning &amp; Scorecard</span>
-            <div class="cm-pills">
-              ${badgeHtml(invCard, 'Inverter: Not Tested')}
-              ${hasEv ? badgeHtml(evCard, 'EV Charger: Not Tested') : ''}
-            </div>
+        <div class="cm-head" style="margin-bottom:8px;">
+          <div class="cm-pills">
+            ${badgeHtml(invCard, 'Inverter: Not Tested')}
+            ${hasEv ? badgeHtml(evCard, 'EV Charger: Not Tested') : ''}
           </div>
-          <div class="cm-actions">
+          <div class="cm-actions" style="margin-top:0;">
             <button type="button" class="cm-btn" data-comm-start="inverter" ${this._commBusy ? 'disabled' : ''}>${this._commBusy ? 'Testing…' : 'Test Inverter (2 min)'}</button>
             ${hasEv ? `<button type="button" class="cm-btn" data-comm-start="ev_charger" ${this._commBusy ? 'disabled' : ''}>Test EV Charger</button>` : ''}
-            ${invCard ? `<button type="button" class="cm-btn" data-comm-toggle-card>${this._commDrawerOpen ? 'Hide Scorecard' : 'View Scorecard'}</button>` : ''}
           </div>
-          ${this._commStatusMsg ? `<div class="cm-step-ev" style="margin-top:6px;color:#84ffff;">${this._escHtml(this._commStatusMsg)}</div>` : ''}
-          ${stepsHtml}
-          ${interactiveBtns}
-          ${chargeOnlyBridge}
         </div>
+        ${this._commStatusMsg ? `<div class="cm-step-ev" style="margin-top:4px;color:#84ffff;">${this._escHtml(this._commStatusMsg)}</div>` : ''}
+        ${stepsHtml}
+        ${interactiveBtns}
+        ${chargeOnlyBridge}
       `;
+    }
+
+    _renderCommissioningPanel(compact = false) {
+      if (!this._nativeMode) return '';
+      const { invCard, isLiveSess, pillTxt, pillCls } = this._getCommissioningSummaryMeta();
+      if (compact) {
+        if (!isLiveSess && !this._commShadowUnlockAsk && !invCard) return '';
+        const isOpen = isLiveSess || this._commShadowUnlockAsk || Boolean(this._commDrawerOpen);
+        return `
+          <div class="ctrl-acc ${isOpen ? 'open' : ''}" style="margin-top:0;margin-bottom:10px;">
+            <button type="button" class="ctrl-acc-head" data-comm-toggle-card aria-expanded="${isOpen ? 'true' : 'false'}">
+              <div class="ctrl-acc-left">
+                <span class="ctrl-acc-title">Hardware Commissioning Scorecard</span>
+                <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(pillTxt)}</span>
+              </div>
+              <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+            </button>
+            ${isOpen ? `<div class="ctrl-acc-body">${this._renderCommissioningBody()}</div>` : ''}
+          </div>
+        `;
+      }
+      return '';
     }
 
     _renderShadowModeBanner() {
@@ -8312,8 +8350,6 @@ export function registerEnergyCard(shared) {
           </div>
         </div>
 
-        ${this._renderCommissioningPanel(false)}
-
         ${hwOverrideHtml}
 
         ${(() => {
@@ -8517,7 +8553,10 @@ export function registerEnergyCard(shared) {
             ${this._renderAdapterLogDrawer(null)}
           `;
 
+          const _cmMeta = this._getCommissioningSummaryMeta();
+          const commOpen = Boolean(cs.commissioning || _cmMeta.isLiveSess || this._commShadowUnlockAsk);
           return [
+            wrapAcc('commissioning', 'Hardware Commissioning &amp; Scorecard', _cmMeta.pillTxt, commOpen, this._renderCommissioningBody(), _cmMeta.pillCls),
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
             wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
             wrapAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),

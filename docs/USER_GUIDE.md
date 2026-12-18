@@ -372,6 +372,8 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 - **Persistent Ticked Scorecard & Drift Awareness:** Completed scorecards persist in `.storage/gridiq_data` and automatically show **`Hardware Changed — Re-Test Recommended`** if you later change adapters or remap control entities.
 - **Charge-Only Mode (`select.gridiq_control_scope`):** Switch between **`Full Control (Charge & Export)`** and **`Charge-Only (No Forced Export)`** anytime (or use the one-tap **Go Live in Charge-Only Mode** bridge on the scorecard). Charge-Only zeroes forced export inside the 48h DP optimizer, scales down overnight charging to household/heat-pump demand only, and enforces a hard dispatcher invariant downgrading any `FORCE_EXPORT` intent to `SELF_USE`.
 
+![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
+
 ---
 
 ## 11. Safety Invariants, Persistence & Baseline Protection

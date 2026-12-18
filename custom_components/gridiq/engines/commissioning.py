@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import time
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -65,8 +66,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 DEFAULT_TEST_PULSE_KW = 1.5
-DEFAULT_SETTLE_SEC = 25.0
-WATCHDOG_TIMEOUT_SEC = 45.0
+DEFAULT_SETTLE_SEC = 30.0
+WATCHDOG_TIMEOUT_SEC = 55.0
+POST_RESTORE_CONFLICT_GRACE_SEC = 20.0
 OFF_GRID_SAFE_LOAD_MAX_KW = 3.0
 OFF_GRID_SAFE_MIN_SOC_PCT = 25.0
 
@@ -359,6 +361,10 @@ async def _async_finalize_session(
     coordinator.storage.save_commissioning_scorecard(domain, card)
     await coordinator.storage.async_save()
 
+    cm_adapter = "ev" if domain == "ev_charger" else "inverter"
+    coordinator._commissioning_grace_until = time.monotonic() + POST_RESTORE_CONFLICT_GRACE_SEC
+    if hasattr(coordinator, "conflict_monitor") and coordinator.conflict_monitor is not None:
+        coordinator.conflict_monitor.clear_adapter_expectations(cm_adapter)
     coordinator._commissioning_active = False
     state_payload = get_commissioning_state(coordinator)
     coordinator.data["commissioning"] = state_payload
@@ -515,13 +521,20 @@ async def _async_run_inverter_step(
             if caps.grid_setpoint_includes_house_load
             else pulse_kw
         )
+        # CRITICAL: On Victron ESS (grid_setpoint_includes_house_load), NEVER raise min_soc above live_soc
+        # during a gentle 1.5 kW test pulse, or ESS Recharge latches at full 20 kW inverter power!
+        chg_target_soc = (
+            None
+            if caps.grid_setpoint_includes_house_load
+            else min(95.0, before.battery_soc_pct + 10.0)
+        )
         out = await adapter.async_execute_intent(
             hass,
             cfg,
             InverterIntent(
                 intent=InverterIntentType.FORCE_CHARGE,
                 target_power_kw=cmd_kw,
-                target_soc_pct=min(95.0, before.battery_soc_pct + 10.0),
+                target_soc_pct=chg_target_soc,
                 reason=f"Commissioning Force Charge pulse ({pulse_kw:.1f} kW)",
             ),
         )
@@ -532,11 +545,12 @@ async def _async_run_inverter_step(
             step["diagnosis"] = "Check that inverter write mode / Remote EMS is enabled and control entities are mapped."
             return "halted"
 
+        chg_settle = max(settle_sec, 35.0) if (not before.grid_connected and poll_interval_s > 0) else settle_sec
         elapsed = 0.0
         after = before
         batt_delta = 0.0
         grid_delta = 0.0
-        while elapsed < settle_sec:
+        while elapsed < chg_settle:
             if poll_interval_s > 0:
                 await asyncio.sleep(poll_interval_s)
             elapsed += max(poll_interval_s, 1.0)
@@ -549,6 +563,15 @@ async def _async_run_inverter_step(
                 break
 
         await _async_restore_hardware_baseline(coordinator, "inverter", sess)
+        # Give high-power inverters up to 8s to ramp back down before starting Hold / Standby
+        if poll_interval_s > 0:
+            ramp_elapsed = 0.0
+            while ramp_elapsed < 8.0:
+                await asyncio.sleep(poll_interval_s)
+                ramp_elapsed += max(poll_interval_s, 1.0)
+                cur_t = read_inverter_telemetry(coordinator)
+                if cur_t.battery_power_kw <= 0.60:
+                    break
         step["metrics"] = {
             "command_kw": pulse_kw,
             "before_batt_kw": round(before.battery_power_kw, 2),
@@ -603,33 +626,36 @@ async def _async_run_inverter_step(
             step["diagnosis"] = "Verify inverter Hold / Standby control entity is mapped and writable."
             return "halted"
 
+        max_chg_cfg = max(1.0, float(controls.get("max_charge_rate", DEFAULT_MAX_CHARGE_RATE_KW)))
+        hold_tol_kw = round(max(0.45, min(0.75, max_chg_cfg * 0.035)), 2)
         elapsed = 0.0
         after = before
-        hold_settle = min(20.0, settle_sec)
+        hold_settle = min(30.0, settle_sec)
         while elapsed < hold_settle:
             if poll_interval_s > 0:
                 await asyncio.sleep(poll_interval_s)
             elapsed += max(poll_interval_s, 1.0)
             after = read_inverter_telemetry(coordinator)
-            if abs(after.battery_power_kw) <= 0.35:
+            if abs(after.battery_power_kw) <= hold_tol_kw:
                 break
 
         await _async_restore_hardware_baseline(coordinator, "inverter", sess)
         step["metrics"] = {
             "before_batt_kw": round(before.battery_power_kw, 2),
             "after_batt_kw": round(after.battery_power_kw, 2),
+            "tolerance_kw": hold_tol_kw,
         }
-        if abs(after.battery_power_kw) <= 0.35:
+        if abs(after.battery_power_kw) <= hold_tol_kw:
             step["status"] = "passed"
             step["evidence"] = (
                 f"Hold / Standby passed — battery settled from {before.battery_power_kw:+.2f} kW "
-                f"to {after.battery_power_kw:+.2f} kW (zero discharge confirmed)."
+                f"to {after.battery_power_kw:+.2f} kW (within ±{hold_tol_kw:.2f} kW standby band)."
             )
             return "next"
         step["status"] = "failed"
         step["evidence"] = (
             f"Hold / Standby failed — battery remained at {after.battery_power_kw:+.2f} kW "
-            f"(expected within ±0.35 kW)."
+            f"(expected within ±{hold_tol_kw:.2f} kW)."
         )
         step["diagnosis"] = "Check whether your inverter requires a separate standby work mode or discharge limit entity."
         return "halted"
@@ -1100,8 +1126,11 @@ async def async_start_commissioning(
         "steps": steps,
         "message": f"Running {dom} commissioning checks…",
     }
+    cm_adapter = "ev" if dom == "ev_charger" else "inverter"
     coordinator._commissioning_session = sess
     coordinator._commissioning_active = True
+    if hasattr(coordinator, "conflict_monitor") and coordinator.conflict_monitor is not None:
+        coordinator.conflict_monitor.clear_adapter_expectations(cm_adapter)
 
     state = await _async_advance_session(
         coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec

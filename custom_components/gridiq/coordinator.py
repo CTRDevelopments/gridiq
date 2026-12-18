@@ -279,6 +279,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_power_dispatch_ts: datetime.datetime | None = None
         self._controls_migration_dirty: bool = False
         self._commissioning_active: bool = False
+        self._commissioning_grace_until: float = 0.0
         self._commissioning_session: dict[str, Any] | None = None
 
         # Shared Free Energy session grid-import baseline (covers house battery + EV together)
