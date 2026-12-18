@@ -397,3 +397,12 @@ Restricted to Home Assistant administrators with strict input validation:
   ```bash
   pytest tests/test_hardware_safety.py
   ```
+
+---
+
+## 14. Community, Support & Hardware Requests
+
+- **Questions & Setup Help:** Post in [GitHub Discussions — Q&A](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a).
+- **New Inverter / EV / Charger / Heat Pump Support:** Submit your model and Home Assistant entity list via [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support).
+- **Feature Ideas:** Discuss and upvote ideas in [GitHub Discussions — Ideas](https://github.com/CTRDevelopments/gridiq/discussions/categories/ideas).
+- **Bug Reports:** Open a structured report on [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues/new/choose).

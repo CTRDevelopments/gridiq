@@ -13,7 +13,7 @@ class GenericHAInverterAdapter(BaseHAEntityInverterAdapter):
     """Universal entity-based inverter adapter (works in active control or advisory mode)."""
 
     adapter_id = INVERTER_BACKEND_GENERIC
-    display_name = "Generic Home Assistant Inverter (Entities / Advisory)"
+    display_name = "Generic Home Assistant Inverter (Manual / Advisory)"
     platforms = ()
 
     capabilities = InverterCapabilities(

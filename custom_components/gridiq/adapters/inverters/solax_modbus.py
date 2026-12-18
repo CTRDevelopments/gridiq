@@ -187,7 +187,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for wills106/homeassistant-solax-modbus (SolaX, Solis, Growatt, Sofar)."""
 
     adapter_id = INVERTER_BACKEND_SOLAX_MODBUS
-    display_name = "SolaX Modbus (SolaX, Solis, Growatt, Sofar)"
+    display_name = "SolaX Modbus — SolaX / Solis / Growatt / Sofar (Zero-Touch)"
     platforms = _SOLAX_PLATFORMS
 
     capabilities = InverterCapabilities(

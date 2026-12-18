@@ -179,7 +179,7 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
     """
 
     adapter_id = INVERTER_BACKEND_GOODWE
-    display_name = "GoodWe Inverter (ET / EH / ES / EM / BT / BH — Built-In & EMS)"
+    display_name = "GoodWe — Built-In & EMS (Zero-Touch)"
     platforms = _GOODWE_PLATFORMS
 
     capabilities = InverterCapabilities(

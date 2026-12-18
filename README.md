@@ -3,6 +3,7 @@
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
 [![Tests](https://img.shields.io/badge/pytest-103%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
 
@@ -156,7 +157,10 @@ For step-by-step setup, tuning, multi-year battery degradation assumptions, and 
 
 ---
 
-## Documentation & Support
+## Documentation, Community & Hardware Requests
 
-- **[GridIQ User Guide](docs/USER_GUIDE.md)** — Complete setup, entity mapping, What-If & 12-Month ROI modeling assumptions, tuning, physics & load models, grid flexibility, services, and troubleshooting.
-- **Issues & Feature Requests:** Open an issue on [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues).
+- **[GridIQ User Guide](docs/USER_GUIDE.md)** — Complete setup, entity mapping, Shadow Mode, What-If & 12-Month ROI modeling assumptions, tuning, physics & load models, grid flexibility, services, and troubleshooting.
+- **[Q&A & Setup Help](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a)** — Ask installation, tariff, or tuning questions in GitHub Discussions.
+- **[Request New Inverter / EV / Charger / Heat Pump Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** — Share your hardware model and Home Assistant entity list to request a new zero-touch adapter.
+- **[Feature Ideas & Roadmap](https://github.com/CTRDevelopments/gridiq/discussions/categories/ideas)** — Suggest and upvote upcoming GridIQ features.
+- **[Bug Reports](https://github.com/CTRDevelopments/gridiq/issues/new/choose)** — Report bugs, unexpected commands, or UI errors using the structured bug report form.

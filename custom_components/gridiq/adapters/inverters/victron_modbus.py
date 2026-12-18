@@ -54,7 +54,7 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter writing directly to Victron Cerbo GX & VE.Bus Modbus registers."""
 
     adapter_id = INVERTER_BACKEND_MODBUS
-    display_name = "Victron GX / Cerbo (Direct Modbus TCP)"
+    display_name = "Victron GX / Cerbo (Direct Modbus TCP — Manual)"
     platforms = ("modbus",)
 
     capabilities = InverterCapabilities(
