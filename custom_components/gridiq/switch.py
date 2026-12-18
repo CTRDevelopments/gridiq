@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+    DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SHADOW_MODE,
@@ -43,6 +44,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_island_mode: bool = False
     requires_display_lock: bool = False
     requires_octopus: bool = False
+    requires_flexibility: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -159,6 +161,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
+    GridIQSwitchDescription(
+        key="flex_event_notifications",
+        name="Grid Flexibility Event Alerts",
+        icon="mdi:bell-ring-outline",
+        control_key="flex_event_notifications",
+        default_on=DEFAULT_FLEX_EVENT_NOTIFICATIONS,
+        requires_flexibility=True,
+    ),
     # Conditional EV Charging Switches
     GridIQSwitchDescription(
         key="ev_automation_enable",
@@ -248,6 +258,7 @@ async def async_setup_entry(
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
         and (not desc.requires_display_lock or coordinator.supports_display_lock)
         and (not desc.requires_octopus or coordinator.is_octopus_tariff)
+        and (not desc.requires_flexibility or coordinator.flexibility_enabled)
     ]
     async_add_entities(entities)
 

@@ -166,6 +166,8 @@
           "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
           "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
           "enable_axle_vpp": "Enable Axle Energy VPP Integration",
+          "flex_notify_targets": "Grid Flexibility Event Alert Devices (Optional)",
+          "flex_notify_lead_min": "Pre-Event Reminder Lead Time (Minutes)",
           "axle_api_token": "Axle Home Assistant API Token (Optional)",
           "axle_dispatch_mode": "Axle VPP Control Mode",
           "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
@@ -188,6 +190,8 @@
           "power_down_calendar": "Optional Octopus Power Down (or Saving Sessions) calendar entity. Used with companion BottlecapDave event entities for DP export planning and optional auto-join.",
           "octoplus_points_entity": "Optional BottlecapDave Octoplus Points sensor displayed on the Grid Flexibility panel (800 pts = £1.00).",
           "enable_axle_vpp": "Toggle ON and submit to reveal Axle Energy VPP API token and Self-Dispatch vs Events Only settings.",
+          "flex_notify_targets": "Choose which Home Assistant Companion App phones, Notify entities, or HA Notifications Panel receive heads-up & pre-event reminders for Power Up, EDF Power Perks, Power Down, and Axle VPP events. Defaults to all registered Companion App devices (falling back to the HA Notifications Panel if no mobile app is installed).",
+          "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
           "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."
@@ -470,6 +474,8 @@
           "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
           "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
           "enable_axle_vpp": "Enable Axle Energy VPP Integration",
+          "flex_notify_targets": "Grid Flexibility Event Alert Devices (Optional)",
+          "flex_notify_lead_min": "Pre-Event Reminder Lead Time (Minutes)",
           "axle_api_token": "Axle Home Assistant API Token (Optional)",
           "axle_dispatch_mode": "Axle VPP Control Mode",
           "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
@@ -492,6 +498,8 @@
           "power_down_calendar": "Optional Octopus Power Down (or Saving Sessions) calendar entity. Used with companion BottlecapDave event entities for DP export planning and optional auto-join.",
           "octoplus_points_entity": "Optional BottlecapDave Octoplus Points sensor displayed on the Grid Flexibility panel (800 pts = £1.00).",
           "enable_axle_vpp": "Toggle ON and submit to reveal Axle Energy VPP API token and Self-Dispatch vs Events Only settings.",
+          "flex_notify_targets": "Choose which Home Assistant Companion App phones, Notify entities, or HA Notifications Panel receive heads-up & pre-event reminders for Power Up, EDF Power Perks, Power Down, and Axle VPP events. Defaults to all registered Companion App devices (falling back to the HA Notifications Panel if no mobile app is installed).",
+          "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
           "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."

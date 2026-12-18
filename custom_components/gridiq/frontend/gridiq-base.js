@@ -79,6 +79,7 @@ export const GRIDIQ_DEFAULTS = {
     octoplus_points_entity: '',
     axle_event_entity: '',
     flex_auto_join_octoplus: '',
+    flex_event_notifications: '',
     flex_export_bonus_p: '',
     free_energy_cap: '',
     min_target_soc: '',

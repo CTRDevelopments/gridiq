@@ -1,4 +1,4 @@
-"""Provider-agnostic Grid Flexibility & VPP engine (Octopus Power Up/Down + Axle VPP)."""
+"""Provider-agnostic Grid Flexibility & VPP engine (Octopus Octoplus, EDF Power Perks, Axle VPP & Event Alerts)."""
 
 from __future__ import annotations
 
@@ -20,10 +20,16 @@ from ..const import (
     CONF_AXLE_DISPATCH_MODE,
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
+    CONF_FLEX_NOTIFY_LEAD_MIN,
+    CONF_FLEX_NOTIFY_TARGETS,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
+    DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_FLEX_EXPORT_BONUS_P,
+    DEFAULT_FLEX_NOTIFY_LEAD_MIN,
+    FLEX_NOTIFY_ALL_MOBILE_APPS,
+    FLEX_NOTIFY_PERSISTENT,
     OCTOPOINTS_PER_GBP,
 )
 from .helpers import parse_local_naive
@@ -282,6 +288,8 @@ def _classify_power_up_session(
     """
     if provider == "axle":
         return "axle_import", "Axle VPP Import", False
+    if provider == "edf":
+        return "edf_power_perks", "EDF Power Perks", False
     if provider != "octopus":
         return "free_calendar", "Free Electricity", True
 
@@ -571,7 +579,14 @@ def _collect_octopus_direction_events(
         )
 
     if cal_eid:
-        cal_provider = "octopus" if "octopus" in cal_eid.lower() else "calendar"
+        cal_low = cal_eid.lower()
+        sum_low = cal_summary_txt.lower()
+        if "octopus" in cal_low:
+            cal_provider = "octopus"
+        elif "edf" in cal_low or "power_perks" in cal_low or "power perks" in sum_low:
+            cal_provider = "edf"
+        else:
+            cal_provider = "calendar"
         for attr_key in ("sessions", "events"):
             for item in _coerce_list(coordinator.get_attr(cal_conf_key, attr_key, None)):
                 if isinstance(item, dict):
@@ -1112,13 +1127,16 @@ def get_flexibility_payload(
     upcoming = [ev for ev in events if ev.end > now and ev.start <= cutoff]
 
     is_octopus = bool(getattr(coordinator, "is_octopus_tariff", True))
+    is_edf = bool(getattr(coordinator, "is_edf_tariff", False))
     axle_enabled = bool(cfg.get(CONF_ENABLE_AXLE_VPP, False))
     axle_mode = _get_axle_dispatch_mode(coordinator)
+    free_cal_eid = str(cfg.get(CONF_FREE_ENERGY_CALENDAR) or "").strip()
+    free_cal_low = free_cal_eid.lower()
     has_power_up = bool(
         is_octopus
         and (
-            cfg.get(CONF_FREE_ENERGY_CALENDAR)
-            or _discover_companion_event_eids(coordinator, cfg.get(CONF_FREE_ENERGY_CALENDAR), "power_up")
+            free_cal_eid
+            or _discover_companion_event_eids(coordinator, free_cal_eid or None, "power_up")
         )
     )
     has_power_down = bool(
@@ -1128,17 +1146,41 @@ def get_flexibility_payload(
             or _discover_companion_event_eids(coordinator, cfg.get(CONF_POWER_DOWN_CALENDAR), "power_down")
         )
     )
+    has_edf_power_perks = bool(
+        free_cal_eid
+        and (not is_octopus)
+        and (is_edf or "edf" in free_cal_low or "power_perks" in free_cal_low)
+    )
+    has_free_calendar = bool(free_cal_eid and (not is_octopus) and (not has_edf_power_perks))
     octoplus_points = read_octoplus_points(coordinator) if is_octopus else None
     active_yield = get_active_vpp_yield_event(coordinator, now=now)
+    notify_enabled = bool(
+        coordinator.controls.get("flex_event_notifications", DEFAULT_FLEX_EVENT_NOTIFICATIONS)
+    )
+    notify_lead_min = _get_notify_lead_min(coordinator)
+    resolved_targets = resolve_flex_notify_targets(coordinator)
 
     return {
         "is_octopus_tariff": is_octopus,
-        "configured": bool(axle_enabled or has_power_up or has_power_down or octoplus_points),
+        "is_edf_tariff": is_edf,
+        "configured": bool(
+            axle_enabled
+            or has_power_up
+            or has_power_down
+            or has_edf_power_perks
+            or has_free_calendar
+            or octoplus_points
+        ),
         "auto_join_octoplus": bool(is_octopus and coordinator.controls.get("flex_auto_join_octoplus", False)),
+        "notifications_enabled": notify_enabled,
+        "notify_lead_min": notify_lead_min,
+        "notify_targets_count": len(resolved_targets),
         "default_export_bonus_p": round(_get_default_bonus_p(coordinator), 1),
         "providers": {
             "octopus_power_up": has_power_up,
             "octopus_power_down": has_power_down,
+            "edf_power_perks": has_edf_power_perks,
+            "free_energy_calendar": has_free_calendar,
             "axle_enabled": axle_enabled,
             "axle_mode": axle_mode,
             "axle_status": str(
@@ -1159,4 +1201,338 @@ def get_flexibility_payload(
         "events": [ev.to_dict(now) for ev in upcoming],
         "active_count": sum(1 for ev in upcoming if ev.start <= now < ev.end),
         "upcoming_count": len(upcoming),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Event Reminder Notifications (Companion App Auto-Detect + HA Panel Fallback)
+# ---------------------------------------------------------------------------
+
+
+def _get_notify_lead_min(coordinator: GridIQCoordinator) -> int:
+    """Return configured pre-event reminder lead time in minutes (clamped 5..120)."""
+    try:
+        raw = int(round(float(coordinator.config.get(CONF_FLEX_NOTIFY_LEAD_MIN, DEFAULT_FLEX_NOTIFY_LEAD_MIN))))
+    except (ValueError, TypeError):
+        raw = DEFAULT_FLEX_NOTIFY_LEAD_MIN
+    return max(5, min(120, raw))
+
+
+def _list_mobile_app_notify_services(hass: Any) -> list[str]:
+    """Return sorted list of registered `notify.mobile_app_*` service names."""
+    services_obj = getattr(hass, "services", None)
+    if services_obj is None:
+        return []
+    out: list[str] = []
+    if hasattr(services_obj, "async_services"):
+        try:
+            notify_map = services_obj.async_services().get("notify") or {}
+            for svc_name in sorted(notify_map.keys()):
+                if str(svc_name).startswith("mobile_app_"):
+                    out.append(f"notify.{svc_name}")
+        except Exception:  # pragma: no cover
+            pass
+    return out
+
+
+def discover_notify_target_options(hass: Any | None) -> list[dict[str, str]]:
+    """Build SelectSelector dropdown options for Companion App phones, HA Notify entities & Panel."""
+    options: list[dict[str, str]] = [
+        {
+            "value": FLEX_NOTIFY_ALL_MOBILE_APPS,
+            "label": "All Companion App Mobile Devices (Auto-Detect + HA Panel Fallback)",
+        },
+        {
+            "value": FLEX_NOTIFY_PERSISTENT,
+            "label": "Home Assistant Notifications Panel (No Mobile App Needed)",
+        },
+    ]
+    if hass is None:
+        return options
+
+    seen: set[str] = {FLEX_NOTIFY_ALL_MOBILE_APPS, FLEX_NOTIFY_PERSISTENT}
+
+    for full_svc in _list_mobile_app_notify_services(hass):
+        if full_svc in seen:
+            continue
+        seen.add(full_svc)
+        pretty = full_svc.replace("notify.mobile_app_", "").replace("_", " ").strip().title()
+        options.append({"value": full_svc, "label": f"Mobile App: {pretty} ({full_svc})"})
+
+    states_obj = getattr(hass, "states", None)
+    if states_obj is not None and hasattr(states_obj, "async_all"):
+        try:
+            for st in sorted(states_obj.async_all("notify"), key=lambda s: s.entity_id):
+                val = f"entity:{st.entity_id}"
+                if val in seen:
+                    continue
+                seen.add(val)
+                fname = str(st.attributes.get("friendly_name") or st.name or st.entity_id)
+                options.append({"value": val, "label": f"Notify Entity: {fname} ({st.entity_id})"})
+        except Exception:  # pragma: no cover
+            pass
+
+    return options
+
+
+def resolve_flex_notify_targets(coordinator: GridIQCoordinator) -> list[str]:
+    """Resolve active notification target tokens (expanding __all_mobile_apps__ with HA Panel fallback)."""
+    raw = coordinator.config.get(CONF_FLEX_NOTIFY_TARGETS)
+    if isinstance(raw, str):
+        configured = [raw] if raw.strip() else []
+    elif isinstance(raw, (list, tuple, set)):
+        configured = [str(x).strip() for x in raw if str(x).strip()]
+    else:
+        configured = []
+
+    if not configured:
+        configured = [FLEX_NOTIFY_ALL_MOBILE_APPS]
+
+    resolved: list[str] = []
+    for tok in configured:
+        if tok == FLEX_NOTIFY_ALL_MOBILE_APPS:
+            mobiles = _list_mobile_app_notify_services(coordinator.hass)
+            if mobiles:
+                for m in mobiles:
+                    if m not in resolved:
+                        resolved.append(m)
+            elif FLEX_NOTIFY_PERSISTENT not in resolved:
+                resolved.append(FLEX_NOTIFY_PERSISTENT)
+        elif tok not in resolved:
+            resolved.append(tok)
+
+    return resolved
+
+
+def _is_quiet_hours(now: datetime.datetime) -> bool:
+    """Return True during overnight quiet hours (22:30-06:59 local time)."""
+    mins = now.hour * 60 + now.minute
+    return mins >= (22 * 60 + 30) or mins < (7 * 60)
+
+
+def _format_day_word(start: datetime.datetime, now: datetime.datetime) -> str:
+    if start.date() == now.date():
+        return "Today"
+    if start.date() == (now.date() + datetime.timedelta(days=1)):
+        return "Tomorrow"
+    return start.strftime("%a %d %b")
+
+
+def _build_flex_notification_message(
+    ev: FlexibilityEvent,
+    *,
+    stage: str,
+    now: datetime.datetime,
+) -> tuple[str, str, str]:
+    """Craft actionable title, body & replacement tag for Power Up / Power Perks / Power Down / Axle."""
+    tag = f"gridiq-flex-{ev.event_id}"
+    mins_until = max(1, int(round((ev.start - now).total_seconds() / 60.0)))
+    day_word = _format_day_word(ev.start, now)
+    window = f"{ev.start.strftime('%H:%M')}–{ev.end.strftime('%H:%M')}"
+    is_down = ev.direction == "power_down"
+    join_tail = " Open GridIQ Agenda to tap Join." if (ev.can_join and not ev.joined) else ""
+
+    if not is_down:
+        cap_note = (
+            f", {ev.effective_import_cap_kwh:.0f} kWh cap"
+            if ev.import_cap_applies and ev.effective_import_cap_kwh > 0.0
+            else ""
+        )
+        if stage == "reminder":
+            title = f"⚡ {ev.label} starts in {mins_until} min"
+            body = (
+                f"{window} (0.0p import{cap_note}). Great time to run the dishwasher, washing machine, "
+                f"or tumble dryer — GridIQ will auto-charge your battery.{join_tail}"
+            )
+        else:
+            title = f"⚡ Free Electricity: {ev.label}"
+            body = (
+                f"{day_word} {window} (0.0p import{cap_note}). Plan ahead to shift laundry, dishwasher, "
+                f"or dryer loads into this window while GridIQ charges your battery.{join_tail}"
+            )
+        return title, body, tag
+
+    reward_note = (
+        f" (+{ev.reward_p_per_kwh:.0f}p/kWh)"
+        if ev.reward_p_per_kwh > 0.0
+        else ""
+    )
+    est_note = (
+        f", est. £{ev.est_bonus_gbp:.2f}"
+        if ev.est_bonus_gbp is not None and ev.est_bonus_gbp >= 0.05
+        else ""
+    )
+    if stage == "reminder":
+        title = f"💰 {ev.label} starts in {mins_until} min"
+        body = (
+            f"{window}{reward_note}{est_note}. Hold off heavy appliances (oven, dryer, kettle) during "
+            f"this window while GridIQ exports to maximise your reward.{join_tail}"
+        )
+    else:
+        title = f"💰 Paid Export Event: {ev.label}"
+        body = (
+            f"{day_word} {window}{reward_note}{est_note}. GridIQ will pre-charge and export — avoid "
+            f"heavy household appliances during this window to boost your reward.{join_tail}"
+        )
+    return title, body, tag
+
+
+async def _async_deliver_notification(
+    hass: Any,
+    targets: list[str],
+    *,
+    title: str,
+    message: str,
+    tag: str,
+) -> int:
+    """Deliver notification to Companion App services, HA 2026.5+ notify entities, or Persistent Panel."""
+    delivered = 0
+    for target in targets:
+        try:
+            if target == FLEX_NOTIFY_PERSISTENT:
+                if hass.services.has_service("persistent_notification", "create"):
+                    await hass.services.async_call(
+                        "persistent_notification",
+                        "create",
+                        {
+                            "title": title,
+                            "message": message,
+                            "notification_id": tag,
+                        },
+                        blocking=False,
+                    )
+                    delivered += 1
+            elif target.startswith("entity:notify."):
+                eid = target.split(":", 1)[1]
+                if hass.services.has_service("notify", "send_message"):
+                    await hass.services.async_call(
+                        "notify",
+                        "send_message",
+                        {
+                            "entity_id": eid,
+                            "title": title,
+                            "message": message,
+                        },
+                        blocking=False,
+                    )
+                    delivered += 1
+            elif target.startswith("notify."):
+                svc_name = target.split(".", 1)[1]
+                if hass.services.has_service("notify", svc_name):
+                    payload: dict[str, Any] = {
+                        "title": title,
+                        "message": message,
+                    }
+                    if svc_name.startswith("mobile_app_"):
+                        payload["data"] = {
+                            "tag": tag,
+                            "group": "gridiq-flex-events",
+                            "url": "/lovelace/0",
+                            "clickAction": "/lovelace/0",
+                        }
+                    await hass.services.async_call(
+                        "notify",
+                        svc_name,
+                        payload,
+                        blocking=False,
+                    )
+                    delivered += 1
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ failed sending flexibility alert to %s: %s", target, err)
+    return delivered
+
+
+async def async_dispatch_flexibility_notifications(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime | None = None,
+    events: list[FlexibilityEvent] | None = None,
+) -> int:
+    """Send deduplicated heads-up & pre-event reminders for Power Up / Power Perks / Power Down / Axle."""
+    if not bool(
+        coordinator.controls.get("flex_event_notifications", DEFAULT_FLEX_EVENT_NOTIFICATIONS)
+    ):
+        return 0
+
+    now = _normalize_local_naive(now)
+    targets = resolve_flex_notify_targets(coordinator)
+    if not targets:
+        return 0
+
+    ev_list = events if events is not None else collect_all_flexibility_events(coordinator, now=now)
+    lead_min = _get_notify_lead_min(coordinator)
+    notified_reg = coordinator.storage.get_flex_notified_events()
+    quiet = _is_quiet_hours(now)
+
+    sent_count = 0
+    for ev in ev_list:
+        if ev.suppressed_by_overlap:
+            continue
+        mins_until = (ev.start - now).total_seconds() / 60.0
+        if mins_until <= 0.0 or mins_until > 48.0 * 60.0:
+            continue
+
+        sent_stages = list((notified_reg.get(ev.event_id) or {}).get("stages") or [])
+        stage_to_send: str | None = None
+
+        if mins_until <= float(lead_min):
+            if "reminder" not in sent_stages:
+                stage_to_send = "reminder"
+        else:
+            if "announced" not in sent_stages:
+                if (not quiet) or mins_until <= 120.0:
+                    stage_to_send = "announced"
+
+        if not stage_to_send:
+            continue
+
+        title, body, tag = _build_flex_notification_message(ev, stage=stage_to_send, now=now)
+        delivered = await _async_deliver_notification(
+            coordinator.hass,
+            targets,
+            title=title,
+            message=body,
+            tag=tag,
+        )
+        if delivered > 0:
+            coordinator.storage.mark_flex_event_notified(ev.event_id, stage_to_send, now_dt=now)
+            sent_count += 1
+            _LOGGER.info(
+                "GridIQ sent '%s' alert for %s (%s) to %d target(s)",
+                stage_to_send,
+                ev.label,
+                ev.event_id,
+                delivered,
+            )
+
+    if sent_count > 0:
+        await coordinator.storage.async_save()
+    return sent_count
+
+
+async def async_send_test_flex_notification(
+    coordinator: GridIQCoordinator,
+) -> dict[str, Any]:
+    """Send an immediate test reminder to verify Companion App / HA Notification Panel delivery."""
+    targets = resolve_flex_notify_targets(coordinator)
+    lead_min = _get_notify_lead_min(coordinator)
+    delivered = await _async_deliver_notification(
+        coordinator.hass,
+        targets,
+        title="⚡ GridIQ Test Event Alert",
+        message=(
+            f"Notifications are connected! You'll get heads-up & {lead_min}-minute reminders "
+            "before Octopus Power Up/Down, EDF Power Perks, and Axle VPP events so you can shift appliances."
+        ),
+        tag="gridiq-flex-test",
+    )
+    return {
+        "ok": delivered > 0,
+        "delivered": delivered,
+        "targets": targets,
+        "message": (
+            f"Test alert sent to {delivered} target{'s' if delivered != 1 else ''} ({', '.join(targets)})."
+            if delivered > 0
+            else "No active notification services found — install the Home Assistant Companion App or enable Persistent Notifications."
+        ),
     }

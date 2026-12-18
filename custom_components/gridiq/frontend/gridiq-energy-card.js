@@ -3166,6 +3166,23 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    async _handleFlexTestNotify() {
+      if (!this._hass || !this._nativeMode) return;
+      this._flexJoinMsg = 'Sending test alert…';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/test_flex_notification' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        this._flexJoinMsg = (res && res.message) || 'Test alert sent!';
+      } catch (err) {
+        this._flexJoinMsg = `Test alert failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      }
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
     async _joinFlexibilityEvent(eventId) {
       if (!this._hass || !eventId) return;
       this._flexJoinMsg = 'Joining event…';
@@ -3228,21 +3245,27 @@ export function registerEnergyCard(shared) {
       if (!flex.configured && !events.length) return '';
 
       const isOctopus = flex.is_octopus_tariff !== false;
+      const hasEdfPerks = Boolean(prov.edf_power_perks);
+      const hasFreeCal = Boolean(prov.free_energy_calendar);
       const axleEnabled = Boolean(prov.axle_enabled);
       const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
       const hasActive = Number(flex.active_count || 0) > 0;
       const autoJoinOn = Boolean(isOctopus && flex.auto_join_octoplus);
+      const alertsOn = flex.notifications_enabled !== false;
 
       const chips = [];
       if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
       if (isOctopus && prov.octopus_power_down) {
         chips.push(`<span class="flex-chip ${autoJoinOn ? 'flex-chip-on' : 'flex-chip-gold'}">Octopus Power Down${autoJoinOn ? ' · Auto-Join' : ''}</span>`);
       }
+      if (hasEdfPerks) chips.push('<span class="flex-chip flex-chip-cyan">EDF Power Perks</span>');
+      if (hasFreeCal) chips.push('<span class="flex-chip flex-chip-cyan">Free Energy Calendar</span>');
       if (axleEnabled) {
         const modeLbl = prov.axle_mode === 'events_only' ? 'Events Only' : 'Self-Dispatch';
         const errCls = prov.axle_status === 'auth_error' || prov.axle_status === 'http_error' || prov.axle_status === 'error' ? 'flex-chip-warn' : 'flex-chip-on';
         chips.push(`<span class="flex-chip ${errCls}">Axle VPP · ${modeLbl}</span>`);
       }
+      chips.push(`<span class="flex-chip ${alertsOn ? 'flex-chip-on' : ''}">${alertsOn ? `🔔 Alerts (${Number(flex.notify_lead_min || 30)}m)` : '🔕 Alerts Off'}</span>`);
       if (isOctopus && pts && pts.points != null) {
         chips.push(`<span class="flex-chip flex-chip-gold">Octopoints: <strong>${Number(pts.points).toLocaleString()} pts</strong> (£${Number(pts.gbp || 0).toFixed(2)})</span>`);
       }
@@ -3272,7 +3295,9 @@ export function registerEnergyCard(shared) {
                 ? 'Export shift'
                 : (ev.session_subtype === 'happy_hour'
                   ? `0.0p Happy Hour${Number(ev.effective_import_cap_kwh) > 0 ? ` (${Number(ev.effective_import_cap_kwh).toFixed(0)} kWh cap)` : ''}`
-                  : '0.0p Power Up (Uncapped)'));
+                  : (ev.session_subtype === 'edf_power_perks'
+                    ? '0.0p EDF Power Perks (Free)'
+                    : '0.0p Power Up (Uncapped)')));
             let rightHtml = '';
             if (ev.suppressed_by_overlap) {
               rightHtml = '<span class="var-pill var-behind">Overlap Skipped</span>';
@@ -3300,7 +3325,7 @@ export function registerEnergyCard(shared) {
               </div>
             `;
           }).join('')}</div>`
-        : `<div class="ac-log-empty" style="margin-top:8px;">${isOctopus && axleEnabled ? 'No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.' : (axleEnabled ? 'No Axle VPP events scheduled in the next 48 hours.' : 'No Power Up or Power Down sessions scheduled in the next 48 hours.')}</div>`;
+        : `<div class="ac-log-empty" style="margin-top:8px;">${hasEdfPerks && axleEnabled ? 'No EDF Power Perks or Axle VPP sessions scheduled in the next 48 hours.' : (hasEdfPerks ? 'No EDF Power Perks sessions scheduled in the next 48 hours.' : (isOctopus && axleEnabled ? 'No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.' : (axleEnabled ? 'No Axle VPP events scheduled in the next 48 hours.' : 'No Power Up or Power Down sessions scheduled in the next 48 hours.')))}</div>`;
 
       const errBanner = axleEnabled && prov.axle_error
         ? `<div class="flex-ev-note" style="margin-top:8px;">${this._escHtml(prov.axle_error)}</div>`
@@ -3308,12 +3333,14 @@ export function registerEnergyCard(shared) {
       const joinBanner = this._flexJoinMsg
         ? `<div class="flex-ev-sub" style="margin-top:6px;color:#84FFFF;">${this._escHtml(this._flexJoinMsg)}</div>`
         : '';
-      const drawerTitle = isOctopus && axleEnabled
+      const drawerTitle = (isOctopus || hasEdfPerks || hasFreeCal) && axleEnabled
         ? 'Grid Flexibility &amp; VPP'
-        : (axleEnabled ? 'Axle Energy VPP' : 'Grid Flexibility (Octoplus)');
-      const footerNote = isOctopus && axleEnabled
-        ? 'Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m'
-        : (axleEnabled ? 'Axle Energy VPP polls every 10 minutes (including short-notice events)' : 'Octopus sessions score net change vs 10-weekday (4-weekend) baseline');
+        : (hasEdfPerks ? 'Grid Flexibility (EDF Power Perks)' : (axleEnabled ? 'Axle Energy VPP' : (isOctopus ? 'Grid Flexibility (Octoplus)' : 'Grid Flexibility')));
+      const footerNote = hasEdfPerks && axleEnabled
+        ? 'EDF Power Perks free sessions &amp; Axle VPP · Reminders via Companion App / HA'
+        : (hasEdfPerks ? 'EDF Power Perks free sessions auto-priced at 0.0p · Reminders via Companion App / HA' : (isOctopus && axleEnabled
+          ? 'Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m'
+          : (axleEnabled ? 'Axle Energy VPP polls every 10 minutes (including short-notice events)' : 'Octopus sessions score net change vs 10-weekday (4-weekend) baseline')));
 
       return `
         <div class="flex-drawer ${isOpen ? 'open' : ''} ${hasActive ? 'has-active' : ''}">
@@ -3324,7 +3351,7 @@ export function registerEnergyCard(shared) {
             </div>
             <div class="flex-head-chips">${chips.join('')}</div>
           </button>
-          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
+          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-test-notify>Test Alert</button><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
         </div>
       `;
     }
@@ -8415,6 +8442,9 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-flex-refresh]').forEach((btn) => btn.addEventListener('click', () => {
         this._fetchFlexibility(true);
+      }));
+      bodyEl.querySelectorAll('[data-flex-test-notify]').forEach((btn) => btn.addEventListener('click', () => {
+        this._handleFlexTestNotify();
       }));
       bodyEl.querySelectorAll('[data-flex-join]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation();

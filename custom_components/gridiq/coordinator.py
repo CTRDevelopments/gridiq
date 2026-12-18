@@ -60,6 +60,7 @@ from .const import (
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+    DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_FLEX_EXPORT_BONUS_P,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_EXPORT_POWER,
@@ -354,6 +355,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "daily_auto_optimize_strategy": DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
             "strategy_appetite_pct": DEFAULT_STRATEGY_APPETITE_PCT,
             "flex_auto_join_octoplus": DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
+            "flex_event_notifications": bool(
+                self.storage.get_persisted_control("flex_event_notifications")
+                if self.storage.has_persisted_control("flex_event_notifications")
+                else DEFAULT_FLEX_EVENT_NOTIFICATIONS
+            ),
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
             "mpc_master_switch": False,
@@ -635,14 +641,24 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return get_pairing(pid).supplier == "Octopus Energy"
 
     @property
+    def is_edf_tariff(self) -> bool:
+        """Return True if the active tariff pairing is supplied by EDF Energy."""
+        pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+        return get_pairing(pid).supplier == "EDF Energy"
+
+    @property
     def axle_vpp_enabled(self) -> bool:
         """Return True if Axle Energy VPP integration is enabled in config."""
         return bool(self.config.get(CONF_ENABLE_AXLE_VPP, False))
 
     @property
     def flexibility_enabled(self) -> bool:
-        """Return True if Octopus flexibility or Axle VPP is enabled."""
-        return self.is_octopus_tariff or self.axle_vpp_enabled
+        """Return True if Octopus flexibility, EDF Power Perks / Free calendar, or Axle VPP is enabled."""
+        return (
+            self.is_octopus_tariff
+            or self.axle_vpp_enabled
+            or bool(self.get_entity_id(CONF_FREE_ENERGY_CALENDAR))
+        )
 
     @property
     def solcast_enabled(self) -> bool:
@@ -1755,6 +1771,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Poll Axle VPP API, run optional Octoplus auto-join, and replan on short-notice changes."""
         from .engines.flexibility import (
             async_auto_join_octoplus_events,
+            async_dispatch_flexibility_notifications,
             async_poll_axle_vpp,
             get_flexibility_payload,
         )
@@ -1766,6 +1783,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         joined_cnt = await async_auto_join_octoplus_events(self)
         payload = get_flexibility_payload(self)
         self.data["flexibility"] = payload
+        await async_dispatch_flexibility_notifications(self)
 
         new_ids = [(e.get("event_id"), e.get("joined"), e.get("dispatch_mode")) for e in payload.get("events") or []]
         changed = axle_changed or joined_cnt > 0 or (prev_ids != new_ids)
@@ -2011,6 +2029,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_run_dispatcher()
         if self.ev_enabled:
             await self.async_run_ev_controller()
+        if self.flexibility_enabled:
+            from .engines.flexibility import async_dispatch_flexibility_notifications
+            await async_dispatch_flexibility_notifications(self)
         self.async_set_updated_data(self.data)
 
     async def _async_midnight_cycle(self) -> None:

@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-116%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-122%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
@@ -44,10 +44,12 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 
 ![GridIQ 3D Sky Obstruction Map](docs/images/solar-damping.png)
 
-### Grid Flexibility & VPP Automation (Octopus Octoplus & Axle Energy)
+### Grid Flexibility, VPP Automation & Smart Event Alerts (Octopus Octoplus, EDF Power Perks & Axle Energy)
 - **BottlecapDave `v19.x` Octoplus Integration:** Automatically discovers `octoplus_power_up`, `octoplus_power_down`, companion event entities, and `octoplus_points` (automatically gated so Octopus fields and UI only appear on Octopus tariffs).
 - **Automatic Happy Hour vs. Power Up Cap Distinction:** Leave **Free Energy Import Cap** set once (e.g. `16.0 kWh/h`)—GridIQ automatically enforces the shared house + EV cap during **Octopus Weekend Happy Hours** (scaling `2h → 32 kWh` on adjacent bookings) while running **uncapped at full speed to 100%** during **Octopus Power Up (`TURN_UP`)** and **Axle VPP Import** sessions.
 - **Auto-Join, One-Tap Opt-In & Rolling Baseline Profitability:** Supports **Auto-Join Octoplus Events** (skipping 0-point sessions), one-tap manual opt-in on the **Agenda** tab, and a rolling 48-slot metered net import/export baseline (last 10 non-event weekdays / 4 weekend days) to display true baseline-adjusted £ profit and Happy Hour token eligibility.
+- **EDF Energy Power Perks:** Automatically detects free electricity sessions from `stevekirtley/HomeAssistant-EDFEnergy` (`edfenergy_uk`), surfaces them in the Agenda tab's **Grid Flexibility** panel, and schedules uncapped `0.0p` charging alongside optional Axle Energy VPP.
+- **Smart Event Reminder Alerts (Companion App + Zero-App HA Fallback):** Sends deduplicated heads-up and configurable pre-event reminders (default `30 min` before start, with overnight quiet hours `22:30–07:00`) to your Home Assistant Companion App mobile phones (`notify.mobile_app_*`, with lock-screen `tag` replacement & tap-to-open), HA `2026.5+` Notify entities/groups, or the built-in HA Notifications Panel if you don't use the mobile app — reminding you to schedule the dishwasher/laundry for free electricity or pause heavy appliances during paid export events, complete with a **Test Alert** button and `switch.gridiq_flex_event_notifications`.
 - **Optional Axle Energy VPP:** Built-in 10-minute API poller + Home Assistant event entity fallback with **Self-Dispatch** and **Events Only** modes, explicitly gated behind a configuration toggle for non-Axle households.
 
 ![Grid Flexibility & Octoplus Panel](docs/images/flexibility-panel.png)
@@ -90,7 +92,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Crash-Proof Control Persistence:** Every dashboard switch, slider, and dropdown persists directly in GridIQ's `.storage/gridiq_data` (`persisted_controls`)—completely immune to Home Assistant `core.restore_state` resets after a failed setup or reload.
 - **Non-Destructive Baselines & Verified Restores:** Minimum SoC is never written until the pre-existing reserve is read and saved; `Stop`, reloads, and removals only restore fields GridIQ actually modified and never overwrite manual storm-prep reserves or VE.Bus Off states.
 - **Shadow Mode (Selectable & Auto-Enforced 7-Day Learning Guard):** Automatically keeps brand-new installs in read-only **Shadow Mode** (zero inverter writes, full 48h DP planning, Agenda & live *"would command"* previews) until **7 completed days** of weekday/weekend home usage history are learned (with an optional 2-step **Go Live Early** override for experienced users or seeded profiles), and can be toggled on/off anytime from **Controls → Master Control** or `switch.gridiq_shadow_mode`.
-- **Automated Safety Regression Suite:** Backed by **116 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **122 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 

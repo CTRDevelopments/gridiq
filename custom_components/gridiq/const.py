@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.23"
+VERSION = "0.8.0-beta.24"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -136,6 +136,10 @@ CONF_FREE_ENERGY_CALENDAR = "free_energy_calendar"
 CONF_POWER_DOWN_CALENDAR = "power_down_calendar"
 CONF_OCTOPLUS_POINTS_ENTITY = "octoplus_points_entity"
 CONF_ENABLE_AXLE_VPP = "enable_axle_vpp"
+CONF_FLEX_NOTIFY_TARGETS = "flex_notify_targets"
+CONF_FLEX_NOTIFY_LEAD_MIN = "flex_notify_lead_min"
+FLEX_NOTIFY_ALL_MOBILE_APPS = "__all_mobile_apps__"
+FLEX_NOTIFY_PERSISTENT = "persistent_notification"
 CONF_AXLE_API_TOKEN = "axle_api_token"
 CONF_AXLE_EVENT_ENTITY = "axle_event_entity"
 CONF_AXLE_DISPATCH_MODE = "axle_dispatch_mode"
@@ -348,6 +352,8 @@ DEFAULT_SMART_SLOT_WHOLE_HOUSE = True
 DEFAULT_SMART_SLOT_PASSIVE_WALLBOX = True
 DEFAULT_FLEX_EXPORT_BONUS_P = 100.0
 DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS = False
+DEFAULT_FLEX_EVENT_NOTIFICATIONS = True
+DEFAULT_FLEX_NOTIFY_LEAD_MIN = 30
 OCTOPOINTS_PER_GBP = 800.0
 DEFAULT_EV_MODBUS_HUB = "victron_ev"
 DEFAULT_EV_MODBUS_SLAVE = 1

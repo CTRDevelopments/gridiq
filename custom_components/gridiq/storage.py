@@ -142,6 +142,8 @@ def _default_data() -> dict[str, Any]:
         "today_gross_home_kwh": 0.0,
         # Rolling 35-day 48-slot metered grid import/export history for Octopus baselines
         "flex_baseline_history": {},
+        # Deduplication registry for Grid Flexibility event reminder notifications (7-day rolling)
+        "flex_notified_events": {},
         # Passive battery usable capacity & round-trip efficiency learner state
         "battery_learning": {
             "learned_capacity_kwh": None,
@@ -223,6 +225,8 @@ class GridIQStorage:
         defaults["shadow_mode_bypass_min_days"] = bool(defaults.get("shadow_mode_bypass_min_days", False))
         if not isinstance(defaults.get("savings_ledger"), list):
             defaults["savings_ledger"] = []
+        if not isinstance(defaults.get("flex_notified_events"), dict):
+            defaults["flex_notified_events"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -945,3 +949,53 @@ class GridIQStorage:
             ledger = ledger[-max_days:]
         self.data["savings_ledger"] = ledger
         return ledger
+
+    # -------------------------------------------------------------------------
+    # GRID FLEXIBILITY EVENT NOTIFICATION DEDUPLICATION (ROLLING 7 DAYS)
+    # -------------------------------------------------------------------------
+    def get_flex_notified_events(self) -> dict[str, dict[str, Any]]:
+        """Return deduplicated notification state keyed by event_id."""
+        raw = self.data.get("flex_notified_events")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["flex_notified_events"] = raw
+        return raw
+
+    def mark_flex_event_notified(
+        self,
+        event_id: str,
+        stage: str,
+        *,
+        now_dt: datetime.datetime | None = None,
+    ) -> None:
+        """Record that a notification stage ('announced' or 'reminder') was sent for event_id."""
+        now_dt = now_dt or dt_util.now().replace(tzinfo=None)
+        reg = self.get_flex_notified_events()
+        rec = reg.get(event_id)
+        if not isinstance(rec, dict):
+            rec = {"stages": [], "updated_at": now_dt.isoformat()}
+        stages = list(rec.get("stages") or [])
+        if stage not in stages:
+            stages.append(stage)
+        rec["stages"] = stages
+        rec["updated_at"] = now_dt.isoformat()
+        reg[event_id] = rec
+
+        # Prune entries older than 7 days so storage stays tiny
+        cutoff = now_dt - datetime.timedelta(days=7)
+        stale_keys = []
+        for k, v in reg.items():
+            if not isinstance(v, dict):
+                stale_keys.append(k)
+                continue
+            ts_raw = str(v.get("updated_at") or "")
+            try:
+                ts_dt = datetime.datetime.fromisoformat(ts_raw)
+                if ts_dt.tzinfo is not None:
+                    ts_dt = ts_dt.replace(tzinfo=None)
+                if ts_dt < cutoff:
+                    stale_keys.append(k)
+            except ValueError:
+                stale_keys.append(k)
+        for k in stale_keys:
+            reg.pop(k, None)

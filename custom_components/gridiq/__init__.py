@@ -270,6 +270,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "strategy_appetite_pct": "strategy_appetite_pct",
     "solcast_api_write": "damping_write_enable",
     "flex_auto_join_octoplus": "flex_auto_join_octoplus",
+    "flex_event_notifications": "flex_event_notifications",
     "hp_battery_quarantine": "hp_quarantine",
     "mpc_master_switch": "mpc_master_switch",
     "dhw_auto_schedule": "dhw_auto_schedule",
@@ -1142,6 +1143,29 @@ async def _ws_get_flexibility(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/test_flex_notification",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_test_flex_notification(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Send a test Grid Flexibility reminder to configured Companion App / HA Panel targets."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.flexibility import async_send_test_flex_notification
+
+    result = await async_send_test_flex_notification(coordinator)
+    result["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/join_flexibility_event",
         vol.Required("event_id"): str,
         vol.Optional("entry_id"): str,
@@ -1504,6 +1528,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/get_savings_ledger", _ws_get_savings_ledger),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
+        ("gridiq/test_flex_notification", _ws_test_flex_notification),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),
         ("gridiq/dismiss_adapter_events", _ws_dismiss_adapter_events),
         ("gridiq/reapply_adapter", _ws_reapply_adapter),

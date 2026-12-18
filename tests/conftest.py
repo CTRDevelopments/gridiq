@@ -568,6 +568,8 @@ class FakeServices:
             ("water_heater", "set_operation_mode"),
             ("modbus", "write_register"),
             ("mqtt", "publish"),
+            ("persistent_notification", "create"),
+            ("notify", "send_message"),
         }
         self.on_call: Any = None
         self._handlers: dict[tuple[str, str], Any] = {}
@@ -584,6 +586,12 @@ class FakeServices:
 
     def has_service(self, domain: str, service: str) -> bool:
         return (domain, service) in self._available
+
+    def async_services(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for dom, svc in sorted(self._available):
+            out.setdefault(dom, {})[svc] = True
+        return out
 
     async def async_call(
         self,

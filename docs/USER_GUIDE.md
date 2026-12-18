@@ -273,7 +273,7 @@ Because 15-year financial projections are sensitive to underlying assumptions, G
 
 ---
 
-## 6. Grid Flexibility & VPP (Octoplus & Axle Energy)
+## 6. Grid Flexibility, VPP & Smart Event Alerts (Octoplus, EDF Power Perks & Axle Energy)
 
 Under **Controls → Grid Flexibility** (and the **Agenda** event strip):
 
@@ -282,6 +282,10 @@ Under **Controls → Grid Flexibility** (and the **Agenda** event strip):
   - **Octopus Power Up (`TURN_UP`):** Credits extra import above your baseline with Octopoints. GridIQ automatically bypasses the `16 kWh` Happy Hour cap and charges battery + EV uncapped to `100%`.
 - **Octopus Rolling Baseline Ledger:** GridIQ records your actual 48 half-hour metered grid import/export slots on non-event days (tracking the last **10 weekdays** and **4 weekend days**) so every upcoming Power Down and Power Up event shows realistic baseline-adjusted net shift kWh, estimated £ reward, and **Happy Hour token eligibility** (`≥ 0.1 kWh` net shift on weekday Power Downs).
 - **Auto-Join & Manual Opt-In:** Toggle **Auto-Join Octoplus Events** ON to enroll automatically in eligible sessions (skipping 0-point events), or leave it OFF to review baseline profitability first and tap **Join** directly on the Agenda card.
+- **EDF Energy Power Perks (`edfenergy_uk`):** Free electricity sessions published via `stevekirtley/HomeAssistant-EDFEnergy` appear automatically inside the Agenda tab's **Grid Flexibility (EDF Power Perks)** panel and trigger uncapped `0.0p` charging in the 48h DP optimizer and dispatcher.
+- **Smart Mobile & HA Event Reminders:** GridIQ automatically detects your Home Assistant Companion App devices (`notify.mobile_app_*`) — or falls back to the built-in Home Assistant Notifications Panel if no mobile app is installed — and sends two clean, deduplicated reminders per event (controlled by `switch.gridiq_flex_event_notifications`, with target selection and lead time configurable in **Configure → Tariffs & Forecasts**):
+  1. **Early Heads-Up:** Sent once when a new Power Up, EDF Power Perks, Power Down, or Axle VPP session is discovered (held until `07:00` during `22:30–07:00` quiet hours unless starting within 2 hours) so you can plan laundry/dishwasher runs.
+  2. **Pre-Event Reminder (`T − 30 min` default):** Replaces the earlier heads-up notification using the same mobile `tag` (no lock-screen clutter) with tailored appliance advice (run heavy loads for Power Up / Power Perks; hold off ovens/dryers during Power Down / VPP export). Use **Test Alert** inside the Agenda tab's Grid Flexibility drawer to verify delivery immediately.
 - **Axle Energy VPP:** When enabled in Configure, polls Axle every 10 minutes (plus optional HA event fallback). In **Events Only** mode, GridIQ yields inverter control during active Axle windows and mutes conflict alarms.
 
 ---

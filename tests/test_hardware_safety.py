@@ -6334,3 +6334,272 @@ def test_savings_ledger_frontend_ws_and_energy_dashboard_docs_wiring() -> None:
     assert "Verified Savings &amp; Daily Score Ledger" in js_en
     assert "sensor.gridiq_daily_battery_charge" in guide_txt
     assert "sensor.gridiq_battery_power" in guide_txt
+
+
+# =============================================================================
+# 30. V0.8.0-BETA.24: EDF POWER PERKS PANEL & SMART EVENT REMINDER ALERTS
+# =============================================================================
+
+
+def test_edf_power_perks_calendar_surfaces_in_flexibility_panel_without_octoplus(
+    fake_hass: Any,
+) -> None:
+    """EDF Energy with Power Perks calendar sets configured=True & edf_power_perks=True while hiding Octoplus."""
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_ENABLE_AXLE_VPP,
+        CONF_FREE_ENERGY_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import get_flexibility_payload
+
+    fake_hass.states.set(
+        "calendar.edfenergy_uk_power_perks_free_electricity",
+        "off",
+        {
+            "message": "EDF Power Perks Free Electricity",
+            "start_time": "2026-12-18 13:00:00",
+            "end_time": "2026-12-18 14:00:00",
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_ENABLE_AXLE_VPP: False,
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+        },
+    )
+    assert coord.is_edf_tariff is True
+    assert coord.is_octopus_tariff is False
+    assert coord.flexibility_enabled is True
+
+    payload = get_flexibility_payload(coord, now=datetime.datetime(2026, 12, 18, 10, 0, 0))
+    assert payload["configured"] is True
+    assert payload["providers"]["edf_power_perks"] is True
+    assert payload["providers"]["octopus_power_up"] is False
+    assert payload["providers"]["octopus_power_down"] is False
+    assert payload["octoplus_points"] is None
+    assert len(payload["events"]) == 1
+    ev = payload["events"][0]
+    assert ev["provider"] == "edf"
+    assert ev["session_subtype"] == "edf_power_perks"
+    assert ev["label"] == "EDF Power Perks"
+    assert ev["import_cap_applies"] is False
+
+
+@pytest.mark.asyncio
+async def test_flex_notifications_companion_app_heads_up_tag_replace_and_dedup(
+    fake_hass: Any,
+) -> None:
+    """Companion App auto-detect sends heads-up, deduplicates, and replaces tag cleanly at T-30m reminder."""
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_FREE_ENERGY_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_dispatch_flexibility_notifications,
+    )
+
+    fake_hass.services.set_available("notify", "mobile_app_chris_iphone", True)
+    fake_hass.states.set(
+        "calendar.edfenergy_uk_power_perks_free_electricity",
+        "off",
+        {
+            "message": "EDF Power Perks Free Electricity",
+            "start_time": "2026-12-18 14:00:00",
+            "end_time": "2026-12-18 15:00:00",
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+        },
+    )
+
+    sent1 = await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 10, 0, 0)
+    )
+    assert sent1 == 1
+    notify_calls = [c for c in fake_hass.services.calls if c[0] == "notify" and c[1] == "mobile_app_chris_iphone"]
+    assert len(notify_calls) == 1
+    d1 = notify_calls[0][2]
+    assert "EDF Power Perks" in d1["title"]
+    assert "dishwasher" in d1["message"].lower()
+    assert d1["data"]["group"] == "gridiq-flex-events"
+    tag1 = d1["data"]["tag"]
+
+    sent2 = await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 11, 0, 0)
+    )
+    assert sent2 == 0
+
+    sent3 = await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 13, 35, 0)
+    )
+    assert sent3 == 1
+    notify_calls = [c for c in fake_hass.services.calls if c[0] == "notify" and c[1] == "mobile_app_chris_iphone"]
+    assert len(notify_calls) == 2
+    d2 = notify_calls[1][2]
+    assert "25 min" in d2["title"]
+    assert d2["data"]["tag"] == tag1
+
+    sent4 = await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 13, 45, 0)
+    )
+    assert sent4 == 0
+
+
+@pytest.mark.asyncio
+async def test_flex_notifications_respect_overnight_quiet_hours_for_distant_heads_up(
+    fake_hass: Any,
+) -> None:
+    """Distant heads-up is held during 22:30-07:00 quiet hours and delivered at 07:05, while short-notice alerts pass."""
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_FREE_ENERGY_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_dispatch_flexibility_notifications,
+    )
+
+    fake_hass.services.set_available("notify", "mobile_app_pixel", True)
+    fake_hass.states.set(
+        "calendar.edfenergy_uk_power_perks_free_electricity",
+        "off",
+        {
+            "message": "EDF Power Perks",
+            "start_time": "2026-12-19 14:00:00",
+            "end_time": "2026-12-19 15:00:00",
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+        },
+    )
+
+    assert await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 23, 30, 0)
+    ) == 0
+
+    assert await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 19, 7, 5, 0)
+    ) == 1
+
+
+@pytest.mark.asyncio
+async def test_flex_notifications_zero_app_persistent_fallback_and_ha_notify_entity(
+    fake_hass: Any,
+) -> None:
+    """When no Companion App is registered, falls back to persistent_notification; also supports HA 2026.5+ notify entities."""
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_FLEX_NOTIFY_TARGETS,
+        CONF_FREE_ENERGY_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_dispatch_flexibility_notifications,
+    )
+
+    fake_hass.states.set(
+        "calendar.edfenergy_uk_power_perks_free_electricity",
+        "off",
+        {
+            "message": "EDF Power Perks",
+            "start_time": "2026-12-18 14:00:00",
+            "end_time": "2026-12-18 15:00:00",
+        },
+    )
+    coord_no_app = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+        },
+    )
+    assert await async_dispatch_flexibility_notifications(
+        coord_no_app, now=datetime.datetime(2026, 12, 18, 10, 0, 0)
+    ) == 1
+    pn_calls = [c for c in fake_hass.services.calls if c[0] == "persistent_notification" and c[1] == "create"]
+    assert len(pn_calls) == 1
+    assert "EDF Power Perks" in pn_calls[0][2]["title"]
+
+    fake_hass.services.calls.clear()
+    coord_ent = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+            CONF_FLEX_NOTIFY_TARGETS: ["entity:notify.household"],
+        },
+    )
+    assert await async_dispatch_flexibility_notifications(
+        coord_ent, now=datetime.datetime(2026, 12, 18, 10, 0, 0)
+    ) == 1
+    sm_calls = [c for c in fake_hass.services.calls if c[0] == "notify" and c[1] == "send_message"]
+    assert len(sm_calls) == 1
+    assert sm_calls[0][2]["entity_id"] == "notify.household"
+
+
+@pytest.mark.asyncio
+async def test_flex_notifications_mute_switch_and_test_alert_helper(fake_hass: Any) -> None:
+    """Turning flex_event_notifications OFF mutes scheduled alerts; Test Alert helper verifies delivery."""
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_FREE_ENERGY_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_dispatch_flexibility_notifications,
+        async_send_test_flex_notification,
+    )
+
+    fake_hass.services.set_available("notify", "mobile_app_test_phone", True)
+    fake_hass.states.set(
+        "calendar.edfenergy_uk_power_perks_free_electricity",
+        "off",
+        {
+            "message": "EDF Power Perks",
+            "start_time": "2026-12-18 14:00:00",
+            "end_time": "2026-12-18 15:00:00",
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.edfenergy_uk_power_perks_free_electricity",
+        },
+    )
+    coord.controls["flex_event_notifications"] = False
+    assert await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 18, 10, 0, 0)
+    ) == 0
+
+    res = await async_send_test_flex_notification(coord)
+    assert res["ok"] is True
+    assert res["delivered"] == 1
+    assert "notify.mobile_app_test_phone" in res["targets"]
+
+
+def test_edf_power_perks_and_event_alerts_frontend_ws_and_docs_wiring() -> None:
+    """Verify EDF Power Perks UI chip, Test Alert WS/button, switch registration & README/USER_GUIDE docs."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    root_dir = Path(__file__).resolve().parents[1]
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    sw_txt = (cc_dir / "switch.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    readme_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    guide_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+
+    assert "gridiq/test_flex_notification" in init_txt
+    assert "flex_event_notifications" in sw_txt
+    assert "EDF Power Perks" in js_en
+    assert "data-flex-test-notify" in js_en
+    assert "gridiq/test_flex_notification" in js_en
+    assert "EDF Power Perks" in readme_txt
+    assert "Smart Event Reminder Alerts" in readme_txt
+    assert "EDF Energy Power Perks" in guide_txt

@@ -119,6 +119,8 @@ from .const import (
     CONF_AXLE_DISPATCH_MODE,
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
+    CONF_FLEX_NOTIFY_LEAD_MIN,
+    CONF_FLEX_NOTIFY_TARGETS,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_GOODWE_CONTROL_METHOD,
@@ -202,6 +204,8 @@ from .const import (
     DEFAULT_GOODWE_RATED_POWER_KW,
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
+    DEFAULT_FLEX_NOTIFY_LEAD_MIN,
+    FLEX_NOTIFY_ALL_MOBILE_APPS,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_WINDOWS,
     DEFAULT_SMART_SLOT_CAP_HOURS,
@@ -410,6 +414,12 @@ def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
     if val in (None, ""):
         return None
     return {"suggested_value": val}
+
+
+def _get_notify_target_options(hass: HomeAssistant | None) -> list[dict[str, str]]:
+    """Build dropdown options for Companion App phones, HA notify entities & Persistent Panel."""
+    from .engines.flexibility import discover_notify_target_options
+    return discover_notify_target_options(hass)
 
 
 def _discover_standing_charge_entity(
@@ -783,7 +793,10 @@ def _unified_inverter_schema(
 
 
 def _tariffs_schema(
-    defaults: dict[str, Any], *, is_options: bool = False
+    defaults: dict[str, Any],
+    *,
+    is_options: bool = False,
+    hass: HomeAssistant | None = None,
 ) -> vol.Schema:
     """Multi-supplier tariff catalog, UK postcode/DNO region, active account rate sensors & forecasts."""
     pairing_opts = get_pairing_select_options()
@@ -975,6 +988,34 @@ def _tariffs_schema(
                 CONF_ENABLE_AXLE_VPP,
                 default=bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)),
             ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_FLEX_NOTIFY_TARGETS,
+                default=list(
+                    defaults.get(CONF_FLEX_NOTIFY_TARGETS)
+                    or [FLEX_NOTIFY_ALL_MOBILE_APPS]
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_get_notify_target_options(hass),
+                    multiple=True,
+                    custom_value=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_FLEX_NOTIFY_LEAD_MIN,
+                default=int(
+                    defaults.get(CONF_FLEX_NOTIFY_LEAD_MIN, DEFAULT_FLEX_NOTIFY_LEAD_MIN)
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=5,
+                    max=120,
+                    step=5,
+                    unit_of_measurement="min",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
             vol.Optional(
                 CONF_ACTUAL_SPEND_TODAY,
                 description=_opt_suggested(defaults, CONF_ACTUAL_SPEND_TODAY),
@@ -1786,7 +1827,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if (new_is_custom and not prev_is_custom) or (new_axle != prev_axle) or (new_is_octopus != prev_is_octopus):
                 return self.async_show_form(
                     step_id="tariffs",
-                    data_schema=_tariffs_schema(self._data, is_options=False),
+                    data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
                     description_placeholders={
                         "octopus_hint": (
                             "Axle Energy VPP enabled — paste your Axle Home Assistant API token (or map an Axle Event entity) and choose Self-Dispatch vs Events Only below."
@@ -1854,7 +1895,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self.async_show_form(
             step_id="tariffs",
-            data_schema=_tariffs_schema(self._data, is_options=False),
+            data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
             description_placeholders={"octopus_hint": octopus_hint},
         )
 
@@ -2311,6 +2352,10 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
                 user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
             )
+            if CONF_FLEX_NOTIFY_TARGETS in user_input:
+                self._updated[CONF_FLEX_NOTIFY_TARGETS] = list(
+                    user_input.get(CONF_FLEX_NOTIFY_TARGETS) or []
+                )
 
             if not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
@@ -2348,7 +2393,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(
-                        self._current_config(), is_options=True
+                        self._current_config(), is_options=True, hass=self.hass
                     ),
                 )
 
@@ -2360,7 +2405,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(
-                        self._current_config(), is_options=True
+                        self._current_config(), is_options=True, hass=self.hass
                     ),
                 )
 
@@ -2368,7 +2413,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="tariffs",
-            data_schema=_tariffs_schema(current, is_options=True),
+            data_schema=_tariffs_schema(current, is_options=True, hass=self.hass),
         )
 
     async def async_step_offpeak_periods(
