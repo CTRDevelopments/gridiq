@@ -488,6 +488,9 @@ async def _sync_supplier_smart_charge_switch(
 
 async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, Any]:
     """Evaluate EV presence, geofence veto, solar/tariff rules, phase headroom, and adapter intents."""
+    if getattr(coordinator, "commissioning_active", False):
+        _LOGGER.debug("GridIQ EV controller paused while hardware commissioning test is active")
+        return dict(coordinator.data.get("ev_status_attrs") or {})
     cfg = coordinator.config
     rt = _get_runtime(coordinator)
     now_local = dt_util.now()

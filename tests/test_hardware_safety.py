@@ -6794,11 +6794,13 @@ def test_ohme_charger_adapter_discovery_and_status_parsing(fake_hass: Any) -> No
     assert disc[CONF_EV_MODE_ENTITY] == "select.ohme_home_pro_charge_mode"
     assert disc[CONF_EV_PHASE_MODE] == PHASE_SINGLE
 
-    assert adapter._parse_status("Unplugged", 0.0, disc) == (ChargerState.DISCONNECTED, False, False)
-    assert adapter._parse_status("Pending approval", 0.0, disc) == (ChargerState.CONNECTED_IDLE, True, False)
-    assert adapter._parse_status("Plugged in", 0.0, disc) == (ChargerState.CONNECTED_IDLE, True, False)
-    assert adapter._parse_status("Charging", 7.2, disc) == (ChargerState.CHARGING, True, True)
-    assert adapter._parse_status("Finished charging", 0.0, disc) == (ChargerState.CHARGED, True, False)
+    assert adapter._parse_status(fake_hass, disc, "Unplugged", 0.0)[0:1] + adapter._parse_status(fake_hass, disc, "Unplugged", 0.0)[2:] == (ChargerState.DISCONNECTED, False, False)
+    assert adapter._parse_status(fake_hass, disc, "Pending approval", 0.0)[0:1] + adapter._parse_status(fake_hass, disc, "Pending approval", 0.0)[2:] == (ChargerState.CONNECTED_IDLE, True, False)
+    assert adapter._parse_status(fake_hass, disc, "Plugged in", 0.0)[0:1] + adapter._parse_status(fake_hass, disc, "Plugged in", 0.0)[2:] == (ChargerState.CONNECTED_IDLE, True, False)
+    assert adapter._parse_status(fake_hass, disc, "Charging", 7.2)[0:1] + adapter._parse_status(fake_hass, disc, "Charging", 7.2)[2:] == (ChargerState.CHARGING, True, True)
+    assert adapter._parse_status(fake_hass, disc, "Finished charging", 0.0)[0:1] + adapter._parse_status(fake_hass, disc, "Finished charging", 0.0)[2:] == (ChargerState.CHARGED, True, False)
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.connected is True and tel.charging is True and tel.power_kw == pytest.approx(7.2, abs=0.01)
 
 
 @pytest.mark.asyncio
@@ -7098,3 +7100,500 @@ async def test_sigenergy_self_use_restores_zeroed_discharge_limit_after_hold(
     )
     assert out.applied is True
     assert ("number", "set_value", {"entity_id": "number.sigen_plant_ess_max_discharging_limit", "value": 8.0}) in fake_hass.services.calls
+
+
+# =============================================================================
+# 32. V0.8.0-BETA.26: 2-MIN HARDWARE COMMISSIONING SCORECARD & CHARGE-ONLY MODE
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_charge_only_mode_blocks_forced_export_in_dispatcher_and_overnight_planner(
+    fake_hass: Any,
+) -> None:
+    """Charge-Only Mode downgrades FORCE_EXPORT -> SELF_USE and disables export arbitrage in overnight planner."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.dispatcher import _dispatch_inverter_intent
+
+    fake_hass.states.set("sensor.batt_soc", "80")
+    fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+    assert coord.is_charge_only_mode is True
+
+    outcome = await _dispatch_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_EXPORT,
+            target_power_kw=5.0,
+            target_soc_pct=20.0,
+            reason="Peak export attempt",
+        ),
+        signed_export_kw=5.0,
+        min_soc_pct=20.0,
+    )
+    assert outcome.applied is True
+    sp_writes = [
+        c[2]["value"]
+        for c in fake_hass.services.calls
+        if c[0] == "number" and c[2].get("entity_id") == "number.gx_grid_setpoint"
+    ]
+    assert all(v >= 0.0 for v in sp_writes)
+
+
+def test_commissioning_dynamic_plans_adapt_to_inverter_and_charger_capabilities(
+    fake_hass: Any,
+) -> None:
+    """Victron GX with off-grid enabled includes Opt-In Islanding; Sigenergy/GoodWe omits it; Ohme omits Current Mod."""
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_ENABLE_OFF_GRID_IDLE,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        EV_BACKEND_OHME,
+        EV_BACKEND_VICTRON_GX,
+        INVERTER_BACKEND_SIGENERGY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        build_ev_charger_test_plan,
+        build_inverter_test_plan,
+    )
+
+    c_vx = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_ENABLE_OFF_GRID_IDLE: True,
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_soc",
+            CONF_GX_VEBUS_MODE_ENTITY: "select.gx_mode",
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+        },
+    )
+    vx_ids = [s["id"] for s in build_inverter_test_plan(c_vx)]
+    assert "off_grid_island" in vx_ids
+    assert "ev_modulate" in [s["id"] for s in build_ev_charger_test_plan(c_vx)]
+
+    c_sg = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+            CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_mode",
+            CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_chg",
+            CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_dis",
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_OHME,
+        },
+    )
+    sg_ids = [s["id"] for s in build_inverter_test_plan(c_sg)]
+    assert "off_grid_island" not in sg_ids
+    assert "force_charge" in sg_ids
+    assert "ev_modulate" not in [s["id"] for s in build_ev_charger_test_plan(c_sg)]
+
+
+@pytest.mark.asyncio
+async def test_commissioning_inverter_full_pass_produces_measured_evidence_scorecard(
+    fake_hass: Any,
+) -> None:
+    """Inverter self-test executes pulses, verifies real wattage deltas, restores baseline & persists ticked scorecard."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        async_start_commissioning,
+        get_commissioning_state,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "55")
+    fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    # Stateful physical Victron GX simulator (tracks both setpoint AND min_soc together)
+    sim_state = {"sp": 0.0, "min_soc": 20.0}
+
+    def _recalc_vx() -> None:
+        if sim_state["sp"] >= 1000.0:
+            fake_hass.states.set("sensor.batt_pwr", "1400", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "1900", {"unit_of_measurement": "W"})
+        elif sim_state["min_soc"] >= 55.0:
+            fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+        else:
+            fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "number" and data.get("entity_id") == "number.gx_sp":
+            sim_state["sp"] = float(data["value"])
+            fake_hass.states.set("number.gx_sp", str(sim_state["sp"]), {"min": -15000, "max": 15000})
+            _recalc_vx()
+        elif domain == "number" and data.get("entity_id") == "number.gx_min_soc":
+            sim_state["min_soc"] = float(data["value"])
+            fake_hass.states.set("number.gx_min_soc", str(sim_state["min_soc"]), {"min": 10, "max": 100})
+            _recalc_vx()
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+
+    res = await async_start_commissioning(
+        coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0
+    )
+    assert res["ok"] is True
+    assert coord.commissioning_active is False
+
+    state = get_commissioning_state(coord)
+    card = state["scorecards"]["inverter"]
+    assert card is not None
+    assert card["overall"] == "verified"
+    assert "Charge-Only Verified" in card["badge"]
+    by_id = {s["id"]: s for s in card["steps"]}
+    assert by_id["force_charge"]["status"] == "passed"
+    assert "1.5 kW" in by_id["force_charge"]["evidence"]
+    assert by_id["hold_battery"]["status"] == "passed"
+    assert by_id["force_export"]["status"] == "skipped"
+    assert "Charge-Only" in by_id["force_export"]["evidence"]
+
+
+@pytest.mark.asyncio
+async def test_commissioning_fail_fast_detects_inverted_battery_sign_and_allows_override_or_stop(
+    fake_hass: Any,
+) -> None:
+    """When Force Charge sees battery power go negative, test halts immediately, restores baseline & diagnoses polarity."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        async_commissioning_action,
+        async_start_commissioning,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "55")
+    fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "number" and data.get("entity_id") == "number.gx_sp":
+            val = float(data["value"])
+            if val >= 1000.0:
+                fake_hass.states.set("sensor.batt_pwr", "-1400", {"unit_of_measurement": "W"})
+            else:
+                fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+
+    res = await async_start_commissioning(
+        coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0
+    )
+    sess = res["commissioning"]["session"]
+    assert sess["state"] == "halted_on_fail"
+    fc = next(s for s in sess["steps"] if s["id"] == "force_charge")
+    assert fc["status"] == "failed"
+    assert "Invert Battery Power Sign" in fc["diagnosis"]
+    fe = next(s for s in sess["steps"] if s["id"] == "force_export")
+    assert fe["status"] == "pending"
+
+    stop_res = await async_commissioning_action(coord, action="stop_and_restore")
+    assert stop_res["ok"] is True
+    assert coord.commissioning_active is False
+    assert stop_res["commissioning"]["scorecards"]["inverter"]["overall"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_commissioning_shadow_mode_unlock_guard_and_go_live_charge_only_bridge(
+    fake_hass: Any,
+) -> None:
+    """In Shadow Mode, active inverter test requires explicit shadow_unlock_confirmed=True and restores Shadow Mode; Go Live Charge-Only bridge works cleanly."""
+    from custom_components.gridiq.const import CONTROL_SCOPE_CHARGE_ONLY
+    from custom_components.gridiq.engines.commissioning import (
+        async_commissioning_action,
+        async_start_commissioning,
+    )
+
+    coord = _make_coordinator(fake_hass, {}, shadow_bypass=False)
+    blocked = await async_start_commissioning(coord, domain="inverter", shadow_unlock_confirmed=False)
+    assert blocked["ok"] is False
+    assert blocked["requires_shadow_unlock"] is True
+
+    bridge = await async_commissioning_action(coord, action="go_live_charge_only")
+    assert bridge["ok"] is True
+    assert coord.is_charge_only_mode is True
+    assert coord.controls["control_scope"] == CONTROL_SCOPE_CHARGE_ONLY
+    assert coord.controls["shadow_mode"] is False
+    assert coord.storage.data["shadow_mode_bypass_min_days"] is True
+
+
+@pytest.mark.asyncio
+async def test_commissioning_off_grid_island_opt_in_and_human_confirm_flow(
+    fake_hass: Any,
+) -> None:
+    """Off-Grid Islanding pauses at awaiting_opt_in, runs on approval, and supports human-in-the-loop confirm_pass."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_ENABLE_OFF_GRID_IDLE,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_MODBUS_HUB,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_MODBUS,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        async_commissioning_action,
+        async_start_commissioning,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "70")
+    fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+
+    mb_state = {"sp": 0, "min_soc_10": 200, "vebus": 3}
+
+    def _recalc_mb() -> None:
+        if mb_state["vebus"] == 2:
+            fake_hass.states.set("sensor.grid_pwr", "0", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.batt_pwr", "-500", {"unit_of_measurement": "W"})
+        elif mb_state["sp"] >= 1000:
+            fake_hass.states.set("sensor.batt_pwr", "1400", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "1900", {"unit_of_measurement": "W"})
+        elif mb_state["min_soc_10"] >= 700:
+            fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+        else:
+            fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+            fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "modbus" and service == "write_register":
+            addr = data.get("address")
+            val = data.get("value")
+            if addr == 2700:
+                mb_state["sp"] = int(val)
+                _recalc_mb()
+            elif addr == 2901:
+                mb_state["min_soc_10"] = int(val)
+                _recalc_mb()
+            elif addr == 33:
+                mb_state["vebus"] = int(val)
+                _recalc_mb()
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_MODBUS,
+            CONF_MODBUS_HUB: "victron",
+            CONF_ENABLE_OFF_GRID_IDLE: True,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+
+    r1 = await async_start_commissioning(coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0)
+    assert r1["commissioning"]["session"]["state"] == "awaiting_opt_in"
+
+    r2 = await async_commissioning_action(coord, action="run_opt_in", poll_interval_s=0.0, settle_sec=2.0)
+    assert r2["commissioning"]["session"]["state"] == "awaiting_confirm"
+
+    r3 = await async_commissioning_action(coord, action="confirm_pass", poll_interval_s=0.0, settle_sec=2.0)
+    card = r3["commissioning"]["scorecards"]["inverter"]
+    assert card["overall"] == "verified"
+    og = next(s for s in card["steps"] if s["id"] == "off_grid_island")
+    assert og["status"] == "confirmed"
+
+
+@pytest.mark.asyncio
+async def test_commissioning_ev_charger_ohme_start_stop_and_unplugged_halt(
+    fake_hass: Any,
+) -> None:
+    """EV Charger runner halts cleanly when unplugged and passes Start/Stop on Ohme Home Pro."""
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_OHME,
+    )
+    from custom_components.gridiq.engines.commissioning import async_start_commissioning
+
+    fake_hass.states.set("sensor.ohme_power", "0.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.ohme_status", "Unplugged")
+    fake_hass.states.set("select.ohme_mode", "unavailable", {"options": ["Smart charge", "Max charge", "Paused"]})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_OHME,
+            CONF_EV_POWER: "sensor.ohme_power",
+            CONF_EV_STATUS_ENTITY: "sensor.ohme_status",
+            CONF_EV_MODE_ENTITY: "select.ohme_mode",
+        },
+    )
+
+    r_unp = await async_start_commissioning(coord, domain="ev_charger", poll_interval_s=0.0, settle_sec=2.0)
+    assert r_unp["commissioning"]["session"]["state"] == "halted_on_fail"
+    assert "Plug a vehicle" in r_unp["commissioning"]["session"]["steps"][0]["diagnosis"]
+
+    fake_hass.states.set("sensor.ohme_status", "Plugged in")
+    fake_hass.states.set("select.ohme_mode", "Paused", {"options": ["Smart charge", "Max charge", "Paused"]})
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "select" and data.get("entity_id") == "select.ohme_mode":
+            opt = data.get("option")
+            fake_hass.states.set("select.ohme_mode", opt, {"options": ["Smart charge", "Max charge", "Paused"]})
+            if opt == "Max charge":
+                fake_hass.states.set("sensor.ohme_status", "Charging")
+                fake_hass.states.set("sensor.ohme_power", "7.0", {"unit_of_measurement": "kW"})
+            else:
+                fake_hass.states.set("sensor.ohme_status", "Plugged in")
+                fake_hass.states.set("sensor.ohme_power", "0.0", {"unit_of_measurement": "kW"})
+
+    fake_hass.services.on_call = _on_call
+
+    r_ok = await async_start_commissioning(coord, domain="ev_charger", poll_interval_s=0.0, settle_sec=2.0)
+    card = r_ok["commissioning"]["scorecards"]["ev_charger"]
+    assert card["overall"] == "verified"
+    assert "Charger Verified" in card["badge"]
+
+
+def test_commissioning_drift_detection_and_ws_frontend_docs_wiring(fake_hass: Any) -> None:
+    """Changing mapped inverter entity triggers drift_detected=True; verify WS, frontend & docs wiring."""
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        INVERTER_BACKEND_GOODWE,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        compute_hardware_fingerprint,
+        get_commissioning_state,
+    )
+
+    coord = _make_coordinator(fake_hass, {CONF_INVERTER_BACKEND: INVERTER_BACKEND_GOODWE})
+    old_fp = compute_hardware_fingerprint(coord.config, "inverter")
+    coord.storage.save_commissioning_scorecard(
+        "inverter",
+        {"overall": "verified", "badge": "Inverter Verified (4/4)", "fingerprint": old_fp},
+    )
+    assert get_commissioning_state(coord)["scorecards"]["inverter"]["drift_detected"] is False
+
+    coord.entry.options = {CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY}
+    drifted = get_commissioning_state(coord)["scorecards"]["inverter"]
+    assert drifted["drift_detected"] is True
+    assert "Re-Test Recommended" in drifted["drift_note"]
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    root_dir = Path(__file__).resolve().parents[1]
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_ev = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "gridiq/start_commissioning" in init_txt
+    assert "gridiq/commissioning_action" in init_txt
+    assert "gridiq/start_commissioning" in js_en
+    assert 'data-select="control_scope"' in js_en
+    assert "gridiq/start_commissioning" in js_ev
+    assert "Charge-Only Mode" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "Charge-Only" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")

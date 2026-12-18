@@ -121,6 +121,11 @@ from .engines.flexibility import (
     get_flexibility_payload,
 )
 from .engines.load_forecaster import get_load_learning_payload, get_shadow_mode_status
+from .engines.commissioning import (
+    async_commissioning_action,
+    async_start_commissioning,
+    get_commissioning_state,
+)
 from .engines.savings_ledger import get_savings_ledger_payload
 from .engines.solar_damping import get_solar_damping_payload
 from .engines.annual_simulator import (
@@ -317,6 +322,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev2_target_soc": "ev2_target_soc",
     # Selects
     "ess_mode": "ess_mode",
+    "control_scope": "control_scope",
     "tariff_strategy": "tariff_strategy",
     "offpeak_charge_mode": "offpeak_charge_mode",
     "solar_forecast_estimate": "solar_forecast_estimate",
@@ -721,6 +727,7 @@ def _ws_get_config(
             "plan_override": get_plan_override_payload(coordinator),
             "shadow_mode": get_shadow_mode_status(coordinator),
             "savings_ledger": get_savings_ledger_payload(coordinator),
+            "commissioning": get_commissioning_state(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
             "solar_gain_runs": list(storage_data.get("solar_gain_runs", [])),
@@ -976,6 +983,90 @@ async def _ws_delete_annual_run(
         return
     runs = await async_delete_annual_run(coordinator, str(msg["run_id"]))
     connection.send_result(msg["id"], {"saved_runs": runs})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_commissioning",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_commissioning(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return active 2-minute hardware commissioning state & persisted scorecards."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    payload = get_commissioning_state(coordinator)
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/start_commissioning",
+        vol.Optional("entry_id"): str,
+        vol.Optional("domain", default="inverter"): vol.In(("inverter", "ev_charger")),
+        vol.Optional("shadow_unlock_confirmed", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_start_commissioning(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Launch a guided 2-minute Inverter or EV Charger hardware self-test."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    result = await async_start_commissioning(
+        coordinator,
+        domain=str(msg.get("domain", "inverter")),
+        shadow_unlock_confirmed=bool(msg.get("shadow_unlock_confirmed", False)),
+    )
+    result["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/commissioning_action",
+        vol.Optional("entry_id"): str,
+        vol.Required("action"): vol.In(
+            (
+                "confirm_pass",
+                "confirm_fail",
+                "run_opt_in",
+                "skip_step",
+                "retry_step",
+                "override_continue",
+                "stop_and_restore",
+                "go_live_charge_only",
+            )
+        ),
+    }
+)
+@websocket_api.async_response
+async def _ws_commissioning_action(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Apply user decision during commissioning or trigger Go Live in Charge-Only Mode."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    result = await async_commissioning_action(
+        coordinator,
+        action=str(msg["action"]),
+    )
+    result["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
@@ -1526,6 +1617,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/clear_plan_override", _ws_clear_plan_override),
         ("gridiq/set_shadow_mode", _ws_set_shadow_mode),
         ("gridiq/get_savings_ledger", _ws_get_savings_ledger),
+        ("gridiq/get_commissioning", _ws_get_commissioning),
+        ("gridiq/start_commissioning", _ws_start_commissioning),
+        ("gridiq/commissioning_action", _ws_commissioning_action),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/test_flex_notification", _ws_test_flex_notification),

@@ -110,8 +110,9 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     )
     sell_price_p = max(active_rates.export_p[:48]) if active_rates.export_p else 12.0
 
+    charge_only_mode = bool(getattr(coordinator, "is_charge_only_mode", False))
     break_even_export_p = (max(0.0, buy_price_p) / efficiency) * margin_mult + wear_cost_p
-    is_flat_arb_profitable = sell_price_p >= break_even_export_p
+    is_flat_arb_profitable = (not charge_only_mode) and (sell_price_p >= break_even_export_p)
 
     load_model = compute_load_model(coordinator, now=now)
     load_day_cache: dict[datetime.date, str] = {}
@@ -197,7 +198,7 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
             exp_rate = active_rates.export_p[fallback_idx]
             is_op_slot = active_rates.offpeak_mask[fallback_idx]
 
-        if (not is_op_slot) and float(exp_rate) >= break_even_export_p:
+        if (not charge_only_mode) and (not is_op_slot) and float(exp_rate) >= break_even_export_p:
             has_profitable_exp = True
 
     # Minimum SoC required to cover demand without dipping below floor_kwh under chosen P10/P50/P90 PV
@@ -231,6 +232,8 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         )
     elif active_arb:
         strat_name = f"Arbitrage ({round(active_final):.0f}%)"
+    elif charge_only_mode:
+        strat_name = f"Charge-Only Solar Void ({day_tag})"
     else:
         strat_name = f"Solar Void ({day_tag})"
 

@@ -365,6 +365,15 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 
 ---
 
+## 10b. Guided 2-Minute Hardware Commissioning Test & Charge-Only Mode
+
+- **Separate `Test Inverter` & `Test EV Charger` Runners:** Available right on the **Shadow Mode banner**, under **Controls → Master Control**, and on **`custom:gridiq-ev-card`**. Each runner builds its checklist dynamically from your adapter's capabilities (e.g. omitting Off-Grid Islanding on GoodWe/Sigenergy and omitting Current Modulation on Ohme).
+- **Fail-Fast Safety & Measured Plain-English Evidence:** Every step records before/after live watt deltas (auto-clamped `1.5 kW` pulse, up to `25s` settle with early instant-pass) and immediately restores your pre-test baseline on any failure or after a 45-second backend watchdog. Failed steps halt immediately with a plain-English diagnosis (*e.g. inverted battery sign or Read-Only mode*) and offer **`Stop & Fix`**, **`Retry Step`**, or **`Override & Continue`**.
+- **Persistent Ticked Scorecard & Drift Awareness:** Completed scorecards persist in `.storage/gridiq_data` and automatically show **`Hardware Changed — Re-Test Recommended`** if you later change adapters or remap control entities.
+- **Charge-Only Mode (`select.gridiq_control_scope`):** Switch between **`Full Control (Charge & Export)`** and **`Charge-Only (No Forced Export)`** anytime (or use the one-tap **Go Live in Charge-Only Mode** bridge on the scorecard). Charge-Only zeroes forced export inside the 48h DP optimizer, scales down overnight charging to household/heat-pump demand only, and enforces a hard dispatcher invariant downgrading any `FORCE_EXPORT` intent to `SELF_USE`.
+
+---
+
 ## 11. Safety Invariants, Persistence & Baseline Protection
 
 GridIQ is engineered so it never leaves your hardware or settings in an unexpected state:

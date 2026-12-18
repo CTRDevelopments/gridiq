@@ -153,24 +153,26 @@ class OhmeChargerAdapter(BaseHAChargerAdapter):
 
     def _parse_status(
         self,
-        raw_status: str | None,
-        power_kw: float,
+        hass: HomeAssistant,
         config: dict[str, Any],
-    ) -> tuple[ChargerState, bool, bool]:
-        """Parse Ohme Core status states accurately (including Pending approval & Finished charging)."""
-        if raw_status is not None:
-            norm = raw_status.strip().lower().replace("_", " ")
+        raw_status: str,
+        power_kw: float,
+    ) -> tuple[ChargerState, str, bool, bool]:
+        """Parse Ohme Core status states accurately into (ChargerState, label, connected, charging)."""
+        norm_raw = (raw_status or "").strip()
+        if norm_raw:
+            norm = norm_raw.lower().replace("_", " ")
             if norm in ("unplugged", "disconnected", "off"):
-                return ChargerState.DISCONNECTED, False, False
+                return ChargerState.DISCONNECTED, "Unplugged", False, False
             if norm in ("charging", "car charging"):
-                return ChargerState.CHARGING, True, True
+                return ChargerState.CHARGING, "Charging", True, True
             if norm in ("finished charging", "finished", "charged", "complete"):
-                return ChargerState.CHARGED, True, False
+                return ChargerState.CHARGED, "Finished charging", True, False
             if norm in ("plugged in", "pending approval", "paused", "connected", "on"):
                 if power_kw > 0.35:
-                    return ChargerState.CHARGING, True, True
-                return ChargerState.CONNECTED_IDLE, True, False
-        return super()._parse_status(raw_status, power_kw, config)
+                    return ChargerState.CHARGING, "Charging", True, True
+                return ChargerState.CONNECTED_IDLE, norm_raw, True, False
+        return super()._parse_status(hass, config, raw_status, power_kw)
 
     def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
         """Ohme is controllable via Core `select.*_charge_mode` or legacy switch."""

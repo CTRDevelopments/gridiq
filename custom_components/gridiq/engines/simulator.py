@@ -2218,7 +2218,8 @@ async def async_run_simulation(
         min(100.0, floor_pct + 5.0),
         min(100.0, raw_max_grid_soc),
     )
-    if plan_ov and plan_ov.get("block_export"):
+    charge_only_mode = bool(getattr(coordinator, "is_charge_only_mode", False))
+    if charge_only_mode or (plan_ov and plan_ov.get("block_export")):
         max_export_kw = 0.0
     max_grid_charge_kwh = (max_grid_soc / 100.0) * battery_cap_kwh
 
@@ -2506,6 +2507,7 @@ async def async_run_simulation(
     )
     coordinator.data["simulator_attrs"] = {
         "last_recalculated": now.strftime("%H:%M"),
+        "charge_only_mode": charge_only_mode,
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,
         "peak_arbitrage_enabled": peak_arbitrage_enabled,

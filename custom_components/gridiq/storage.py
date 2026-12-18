@@ -144,6 +144,8 @@ def _default_data() -> dict[str, Any]:
         "flex_baseline_history": {},
         # Deduplication registry for Grid Flexibility event reminder notifications (7-day rolling)
         "flex_notified_events": {},
+        # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
+        "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
         "battery_learning": {
             "learned_capacity_kwh": None,
@@ -227,6 +229,8 @@ class GridIQStorage:
             defaults["savings_ledger"] = []
         if not isinstance(defaults.get("flex_notified_events"), dict):
             defaults["flex_notified_events"] = {}
+        if not isinstance(defaults.get("commissioning_scorecard"), dict):
+            defaults["commissioning_scorecard"] = {}
 
         hb_raw = defaults.get("hardware_baselines")
         inv_base = _default_inverter_baseline()
@@ -999,3 +1003,22 @@ class GridIQStorage:
                 stale_keys.append(k)
         for k in stale_keys:
             reg.pop(k, None)
+
+    # -------------------------------------------------------------------------
+    # HARDWARE COMMISSIONING SCORECARDS (INVERTER & EV CHARGER)
+    # -------------------------------------------------------------------------
+    def get_commissioning_scorecards(self) -> dict[str, dict[str, Any]]:
+        """Return persisted inverter & EV charger commissioning scorecards."""
+        raw = self.data.get("commissioning_scorecard")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["commissioning_scorecard"] = raw
+        return raw
+
+    def save_commissioning_scorecard(
+        self, domain: str, scorecard: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Store a commissioning scorecard for 'inverter' or 'ev_charger' in memory."""
+        cards = self.get_commissioning_scorecards()
+        cards[str(domain)] = dict(scorecard)
+        return cards[str(domain)]

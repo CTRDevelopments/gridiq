@@ -809,12 +809,19 @@ export function registerEvCard(shared) {
             <span class="act-lbl">Evaluate EV Now</span>
           </button>
 
+          <button class="act-btn" data-ev-comm-test data-label="Test EV Charger">
+            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg></span>
+            <span class="act-lbl">${this._evCommBusy ? 'Testing…' : 'Test EV Charger'}</span>
+          </button>
+
           <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
                   data-tip="${escHtml(refreshTip)}">
             <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
             <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
           </button>
         </div>
+
+        ${this._renderEvCommissioningBox()}
 
         ${this._renderAdapterLogDrawer('ev')}
 
@@ -1147,9 +1154,80 @@ export function registerEvCard(shared) {
       });
     }
 
+
+    _renderEvCommissioningBox() {
+      const cm = this._evCommData || (this._wsMeta && this._wsMeta.commissioning) || null;
+      const evCard = cm && cm.scorecards ? cm.scorecards.ev_charger : null;
+      const sess = cm && cm.session && cm.session.domain === 'ev_charger' ? cm.session : null;
+      const isLive = Boolean(sess && ['running', 'awaiting_confirm', 'halted_on_fail'].includes(sess.state));
+      if (!evCard && !isLive && !this._evCommMsg) return '';
+      const steps = isLive ? (sess.steps || []) : (evCard && Array.isArray(evCard.steps) ? evCard.steps : []);
+      const badge = evCard
+        ? (evCard.drift_detected ? `⚠ ${evCard.drift_note}` : `${evCard.overall === 'verified' ? '✓' : '✕'} ${evCard.badge}`)
+        : 'EV Commissioning Test';
+      const actionBtns = sess && sess.state === 'awaiting_confirm'
+        ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="ac-btn" data-ev-comm-act="confirm_pass">Yes, Confirmed</button><button type="button" class="ac-btn" data-ev-comm-act="confirm_fail">Did Not Work</button><button type="button" class="ac-btn" data-ev-comm-act="stop_and_restore">Stop</button></div>'
+        : (sess && sess.state === 'halted_on_fail'
+          ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="ac-btn" data-ev-comm-act="stop_and_restore">Stop &amp; Fix</button><button type="button" class="ac-btn" data-ev-comm-act="retry_step">Retry</button><button type="button" class="ac-btn" data-ev-comm-act="override_continue">Override &amp; Continue</button></div>'
+          : '');
+      return `
+        <div class="diag-strip" style="flex-direction:column;align-items:stretch;gap:6px;margin-top:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;"><strong>EV Charger Commissioning Scorecard</strong><span>${escHtml(badge)}</span></div>
+          ${this._evCommMsg ? `<div style="color:#84ffff;">${escHtml(this._evCommMsg)}</div>` : ''}
+          ${steps.map((s) => `<div style="font-size:11px;opacity:0.9;"><strong>${escHtml(s.title)}</strong> [${escHtml(s.status)}]${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && s.status === 'awaiting_confirm' ? `<br/><span style="color:#84ffff;">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:#ffd54f;">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`).join('')}
+          ${actionBtns}
+        </div>
+      `;
+    }
+
+    async _startEvCommissioning() {
+      if (!this._hass || !this._nativeMode || this._evCommBusy) return;
+      this._evCommBusy = true;
+      this._evCommMsg = 'Running EV charger self-test…';
+      this._render(true);
+      try {
+        const msg = { type: 'gridiq/start_commissioning', domain: 'ev_charger', shadow_unlock_confirmed: true };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.commissioning) {
+          this._evCommData = res.commissioning;
+          this._evCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+        }
+      } catch (err) {
+        this._evCommMsg = `EV test failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      } finally {
+        this._evCommBusy = false;
+        this._render(true);
+      }
+    }
+
+    async _runEvCommissioningAction(action) {
+      if (!this._hass || !this._nativeMode || this._evCommBusy) return;
+      this._evCommBusy = true;
+      this._render(true);
+      try {
+        const msg = { type: 'gridiq/commissioning_action', action };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.commissioning) {
+          this._evCommData = res.commissioning;
+          this._evCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+        }
+      } finally {
+        this._evCommBusy = false;
+        this._render(true);
+      }
+    }
+
     _bindEvEvents(bodyEl) {
       this._bindCommonEvents(bodyEl);
 
+      bodyEl.querySelectorAll('[data-ev-comm-test]').forEach((btn) => {
+        btn.addEventListener('click', () => { this._startEvCommissioning(); });
+      });
+      bodyEl.querySelectorAll('[data-ev-comm-act]').forEach((btn) => {
+        btn.addEventListener('click', () => { this._runEvCommissioningAction(btn.dataset.evCommAct); });
+      });
       bodyEl.querySelectorAll('[data-ev-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._setSelect('ev_mode', btn.dataset.evMode);

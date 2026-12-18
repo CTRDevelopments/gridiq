@@ -98,7 +98,7 @@ You should now see a purple **Shadow Mode Active** banner on your Live tab confi
 2. **Set Your Battery Size & Rates (Controls Tab):** Open **Controls → Hardware & Limits** and enter your usable battery capacity (`kWh`), max charge/export rate (`kW`), and minimum reserve floor (`%`).
 3. **Watch the Agenda Tab:** Explore GridIQ's 48-hour plan — click any row to see *why* GridIQ chose to charge, hold, or export in that half-hour slot.
 4. **Check Your Shadow Potential (Rates Tab):** After your first midnight rollover (`00:01`), open **Rates → Verified Savings & Daily Score Ledger** to see **Shadow Potential (+£X.XX)** — a realistic estimate of what GridIQ would have saved you if it had been live!
-5. **Go Live When Ready:** After **7 completed days** of home usage learning, Shadow Mode unlocks automatically — or if you're already happy with the numbers, tap **Go Live Early** on the Shadow Mode banner (requires a 2-step confirmation) to hand control to GridIQ.
+5. **Run the 2-Minute Hardware Test & Go Live When Ready:** Before going live, tap **Run 2-Min Hardware Test** on the Shadow Mode banner (or **Test Inverter** / **Test EV Charger** under **Controls**) to confirm your sensors, charge pulse, hold, and export all tick green with measured live watts and automatic baseline restore. When ready, unlock **Go Live (Charge-Only)** (no forced battery exports — great while awaiting an export MPAN) or **Go Live (Full)**!
 
 ---
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.25"
+VERSION = "0.8.0-beta.26"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -334,6 +334,13 @@ PLAN_OVERRIDE_MIN_FROST_TEMP_C = 14.0
 
 # Shadow Mode (Read-Only Learning & Paper-Trading — v0.8.0-beta.19)
 DEFAULT_SHADOW_MODE = False
+CONTROL_SCOPE_FULL = "Full Control (Charge & Export)"
+CONTROL_SCOPE_CHARGE_ONLY = "Charge-Only (No Forced Export)"
+CONTROL_SCOPE_OPTIONS: tuple[str, ...] = (
+    CONTROL_SCOPE_FULL,
+    CONTROL_SCOPE_CHARGE_ONLY,
+)
+DEFAULT_CONTROL_SCOPE = CONTROL_SCOPE_FULL
 DEFAULT_SHADOW_MIN_HISTORY_DAYS = 7
 
 DEFAULT_HEATPUMP_MODEL = "Vaillant aroTHERM plus 7kW"

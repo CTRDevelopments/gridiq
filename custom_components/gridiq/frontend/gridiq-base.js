@@ -56,6 +56,7 @@ export const GRIDIQ_DEFAULTS = {
     // Master & Inverter Controls
     dispatcher_enable: '',
     ess_mode: '',
+    control_scope: '',
     off_grid_idle_enable: '',
     peak_arbitrage_topup: '',
     gentle_offpeak_charging: '',

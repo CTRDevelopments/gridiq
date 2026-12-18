@@ -29,6 +29,7 @@ from ..const import (
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
     DEFAULT_HARDWARE_MIN_SOC,
+    DEFAULT_CONTROL_SCOPE,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
@@ -472,6 +473,16 @@ async def _dispatch_inverter_intent(
     backend = adapter.adapter_id
     eff_caps = adapter.effective_capabilities(coordinator.config)
 
+    charge_only_active = bool(getattr(coordinator, "is_charge_only_mode", False))
+    if charge_only_active and intent.intent == InverterIntentType.FORCE_EXPORT:
+        intent = replace(
+            intent,
+            intent=InverterIntentType.SELF_USE,
+            target_power_kw=None,
+            reason="Charge-Only Mode active — forced battery export suppressed (holding Self-Use).",
+        )
+        signed_export_kw = 0.0
+
     shadow_info = get_shadow_mode_status(coordinator)
     if shadow_info["active"] and intent.intent != InverterIntentType.SAFE_PARK:
         target_export_w = int(round(signed_export_kw * 1000.0))
@@ -911,6 +922,9 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     """Evaluate operating mode, unified DP schedule, battery state, EV draw, and phase loads."""
+    if getattr(coordinator, "commissioning_active", False):
+        _LOGGER.debug("GridIQ dispatcher paused while 2-minute hardware commissioning test is active")
+        return
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
@@ -1131,7 +1145,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     max_export_rate_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
     )
-    if plan_ov and plan_ov.get("block_export"):
+    charge_only_mode = bool(getattr(coordinator, "is_charge_only_mode", False))
+    if charge_only_mode or (plan_ov and plan_ov.get("block_export")):
         max_export_rate_kw = 0.0
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
     charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
@@ -2699,6 +2714,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "debug_hp_quarantine_kwh": round(total_remaining_hp_load, 2),
         "debug_hp_quarantine_active": enable_hp_quarantine,
         "max_export_rate_kw": round(max_export_rate_kw, 2),
+        "control_scope": str(controls.get("control_scope", DEFAULT_CONTROL_SCOPE)),
+        "charge_only_mode": charge_only_mode,
         "battery_temp_c": round(batt_temp_c, 1),
         "battery_temp_measured": batt_temp_measured,
         "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),

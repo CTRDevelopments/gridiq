@@ -93,7 +93,10 @@ from .const import (
     CONF_STANDING_CHARGE_SENSOR,
     CONF_TARIFF_REGION,
     DEFAULT_ARBITRAGE_MARGIN_PCT,
+    CONTROL_SCOPE_CHARGE_ONLY,
+    CONTROL_SCOPE_OPTIONS,
     DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_CONTROL_SCOPE,
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_DAMPING_DELTA_SCALE,
     DEFAULT_DAMPING_HISTORY_DAYS,
@@ -275,6 +278,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_last_power_kw: float = 0.0
         self._ev_last_power_dispatch_ts: datetime.datetime | None = None
         self._controls_migration_dirty: bool = False
+        self._commissioning_active: bool = False
+        self._commissioning_session: dict[str, Any] | None = None
 
         # Shared Free Energy session grid-import baseline (covers house battery + EV together)
         self._free_session_key: str | None = None
@@ -341,6 +346,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else DEFAULT_SHADOW_MODE
             ),
             "ess_mode": init_ess_mode,
+            "control_scope": (
+                str(self.storage.get_persisted_control("control_scope"))
+                if self.storage.has_persisted_control("control_scope")
+                and str(self.storage.get_persisted_control("control_scope")) in CONTROL_SCOPE_OPTIONS
+                else DEFAULT_CONTROL_SCOPE
+            ),
             "off_grid_idle_enable": bool(
                 resolve_inverter_adapter(merged_cfg).capabilities.supports_island_mode
                 and merged_cfg.get(CONF_ENABLE_OFF_GRID_IDLE, False)
@@ -520,6 +531,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "verified_30d_savings_gbp": 0.0,
             "verified_30d_savings_attrs": {},
             "savings_ledger": None,
+            "commissioning": None,
             "learned_battery_capacity_kwh": init_learned_cap,
             "learned_battery_capacity_attrs": {
                 "samples_count": int(batt_learn.get("capacity_samples_count", 0))
@@ -635,6 +647,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def ev_enabled(self) -> bool:
         """Return True if EV charging & smart tariff coordination module is enabled."""
         return bool(self.config.get(CONF_ENABLE_EV, False))
+
+    @property
+    def is_charge_only_mode(self) -> bool:
+        """Return True when Control Scope is set to Charge-Only (No Forced Export)."""
+        return str(self.controls.get("control_scope", DEFAULT_CONTROL_SCOPE)) == CONTROL_SCOPE_CHARGE_ONLY
+
+    @property
+    def commissioning_active(self) -> bool:
+        """Return True while a 2-minute hardware commissioning test is actively controlling hardware."""
+        return bool(self._commissioning_active)
 
     @property
     def is_octopus_tariff(self) -> bool:

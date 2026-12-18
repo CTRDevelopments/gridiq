@@ -28,6 +28,8 @@ from .const import (
     CONF_EV2_SOC_ENTITY,
     CONF_EV2_TRACKER_ENTITY,
     CONF_HEATPUMP_MODEL,
+    CONTROL_SCOPE_OPTIONS,
+    DEFAULT_CONTROL_SCOPE,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_CHARGE_MODE,
     DOMAIN,
@@ -89,6 +91,15 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         options=ESS_MODES,
         control_key="ess_mode",
         default_option="Auto",
+        trigger_dispatch=True,
+    ),
+    GridIQSelectDescription(
+        key="control_scope",
+        name="Inverter Control Scope",
+        icon="mdi:shield-half-full",
+        options=CONTROL_SCOPE_OPTIONS,
+        control_key="control_scope",
+        default_option=DEFAULT_CONTROL_SCOPE,
         trigger_dispatch=True,
     ),
     GridIQSelectDescription(
@@ -494,6 +505,9 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
             await self.coordinator.async_run_tariff_simulation()
             return
 
+        if self.entity_description.key == "control_scope":
+            await self.coordinator.async_calculate_overnight_target()
+            await self.coordinator.async_run_tariff_simulation()
         if self.entity_description.trigger_dispatch:
             await self.coordinator.async_run_dispatcher()
         if self.entity_description.trigger_ev:
