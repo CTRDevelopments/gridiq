@@ -158,6 +158,8 @@ Inside the **Rates** tab, expand **Verified Savings & Daily Score Ledger** to tr
 - **Shadow Mode Potential:** Days completed in read-only **Shadow Mode** are tracked separately without distorting your Live averages, displaying estimated **Shadow Potential (+£X.XX)** so new users see real savings before unlocking live control.
 - **30-Day Verified Tariff Switch Watchdog:** Scores your real metered half-hourly import/export slots across your configured comparison tariffs and only flags a switch opportunity once **14+ live days** show **≥ £10/month** savings.
 
+![Verified Savings & Daily Score Ledger](images/savings-ledger.png)
+
 ### 4.4 Solar Tab — 3-Tab Solar Damping & Option B 3D Sky Obstruction Map
 The **Solar** tab displays your hourly Solcast forecast, the **Solar Forecast Estimate** selector (**`Auto (Risk-Blended)`**, **`P10`**, **`P50`**, **`P90`**), and a unified 3-tab **Solar Damping & Sky Map** card:
 1. **`3D Sky Map` (Default Tab — Option B Azimuth × Elevation):**
@@ -426,6 +428,8 @@ GridIQ exposes restart-proof, brand-agnostic `kWh` (`state_class: total_increasi
 | **Home Consumption** *(optional)* | Whole-home meter | `Daily Home Consumption Energy` (`sensor.gridiq_daily_home_consumption`) + `Total Home Demand Power` | Standard |
 
 > **History Tip:** If your Energy Dashboard already points to older `daily_*` Utility Meter helpers, repointing each helper's `source` rather than replacing the entity ID inside **Settings → Dashboards → Energy** preserves all historical bars seamlessly.
+
+![Home Assistant Energy Dashboard Setup](images/ha-energy-dashboard-config.png)
 
 ---
 
