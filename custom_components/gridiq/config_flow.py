@@ -119,6 +119,7 @@ from .const import (
     CONF_AXLE_DISPATCH_MODE,
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
+    CONF_ENABLE_FLEX_NOTIFICATIONS,
     CONF_FLEX_NOTIFY_LEAD_MIN,
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
@@ -204,8 +205,8 @@ from .const import (
     DEFAULT_GOODWE_RATED_POWER_KW,
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
+    DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
     DEFAULT_FLEX_NOTIFY_LEAD_MIN,
-    FLEX_NOTIFY_ALL_MOBILE_APPS,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_WINDOWS,
     DEFAULT_SMART_SLOT_CAP_HOURS,
@@ -989,33 +990,14 @@ def _tariffs_schema(
                 default=bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)),
             ): selector.BooleanSelector(),
             vol.Optional(
-                CONF_FLEX_NOTIFY_TARGETS,
-                default=list(
-                    defaults.get(CONF_FLEX_NOTIFY_TARGETS)
-                    or [FLEX_NOTIFY_ALL_MOBILE_APPS]
+                CONF_ENABLE_FLEX_NOTIFICATIONS,
+                default=bool(
+                    defaults.get(
+                        CONF_ENABLE_FLEX_NOTIFICATIONS,
+                        DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+                    )
                 ),
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=_get_notify_target_options(hass),
-                    multiple=True,
-                    custom_value=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Optional(
-                CONF_FLEX_NOTIFY_LEAD_MIN,
-                default=int(
-                    defaults.get(CONF_FLEX_NOTIFY_LEAD_MIN, DEFAULT_FLEX_NOTIFY_LEAD_MIN)
-                ),
-            ): selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=5,
-                    max=120,
-                    step=5,
-                    unit_of_measurement="min",
-                    mode=selector.NumberSelectorMode.BOX,
-                )
-            ),
+            ): selector.BooleanSelector(),
             vol.Optional(
                 CONF_ACTUAL_SPEND_TODAY,
                 description=_opt_suggested(defaults, CONF_ACTUAL_SPEND_TODAY),
@@ -1034,6 +1016,43 @@ def _tariffs_schema(
             ): _entity_sel("sensor", "power"),
         }
     )
+    if bool(
+        defaults.get(
+            CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+        )
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_FLEX_NOTIFY_TARGETS,
+                    default=list(defaults.get(CONF_FLEX_NOTIFY_TARGETS) or []),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_get_notify_target_options(hass),
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_FLEX_NOTIFY_LEAD_MIN,
+                    default=int(
+                        defaults.get(
+                            CONF_FLEX_NOTIFY_LEAD_MIN,
+                            DEFAULT_FLEX_NOTIFY_LEAD_MIN,
+                        )
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=5,
+                        max=120,
+                        step=5,
+                        unit_of_measurement="min",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )
     if bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)):
         schema.update(
             {
@@ -1794,6 +1813,11 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
             prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
+            prev_notify = bool(
+                self._data.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
             prev_pairing = get_pairing(
                 str(
                     self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -1824,7 +1848,17 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._data.pop(CONF_OCTOPLUS_POINTS_ENTITY, None)
 
             new_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
-            if (new_is_custom and not prev_is_custom) or (new_axle != prev_axle) or (new_is_octopus != prev_is_octopus):
+            new_notify = bool(
+                self._data.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            if (
+                (new_is_custom and not prev_is_custom)
+                or (new_axle != prev_axle)
+                or (new_notify != prev_notify)
+                or (new_is_octopus != prev_is_octopus)
+            ):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
@@ -1832,7 +1866,11 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         "octopus_hint": (
                             "Axle Energy VPP enabled — paste your Axle Home Assistant API token (or map an Axle Event entity) and choose Self-Dispatch vs Events Only below."
                             if new_axle and not prev_axle
-                            else "Updated tariff & grid flexibility fields below."
+                            else (
+                                "Event reminder alerts enabled — select the specific phone(s), tablet(s), Notify entities, or HA Notifications Panel below."
+                                if new_notify and not prev_notify
+                                else "Updated tariff & grid flexibility fields below."
+                            )
                         )
                     },
                 )
@@ -2310,6 +2348,16 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
             prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
             new_axle = bool(user_input.get(CONF_ENABLE_AXLE_VPP, False))
+            prev_notify = bool(
+                current.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            new_notify = bool(
+                user_input.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
             prev_pairing = get_pairing(
                 str(
                     current.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -2400,6 +2448,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             if (
                 new_is_custom != prev_is_custom
                 or new_axle != prev_axle
+                or new_notify != prev_notify
                 or new_pairing.supplier != prev_pairing.supplier
             ):
                 return self.async_show_form(

@@ -56,9 +56,11 @@ from .const import (
     CONF_EV_STATUS_ENTITY,
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
+    CONF_ENABLE_FLEX_NOTIFICATIONS,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
+    DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_FLEX_EXPORT_BONUS_P,
@@ -658,6 +660,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.is_octopus_tariff
             or self.axle_vpp_enabled
             or bool(self.get_entity_id(CONF_FREE_ENERGY_CALENDAR))
+        )
+
+    @property
+    def flex_notifications_configured(self) -> bool:
+        """Return True only when Grid Flexibility Event Notifications are explicitly enabled in config."""
+        return bool(
+            self.config.get(
+                CONF_ENABLE_FLEX_NOTIFICATIONS,
+                DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+            )
         )
 
     @property

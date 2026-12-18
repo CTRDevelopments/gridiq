@@ -20,11 +20,13 @@ from ..const import (
     CONF_AXLE_DISPATCH_MODE,
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
+    CONF_ENABLE_FLEX_NOTIFICATIONS,
     CONF_FLEX_NOTIFY_LEAD_MIN,
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
+    DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_FLEX_EXPORT_BONUS_P,
     DEFAULT_FLEX_NOTIFY_LEAD_MIN,
@@ -1154,11 +1156,16 @@ def get_flexibility_payload(
     has_free_calendar = bool(free_cal_eid and (not is_octopus) and (not has_edf_power_perks))
     octoplus_points = read_octoplus_points(coordinator) if is_octopus else None
     active_yield = get_active_vpp_yield_event(coordinator, now=now)
+    notify_configured = bool(
+        cfg.get(CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS)
+    )
+    resolved_targets = resolve_flex_notify_targets(coordinator)
     notify_enabled = bool(
-        coordinator.controls.get("flex_event_notifications", DEFAULT_FLEX_EVENT_NOTIFICATIONS)
+        notify_configured
+        and len(resolved_targets) > 0
+        and coordinator.controls.get("flex_event_notifications", DEFAULT_FLEX_EVENT_NOTIFICATIONS)
     )
     notify_lead_min = _get_notify_lead_min(coordinator)
-    resolved_targets = resolve_flex_notify_targets(coordinator)
 
     return {
         "is_octopus_tariff": is_octopus,
@@ -1172,6 +1179,7 @@ def get_flexibility_payload(
             or octoplus_points
         ),
         "auto_join_octoplus": bool(is_octopus and coordinator.controls.get("flex_auto_join_octoplus", False)),
+        "notifications_configured": notify_configured,
         "notifications_enabled": notify_enabled,
         "notify_lead_min": notify_lead_min,
         "notify_targets_count": len(resolved_targets),
@@ -1236,47 +1244,55 @@ def _list_mobile_app_notify_services(hass: Any) -> list[str]:
 
 
 def discover_notify_target_options(hass: Any | None) -> list[dict[str, str]]:
-    """Build SelectSelector dropdown options for Companion App phones, HA Notify entities & Panel."""
-    options: list[dict[str, str]] = [
-        {
-            "value": FLEX_NOTIFY_ALL_MOBILE_APPS,
-            "label": "All Companion App Mobile Devices (Auto-Detect + HA Panel Fallback)",
-        },
+    """Build SelectSelector dropdown options listing individual phones/tablets first, then HA Panel & All."""
+    options: list[dict[str, str]] = []
+    seen: set[str] = set()
+
+    if hass is not None:
+        for full_svc in _list_mobile_app_notify_services(hass):
+            if full_svc in seen:
+                continue
+            seen.add(full_svc)
+            pretty = full_svc.replace("notify.mobile_app_", "").replace("_", " ").strip().title()
+            options.append({"value": full_svc, "label": f"Mobile App: {pretty} ({full_svc})"})
+
+        states_obj = getattr(hass, "states", None)
+        if states_obj is not None and hasattr(states_obj, "async_all"):
+            try:
+                for st in sorted(states_obj.async_all("notify"), key=lambda s: s.entity_id):
+                    val = f"entity:{st.entity_id}"
+                    if val in seen:
+                        continue
+                    seen.add(val)
+                    fname = str(st.attributes.get("friendly_name") or st.name or st.entity_id)
+                    options.append({"value": val, "label": f"Notify Entity: {fname} ({st.entity_id})"})
+            except Exception:  # pragma: no cover
+                pass
+
+    options.append(
         {
             "value": FLEX_NOTIFY_PERSISTENT,
             "label": "Home Assistant Notifications Panel (No Mobile App Needed)",
-        },
-    ]
-    if hass is None:
-        return options
-
-    seen: set[str] = {FLEX_NOTIFY_ALL_MOBILE_APPS, FLEX_NOTIFY_PERSISTENT}
-
-    for full_svc in _list_mobile_app_notify_services(hass):
-        if full_svc in seen:
-            continue
-        seen.add(full_svc)
-        pretty = full_svc.replace("notify.mobile_app_", "").replace("_", " ").strip().title()
-        options.append({"value": full_svc, "label": f"Mobile App: {pretty} ({full_svc})"})
-
-    states_obj = getattr(hass, "states", None)
-    if states_obj is not None and hasattr(states_obj, "async_all"):
-        try:
-            for st in sorted(states_obj.async_all("notify"), key=lambda s: s.entity_id):
-                val = f"entity:{st.entity_id}"
-                if val in seen:
-                    continue
-                seen.add(val)
-                fname = str(st.attributes.get("friendly_name") or st.name or st.entity_id)
-                options.append({"value": val, "label": f"Notify Entity: {fname} ({st.entity_id})"})
-        except Exception:  # pragma: no cover
-            pass
-
+        }
+    )
+    options.append(
+        {
+            "value": FLEX_NOTIFY_ALL_MOBILE_APPS,
+            "label": "All Companion App Mobile Devices (Auto-Detect + HA Panel Fallback)",
+        }
+    )
     return options
 
 
 def resolve_flex_notify_targets(coordinator: GridIQCoordinator) -> list[str]:
-    """Resolve active notification target tokens (expanding __all_mobile_apps__ with HA Panel fallback)."""
+    """Resolve explicitly selected notification targets; returns [] when disabled or unselected."""
+    if not bool(
+        coordinator.config.get(
+            CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+        )
+    ):
+        return []
+
     raw = coordinator.config.get(CONF_FLEX_NOTIFY_TARGETS)
     if isinstance(raw, str):
         configured = [raw] if raw.strip() else []
@@ -1286,7 +1302,7 @@ def resolve_flex_notify_targets(coordinator: GridIQCoordinator) -> list[str]:
         configured = []
 
     if not configured:
-        configured = [FLEX_NOTIFY_ALL_MOBILE_APPS]
+        return []
 
     resolved: list[str] = []
     for tok in configured:
@@ -1450,6 +1466,12 @@ async def async_dispatch_flexibility_notifications(
 ) -> int:
     """Send deduplicated heads-up & pre-event reminders for Power Up / Power Perks / Power Down / Axle."""
     if not bool(
+        coordinator.config.get(
+            CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+        )
+    ):
+        return 0
+    if not bool(
         coordinator.controls.get("flex_event_notifications", DEFAULT_FLEX_EVENT_NOTIFICATIONS)
     ):
         return 0
@@ -1514,7 +1536,25 @@ async def async_send_test_flex_notification(
     coordinator: GridIQCoordinator,
 ) -> dict[str, Any]:
     """Send an immediate test reminder to verify Companion App / HA Notification Panel delivery."""
+    if not bool(
+        coordinator.config.get(
+            CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+        )
+    ):
+        return {
+            "ok": False,
+            "delivered": 0,
+            "targets": [],
+            "message": "Event alerts are turned off — enable them under Configure → Tariffs & Forecasts and pick your device(s).",
+        }
     targets = resolve_flex_notify_targets(coordinator)
+    if not targets:
+        return {
+            "ok": False,
+            "delivered": 0,
+            "targets": [],
+            "message": "No alert devices selected — open Configure → Tariffs & Forecasts and select at least one phone, tablet, or HA Panel.",
+        }
     lead_min = _get_notify_lead_min(coordinator)
     delivered = await _async_deliver_notification(
         coordinator.hass,

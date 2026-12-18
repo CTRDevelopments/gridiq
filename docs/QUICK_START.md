@@ -1,0 +1,117 @@
+# GridIQ Quick-Start Guide (Setup for Beginners)
+
+Welcome to **GridIQ**! This plain-English 10-minute guide takes you from zero to a working dashboard — **without risking a single setting on your inverter or EV charger**.
+
+> **Safety First — 7-Day Read-Only Shadow Mode:**
+> Every brand-new GridIQ install starts in **Read-Only Shadow Mode** automatically for the first **7 days**. During Shadow Mode, GridIQ sends **zero write commands** to your inverter, battery, heat pump, or charger — it only *reads* your sensors, learns how your home uses electricity, and shows you what it *would* have done and how much it *would* have saved you.
+
+---
+
+## Before You Start (2-Minute Checklist)
+
+Make sure you already have these working in Home Assistant:
+
+1. **Home Assistant `2024.12` or newer** (`2026.11+` includes the built-in **Home Assistant Marketplace**).
+2. **Your Inverter / Battery already in Home Assistant:**
+   * **Victron GX / Cerbo** (`victron_gx` / `victron_mqtt`) — *Zero-Touch*
+   * **SolaX / Solis / Growatt / Sofar** (`solax_modbus`) — *Zero-Touch*
+   * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Zero-Touch*
+   * **Other brands (Sigenergy, GivEnergy, FoxESS, Sunsynk, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
+3. **Optional (Recommended):**
+   * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.
+   * **Octopus Energy (`BottlecapDave`)** or **EDF Energy UK (`stevekirtley/HomeAssistant-EDFEnergy`)** — optional; GridIQ already fetches UK regional tariff rates automatically from your postcode with **no API key needed**, and auto-discovers your account sensors if either integration is installed.
+   * **EV & Charger (Optional):** Zero-touch vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
+
+---
+
+## Step 1: Install GridIQ in Home Assistant
+
+### On Home Assistant `2026.11` or Newer (Built-In Marketplace — Easiest)
+1. Open **Settings → Marketplace**.
+2. Click **Add from link** in the top-right corner *(approve the GitHub sign-in prompt if asked)*.
+3. Paste:
+   ```text
+   https://github.com/CTRDevelopments/gridiq
+   ```
+   Choose **Integration** if asked for Type, then click **Add**.
+4. Open **GridIQ Energy Controller** and click **Install**.
+
+*(Want to test the latest pre-release beta? Tick **Show beta versions** / enable pre-releases on the GridIQ repository entry before clicking Install.)*
+
+### On Home Assistant `2024.12 – 2026.10` (HACS)
+1. Open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
+2. Add `https://github.com/CTRDevelopments/gridiq` as Category **Integration**, download **GridIQ Energy Controller**, and **Restart Home Assistant**.
+
+---
+
+## Step 2: Run the 5-Minute Setup Wizard
+
+Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy Controller**.
+
+### Page 1 — Choose Your Hardware
+* **Inverter / Battery Adapter:** Pick your inverter from the dropdown (if yours is listed as *Zero-Touch*, GridIQ will auto-fill your entities on the next screen!). If your brand isn't listed yet, pick **Generic Home Assistant Inverter (Manual / Advisory)**.
+* Tick **Heat Pump** and/or **EV Charging** only if you want GridIQ to track or coordinate them (you can always enable them later).
+
+### Page 2 — Inverter, Battery & Grid Entities
+* If you picked a *Zero-Touch* adapter, check the pre-filled boxes and click **Submit**.
+* If you picked **Generic Home Assistant Inverter**, map these 5 core read-only sensors:
+  1. **Battery State of Charge (%)**
+  2. **Battery Power** *(note: if your dashboard shows charging/discharging backwards later, tick **Invert Battery Power Sign** here)*
+  3. **Live Solar PV Power**
+  4. **Grid Power** *(tick **Invert Grid Power Sign** if your inverter reports export as positive instead of import)*
+  5. **Home Load / Consumption Power**
+* Set **Electrical Supply Topology** to **Single-Phase** (most UK homes) or **Three-Phase**.
+
+### Page 3 — Tariffs, Postcode & Alerts
+* Enter your **UK Postcode** (e.g. `DE65 6BP`) — GridIQ resolves your regional electricity prices automatically.
+* Pick your **Active Tariff Pairing** (e.g. *Octopus Go + Agile Outgoing*, *Intelligent Octopus Go + Outgoing Fixed*, *EDF GoElectric + Export 12m*, etc.) and 2–3 **Comparison Tariffs** you'd like to benchmark against.
+* **Solcast Today / Tomorrow:** Pick your Solcast forecast sensors if installed.
+* **Event Reminder Alerts (Optional):** Leave **Enable Grid Flexibility Event Notifications** OFF if you don't want alerts. To get mobile reminders before Octopus Power Up/Down, EDF Power Perks, or Axle VPP events, toggle it **ON**, submit, and tick only the specific phone(s), tablet(s), or Home Assistant Notifications Panel you want alerted.
+
+### Page 4 (Optional) — EV / Heat Pump
+* If you enabled EV or Heat Pump, confirm the auto-discovered vehicle/charger sensors and click **Finish**.
+
+---
+
+## Step 3: Add the GridIQ Dashboard Card (2 Lines — No Entity IDs!)
+
+1. Open any Home Assistant dashboard → click the **Pencil (Edit)** icon → **+ Add Card**.
+2. Scroll to the bottom and click **Manual** (YAML).
+3. Replace the box with just these two lines and click **Save**:
+
+```yaml
+type: custom:gridiq-card
+```
+
+*(If you enabled EV or Heat Pump, you can also add `type: custom:gridiq-ev-card` and `type: custom:gridiq-thermal-card` the exact same way — all three cards auto-discover your GridIQ hub automatically!)*
+
+*(Tip: If the card doesn't appear right away, hard-refresh your browser with `Ctrl+Shift+R` / `Cmd+Shift+R`, or clear the frontend cache in the HA Companion App under **Settings → Companion App → Debugging → Reset frontend cache**.)*
+
+---
+
+## Step 4: What to Do During Your First 7 Days (Shadow Mode)
+
+You should now see a purple **Shadow Mode Active** banner on your Live tab confirming **zero hardware writes**. Here is how to get the most out of your trial week:
+
+1. **Check the Live Tab (2 minutes):** Confirm Solar, Home Demand, Grid import/export, and Battery SoC match what your inverter app shows. If Grid or Battery arrows point the wrong way, flip the matching **Invert Sign** toggle under **Settings → Devices & Services → GridIQ → Configure → Inverter, Battery & Grid**.
+2. **Set Your Battery Size & Rates (Controls Tab):** Open **Controls → Hardware & Limits** and enter your usable battery capacity (`kWh`), max charge/export rate (`kW`), and minimum reserve floor (`%`).
+3. **Watch the Agenda Tab:** Explore GridIQ's 48-hour plan — click any row to see *why* GridIQ chose to charge, hold, or export in that half-hour slot.
+4. **Check Your Shadow Potential (Rates Tab):** After your first midnight rollover (`00:01`), open **Rates → Verified Savings & Daily Score Ledger** to see **Shadow Potential (+£X.XX)** — a realistic estimate of what GridIQ would have saved you if it had been live!
+5. **Go Live When Ready:** After **7 completed days** of home usage learning, Shadow Mode unlocks automatically — or if you're already happy with the numbers, tap **Go Live Early** on the Shadow Mode banner (requires a 2-step confirmation) to hand control to GridIQ.
+
+---
+
+## Step 5 (Optional): Plug GridIQ Into Home Assistant's Built-In Energy Dashboard
+
+GridIQ exposes ready-made `kWh` and live `kW` sensors for **Electricity Grid**, **Solar Panels**, **Home Battery Storage**, and **Home Consumption** (including automatic battery polarity normalization and live `£/kWh` import/export rates) — no manual Riemann sum YAML needed.
+
+See the exact field-by-field mapping table in **[User Guide — Section 13b](USER_GUIDE.md#13b-connecting-gridiq-to-home-assistants-built-in-energy-dashboard)**.
+
+---
+
+## Need Help or Want Native Support for Your Inverter / Charger?
+
+* 💬 **Setup Questions & Tariff Help:** [GitHub Discussions — Q&A](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a)
+* 🔌 **Request a New Zero-Touch Inverter, EV, or Charger:** [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support) *(just paste your HA entity names from Developer Tools → States!)*
+* 📖 **Full Technical Manual:** [GridIQ User Guide](USER_GUIDE.md)
+* 🐛 **Report a Bug:** [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues/new/choose)

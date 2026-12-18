@@ -3251,7 +3251,8 @@ export function registerEnergyCard(shared) {
       const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
       const hasActive = Number(flex.active_count || 0) > 0;
       const autoJoinOn = Boolean(isOctopus && flex.auto_join_octoplus);
-      const alertsOn = flex.notifications_enabled !== false;
+      const alertsConfigured = Boolean(flex.notifications_configured);
+      const alertsOn = Boolean(flex.notifications_enabled);
 
       const chips = [];
       if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
@@ -3265,7 +3266,10 @@ export function registerEnergyCard(shared) {
         const errCls = prov.axle_status === 'auth_error' || prov.axle_status === 'http_error' || prov.axle_status === 'error' ? 'flex-chip-warn' : 'flex-chip-on';
         chips.push(`<span class="flex-chip ${errCls}">Axle VPP · ${modeLbl}</span>`);
       }
-      chips.push(`<span class="flex-chip ${alertsOn ? 'flex-chip-on' : ''}">${alertsOn ? `🔔 Alerts (${Number(flex.notify_lead_min || 30)}m)` : '🔕 Alerts Off'}</span>`);
+      if (alertsConfigured) {
+        const tgtCnt = Number(flex.notify_targets_count || 0);
+        chips.push(`<span class="flex-chip ${alertsOn ? 'flex-chip-on' : ''}">${alertsOn ? `🔔 Alerts (${Number(flex.notify_lead_min || 30)}m · ${tgtCnt})` : (tgtCnt === 0 ? '🔕 Alerts (No Device Selected)' : '🔕 Alerts Muted')}</span>`);
+      }
       if (isOctopus && pts && pts.points != null) {
         chips.push(`<span class="flex-chip flex-chip-gold">Octopoints: <strong>${Number(pts.points).toLocaleString()} pts</strong> (£${Number(pts.gbp || 0).toFixed(2)})</span>`);
       }
@@ -3351,7 +3355,7 @@ export function registerEnergyCard(shared) {
             </div>
             <div class="flex-head-chips">${chips.join('')}</div>
           </button>
-          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns"><button type="button" class="ac-btn" data-flex-test-notify>Test Alert</button><button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
+          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns">${alertsConfigured ? '<button type="button" class="ac-btn" data-flex-test-notify>Test Alert</button>' : ''}<button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
         </div>
       `;
     }

@@ -45,6 +45,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_display_lock: bool = False
     requires_octopus: bool = False
     requires_flexibility: bool = False
+    requires_flex_notifications: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -168,6 +169,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         control_key="flex_event_notifications",
         default_on=DEFAULT_FLEX_EVENT_NOTIFICATIONS,
         requires_flexibility=True,
+        requires_flex_notifications=True,
     ),
     # Conditional EV Charging Switches
     GridIQSwitchDescription(
@@ -259,6 +261,7 @@ async def async_setup_entry(
         and (not desc.requires_display_lock or coordinator.supports_display_lock)
         and (not desc.requires_octopus or coordinator.is_octopus_tariff)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
+        and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
     ]
     async_add_entities(entities)
 
