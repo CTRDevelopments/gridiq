@@ -180,6 +180,7 @@ TARIFF_PRODUCTS: tuple[TariffProductSpec, ...] = (
         fallback_bands=(
             TariffWindowBand("23:00", "06:00", 6.66, is_offpeak=True, label="GoElectric Off-Peak"),
         ),
+        supports_smart_slots=True,
     ),
     TariffProductSpec(
         product_id="edf_freephase_static_import",

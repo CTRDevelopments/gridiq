@@ -4120,6 +4120,7 @@ export function registerEnergyCard(shared) {
         const impEid = String((this._config && this._config.entities && this._config.entities.import_rate_sensor || this._config.entities.agile_import_rates) || '').toLowerCase();
         const expEid = String((this._config && this._config.entities && this._config.entities.export_rate_sensor || this._config.entities.agile_export_rates) || '').toLowerCase();
         if (impEid.includes('octopus') || expEid.includes('octopus')) return 'Octopus Account (Live)';
+        if (impEid.includes('edfenergy') || impEid.includes('edf_energy') || expEid.includes('edfenergy') || expEid.includes('edf_energy')) return 'EDF Energy Account (Live)';
         return 'Live Account Tariff';
       }
       if (src === 'kraken_live') return 'Regional Tariff API (Live)';

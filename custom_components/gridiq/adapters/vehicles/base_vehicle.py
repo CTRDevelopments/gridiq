@@ -35,6 +35,8 @@ _LOGGER = logging.getLogger(__name__)
 VEHICLE_ADAPTER_TESLA = "tesla"
 VEHICLE_ADAPTER_PORSCHE = "porsche"
 VEHICLE_ADAPTER_MINI_BMW = "mini_bmw"
+VEHICLE_ADAPTER_AUDI = "audi"
+VEHICLE_ADAPTER_SKODA = "skoda"
 VEHICLE_ADAPTER_GENERIC = "generic_ev"
 
 # Normalized per-vehicle config keys (used by adapters, ev_engine, and future subentries)

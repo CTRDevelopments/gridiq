@@ -2761,7 +2761,7 @@ async def test_non_octopus_tariff_gates_octoplus_config_entities_and_payload(
     )
     import ast
 
-    # 1. Config flow schema hides Octoplus fields & rediscover_octopus for EDF tariff
+    # 1. Config flow schema hides Octoplus fields for EDF (while showing rediscover_supplier for EDF & hiding it for E.ON)
     edf_keys = {
         k.schema
         for k in _tariffs_schema(
@@ -2772,9 +2772,20 @@ async def test_non_octopus_tariff_gates_octoplus_config_entities_and_payload(
             is_options=True,
         ).schema
     }
-    assert "rediscover_octopus" not in edf_keys
+    assert "rediscover_supplier" in edf_keys
     assert CONF_POWER_DOWN_CALENDAR not in edf_keys
     assert CONF_OCTOPLUS_POINTS_ENTITY not in edf_keys
+    eon_keys = {
+        k.schema
+        for k in _tariffs_schema(
+            {
+                CONF_ACTIVE_TARIFF_PAIRING: "eon_next_drive_smart__flex_export",
+                CONF_ENABLE_AXLE_VPP: False,
+            },
+            is_options=True,
+        ).schema
+    }
+    assert "rediscover_supplier" not in eon_keys
 
     # 2. Even if BottlecapDave entities exist in HA, non-Octopus tariff ignores them completely
     fake_hass.states.set("sensor.octopus_energy_a_123_octoplus_points", "9999")
@@ -5666,3 +5677,286 @@ def test_core_engines_internal_nomenclature_brand_agnostic() -> None:
     assert "CONF_EDDI_POWER" not in dhw_txt
     assert "override_gx_entities" not in cf_txt
     assert "rediscover_victron_gx" not in cf_txt
+
+
+# =============================================================================
+# 28. V0.8.0-BETA.22: AUDI & SKODA EV ADAPTERS + EDF ENERGY (UK) PARTNER
+# =============================================================================
+
+
+def test_audi_vehicle_adapter_discovery_and_plug_states(fake_hass: Any) -> None:
+    """Audi Connect adapter discovers SoC/plug/tracker, ignores plug_lock_state, and parses Audi states."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import VehiclePlugState
+    from custom_components.gridiq.adapters.registry import (
+        get_vehicle_adapter,
+        get_vehicle_select_options,
+    )
+    from custom_components.gridiq.adapters.vehicles.base_vehicle import (
+        CONF_VEHICLE_ADAPTER,
+        CONF_VEHICLE_MAX_AMPS,
+        CONF_VEHICLE_PLUGGED_ENTITY,
+        CONF_VEHICLE_SOC_ENTITY,
+        CONF_VEHICLE_TRACKER_ENTITY,
+    )
+    from custom_components.gridiq.const import VEHICLE_ADAPTER_AUDI
+
+    assert VEHICLE_ADAPTER_AUDI in [o["value"] for o in get_vehicle_select_options()]
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    entities = [
+        ("binary_sensor.audi_q4_e_tron_plug_lock_state", "on", {"device_class": "lock"}),
+        ("binary_sensor.audi_q4_e_tron_plug_state", "on", {"device_class": "plug"}),
+        ("sensor.audi_q4_e_tron_charging_state", "readyForCharging", {}),
+        ("sensor.audi_q4_e_tron_state_of_charge", "64", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.audi_q4_e_tron_range", "285", {"unit_of_measurement": "km"}),
+        ("device_tracker.audi_q4_e_tron_position", "home", {}),
+    ]
+    for eid, val, attrs in entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="audiconnect",
+            device_id="audi_q4_dev",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    adapter = get_vehicle_adapter(VEHICLE_ADAPTER_AUDI)
+    assert adapter.capabilities.supports_wake is False
+    profiles = adapter.discover(fake_hass)
+    assert len(profiles) == 1
+    p = profiles[0]
+    assert p[CONF_VEHICLE_ADAPTER] == VEHICLE_ADAPTER_AUDI
+    assert p[CONF_VEHICLE_PLUGGED_ENTITY] == "binary_sensor.audi_q4_e_tron_plug_state"
+    assert p[CONF_VEHICLE_SOC_ENTITY] == "sensor.audi_q4_e_tron_state_of_charge"
+    assert p[CONF_VEHICLE_TRACKER_ENTITY] == "device_tracker.audi_q4_e_tron_position"
+    assert p[CONF_VEHICLE_MAX_AMPS] == 32
+
+    st_eid = "sensor.audi_q4_e_tron_charging_state"
+    assert adapter.parse_plug_state(fake_hass, st_eid, "readyForCharging") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "charging") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "conservation") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "notReadyForCharging") == VehiclePlugState.UNPLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "off") == VehiclePlugState.UNPLUGGED
+
+
+def test_skoda_vehicle_adapter_official_and_myskoda_discovery(fake_hass: Any) -> None:
+    """Škoda adapter supports both official HA Core `skoda` and `myskoda`, excluding charger_lock & target_battery."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import VehiclePlugState
+    from custom_components.gridiq.adapters.registry import (
+        get_vehicle_adapter,
+        get_vehicle_select_options,
+    )
+    from custom_components.gridiq.adapters.vehicles.base_vehicle import (
+        CONF_VEHICLE_ADAPTER,
+        CONF_VEHICLE_PLUGGED_ENTITY,
+        CONF_VEHICLE_SOC_ENTITY,
+        CONF_VEHICLE_TRACKER_ENTITY,
+    )
+    from custom_components.gridiq.const import VEHICLE_ADAPTER_SKODA
+
+    assert VEHICLE_ADAPTER_SKODA in [o["value"] for o in get_vehicle_select_options()]
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    entities = [
+        ("binary_sensor.skoda_enyaq_charger_lock", "on", {"device_class": "lock"}, "myskoda", "skoda_enyaq_dev"),
+        ("binary_sensor.skoda_enyaq_charger_connected", "on", {"device_class": "plug"}, "myskoda", "skoda_enyaq_dev"),
+        ("sensor.skoda_enyaq_battery_percentage", "72", {"device_class": "battery", "unit_of_measurement": "%"}, "myskoda", "skoda_enyaq_dev"),
+        ("sensor.skoda_enyaq_target_battery_percentage", "80", {"unit_of_measurement": "%"}, "myskoda", "skoda_enyaq_dev"),
+        ("device_tracker.skoda_enyaq_position", "home", {}, "myskoda", "skoda_enyaq_dev"),
+        ("sensor.skoda_elroq_charging_state", "READY_FOR_CHARGING", {}, "skoda", "skoda_elroq_dev"),
+        ("sensor.skoda_elroq_battery_level", "58", {"device_class": "battery", "unit_of_measurement": "%"}, "skoda", "skoda_elroq_dev"),
+        ("device_tracker.skoda_elroq_device_tracker", "home", {}, "skoda", "skoda_elroq_dev"),
+    ]
+    for eid, val, attrs, plat, dev_id in entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform=plat,
+            device_id=dev_id,
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    adapter = get_vehicle_adapter(VEHICLE_ADAPTER_SKODA)
+    assert adapter.capabilities.supports_wake is False
+    profiles = adapter.discover(fake_hass)
+    assert len(profiles) == 2
+
+    by_soc = {p[CONF_VEHICLE_SOC_ENTITY]: p for p in profiles}
+    assert by_soc["sensor.skoda_enyaq_battery_percentage"][CONF_VEHICLE_PLUGGED_ENTITY] == "binary_sensor.skoda_enyaq_charger_connected"
+    assert by_soc["sensor.skoda_elroq_battery_level"][CONF_VEHICLE_PLUGGED_ENTITY] == "sensor.skoda_elroq_charging_state"
+    assert by_soc["sensor.skoda_elroq_battery_level"][CONF_VEHICLE_TRACKER_ENTITY] == "device_tracker.skoda_elroq_device_tracker"
+    assert by_soc["sensor.skoda_elroq_battery_level"][CONF_VEHICLE_ADAPTER] == VEHICLE_ADAPTER_SKODA
+
+    st_eid = "sensor.skoda_elroq_charging_state"
+    assert adapter.parse_plug_state(fake_hass, st_eid, "READY_FOR_CHARGING") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "ready_for_charging") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "CONSERVING") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "CHARGING_INTERRUPTED") == VehiclePlugState.PLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "NOT_READY_FOR_CHARGING") == VehiclePlugState.UNPLUGGED
+    assert adapter.parse_plug_state(fake_hass, st_eid, "NO_CABLE") == VehiclePlugState.UNPLUGGED
+
+
+def test_edf_energy_uk_discovery_rates_standing_charge_smart_slots_and_power_perks(
+    fake_hass: Any,
+) -> None:
+    """stevekirtley/HomeAssistant-EDFEnergy (`edfenergy_uk`) auto-discovers rates, standing charge, smart charging & Power Perks."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.const import (
+        CONF_EXPORT_RATE_SENSOR,
+        CONF_FREE_ENERGY_CALENDAR,
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_SMART_SLOT_SENSOR,
+        CONF_STANDING_CHARGE_SENSOR,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        discover_smart_charge_switch,
+        discover_supplier_energy_entities,
+        has_edf_energy_integration,
+        has_supplier_energy_integration,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    edf_entities = [
+        ("sensor.edfenergy_uk_electricity_1234_current_rate", "0.265", {"unit_of_measurement": "GBP/kWh", "rates": []}),
+        ("sensor.edfenergy_uk_electricity_1234_export_current_rate", "0.130", {"unit_of_measurement": "GBP/kWh", "rates": []}),
+        ("sensor.edfenergy_uk_electricity_1234_current_standing_charge", "0.58", {"unit_of_measurement": "GBP/day"}),
+        ("sensor.edfenergy_uk_gas_9999_current_standing_charge", "0.31", {"unit_of_measurement": "GBP/day"}),
+        ("binary_sensor.edfenergy_uk_a_aaaa1111_smart_charging_dispatching", "off", {}),
+        ("switch.edfenergy_uk_a_aaaa1111_smart_charge", "on", {}),
+        ("calendar.edfenergy_uk_power_perks_free_electricity", "off", {"friendly_name": "EDF Power Perks Free Electricity"}),
+    ]
+    for eid, val, attrs in edf_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="edfenergy_uk",
+            device_id="edf_acct_1",
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+            name=attrs.get("friendly_name"),
+        )
+
+    assert has_edf_energy_integration(fake_hass) is True
+    assert has_supplier_energy_integration(fake_hass) is True
+
+    disc = discover_supplier_energy_entities(fake_hass, preferred_supplier="EDF Energy")
+    assert disc[CONF_IMPORT_RATE_SENSOR] == "sensor.edfenergy_uk_electricity_1234_current_rate"
+    assert disc[CONF_EXPORT_RATE_SENSOR] == "sensor.edfenergy_uk_electricity_1234_export_current_rate"
+    assert disc[CONF_STANDING_CHARGE_SENSOR] == "sensor.edfenergy_uk_electricity_1234_current_standing_charge"
+    assert disc[CONF_SMART_SLOT_SENSOR] == "binary_sensor.edfenergy_uk_a_aaaa1111_smart_charging_dispatching"
+    assert disc[CONF_FREE_ENERGY_CALENDAR] == "calendar.edfenergy_uk_power_perks_free_electricity"
+    assert discover_smart_charge_switch(fake_hass, preferred_supplier="EDF Energy") == "switch.edfenergy_uk_a_aaaa1111_smart_charge"
+
+
+def test_edf_energy_next_day_rates_merge_and_standing_charge_parsing(fake_hass: Any) -> None:
+    """extract_rates_lookup merges EDF current_day_rates + next_day_rates (GBP -> p/kWh) and reads standing charge."""
+    from custom_components.gridiq.const import (
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_STANDING_CHARGE_SENSOR,
+    )
+    from custom_components.gridiq.engines.helpers import (
+        extract_rates_lookup,
+        read_standing_charge_p,
+    )
+
+    fake_hass.states.set(
+        "sensor.edfenergy_uk_electricity_1234_current_rate",
+        "0.265",
+        {"unit_of_measurement": "GBP/kWh"},
+    )
+    fake_hass.states.set(
+        "event.edfenergy_uk_electricity_1234_current_day_rates",
+        "2026-12-18T00:00:00+00:00",
+        {
+            "rates": [
+                {"start": "2026-12-18T23:00:00+00:00", "value_inc_vat": 0.0666},
+                {"start": "2026-12-18T23:30:00+00:00", "value_inc_vat": 0.0666},
+            ]
+        },
+    )
+    fake_hass.states.set(
+        "event.edfenergy_uk_electricity_1234_next_day_rates",
+        "2026-12-18T16:05:00+00:00",
+        {
+            "rates": [
+                {"start": "2026-12-19T00:00:00+00:00", "value_inc_vat": 0.0666},
+                {"start": "2026-12-19T06:00:00+00:00", "value_inc_vat": 0.2700},
+            ]
+        },
+    )
+    fake_hass.states.set(
+        "sensor.edfenergy_uk_electricity_1234_current_standing_charge",
+        "0.58",
+        {"unit_of_measurement": "GBP/day"},
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_IMPORT_RATE_SENSOR: "sensor.edfenergy_uk_electricity_1234_current_rate",
+            CONF_STANDING_CHARGE_SENSOR: "sensor.edfenergy_uk_electricity_1234_current_standing_charge",
+        },
+    )
+    rates = extract_rates_lookup(coord, CONF_IMPORT_RATE_SENSOR)
+    assert rates[datetime.datetime(2026, 12, 18, 23, 0)] == 6.66
+    assert rates[datetime.datetime(2026, 12, 19, 0, 0)] == 6.66
+    assert rates[datetime.datetime(2026, 12, 19, 6, 0)] == 27.0
+    assert read_standing_charge_p(coord) == 58.0
+
+
+def test_supplier_discovery_respects_active_supplier_when_both_octopus_and_edf_present(
+    fake_hass: Any,
+) -> None:
+    """When both octopus_energy and edfenergy_uk are installed, preferred_supplier scopes discovery cleanly."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.const import (
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_OCTOPLUS_POINTS_ENTITY,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        discover_supplier_energy_entities,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    for eid, plat, attrs in [
+        ("sensor.octopus_energy_electricity_111_current_rate", "octopus_energy", {"rates": []}),
+        ("sensor.octopus_energy_octoplus_points", "octopus_energy", {}),
+        ("sensor.edfenergy_uk_electricity_222_current_rate", "edfenergy_uk", {"rates": []}),
+    ]:
+        fake_hass.states.set(eid, "0.25", attrs)
+        reg.entities[eid] = er.RegistryEntry(entity_id=eid, platform=plat)
+
+    edf_disc = discover_supplier_energy_entities(fake_hass, preferred_supplier="EDF Energy")
+    assert edf_disc[CONF_IMPORT_RATE_SENSOR] == "sensor.edfenergy_uk_electricity_222_current_rate"
+    assert CONF_OCTOPLUS_POINTS_ENTITY not in edf_disc
+
+    octo_disc = discover_supplier_energy_entities(fake_hass, preferred_supplier="Octopus Energy")
+    assert octo_disc[CONF_IMPORT_RATE_SENSOR] == "sensor.octopus_energy_electricity_111_current_rate"
+    assert octo_disc[CONF_OCTOPLUS_POINTS_ENTITY] == "sensor.octopus_energy_octoplus_points"
+
+
+def test_audi_skoda_and_edf_config_flow_and_frontend_wiring() -> None:
+    """EDF Energy options expose auto-populate toggle, EDF GoElectric supports smart slots, and card shows EDF label."""
+    from custom_components.gridiq.adapters.tariffs.catalog import get_product
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import CONF_ACTIVE_TARIFF_PAIRING
+
+    assert get_product("edf_goelectric_import").supports_smart_slots is True
+
+    schema = _tariffs_schema(
+        {CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m"},
+        is_options=True,
+    )
+    keys = {k.schema if hasattr(k, "schema") else k for k in schema.schema}
+    assert "rediscover_supplier" in keys
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "EDF Energy Account (Live)" in js_en

@@ -109,6 +109,7 @@ from ..const import (
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_STANDING_CHARGE_SENSOR,
     CONF_WORK_MODE_ENTITY,
     EV_BACKEND_VICTRON_GX,
     GOODWE_CTRL_EMS,
@@ -126,6 +127,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _VICTRON_PLATFORMS: tuple[str, ...] = ("victron_gx", "victron_mqtt")
 _OCTOPUS_PLATFORMS: tuple[str, ...] = ("octopus_energy",)
+_EDF_PLATFORMS: tuple[str, ...] = ("edfenergy_uk", "edf_energy")
+_SUPPLIER_ENERGY_PLATFORMS: tuple[str, ...] = (*_OCTOPUS_PLATFORMS, *_EDF_PLATFORMS)
 _EV_EXCLUDE: tuple[str, ...] = (
     "ev",
     "evcs",
@@ -851,6 +854,16 @@ def has_octopus_energy_integration(hass: HomeAssistant) -> bool:
     return has_any_platform(hass, _OCTOPUS_PLATFORMS)
 
 
+def has_edf_energy_integration(hass: HomeAssistant) -> bool:
+    """Return True if Home Assistant has an active EDF Energy (UK) integration (`edfenergy_uk` / `edf_energy`)."""
+    return has_any_platform(hass, _EDF_PLATFORMS)
+
+
+def has_supplier_energy_integration(hass: HomeAssistant) -> bool:
+    """Return True if either BottlecapDave Octopus Energy or EDF Energy (UK) is installed."""
+    return has_any_platform(hass, _SUPPLIER_ENERGY_PLATFORMS)
+
+
 def has_victron_evcs(hass: HomeAssistant) -> bool:
     """Return True if a Victron EV Charging Station is present in Victron GX entities."""
     return get_charger_adapter(EV_BACKEND_VICTRON_GX).is_available(hass)
@@ -926,23 +939,61 @@ def discover_vehicle_entities_for_adapter(
     return list(get_vehicle_adapter(adapter_id).discover(hass))
 
 
-def discover_iog_smart_charge_switch(hass: HomeAssistant) -> str | None:
-    """Return supplier smart-charge pause switch if exposed (e.g. Octopus Energy)."""
-    candidates = collect_platform_candidates(hass, _OCTOPUS_PLATFORMS)
+def discover_smart_charge_switch(
+    hass: HomeAssistant, *, preferred_supplier: str | None = None
+) -> str | None:
+    """Return supplier smart-charge pause switch if exposed (Octopus Energy or EDF Energy UK)."""
+    platforms = _SUPPLIER_ENERGY_PLATFORMS
+    if preferred_supplier == "EDF Energy":
+        platforms = _EDF_PLATFORMS
+    elif preferred_supplier == "Octopus Energy":
+        platforms = _OCTOPUS_PLATFORMS
+    candidates = collect_platform_candidates(hass, platforms)
+    if not candidates and platforms != _SUPPLIER_ENERGY_PLATFORMS:
+        candidates = collect_platform_candidates(hass, _SUPPLIER_ENERGY_PLATFORMS)
     if not candidates:
         return None
     return match_best_entity(
         candidates,
         domain="switch",
-        include_any=("intelligent_smart_charge", "smart_charge"),
-        prefer=("intelligent", "octopus"),
-        exclude=("bump",),
+        include_any=(
+            "intelligent_smart_charge",
+            "smart_charging",
+            "smart_charge",
+        ),
+        prefer=("intelligent", "smart_charge", "smart_charging", "octopus", "edf"),
+        exclude=("bump", "auto", "enrol"),
     )
 
 
-def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
-    """Scan Home Assistant for optional dynamic rate, smart-slot & Power Up calendar entities."""
-    candidates = collect_platform_candidates(hass, _OCTOPUS_PLATFORMS)
+# Backwards-compatible wrapper
+discover_iog_smart_charge_switch = discover_smart_charge_switch
+
+
+def discover_supplier_energy_entities(
+    hass: HomeAssistant, *, preferred_supplier: str | None = None
+) -> dict[str, str]:
+    """Scan HA for account rate, standing charge, smart-slot & free-energy calendar entities.
+
+    Supports both BottlecapDave Octopus Energy (`octopus_energy`) and stevekirtley EDF Energy UK
+    (`edfenergy_uk`, plus legacy `edf_energy`), scoping to `preferred_supplier` when both exist.
+    """
+    if preferred_supplier == "EDF Energy":
+        target_platforms = _EDF_PLATFORMS
+    elif preferred_supplier == "Octopus Energy":
+        target_platforms = _OCTOPUS_PLATFORMS
+    else:
+        target_platforms = _SUPPLIER_ENERGY_PLATFORMS
+
+    candidates = collect_platform_candidates(hass, target_platforms)
+    if not candidates and target_platforms != _SUPPLIER_ENERGY_PLATFORMS:
+        candidates = collect_platform_candidates(hass, _SUPPLIER_ENERGY_PLATFORMS)
+
+    is_edf_target = preferred_supplier == "EDF Energy" or (
+        preferred_supplier is None
+        and any(c.get("platform") in _EDF_PLATFORMS for c in candidates)
+        and not any(c.get("platform") in _OCTOPUS_PLATFORMS for c in candidates)
+    )
     discovered: dict[str, str] = {}
 
     if candidates:
@@ -1019,15 +1070,34 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
             export_rate_candidates.sort(key=_exp_rate_score, reverse=True)
             discovered[CONF_EXPORT_RATE_SENSOR] = export_rate_candidates[0]["entity_id"]
 
-        iog_dispatch = match_best_entity(
+        standing_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("current_standing_charge", "standing_charge"),
+            prefer=("electricity", "current_standing_charge"),
+            exclude=("gas", "export", "previous", "next"),
+        )
+        if standing_eid:
+            discovered[CONF_STANDING_CHARGE_SENSOR] = standing_eid
+
+        smart_dispatch = match_best_entity(
             candidates,
             domain="binary_sensor",
-            include_any=("intelligent_dispatching", "dispatching"),
-            prefer=("intelligent", "octopus"),
+            include_any=(
+                "intelligent_dispatching",
+                "smart_charging_dispatching",
+                "smart_dispatching",
+                "dispatching",
+            ),
+            prefer=(
+                ("smart", "edf", "dispatching")
+                if is_edf_target
+                else ("intelligent", "octopus", "dispatching")
+            ),
             exclude=("off_peak",),
         )
-        if iog_dispatch:
-            discovered[CONF_SMART_SLOT_SENSOR] = iog_dispatch
+        if smart_dispatch:
+            discovered[CONF_SMART_SLOT_SENSOR] = smart_dispatch
 
     cal_candidates: list[tuple[int, str]] = []
     for st in hass.states.async_all("calendar"):
@@ -1040,6 +1110,8 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
 
         score = 0
         if "octoplus_power_up" in blob or "power_up" in blob or "power up" in blob:
+            score += 40
+        if "power_perks" in blob or "power perks" in blob:
             score += 40
         if any(
             tok in blob
@@ -1057,8 +1129,12 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
         if score == 0:
             continue
 
-        if "octopus_energy" in st.entity_id.lower():
-            score += 10
+        eid_low = st.entity_id.lower()
+        if is_edf_target:
+            if "edf" in eid_low or "power_perks" in blob:
+                score += 15
+        elif "octopus_energy" in eid_low:
+            score += 15
         if st.state not in ("unknown", "unavailable"):
             score += 5
         cal_candidates.append((score, st.entity_id))
@@ -1067,33 +1143,39 @@ def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
         cal_candidates.sort(key=lambda item: item[0], reverse=True)
         discovered[CONF_FREE_ENERGY_CALENDAR] = cal_candidates[0][1]
 
-    pd_candidates: list[tuple[int, str]] = []
-    for st in hass.states.async_all("calendar"):
-        blob = f"{st.entity_id} {st.name or ''}".lower()
-        score = 0
-        if "octoplus_power_down" in blob or "power_down" in blob or "power down" in blob:
-            score += 45
-        if "saving_session" in blob or "saving session" in blob:
-            score += 30
-        if score > 0:
-            if "octopus" in blob:
-                score += 10
-            pd_candidates.append((score, st.entity_id))
-    if pd_candidates:
-        pd_candidates.sort(key=lambda item: item[0], reverse=True)
-        discovered[CONF_POWER_DOWN_CALENDAR] = pd_candidates[0][1]
+    if not is_edf_target:
+        pd_candidates: list[tuple[int, str]] = []
+        for st in hass.states.async_all("calendar"):
+            blob = f"{st.entity_id} {st.name or ''}".lower()
+            score = 0
+            if "octoplus_power_down" in blob or "power_down" in blob or "power down" in blob:
+                score += 45
+            if "saving_session" in blob or "saving session" in blob:
+                score += 30
+            if score > 0:
+                if "octopus" in blob:
+                    score += 10
+                pd_candidates.append((score, st.entity_id))
+        if pd_candidates:
+            pd_candidates.sort(key=lambda item: item[0], reverse=True)
+            discovered[CONF_POWER_DOWN_CALENDAR] = pd_candidates[0][1]
 
-    if candidates:
-        pts_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=("octoplus_points", "octopoints"),
-            prefer=("octoplus_points", "octopus"),
-        )
-        if pts_eid:
-            discovered[CONF_OCTOPLUS_POINTS_ENTITY] = pts_eid
+        if candidates:
+            pts_eid = match_best_entity(
+                candidates,
+                domain="sensor",
+                include_any=("octoplus_points", "octopoints"),
+                prefer=("octoplus_points", "octopus"),
+            )
+            if pts_eid:
+                discovered[CONF_OCTOPLUS_POINTS_ENTITY] = pts_eid
 
     return discovered
+
+
+def discover_octopus_energy_entities(hass: HomeAssistant) -> dict[str, str]:
+    """Backwards-compatible wrapper for Octopus/EDF supplier entity discovery."""
+    return discover_supplier_energy_entities(hass)
 
 
 def discover_ev_vehicles(hass: HomeAssistant) -> dict[str, Any]:

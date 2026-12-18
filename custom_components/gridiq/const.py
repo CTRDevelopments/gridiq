@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.21"
+VERSION = "0.8.0-beta.22"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -51,6 +51,8 @@ EV_CONTROL_GRIDIQ = "gridiq_smart"
 VEHICLE_ADAPTER_TESLA = "tesla"
 VEHICLE_ADAPTER_PORSCHE = "porsche"
 VEHICLE_ADAPTER_MINI_BMW = "mini_bmw"
+VEHICLE_ADAPTER_AUDI = "audi"
+VEHICLE_ADAPTER_SKODA = "skoda"
 VEHICLE_ADAPTER_GENERIC = "generic_ev"
 
 EV_MODES: list[str] = [

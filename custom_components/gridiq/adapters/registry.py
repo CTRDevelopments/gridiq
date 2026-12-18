@@ -56,9 +56,11 @@ from .vehicles.base_vehicle import (
     CONF_VEHICLE_SOC_ENTITY,
     VEHICLE_ADAPTER_GENERIC,
 )
+from .vehicles.audi import AudiVehicleAdapter
 from .vehicles.generic_ev import GenericEVVehicleAdapter
 from .vehicles.mini_bmw import MiniBMWVehicleAdapter
 from .vehicles.porsche import PorscheVehicleAdapter
+from .vehicles.skoda import SkodaVehicleAdapter
 from .vehicles.tesla import TeslaVehicleAdapter
 
 # Ordered lists control dropdown presentation order in Setup Wizard & Options Flow.
@@ -81,6 +83,8 @@ _VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
     TeslaVehicleAdapter(),
     PorscheVehicleAdapter(),
     MiniBMWVehicleAdapter(),
+    AudiVehicleAdapter(),
+    SkodaVehicleAdapter(),
     GenericEVVehicleAdapter(),
 )
 

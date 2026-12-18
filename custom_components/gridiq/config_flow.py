@@ -252,9 +252,11 @@ from .engines.inverter_adapter import (
     discover_charger_entities,
     discover_ev_vehicles,
     discover_inverter_entities,
-    discover_octopus_energy_entities,
+    discover_supplier_energy_entities,
     discover_vehicle_entities_for_adapter,
+    has_edf_energy_integration,
     has_octopus_energy_integration,
+    has_supplier_energy_integration,
 )
 
 _DAY_OPTIONS = [
@@ -383,7 +385,7 @@ _CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
 
 _TRANSIENT_KEYS: tuple[str, ...] = (
     "rediscover_inverter",
-    "rediscover_octopus",
+    "rediscover_supplier",
     "rediscover_heatpump",
     "rediscover_ev",
 )
@@ -410,14 +412,26 @@ def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
     return {"suggested_value": val}
 
 
-def _discover_standing_charge_entity(hass: HomeAssistant) -> str | None:
-    """Find BottlecapDave Octopus Energy electricity standing charge sensor if installed."""
+def _discover_standing_charge_entity(
+    hass: HomeAssistant, *, preferred_supplier: str | None = None
+) -> str | None:
+    """Find BottlecapDave Octopus or stevekirtley EDF Energy UK electricity standing charge sensor."""
+    prefixes = (
+        ("edfenergy_uk_electricity_", "edf_energy_electricity_")
+        if preferred_supplier == "EDF Energy"
+        else (
+            ("octopus_energy_electricity_",)
+            if preferred_supplier == "Octopus Energy"
+            else ("octopus_energy_electricity_", "edfenergy_uk_electricity_", "edf_energy_electricity_")
+        )
+    )
     for eid in sorted(hass.states.async_entity_ids("sensor")):
         low = eid.lower()
         if (
-            "octopus_energy_electricity_" in low
-            and "current_standing_charge" in low
+            any(p in low for p in prefixes)
+            and "standing_charge" in low
             and "export" not in low
+            and "gas" not in low
         ):
             return eid
     return None
@@ -779,13 +793,14 @@ def _tariffs_schema(
     active_pairing = get_pairing(active_pid)
     is_custom_tariff = active_pairing.is_custom
     is_octopus_tariff = active_pairing.supplier == "Octopus Energy"
+    is_supplier_api_tariff = active_pairing.supplier in ("Octopus Energy", "EDF Energy")
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
         default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
 
     schema: dict[Any, Any] = {}
-    if is_options and is_octopus_tariff:
-        schema[vol.Optional("rediscover_octopus", default=False)] = (
+    if is_options and is_supplier_api_tariff:
+        schema[vol.Optional("rediscover_supplier", default=False)] = (
             selector.BooleanSelector()
         )
 
@@ -1793,22 +1808,40 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_ev()
             return self._create_gridiq_entry()
 
-        active_is_custom = get_pairing(
+        if (
+            not self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+            and has_edf_energy_integration(self.hass)
+            and not has_octopus_energy_integration(self.hass)
+        ):
+            self._data[CONF_ACTIVE_TARIFF_PAIRING] = "edf_goelectric__export_12m"
+
+        active_pairing_obj = get_pairing(
             str(
                 self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
                 or DEFAULT_ACTIVE_TARIFF_PAIRING
             )
-        ).is_custom
-        if self._octopus_detected_count == 0 and has_octopus_energy_integration(self.hass):
-            octo = discover_octopus_energy_entities(self.hass)
-            sc_eid = _discover_standing_charge_entity(self.hass)
-            if sc_eid:
-                octo[CONF_STANDING_CHARGE_SENSOR] = sc_eid
+        )
+        active_is_custom = active_pairing_obj.is_custom
+        preferred_sup = (
+            active_pairing_obj.supplier
+            if active_pairing_obj.supplier in ("Octopus Energy", "EDF Energy")
+            else None
+        )
+        if self._octopus_detected_count == 0 and has_supplier_energy_integration(self.hass):
+            sup_ents = discover_supplier_energy_entities(
+                self.hass, preferred_supplier=preferred_sup
+            )
+            if CONF_STANDING_CHARGE_SENSOR not in sup_ents:
+                sc_eid = _discover_standing_charge_entity(
+                    self.hass, preferred_supplier=preferred_sup
+                )
+                if sc_eid:
+                    sup_ents[CONF_STANDING_CHARGE_SENSOR] = sc_eid
             if not active_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
-                    octo.pop(k, None)
-            self._octopus_detected_count = len(octo)
-            for k, v in octo.items():
+                    sup_ents.pop(k, None)
+            self._octopus_detected_count = len(sup_ents)
+            for k, v in sup_ents.items():
                 if not self._data.get(k):
                     self._data[k] = v
 
@@ -2231,7 +2264,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         """Multi-supplier tariffs, UK postcode/DNO region, account rate sensors & forecasts."""
         current = self._current_config()
         if user_input is not None:
-            rediscover_octo = bool(user_input.get("rediscover_octopus", False))
+            rediscover_octo = bool(user_input.get("rediscover_supplier", False))
             prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
             prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
@@ -2294,14 +2327,24 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     self._updated[CONF_TARIFF_REGION] = resolved_dno
 
             if rediscover_octo:
-                octo = discover_octopus_energy_entities(self.hass)
-                sc_eid = _discover_standing_charge_entity(self.hass)
-                if sc_eid:
-                    octo[CONF_STANDING_CHARGE_SENSOR] = sc_eid
+                pref_sup = (
+                    new_pairing.supplier
+                    if new_pairing.supplier in ("Octopus Energy", "EDF Energy")
+                    else None
+                )
+                sup_ents = discover_supplier_energy_entities(
+                    self.hass, preferred_supplier=pref_sup
+                )
+                if CONF_STANDING_CHARGE_SENSOR not in sup_ents:
+                    sc_eid = _discover_standing_charge_entity(
+                        self.hass, preferred_supplier=pref_sup
+                    )
+                    if sc_eid:
+                        sup_ents[CONF_STANDING_CHARGE_SENSOR] = sc_eid
                 if not new_is_custom:
                     for k in _CUSTOM_ONLY_TARIFF_KEYS:
-                        octo.pop(k, None)
-                self._updated.update(octo)
+                        sup_ents.pop(k, None)
+                self._updated.update(sup_ents)
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(
@@ -2309,7 +2352,11 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
-            if new_is_custom != prev_is_custom or new_axle != prev_axle or new_is_octopus != prev_is_octopus:
+            if (
+                new_is_custom != prev_is_custom
+                or new_axle != prev_axle
+                or new_pairing.supplier != prev_pairing.supplier
+            ):
                 return self.async_show_form(
                     step_id="tariffs",
                     data_schema=_tariffs_schema(
