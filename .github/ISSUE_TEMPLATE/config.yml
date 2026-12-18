@@ -1,1 +1,11 @@
-
+blank_issues_enabled: false
+contact_links:
+  - name: "💬 Questions, Setup Help & Tariff Tuning (Q&A)"
+    url: https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a
+    about: Ask setup, configuration, tariff, or tuning questions in GitHub Discussions.
+  - name: "🔌 Request New Inverter / EV / Charger / Heat Pump Support"
+    url: https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support
+    about: Share your hardware model and Home Assistant entities to request a new zero-touch adapter.
+  - name: "💡 Feature Ideas & Suggestions"
+    url: https://github.com/CTRDevelopments/gridiq/discussions/categories/ideas
+    about: Propose and upvote new GridIQ features, charts, or optimization rules.
