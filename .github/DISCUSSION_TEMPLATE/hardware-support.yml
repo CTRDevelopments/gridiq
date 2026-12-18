@@ -1,1 +1,68 @@
+title: "[Hardware]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Want zero-touch GridIQ support for your **Inverter**, **EV**, **EV Charger**, or **Heat Pump**?
+        Fill in the details below — having your exact Home Assistant entity IDs and state examples lets us build and test an adapter quickly!
 
+        *(Tip: You can already run GridIQ today in read-only **Shadow Mode** or **Generic Home Assistant Inverter / EV / Heat Pump** mode while we build your native adapter.)*
+
+  - type: dropdown
+    id: hardware_type
+    attributes:
+      label: Hardware Category
+      options:
+        - "Inverter / Home Battery"
+        - "EV (Vehicle Telemetry)"
+        - "EV Charger / Wallbox"
+        - "Heat Pump / DHW Controller"
+        - "UK Energy Tariff"
+    validations:
+      required: true
+
+  - type: input
+    id: brand_model
+    attributes:
+      label: Manufacturer, Model & Supply Topology
+      description: Include model name, battery size, and single-phase vs. three-phase.
+      placeholder: "e.g. GivEnergy Hybrid Gen 3 (5 kW, 9.5 kWh, single-phase) / FoxESS H1-5.0-E / Audi Q4 e-tron"
+    validations:
+      required: true
+
+  - type: input
+    id: ha_integration
+    attributes:
+      label: Home Assistant Integration Used
+      description: Name and GitHub/HA link of the integration providing your entities (e.g. Built-in GoodWe, GivTCP, FoxESS Modbus, Audi Connect).
+      placeholder: "e.g. https://github.com/..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: entities
+    attributes:
+      label: Home Assistant Entities & Current States
+      description: |
+        List your key `sensor.*`, `select.*`, `number.*`, and `switch.*` entity IDs from **Developer Tools → States**, including:
+        - Battery SoC, Battery Power (note whether `+` means charging or discharging), PV Power, Grid Power (note whether `+` means importing or exporting), Home Load
+        - Writable Work Mode `select.*` (with its exact `options:` list), Min SoC / DoD `number.*` (note whether it is Min SoC or inverted DoD, plus `min`/`max`/`step`), and Power Limit `number.*` (W, kW, A, or %)
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: quirks
+    attributes:
+      label: Known Hardware Quirks or Safety Notes
+      description: Any EEPROM/flash write limits, required commit buttons, keepalive timers, or mode clash rules?
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: beta_testing
+    attributes:
+      label: Beta Testing
+      options:
+        - label: I am happy to test a beta adapter (starting in read-only Shadow Mode) and share feedback.
+          required: false
