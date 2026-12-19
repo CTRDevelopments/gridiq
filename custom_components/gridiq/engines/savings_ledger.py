@@ -356,7 +356,9 @@ def compute_daily_hindsight_entry(
 
     eta_ac_to_dc = max(0.5, float(inverter_eff)) * math.sqrt(max(0.5, float(battery_dc_rte)))
     sorted_imp = sorted(float(x) for x in import_p[:48])
-    ref_cheap_p = sorted_imp[max(0, len(sorted_imp) // 6)] if sorted_imp else 7.0
+    # Use the 4th cheapest half-hour (2h mark) so 3h/4h off-peak tariffs (e.g. Octopus Go)
+    # always resolve to their true off-peak refill rate instead of spilling into Peak.
+    ref_cheap_p = sorted_imp[min(3, len(sorted_imp) - 1)] if sorted_imp else 7.0
     refill_rate_gbp = max(0.01, (ref_cheap_p / 100.0) / eta_ac_to_dc)
 
     standing_p = float(standing_charge_gbp) * 100.0
@@ -423,7 +425,7 @@ def compute_daily_hindsight_entry(
 
     grade = _letter_grade(score_pct)
     mode_norm = str(operating_mode or "live").strip().lower()
-    if mode_norm not in ("live", "shadow", "override"):
+    if mode_norm not in ("live", "shadow", "override", "partial"):
         mode_norm = "live"
 
     shadow_potential_gbp = (
@@ -435,7 +437,10 @@ def compute_daily_hindsight_entry(
     actual_load_kwh = round(sum(max(0.0, float(x)) for x in load_48), 2)
     actual_pv_kwh = round(sum(max(0.0, float(x)) for x in solar_48), 2)
 
-    if mode_norm == "shadow":
+    if mode_norm == "partial":
+        reason_code = "partial_day"
+        reason_label = "Partial Day (Mid-Day Install / Upgrade — Excluded from 30d Avg)"
+    elif mode_norm == "shadow":
         reason_code = "shadow_mode"
         reason_label = (
             f"Shadow Mode (Potential +£{shadow_potential_gbp:.2f} if Live)"
@@ -469,9 +474,13 @@ def compute_daily_hindsight_entry(
         reason_label = "Timing / Rate Spread Gap"
 
     score_display = (
-        f"Shadow · +£{shadow_potential_gbp:.2f} potential"
-        if mode_norm == "shadow"
-        else f"{score_pct:.0f}% ({grade}) · £{regret_gbp:.2f} from Oracle"
+        "Partial Day (Excluded)"
+        if mode_norm == "partial"
+        else (
+            f"Shadow · +£{shadow_potential_gbp:.2f} potential"
+            if mode_norm == "shadow"
+            else f"{score_pct:.0f}% ({grade}) · £{regret_gbp:.2f} from Oracle"
+        )
     )
 
     tariff_actuals = _score_comparison_tariffs(
@@ -501,7 +510,9 @@ def compute_daily_hindsight_entry(
         "pv_kwh": actual_pv_kwh,
         "no_battery_net_gbp": round(no_batt_net, 2),
         "naive_battery_net_gbp": round(naive_adj_net, 2),
+        "oracle_raw_net_gbp": round(float(oracle["raw_net_gbp"]), 2),
         "oracle_net_gbp": round(oracle_adj_net, 2),
+        "refill_rate_p_kwh": round(refill_rate_gbp * 100.0, 2),
         "savings_vs_no_battery_gbp": savings_vs_no_batt,
         "gridiq_gain_vs_self_use_gbp": gain_vs_self_use,
         "regret_gbp": regret_gbp,
@@ -536,31 +547,47 @@ def record_completed_day_ledger(
 
     pv_hist = (coordinator.storage.data or {}).get("pv_daily_history") or {}
     load_hist = (coordinator.storage.data or {}).get("daily_usage_history") or {}
+    slots = prev_day.get("slot_actuals") or []
+    has_48_slots = isinstance(slots, list) and len(slots) == 48
 
+    slot_pv_48 = (
+        [max(0.0, float((slots[i] or {}).get("pv_kwh", 0.0))) for i in range(48)]
+        if has_48_slots
+        else []
+    )
     raw_pv_24 = pv_hist.get(date_str)
-    if isinstance(raw_pv_24, list) and len(raw_pv_24) == 24:
+    if sum(slot_pv_48) > 0.05:
+        solar_48 = slot_pv_48
+    elif isinstance(raw_pv_24, list) and len(raw_pv_24) == 24:
         solar_48 = _expand_24_to_48([float(v or 0.0) for v in raw_pv_24])
     else:
         solar_48 = [0.0] * 48
 
+    # Prefer conserved per-slot total load_kwh (includes House + Heat Pump + EV + Diverter!)
+    # so Actual, No Battery, Self-Use, and Oracle always optimize the exact same total kWh.
+    slot_load_48 = (
+        [max(0.0, float((slots[i] or {}).get("load_kwh", 0.0))) for i in range(48)]
+        if has_48_slots
+        else []
+    )
     raw_load_24 = load_hist.get(date_str)
-    if isinstance(raw_load_24, list) and len(raw_load_24) == 24 and sum(float(v or 0.0) for v in raw_load_24) > 0.1:
+    if sum(slot_load_48) > 0.1:
+        load_48 = slot_load_48
+    elif isinstance(raw_load_24, list) and len(raw_load_24) == 24 and sum(float(v or 0.0) for v in raw_load_24) > 0.1:
         load_48 = _expand_24_to_48([float(v or 0.0) for v in raw_load_24])
+    elif has_48_slots:
+        load_48 = [
+            max(
+                0.0,
+                float((slots[i] or {}).get("import_kwh", 0.0))
+                - float((slots[i] or {}).get("export_kwh", 0.0))
+                + solar_48[i],
+            )
+            for i in range(48)
+        ]
     else:
-        slots = prev_day.get("slot_actuals") or []
-        if isinstance(slots, list) and len(slots) == 48:
-            load_48 = [
-                max(
-                    0.0,
-                    float((slots[i] or {}).get("import_kwh", 0.0))
-                    - float((slots[i] or {}).get("export_kwh", 0.0))
-                    + solar_48[i],
-                )
-                for i in range(48)
-            ]
-        else:
-            est_slot = max(0.1, (import_kwh - export_kwh + sum(solar_48)) / 48.0)
-            load_48 = [est_slot] * 48
+        est_slot = max(0.1, (import_kwh - export_kwh + sum(solar_48)) / 48.0)
+        load_48 = [est_slot] * 48
 
     controls = coordinator.controls
     imp_p = _normalize_48(
@@ -589,11 +616,26 @@ def record_completed_day_ledger(
     start_soc = float(prev_day.get("start_soc_pct") if prev_day.get("start_soc_pct") is not None else floor_soc)
     end_soc = float(prev_day.get("end_soc_pct") if prev_day.get("end_soc_pct") is not None else start_soc)
 
+    start_soc_slot = prev_day.get("start_soc_slot")
+    metered_slots = (
+        sum(1 for s in slots if isinstance(s, dict) and s.get("has_data"))
+        if has_48_slots
+        else 48
+    )
+    is_partial_day = bool(
+        start_soc_slot is not None and (int(start_soc_slot) > 4 or metered_slots < 36)
+    )
+    if is_partial_day:
+        # Avoid inventing a bogus mid-day SoC penalty when tracking began after 02:00
+        start_soc = end_soc
+
     sh_ticks = int(prev_day.get("shadow_ticks", 0))
     ov_ticks = int(prev_day.get("override_ticks", 0))
     lv_ticks = int(prev_day.get("live_ticks", 0))
     tot_ticks = max(1, sh_ticks + ov_ticks + lv_ticks)
-    if sh_ticks / tot_ticks >= 0.5:
+    if is_partial_day:
+        op_mode = "partial"
+    elif sh_ticks / tot_ticks >= 0.5:
         op_mode = "shadow"
     elif ov_ticks / tot_ticks >= 0.25:
         op_mode = "override"
@@ -656,9 +698,9 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
     recent_30 = ledger[-30:]
     recent_7 = ledger[-7:]
 
-    live_30 = [r for r in recent_30 if r.get("operating_mode") != "shadow"]
+    live_30 = [r for r in recent_30 if r.get("operating_mode") not in ("shadow", "partial")]
     shadow_30 = [r for r in recent_30 if r.get("operating_mode") == "shadow"]
-    live_7 = [r for r in recent_7 if r.get("operating_mode") != "shadow"]
+    live_7 = [r for r in recent_7 if r.get("operating_mode") not in ("shadow", "partial")]
 
     def _sum_key(rows: list[dict[str, Any]], key: str) -> float:
         return round(sum(float(r.get(key, 0.0)) for r in rows), 2)
@@ -680,7 +722,7 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
     )
 
     latest = ledger[-1] if ledger else None
-    latest_live = next((r for r in reversed(ledger) if r.get("operating_mode") != "shadow"), None)
+    latest_live = next((r for r in reversed(ledger) if r.get("operating_mode") not in ("shadow", "partial")), None)
 
     active_pid = str(
         coordinator.config.get(CONF_ACTIVE_TARIFF_PAIRING)
@@ -735,11 +777,11 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
         "total_savings_vs_no_battery_30d_gbp": _sum_key(live_30, "savings_vs_no_battery_gbp"),
         "gridiq_gain_vs_self_use_30d_gbp": _sum_key(live_30, "gridiq_gain_vs_self_use_gbp"),
         "total_savings_vs_no_battery_all_gbp": _sum_key(
-            [r for r in ledger if r.get("operating_mode") != "shadow"],
+            [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
             "savings_vs_no_battery_gbp",
         ),
         "gridiq_gain_vs_self_use_all_gbp": _sum_key(
-            [r for r in ledger if r.get("operating_mode") != "shadow"],
+            [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
             "gridiq_gain_vs_self_use_gbp",
         ),
         "shadow_potential_30d_gbp": _sum_key(shadow_30, "shadow_potential_gbp"),

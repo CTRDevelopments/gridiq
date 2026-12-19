@@ -954,6 +954,22 @@ class GridIQStorage:
         self.data["savings_ledger"] = ledger
         return ledger
 
+    def delete_savings_ledger_entry(self, date_str: str) -> bool:
+        """Remove a single day (e.g. a partial upgrade/test day) from savings_ledger."""
+        target = str(date_str or "").strip()
+        if not target:
+            return False
+        before = self.get_savings_ledger()
+        after = [
+            rec
+            for rec in before
+            if isinstance(rec, dict) and str(rec.get("date") or "") != target
+        ]
+        if len(after) == len(before):
+            return False
+        self.data["savings_ledger"] = after
+        return True
+
     # -------------------------------------------------------------------------
     # GRID FLEXIBILITY EVENT NOTIFICATION DEDUPLICATION (ROLLING 7 DAYS)
     # -------------------------------------------------------------------------

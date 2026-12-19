@@ -6308,6 +6308,27 @@ export function registerEnergyCard(shared) {
       return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;margin-top:8px;">${gridLines}${bars}</svg>`;
     }
 
+    _fmtSignedGbp(v) {
+      const n = Number(v || 0);
+      if (!Number.isFinite(n) || Math.abs(n) < 0.005) return '+£0.00';
+      return n < 0 ? `-£${Math.abs(n).toFixed(2)}` : `+£${n.toFixed(2)}`;
+    }
+
+    async _deleteLedgerEntry(dateStr) {
+      if (!this._hass || !this._nativeMode || !dateStr) return;
+      try {
+        const msg = { type: 'gridiq/delete_ledger_entry', date: String(dateStr) };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._ledgerData = res;
+          if (this._wsMeta) this._wsMeta.savings_ledger = res;
+          this._lastWatchedSig = '';
+          this._render();
+        }
+      } catch (_e) {}
+    }
+
     _renderSavingsLedgerBody() {
       const lg = this._getSavingsLedgerState();
       const days = Array.isArray(lg.days) ? lg.days : [];
@@ -6326,15 +6347,20 @@ export function registerEnergyCard(shared) {
       }
 
       const yIsSh = yday && yday.operating_mode === 'shadow';
+      const yIsPartial = yday && yday.operating_mode === 'partial';
       const yValHtml = yday
-        ? (yIsSh
-          ? `+£${Number(yday.shadow_potential_gbp || 0).toFixed(2)}<span class="lg-grade-badge lg-grade-sh">Shadow</span>`
-          : `${Number(yday.score_pct || 0).toFixed(0)}%<span class="lg-grade-badge ${this._gradeClass(yday.grade, yday.operating_mode)}">${this._escHtml(yday.grade || '')}</span>`)
+        ? (yIsPartial
+          ? `<span class="lg-grade-badge lg-grade-sh">Partial</span>`
+          : (yIsSh
+            ? `+£${Number(yday.shadow_potential_gbp || 0).toFixed(2)}<span class="lg-grade-badge lg-grade-sh">Shadow</span>`
+            : `${Number(yday.score_pct || 0).toFixed(0)}%<span class="lg-grade-badge ${this._gradeClass(yday.grade, yday.operating_mode)}">${this._escHtml(yday.grade || '')}</span>`))
         : '—';
       const ySubTxt = yday
-        ? (yIsSh
-          ? `${yday.date} · Would have saved vs read-only`
-          : `${yday.date} · £${Number(yday.regret_gbp || 0).toFixed(2)} from Oracle · ${yday.reason_label || ''}`)
+        ? (yIsPartial
+          ? `${yday.date} · ${yday.reason_label || 'Partial day excluded from 30d avg'}`
+          : (yIsSh
+            ? `${yday.date} · Would have saved vs read-only`
+            : `${yday.date} · £${Number(yday.regret_gbp || 0).toFixed(2)} from Oracle · ${yday.reason_label || ''}`))
         : 'Awaiting first day';
 
       const avg30Txt = lg.avg_score_30d != null
@@ -6375,17 +6401,26 @@ export function registerEnergyCard(shared) {
       const view = this._ledgerView || 'chart';
       const rowsHtml = [...days].reverse().slice(0, 30).map((d) => {
         const isSh = d.operating_mode === 'shadow';
-        const scoreCell = isSh
-          ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span> +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
-          : `<strong>${Number(d.score_pct || 0).toFixed(0)}%</strong><span class="lg-grade-badge ${this._gradeClass(d.grade, d.operating_mode)}">${this._escHtml(d.grade || '')}</span> · £${Number(d.regret_gbp || 0).toFixed(2)} gap`;
+        const isPartial = d.operating_mode === 'partial';
+        const scoreCell = isPartial
+          ? '<span class="lg-grade-badge lg-grade-sh">Partial</span>'
+          : (isSh
+            ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span> +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
+            : `<strong>${Number(d.score_pct || 0).toFixed(0)}%</strong><span class="lg-grade-badge ${this._gradeClass(d.grade, d.operating_mode)}">${this._escHtml(d.grade || '')}</span> · £${Number(d.regret_gbp || 0).toFixed(2)} gap`);
+        const socAdj = Number(d.soc_adj_gbp || 0);
+        const actTip = Math.abs(socAdj) >= 0.05
+          ? `Raw cash: ${this._fmtGbp(d.actual_net_gbp)} | SoC-adjusted: ${this._fmtGbp(d.actual_adj_net_gbp)} (${d.start_soc_pct ?? '?'}% → ${d.end_soc_pct ?? '?'}%, ${this._fmtSignedGbp(socAdj)})`
+          : `Cash net bill: ${this._fmtGbp(d.actual_net_gbp)}`;
+        const gainVal = Number(d.gridiq_gain_vs_self_use_gbp || 0);
         return `
           <tr>
             <td>${this._escHtml(d.date)}</td>
-            <td>${this._fmtGbp(d.actual_net_gbp)}</td>
-            <td style="color:${Number(d.gridiq_gain_vs_self_use_gbp || 0) >= 0 ? '#69f0ae' : '#ff8a80'};">${Number(d.gridiq_gain_vs_self_use_gbp || 0) >= 0 ? '+' : ''}£${Number(d.gridiq_gain_vs_self_use_gbp || 0).toFixed(2)}</td>
-            <td>${this._fmtGbp(d.oracle_net_gbp)}</td>
+            <td title="${this._escHtml(actTip)}">${this._fmtGbp(d.actual_net_gbp)}</td>
+            <td style="color:${isPartial ? 'rgba(255,255,255,0.55)' : (gainVal >= 0 ? '#69f0ae' : '#ff8a80')};">${isPartial ? '—' : this._fmtSignedGbp(gainVal)}</td>
+            <td>${isPartial ? '—' : this._fmtGbp(d.oracle_net_gbp)}</td>
             <td>${scoreCell}</td>
             <td>${this._escHtml(d.reason_label || '')}</td>
+            <td style="text-align:right;"><button type="button" class="seg-btn" style="padding:2px 6px;font-size:10px;opacity:0.75;" data-ledger-del="${this._escHtml(d.date)}" title="Remove ${this._escHtml(d.date)} from ledger">✕</button></td>
           </tr>
         `;
       }).join('');
@@ -6399,13 +6434,13 @@ export function registerEnergyCard(shared) {
           </div>
           <div class="stat-tile" data-tip="Verified 30-day savings added by GridIQ's smart control over a standard manufacturer Self-Use battery (SoC-normalized).">
             <div class="stat-label">30D GRIDIQ GAIN (VS SELF-USE)</div>
-            <div class="stat-val green">${Number(lg.gridiq_gain_vs_self_use_30d_gbp || 0) >= 0 ? '+' : ''}£${Number(lg.gridiq_gain_vs_self_use_30d_gbp || 0).toFixed(2)}</div>
+            <div class="stat-val ${Number(lg.gridiq_gain_vs_self_use_30d_gbp || 0) < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(lg.gridiq_gain_vs_self_use_30d_gbp)}</div>
             <div class="stat-sub">${lg.live_days_30d || 0} live day${lg.live_days_30d === 1 ? '' : 's'} · ${avg30Txt}</div>
           </div>
           <div class="stat-tile" data-tip="Verified 30-day total savings from your battery + GridIQ combined compared to No Battery on the same tariff & solar.">
             <div class="stat-label">30D TOTAL (VS NO BATTERY)</div>
-            <div class="stat-val cyan">${Number(lg.total_savings_vs_no_battery_30d_gbp || 0) >= 0 ? '+' : ''}£${Number(lg.total_savings_vs_no_battery_30d_gbp || 0).toFixed(2)}</div>
-            <div class="stat-sub">All-time: <strong>+£${Number(lg.total_savings_vs_no_battery_all_gbp || 0).toFixed(2)}</strong> (${lg.total_days_logged || 0}d)</div>
+            <div class="stat-val ${Number(lg.total_savings_vs_no_battery_30d_gbp || 0) < 0 ? 'red' : 'cyan'}">${this._fmtSignedGbp(lg.total_savings_vs_no_battery_30d_gbp)}</div>
+            <div class="stat-sub">All-time: <strong>${this._fmtSignedGbp(lg.total_savings_vs_no_battery_all_gbp)}</strong> (${lg.total_days_logged || 0}d)</div>
           </div>
           ${tile4Html}
         </div>
@@ -6418,7 +6453,7 @@ export function registerEnergyCard(shared) {
         </div>
         ${view === 'chart'
           ? this._buildLedgerScoreChartSvg(days)
-          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Self-Use</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`}
+          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Self-Use</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`}
         ${wdHtml}
       `;
     }
@@ -9070,6 +9105,9 @@ export function registerEnergyCard(shared) {
         this._ledgerView = btn.dataset.ledgerView;
         this._lastWatchedSig = '';
         this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-del]').forEach((btn) => btn.addEventListener('click', () => {
+        this._deleteLedgerEntry(btn.dataset.ledgerDel);
       }));
       bodyEl.querySelectorAll('[data-ledger-refresh]').forEach((btn) => btn.addEventListener('click', () => {
         this._fetchSavingsLedger(true);

@@ -126,7 +126,7 @@ from .engines.commissioning import (
     async_start_commissioning,
     get_commissioning_state,
 )
-from .engines.savings_ledger import get_savings_ledger_payload
+from .engines.savings_ledger import get_savings_ledger_payload, publish_ledger_sensor_state
 from .engines.solar_damping import get_solar_damping_payload
 from .engines.annual_simulator import (
     async_delete_annual_run,
@@ -1094,6 +1094,33 @@ async def _ws_get_savings_ledger(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/delete_ledger_entry",
+        vol.Optional("entry_id"): str,
+        vol.Required("date"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_delete_ledger_entry(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Remove a single skewed or partial day from the Verified Savings Ledger."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    removed = coordinator.storage.delete_savings_ledger_entry(str(msg["date"]))
+    if removed:
+        await coordinator.storage.async_save()
+    payload = publish_ledger_sensor_state(coordinator)
+    coordinator.async_set_updated_data(coordinator.data)
+    payload["removed"] = removed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/set_shadow_mode",
         vol.Optional("entry_id"): str,
         vol.Required("enabled"): bool,
@@ -1619,6 +1646,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/clear_plan_override", _ws_clear_plan_override),
         ("gridiq/set_shadow_mode", _ws_set_shadow_mode),
         ("gridiq/get_savings_ledger", _ws_get_savings_ledger),
+        ("gridiq/delete_ledger_entry", _ws_delete_ledger_entry),
         ("gridiq/get_commissioning", _ws_get_commissioning),
         ("gridiq/start_commissioning", _ws_start_commissioning),
         ("gridiq/commissioning_action", _ws_commissioning_action),

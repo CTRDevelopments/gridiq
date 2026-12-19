@@ -19,11 +19,14 @@ from ..const import (
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
+    CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
+    CONF_HOME_POWER,
+    CONF_PV_POWER,
     CONF_SMART_SLOT_SENSOR,
     CONF_OFFPEAK_SCHEDULE,
     CONF_TARIFF_REGION,
@@ -56,6 +59,8 @@ def empty_slot_actuals() -> list[dict[str, Any]]:
             "export_kwh": 0.0,
             "import_gbp": 0.0,
             "export_gbp": 0.0,
+            "load_kwh": 0.0,
+            "pv_kwh": 0.0,
             "start_soc": None,
             "end_soc": None,
             "import_mode": None,
@@ -154,6 +159,53 @@ def _get_cached_today_rates(
     )
     coordinator._billing_rates_cache = (cache_sig, resolved)
     return resolved
+
+
+def _seed_full_day_rate_arrays(
+    coordinator: GridIQCoordinator,
+    now_naive: datetime.datetime,
+    fallback_import_p: float,
+    fallback_export_p: float,
+) -> tuple[list[float], list[float]]:
+    """Build complete 48-slot import/export rate arrays for today (avoids flat Peak/Off-Peak poisoning)."""
+    pairing_id = _resolve_active_pairing_id(coordinator)
+    pairing = get_pairing(pairing_id)
+    if not pairing.is_custom:
+        try:
+            rates = _get_cached_today_rates(coordinator, now_naive)
+            if len(rates.import_p) >= 48 and len(rates.export_p) >= 48:
+                return (
+                    [round(float(rates.import_p[i]), 2) for i in range(48)],
+                    [round(float(rates.export_p[i]), 2) for i in range(48)],
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
+    controls = coordinator.controls
+    peak_p = round(_to_gbp_rate(float(controls.get("peak_buy_price", 0.24)), 1.0) * 100.0, 2)
+    offpeak_p = round(_to_gbp_rate(float(controls.get("offpeak_buy_price", 0.066)), 1.0) * 100.0, 2)
+    flat_exp_p = round(_to_gbp_rate(float(controls.get("flat_export_price", 0.12)), 1.0) * 100.0, 2)
+    windows = get_offpeak_windows(coordinator)
+    imp_lookup = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
+    exp_lookup = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
+    day_start = now_naive.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    imp_out: list[float] = []
+    exp_out: list[float] = []
+    for i in range(48):
+        slot_dt = day_start + datetime.timedelta(minutes=30 * i)
+        if slot_dt in imp_lookup:
+            imp_out.append(round(float(imp_lookup[slot_dt]), 2))
+        elif windows:
+            imp_out.append(offpeak_p if is_dt_in_offpeak(slot_dt, windows) else peak_p)
+        else:
+            imp_out.append(round(fallback_import_p, 2))
+
+        if slot_dt in exp_lookup:
+            exp_out.append(round(float(exp_lookup[slot_dt]), 2))
+        else:
+            exp_out.append(flat_exp_p if flat_exp_p >= 0.0 else round(fallback_export_p, 2))
+    return imp_out, exp_out
 
 
 def _resolve_active_rates(
@@ -366,6 +418,7 @@ def _ensure_today_bucket(
             "import_kwh": float(billing.get("import_kwh", 0.0)),
             "export_kwh": float(billing.get("export_kwh", 0.0)),
             "start_soc_pct": billing.get("start_soc_pct"),
+            "start_soc_slot": billing.get("start_soc_slot"),
             "end_soc_pct": billing.get("end_soc_pct"),
             "live_ticks": int(billing.get("live_ticks", 0)),
             "shadow_ticks": int(billing.get("shadow_ticks", 0)),
@@ -397,6 +450,7 @@ def _ensure_today_bucket(
     billing["slot_actuals"] = empty_slot_actuals()
     curr_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
     billing["start_soc_pct"] = round(curr_soc, 1) if curr_soc is not None else None
+    billing["start_soc_slot"] = None
     billing["end_soc_pct"] = billing["start_soc_pct"]
     billing["live_ticks"] = 0
     billing["shadow_ticks"] = 0
@@ -554,6 +608,31 @@ def update_billing_in_memory(
         slot_rec["export_kwh"] = round(float(slot_rec.get("export_kwh", 0.0)) + delta_export_kwh, 5)
         slot_rec["export_gbp"] = round(float(slot_rec.get("export_gbp", 0.0)) + exp_rebate_delta, 6)
 
+    # Integrate true total demand (House + Heat Pump + EV + Diverter) & PV per slot via energy conservation
+    curr_pv_kw = max(0.0, coordinator.get_power_kw(CONF_PV_POWER, 0.0))
+    has_batt_pwr = bool(coordinator.get_entity_id(CONF_BATTERY_POWER))
+    curr_batt_kw = coordinator.get_power_kw(CONF_BATTERY_POWER, 0.0) if has_batt_pwr else 0.0
+    curr_home_kw = max(0.0, coordinator.get_power_kw(CONF_HOME_POWER, 0.0))
+    last_flow_ts = getattr(coordinator, "_last_billing_flow_ts", None)
+    if last_flow_ts is not None:
+        flow_dt_hrs = (now - last_flow_ts).total_seconds() / 3600.0
+        if 0.0 < flow_dt_hrs <= _MAX_TRAPEZOID_GAP_HRS:
+            prev_pv_kw = float(getattr(coordinator, "_last_billing_pv_kw", curr_pv_kw))
+            prev_batt_kw = float(getattr(coordinator, "_last_billing_batt_kw", curr_batt_kw))
+            prev_home_kw = float(getattr(coordinator, "_last_billing_home_kw", curr_home_kw))
+            d_pv_kwh = max(0.0, 0.5 * (prev_pv_kw + curr_pv_kw) * flow_dt_hrs)
+            if has_batt_pwr:
+                d_batt_kwh = 0.5 * (prev_batt_kw + curr_batt_kw) * flow_dt_hrs
+                d_load_kwh = max(0.0, delta_import_kwh - delta_export_kwh + d_pv_kwh - d_batt_kwh)
+            else:
+                d_load_kwh = max(0.0, 0.5 * (prev_home_kw + curr_home_kw) * flow_dt_hrs)
+            slot_rec["pv_kwh"] = round(float(slot_rec.get("pv_kwh", 0.0)) + d_pv_kwh, 5)
+            slot_rec["load_kwh"] = round(float(slot_rec.get("load_kwh", 0.0)) + d_load_kwh, 5)
+    coordinator._last_billing_flow_ts = now
+    coordinator._last_billing_pv_kw = curr_pv_kw
+    coordinator._last_billing_batt_kw = curr_batt_kw
+    coordinator._last_billing_home_kw = curr_home_kw
+
     coordinator.storage.record_flex_baseline_slot(
         date_str,
         slot_idx,
@@ -566,6 +645,9 @@ def update_billing_in_memory(
     if live_soc is not None:
         if billing.get("start_soc_pct") is None:
             billing["start_soc_pct"] = round(live_soc, 1)
+            billing["start_soc_slot"] = now_slot_idx
+        elif billing.get("start_soc_slot") is None:
+            billing["start_soc_slot"] = now_slot_idx
         billing["end_soc_pct"] = round(live_soc, 1)
     billing["active_pairing_id"] = _resolve_active_pairing_id(coordinator)
     billing["active_pairing_label"] = pairing_label
@@ -581,15 +663,31 @@ def update_billing_in_memory(
     else:
         billing["live_ticks"] = int(billing.get("live_ticks", 0)) + 1
     imp_arr = billing.get("slot_import_rates_p")
-    if not isinstance(imp_arr, list) or len(imp_arr) != 48:
-        imp_arr = [round(new_import_rate * 100.0, 2)] * 48
-        billing["slot_import_rates_p"] = imp_arr
     exp_arr = billing.get("slot_export_rates_p")
-    if not isinstance(exp_arr, list) or len(exp_arr) != 48:
-        exp_arr = [round(new_export_rate * 100.0, 2)] * 48
-        billing["slot_export_rates_p"] = exp_arr
-    imp_arr[slot_idx] = round(new_import_rate * 100.0, 2)
-    exp_arr[slot_idx] = round(new_export_rate * 100.0, 2)
+    if (
+        not isinstance(imp_arr, list)
+        or len(imp_arr) != 48
+        or not isinstance(exp_arr, list)
+        or len(exp_arr) != 48
+    ):
+        seeded_imp, seeded_exp = _seed_full_day_rate_arrays(
+            coordinator,
+            now,
+            round(new_import_rate * 100.0, 2),
+            round(new_export_rate * 100.0, 2),
+        )
+        if not isinstance(imp_arr, list) or len(imp_arr) != 48:
+            imp_arr = seeded_imp
+            billing["slot_import_rates_p"] = imp_arr
+        if not isinstance(exp_arr, list) or len(exp_arr) != 48:
+            exp_arr = seeded_exp
+            billing["slot_export_rates_p"] = exp_arr
+    # Preserve effective weighted import rate actually paid in this slot (e.g. 7p smart slot!)
+    if slot_rec.get("import_rate_p") is not None and float(slot_rec.get("import_kwh", 0.0)) > 0.0:
+        imp_arr[slot_idx] = round(float(slot_rec["import_rate_p"]), 2)
+    else:
+        imp_arr[slot_idx] = round(eff_import_rate * 100.0, 2)
+    exp_arr[slot_idx] = round(eff_export_rate * 100.0, 2)
     t_plans = coordinator.data.get("tariff_plans")
     if isinstance(t_plans, dict):
         cmp_map = billing.setdefault("compare_tariff_rates", {})

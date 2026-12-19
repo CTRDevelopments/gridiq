@@ -8666,3 +8666,167 @@ def test_hardware_guide_force_export_table_clarity_and_handshake_docs() -> None:
     assert "✅ (Grid Setpoint)" in hw_txt
     assert "✅ (PV/ESS-First)" in hw_txt
     assert "Automatic 8-Second Plug-In Handshake" in hw_txt
+
+
+# =============================================================================
+# 37. V0.8.0-BETA.30: VERIFIED SAVINGS LEDGER ACCURACY, CONSERVED LOAD & UI SIGNS
+# =============================================================================
+
+
+def test_billing_seeds_full_48_slot_rates_when_initialized_midday_at_peak(
+    fake_hass: Any,
+) -> None:
+    """Initializing daily_billing mid-day at Peak must seed all 48 slots with true off-peak/peak rates (not flat Peak)."""
+    from custom_components.gridiq.const import CONF_BATTERY_SOC, CONF_GRID_POWER
+    from custom_components.gridiq.engines.billing import update_billing_in_memory
+
+    fake_hass.states.set("sensor.batt_soc", "90")
+    fake_hass.states.set("sensor.grid_pwr", "500", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+        },
+    )
+    coord.controls["peak_buy_price"] = 0.28
+    coord.controls["offpeak_buy_price"] = 0.07
+
+    # First tick happens at 18:00 (Peak)
+    update_billing_in_memory(coord, now=datetime.datetime(2026, 12, 18, 18, 0, 0))
+    billing = coord.storage.data["daily_billing"]
+    imp_rates = billing["slot_import_rates_p"]
+    assert len(imp_rates) == 48
+    # Overnight off-peak slots (e.g. 01:00 = slot 2) must be cheap (~7p), NOT poisoned to 28p Peak!
+    assert min(imp_rates) <= 10.0
+    assert billing["start_soc_slot"] == 36
+
+
+def test_savings_ledger_uses_conserved_slot_load_including_hp_and_ev_and_4h_offpeak_refill(
+    fake_hass: Any,
+) -> None:
+    """Ledger uses per-slot conserved load_kwh (House + HP + EV) over stripped daily_usage_history, and 4h off-peak refill rate."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+    from custom_components.gridiq.engines.savings_ledger import (
+        compute_daily_hindsight_entry,
+        record_completed_day_ledger,
+    )
+
+    # 1. Verify 4-hour off-peak tariff (8 slots at 8.5p, 40 slots at 28p) picks 8.5p refill, NOT 28p!
+    imp_4h = [8.5 if i < 8 else 28.0 for i in range(48)]
+    entry_4h = compute_daily_hindsight_entry(
+        date_str="2026-12-18",
+        actual_spend_gbp=3.50,
+        actual_rebate_gbp=0.0,
+        import_kwh=30.0,
+        export_kwh=0.0,
+        standing_charge_gbp=0.60,
+        load_48=[0.6] * 48,
+        solar_48=[0.0] * 48,
+        import_p=imp_4h,
+        export_p=[15.0] * 48,
+        start_soc_pct=50.0,
+        end_soc_pct=30.0,
+        battery_cap_kwh=20.0,
+        floor_soc_pct=20.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=5.0,
+        max_export_kw=5.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+    )
+    assert entry_4h["refill_rate_p_kwh"] < 12.0  # ~9.3p, NOT ~30p Peak!
+
+    # 2. Verify record_completed_day_ledger uses conserved slot_actuals load_kwh (48 kWh total with HP+EV)
+    #    even when daily_usage_history only recorded 12 kWh base house load!
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.data["daily_usage_history"]["2026-12-18"] = [0.5] * 24  # 12 kWh base only
+    slots = empty_slot_actuals()
+    for i in range(48):
+        slots[i]["has_data"] = True
+        slots[i]["load_kwh"] = 1.0  # 48 kWh true total (House + HP + EV)
+        slots[i]["pv_kwh"] = 0.0
+    prev_day = {
+        "date": "2026-12-18",
+        "spend_gbp": 4.20,
+        "rebate_gbp": 0.0,
+        "standing_charge_gbp": 0.60,
+        "import_kwh": 48.0,
+        "export_kwh": 0.0,
+        "start_soc_pct": 20.0,
+        "start_soc_slot": 0,
+        "end_soc_pct": 20.0,
+        "live_ticks": 288,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 11 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+    rec = record_completed_day_ledger(coord, prev_day)
+    assert rec is not None
+    assert rec["load_kwh"] == pytest.approx(48.0, abs=0.1)
+    assert rec["operating_mode"] == "live"
+    assert rec["savings_vs_no_battery_gbp"] > 5.0
+
+
+def test_partial_midday_upgrade_day_excluded_from_30d_totals_and_deletable(
+    fake_hass: Any,
+) -> None:
+    """Mid-day upgrade day (start_soc_slot=24) is marked partial, zeroed SoC penalty, excluded from 30d avg & deletable."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+    from custom_components.gridiq.engines.savings_ledger import (
+        get_savings_ledger_payload,
+        record_completed_day_ledger,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    slots = empty_slot_actuals()
+    for i in range(24, 48):
+        slots[i]["has_data"] = True
+        slots[i]["load_kwh"] = 0.8
+    prev_day = {
+        "date": "2026-12-18",
+        "spend_gbp": 1.29,
+        "rebate_gbp": 1.00,
+        "standing_charge_gbp": 0.60,
+        "import_kwh": 10.0,
+        "export_kwh": 5.0,
+        "start_soc_pct": 95.0,
+        "start_soc_slot": 24,  # Captured at 12:00 noon!
+        "end_soc_pct": 35.0,
+        "live_ticks": 140,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 11 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+    rec = record_completed_day_ledger(coord, prev_day)
+    assert rec is not None
+    assert rec["operating_mode"] == "partial"
+    assert rec["soc_adj_gbp"] == 0.0  # No bogus mid-day SoC penalty!
+
+    payload = get_savings_ledger_payload(coord)
+    assert payload["live_days_30d"] == 0
+    assert payload["avg_score_30d"] is None
+    assert payload["gridiq_gain_vs_self_use_30d_gbp"] == 0.0
+
+    # One-tap delete removes the partial day cleanly
+    assert coord.storage.delete_savings_ledger_entry("2026-12-18") is True
+    assert coord.storage.get_savings_ledger() == []
+
+
+def test_beta30_frontend_signed_currency_and_delete_ledger_ws_wiring() -> None:
+    """Verify _fmtSignedGbp fixes £-X.XX / +£-X.XX bugs and gridiq/delete_ledger_entry WS is wired."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    assert "gridiq/delete_ledger_entry" in init_txt
+    assert "gridiq/delete_ledger_entry" in js_en
+    assert "_fmtSignedGbp(" in js_en
+    assert "data-ledger-del" in js_en
+    assert "All-time: <strong>+£" not in js_en
