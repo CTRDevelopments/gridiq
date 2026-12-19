@@ -20,6 +20,8 @@ from ..const import (
     CONF_INVERTER_BACKEND,
     CONF_GOODWE_ECO_POWER_ENTITY,
     CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_LUX_AC_CHARGE_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_START1,
     CONF_SE_COMMAND_MODE_ENTITY,
     CONF_SE_CONTROL_MODE_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
@@ -34,6 +36,7 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
@@ -54,6 +57,7 @@ from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapt
 from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
 from .inverters.goodwe import GoodWeInverterAdapter
+from .inverters.luxpower import LuxPowerInverterAdapter
 from .inverters.sigenergy import SigenergyInverterAdapter
 from .inverters.solaredge import SolarEdgeInverterAdapter
 from .inverters.solax_modbus import SolaxModbusInverterAdapter
@@ -81,6 +85,7 @@ _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     GoodWeInverterAdapter(),
     SigenergyInverterAdapter(),
     SolarEdgeInverterAdapter(),
+    LuxPowerInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )
@@ -198,6 +203,15 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_SOLAREDGE]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_LUX_AC_CHARGE_SOC_ENTITY,
+            CONF_LUX_AC_CHARGE_START1,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_LUXPOWER]
 
     return _INVERTER_MAP[INVERTER_BACKEND_MODBUS]
 

@@ -35,6 +35,7 @@ from ..const import (
     CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_MIN_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_SOC_ENTITY,
     CONF_SE_AC_CHARGE_POLICY_ENTITY,
     CONF_SE_COMMAND_MODE_ENTITY,
     CONF_SE_CONTROL_MODE_ENTITY,
@@ -113,6 +114,8 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SE_AC_CHARGE_POLICY_ENTITY, "inverter", "SolarEdge AC Charge Policy", "text", 0.0, 35.0, ""),
     (CONF_SE_COMMAND_MODE_ENTITY, "inverter", "SolarEdge Storage Command Mode", "text", 0.0, 35.0, ""),
     (CONF_SE_DEFAULT_MODE_ENTITY, "inverter", "SolarEdge Storage Default Mode", "text", 0.0, 35.0, ""),
+    # Inverter / ESS — LuxPower Local Modbus (AC Charge End SoC; switches/limits watched in shared section)
+    (CONF_LUX_AC_CHARGE_SOC_ENTITY, "inverter", "LuxPower AC Charge End SoC", "number", 2.0, 35.0, "%"),
     # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),

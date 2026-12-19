@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.28"
+VERSION = "0.8.0-beta.29"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -19,6 +19,7 @@ INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
 INVERTER_BACKEND_GOODWE = "goodwe"
 INVERTER_BACKEND_SIGENERGY = "sigenergy"
 INVERTER_BACKEND_SOLAREDGE = "solaredge"
+INVERTER_BACKEND_LUXPOWER = "luxpower"
 INVERTER_BACKEND_GENERIC = "generic_manual"
 
 # SolaX Modbus Control Mechanisms
@@ -44,6 +45,17 @@ CONF_SE_COMMAND_MODE_ENTITY = "se_command_mode_entity"
 CONF_SE_DEFAULT_MODE_ENTITY = "se_default_mode_entity"
 CONF_SE_COMMAND_TIMEOUT_ENTITY = "se_command_timeout_entity"
 DEFAULT_SE_COMMAND_TIMEOUT_SEC = 3600
+
+# LuxPower Local Modbus TCP (ant0nkr/luxpower-ha-integration, LuxPython_DEV, LuxPower-Advanced, EG4 local)
+CONF_LUX_BATTERY_CHARGE_POWER = "lux_battery_charge_power"
+CONF_LUX_BATTERY_DISCHARGE_POWER = "lux_battery_discharge_power"
+CONF_LUX_AC_CHARGE_SOC_ENTITY = "lux_ac_charge_soc_entity"
+CONF_LUX_AC_CHARGE_START1 = "lux_ac_charge_start1"
+CONF_LUX_AC_CHARGE_END1 = "lux_ac_charge_end1"
+CONF_LUX_DISCHARGE_START1 = "lux_discharge_start1"
+CONF_LUX_DISCHARGE_END1 = "lux_discharge_end1"
+CONF_LUX_RATED_POWER_KW = "lux_rated_power_kw"
+DEFAULT_LUX_RATED_POWER_KW = 5.0
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"

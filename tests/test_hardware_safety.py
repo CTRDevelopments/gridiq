@@ -8105,3 +8105,315 @@ def test_solaredge_binsentsu_option_labels_also_match(fake_hass: Any) -> None:
     assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.HOLD_BATTERY) == "Charge from PV first"
     assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.FORCE_CHARGE) == "Charge from PV and AC"
     assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.FORCE_EXPORT) == "Maximise export"
+
+
+# =============================================================================
+# 35. V0.8.0-BETA.29: ZERO-TOUCH LOCAL LUXPOWER MODBUS TCP ADAPTER
+# =============================================================================
+
+
+def test_luxpower_zero_touch_discovery_excludes_quick_charge_and_prefers_bms_min_temp(
+    fake_hass: Any,
+) -> None:
+    """LuxPower adapter appears as one clean option, discovers ant0nkr/LuxPython entities, skips quick_charge & prefers BMS min cell temp."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import (
+        get_inverter_adapter,
+        get_inverter_select_options,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_BATTERY_TEMP,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+        CONF_GRID_EXPORT_POWER,
+        CONF_GRID_IMPORT_POWER,
+        CONF_LUX_AC_CHARGE_END1,
+        CONF_LUX_AC_CHARGE_SOC_ENTITY,
+        CONF_LUX_AC_CHARGE_START1,
+        CONF_LUX_BATTERY_CHARGE_POWER,
+        CONF_LUX_BATTERY_DISCHARGE_POWER,
+        CONF_LUX_DISCHARGE_END1,
+        CONF_LUX_DISCHARGE_START1,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_LUXPOWER,
+    )
+
+    opts = get_inverter_select_options()
+    lux_opts = [o for o in opts if o["value"] == INVERTER_BACKEND_LUXPOWER]
+    assert len(lux_opts) == 1
+    assert "LuxPower" in lux_opts[0]["label"]
+    assert "Zero-Touch" in lux_opts[0]["label"]
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    lux_entities = [
+        ("sensor.lux_battery_soc", "64", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.lux_battery_charge_power", "1800", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.lux_battery_discharge_power", "0", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.lux_battery_temp", "2.0", {"device_class": "temperature", "unit_of_measurement": "°C"}),
+        ("sensor.lux_bms_min_cell_temp", "19.5", {"device_class": "temperature", "unit_of_measurement": "°C"}),
+        ("sensor.lux_pv_power", "3200", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.lux_power_from_grid", "0", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.lux_power_to_grid", "400", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("switch.lux_quick_charge_start", "off", {}),
+        ("switch.lux_half_hour_ac_charge_start", "off", {}),
+        ("switch.lux_ac_charge_enable", "off", {}),
+        ("switch.lux_forced_discharge_enable", "off", {}),
+        ("number.lux_ac_charge_power_kw", "3.6", {"unit_of_measurement": "kW", "min": 0, "max": 6.0}),
+        ("number.lux_forced_discharge_power_kw", "3.6", {"unit_of_measurement": "kW", "min": 0, "max": 6.0}),
+        ("number.lux_on_grid_eod_soc", "15", {"unit_of_measurement": "%", "min": 10, "max": 90}),
+        ("number.lux_ac_charge_soc_limit", "100", {"unit_of_measurement": "%", "min": 10, "max": 100}),
+        ("time.lux_ac_charging_start_time_1", "00:30:00", {}),
+        ("time.lux_ac_charging_end_time_1", "04:30:00", {}),
+        ("time.lux_forced_discharge_start_time_1", "16:00:00", {}),
+        ("time.lux_forced_discharge_end_time_1", "19:00:00", {}),
+    ]
+    for eid, val, attrs in lux_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="luxpower",
+            device_id="lux_inv_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_LUXPOWER)
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.lux_battery_soc"
+    assert disc[CONF_LUX_BATTERY_CHARGE_POWER] == "sensor.lux_battery_charge_power"
+    assert disc[CONF_LUX_BATTERY_DISCHARGE_POWER] == "sensor.lux_battery_discharge_power"
+    assert disc[CONF_BATTERY_TEMP] == "sensor.lux_bms_min_cell_temp"
+    assert disc[CONF_PV_POWER] == "sensor.lux_pv_power"
+    assert disc[CONF_GRID_IMPORT_POWER] == "sensor.lux_power_from_grid"
+    assert disc[CONF_GRID_EXPORT_POWER] == "sensor.lux_power_to_grid"
+    assert disc[CONF_FORCE_CHARGE_SWITCH_ENTITY] == "switch.lux_ac_charge_enable"
+    assert disc[CONF_FORCE_DISCHARGE_SWITCH_ENTITY] == "switch.lux_forced_discharge_enable"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.lux_ac_charge_power_kw"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.lux_forced_discharge_power_kw"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.lux_on_grid_eod_soc"
+    assert disc[CONF_LUX_AC_CHARGE_SOC_ENTITY] == "number.lux_ac_charge_soc_limit"
+    assert disc[CONF_LUX_AC_CHARGE_START1] == "time.lux_ac_charging_start_time_1"
+    assert disc[CONF_LUX_AC_CHARGE_END1] == "time.lux_ac_charging_end_time_1"
+    assert disc[CONF_LUX_DISCHARGE_START1] == "time.lux_forced_discharge_start_time_1"
+    assert disc[CONF_LUX_DISCHARGE_END1] == "time.lux_forced_discharge_end_time_1"
+
+
+def test_luxpower_split_battery_and_grid_sensors_derive_signed_telemetry(fake_hass: Any) -> None:
+    """Split unsigned Battery Charge/Discharge and Grid Import/Export derive exact signed power & home load."""
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_GRID_EXPORT_POWER,
+        CONF_GRID_IMPORT_POWER,
+        CONF_LUX_BATTERY_CHARGE_POWER,
+        CONF_LUX_BATTERY_DISCHARGE_POWER,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_LUXPOWER,
+    )
+
+    fake_hass.states.set("sensor.lux_soc", "64")
+    fake_hass.states.set("sensor.lux_chg", "1800", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.lux_dis", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.lux_pv", "3200", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.lux_imp", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.lux_exp", "400", {"unit_of_measurement": "W"})
+
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.lux_soc",
+        CONF_LUX_BATTERY_CHARGE_POWER: "sensor.lux_chg",
+        CONF_LUX_BATTERY_DISCHARGE_POWER: "sensor.lux_dis",
+        CONF_PV_POWER: "sensor.lux_pv",
+        CONF_GRID_IMPORT_POWER: "sensor.lux_imp",
+        CONF_GRID_EXPORT_POWER: "sensor.lux_exp",
+    }
+    tel = get_inverter_adapter(INVERTER_BACKEND_LUXPOWER).read_telemetry(fake_hass, cfg)
+    assert tel.pv_power_kw == pytest.approx(3.2, abs=0.01)
+    assert tel.battery_power_kw == pytest.approx(1.8, abs=0.01)
+    assert tel.grid_power_kw == pytest.approx(-0.4, abs=0.01)
+    assert tel.home_power_kw == pytest.approx(1.0, abs=0.01)
+    assert tel.home_power_derived is True
+
+
+@pytest.mark.asyncio
+async def test_luxpower_slot1_auto_open_charge_export_and_safe_park_restore(
+    fake_hass: Any,
+) -> None:
+    """LuxPower opens Slot 1 to 00:00-23:59 on FORCE_CHARGE/EXPORT (no rewrite if already open) & restores original schedule on SAFE_PARK."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.luxpower import LuxPowerInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+        CONF_LUX_AC_CHARGE_END1,
+        CONF_LUX_AC_CHARGE_SOC_ENTITY,
+        CONF_LUX_AC_CHARGE_START1,
+        CONF_LUX_DISCHARGE_END1,
+        CONF_LUX_DISCHARGE_START1,
+        CONF_MIN_SOC_ENTITY,
+    )
+
+    fake_hass.services.set_available("time", "set_value", True)
+    fake_hass.states.set("switch.lux_ac_chg", "off")
+    fake_hass.states.set("switch.lux_force_dis", "off")
+    fake_hass.states.set("number.lux_chg_kw", "2.0", {"unit_of_measurement": "kW", "min": 0, "max": 6.0})
+    fake_hass.states.set("number.lux_dis_kw", "2.0", {"unit_of_measurement": "kW", "min": 0, "max": 6.0})
+    fake_hass.states.set("number.lux_eod_soc", "15", {"unit_of_measurement": "%", "min": 10, "max": 90})
+    fake_hass.states.set("number.lux_ac_soc", "80", {"unit_of_measurement": "%", "min": 10, "max": 100})
+    fake_hass.states.set("time.lux_ac_s1", "00:30:00")
+    fake_hass.states.set("time.lux_ac_e1", "04:30:00")
+    fake_hass.states.set("time.lux_dis_s1", "16:00:00")
+    fake_hass.states.set("time.lux_dis_e1", "19:00:00")
+
+    cfg = {
+        CONF_FORCE_CHARGE_SWITCH_ENTITY: "switch.lux_ac_chg",
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY: "switch.lux_force_dis",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.lux_chg_kw",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.lux_dis_kw",
+        CONF_MIN_SOC_ENTITY: "number.lux_eod_soc",
+        CONF_LUX_AC_CHARGE_SOC_ENTITY: "number.lux_ac_soc",
+        CONF_LUX_AC_CHARGE_START1: "time.lux_ac_s1",
+        CONF_LUX_AC_CHARGE_END1: "time.lux_ac_e1",
+        CONF_LUX_DISCHARGE_START1: "time.lux_dis_s1",
+        CONF_LUX_DISCHARGE_END1: "time.lux_dis_e1",
+    }
+    adapter = LuxPowerInverterAdapter()
+
+    out_c = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.5, target_soc_pct=95.0)
+    )
+    assert out_c.applied is True
+    assert ("time", "set_value", {"entity_id": "time.lux_ac_s1", "time": "00:00:00"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.lux_ac_e1", "time": "23:59:00"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.lux_chg_kw", "value": 3.5}) in fake_hass.services.calls
+    assert ("switch", "turn_on", {"entity_id": "switch.lux_ac_chg"}) in fake_hass.services.calls
+
+    fake_hass.states.set("switch.lux_ac_chg", "on")
+    fake_hass.states.set("time.lux_ac_s1", "00:00:00")
+    fake_hass.states.set("time.lux_ac_e1", "23:59:00")
+    fake_hass.services.calls.clear()
+    out_p = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=15.0, restore_charge_limit=2.0)
+    )
+    assert out_p.applied is True
+    assert ("switch", "turn_off", {"entity_id": "switch.lux_ac_chg"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.lux_ac_s1", "time": "00:30:00"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.lux_ac_e1", "time": "04:30:00"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_luxpower_pv_safe_hold_zeroes_discharge_and_self_use_restores_max(
+    fake_hass: Any,
+) -> None:
+    """HOLD_BATTERY turns both switches OFF and sets discharge limit = 0; SELF_USE restores rated max."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.luxpower import LuxPowerInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    )
+
+    fake_hass.states.set("switch.lux_ac_chg", "on")
+    fake_hass.states.set("switch.lux_force_dis", "off")
+    fake_hass.states.set("number.lux_dis_kw", "5.0", {"unit_of_measurement": "kW", "min": 0, "max": 6.0})
+    cfg = {
+        CONF_FORCE_CHARGE_SWITCH_ENTITY: "switch.lux_ac_chg",
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY: "switch.lux_force_dis",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.lux_dis_kw",
+    }
+    adapter = LuxPowerInverterAdapter()
+
+    out_h = await adapter.async_execute_intent(fake_hass, cfg, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert out_h.applied is True
+    assert ("switch", "turn_off", {"entity_id": "switch.lux_ac_chg"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.lux_dis_kw", "value": 0.0}) in fake_hass.services.calls
+
+    fake_hass.states.set("switch.lux_ac_chg", "off")
+    fake_hass.states.set("number.lux_dis_kw", "0.0", {"unit_of_measurement": "kW", "min": 0, "max": 6.0})
+    fake_hass.services.calls.clear()
+    out_s = await adapter.async_execute_intent(fake_hass, cfg, InverterIntent(intent=InverterIntentType.SELF_USE))
+    assert out_s.applied is True
+    assert ("number", "set_value", {"entity_id": "number.lux_dis_kw", "value": 6.0}) in fake_hass.services.calls
+
+
+def test_luxpower_unit_scaling_kw_w_pct_and_amps(fake_hass: Any) -> None:
+    """LuxPower adapter converts kW targets accurately across kW, W, %, and DC A number entities."""
+    from custom_components.gridiq.adapters.inverters.luxpower import LuxPowerInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_LUX_RATED_POWER_KW,
+    )
+
+    fake_hass.states.set("sensor.batt_v", "52.0", {"unit_of_measurement": "V"})
+    fake_hass.states.set("number.lim_kw", "1.0", {"unit_of_measurement": "kW", "max": 6.0})
+    fake_hass.states.set("number.lim_w", "1000", {"unit_of_measurement": "W", "max": 6000})
+    fake_hass.states.set("number.lim_pct", "20", {"unit_of_measurement": "%", "max": 100})
+    fake_hass.states.set("number.lim_a", "20", {"unit_of_measurement": "A", "max": 100})
+
+    cfg = {CONF_LUX_RATED_POWER_KW: 6.0, CONF_BATTERY_VOLTAGE_ENTITY: "sensor.batt_v"}
+    adapter = LuxPowerInverterAdapter()
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg, "number.lim_kw", 3.0) == (3.0, 0.05)
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg, "number.lim_w", 3.0) == (3000.0, 50.0)
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg, "number.lim_pct", 3.0) == (50.0, 2.0)
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg, "number.lim_a", 2.6) == (50.0, 2.0)
+
+
+def test_luxpower_readonly_mode_and_eg4_local_auto_detection(fake_hass: Any) -> None:
+    """Read-Only LuxPower reports advisory capabilities safely; local eg4_web_monitor auto-detects under same LuxPower option."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import INVERTER_BACKEND_LUXPOWER
+
+    adapter = get_inverter_adapter(INVERTER_BACKEND_LUXPOWER)
+    ro_caps = adapter.effective_capabilities({})
+    assert ro_caps.supports_direct_charge_kw is False
+    assert ro_caps.supports_direct_export_kw is False
+    assert ro_caps.supports_hold_mode is False
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    fake_hass.states.set("sensor.eg4_battery_soc", "70", {"device_class": "battery", "unit_of_measurement": "%"})
+    reg.entities["sensor.eg4_battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.eg4_battery_soc", platform="eg4_web_monitor", device_id="eg4_1", device_class="battery"
+    )
+    assert adapter.is_available(fake_hass) is True
+
+
+def test_luxpower_config_flow_conflict_monitor_and_docs_wiring() -> None:
+    """Config flow renders LuxPower split sensors, switches & Slot 1 times; Conflict Monitor & docs include LuxPower."""
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_GRID_IMPORT_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_LUX_AC_CHARGE_SOC_ENTITY,
+        CONF_LUX_AC_CHARGE_START1,
+        CONF_LUX_BATTERY_CHARGE_POWER,
+        INVERTER_BACKEND_LUXPOWER,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    s = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_LUXPOWER}, is_options=True)
+    keys = {k.schema if hasattr(k, "schema") else k for k in s.schema}
+    assert CONF_LUX_BATTERY_CHARGE_POWER in keys
+    assert CONF_GRID_IMPORT_POWER in keys
+    assert CONF_FORCE_CHARGE_SWITCH_ENTITY in keys
+    assert CONF_LUX_AC_CHARGE_SOC_ENTITY in keys
+    assert CONF_LUX_AC_CHARGE_START1 in keys
+
+    watched_keys = {spec[0] for spec in _WATCH_SPECS}
+    assert CONF_LUX_AC_CHARGE_SOC_ENTITY in watched_keys
+    assert CONF_FORCE_CHARGE_SWITCH_ENTITY in watched_keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    assert "LuxPower Local Modbus" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "LuxPower Local Modbus" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "LuxPower" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")

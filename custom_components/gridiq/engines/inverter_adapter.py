@@ -104,6 +104,7 @@ from ..const import (
     CONF_SMART_SLOT_SENSOR,
     CONF_SMART_CHARGE_SWITCH,
     CONF_MIN_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_SOC_ENTITY,
     CONF_SE_COMMAND_MODE_ENTITY,
     CONF_SE_CONTROL_MODE_ENTITY,
     CONF_SE_DEFAULT_MODE_ENTITY,
@@ -121,6 +122,7 @@ from ..const import (
     EV_BACKEND_VICTRON_GX,
     GOODWE_CTRL_EMS,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_SOLAX_MODBUS,
@@ -495,6 +497,68 @@ def _pre_record_solax_intent(
 
 
 
+
+def _pre_record_luxpower_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected LuxPower Local Modbus switches & limits for the conflict monitor."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+
+    if intent_key in ("force_charge", "charge"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, True, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if cfg.get(CONF_LUX_AC_CHARGE_SOC_ENTITY) and intent.target_soc_pct is not None:
+            _record_expected_write(
+                coordinator,
+                CONF_LUX_AC_CHARGE_SOC_ENTITY,
+                float(max(20.0, min(100.0, float(intent.target_soc_pct)))),
+                adapter="inverter",
+            )
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_MIN_SOC_ENTITY,
+                float(max(10.0, min(95.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+    elif intent_key in ("hold_battery", "hold"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
+    else:
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_MIN_SOC_ENTITY,
+                float(max(10.0, min(95.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+
+
 def _pre_record_solaredge_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
@@ -752,6 +816,12 @@ def _pre_record_inverter_intent(
 
     if adapter_id == INVERTER_BACKEND_SOLAREDGE:
         _pre_record_solaredge_intent(
+            coordinator, adapter, intent, intent_key, target_kw, min_soc_val
+        )
+        return
+
+    if adapter_id == INVERTER_BACKEND_LUXPOWER:
+        _pre_record_luxpower_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return

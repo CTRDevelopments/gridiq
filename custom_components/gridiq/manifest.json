@@ -4,8 +4,12 @@
   "after_dependencies": [
     "audiconnect",
     "edfenergy_uk",
+    "eg4_web_monitor",
     "goodwe",
     "logbook",
+    "luxpower",
+    "luxpower_modbus",
+    "luxpower_sna",
     "modbus",
     "mqtt",
     "octopus_energy",
@@ -34,5 +38,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.28"
+  "version": "0.8.0-beta.29"
 }

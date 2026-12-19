@@ -33,7 +33,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
 ![GridIQ Options Hub Menu](images/config-hub-menu.png)
 
 ### 2.1 Inverter, Battery & Grid
-1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, **Sigenergy SigenStor**, **SolarEdge Local Modbus (No Cloud)**, or **Generic Home Assistant Inverter**.
+1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, **Sigenergy SigenStor**, **SolarEdge Local Modbus (No Cloud)**, **LuxPower Local Modbus (No Cloud)**, or **Generic Home Assistant Inverter**.
 2. **Auto-Populate Entities:** Enable the auto-populate toggle when changing hardware or after upgrading to discover matching sensors and control entities automatically.
 3. **Core Telemetry:**
    - **Battery State of Charge (%)** & **Battery Charge/Discharge Power (W/kW)** (with polarity invert toggle if your inverter reports positive discharge).
@@ -53,6 +53,10 @@ Every section can be revisited at any time via **Settings → Devices & Services
 
 ![Inverter & BMS Configuration](images/setup-inverter-gx.png)
 
+- **LuxPower Local Modbus (`ant0nkr/luxpower-ha-integration`, `LuxPython_DEV` / `LuxPower-Advanced`, or local `eg4_web_monitor` — zero cloud):**
+  - Connects locally over your LAN (port `8000` WiFi dongle or RS485 Modbus bridge) as a single zero-touch **LuxPower — Local Modbus TCP (Zero-Touch, No Cloud)** option.
+  - Supports both signed and split unsigned Grid Import/Export and Battery Charge/Discharge sensors with zero template YAML, prioritizes CAN-bus **BMS Min Cell Temperature** (avoiding the constant `2 °C` dummy probe reading on unwired inverters), and automatically scales charge/discharge limits across `kW`, `W`, `%`, and `A`.
+  - Automatically opens Slot 1 (`00:00–23:59`, only writing when not already open) before enabling `AC Charge` or `Forced Discharge`, restores your original Slot 1 schedule on Stop/Safe-Park, and uses PV-safe Hold (`switches OFF + discharge limit = 0`) so rooftop solar keeps charging your battery. Works cleanly in `ant0nkr` Read-Only Mode during your 7-day Shadow Mode trial.
 - **SolarEdge Local Modbus (`WillCodeForCats/solaredge-modbus-multi` or `binsentsu/home-assistant-solaredge-modbus`, zero cloud):**
   - Enable Modbus TCP (port `1502`) on your SolarEdge inverter locally via SetApp / Wi-Fi commissioning and reserve a static IP; do **not** use the rate-limited SolarEdge Cloud integration.
   - GridIQ auto-discovers battery SoC/power, meter power (setting `Invert Grid Power Sign = ON` for SolarEdge's `+export / -import` meter), and storage control selects/limits — automatically compensating DC-coupled `i1_dc_power` (`PV = max(0, i1_dc_power + b1_dc_power)`) and deriving whole-home consumption with zero template YAML.
