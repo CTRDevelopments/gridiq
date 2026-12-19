@@ -7970,7 +7970,7 @@ def test_solaredge_config_flow_schema_and_conflict_monitor_wiring() -> None:
         CONF_SE_DEFAULT_MODE_ENTITY,
         INVERTER_BACKEND_SOLAREDGE,
     )
-    from custom_components.gridiq.engines.conflict_monitor import _WATCHED_SPECS
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
 
     s = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAREDGE}, is_options=True)
     keys = {k.schema if hasattr(k, "schema") else k for k in s.schema}
@@ -7979,7 +7979,7 @@ def test_solaredge_config_flow_schema_and_conflict_monitor_wiring() -> None:
     assert CONF_SE_COMMAND_MODE_ENTITY in keys
     assert CONF_SE_DEFAULT_MODE_ENTITY in keys
 
-    watched_keys = {spec[0] for spec in _WATCHED_SPECS}
+    watched_keys = {spec[0] for spec in _WATCH_SPECS}
     assert CONF_SE_CONTROL_MODE_ENTITY in watched_keys
     assert CONF_SE_COMMAND_MODE_ENTITY in watched_keys
 

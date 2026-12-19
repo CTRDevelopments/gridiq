@@ -316,7 +316,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
             domain="sensor",
             include_any=("m1_ac_power", "meter_ac_power", "grid_power"),
             prefer=("m1_ac_power",),
-            exclude=("_a", "_b", "_c", "phase_a", "phase_b", "phase_c", "l1", "l2", "l3", "reactive", "apparent", "limit", *_EV_EXCLUDE),
+            exclude=("power_a", "power_b", "power_c", "phase_a", "phase_b", "phase_c", "l1", "l2", "l3", "reactive", "apparent", "limit", *_EV_EXCLUDE),
             device_classes=("power",),
             require_power=True,
         )
