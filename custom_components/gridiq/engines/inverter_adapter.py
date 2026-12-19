@@ -111,6 +111,7 @@ from ..const import (
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -1498,6 +1499,45 @@ async def async_execute_inverter_intent(
             if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw:
                 storage.mark_inverter_field_modified("discharge_limit")
     return outcome
+
+
+async def async_set_battery_preheat(
+    coordinator: GridIQCoordinator,
+    enable: bool,
+    reason: str = "",
+) -> DispatchOutcome:
+    """Enable/disable native battery preheating via active inverter adapter with conflict-monitor sync."""
+    adapter = get_active_inverter_adapter(coordinator)
+    if not adapter.effective_capabilities(coordinator.config).supports_battery_preheat:
+        return DispatchOutcome(
+            applied=False,
+            reason_code="battery_preheat_unsupported",
+            decision_summary="Active inverter does not support native battery preheating.",
+        )
+    if coordinator.config.get(CONF_SOLAX_BATTERY_HEATING_ENTITY):
+        _record_expected_write(
+            coordinator, CONF_SOLAX_BATTERY_HEATING_ENTITY, bool(enable), adapter="inverter"
+        )
+    return await adapter.async_set_battery_preheat(
+        coordinator.hass, coordinator.config, bool(enable), reason=reason
+    )
+
+
+async def async_restore_battery_preheat(
+    coordinator: GridIQCoordinator,
+    reason: str = "",
+) -> DispatchOutcome:
+    """Restore native battery heating baseline if GridIQ previously enabled preheating."""
+    adapter = get_active_inverter_adapter(coordinator)
+    if not adapter.effective_capabilities(coordinator.config).supports_battery_preheat:
+        return DispatchOutcome(applied=False, reason_code="battery_preheat_unsupported", decision_summary="Active inverter does not support native battery preheating.")
+    if coordinator.config.get(CONF_SOLAX_BATTERY_HEATING_ENTITY):
+        monitor = getattr(coordinator, "conflict_monitor", None)
+        if monitor is not None:
+            monitor.clear_adapter_expectations("inverter")
+    return await adapter.async_restore_battery_preheat(
+        coordinator.hass, coordinator.config, reason=reason
+    )
 
 
 async def async_execute_charger_intent(

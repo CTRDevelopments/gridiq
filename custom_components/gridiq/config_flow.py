@@ -199,7 +199,10 @@ from .const import (
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
     CONF_SOLAX_CONTROL_METHOD,
+    CONF_SOLAX_HEATING_END1_ENTITY,
+    CONF_SOLAX_HEATING_START1_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -440,6 +443,9 @@ _SOLAX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_MIN_SOC_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
+    CONF_SOLAX_HEATING_START1_ENTITY,
+    CONF_SOLAX_HEATING_END1_ENTITY,
 )
 
 _CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
@@ -789,6 +795,9 @@ def _unified_inverter_schema(
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SOLAX_BATTERY_HEATING_ENTITY): _entity_sel(["select", "switch"]),
+                _opt(CONF_SOLAX_HEATING_START1_ENTITY): _entity_sel(["time", "select"]),
+                _opt(CONF_SOLAX_HEATING_END1_ENTITY): _entity_sel(["time", "select"]),
             }
         )
     elif backend == INVERTER_BACKEND_GOODWE:

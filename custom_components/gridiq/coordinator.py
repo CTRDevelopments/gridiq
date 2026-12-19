@@ -95,6 +95,9 @@ from .const import (
     DEFAULT_ARBITRAGE_MARGIN_PCT,
     CONTROL_SCOPE_CHARGE_ONLY,
     CONTROL_SCOPE_OPTIONS,
+    DEFAULT_BATTERY_PREHEAT_ENABLED,
+    DEFAULT_BATTERY_PREHEAT_LEAD_MIN,
+    DEFAULT_BATTERY_PREHEAT_TARGET_C,
     DEFAULT_BATTERY_SIZE_KWH,
     DEFAULT_CONTROL_SCOPE,
     DEFAULT_BATTERY_WEAR_COST_GBP,
@@ -363,6 +366,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "weekly_balance_enabled": DEFAULT_WEEKLY_BALANCE_ENABLED,
             "manual_rate_override": DEFAULT_MANUAL_RATE_OVERRIDE,
             "apply_learned_battery": False,
+            "battery_preheat_enable": DEFAULT_BATTERY_PREHEAT_ENABLED,
+            "battery_preheat_target_temp": DEFAULT_BATTERY_PREHEAT_TARGET_C,
+            "battery_preheat_lead_min": DEFAULT_BATTERY_PREHEAT_LEAD_MIN,
             "smart_load_forecaster": DEFAULT_SMART_LOAD_FORECASTER,
             "load_forecast_scaling": DEFAULT_LOAD_FORECAST_SCALING_PCT,
             "load_drift_cap": DEFAULT_LOAD_DRIFT_CAP_PCT,
@@ -628,6 +634,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def supports_island_mode(self) -> bool:
         """Return True if the active inverter adapter supports off-grid islanding."""
         return bool(resolve_inverter_adapter(self.config).capabilities.supports_island_mode)
+
+    @property
+    def supports_battery_preheat(self) -> bool:
+        """Return True if the active inverter adapter has a native writable battery heating entity."""
+        return bool(
+            resolve_inverter_adapter(self.config)
+            .effective_capabilities(self.config)
+            .supports_battery_preheat
+        )
 
     @property
     def supports_display_lock(self) -> bool:

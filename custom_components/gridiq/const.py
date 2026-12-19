@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.30"
+VERSION = "0.8.0-beta.31"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -202,6 +202,9 @@ CONF_SOLAX_PASSIVE_GRID_ENTITY = "solax_passive_grid_entity"
 CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY = "solax_passive_max_batt_entity"
 CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY = "solax_passive_min_batt_entity"
 CONF_SOLAX_PASSIVE_UPDATE_ENTITY = "solax_passive_update_entity"
+CONF_SOLAX_BATTERY_HEATING_ENTITY = "solax_battery_heating_entity"
+CONF_SOLAX_HEATING_START1_ENTITY = "solax_heating_start1_entity"
+CONF_SOLAX_HEATING_END1_ENTITY = "solax_heating_end1_entity"
 
 # GoodWe Inverter Control Entities (Built-In Operation Mode & Experimental EMS Mode)
 CONF_GOODWE_CONTROL_METHOD = "goodwe_control_method"
@@ -323,6 +326,11 @@ DEFAULT_STANDING_CHARGE_GBP = 0.5075
 DEFAULT_ARBITRAGE_MARGIN_PCT = 10.0
 DEFAULT_BATTERY_WEAR_COST_GBP = 0.02
 DEFAULT_HIGH_SOC_DWELL_PENALTY_P = 0.0
+DEFAULT_BATTERY_PREHEAT_ENABLED = False
+DEFAULT_BATTERY_PREHEAT_TARGET_C = 12.0
+DEFAULT_BATTERY_PREHEAT_LEAD_MIN = 60.0
+BATTERY_PREHEAT_MIN_SLOT_KW = 2.0
+BATTERY_PREHEAT_MAX_RUNTIME_MIN = 120.0
 HIGH_SOC_DWELL_CAP_PCT = 90.0
 DEFAULT_INVERTER_EFF = 0.96
 DEFAULT_ROUND_TRIP_EFF = 0.92

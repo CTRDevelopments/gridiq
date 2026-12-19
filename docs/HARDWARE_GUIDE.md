@@ -53,6 +53,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 * **Recommended Integration:** [`wills106/homeassistant-solax-modbus`](https://github.com/wills106/homeassistant-solax-modbus) (local Modbus TCP / RS485).
 * **Zero EEPROM Wear:** GridIQ automatically prefers **Mode 1 Remote Control (RAM)** on SolaX/Solis/Growatt or **Passive Mode** on Sofar — only falling back to Work Mode selects if neither is exposed.
 * **Sign Polarity:** Some Gen3/Gen4 firmware builds report grid power inverted (`+` export). If the Telemetry & Polarity check flags an energy balance mismatch, flip **Invert Grid Power Sign** under **Configure → Inverter, Battery & Grid**.
+* **Native Battery Preheating (Heated T-BAT / T30 Packs Only):** If your SolaX inverter exposes `battery_heating` (plus optional `battery_heating_start_time_1` / `end_time_1`), GridIQ auto-discovers it and unlocks an opt-in **Battery Preheating** toggle (`OFF` by default) with configurable Target Temp (`5–20 °C`, default `12 °C`) and Lead Time (`15–120 min`, default `60 min`) under **Controls → Battery Health & Learning**. When cold ahead of a scheduled `≥ 2 kW` charge, export, or off-peak window, GridIQ opens Period 1 and enables the pack heater — automatically stopping at target temp, on a hard 2-hour max-runtime safety cutoff, or on Stop / Shadow Mode while restoring your original Period 1 schedule. Unheated packs and other inverter brands stay completely clutter-free.
 
 ---
 

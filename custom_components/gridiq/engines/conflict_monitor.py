@@ -43,6 +43,7 @@ from ..const import (
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -100,6 +101,7 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SOLAX_PASSIVE_GRID_ENTITY, "inverter", "Sofar Passive Grid Power", "number", 75.0, 30.0, "W"),
     (CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY, "inverter", "Sofar Passive Max Battery", "number", 75.0, 30.0, "W"),
     (CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY, "inverter", "Sofar Passive Min Battery", "number", 75.0, 30.0, "W"),
+    (CONF_SOLAX_BATTERY_HEATING_ENTITY, "inverter", "SolaX Battery Heating", "bool", 0.0, 35.0, ""),
     # Inverter / ESS — GoodWe (EMS Mode & Eco Mode)
     (CONF_GOODWE_EMS_MODE_ENTITY, "inverter", "GoodWe EMS Mode", "text", 0.0, 35.0, ""),
     (CONF_GOODWE_EMS_POWER_ENTITY, "inverter", "GoodWe EMS Power Limit", "number", 75.0, 35.0, "W"),

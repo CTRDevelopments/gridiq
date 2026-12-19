@@ -959,6 +959,7 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'eff2') label.textContent = v.toFixed(2);
           else if (fmt === 'dec') label.textContent = v.toFixed(1);
           else if (fmt === 'days') label.textContent = `${v.toFixed(0)} d`;
+          else if (fmt === 'mins') label.textContent = `${v.toFixed(0)} min`;
           else if (fmt === 'raw') label.textContent = v.toFixed(0);
           else label.textContent = `${v.toFixed(0)}%`;
         }

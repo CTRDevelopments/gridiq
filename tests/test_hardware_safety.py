@@ -8830,3 +8830,296 @@ def test_beta30_frontend_signed_currency_and_delete_ledger_ws_wiring() -> None:
     assert "_fmtSignedGbp(" in js_en
     assert "data-ledger-del" in js_en
     assert "All-time: <strong>+£" not in js_en
+
+
+# =============================================================================
+# 38. V0.8.0-BETA.31: NATIVE SOLAX BATTERY PREHEATING & CAPABILITY GATING
+# =============================================================================
+
+
+def test_solax_native_battery_heating_discovery_and_capability_gating(
+    fake_hass: Any,
+) -> None:
+    """SolaX adapter discovers battery_heating + Period 1 (excluding Period 2) and gates supports_battery_preheat."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_HEATING_END1_ENTITY,
+        CONF_SOLAX_HEATING_START1_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+
+    solax = get_inverter_adapter(INVERTER_BACKEND_SOLAX_MODBUS)
+    victron = get_inverter_adapter(INVERTER_BACKEND_VICTRON_GX)
+
+    assert solax.effective_capabilities({}).supports_battery_preheat is False
+    assert victron.effective_capabilities({}).supports_battery_preheat is False
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    ents = [
+        ("sensor.solax_battery_capacity", "50", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.solax_battery_temperature", "4.5", {"device_class": "temperature", "unit_of_measurement": "°C"}),
+        ("select.solax_battery_heating", "Disabled", {"options": ["Disabled", "Enabled"]}),
+        ("select.solax_battery_heating_start_time_1", "01:00", {"options": ["00:00", "01:00", "04:00", "23:45"]}),
+        ("select.solax_battery_heating_end_time_1", "04:00", {"options": ["00:00", "01:00", "04:00", "23:45"]}),
+        ("select.solax_battery_heating_start_time_2", "13:00", {"options": ["00:00", "13:00", "23:45"]}),
+        ("select.solax_battery_heating_end_time_2", "15:00", {"options": ["00:00", "15:00", "23:45"]}),
+    ]
+    for eid, val, attrs in ents:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="solax_modbus",
+            device_id="solax_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    disc = solax.discover(fake_hass)
+    assert disc[CONF_SOLAX_BATTERY_HEATING_ENTITY] == "select.solax_battery_heating"
+    assert disc[CONF_SOLAX_HEATING_START1_ENTITY] == "select.solax_battery_heating_start_time_1"
+    assert disc[CONF_SOLAX_HEATING_END1_ENTITY] == "select.solax_battery_heating_end_time_1"
+    assert solax.effective_capabilities(disc).supports_battery_preheat is True
+
+
+@pytest.mark.asyncio
+async def test_solax_preheat_opens_period1_enables_heating_and_restores_original_schedule(
+    fake_hass: Any,
+) -> None:
+    """Enabling SolaX preheat snapshots & opens Period 1 (00:00-23:45), enables heating, and restores original times on stop."""
+    from custom_components.gridiq.adapters.inverters.solax_modbus import SolaxModbusInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_HEATING_END1_ENTITY,
+        CONF_SOLAX_HEATING_START1_ENTITY,
+    )
+
+    fake_hass.states.set("select.solax_battery_heating", "Disabled", {"options": ["Disabled", "Enabled"]})
+    fake_hass.states.set("select.solax_heat_s1", "01:00", {"options": ["00:00", "01:00", "04:00", "23:45"]})
+    fake_hass.states.set("select.solax_heat_e1", "04:00", {"options": ["00:00", "01:00", "04:00", "23:45"]})
+
+    cfg = {
+        CONF_SOLAX_BATTERY_HEATING_ENTITY: "select.solax_battery_heating",
+        CONF_SOLAX_HEATING_START1_ENTITY: "select.solax_heat_s1",
+        CONF_SOLAX_HEATING_END1_ENTITY: "select.solax_heat_e1",
+    }
+    adapter = SolaxModbusInverterAdapter()
+
+    out_on = await adapter.async_set_battery_preheat(fake_hass, cfg, True, reason="Cold pack before export")
+    assert out_on.applied is True
+    assert ("select", "select_option", {"entity_id": "select.solax_heat_s1", "option": "00:00"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.solax_heat_e1", "option": "23:45"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.solax_battery_heating", "option": "Enabled"}) in fake_hass.services.calls
+
+    fake_hass.states.set("select.solax_battery_heating", "Enabled", {"options": ["Disabled", "Enabled"]})
+    fake_hass.states.set("select.solax_heat_s1", "00:00", {"options": ["00:00", "01:00", "04:00", "23:45"]})
+    fake_hass.states.set("select.solax_heat_e1", "23:45", {"options": ["00:00", "01:00", "04:00", "23:45"]})
+    fake_hass.services.calls.clear()
+
+    out_off = await adapter.async_set_battery_preheat(fake_hass, cfg, False, reason="Warm enough")
+    assert out_off.applied is True
+    assert ("select", "select_option", {"entity_id": "select.solax_battery_heating", "option": "Disabled"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.solax_heat_s1", "option": "01:00"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.solax_heat_e1", "option": "04:00"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_preheat_triggers_before_scheduled_heavy_slot_and_stops_at_target_temp(
+    fake_hass: Any,
+) -> None:
+    """async_manage_battery_preheat turns ON before a >=2 kW scheduled slot when cold and turns OFF at target temp."""
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_manage_battery_preheat
+
+    fake_hass.states.set("select.solax_battery_heating", "Disabled", {"options": ["Disabled", "Enabled"]})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS,
+            CONF_SOLAX_BATTERY_HEATING_ENTITY: "select.solax_battery_heating",
+        },
+    )
+    coord.controls["battery_preheat_enable"] = True
+    coord.controls["battery_preheat_target_temp"] = 12.0
+    coord.controls["battery_preheat_lead_min"] = 60.0
+
+    now = datetime.datetime(2026, 12, 19, 15, 15, 0)
+    slot_start = datetime.datetime(2026, 12, 19, 16, 0, 0)
+    coord.data["simulator_attrs"] = {
+        "active_export_sched": [[int(slot_start.timestamp() * 1000), -4.5]],
+        "active_charge_sched": [],
+    }
+
+    res1 = await async_manage_battery_preheat(
+        coord, now, batt_temp_c=5.0, batt_temp_measured=True, supports_battery_preheat=True, shadow_active=False
+    )
+    assert res1["active"] is True
+    assert ("select", "select_option", {"entity_id": "select.solax_battery_heating", "option": "Enabled"}) in fake_hass.services.calls
+
+    fake_hass.states.set("select.solax_battery_heating", "Enabled", {"options": ["Disabled", "Enabled"]})
+    fake_hass.services.calls.clear()
+    res2 = await async_manage_battery_preheat(
+        coord, now + datetime.timedelta(minutes=30), batt_temp_c=12.5, batt_temp_measured=True, supports_battery_preheat=True, shadow_active=False
+    )
+    assert res2["active"] is False
+    assert ("select", "select_option", {"entity_id": "select.solax_battery_heating", "option": "Disabled"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_preheat_2h_max_runtime_safety_cutoff_and_shadow_mode_block(
+    fake_hass: Any,
+) -> None:
+    """Preheat enforces a hard 120-min max runtime safety cutoff and never writes in Shadow Mode."""
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_manage_battery_preheat
+
+    fake_hass.states.set("select.solax_battery_heating", "Disabled", {"options": ["Disabled", "Enabled"]})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS,
+            CONF_SOLAX_BATTERY_HEATING_ENTITY: "select.solax_battery_heating",
+        },
+    )
+    coord.controls["battery_preheat_enable"] = True
+    coord.controls["battery_preheat_target_temp"] = 12.0
+    coord.controls["battery_preheat_lead_min"] = 60.0
+
+    t0 = datetime.datetime(2026, 12, 19, 15, 15, 0)
+    slot_start = datetime.datetime(2026, 12, 19, 16, 0, 0)
+    coord.data["simulator_attrs"] = {
+        "active_export_sched": [[int(slot_start.timestamp() * 1000), -4.5]],
+        "active_charge_sched": [],
+    }
+
+    res_sh = await async_manage_battery_preheat(
+        coord, t0, batt_temp_c=2.0, batt_temp_measured=True, supports_battery_preheat=True, shadow_active=True
+    )
+    assert res_sh["active"] is False
+    assert fake_hass.services.calls == []
+
+    await async_manage_battery_preheat(
+        coord, t0, batt_temp_c=2.0, batt_temp_measured=True, supports_battery_preheat=True, shadow_active=False
+    )
+    fake_hass.states.set("select.solax_battery_heating", "Enabled", {"options": ["Disabled", "Enabled"]})
+    fake_hass.services.calls.clear()
+    res_cut = await async_manage_battery_preheat(
+        coord, t0 + datetime.timedelta(minutes=125), batt_temp_c=6.0, batt_temp_measured=True, supports_battery_preheat=True, shadow_active=False
+    )
+    assert res_cut["active"] is False
+    assert "Cutoff" in res_cut["status"]
+    assert ("select", "select_option", {"entity_id": "select.solax_battery_heating", "option": "Disabled"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_solax_preheat_switch_entity_and_time_period_restore_on_safe_park(
+    fake_hass: Any,
+) -> None:
+    """SolaX adapter also handles switch.*_battery_heating + time.* Period 1 entities and restores on SAFE_PARK."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.solax_modbus import SolaxModbusInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_HEATING_END1_ENTITY,
+        CONF_SOLAX_HEATING_START1_ENTITY,
+    )
+
+    fake_hass.services.set_available("time", "set_value", True)
+    fake_hass.states.set("switch.solax_battery_heating", "off")
+    fake_hass.states.set("time.solax_heat_s1", "02:00:00")
+    fake_hass.states.set("time.solax_heat_e1", "05:00:00")
+
+    cfg = {
+        CONF_SOLAX_BATTERY_HEATING_ENTITY: "switch.solax_battery_heating",
+        CONF_SOLAX_HEATING_START1_ENTITY: "time.solax_heat_s1",
+        CONF_SOLAX_HEATING_END1_ENTITY: "time.solax_heat_e1",
+    }
+    adapter = SolaxModbusInverterAdapter()
+    out_on = await adapter.async_set_battery_preheat(fake_hass, cfg, True)
+    assert out_on.applied is True
+    assert ("time", "set_value", {"entity_id": "time.solax_heat_s1", "time": "00:00:00"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.solax_heat_e1", "time": "23:59:00"}) in fake_hass.services.calls
+    assert ("switch", "turn_on", {"entity_id": "switch.solax_battery_heating"}) in fake_hass.services.calls
+
+    fake_hass.states.set("switch.solax_battery_heating", "on")
+    fake_hass.states.set("time.solax_heat_s1", "00:00:00")
+    fake_hass.states.set("time.solax_heat_e1", "23:59:00")
+    fake_hass.services.calls.clear()
+
+    await adapter.async_execute_intent(fake_hass, cfg, InverterIntent(intent=InverterIntentType.SAFE_PARK))
+    assert ("switch", "turn_off", {"entity_id": "switch.solax_battery_heating"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.solax_heat_s1", "time": "02:00:00"}) in fake_hass.services.calls
+    assert ("time", "set_value", {"entity_id": "time.solax_heat_e1", "time": "05:00:00"}) in fake_hass.services.calls
+
+
+def test_battery_preheat_entities_created_only_when_inverter_supports_preheat(
+    fake_hass: Any,
+) -> None:
+    """Switch and Number platforms expose preheat controls ONLY for inverters with battery_heating configured."""
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.number import NUMBERS
+    from custom_components.gridiq.switch import SWITCHES
+
+    coord_vic = _make_coordinator(fake_hass, {CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX})
+    coord_sx_unheated = _make_coordinator(fake_hass, {CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS})
+    coord_sx_heated = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS,
+            CONF_SOLAX_BATTERY_HEATING_ENTITY: "select.solax_battery_heating",
+        },
+    )
+
+    assert coord_vic.supports_battery_preheat is False
+    assert coord_sx_unheated.supports_battery_preheat is False
+    assert coord_sx_heated.supports_battery_preheat is True
+
+    sw_keys = {d.key: d.requires_battery_preheat for d in SWITCHES}
+    num_keys = {d.key: d.requires_battery_preheat for d in NUMBERS}
+    assert sw_keys["battery_preheat_enable"] is True
+    assert num_keys["battery_preheat_target_temp"] is True
+    assert num_keys["battery_preheat_lead_min"] is True
+
+
+def test_beta31_solax_preheat_config_flow_conflict_monitor_frontend_and_docs_wiring() -> None:
+    """Verify Config Flow, Conflict Monitor, frontend capability-gated UI & HARDWARE_GUIDE.md wiring."""
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_HEATING_END1_ENTITY,
+        CONF_SOLAX_HEATING_START1_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    s = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS}, is_options=True)
+    keys = {k.schema if hasattr(k, "schema") else k for k in s.schema}
+    assert CONF_SOLAX_BATTERY_HEATING_ENTITY in keys
+    assert CONF_SOLAX_HEATING_START1_ENTITY in keys
+    assert CONF_SOLAX_HEATING_END1_ENTITY in keys
+
+    watched_keys = {spec[0] for spec in _WATCH_SPECS}
+    assert CONF_SOLAX_BATTERY_HEATING_ENTITY in watched_keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    assert "battery_preheat_enable" in (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "fmt === 'mins'" in (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "Native Battery Preheating" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")

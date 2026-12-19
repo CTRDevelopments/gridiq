@@ -20,6 +20,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     DEFAULT_ARBITRAGE_MARGIN_PCT,
+    DEFAULT_BATTERY_PREHEAT_LEAD_MIN,
+    DEFAULT_BATTERY_PREHEAT_TARGET_C,
     DEFAULT_BATTERY_SIZE_KWH,
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_DAMPING_DELTA_SCALE,
@@ -67,6 +69,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     requires_hp: bool = False
     requires_ev: bool = False
     requires_flexibility: bool = False
+    requires_battery_preheat: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -519,6 +522,34 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         requires_hp=True,
     ),
     GridIQNumberDescription(
+        key="battery_preheat_target_temp",
+        name="Battery Preheat Target Temp",
+        icon="mdi:thermometer-chevron-up",
+        native_min_value=5.0,
+        native_max_value=20.0,
+        native_step=1.0,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        mode=NumberMode.SLIDER,
+        control_key="battery_preheat_target_temp",
+        default_value=DEFAULT_BATTERY_PREHEAT_TARGET_C,
+        requires_battery_preheat=True,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
+        key="battery_preheat_lead_min",
+        name="Battery Preheat Lead Time",
+        icon="mdi:clock-start",
+        native_min_value=15.0,
+        native_max_value=120.0,
+        native_step=15.0,
+        native_unit_of_measurement="min",
+        mode=NumberMode.SLIDER,
+        control_key="battery_preheat_lead_min",
+        default_value=DEFAULT_BATTERY_PREHEAT_LEAD_MIN,
+        requires_battery_preheat=True,
+        trigger_dispatch=True,
+    ),
+    GridIQNumberDescription(
         key="dhw_setpoint",
         name="DHW Cylinder Setpoint",
         icon="mdi:water-thermometer",
@@ -586,6 +617,7 @@ async def async_setup_entry(
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
+        and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
     ]
     async_add_entities(entities)
 

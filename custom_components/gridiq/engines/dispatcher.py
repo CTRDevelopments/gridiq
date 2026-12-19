@@ -28,6 +28,11 @@ from ..const import (
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
+    BATTERY_PREHEAT_MAX_RUNTIME_MIN,
+    BATTERY_PREHEAT_MIN_SLOT_KW,
+    DEFAULT_BATTERY_PREHEAT_ENABLED,
+    DEFAULT_BATTERY_PREHEAT_LEAD_MIN,
+    DEFAULT_BATTERY_PREHEAT_TARGET_C,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_CONTROL_SCOPE,
     DEFAULT_MAX_EXPORT_RATE_KW,
@@ -70,6 +75,8 @@ from .helpers import (
 )
 from .inverter_adapter import (
     async_execute_inverter_intent,
+    async_restore_battery_preheat,
+    async_set_battery_preheat,
     capture_inverter_baseline,
     get_active_inverter_adapter,
     read_charger_telemetry,
@@ -630,6 +637,10 @@ async def async_restore_inverter_baseline(
         signed_export_kw=0.0,
         min_soc_pct=restore_soc,
     )
+    await async_restore_battery_preheat(coordinator, reason=reason)
+    if hasattr(coordinator, "_preheat_runtime"):
+        coordinator._preheat_runtime["active"] = False
+        coordinator._preheat_runtime["started_at"] = None
     baseline["active_control"] = False
     if clear_baseline:
         coordinator.storage.clear_inverter_baseline()
@@ -920,6 +931,233 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
         )
 
 
+
+def _find_upcoming_heavy_slot(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    lead_min: float,
+    *,
+    charge_only_mode: bool = False,
+) -> tuple[str, float, str] | None:
+    """Return (kind, kw, start_hhmm) if a heavy Charge/Export slot is active or starts within lead_min."""
+    horizon_end = now + datetime.timedelta(minutes=max(15.0, float(lead_min)))
+    now_ms = int(now.timestamp() * 1000)
+    end_ms = int(horizon_end.timestamp() * 1000)
+    sim_attrs = coordinator.data.get("simulator_attrs", {}) or {}
+
+    if not sim_attrs.get("test_override_active", False):
+        exp_sched, chg_sched, _, _, _ = _get_active_sim_schedules(sim_attrs)
+        for pt in chg_sched:
+            try:
+                st_ms = int(pt[0])
+                kw = float(pt[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if kw >= BATTERY_PREHEAT_MIN_SLOT_KW and (st_ms + 1800000) > now_ms and st_ms <= end_ms:
+                lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
+                return ("charge", kw, lbl)
+
+        if not charge_only_mode:
+            for pt in exp_sched:
+                try:
+                    st_ms = int(pt[0])
+                    kw = abs(float(pt[1])) if float(pt[1]) < 0.0 else 0.0
+                except (TypeError, ValueError, IndexError):
+                    continue
+                if kw >= BATTERY_PREHEAT_MIN_SLOT_KW and (st_ms + 1800000) > now_ms and st_ms <= end_ms:
+                    lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
+                    return ("export", kw, lbl)
+
+    check_dt = now
+    while check_dt <= horizon_end:
+        is_op, _, _ = _get_tariff_offpeak_span(coordinator, check_dt)
+        if is_op:
+            return ("offpeak", float(coordinator.controls.get("max_charge_rate", 3.0)), check_dt.strftime("%H:%M"))
+        check_dt += datetime.timedelta(minutes=15)
+
+    return None
+
+
+async def async_manage_battery_preheat(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    *,
+    batt_temp_c: float,
+    batt_temp_measured: bool,
+    supports_battery_preheat: bool,
+    shadow_active: bool,
+    charge_only_mode: bool = False,
+) -> dict[str, Any]:
+    """Evaluate and safely drive native battery pack preheating before heavy cold-weather import/export."""
+    rt = getattr(coordinator, "_preheat_runtime", None)
+    if not isinstance(rt, dict):
+        rt = {"active": False, "started_at": None, "cooldown_until": None}
+        coordinator._preheat_runtime = rt  # type: ignore[attr-defined]
+
+    controls = coordinator.controls
+    enabled = bool(controls.get("battery_preheat_enable", DEFAULT_BATTERY_PREHEAT_ENABLED))
+    target_c = float(controls.get("battery_preheat_target_temp", DEFAULT_BATTERY_PREHEAT_TARGET_C))
+    lead_min = float(controls.get("battery_preheat_lead_min", DEFAULT_BATTERY_PREHEAT_LEAD_MIN))
+
+    if not supports_battery_preheat:
+        info = {
+            "supported": False,
+            "enabled": False,
+            "active": False,
+            "status": "Unsupported",
+            "reason": "Active inverter does not advertise native battery heating.",
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    if shadow_active or (not enabled) or getattr(coordinator, "commissioning_active", False):
+        if rt.get("active"):
+            await async_restore_battery_preheat(
+                coordinator,
+                reason="Battery preheating paused (disabled or Shadow Mode active).",
+            )
+            rt["active"] = False
+            rt["started_at"] = None
+        status = "Paused (Shadow Mode)" if shadow_active else "Disabled"
+        info = {
+            "supported": True,
+            "enabled": enabled,
+            "active": False,
+            "status": status,
+            "reason": f"Battery preheating {status.lower()}.",
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    if not batt_temp_measured:
+        if rt.get("active"):
+            await async_set_battery_preheat(
+                coordinator, False, reason="Battery temperature sensor unavailable — stopping preheat safely."
+            )
+            rt["active"] = False
+            rt["started_at"] = None
+        info = {
+            "supported": True,
+            "enabled": True,
+            "active": False,
+            "status": "Standby (No Temp Sensor)",
+            "reason": "Waiting for valid battery temperature reading before preheating.",
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    started_at = rt.get("started_at")
+    if rt.get("active") and isinstance(started_at, datetime.datetime):
+        elapsed_min = (now - started_at).total_seconds() / 60.0
+        if elapsed_min >= BATTERY_PREHEAT_MAX_RUNTIME_MIN:
+            await async_set_battery_preheat(
+                coordinator,
+                False,
+                reason=f"Battery preheating stopped — reached {int(BATTERY_PREHEAT_MAX_RUNTIME_MIN)} min safety limit.",
+            )
+            rt["active"] = False
+            rt["started_at"] = None
+            rt["cooldown_until"] = now + datetime.timedelta(minutes=60)
+            info = {
+                "supported": True,
+                "enabled": True,
+                "active": False,
+                "status": "Safety Cutoff (2h Max)",
+                "reason": f"Reached {int(BATTERY_PREHEAT_MAX_RUNTIME_MIN)} min max runtime at {batt_temp_c:.1f}°C; cooling down 60 min.",
+                "target_temp_c": target_c,
+                "lead_min": lead_min,
+            }
+            coordinator.data["battery_preheat"] = info
+            return info
+
+    cooldown_until = rt.get("cooldown_until")
+    if isinstance(cooldown_until, datetime.datetime) and now < cooldown_until:
+        info = {
+            "supported": True,
+            "enabled": True,
+            "active": False,
+            "status": "Safety Cooldown",
+            "reason": f"Preheat safety cooldown active until {cooldown_until.strftime('%H:%M')}.",
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    if batt_temp_c >= target_c:
+        if rt.get("active"):
+            await async_set_battery_preheat(
+                coordinator,
+                False,
+                reason=f"Battery reached target {batt_temp_c:.1f}°C (≥ {target_c:.0f}°C) — preheating complete.",
+            )
+            rt["active"] = False
+            rt["started_at"] = None
+        info = {
+            "supported": True,
+            "enabled": True,
+            "active": False,
+            "status": f"Warm ({batt_temp_c:.1f}°C ≥ {target_c:.0f}°C)",
+            "reason": f"Pack temperature ({batt_temp_c:.1f}°C) is at or above target {target_c:.0f}°C.",
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    upcoming = _find_upcoming_heavy_slot(
+        coordinator, now, lead_min, charge_only_mode=charge_only_mode
+    )
+    if upcoming is not None:
+        slot_kind, slot_kw, slot_lbl = upcoming
+        reason = (
+            f"Preheating cold pack ({batt_temp_c:.1f}°C → {target_c:.0f}°C) "
+            f"ahead of {slot_kind} ({slot_kw:.1f} kW at {slot_lbl})."
+        )
+        out = await async_set_battery_preheat(coordinator, True, reason=reason)
+        if out.applied:
+            if not rt.get("active"):
+                rt["started_at"] = now
+            rt["active"] = True
+        info = {
+            "supported": True,
+            "enabled": True,
+            "active": bool(rt.get("active")),
+            "status": f"Preheating ({batt_temp_c:.1f}°C → {target_c:.0f}°C)" if rt.get("active") else "Preheat Write Failed",
+            "reason": reason,
+            "target_temp_c": target_c,
+            "lead_min": lead_min,
+        }
+        coordinator.data["battery_preheat"] = info
+        return info
+
+    if rt.get("active"):
+        await async_set_battery_preheat(
+            coordinator,
+            False,
+            reason="Scheduled window finished — stopping battery preheating.",
+        )
+        rt["active"] = False
+        rt["started_at"] = None
+    info = {
+        "supported": True,
+        "enabled": True,
+        "active": False,
+        "status": f"Armed ({batt_temp_c:.1f}°C · Wait for Slot)",
+        "reason": f"Cold ({batt_temp_c:.1f}°C < {target_c:.0f}°C), no ≥{BATTERY_PREHEAT_MIN_SLOT_KW:.0f} kW slot within {int(lead_min)} min.",
+        "target_temp_c": target_c,
+        "lead_min": lead_min,
+    }
+    coordinator.data["battery_preheat"] = info
+    return info
+
+
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     """Evaluate operating mode, unified DP schedule, battery state, EV draw, and phase loads."""
     if getattr(coordinator, "commissioning_active", False):
@@ -1149,6 +1387,15 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if charge_only_mode or (plan_ov and plan_ov.get("block_export")):
         max_export_rate_kw = 0.0
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
+    preheat_info = await async_manage_battery_preheat(
+        coordinator,
+        now,
+        batt_temp_c=batt_temp_c,
+        batt_temp_measured=batt_temp_measured,
+        supports_battery_preheat=bool(caps.supports_battery_preheat),
+        shadow_active=bool(shadow_info["active"]),
+        charge_only_mode=charge_only_mode,
+    )
     charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
         coordinator
     )
@@ -2723,6 +2970,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "charge_only_mode": charge_only_mode,
         "battery_temp_c": round(batt_temp_c, 1),
         "battery_temp_measured": batt_temp_measured,
+        "battery_preheat_active": bool(preheat_info.get("active", False)),
+        "battery_preheat_status": str(preheat_info.get("status", "Unsupported")),
         "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),
         "effective_max_export_kw": round(eff_max_exp_kw_now, 2),
         "ev_export_freeze_active": is_ev_actively_charging,

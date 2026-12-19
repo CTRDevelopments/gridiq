@@ -102,6 +102,7 @@ class InverterCapabilities:
     max_writable_reserve_soc: int = 100
     supports_battery_temp: bool = False
     supports_bms_power_limits: bool = False
+    supports_battery_preheat: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize capabilities for WebSocket / frontend exposure."""
@@ -385,6 +386,33 @@ class BaseInverterAdapter(ABC):
         intent: InverterIntent,
     ) -> DispatchOutcome:
         """Translate an abstract InverterIntent into hardware writes."""
+
+    async def async_set_battery_preheat(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        enable: bool,
+        reason: str = "",
+    ) -> DispatchOutcome:
+        """Enable or disable native battery pack preheating when supported by the adapter."""
+        return DispatchOutcome(
+            applied=False,
+            reason_code="battery_preheat_unsupported",
+            decision_summary=reason or "Battery preheating is not supported by this inverter adapter.",
+        )
+
+    async def async_restore_battery_preheat(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        reason: str = "",
+    ) -> DispatchOutcome:
+        """Restore original native battery heating switch/schedule baseline if modified."""
+        return DispatchOutcome(
+            applied=False,
+            reason_code="battery_preheat_unsupported",
+            decision_summary=reason or "Battery preheating restore not required.",
+        )
 
 
 class BaseChargerAdapter(ABC):

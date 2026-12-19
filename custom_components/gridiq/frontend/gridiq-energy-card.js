@@ -592,6 +592,7 @@ export function registerEnergyCard(shared) {
           'dispatcher_enable', 'shadow_mode', 'ess_mode', 'control_scope', 'off_grid_idle_enable', 'peak_arbitrage_topup', 'offpeak_charge_mode', 'gentle_offpeak_charging',
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
+          'battery_preheat_enable', 'battery_preheat_target_temp', 'battery_preheat_lead_min',
           'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
@@ -8432,6 +8433,13 @@ export function registerEnergyCard(shared) {
       const applyLearnedState = this._st('apply_learned_battery');
       const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
       const applyLearnedOn = this._isOn('apply_learned_battery');
+      const preheatSwSt = this._st('battery_preheat_enable');
+      const hasBatteryPreheat = Boolean(preheatSwSt && preheatSwSt.state !== 'unavailable');
+      const preheatOn = this._isOn('battery_preheat_enable');
+      const preheatTargetC = this._num('battery_preheat_target_temp', 12);
+      const preheatLeadMin = this._num('battery_preheat_lead_min', 60);
+      const preheatActive = Boolean(this._attr('dispatcher_sensor', 'battery_preheat_active', false));
+      const preheatStatusTxt = String(this._attr('dispatcher_sensor', 'battery_preheat_status', preheatOn ? 'Armed' : 'Disabled'));
 
       return `
         <div class="sec-head">Master Control</div>
@@ -8580,6 +8588,16 @@ export function registerEnergyCard(shared) {
                 <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
               </div>` : ''}
             </div>
+            ${hasBatteryPreheat ? `
+              <div class="ctrl-grid-3" style="margin-top:10px;">
+                <div class="toggle-card ${preheatActive ? 'on-amber' : (preheatOn ? 'on-green' : '')}" data-toggle="battery_preheat_enable" data-tip="Automatically enables your inverter's native battery pack heater ahead of scheduled heavy charge/export windows when cold, with a 2-hour max runtime safety cutoff and automatic schedule restore.">
+                  <div><div class="ctrl-title">Battery Preheating</div><div class="ctrl-sub">${this._escHtml(preheatStatusTxt)}</div></div>
+                  <div class="switch ${preheatOn ? 'checked' : ''}"></div>
+                </div>
+                <div class="ctrl-box no-mb" data-tip="Target internal battery temperature (°C) where GridIQ stops preheating so your pack avoids cold BMS derating."><div class="slider-top"><span class="ctrl-label">Preheat Target Temp</span><span class="slider-val amber" data-fmt="temp">${preheatTargetC.toFixed(1)}°C</span></div><input type="range" min="5" max="20" step="1" value="${preheatTargetC}" data-slider="battery_preheat_target_temp" /></div>
+                <div class="ctrl-box no-mb" data-tip="How many minutes before a scheduled ≥2 kW Charge, Export, or Off-Peak window GridIQ starts preheating a cold battery."><div class="slider-top"><span class="ctrl-label">Preheat Lead Time</span><span class="slider-val cyan" data-fmt="mins">${preheatLeadMin.toFixed(0)} min</span></div><input type="range" min="15" max="120" step="15" value="${preheatLeadMin}" data-slider="battery_preheat_lead_min" /></div>
+              </div>
+            ` : ''}
             ${this._renderBatteryLearningDrawer(true)}
           `;
 

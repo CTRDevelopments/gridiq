@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
+    DEFAULT_BATTERY_PREHEAT_ENABLED,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SHADOW_MODE,
     DEFAULT_SMART_LOAD_FORECASTER,
@@ -42,6 +43,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_hp: bool = False
     requires_ev: bool = False
     requires_island_mode: bool = False
+    requires_battery_preheat: bool = False
     requires_display_lock: bool = False
     requires_octopus: bool = False
     requires_flexibility: bool = False
@@ -95,6 +97,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         control_key="gentle_offpeak_charging",
         default_on=True,
         trigger_simulation=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="battery_preheat_enable",
+        name="Battery Preheat Enable",
+        icon="mdi:radiator",
+        control_key="battery_preheat_enable",
+        default_on=DEFAULT_BATTERY_PREHEAT_ENABLED,
+        requires_battery_preheat=True,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
@@ -258,6 +269,7 @@ async def async_setup_entry(
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
         and (not desc.requires_display_lock or coordinator.supports_display_lock)
         and (not desc.requires_octopus or coordinator.is_octopus_tariff)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
