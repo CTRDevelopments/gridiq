@@ -15,16 +15,18 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ### Inverters & Battery Systems
 
-| Inverter Adapter | Local / No Cloud | Telemetry & Polarity | Min SoC Write | Force Charge (`~1.5 kW`) | PV-Safe Hold / Standby | Force Export (`~1.5 kW`) | Off-Grid Islanding (Opt-In) |
+| Inverter Adapter | Local / No Cloud | Telemetry & Polarity | Min SoC Write | Force Charge (`~1.5 kW`) | PV-Safe Hold / Standby | Force Export (`~1.5 kW`)* | Off-Grid Islanding (Opt-In) |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Victron GX (HA / MQTT)** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ *(skipped in Charge-Only)* | ✅ *(if Off-Grid Idle enabled)* |
-| **Victron Modbus TCP** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ *(skipped in Charge-Only)* | ✅ *(opt-in + user confirm if no readback)* |
-| **SolaX / Solis / Growatt / Sofar** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (RAM Mode 1 / Passive) | ✅ | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
-| **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
-| **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
-| **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
-| **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **Victron GX (HA / MQTT)** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ (Grid Setpoint) | ✅ *(if Off-Grid Idle enabled)* |
+| **Victron Modbus TCP** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ (Grid Setpoint) | ✅ *(opt-in + user confirm if no readback)* |
+| **SolaX / Solis / Growatt / Sofar** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (RAM Mode 1 / Passive) | ✅ | ✅ (Mode 1 / Passive) | ❌ Omitted |
+| **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ (EMS W / Eco %) | ❌ Omitted |
+| **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ (PV/ESS-First) | ❌ Omitted |
+| **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ (Max Export) | ❌ Omitted |
+| **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
 | **Generic Home Assistant Inverter** | Depends on HA | ✅ Auto | Optional | Optional | Optional | Optional | ❌ Omitted |
+
+*\*Force Export runs automatically in **Full Control (Charge & Export)** mode; it is skipped only if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`. **Force Charge** is skipped if Battery SoC is already `≥ 92%`.*
 
 *Note: **Force Charge** is automatically skipped during commissioning if Battery SoC is already `≥ 92%`. **Force Export** is automatically skipped if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`.*
 
