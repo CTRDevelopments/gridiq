@@ -75,6 +75,7 @@ from ..const import (
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     EV_BACKEND_ADVISORY,
+    EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     EV_CONTROL_GRIDIQ,
     EV_CONTROL_SUPPLIER_SMART,
@@ -101,6 +102,8 @@ _VOLTAGE_V = 230.0
 _PLUGIN_PASSIVE_WAIT_S = 15.0
 _DETECTION_GRACE_S = 60.0
 _POST_REFRESH_SETTLE_S = 5.0
+_PLUGIN_HANDSHAKE_DURATION_S = 8.0
+_PLUGIN_HANDSHAKE_GRACE_S = 10.0
 
 
 def _is_in_offpeak_window(coordinator: GridIQCoordinator, now_local: datetime) -> bool:
@@ -159,6 +162,11 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "smart_charge_paused": False,
             "last_smart_window_id": None,
             "smart_used_seconds": 0.0,
+            "last_smart_slot_active": None,
+            "plugin_handshake_done": False,
+            "plugin_handshake_in_progress": False,
+            "plugin_handshake_grace_until": 0.0,
+            "plugin_handshake_task": None,
         }
         coordinator._ev_runtime = rt  # type: ignore[attr-defined]
     return rt
@@ -486,7 +494,97 @@ async def _sync_supplier_smart_charge_switch(
         rt["smart_charge_paused"] = False
 
 
-async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, Any]:
+
+def is_ev_handshake_active(coordinator: GridIQCoordinator) -> bool:
+    """Return True while the 8s EV plug-in handshake (or post-stop decay grace) is active."""
+    rt = getattr(coordinator, "_ev_runtime", None)
+    if not isinstance(rt, dict):
+        return False
+    if rt.get("plugin_handshake_in_progress"):
+        return True
+    return time.monotonic() < float(rt.get("plugin_handshake_grace_until") or 0.0)
+
+
+async def async_run_plugin_handshake(
+    coordinator: GridIQCoordinator,
+    *,
+    low_amps: int,
+    restore_amps: int,
+    supports_current_modulation: bool,
+    duration_s: float = _PLUGIN_HANDSHAKE_DURATION_S,
+) -> None:
+    """Run an 8-second low-power AC handshake pulse on plug-in so supplier-smart EVs register cleanly.
+
+    After the pulse, commands STOP and restores the charger current limit to full `restore_amps`
+    (while staying stopped) so the charger is armed at full power when the supplier smart slot fires.
+    """
+    rt = _get_runtime(coordinator)
+    rt["plugin_handshake_in_progress"] = True
+    _LOGGER.info(
+        "GridIQ EV: starting %.0fs supplier-smart plug-in handshake at %dA (will restore %dA & hold OFF)",
+        duration_s,
+        low_amps,
+        restore_amps,
+    )
+    try:
+        await async_execute_charger_intent(
+            coordinator,
+            ChargerIntent(
+                intent=ChargerIntentType.START,
+                target_amps=low_amps,
+                manage_mode_manual=True,
+                reason=f"Supplier-smart EV plug-in handshake ({int(round(duration_s))}s at {low_amps}A)",
+            ),
+        )
+        if duration_s > 0:
+            await asyncio.sleep(duration_s)
+    except asyncio.CancelledError:
+        _LOGGER.debug("GridIQ EV: plug-in handshake cancelled")
+        raise
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("GridIQ EV: plug-in handshake pulse error: %s", err)
+    finally:
+        try:
+            await async_execute_charger_intent(
+                coordinator,
+                ChargerIntent(
+                    intent=ChargerIntentType.STOP,
+                    target_amps=0,
+                    manage_mode_manual=True,
+                    reason="Plug-in handshake complete — holding charger off until smart slot",
+                ),
+            )
+            if supports_current_modulation and restore_amps >= low_amps:
+                await async_execute_charger_intent(
+                    coordinator,
+                    ChargerIntent(
+                        intent=ChargerIntentType.SET_CURRENT,
+                        target_amps=restore_amps,
+                        manage_mode_manual=False,
+                        reason=f"Restoring EV charger current limit to {restore_amps}A after plug-in handshake",
+                    ),
+                )
+        except Exception as restore_err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ EV: plug-in handshake restore error: %s", restore_err)
+
+        rt["plugin_handshake_in_progress"] = False
+        rt["plugin_handshake_grace_until"] = time.monotonic() + _PLUGIN_HANDSHAKE_GRACE_S
+        rt["plugin_handshake_task"] = None
+        if hasattr(coordinator, "_ev_last_power_active"):
+            coordinator._ev_last_power_active = False
+        if hasattr(coordinator, "_ev_last_power_kw"):
+            coordinator._ev_last_power_kw = 0.0
+        _LOGGER.info(
+            "GridIQ EV: plug-in handshake complete — charger held OFF and armed at %dA",
+            restore_amps,
+        )
+
+
+async def async_run_ev_controller(
+    coordinator: GridIQCoordinator,
+    *,
+    trigger_dispatcher_on_slot_change: bool = True,
+) -> dict[str, Any]:
     """Evaluate EV presence, geofence veto, solar/tariff rules, phase headroom, and adapter intents."""
     if getattr(coordinator, "commissioning_active", False):
         _LOGGER.debug("GridIQ EV controller paused while hardware commissioning test is active")
@@ -558,13 +656,19 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     if charger_connected and not rt["was_connected"]:
         rt["connected_since_mono"] = now_mono
         rt["plugin_refresh_done"] = False
+        rt["plugin_handshake_done"] = False
         rt["session_kwh"] = 0.0
         rt["session_solar_kwh"] = 0.0
         rt["session_cost_gbp"] = 0.0
     elif not charger_connected:
         rt["connected_since_mono"] = 0.0
         rt["plugin_refresh_done"] = False
+        rt["plugin_handshake_done"] = False
         rt["solar_active"] = False
+        hs_task = rt.get("plugin_handshake_task")
+        if hs_task is not None and not hs_task.done():
+            hs_task.cancel()
+            rt["plugin_handshake_task"] = None
     rt["was_connected"] = charger_connected
 
     connected_elapsed_s = (
@@ -923,9 +1027,52 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
             target_amps = max(charger_min_amps, phase_guard_max_amps)
             throttled_by_phase_guard = True
 
+    # 6B. One-Shot 8s Low-Power Plug-In Handshake for Supplier Smart-Managed EVs (e.g. Tesla on IOG)
+    # When held OFF on plug-in, a brief 8s pulse at min amps closes AC contactors so the car
+    # registers "connected & ready" with the supplier cloud, then stops and restores full amps.
+    has_home_supplier_smart_ev = any(
+        v.get("control") == EV_CONTROL_SUPPLIER_SMART and v.get("home") is not False
+        for v in vehicles
+    )
+    handshake_eligible = bool(
+        ev_auto_enabled
+        and ev_backend not in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME)
+        and charger_connected
+        and not should_charge
+        and ev_mode == "Auto"
+        and not soc_reached
+        and not smart_cap_reached
+        and not free_cap_reached
+        and not throttled_by_phase_guard
+        and phase_guard_max_amps >= charger_min_amps
+        and (is_supplier_managed_veh or (detection_pending and has_home_supplier_smart_ev))
+    )
+    if handshake_eligible and not rt["plugin_handshake_done"] and not rt["plugin_handshake_in_progress"]:
+        rt["plugin_handshake_done"] = True
+        rt["plugin_handshake_in_progress"] = True
+        low_hs_amps = max(DEFAULT_EV_MIN_AMPS, charger_min_amps)
+        restore_hs_amps = max(low_hs_amps, min(charger_max_amps, int(veh_max_amps)))
+        rt["plugin_handshake_task"] = coordinator.hass.async_create_task(
+            async_run_plugin_handshake(
+                coordinator,
+                low_amps=low_hs_amps,
+                restore_amps=restore_hs_amps,
+                supports_current_modulation=bool(charger_caps.supports_current_modulation),
+                duration_s=_PLUGIN_HANDSHAKE_DURATION_S,
+            )
+        )
+        status_label = "Plug-In Handshake"
+        reason = (
+            f"Running {int(_PLUGIN_HANDSHAKE_DURATION_S)}s low-power handshake at {low_hs_amps}A "
+            f"so supplier smart charging registers vehicle, then holding OFF at {restore_hs_amps}A."
+        )
+
     # 7. Execute Hardware Intents via Active Charger Adapter (only when EV Automation is ON)
     charger_outcome_code = "automation_paused"
-    if ev_auto_enabled and ev_backend != EV_BACKEND_ADVISORY:
+    if rt.get("plugin_handshake_in_progress"):
+        charger_outcome_code = "plugin_handshake_active"
+        status_label = "Plug-In Handshake"
+    elif ev_auto_enabled and ev_backend != EV_BACKEND_ADVISORY:
         await _sync_supplier_smart_charge_switch(coordinator, pause_supplier_for_solar)
         intent = ChargerIntent(
             intent=ChargerIntentType.START if should_charge else ChargerIntentType.STOP,
@@ -1047,9 +1194,25 @@ async def async_run_ev_controller(coordinator: GridIQCoordinator) -> dict[str, A
     coordinator.data["ev_detected_vehicle"] = detected_name
     coordinator.data["ev_session_cost_gbp"] = round(rt["session_cost_gbp"], 2)
     coordinator.data["ev_smart_slot_hours"] = smart_used_hours
+    prev_smart_slot = rt.get("last_smart_slot_active")
+    rt["last_smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_whole_house"] = smart_slot_whole_house
     coordinator.data["ev_grid_funded_ac_out"] = ev_grid_funded_ac_out
+
+    if (
+        trigger_dispatcher_on_slot_change
+        and prev_smart_slot is not None
+        and prev_smart_slot != smart_slot_active
+        and coordinator.controls.get("dispatcher_enable", True)
+        and not getattr(coordinator, "commissioning_active", False)
+    ):
+        _LOGGER.info(
+            "GridIQ EV: smart_slot_active transitioned %s -> %s; immediately dispatching inverter",
+            prev_smart_slot,
+            smart_slot_active,
+        )
+        coordinator.hass.async_create_task(coordinator.async_run_dispatcher())
     return attrs
 
 

@@ -28,8 +28,6 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 *\*Force Export runs automatically in **Full Control (Charge & Export)** mode; it is skipped only if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`. **Force Charge** is skipped if Battery SoC is already `≥ 92%`.*
 
-*Note: **Force Charge** is automatically skipped during commissioning if Battery SoC is already `≥ 92%`. **Force Export** is automatically skipped if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`.*
-
 ### EV Chargers
 
 | EV Charger Adapter | Plug & Telemetry Check | Start Charge Pulse | Current Modulation (`+2A`) | Stop / Pause Charge |
@@ -131,6 +129,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ### 3.3 Zero-Touch EV Vehicles
 * **Tesla (`tesla_custom` / Fleet / Tessie), Porsche (`porscheconnect`), MINI / BMW (`bmw_connected_drive` / CarData), Audi (`audiconnect`), Škoda (Official Core `skoda` & `myskoda`):** Auto-discovered for SoC, plug status, home geofence, and optional wake/refresh buttons. Note that some vehicles sleep overnight and only refresh SoC after plug-in or a wake pulse.
+* **Automatic 8-Second Plug-In Handshake (Supplier Smart-Managed EVs):** When a Supplier Smart-Managed vehicle (such as a Tesla linked to Intelligent Octopus Go) plugs into a GridIQ-controlled charger outside cheap hours while the charger is held OFF, GridIQ automatically performs a one-shot **8-second low-power handshake pulse** (`6A`), then immediately stops charging and restores the charger's full current limit (`veh_max_amps`) while remaining stopped. This closes the AC contactor briefly so the car registers "connected & ready" with your energy supplier's cloud (without waking your home battery), and is skipped on Ohme (which manages its own `Smart charge` handshake).
 
 ---
 

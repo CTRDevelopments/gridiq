@@ -1630,9 +1630,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
         )
     )
+    has_smart_slot_sensor = bool(coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR))
     supplier_slot_sensor_on = coordinator.is_on(CONF_SMART_SLOT_SENSOR)
-    smart_slot_active = bool(
-        supplier_slot_sensor_on or coordinator.data.get("smart_slot_active", False)
+    # When a dedicated supplier slot sensor is configured, trust its live state directly
+    # so a stale cached EV flag can never keep charging the battery after the slot ends.
+    smart_slot_active = (
+        bool(supplier_slot_sensor_on)
+        if has_smart_slot_sensor
+        else bool(coordinator.data.get("smart_slot_active", False))
     )
     margin_pct = float(controls.get("arbitrage_margin", 10.0))
     margin_multiplier = 1.0 + (margin_pct / 100.0)

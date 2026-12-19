@@ -8444,3 +8444,225 @@ def test_hardware_guide_doc_cross_links_and_commissioning_ui_link() -> None:
     assert "HARDWARE_GUIDE.md" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
     assert "docs/HARDWARE_GUIDE.md" in (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "docs/HARDWARE_GUIDE.md" in (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+
+
+# =============================================================================
+# 36. V0.8.0-BETA.29 POLISH: 8S EV PLUG-IN HANDSHAKE & ZERO-OVERRUN SMART-SLOT END
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_supplier_smart_ev_plugin_runs_8s_low_power_handshake_and_restores_full_amps(
+    fake_hass: Any,
+) -> None:
+    """Supplier-smart EV plug-in runs one-shot low-amp handshake -> STOP -> SET_CURRENT(full amps), without waking inverter."""
+    from custom_components.gridiq.const import (
+        CONF_EV1_CONTROL,
+        CONF_EV1_MAX_AMPS,
+        CONF_EV1_NAME,
+        CONF_EV1_PLUGGED_ENTITY,
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_VICTRON_GX,
+        EV_CONTROL_SUPPLIER_SMART,
+    )
+    from custom_components.gridiq.engines.ev_engine import (
+        async_run_plugin_handshake,
+        is_ev_handshake_active,
+    )
+
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "off")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set("binary_sensor.tesla_plugged", "on")
+    fake_hass.states.set("sensor.tesla_soc", "50")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+            CONF_EV1_NAME: "Tesla",
+            CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+            CONF_EV1_MAX_AMPS: 32,
+            CONF_EV1_PLUGGED_ENTITY: "binary_sensor.tesla_plugged",
+            CONF_EV1_SOC_ENTITY: "sensor.tesla_soc",
+        },
+    )
+
+    # Simulate physical switch state changing so STOP actually sends turn_off
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "switch" and data.get("entity_id") == "switch.ev_charge":
+            fake_hass.states.set("switch.ev_charge", "on" if service == "turn_on" else "off")
+        elif domain == "number" and data.get("entity_id") == "number.ev_amps":
+            fake_hass.states.set("number.ev_amps", str(data["value"]), {"min": 6, "max": 32})
+
+    fake_hass.services.on_call = _on_call
+
+    await async_run_plugin_handshake(
+        coord,
+        low_amps=6,
+        restore_amps=32,
+        supports_current_modulation=True,
+        duration_s=0.0,
+    )
+
+    # Sequence must be: set 6A -> turn_on -> turn_off -> restore 32A (while staying OFF!)
+    calls = fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.ev_amps", "value": 6.0}) in calls
+    assert ("switch", "turn_on", {"entity_id": "switch.ev_charge"}) in calls
+    assert ("switch", "turn_off", {"entity_id": "switch.ev_charge"}) in calls
+    assert calls[-1] == ("number", "set_value", {"entity_id": "number.ev_amps", "value": 32.0})
+    assert fake_hass.states.get("switch.ev_charge").state == "off"
+    assert fake_hass.states.get("number.ev_amps").state == "32.0"
+
+    # Post-handshake grace suppresses _handle_ev_power_trigger so inverter is NOT woken
+    assert is_ev_handshake_active(coord) is True
+    dispatched: list[bool] = []
+    coord.async_run_dispatcher = lambda: dispatched.append(True)  # type: ignore[assignment]
+    fake_hass.states.set("sensor.ev_power", "1400", {"unit_of_measurement": "W"})
+    coord._handle_ev_power_trigger(None)  # type: ignore[arg-type]
+    assert dispatched == []
+
+
+@pytest.mark.asyncio
+async def test_smart_slot_end_stops_battery_charge_immediately_with_zero_peak_overrun(
+    fake_hass: Any,
+) -> None:
+    """When CONF_SMART_SLOT_SENSOR turns OFF, dispatcher stops battery FORCE_CHARGE immediately even if cached smart_slot_active is stale True."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONF_SMART_SLOT_SENSOR,
+        CONF_SMART_SLOT_WHOLE_HOUSE,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "15000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "16000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "1000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -20000, "max": 20000})
+    fake_hass.states.set("number.gx_min_soc", "100", {"min": 10, "max": 100})
+    # Smart slot sensor JUST flipped OFF!
+    fake_hass.states.set("binary_sensor.octopus_intelligent_dispatching", "off")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.octopus_intelligent_dispatching",
+            CONF_SMART_SLOT_WHOLE_HOUSE: True,
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["min_target_soc"] = 20.0
+    # Simulate stale cached EV flag STILL True (the exact bug that caused the 5-min peak overrun!)
+    coord.data["smart_slot_active"] = True
+    coord.storage.get_inverter_baseline()["original_min_soc_pct"] = 20.0
+
+    await async_execute_dispatch(coord)
+
+    # Dispatcher MUST NOT enter "Dynamic Smart Charge" or keep min_soc at 100%!
+    assert coord.data.get("target_export_attrs", {}).get("export_mode") != "Dynamic Smart Charge"
+    soc_writes = [
+        c[2]["value"]
+        for c in fake_hass.services.calls
+        if c[0] == "number" and c[2].get("entity_id") == "number.gx_min_soc"
+    ]
+    assert soc_writes and all(v < 100.0 for v in soc_writes)
+
+
+@pytest.mark.asyncio
+async def test_tariff_change_cycle_runs_ev_before_dispatcher_and_import_rate_jump_triggers_cycle(
+    fake_hass: Any,
+) -> None:
+    """Layer 1: _async_tariff_change_cycle runs EV before dispatcher; Layer 4: >=1p import rate jump fires cycle immediately."""
+    from types import SimpleNamespace
+    from custom_components.gridiq.const import CONF_EV_ENABLED, CONF_IMPORT_RATE_SENSOR
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_ENABLED: True,
+            CONF_IMPORT_RATE_SENSOR: "sensor.octopus_current_rate",
+        },
+    )
+    order: list[str] = []
+
+    async def _fake_flex(*a: Any, **kw: Any) -> dict[str, Any]:
+        return {}
+
+    async def _fake_bill(*a: Any, **kw: Any) -> None:
+        return None
+
+    async def _fake_disp(*a: Any, **kw: Any) -> None:
+        order.append("dispatcher")
+
+    coord.async_refresh_flexibility = _fake_flex  # type: ignore[assignment]
+    coord.async_update_billing = _fake_bill  # type: ignore[assignment]
+    coord.async_run_dispatcher = _fake_disp  # type: ignore[assignment]
+
+    import custom_components.gridiq.engines.ev_engine as ev_mod
+
+    orig_ev = ev_mod.async_run_ev_controller
+
+    async def _fake_ev(*a: Any, **kw: Any) -> dict[str, Any]:
+        order.append("ev")
+        return {}
+
+    ev_mod.async_run_ev_controller = _fake_ev  # type: ignore[assignment]
+    try:
+        await coord._async_tariff_change_cycle()
+    finally:
+        ev_mod.async_run_ev_controller = orig_ev  # type: ignore[assignment]
+
+    assert order == ["ev", "dispatcher"]
+
+    # Layer 4: live import rate jumping from 0.07 -> 0.26 fires _async_tariff_change_cycle immediately!
+    fired: list[bool] = []
+    coord._async_tariff_change_cycle = lambda: fired.append(True)  # type: ignore[assignment]
+    fake_hass.async_create_task = lambda coro: coro  # type: ignore[assignment]
+    evt = SimpleNamespace(
+        data={
+            "entity_id": "sensor.octopus_current_rate",
+            "old_state": SimpleNamespace(state="0.07", attributes={}),
+            "new_state": SimpleNamespace(state="0.26", attributes={}),
+        }
+    )
+    coord._handle_agile_rates_trigger(evt)  # type: ignore[arg-type]
+    assert fired == [True]
+
+
+def test_hardware_guide_force_export_table_clarity_and_handshake_docs() -> None:
+    """Verify HARDWARE_GUIDE.md Force Export table shows positive per-brand methods and documents the 8s EV handshake."""
+    root_dir = Path(__file__).resolve().parents[1]
+    hw_txt = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "*(skipped in Charge-Only)*" not in hw_txt
+    assert "✅ (Grid Setpoint)" in hw_txt
+    assert "✅ (PV/ESS-First)" in hw_txt
+    assert "Automatic 8-Second Plug-In Handshake" in hw_txt

@@ -446,6 +446,9 @@ class AdapterConflictMonitor:
             return False
 
         if adapter == "ev":
+            from .ev_engine import is_ev_handshake_active
+            if is_ev_handshake_active(self._coordinator):
+                return True
             if not controls.get("ev_automation_enable", True):
                 return True
             ev_attrs = self._coordinator.data.get("ev_status_attrs") or {}

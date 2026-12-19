@@ -1696,9 +1696,22 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_agile_rates_trigger(self, event: Event) -> None:
         entity_id = str(event.data.get("entity_id", ""))
+        old_state: State | None = event.data.get("old_state")
         new_state: State | None = event.data.get("new_state")
         if not entity_id or new_state is None:
             return
+
+        # Layer 4 guard: if live import rate steps >= 1p/kWh (e.g. 7p smart slot -> 26p peak),
+        # immediately trigger tariff change cycle so battery charging stops with zero overrun.
+        if entity_id == self.get_entity_id(CONF_IMPORT_RATE_SENSOR) and old_state is not None:
+            try:
+                old_r = float(old_state.state)
+                new_r = float(new_state.state)
+            except (ValueError, TypeError):
+                old_r = new_r = 0.0
+            if abs(new_r - old_r) >= 0.01:
+                self._billing_rates_cache = None
+                self.hass.async_create_task(self._async_tariff_change_cycle())
 
         sig = _extract_tomorrow_rates_signature(new_state)
         if sig is None:
@@ -1736,6 +1749,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_ev_power_trigger(self, event: Event) -> None:
         """React when EV starts/stops (>0.5 kW) or steps by >=1.5 kW so Grid Setpoint stays synced."""
+        from .engines.ev_engine import is_ev_handshake_active
+
+        if is_ev_handshake_active(self):
+            return
         ev_kw = max(0.0, self.get_power_kw(CONF_EV_POWER, 0.0))
         is_active = ev_kw >= 0.5
         now_utc = dt_util.utcnow()
@@ -1992,9 +2009,12 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_tariff_change_cycle(self) -> None:
         await self.async_refresh_flexibility(trigger_replan=True)
         await self.async_update_billing(settle_previous_rates=True)
-        await self.async_run_dispatcher()
+        # Layer 1 fix: refresh EV controller FIRST so smart_slot_active is fresh before inverter dispatch
         if self.ev_enabled:
-            await self.async_run_ev_controller()
+            from .engines.ev_engine import async_run_ev_controller
+
+            await async_run_ev_controller(self, trigger_dispatcher_on_slot_change=False)
+        await self.async_run_dispatcher()
 
     async def _async_drift_replan_cycle(self) -> None:
         if self.data.get("simulator_attrs", {}).get("test_override_active", False):
