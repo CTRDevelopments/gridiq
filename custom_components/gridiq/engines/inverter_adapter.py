@@ -1506,12 +1506,12 @@ async def async_execute_charger_intent(
     """Execute an abstract ChargerIntent via the active EV charger adapter and pre-record expectation."""
     adapter = get_active_charger_adapter(coordinator)
     _pre_record_charger_intent(coordinator, adapter, intent)
-    outcome = await adapter.async_execute_intent(
-        coordinator.hass, coordinator.config, intent
-    )
+
+    # Handle standalone SET_CURRENT directly on modulating chargers BEFORE adapter dispatch so
+    # adapters whose execute loop treats any non-START intent as STOP never turn off the charger
+    # or no-op when updating the amp limit while stopped (e.g. post-handshake restore / EV test).
     if (
-        not outcome.applied
-        and intent.intent == ChargerIntentType.SET_CURRENT
+        intent.intent == ChargerIntentType.SET_CURRENT
         and intent.target_amps is not None
         and adapter.capabilities.supports_current_modulation
     ):
@@ -1543,7 +1543,10 @@ async def async_execute_charger_intent(
                     decision_summary=intent.reason or f"EV current limit set to {val:.0f}A",
                     details={"entity_id": cur_eid, "value": val},
                 )
-    return outcome
+
+    return await adapter.async_execute_intent(
+        coordinator.hass, coordinator.config, intent
+    )
 
 
 # ---------------------------------------------------------------------------
