@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.27"
+VERSION = "0.8.0-beta.28"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -18,6 +18,7 @@ INVERTER_BACKEND_MODBUS = "victron_modbus"
 INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
 INVERTER_BACKEND_GOODWE = "goodwe"
 INVERTER_BACKEND_SIGENERGY = "sigenergy"
+INVERTER_BACKEND_SOLAREDGE = "solaredge"
 INVERTER_BACKEND_GENERIC = "generic_manual"
 
 # SolaX Modbus Control Mechanisms
@@ -35,6 +36,14 @@ GOODWE_CTRL_ECO = "eco_mode"
 CONF_SIGEN_REMOTE_EMS_SWITCH = "sigen_remote_ems_switch"
 CONF_SIGEN_EMS_MODE_ENTITY = "sigen_ems_mode_entity"
 CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY = "sigen_charge_cutoff_soc_entity"
+
+# SolarEdge Local Modbus TCP (WillCodeForCats/solaredge-modbus-multi & binsentsu/solaredge_modbus — NO cloud)
+CONF_SE_CONTROL_MODE_ENTITY = "se_control_mode_entity"
+CONF_SE_AC_CHARGE_POLICY_ENTITY = "se_ac_charge_policy_entity"
+CONF_SE_COMMAND_MODE_ENTITY = "se_command_mode_entity"
+CONF_SE_DEFAULT_MODE_ENTITY = "se_default_mode_entity"
+CONF_SE_COMMAND_TIMEOUT_ENTITY = "se_command_timeout_entity"
+DEFAULT_SE_COMMAND_TIMEOUT_SEC = 3600
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"

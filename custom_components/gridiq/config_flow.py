@@ -183,6 +183,11 @@ from .const import (
     CONF_SMART_SLOT_CAP_HOURS,
     CONF_SMART_SLOT_PASSIVE_WALLBOX,
     CONF_SMART_SLOT_WHOLE_HOUSE,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_COMMAND_TIMEOUT_ENTITY,
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
@@ -234,6 +239,7 @@ from .const import (
     INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
+    INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     PHASE_SINGLE,
@@ -298,6 +304,17 @@ _GOODWE_CONTROL_METHOD_OPTIONS = [
         "label": "Standard Operation Mode + Eco Power / SoC (Built-In Integration)",
     },
 ]
+
+_SOLAREDGE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
+    CONF_SE_COMMAND_TIMEOUT_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+)
 
 _SIGEN_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_SIGEN_REMOTE_EMS_SWITCH,
@@ -504,7 +521,7 @@ def _validate_inverter_required_fields(
         if backend_id == INVERTER_BACKEND_GENERIC:
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-        elif backend_id in (INVERTER_BACKEND_SOLAX_MODBUS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY):
+        elif backend_id in (INVERTER_BACKEND_SOLAX_MODBUS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         else:
@@ -576,7 +593,8 @@ def _unified_inverter_schema(
     is_solax = backend == INVERTER_BACKEND_SOLAX_MODBUS
     is_goodwe = backend == INVERTER_BACKEND_GOODWE
     is_sigen = backend == INVERTER_BACKEND_SIGENERGY
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen
+    is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -664,7 +682,7 @@ def _unified_inverter_schema(
                     _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
                 }
             )
-        elif is_solax or is_sigen:
+        elif is_solax or is_sigen or is_solaredge:
             schema.update(
                 {
                     _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
@@ -774,6 +792,19 @@ def _unified_inverter_schema(
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOLAREDGE:
+        schema.update(
+            {
+                _opt(CONF_SE_CONTROL_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_AC_CHARGE_POLICY_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_COMMAND_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_DEFAULT_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_COMMAND_TIMEOUT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
             }
         )
     elif backend == INVERTER_BACKEND_MODBUS:
@@ -1750,6 +1781,14 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return False
         return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
 
+    def _has_all_required_solaredge_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_SOLAREDGE, phase_mode
+        ):
+            return False
+        return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: Choose inverter system, supply topology, and optional modules."""
         default_backend = detect_default_inverter_adapter_id(self.hass)
@@ -1786,6 +1825,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or (
                     selected_backend == INVERTER_BACKEND_SIGENERGY
                     and self._has_all_required_sigen_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_SOLAREDGE
+                    and self._has_all_required_solaredge_entities()
                 )
             ):
                 return await self.async_step_tariffs()
@@ -2317,6 +2360,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SIGENERGY:
                 visible_optional.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SOLAREDGE:
+                visible_optional.extend(_SOLAREDGE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:
                 visible_optional.extend(
                     (

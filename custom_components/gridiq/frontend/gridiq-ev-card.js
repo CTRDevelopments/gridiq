@@ -1174,16 +1174,50 @@ export function registerEvCard(shared) {
         <div class="diag-strip" style="flex-direction:column;align-items:stretch;gap:6px;margin-top:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;"><strong>EV Charger Commissioning Scorecard</strong><span>${escHtml(badge)}</span></div>
           ${this._evCommMsg ? `<div style="color:#84ffff;">${escHtml(this._evCommMsg)}</div>` : ''}
-          ${steps.map((s) => `<div style="font-size:11px;opacity:0.9;"><strong>${escHtml(s.title)}</strong> [${escHtml(s.status)}]${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && s.status === 'awaiting_confirm' ? `<br/><span style="color:#84ffff;">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:#ffd54f;">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`).join('')}
+          ${steps.map((s) => {
+            const st = String(s.status || 'pending');
+            const stStyle = (st === 'passed' || st === 'confirmed')
+              ? 'background:rgba(46,204,113,0.12);border:1px solid rgba(105,240,174,0.48);color:#e8fff2;'
+              : (st === 'running'
+                ? 'background:rgba(0,188,212,0.12);border:1px solid rgba(132,255,255,0.52);'
+                : (st === 'failed' ? 'background:rgba(244,67,54,0.12);border:1px solid rgba(255,138,128,0.52);' : 'background:rgba(0,0,0,0.18);border:1px solid rgba(255,255,255,0.08);'));
+            return `<div style="font-size:11px;padding:6px 8px;border-radius:7px;${stStyle}"><strong>${escHtml(s.title)}</strong> <span style="opacity:0.85;text-transform:uppercase;">[${escHtml(st.replace(/_/g, ' '))}]</span>${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && st === 'awaiting_confirm' ? `<br/><span style="color:#84ffff;">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:#ffd54f;">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`;
+          }).join('')}
           ${actionBtns}
         </div>
       `;
     }
 
+    _ensureEvCommPoll(cm) {
+      const st = cm && cm.session && cm.session.domain === 'ev_charger' && cm.session.state;
+      if (st === 'running') {
+        if (!this._evCommPollTimer) {
+          this._evCommPollTimer = setInterval(async () => {
+            if (!this._hass || !this._nativeMode) { clearInterval(this._evCommPollTimer); this._evCommPollTimer = null; return; }
+            try {
+              const m = { type: 'gridiq/get_commissioning' };
+              if (this._wsMeta && this._wsMeta.entry_id) m.entry_id = this._wsMeta.entry_id;
+              const r = await this._hass.callWS(m);
+              if (r && typeof r === 'object') {
+                this._evCommData = r;
+                this._evCommMsg = (r.session && r.session.message) || '';
+                this._ensureEvCommPoll(r);
+                this._render(true);
+              }
+            } catch (_e) { clearInterval(this._evCommPollTimer); this._evCommPollTimer = null; }
+          }, 1200);
+        }
+      } else if (this._evCommPollTimer) {
+        clearInterval(this._evCommPollTimer);
+        this._evCommPollTimer = null;
+      }
+    }
+
     async _startEvCommissioning() {
       if (!this._hass || !this._nativeMode || this._evCommBusy) return;
       this._evCommBusy = true;
-      this._evCommMsg = 'Running EV charger self-test…';
+      this._evCommData = null;
+      this._evCommMsg = 'Starting EV charger self-test…';
       this._render(true);
       try {
         const msg = { type: 'gridiq/start_commissioning', domain: 'ev_charger', shadow_unlock_confirmed: true };
@@ -1192,6 +1226,7 @@ export function registerEvCard(shared) {
         if (res && res.commissioning) {
           this._evCommData = res.commissioning;
           this._evCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+          this._ensureEvCommPoll(res.commissioning);
         }
       } catch (err) {
         this._evCommMsg = `EV test failed: ${err && err.message ? err.message : 'Service unavailable'}`;
@@ -1212,6 +1247,7 @@ export function registerEvCard(shared) {
         if (res && res.commissioning) {
           this._evCommData = res.commissioning;
           this._evCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+          this._ensureEvCommPoll(res.commissioning);
         }
       } finally {
         this._evCommBusy = false;

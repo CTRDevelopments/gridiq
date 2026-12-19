@@ -17,6 +17,7 @@ Make sure you already have these working in Home Assistant:
    * **SolaX / Solis / Growatt / Sofar** (`solax_modbus`) — *Zero-Touch*
    * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Zero-Touch*
    * **Sigenergy SigenStor** (`Sigenergy ESS` / `TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`) — *Zero-Touch* *(start with Read-Only Mode ON during your 7-day Shadow Mode trial!)*
+   * **SolarEdge** (`solaredge_modbus_multi` or `solaredge_modbus` over local Modbus TCP — *no cloud*) — *Zero-Touch*
    * **Other brands (GivEnergy, FoxESS, Sunsynk, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
 3. **Optional (Recommended):**
    * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.

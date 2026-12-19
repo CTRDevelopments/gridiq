@@ -33,7 +33,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
 ![GridIQ Options Hub Menu](images/config-hub-menu.png)
 
 ### 2.1 Inverter, Battery & Grid
-1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, or **Generic Home Assistant Inverter**.
+1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, **Sigenergy SigenStor**, **SolarEdge Local Modbus (No Cloud)**, or **Generic Home Assistant Inverter**.
 2. **Auto-Populate Entities:** Enable the auto-populate toggle when changing hardware or after upgrading to discover matching sensors and control entities automatically.
 3. **Core Telemetry:**
    - **Battery State of Charge (%)** & **Battery Charge/Discharge Power (W/kW)** (with polarity invert toggle if your inverter reports positive discharge).
@@ -53,6 +53,10 @@ Every section can be revisited at any time via **Settings → Devices & Services
 
 ![Inverter & BMS Configuration](images/setup-inverter-gx.png)
 
+- **SolarEdge Local Modbus (`WillCodeForCats/solaredge-modbus-multi` or `binsentsu/home-assistant-solaredge-modbus`, zero cloud):**
+  - Enable Modbus TCP (port `1502`) on your SolarEdge inverter locally via SetApp / Wi-Fi commissioning and reserve a static IP; do **not** use the rate-limited SolarEdge Cloud integration.
+  - GridIQ auto-discovers battery SoC/power, meter power (setting `Invert Grid Power Sign = ON` for SolarEdge's `+export / -import` meter), and storage control selects/limits — automatically compensating DC-coupled `i1_dc_power` (`PV = max(0, i1_dc_power + b1_dc_power)`) and deriving whole-home consumption with zero template YAML.
+  - Uses fail-safe `storage_command_mode` + 1-hour `storage_command_timeout` keepalive (keeping `storage_default_mode = Maximize Self Consumption` so the inverter automatically recovers if HA ever goes offline) and PV-safe `Charge from Solar Power Only` during Holds.
 - **Sigenergy SigenStor (`TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`):**
   - Install **Sigenergy ESS** from Home Assistant Marketplace/HACS, enable Modbus TCP in the mySigen app (or via your installer), and reserve a static IP for the inverter.
   - Leave `sigen` in **Read-Only Mode** during GridIQ's 7-day Shadow Mode trial. When ready to go live, disable Read-Only Mode in `sigen` options, enable the Remote EMS switch/select/limit entities in Home Assistant, and tick **Rediscover Inverter Entities** in GridIQ.

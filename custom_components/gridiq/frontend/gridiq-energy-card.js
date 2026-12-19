@@ -170,6 +170,7 @@ export function registerEnergyCard(shared) {
       this._commDrawerOpen = false;
       this._commShadowUnlockAsk = false;
       this._commStatusMsg = '';
+      this._commPollTimer = null;
 
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
@@ -532,7 +533,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${this._commStatusMsg}`,
+          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -549,7 +550,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${this._commStatusMsg}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -602,7 +603,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${this._commStatusMsg}|`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}|`,
       };
     }
 
@@ -1361,7 +1362,28 @@ export function registerEnergyCard(shared) {
       .cm-step {
         padding: 8px 10px; border-radius: 8px; font-size: 11.5px;
         background: rgba(0, 0, 0, 0.18); border: 1px solid rgba(255, 255, 255, 0.08);
+        transition: background 0.25s ease, border-color 0.25s ease;
       }
+      .cm-step.st-passed, .cm-step.st-confirmed {
+        background: rgba(46, 204, 113, 0.12);
+        border-color: rgba(105, 240, 174, 0.48);
+      }
+      .cm-step.st-passed .cm-step-status, .cm-step.st-confirmed .cm-step-status { color: #69f0ae; opacity: 1; font-weight: 700; }
+      .cm-step.st-running {
+        background: rgba(0, 188, 212, 0.11);
+        border-color: rgba(132, 255, 255, 0.55);
+      }
+      .cm-step.st-running .cm-step-status { color: #84ffff; opacity: 1; font-weight: 700; }
+      .cm-step.st-failed, .cm-step.st-failed_overridden {
+        background: rgba(244, 67, 54, 0.12);
+        border-color: rgba(255, 138, 128, 0.52);
+      }
+      .cm-step.st-failed .cm-step-status, .cm-step.st-failed_overridden .cm-step-status { color: #ff8a80; opacity: 1; font-weight: 700; }
+      .cm-step.st-awaiting_confirm, .cm-step.st-awaiting_opt_in {
+        background: rgba(255, 193, 7, 0.10);
+        border-color: rgba(255, 213, 79, 0.50);
+      }
+      .cm-step.st-skipped { opacity: 0.72; }
       .cm-step-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
       .cm-step-ev { margin-top: 4px; color: rgba(255, 255, 255, 0.78); line-height: 1.38; }
       .cm-step-diag { margin-top: 4px; color: #ffd54f; font-size: 11px; }
@@ -6452,12 +6474,66 @@ export function registerEnergyCard(shared) {
       return { active: false, control_scope: 'Full Control (Charge & Export)', charge_only_mode: false, session: null, scorecards: { inverter: null, ev_charger: null } };
     }
 
+    _stopCommPoll() {
+      if (this._commPollTimer) {
+        clearInterval(this._commPollTimer);
+        this._commPollTimer = null;
+      }
+    }
+
+    _ensureCommPoll(cmState) {
+      const st = cmState && cmState.session && cmState.session.state;
+      if (st === 'running') {
+        if (!this._commPollTimer) {
+          this._commPollTimer = setInterval(() => { this._pollCommissioning(); }, 1200);
+        }
+      } else {
+        this._stopCommPoll();
+      }
+    }
+
+    async _pollCommissioning() {
+      if (!this._hass || !this._nativeMode) { this._stopCommPoll(); return; }
+      try {
+        const msg = { type: 'gridiq/get_commissioning' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          this._commData = res;
+          if (this._wsMeta) this._wsMeta.commissioning = res;
+          this._commStatusMsg = (res.session && res.session.message) || '';
+          this._ensureCommPoll(res);
+          this._lastWatchedSig = '';
+          this._render();
+        }
+      } catch (_e) {
+        this._stopCommPoll();
+      }
+    }
+
     async _startCommissioning(domain = 'inverter', shadowUnlockConfirmed = false) {
       if (!this._hass || !this._nativeMode || this._commBusy) return;
       this._commBusy = true;
       this._commDrawerOpen = true;
       if (this._ctrlSections) this._ctrlSections.commissioning = true;
-      this._commStatusMsg = `Running 2-min ${domain === 'ev_charger' ? 'EV Charger' : 'Inverter'} self-test…`;
+      const prevCm = this._getCommissioningState();
+      const plannedTitles = (prevCm.planned_steps && prevCm.planned_steps[domain]) || [];
+      if (plannedTitles.length) {
+        this._commData = {
+          ...prevCm,
+          active: true,
+          session: {
+            domain,
+            state: 'running',
+            current_index: 0,
+            passed_count: 0,
+            total_steps: plannedTitles.length,
+            steps: plannedTitles.map((t, idx) => ({ id: `init_${idx}`, title: t, status: 'pending', evidence: '', diagnosis: '', confirm_prompt: '' })),
+            message: `Starting 2-min ${domain === 'ev_charger' ? 'EV Charger' : 'Inverter'} self-test…`,
+          },
+        };
+      }
+      this._commStatusMsg = `Starting 2-min ${domain === 'ev_charger' ? 'EV Charger' : 'Inverter'} self-test…`;
       this._lastWatchedSig = '';
       this._render();
       try {
@@ -6466,15 +6542,19 @@ export function registerEnergyCard(shared) {
         const res = await this._hass.callWS(msg);
         if (res && res.requires_shadow_unlock) {
           this._commShadowUnlockAsk = true;
+          this._commData = res.commissioning || prevCm;
           this._commStatusMsg = res.message || 'Confirm temporary single-test write unlock in Shadow Mode.';
+          this._stopCommPoll();
         } else if (res && res.commissioning) {
           this._commData = res.commissioning;
           if (this._wsMeta) this._wsMeta.commissioning = res.commissioning;
           this._commShadowUnlockAsk = false;
           this._commStatusMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+          this._ensureCommPoll(res.commissioning);
         }
       } catch (err) {
         this._commStatusMsg = `Hardware test error: ${err && err.message ? err.message : 'Service unavailable'}`;
+        this._stopCommPoll();
       } finally {
         this._commBusy = false;
         this._lastWatchedSig = '';
@@ -6496,6 +6576,7 @@ export function registerEnergyCard(shared) {
           this._commData = res.commissioning;
           if (this._wsMeta) this._wsMeta.commissioning = res.commissioning;
           this._commStatusMsg = (res.commissioning.session && res.commissioning.session.message) || (action === 'go_live_charge_only' ? 'Switched Live in Charge-Only Mode!' : '');
+          this._ensureCommPoll(res.commissioning);
         }
         if (action === 'go_live_charge_only') {
           this._shadowCache = { active: false, forced: false, manual: false, days_logged: 7, min_days: 7, days_remaining: 0 };
@@ -6518,9 +6599,11 @@ export function registerEnergyCard(shared) {
       let pillTxt = 'Not Tested Yet';
       let pillCls = '';
       if (isLiveSess) {
+        const passedNow = Number(sess.passed_count || (sess.steps || []).filter((s) => s && (s.status === 'passed' || s.status === 'confirmed')).length);
+        const totalNow = Number(sess.total_steps || (sess.steps || []).length || 0);
         pillTxt = sess.state === 'halted_on_fail'
-          ? 'Test Halted — Action Needed'
-          : (sess.state === 'awaiting_confirm' || sess.state === 'awaiting_opt_in' ? 'Awaiting Confirmation' : 'Test Running…');
+          ? `Test Halted (${passedNow}/${totalNow})`
+          : (sess.state === 'awaiting_confirm' || sess.state === 'awaiting_opt_in' ? `Awaiting Confirm (${passedNow}/${totalNow})` : `⏳ Testing (${passedNow}/${totalNow})…`);
         pillCls = 'warn';
       } else if (invCard) {
         if (invCard.drift_detected) {
@@ -6555,10 +6638,10 @@ export function registerEnergyCard(shared) {
       const statusIco = { passed: '✓', confirmed: '✓', failed: '✕', failed_overridden: '⚠', skipped: '—', running: '⏳', awaiting_confirm: '❓', awaiting_opt_in: '⚡', pending: '○' };
       const stepsHtml = activeSteps.length
         ? `<div class="cm-step-list">${activeSteps.map((s) => `
-            <div class="cm-step">
+            <div class="cm-step st-${this._escHtml(String(s.status || 'pending'))}">
               <div class="cm-step-top">
                 <span>${statusIco[s.status] || '•'} ${this._escHtml(s.title)}</span>
-                <span style="opacity:0.7;font-size:10.5px;text-transform:uppercase;">${this._escHtml(String(s.status || '').replace(/_/g, ' '))}</span>
+                <span class="cm-step-status" style="font-size:10.5px;text-transform:uppercase;">${this._escHtml(String(s.status || '').replace(/_/g, ' '))}</span>
               </div>
               ${s.evidence ? `<div class="cm-step-ev">${this._escHtml(s.evidence)}</div>` : ''}
               ${s.confirm_prompt && (s.status === 'awaiting_confirm' || s.status === 'awaiting_opt_in') ? `<div class="cm-step-ev" style="color:#84ffff;">${this._escHtml(s.confirm_prompt)}</div>` : ''}
@@ -6609,8 +6692,8 @@ export function registerEnergyCard(shared) {
       return `
         <div class="cm-head" style="margin-bottom:8px;">
           <div class="cm-pills">
-            ${badgeHtml(invCard, 'Inverter: Not Tested')}
-            ${hasEv ? badgeHtml(evCard, 'EV Charger: Not Tested') : ''}
+            ${isLiveSess && sess.domain === 'inverter' ? `<span class="cm-badge warn">${this._escHtml(this._getCommissioningSummaryMeta().pillTxt)}</span>` : badgeHtml(invCard, 'Inverter: Not Tested')}
+            ${hasEv ? (isLiveSess && sess.domain === 'ev_charger' ? `<span class="cm-badge warn">${this._escHtml(this._getCommissioningSummaryMeta().pillTxt)}</span>` : badgeHtml(evCard, 'EV Charger: Not Tested')) : ''}
           </div>
           <div class="cm-actions" style="margin-top:0;">
             <button type="button" class="cm-btn" data-comm-start="inverter" ${this._commBusy ? 'disabled' : ''}>${this._commBusy ? 'Testing…' : 'Test Inverter (2 min)'}</button>

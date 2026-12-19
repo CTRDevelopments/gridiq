@@ -1028,6 +1028,7 @@ async def _ws_start_commissioning(
         coordinator,
         domain=str(msg.get("domain", "inverter")),
         shadow_unlock_confirmed=bool(msg.get("shadow_unlock_confirmed", False)),
+        background=True,
     )
     result["entry_id"] = coordinator.entry.entry_id
     connection.send_result(msg["id"], result)
@@ -1064,6 +1065,7 @@ async def _ws_commissioning_action(
     result = await async_commissioning_action(
         coordinator,
         action=str(msg["action"]),
+        background=True,
     )
     result["entry_id"] = coordinator.entry.entry_id
     connection.send_result(msg["id"], result)

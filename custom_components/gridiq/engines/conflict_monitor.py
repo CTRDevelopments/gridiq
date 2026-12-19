@@ -35,6 +35,10 @@ from ..const import (
     CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_MIN_SOC_ENTITY,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
@@ -104,6 +108,11 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SIGEN_REMOTE_EMS_SWITCH, "inverter", "Sigenergy Remote EMS Enable", "bool", 0.0, 35.0, ""),
     (CONF_SIGEN_EMS_MODE_ENTITY, "inverter", "Sigenergy Remote EMS Mode", "text", 0.0, 35.0, ""),
     (CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY, "inverter", "Sigenergy Charge Cutoff SoC", "number", 2.0, 35.0, "%"),
+    # Inverter / ESS — SolarEdge Local Modbus (Power Control Open Protocol)
+    (CONF_SE_CONTROL_MODE_ENTITY, "inverter", "SolarEdge Storage Control Mode", "text", 0.0, 35.0, ""),
+    (CONF_SE_AC_CHARGE_POLICY_ENTITY, "inverter", "SolarEdge AC Charge Policy", "text", 0.0, 35.0, ""),
+    (CONF_SE_COMMAND_MODE_ENTITY, "inverter", "SolarEdge Storage Command Mode", "text", 0.0, 35.0, ""),
+    (CONF_SE_DEFAULT_MODE_ENTITY, "inverter", "SolarEdge Storage Default Mode", "text", 0.0, 35.0, ""),
     # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),

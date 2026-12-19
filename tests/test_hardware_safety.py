@@ -7771,3 +7771,337 @@ def test_beta27_collapsible_commissioning_accordion_shadow_layout_and_docs_image
     assert "docs/images/commissioning-scorecard.png" in (root_dir / "README.md").read_text(encoding="utf-8")
     assert "images/commissioning-scorecard.png" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     assert "images/commissioning-scorecard.png" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+
+# =============================================================================
+# 34. V0.8.0-BETA.28: LOCAL-ONLY SOLAREDGE MODBUS & LIVE GREEN-ON-PASS COMMISSIONING
+# =============================================================================
+
+
+def test_solaredge_local_modbus_discovery_and_cloud_exclusion(fake_hass: Any) -> None:
+    """SolarEdge adapter discovers solaredge_modbus_multi locally, inverts meter sign & ignores cloud `solaredge`."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import (
+        get_inverter_adapter,
+        get_inverter_select_options,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_GRID_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_INVERT_GRID_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        CONF_SE_AC_CHARGE_POLICY_ENTITY,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_SE_COMMAND_TIMEOUT_ENTITY,
+        CONF_SE_CONTROL_MODE_ENTITY,
+        CONF_SE_DEFAULT_MODE_ENTITY,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+
+    assert INVERTER_BACKEND_SOLAREDGE in [o["value"] for o in get_inverter_select_options()]
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SOLAREDGE)
+    assert "solaredge" not in adapter.platforms
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    fake_hass.states.set("sensor.solaredge_current_power", "2500", {"device_class": "power", "unit_of_measurement": "W"})
+    reg.entities["sensor.solaredge_current_power"] = er.RegistryEntry(
+        entity_id="sensor.solaredge_current_power", platform="solaredge", device_id="cloud_1", device_class="power"
+    )
+    assert adapter.is_available(fake_hass) is False
+
+    se_entities = [
+        ("sensor.solaredge_b1_state_of_energy", "62", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.solaredge_b1_dc_power", "2000", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.solaredge_i1_dc_power", "1500", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.solaredge_m1_ac_power", "500", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("select.solaredge_i1_storage_control_mode", "Maximize Self Consumption", {"options": ["Disabled", "Maximize Self Consumption", "Time of Use", "Backup Only", "Remote Control"]}),
+        ("select.solaredge_i1_storage_ac_charge_policy", "Disable", {"options": ["Disable", "Always Allowed", "Fixed Energy Limit", "Percent of Production"]}),
+        ("select.solaredge_i1_storage_command_mode", "Maximize Self Consumption", {"options": ["Off", "Charge from Solar Power Only", "Charge from Solar Power and Grid", "Discharge to Maximize Export", "Maximize Self Consumption"]}),
+        ("select.solaredge_i1_storage_default_mode", "Maximize Self Consumption", {"options": ["Off", "Maximize Self Consumption"]}),
+        ("number.solaredge_i1_storage_command_timeout", "3600", {"unit_of_measurement": "s", "min": 0, "max": 86400}),
+        ("number.solaredge_i1_storage_charge_limit", "5000", {"unit_of_measurement": "W", "min": 0, "max": 5000}),
+        ("number.solaredge_i1_storage_discharge_limit", "5000", {"unit_of_measurement": "W", "min": 0, "max": 5000}),
+        ("number.solaredge_i1_storage_backup_reserved", "15", {"unit_of_measurement": "%", "min": 0, "max": 100}),
+    ]
+    for eid, val, attrs in se_entities:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="solaredge_modbus_multi",
+            device_id="se_local_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.solaredge_b1_state_of_energy"
+    assert disc[CONF_BATTERY_POWER] == "sensor.solaredge_b1_dc_power"
+    assert disc[CONF_INVERT_BATTERY_POWER] is False
+    assert disc[CONF_PV_POWER] == "sensor.solaredge_i1_dc_power"
+    assert disc[CONF_GRID_POWER] == "sensor.solaredge_m1_ac_power"
+    assert disc[CONF_INVERT_GRID_POWER] is True
+    assert disc[CONF_SE_CONTROL_MODE_ENTITY] == "select.solaredge_i1_storage_control_mode"
+    assert disc[CONF_SE_AC_CHARGE_POLICY_ENTITY] == "select.solaredge_i1_storage_ac_charge_policy"
+    assert disc[CONF_SE_COMMAND_MODE_ENTITY] == "select.solaredge_i1_storage_command_mode"
+    assert disc[CONF_SE_DEFAULT_MODE_ENTITY] == "select.solaredge_i1_storage_default_mode"
+    assert disc[CONF_SE_COMMAND_TIMEOUT_ENTITY] == "number.solaredge_i1_storage_command_timeout"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.solaredge_i1_storage_charge_limit"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.solaredge_i1_storage_discharge_limit"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.solaredge_i1_storage_backup_reserved"
+
+
+def test_solaredge_dc_coupled_pv_and_derived_home_load_telemetry(fake_hass: Any) -> None:
+    """SolarEdge read_telemetry auto-compensates i1_dc_power + b1_dc_power -> true PV & derived home load."""
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_INVERT_GRID_POWER,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+
+    fake_hass.states.set("sensor.solaredge_b1_state_of_energy", "62")
+    fake_hass.states.set("sensor.solaredge_b1_dc_power", "2000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.solaredge_i1_dc_power", "1500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.solaredge_m1_ac_power", "500", {"unit_of_measurement": "W"})
+
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.solaredge_b1_state_of_energy",
+        CONF_BATTERY_POWER: "sensor.solaredge_b1_dc_power",
+        CONF_INVERT_BATTERY_POWER: False,
+        CONF_PV_POWER: "sensor.solaredge_i1_dc_power",
+        CONF_GRID_POWER: "sensor.solaredge_m1_ac_power",
+        CONF_INVERT_GRID_POWER: True,
+    }
+    tel = get_inverter_adapter(INVERTER_BACKEND_SOLAREDGE).read_telemetry(fake_hass, cfg)
+    assert tel.pv_power_kw == pytest.approx(3.5, abs=0.01)
+    assert tel.battery_power_kw == pytest.approx(2.0, abs=0.01)
+    assert tel.grid_power_kw == pytest.approx(-0.5, abs=0.01)
+    assert tel.home_power_kw == pytest.approx(1.0, abs=0.01)
+    assert tel.home_power_derived is True
+
+
+@pytest.mark.asyncio
+async def test_solaredge_remote_control_handshake_pv_safe_hold_charge_export_and_timeout(
+    fake_hass: Any,
+) -> None:
+    """SolarEdge enforces Remote Control + Always Allowed, PV-safe Hold, W charge/export limits & 3600s keepalive."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_MIN_SOC_ENTITY,
+        CONF_SE_AC_CHARGE_POLICY_ENTITY,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_SE_COMMAND_TIMEOUT_ENTITY,
+        CONF_SE_CONTROL_MODE_ENTITY,
+        CONF_SE_DEFAULT_MODE_ENTITY,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+
+    fake_hass.states.set("select.se_ctrl", "Maximize Self Consumption", {"options": ["Maximize Self Consumption", "Remote Control"]})
+    fake_hass.states.set("select.se_pol", "Disable", {"options": ["Disable", "Always Allowed"]})
+    fake_hass.states.set("select.se_cmd", "Maximize Self Consumption", {"options": ["Off", "Charge from Solar Power Only", "Charge from Solar Power and Grid", "Discharge to Maximize Export", "Maximize Self Consumption"]})
+    fake_hass.states.set("select.se_def", "Off", {"options": ["Off", "Maximize Self Consumption"]})
+    fake_hass.states.set("number.se_to", "600", {"unit_of_measurement": "s", "min": 0, "max": 86400})
+    fake_hass.states.set("number.se_chg", "1000", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+    fake_hass.states.set("number.se_dis", "1000", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+    fake_hass.states.set("number.se_res", "15", {"unit_of_measurement": "%", "min": 0, "max": 100})
+
+    cfg = {
+        CONF_SE_CONTROL_MODE_ENTITY: "select.se_ctrl",
+        CONF_SE_AC_CHARGE_POLICY_ENTITY: "select.se_pol",
+        CONF_SE_COMMAND_MODE_ENTITY: "select.se_cmd",
+        CONF_SE_DEFAULT_MODE_ENTITY: "select.se_def",
+        CONF_SE_COMMAND_TIMEOUT_ENTITY: "number.se_to",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.se_chg",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.se_dis",
+        CONF_MIN_SOC_ENTITY: "number.se_res",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SOLAREDGE)
+    assert adapter.effective_capabilities(cfg).requires_keepalive_refresh is True
+
+    out_c = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.5)
+    )
+    assert out_c.applied is True
+    assert ("select", "select_option", {"entity_id": "select.se_def", "option": "Maximize Self Consumption"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.se_ctrl", "option": "Remote Control"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.se_pol", "option": "Always Allowed"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.se_to", "value": 3600.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.se_chg", "value": 3500.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.se_cmd", "option": "Charge from Solar Power and Grid"}) in fake_hass.services.calls
+
+    fake_hass.services.calls.clear()
+    out_h = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.HOLD_BATTERY)
+    )
+    assert out_h.applied is True
+    assert ("select", "select_option", {"entity_id": "select.se_cmd", "option": "Charge from Solar Power Only"}) in fake_hass.services.calls
+
+    fake_hass.services.calls.clear()
+    out_e = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=4.0, target_soc_pct=20.0)
+    )
+    assert out_e.applied is True
+    assert ("number", "set_value", {"entity_id": "number.se_dis", "value": 4000.0}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.se_cmd", "option": "Discharge to Maximize Export"}) in fake_hass.services.calls
+
+
+def test_solaredge_config_flow_schema_and_conflict_monitor_wiring() -> None:
+    """Config flow renders SolarEdge Local Modbus fields and Conflict Monitor watches storage selects."""
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SE_AC_CHARGE_POLICY_ENTITY,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_SE_CONTROL_MODE_ENTITY,
+        CONF_SE_DEFAULT_MODE_ENTITY,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCHED_SPECS
+
+    s = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAREDGE}, is_options=True)
+    keys = {k.schema if hasattr(k, "schema") else k for k in s.schema}
+    assert CONF_SE_CONTROL_MODE_ENTITY in keys
+    assert CONF_SE_AC_CHARGE_POLICY_ENTITY in keys
+    assert CONF_SE_COMMAND_MODE_ENTITY in keys
+    assert CONF_SE_DEFAULT_MODE_ENTITY in keys
+
+    watched_keys = {spec[0] for spec in _WATCHED_SPECS}
+    assert CONF_SE_CONTROL_MODE_ENTITY in watched_keys
+    assert CONF_SE_COMMAND_MODE_ENTITY in watched_keys
+
+
+@pytest.mark.asyncio
+async def test_commissioning_background_mode_resets_steps_to_pending_and_advances_live(
+    fake_hass: Any,
+) -> None:
+    """Starting commissioning with background=True returns immediately with all steps reset to pending, then progresses to verified."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONTROL_SCOPE_CHARGE_ONLY,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        async_start_commissioning,
+        get_commissioning_state,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "55")
+    fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.grid_pwr", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.home_pwr", "500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -15000, "max": 15000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+
+    sim_state = {"sp": 0.0, "min_soc": 20.0}
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "number" and data.get("entity_id") == "number.gx_sp":
+            sim_state["sp"] = float(data["value"])
+            fake_hass.states.set("number.gx_sp", str(sim_state["sp"]), {"min": -15000, "max": 15000})
+            if sim_state["sp"] >= 1000.0:
+                fake_hass.states.set("sensor.batt_pwr", "1400", {"unit_of_measurement": "W"})
+            elif sim_state["min_soc"] >= 55.0:
+                fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+            else:
+                fake_hass.states.set("sensor.batt_pwr", "-400", {"unit_of_measurement": "W"})
+        elif domain == "number" and data.get("entity_id") == "number.gx_min_soc":
+            sim_state["min_soc"] = float(data["value"])
+            fake_hass.states.set("number.gx_min_soc", str(sim_state["min_soc"]), {"min": 10, "max": 100})
+            if sim_state["min_soc"] >= 55.0 and sim_state["sp"] < 1000.0:
+                fake_hass.states.set("sensor.batt_pwr", "0", {"unit_of_measurement": "W"})
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        },
+    )
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    coord.controls["shadow_mode"] = False
+    coord.controls["control_scope"] = CONTROL_SCOPE_CHARGE_ONLY
+
+    coord.storage.save_commissioning_scorecard("inverter", {"overall": "verified", "badge": "Inverter Verified (5/5)"})
+    start_res = await async_start_commissioning(
+        coord, domain="inverter", poll_interval_s=0.0, settle_sec=2.0, background=True
+    )
+    assert start_res["ok"] is True
+    sess0 = start_res["commissioning"]["session"]
+    assert sess0["state"] == "running"
+    assert sess0["passed_count"] == 0
+    assert all(s["status"] == "pending" for s in sess0["steps"])
+
+    runner_task = coord._commissioning_session.get("_runner_task")
+    assert runner_task is not None
+    await runner_task
+
+    final_st = get_commissioning_state(coord)
+    assert final_st["active"] is False
+    assert final_st["scorecards"]["inverter"]["overall"] == "verified"
+    assert final_st["session"]["passed_count"] >= 4
+
+
+def test_beta28_live_green_step_highlights_poller_and_solaredge_docs() -> None:
+    """Verify frontend live green-on-pass CSS, 1.2s poller, instant Re-Test reset & SolarEdge docs."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    root_dir = Path(__file__).resolve().parents[1]
+    js_en = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    js_ev = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+
+    assert ".cm-step.st-passed" in js_en
+    assert "_ensureCommPoll(" in js_en
+    assert "gridiq/get_commissioning" in js_en
+    assert "_ensureEvCommPoll(" in js_ev
+    assert "background=True" in init_txt
+    assert "SolarEdge Local Modbus" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "SolarEdge Local Modbus" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "SolarEdge" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+
+def test_solaredge_binsentsu_option_labels_also_match(fake_hass: Any) -> None:
+    """binsentsu/home-assistant-solaredge-modbus British spelling & short labels match cleanly."""
+    from custom_components.gridiq.adapters.base import InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import INVERTER_BACKEND_SOLAREDGE
+
+    fake_hass.states.set(
+        "select.solaredge_storage_command_mode",
+        "Maximise self-consumption",
+        {"options": ["Off", "Charge from PV first", "Charge from PV and AC", "Maximise export", "Maximise self-consumption"]},
+    )
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SOLAREDGE)
+    assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.SELF_USE) == "Maximise self-consumption"
+    assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.HOLD_BATTERY) == "Charge from PV first"
+    assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.FORCE_CHARGE) == "Charge from PV and AC"
+    assert adapter.resolve_mode_option(fake_hass, "select.solaredge_storage_command_mode", InverterIntentType.FORCE_EXPORT) == "Maximise export"

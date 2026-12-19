@@ -41,6 +41,10 @@ from ..const import (
     CONF_INVERTER_BACKEND,
     CONF_MIN_SOC_ENTITY,
     CONF_PV_POWER,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
@@ -107,6 +111,10 @@ def compute_hardware_fingerprint(config: dict[str, Any], domain: str) -> str:
             CONF_GOODWE_ECO_POWER_ENTITY,
             CONF_SIGEN_REMOTE_EMS_SWITCH,
             CONF_SIGEN_EMS_MODE_ENTITY,
+            CONF_SE_CONTROL_MODE_ENTITY,
+            CONF_SE_AC_CHARGE_POLICY_ENTITY,
+            CONF_SE_COMMAND_MODE_ENTITY,
+            CONF_SE_DEFAULT_MODE_ENTITY,
         )
     payload = {k: config.get(k) for k in keys if config.get(k) is not None}
     raw = json.dumps(payload, sort_keys=True, default=str)
@@ -245,13 +253,17 @@ def get_commissioning_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
     sess = getattr(coordinator, "_commissioning_session", None)
     active_sess = None
     if isinstance(sess, dict):
+        s_list = [dict(s) for s in (sess.get("steps") or [])]
+        passed_so_far = sum(1 for s in s_list if s.get("status") in ("passed", "confirmed"))
         active_sess = {
             "domain": sess.get("domain"),
             "state": sess.get("state"),
             "current_index": sess.get("current_index", 0),
+            "passed_count": passed_so_far,
+            "total_steps": len(s_list),
             "control_scope": sess.get("control_scope"),
             "was_shadow_mode": bool(sess.get("was_shadow_mode", False)),
-            "steps": [dict(s) for s in (sess.get("steps") or [])],
+            "steps": s_list,
             "message": str(sess.get("message") or ""),
         }
     return {
@@ -278,6 +290,26 @@ def _cancel_watchdog(sess: dict[str, Any] | None) -> None:
     wd = sess.pop("_watchdog_task", None)
     if wd is not None and not wd.done():
         wd.cancel()
+
+
+def _cancel_runner_task(sess: dict[str, Any] | None) -> None:
+    if not isinstance(sess, dict):
+        return
+    rt = sess.pop("_runner_task", None)
+    cur_t = None
+    try:
+        cur_t = asyncio.current_task()
+    except RuntimeError:
+        pass
+    if rt is not None and rt is not cur_t and not rt.done():
+        rt.cancel()
+
+
+def _publish_live_progress(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    payload = get_commissioning_state(coordinator)
+    coordinator.data["commissioning"] = payload
+    coordinator.async_set_updated_data(coordinator.data)
+    return payload
 
 
 async def _async_restore_hardware_baseline(
@@ -334,6 +366,7 @@ async def _async_finalize_session(
 ) -> dict[str, Any]:
     """Restore hardware, persist ticked scorecard, re-arm normal dispatcher & return cleanly."""
     _cancel_watchdog(sess)
+    _cancel_runner_task(sess)
     domain = str(sess.get("domain") or "inverter")
     try:
         await _async_restore_hardware_baseline(coordinator, domain, sess)
@@ -1040,6 +1073,9 @@ async def _async_advance_session(
             return payload
 
         sess["state"] = "running"
+        step["status"] = "running"
+        sess["message"] = f"Running step {idx + 1}/{len(steps)}: {step['title']}…"
+        _publish_live_progress(coordinator)
         _arm_step_watchdog(coordinator, sess)
         if domain == "inverter":
             res = await _async_run_inverter_step(
@@ -1052,6 +1088,7 @@ async def _async_advance_session(
 
         if res == "next":
             sess["current_index"] = idx + 1
+            _publish_live_progress(coordinator)
             continue
 
         if res == "awaiting_confirm":
@@ -1079,6 +1116,37 @@ async def _async_advance_session(
     )
 
 
+def _spawn_background_advance(
+    coordinator: GridIQCoordinator,
+    sess: dict[str, Any],
+    *,
+    poll_interval_s: float,
+    settle_sec: float,
+) -> dict[str, Any]:
+    """Kick off _async_advance_session in the background and immediately return reset pending state."""
+    _cancel_runner_task(sess)
+    initial_payload = _publish_live_progress(coordinator)
+
+    async def _bg_run() -> None:
+        try:
+            await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+        except asyncio.CancelledError:
+            return
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.exception("GridIQ background commissioning error: %s", err)
+            await _async_finalize_session(
+                coordinator,
+                sess,
+                final_state="aborted",
+                message=f"Commissioning aborted unexpectedly ({err}) — baseline restored.",
+            )
+
+    sess["_runner_task"] = asyncio.create_task(_bg_run())
+    return initial_payload
+
+
 async def async_start_commissioning(
     coordinator: GridIQCoordinator,
     *,
@@ -1086,6 +1154,7 @@ async def async_start_commissioning(
     shadow_unlock_confirmed: bool = False,
     poll_interval_s: float = 1.0,
     settle_sec: float = DEFAULT_SETTLE_SEC,
+    background: bool = False,
 ) -> dict[str, Any]:
     """Start a guided 2-minute Inverter or EV Charger hardware self-test."""
     dom = "ev_charger" if str(domain).strip().lower() in ("ev", "ev_charger", "charger") else "inverter"
@@ -1104,6 +1173,7 @@ async def async_start_commissioning(
     prev_sess = getattr(coordinator, "_commissioning_session", None)
     if isinstance(prev_sess, dict):
         _cancel_watchdog(prev_sess)
+        _cancel_runner_task(prev_sess)
 
     pre_base = None
     if dom == "inverter":
@@ -1132,6 +1202,11 @@ async def async_start_commissioning(
     if hasattr(coordinator, "conflict_monitor") and coordinator.conflict_monitor is not None:
         coordinator.conflict_monitor.clear_adapter_expectations(cm_adapter)
 
+    if background:
+        state = _spawn_background_advance(
+            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        )
+        return {"ok": True, "commissioning": state}
     state = await _async_advance_session(
         coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
     )
@@ -1144,6 +1219,7 @@ async def async_commissioning_action(
     action: str,
     poll_interval_s: float = 1.0,
     settle_sec: float = DEFAULT_SETTLE_SEC,
+    background: bool = False,
 ) -> dict[str, Any]:
     """Handle user decisions during a paused/halted commissioning test or Go Live in Charge-Only bridge."""
     act = str(action or "").strip().lower()
@@ -1197,8 +1273,15 @@ async def async_commissioning_action(
 
     if act == "run_opt_in":
         step["_opt_in_approved"] = True
-        state = await _async_advance_session(
-            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        sess["state"] = "running"
+        state = (
+            _spawn_background_advance(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+            if background
+            else await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
         )
         return {"ok": True, "commissioning": state}
 
@@ -1207,8 +1290,15 @@ async def async_commissioning_action(
         step["status"] = "skipped"
         step["evidence"] = f"{step['title']} skipped by user."
         sess["current_index"] = idx + 1
-        state = await _async_advance_session(
-            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        sess["state"] = "running"
+        state = (
+            _spawn_background_advance(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+            if background
+            else await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
         )
         return {"ok": True, "commissioning": state}
 
@@ -1217,8 +1307,15 @@ async def async_commissioning_action(
         step["status"] = "confirmed"
         step["evidence"] = f"{step['title']} passed (User Confirmed) — baseline restored cleanly."
         sess["current_index"] = idx + 1
-        state = await _async_advance_session(
-            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        sess["state"] = "running"
+        state = (
+            _spawn_background_advance(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+            if background
+            else await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
         )
         return {"ok": True, "commissioning": state}
 
@@ -1239,16 +1336,30 @@ async def async_commissioning_action(
         step["status"] = "pending"
         step["evidence"] = ""
         step["diagnosis"] = ""
-        state = await _async_advance_session(
-            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        sess["state"] = "running"
+        state = (
+            _spawn_background_advance(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+            if background
+            else await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
         )
         return {"ok": True, "commissioning": state}
 
     if act == "override_continue":
         step["status"] = "failed_overridden"
         sess["current_index"] = idx + 1
-        state = await _async_advance_session(
-            coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+        sess["state"] = "running"
+        state = (
+            _spawn_background_advance(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+            if background
+            else await _async_advance_session(
+                coordinator, sess, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
         )
         return {"ok": True, "commissioning": state}
 

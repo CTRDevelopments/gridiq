@@ -13,6 +13,8 @@
     "recorder",
     "sigen",
     "skoda",
+    "solaredge_modbus",
+    "solaredge_modbus_multi",
     "solcast_solar"
   ],
   "categories": [
@@ -32,5 +34,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.27"
+  "version": "0.8.0-beta.28"
 }
