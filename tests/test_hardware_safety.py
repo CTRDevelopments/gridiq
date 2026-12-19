@@ -8603,12 +8603,12 @@ async def test_tariff_change_cycle_runs_ev_before_dispatcher_and_import_rate_jum
 ) -> None:
     """Layer 1: _async_tariff_change_cycle runs EV before dispatcher; Layer 4: >=1p import rate jump fires cycle immediately."""
     from types import SimpleNamespace
-    from custom_components.gridiq.const import CONF_EV_ENABLED, CONF_IMPORT_RATE_SENSOR
+    from custom_components.gridiq.const import CONF_ENABLE_EV, CONF_IMPORT_RATE_SENSOR
 
     coord = _make_coordinator(
         fake_hass,
         {
-            CONF_EV_ENABLED: True,
+            CONF_ENABLE_EV: True,
             CONF_IMPORT_RATE_SENSOR: "sensor.octopus_current_rate",
         },
     )

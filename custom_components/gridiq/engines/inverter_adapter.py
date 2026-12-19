@@ -1506,9 +1506,44 @@ async def async_execute_charger_intent(
     """Execute an abstract ChargerIntent via the active EV charger adapter and pre-record expectation."""
     adapter = get_active_charger_adapter(coordinator)
     _pre_record_charger_intent(coordinator, adapter, intent)
-    return await adapter.async_execute_intent(
+    outcome = await adapter.async_execute_intent(
         coordinator.hass, coordinator.config, intent
     )
+    if (
+        not outcome.applied
+        and intent.intent == ChargerIntentType.SET_CURRENT
+        and intent.target_amps is not None
+        and adapter.capabilities.supports_current_modulation
+    ):
+        cur_eid = str(coordinator.config.get(CONF_EV_CURRENT_LIMIT_ENTITY) or "").strip()
+        if cur_eid:
+            dom = cur_eid.split(".", 1)[0]
+            if dom in ("number", "input_number") and coordinator.hass.services.has_service(
+                dom, "set_value"
+            ):
+                st = coordinator.hass.states.get(cur_eid)
+                attrs = st.attributes if (st and st.attributes) else {}
+                val = float(intent.target_amps)
+                try:
+                    if attrs.get("min") is not None:
+                        val = max(float(attrs["min"]), val)
+                    if attrs.get("max") is not None:
+                        val = min(float(attrs["max"]), val)
+                except (ValueError, TypeError):
+                    pass
+                await coordinator.hass.services.async_call(
+                    dom,
+                    "set_value",
+                    {"entity_id": cur_eid, "value": val},
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="current_limit_set",
+                    decision_summary=intent.reason or f"EV current limit set to {val:.0f}A",
+                    details={"entity_id": cur_eid, "value": val},
+                )
+    return outcome
 
 
 # ---------------------------------------------------------------------------

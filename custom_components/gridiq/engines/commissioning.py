@@ -61,6 +61,7 @@ from ..const import (
     DEFAULT_MAX_EXPORT_RATE_KW,
 )
 from .inverter_adapter import (
+    async_execute_charger_intent,
     capture_inverter_baseline,
     get_active_charger_adapter,
     get_active_inverter_adapter,
@@ -958,9 +959,8 @@ async def _async_run_ev_step(
     if sid == "ev_modulate":
         before = read_charger_telemetry(coordinator)
         step_amps = min(caps.max_amps, max(8, caps.min_amps + 2))
-        out = await adapter.async_execute_intent(
-            hass,
-            cfg,
+        out = await async_execute_charger_intent(
+            coordinator,
             ChargerIntent(
                 intent=ChargerIntentType.SET_CURRENT,
                 target_amps=step_amps,
