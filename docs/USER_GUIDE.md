@@ -1,6 +1,6 @@
 # GridIQ User Guide
 
-> **New to GridIQ?** Prefer a 10-minute plain-English walkthrough first? Start with the **[GridIQ Quick-Start Guide (For Beginners)](QUICK_START.md)**.
+> **New to GridIQ?** Start with the 10-minute **[Quick-Start Guide (For Beginners)](QUICK_START.md)**, and check the **[Hardware Setup, Capabilities & Quirks Guide](HARDWARE_GUIDE.md)** for brand-specific inverter app settings and the exact 2-Minute Commissioning test matrix.
 
 Welcome to the **GridIQ Energy Controller** User Guide. This guide covers installation via the **Home Assistant Marketplace**, hardware & tariff mapping, **Timed Plan Overrides & Quick Presets**, the **48h What-If Sandbox**, **Daily Strategy Auto-Optimizer**, **12-Month Annual ROI Simulator** (including multi-year battery & solar degradation assumptions), **3D Sky Obstruction Mapping**, Grid Flexibility (Octopus Octoplus & Axle VPP), Smart Household Load Learning, Battery & Heat Pump physics models, EV coordination, Lovelace dashboards, services, and troubleshooting.
 
@@ -375,6 +375,7 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 
 ## 10b. Guided 2-Minute Hardware Commissioning Test & Charge-Only Mode
 
+- **Hardware Compatibility & Expected Tests:** See **[Hardware Setup, Capabilities & Quirks Guide](HARDWARE_GUIDE.md)** for the full per-brand capability & Commissioning test matrix (e.g. why Off-Grid Islanding only appears on Victron or Current Modulation is omitted on Ohme).
 - **Separate `Test Inverter` & `Test EV Charger` Runners:** Available right on the **Shadow Mode banner**, under **Controls → Master Control**, and on **`custom:gridiq-ev-card`**. Each runner builds its checklist dynamically from your adapter's capabilities (e.g. omitting Off-Grid Islanding on GoodWe/Sigenergy and omitting Current Modulation on Ohme).
 - **Fail-Fast Safety & Measured Plain-English Evidence:** Every step records before/after live watt deltas (auto-clamped `1.5 kW` pulse, up to `25s` settle with early instant-pass) and immediately restores your pre-test baseline on any failure or after a 45-second backend watchdog. Failed steps halt immediately with a plain-English diagnosis (*e.g. inverted battery sign or Read-Only mode*) and offer **`Stop & Fix`**, **`Retry Step`**, or **`Override & Continue`**.
 - **Persistent Ticked Scorecard & Drift Awareness:** Completed scorecards persist in `.storage/gridiq_data` and automatically show **`Hardware Changed — Re-Test Recommended`** if you later change adapters or remap control entities.

@@ -1184,6 +1184,7 @@ export function registerEvCard(shared) {
             return `<div style="font-size:11px;padding:6px 8px;border-radius:7px;${stStyle}"><strong>${escHtml(s.title)}</strong> <span style="opacity:0.85;text-transform:uppercase;">[${escHtml(st.replace(/_/g, ' '))}]</span>${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && st === 'awaiting_confirm' ? `<br/><span style="color:#84ffff;">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:#ffd54f;">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`;
           }).join('')}
           ${actionBtns}
+          <div style="display:flex;justify-content:flex-end;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:#80deea;text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>
         </div>
       `;
     }

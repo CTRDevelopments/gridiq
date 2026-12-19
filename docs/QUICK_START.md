@@ -118,5 +118,6 @@ See the exact field-by-field mapping table in **[User Guide — Section 13b](USE
 
 * 💬 **Setup Questions & Tariff Help:** [GitHub Discussions — Q&A](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a)
 * 🔌 **Request a New Zero-Touch Inverter, EV, or Charger:** [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support) *(just paste your HA entity names from Developer Tools → States!)*
+* 🔧 **Inverter & Charger Quirks / Commissioning Test Matrix:** [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 * 📖 **Full Technical Manual:** [GridIQ User Guide](USER_GUIDE.md)
 * 🐛 **Report a Bug:** [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues/new/choose)

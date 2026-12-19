@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-157%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-158%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
@@ -94,7 +94,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Guided 2-Minute Hardware Commissioning Self-Test & Persistent Scorecard:** Separate capability-aware **Test Inverter** and **Test EV Charger** runners verify live telemetry balance, Min SoC writes, `~1.5 kW` Force Charge & Export pulses, Hold/Standby, optional Off-Grid Islanding (opt-in with dual readback / human confirmation), and EV Start/Modulate/Stop — halting immediately with baseline auto-restore, a 45-second backend safety watchdog, plain-English measured wattage evidence, and automatic hardware-drift detection.
 - **Charge-Only Mode (Graduated Control Scope):** Choose **`Charge-Only (No Forced Export)`** (`select.gridiq_control_scope`) alongside **`Full Control (Charge & Export)`** — wired cleanly through the 48h DP optimizer, Overnight Target Planner, and real-time Dispatcher (so users awaiting an export MPAN or avoiding export cycling never over-charge overnight or push forced battery exports while keeping passive solar overflow active).
 - **Shadow Mode (Selectable & Auto-Enforced 7-Day Learning Guard):** Automatically keeps brand-new installs in read-only **Shadow Mode** (zero inverter writes, full 48h DP planning, Agenda & live *"would command"* previews) until **7 completed days** of weekday/weekend home usage history are learned (with an optional 2-step **Go Live Early** override for experienced users or seeded profiles), and can be toggled on/off anytime from **Controls → Master Control** or `switch.gridiq_shadow_mode`.
-- **Automated Safety Regression Suite:** Backed by **157 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **158 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 
@@ -111,6 +111,8 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 | **EV Vehicles** | **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Audi (Audi Connect)**, **Škoda (Official Škoda / MySkoda)**, **Generic EV** | Up to 2 named vehicles plus Guest detection with geofence away-veto, read-only CarData telemetry handling, and per-vehicle max amps. |
 | **Heat Pumps & DHW** | **Vaillant (eBUSd / MQTT)**, **Generic Home Assistant Heat Pump** (myVAILLANT, MelCloud, Daikin, Nibe, etc.), **Autonomous / Monitor-Only** | Built-in datasheet COP curves, optional solar immersion diverter boost, and verified readback restores. |
 | **Solar, Tariffs & Flexibility** | **Solcast Solar**, UK regional **Kraken API**, **Octopus Energy (BottlecapDave `v19.x`)**, **EDF Energy UK ([stevekirtley/HomeAssistant-EDFEnergy](https://github.com/stevekirtley/HomeAssistant-EDFEnergy))**, **Axle Energy VPP**, **Open-Meteo Archive**, Custom ToU periods | Adaptive Solcast hourly damping + Option B 3D Sky Obstruction Map, `Auto (Risk-Blended)` P50→P10 forecast, optional Agile Days 2–3 forecast, 12-Month historical weather/Agile ROI simulator, Octoplus Power Up/Down & Happy Hour auto-cap, and optional HA **Workday** holiday detection. |
+
+See the **[Hardware Setup, Capabilities & Quirks Guide](docs/HARDWARE_GUIDE.md)** for per-brand inverter app settings, firmware quirks, and the exact 2-Minute Commissioning test matrix.
 
 ---
 
@@ -177,6 +179,7 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 ## Documentation, Community & Hardware Requests
 
 - **[Quick-Start Guide (For Beginners)](docs/QUICK_START.md)** — Plain-English 10-minute walkthrough from install to 7-day read-only Shadow Mode.
+- **[Hardware Setup, Capabilities & Quirks Guide](docs/HARDWARE_GUIDE.md)** — Per-brand prerequisites, inverter app settings, firmware quirks, and exact 2-Minute Commissioning test matrix.
 - **[GridIQ User Guide](docs/USER_GUIDE.md)** — Complete setup, entity mapping, Shadow Mode, What-If & 12-Month ROI modeling assumptions, tuning, physics & load models, grid flexibility, services, and troubleshooting.
 - **[Q&A & Setup Help](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a)** — Ask installation, tariff, or tuning questions in GitHub Discussions.
 - **[Request New Inverter / EV / Charger / Heat Pump Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** — Share your hardware model and Home Assistant entity list to request a new zero-touch adapter.

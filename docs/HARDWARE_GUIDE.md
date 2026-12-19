@@ -1,0 +1,144 @@
+# GridIQ Hardware Setup, Capabilities & Quirks Guide
+
+GridIQ adapts automatically to the hardware you have — hiding controls your inverter or EV charger doesn't support and tailoring the **2-Minute Hardware Commissioning Self-Test** to match your exact setup.
+
+This guide explains **what to expect for each brand**, any **required settings in your inverter/charger app**, and **why certain test steps appear or are skipped**.
+
+> **Safety First — Starting in Read-Only / Shadow Mode:**
+> Every new GridIQ install begins in **7-Day Read-Only Shadow Mode** automatically (zero hardware writes). If your inverter integration also has its own **Read-Only Mode** (such as **Sigenergy ESS** or **LuxPower Modbus**), leave it ON while testing in Shadow Mode — then turn it OFF and click **Rediscover Inverter Entities** in GridIQ when you're ready to run the 2-Minute Hardware Test and go live.
+
+---
+
+## 1. Master Capability & 2-Minute Commissioning Test Matrix
+
+If a step below is marked **Omitted**, GridIQ intentionally leaves it out of your 2-Minute Hardware Test because your hardware does not support that mode.
+
+### Inverters & Battery Systems
+
+| Inverter Adapter | Local / No Cloud | Telemetry & Polarity | Min SoC Write | Force Charge (`~1.5 kW`) | PV-Safe Hold / Standby | Force Export (`~1.5 kW`) | Off-Grid Islanding (Opt-In) |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Victron GX (HA / MQTT)** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ *(skipped in Charge-Only)* | ✅ *(if Off-Grid Idle enabled)* |
+| **Victron Modbus TCP** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ *(skipped in Charge-Only)* | ✅ *(opt-in + user confirm if no readback)* |
+| **SolaX / Solis / Growatt / Sofar** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (RAM Mode 1 / Passive) | ✅ | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(skipped in Charge-Only)* | ❌ Omitted |
+| **Generic Home Assistant Inverter** | Depends on HA | ✅ Auto | Optional | Optional | Optional | Optional | ❌ Omitted |
+
+*Note: **Force Charge** is automatically skipped during commissioning if Battery SoC is already `≥ 92%`. **Force Export** is automatically skipped if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`.*
+
+### EV Chargers
+
+| EV Charger Adapter | Plug & Telemetry Check | Start Charge Pulse | Current Modulation (`+2A`) | Stop / Pause Charge |
+|---|:---:|:---:|:---:|:---:|
+| **Victron EV Charging Station** | ✅ Auto | ✅ Auto (`6A`) | ✅ Auto (`+2A` step) | ✅ Auto |
+| **Ohme (Home Pro / Home / Go / ePod)** | ✅ Auto *(Core `ohme`)* | ✅ (`Max charge` + confirm fallback) | ❌ Omitted *(fixed-rate wallbox)* | ✅ (`Paused` + confirm fallback) |
+| **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
+| **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |
+
+---
+
+## 2. Inverter Setup Prerequisites & Hardware Quirks
+
+### 2.1 Victron GX (`victron_gx` / `victron_mqtt`) & Direct Modbus TCP
+* **Required Setup:** Enable **MQTT** or **Modbus TCP** in your Cerbo GX / Venus OS settings (**Settings → Services**), and ensure ESS mode is **Optimized (with or without BatteryLife)**.
+* **Grid Setpoint Includes House Load:** Victron's ESS Grid Setpoint controls *total grid flow*, not battery flow alone. During the 2-Minute Force Charge test, GridIQ automatically adds live house load to the `1.5 kW` pulse and intentionally leaves `ESS Minimum SoC` untouched so Victron's full-power **Active SoC Recharge** never triggers unexpectedly.
+* **5% Minimum SoC Snapping:** Victron ESS snaps `Minimum SoC` in `5%` increments (`10%, 15%, 20%...`); GridIQ handles this natively.
+* **Off-Grid Islanding Safety Rails (Victron Only):** Only included in commissioning if **Off-Grid Idle Mode** is enabled. GridIQ pauses to ask your permission before opening the AC-in relay, blocks the test if live house load `> 3.0 kW` or `SoC < 25%`, and falls back to a **Yes, Confirmed / Did Not Work** prompt if no switch-position readback sensor is mapped (common on Direct Modbus TCP).
+
+---
+
+### 2.2 SolaX / Solis / Growatt / Sofar (`solax_modbus`)
+* **Recommended Integration:** [`wills106/homeassistant-solax-modbus`](https://github.com/wills106/homeassistant-solax-modbus) (local Modbus TCP / RS485).
+* **Zero EEPROM Wear:** GridIQ automatically prefers **Mode 1 Remote Control (RAM)** on SolaX/Solis/Growatt or **Passive Mode** on Sofar — only falling back to Work Mode selects if neither is exposed.
+* **Sign Polarity:** Some Gen3/Gen4 firmware builds report grid power inverted (`+` export). If the Telemetry & Polarity check flags an energy balance mismatch, flip **Invert Grid Power Sign** under **Configure → Inverter, Battery & Grid**.
+
+---
+
+### 2.3 GoodWe (`goodwe` — Built-In HA & Experimental EMS)
+* **Supported Integrations:** Works zero-touch with both the **built-in Home Assistant GoodWe integration** (Operation / Eco Mode) and **`mletenay/home-assistant-goodwe-inverter`** (Experimental EMS Mode, direct Watts).
+* **Inverted Depth of Discharge (DoD) Handled Automatically:** GoodWe exposes `Depth of Discharge (on-grid)` (`DoD = 100 − Min SoC`). GridIQ converts DoD ↔ Min SoC transparently on read, write, and restore (so a `20%` GridIQ reserve writes `80%` DoD).
+* **Operation Mode Clash Guard:** When Experimental EMS Mode is active, GridIQ keeps `inverter_operation_mode = general` automatically so EMS and Eco modes never fight each other.
+* **Daylight PV Safety & Flash Protection:** Uses `charge_pv` / `buy_power` during daylight (`PV ≥ 0.3 kW`) and `discharge_pv` / `sell_power` for export so rooftop PV is never curtailed, with a `100 W` write deadband to protect GoodWe flash memory.
+
+---
+
+### 2.4 Sigenergy SigenStor (`sigen` — Local Modbus TCP)
+* **Recommended Integration:** **[Sigenergy ESS (`TypQxQ/Sigenergy-Local-Modbus`)](https://github.com/TypQxQ/Sigenergy-Local-Modbus)** (available directly in **Settings → Marketplace** on HA `2026.11+` or HACS on HA `2026.10`).
+* **Required Inverter Settings:**
+  1. Reserve a static IP address for your SigenStor in your router.
+  2. In the **Sigenergy / mySigen app**, open **Settings → System Settings → Modbus TCP Server Settings** and tick **Enable** (default port `502`, plant ID `247`).
+* **Read-Only Mode → Going Live:** `sigen` starts in **Read-Only Mode** by default (perfect for GridIQ's 7-day Shadow Mode trial!). When ready to test or go live:
+  1. Open **Settings → Devices & Services → Sigenergy ESS → Configure → Device settings** and disable **Read-Only Mode**.
+  2. Enable the Remote EMS control entities (`switch.sigen_plant_remote_ems_*`, `select.sigen_plant_remote_ems_control_mode`, and charge/discharge limit numbers) in Home Assistant if disabled.
+  3. Open **GridIQ → Configure → Inverter, Battery & Grid**, tick **Rediscover Inverter Entities**, and save.
+* **Built-In SigenStor Firmware Guards:**
+  * **Remote EMS Handshake:** Turns Remote EMS ON first and waits through the brief transient `unavailable` window on `remote_ems_control_mode` before writing modes.
+  * **No `100%` Discharge Cutoff Forced-Import Bug:** On SigenStor firmware, setting `discharge_cut_off_state_of_charge = 100%` triggers full-rate forced grid charging. For `HOLD_BATTERY`, GridIQ switches to `Maximum Self Consumption` and sets `ess_max_discharging_limit = 0 kW` instead (never writing `> 95%` discharge cutoff) and automatically restores rated discharge power on `SELF_USE`.
+  * **Daylight PV-First vs. Night Grid/ESS-First:** Picks `Command Charging/Discharging (PV First)` during daylight and `Grid First` / `ESS First` at night.
+  * **`0xFFFFFFFF` Sentinel Filtering:** Filters Sigenergy's `4,294,967.295 kW` unset-register sentinel cleanly on read and restore.
+
+---
+
+### 2.5 SolarEdge (`solaredge_modbus_multi` & `solaredge_modbus` — Local Only, No Cloud)
+* **Recommended Integration:** **[SolarEdge Modbus Multi (`WillCodeForCats/solaredge-modbus-multi`)](https://github.com/WillCodeForCats/solaredge-modbus-multi)** (preferred) or **`binsentsu/home-assistant-solaredge-modbus`**.
+  * *Why no Cloud?* GridIQ deliberately excludes the official SolarEdge Cloud integration (`solaredge`) because it is slow, rate-limited, and cannot safely drive active battery dispatch.
+* **Required Inverter & Integration Settings:**
+  1. Enable **Modbus TCP** locally on your SolarEdge inverter (port `1502`, or `502` on older LCD units) via SetApp and reserve a static IP.
+  2. **Important (`solaredge_modbus_multi`):** Storage controls are **disabled by default**. Open **SolarEdge Modbus Multi → Configure** and enable **Power Control Options** (Storage Control), then click **Rediscover Inverter Entities** in GridIQ.
+  3. **Disable SolarEdge ONE / Utility Grid Services:** If your inverter is enrolled in SolarEdge ONE optimization or a utility VPP program, SolarEdge's cloud will periodically revert `Storage Control Mode` from `Remote Control` back to `Maximize Self Consumption`. GridIQ's **Conflict Monitor** will alert you immediately if this occurs.
+* **Built-In SolarEdge Quirks Handled Automatically:**
+  * **Zero-YAML Telemetry:** Automatically compensates DC-coupled `i1_dc_power` (`PV = max(0, i1_dc_power + b1_dc_power)`), sets **Invert Grid Power Sign = ON** for SolarEdge's `+export / -import` meter (`m1_ac_power`), and derives whole-home consumption automatically.
+  * **1-Hour Fail-Safe Timeout Keepalive:** Keeps `storage_default_mode = Maximize Self Consumption` and refreshes `storage_command_mode` + `storage_command_timeout = 3600s` on every 5-minute dispatch tick — so if Home Assistant ever goes offline, the inverter safely returns to self-consumption on its own after 1 hour.
+  * **PV-Safe Hold:** Uses **`Charge from Solar Power Only`** / **`Charge from PV first`** (never `Off`) so rooftop solar continues charging the battery while discharge is frozen.
+
+---
+
+### 2.6 LuxPower (`luxpower` / `luxpower_modbus` / `eg4_web_monitor` — Local Only, No Cloud)
+* **Recommended Integration:** **[LuxPower Inverter (Modbus) (`ant0nkr/luxpower-ha-integration`)](https://github.com/ant0nkr/luxpower-ha-integration)** (available in **Settings → Marketplace** on HA `2026.11+` and default HACS). Also auto-discovers **`LuxPython_DEV` / `LuxPower-Advanced`**, **`luxpower_sna`**, and local **`eg4_web_monitor`** under one single **LuxPower — Local Modbus TCP (Zero-Touch, No Cloud)** setup option.
+* **Required Setup:** Reserve a static IP for your LuxPower WiFi data-logging dongle (TCP port `8000`) on the same LAN as Home Assistant.
+* **Read-Only Mode → Going Live (`ant0nkr` Important Note):**
+  * When `Read-Only Mode = true`, `ant0nkr` creates control registers as read-only `sensor.*` entities.
+  * When you turn `Read-Only Mode = false`, Home Assistant replaces them with writable `switch.*`, `number.*`, and `time.*` entities. After disabling Read-Only Mode, open **GridIQ → Configure → Inverter, Battery & Grid**, tick **Rediscover Inverter Entities**, and save so GridIQ binds the new writable controls.
+* **Built-In LuxPower Quirks Handled Automatically:**
+  * **Automatic Slot 1 (`00:00–23:59`) Management:** LuxPower's `AC Charge` and `Forced Discharge` switches only fire while the inverter clock is inside an active time slot. GridIQ snapshots your original Slot 1 `time.*` entities, opens Slot 1 to `00:00–23:59` only when not already open (zero unnecessary EEPROM writes), and restores your original Slot 1 schedule cleanly on Stop / Safe-Park. *(If you leave the `time.*` fields blank, set Slot 1 to `00:00–23:59` once in the LuxPower app.)*
+  * **BMS Min Cell Temp Priority:** Avoids the constant `2 °C` dummy reading on unwired external temp probes by strictly preferring CAN-bus **BMS Min Cell Temperature** (register `104`).
+  * **Split & Signed Telemetry + Automatic Unit Scaling:** Works with both single signed sensors and split unsigned Grid Import/Export & Battery Charge/Discharge sensors with zero template YAML, and auto-scales `kW` targets to native `kW`, `W`, `%`, or DC `A` limits.
+  * **PV-Safe Hold:** Turns `AC Charge` and `Forced Discharge` OFF and sets discharge power/current limit to `0` (restoring rated max when returning to `SELF_USE`) so solar keeps charging the battery.
+
+---
+
+### 2.7 Generic Home Assistant Inverter
+* Works immediately in **Shadow Mode** or **Advisory** mode with any inverter brand already in Home Assistant (GivEnergy, FoxESS, Sunsynk, Huawei, Fronius, etc.) using your 5 core telemetry sensors (or split Grid Import/Export sensors).
+* Optional writable controls (`work_mode` select, `min_soc` number, charge/discharge limit numbers, force charge/discharge switches) let GridIQ control almost any inverter while you wait for a dedicated zero-touch adapter.
+
+---
+
+## 3. EV Charger & Vehicle Quirks
+
+### 3.1 Ohme EV Chargers (`ohme` — Official Core HA Integration)
+* **Setup:** Add the built-in **Ohme** integration under **Settings → Devices & Services → Add Integration → Ohme** (no HACS repo needed).
+* **No Current Modulation:** Ohme does not expose live amp stepping to Home Assistant, so **Current Modulation (`+2A`)** is intentionally omitted from **Test EV Charger**.
+* **`Unavailable` Charge Mode When Unplugged:** Core Ohme marks `select.*_charge_mode` as `unavailable` whenever no car is plugged in — this is normal. Plug a car in before running **Test EV Charger**.
+* **Supplier Smart-Managed Compatibility (e.g. Intelligent Octopus Go):** GridIQ uses `Max charge` / `Paused` for GridIQ-managed vehicles and leaves Ohme on **`Smart charge`** whenever a vehicle is set to **Supplier Smart-Managed** mode. Because Ohme is cloud-polled, **Test EV Charger** offers a **Yes, Confirmed / Did Not Work** prompt if the power sensor takes longer than 20 seconds to refresh.
+
+### 3.2 Victron EV Charging Station (`victron_gx` / `victron_mqtt`)
+* **Disable Hardware AutoStart:** In VictronConnect or the EVCS web portal (**Charging settings**), set **EV Charger autostart** to **Disabled** so the wallbox waits for GridIQ's start command instead of immediately charging on plug-in.
+* **Touchscreen Lock (Modbus Reg 5050):** Optionally map your Modbus Hub + EVCS Slave ID to lock/unlock the physical touchscreen directly from `custom:gridiq-ev-card`.
+
+### 3.3 Zero-Touch EV Vehicles
+* **Tesla (`tesla_custom` / Fleet / Tessie), Porsche (`porscheconnect`), MINI / BMW (`bmw_connected_drive` / CarData), Audi (`audiconnect`), Škoda (Official Core `skoda` & `myskoda`):** Auto-discovered for SoC, plug status, home geofence, and optional wake/refresh buttons. Note that some vehicles sleep overnight and only refresh SoC after plug-in or a wake pulse.
+
+---
+
+## 4. Going Live Checklist (From Read-Only / Shadow Mode)
+
+1. **Check Telemetry & Polarity First:** Verify live Solar, Grid, Battery, and Home watts on the **Live** tab match your inverter app.
+2. **Disable Integration Read-Only Mode (Sigenergy / LuxPower) or Enable Power Control (SolarEdge):** Then run **GridIQ → Configure → Inverter, Battery & Grid → Rediscover Inverter Entities**.
+3. **Run the 2-Minute Hardware Test:** Open **Controls → Hardware Commissioning & Scorecard** (or the **Shadow Mode banner**) and click **Test Inverter (2 min)** — watch each step highlight green live with measured watt deltas.
+4. **Choose Your Control Scope:** Unlock **Go Live (Charge-Only)** if you are awaiting an export MPAN or prefer no forced battery exports, or **Go Live (Full)** for full arbitrage optimization.
+
+---
+
+Don't see your inverter, charger, or car listed? Share your Home Assistant entity list from **Developer Tools → States** in **[GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** to request a zero-touch adapter!

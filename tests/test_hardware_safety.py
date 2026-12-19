@@ -8417,3 +8417,30 @@ def test_luxpower_config_flow_conflict_monitor_and_docs_wiring() -> None:
     assert "LuxPower Local Modbus" in (root_dir / "README.md").read_text(encoding="utf-8")
     assert "LuxPower Local Modbus" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     assert "LuxPower" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+
+def test_hardware_guide_doc_cross_links_and_commissioning_ui_link() -> None:
+    """Verify docs/HARDWARE_GUIDE.md covers all zero-touch brands & commissioning matrix, is cross-linked, and appears in Commissioning UI."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    hw_fp = root_dir / "docs" / "HARDWARE_GUIDE.md"
+    assert hw_fp.exists()
+    hw_txt = hw_fp.read_text(encoding="utf-8")
+
+    for expected_brand in (
+        "Victron GX",
+        "SolaX",
+        "GoodWe",
+        "Sigenergy SigenStor",
+        "SolarEdge",
+        "LuxPower",
+        "Ohme",
+        "2-Minute Commissioning Test Matrix",
+    ):
+        assert expected_brand in hw_txt, f"Missing {expected_brand} in docs/HARDWARE_GUIDE.md"
+
+    assert "docs/HARDWARE_GUIDE.md" in (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "HARDWARE_GUIDE.md" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "HARDWARE_GUIDE.md" in (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+    assert "docs/HARDWARE_GUIDE.md" in (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "docs/HARDWARE_GUIDE.md" in (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")

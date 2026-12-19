@@ -1395,6 +1395,11 @@ export function registerEnergyCard(shared) {
       .cm-btn.green { border-color: rgba(105, 240, 174, 0.5); background: rgba(105, 240, 174, 0.16); color: #69f0ae; }
       .cm-btn.warn { border-color: rgba(255, 213, 79, 0.5); background: rgba(255, 213, 79, 0.16); color: #ffd54f; }
       .cm-btn.red { border-color: rgba(255, 138, 128, 0.5); background: rgba(255, 138, 128, 0.16); color: #ff8a80; }
+      .cm-guide-link {
+        display: inline-flex; align-items: center; gap: 4px; margin-top: 8px;
+        font-size: 11px; font-weight: 600; color: #80deea; text-decoration: none; opacity: 0.9;
+      }
+      .cm-guide-link:hover { text-decoration: underline; opacity: 1; }
 
       /* Shadow Mode (Read-Only Learning & Paper-Trading) Banner */
       .sh-banner {
@@ -6704,6 +6709,7 @@ export function registerEnergyCard(shared) {
         ${stepsHtml}
         ${interactiveBtns}
         ${chargeOnlyBridge}
+        <div style="margin-top:8px;display:flex;justify-content:flex-end;"><a class="cm-guide-link" href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md" target="_blank" rel="noopener noreferrer">📖 Hardware Setup &amp; Quirks Guide ↗</a></div>
       `;
     }
 
