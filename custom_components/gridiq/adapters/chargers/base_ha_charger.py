@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from typing import Any
@@ -332,7 +333,7 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
         return clamped
 
     async def _async_ensure_manual_mode(
-        self, hass: HomeAssistant, config: dict[str, Any]
+        self, hass: HomeAssistant, config: dict[str, Any], *, settle_s: float = 0.0
     ) -> bool:
         """Switch charger mode select to Manual when GridIQ is actively steering."""
         mode_eid = config.get(CONF_EV_MODE_ENTITY)
@@ -361,6 +362,8 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
                 {"entity_id": mode_eid, "option": target_opt},
                 blocking=True,
             )
+            if settle_s > 0.0:
+                await asyncio.sleep(settle_s)
             return True
         except Exception as err:
             _LOGGER.warning(
@@ -422,16 +425,21 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
             return False, False, False
 
     async def _async_set_charge_switch(
-        self, hass: HomeAssistant, config: dict[str, Any], should_charge: bool
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        should_charge: bool,
+        *,
+        force_write: bool = False,
     ) -> tuple[bool, bool]:
-        """Turn EV charger start/stop switch ON or OFF idempotently. Returns (ok, changed)."""
+        """Turn EV charger start/stop switch ON or OFF (force_write bypasses cached HA state)."""
         sw_eid = config.get(CONF_EV_CHARGE_SWITCH_ENTITY)
         if not sw_eid:
             return False, False
 
         st = hass.states.get(sw_eid)
         cur_on = bool(st is not None and str(st.state).strip().lower() == "on")
-        if st is not None and cur_on == should_charge:
+        if not force_write and st is not None and cur_on == should_charge:
             return True, False
 
         domain = sw_eid.split(".", 1)[0]
@@ -487,10 +495,14 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
             )
 
         if intent.manage_mode_manual:
-            await self._async_ensure_manual_mode(hass, config)
+            await self._async_ensure_manual_mode(
+                hass, config, settle_s=1.5 if intent.bypass_cooldown else 0.0
+            )
 
         if intent.intent == ChargerIntentType.STOP:
-            ok, changed = await self._async_set_charge_switch(hass, config, False)
+            ok, changed = await self._async_set_charge_switch(
+                hass, config, False, force_write=intent.force_switch_write
+            )
             if not ok and not config.get(CONF_EV_CHARGE_SWITCH_ENTITY):
                 return DispatchOutcome(
                     applied=False,
@@ -517,10 +529,15 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
                 CONF_EV_CURRENT_LIMIT_ENTITY
             ):
                 curr_ok, _, cooldown_skipped = await self._async_set_current_amps(
-                    hass, config, intent.target_amps, bypass_cooldown=was_off
+                    hass,
+                    config,
+                    intent.target_amps,
+                    bypass_cooldown=bool(was_off or intent.bypass_cooldown),
                 )
 
-            sw_ok, _ = await self._async_set_charge_switch(hass, config, True)
+            sw_ok, _ = await self._async_set_charge_switch(
+                hass, config, True, force_write=intent.force_switch_write
+            )
             applied = sw_ok or curr_ok
             return DispatchOutcome(
                 applied=applied,
@@ -539,7 +556,7 @@ class BaseHAChargerAdapter(BaseChargerAdapter):
 
         if intent.intent == ChargerIntentType.SET_CURRENT:
             ok, changed, cooldown_skipped = await self._async_set_current_amps(
-                hass, config, intent.target_amps, bypass_cooldown=False
+                hass, config, intent.target_amps, bypass_cooldown=intent.bypass_cooldown
             )
             return DispatchOutcome(
                 applied=ok,

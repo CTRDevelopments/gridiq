@@ -10039,3 +10039,221 @@ def test_phase_assist_detect_inverter_model_hint_reads_device_registry_safely(
     hint = detect_inverter_model_hint(fake_hass, {CONF_BATTERY_SOC: "sensor.batt_soc"})
     assert "MultiPlus-II 48/10000" in hint
     assert detect_inverter_model_hint(fake_hass, {}) == ""
+
+
+# =============================================================================
+# 42. V0.8.0-BETA.35: POWER-CONFIRMED EV HANDSHAKE, PHASEASSIST SYNC & PILL FIX
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_power_confirmed_ev_handshake_waits_for_tesla_wake_forces_switch_and_restores_amps(
+    fake_hass: Any,
+) -> None:
+    """Hardened handshake bypasses cooldown, forces switch ON even if cached ON, waits for >=0.3kW flow, holds, then stops & restores."""
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_plugin_handshake
+
+    # Switch ALREADY cached "on" in HA (previously caused no-op!) and power starts at 0 W (sleeping Tesla)
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "on")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+        },
+    )
+
+    poll_count = {"n": 0}
+    orig_get = fake_hass.states.get
+
+    def _wake_after_two_polls(eid: str) -> Any:
+        if eid == "sensor.ev_power":
+            poll_count["n"] += 1
+            if poll_count["n"] >= 3:
+                fake_hass.states.set("sensor.ev_power", "4100", {"unit_of_measurement": "W"})
+        return orig_get(eid)
+
+    fake_hass.states.get = _wake_after_two_polls  # type: ignore[method-assign]
+
+    await async_run_plugin_handshake(
+        coord,
+        low_amps=6,
+        restore_amps=32,
+        supports_current_modulation=True,
+        wake_timeout_s=2.0,
+        hold_s=0.05,
+        poll_interval_s=0.02,
+    )
+
+    # Forced switch.turn_on (even though cached "on"), set 6A, waited for 4.1 kW, then turn_off & restore 32A!
+    assert ("number", "set_value", {"entity_id": "number.ev_amps", "value": 6.0}) in fake_hass.services.calls
+    assert ("switch", "turn_on", {"entity_id": "switch.ev_charge"}) in fake_hass.services.calls
+    assert ("switch", "turn_off", {"entity_id": "switch.ev_charge"}) in fake_hass.services.calls
+    assert fake_hass.services.calls[-1] == ("number", "set_value", {"entity_id": "number.ev_amps", "value": 32.0})
+    assert coord._ev_runtime["plugin_handshake_result"].startswith("confirmed_power")
+
+
+@pytest.mark.asyncio
+async def test_supplier_smart_ev_handshake_runs_even_when_local_soc_exceeds_gridiq_slider(
+    fake_hass: Any,
+) -> None:
+    """Stale or higher vehicle SoC vs GridIQ's local target slider must NOT block a supplier-smart (IOG) plug-in handshake."""
+    from custom_components.gridiq.const import (
+        CONF_EV1_CONTROL,
+        CONF_EV1_MAX_AMPS,
+        CONF_EV1_NAME,
+        CONF_EV1_PLUGGED_ENTITY,
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_SMART_SLOT_SENSOR,
+        EV_BACKEND_VICTRON_GX,
+        EV_CONTROL_SUPPLIER_SMART,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "off")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set("binary_sensor.tesla_plugged", "on")
+    fake_hass.states.set("sensor.tesla_soc", "85")  # Above GridIQ default 80% slider!
+    fake_hass.states.set("binary_sensor.iog_slot", "off")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_EV1_NAME: "Tesla",
+            CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+            CONF_EV1_MAX_AMPS: 32,
+            CONF_EV1_PLUGGED_ENTITY: "binary_sensor.tesla_plugged",
+            CONF_EV1_SOC_ENTITY: "sensor.tesla_soc",
+        },
+    )
+    coord.controls["ev1_target_soc"] = 80.0
+
+    attrs = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    # Clean up spawned background task cleanly
+    hs_task = coord._ev_runtime.get("plugin_handshake_task")
+    if hs_task is not None:
+        if hasattr(hs_task, "cancel"):
+            hs_task.cancel()
+        elif hasattr(hs_task, "close"):
+            hs_task.close()
+    assert attrs["plugin_handshake_done"] is True
+    assert attrs["plugin_handshake_in_progress"] is True
+
+
+@pytest.mark.asyncio
+async def test_phase_assist_options_flow_edits_sync_to_number_entities_and_override_stale_restore(
+    fake_hass: Any,
+) -> None:
+    """Saving 80A / 95% / 8kW in Options Flow syncs into GridIQNumber entities even when old 0A/90%/7kW were persisted."""
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_OFFGRID_LIMIT_KW,
+        CONF_INVERTER_PASSTHROUGH_AMPS,
+        CONF_MAIN_FUSE_AMPS,
+        CONF_PHASE_ASSIST_MARGIN_PCT,
+    )
+    from custom_components.gridiq.number import NUMBERS, GridIQNumber
+
+    # Simulate user had previously persisted defaults (0A / 90% / 7kW) in GridIQStorage,
+    # then saved 80A / 95% / 8kW in Options Flow and HA reloaded the entry!
+    from custom_components.gridiq.coordinator import GridIQCoordinator
+    from custom_components.gridiq.storage import GridIQStorage
+    from types import SimpleNamespace
+
+    storage = GridIQStorage(fake_hass)
+    storage.set_persisted_control("main_fuse_amps", 0.0)
+    storage.set_persisted_control("phase_assist_margin_pct", 90.0)
+    storage.set_persisted_control("inverter_offgrid_limit_kw", 7.0)
+
+    entry = SimpleNamespace(
+        entry_id="entry_sync",
+        data={},
+        options={
+            CONF_MAIN_FUSE_AMPS: 80.0,
+            CONF_PHASE_ASSIST_MARGIN_PCT: 95.0,
+            CONF_INVERTER_PASSTHROUGH_AMPS: 0.0,
+            CONF_INVERTER_OFFGRID_LIMIT_KW: 8.0,
+        },
+    )
+    coord = GridIQCoordinator(fake_hass, entry, storage)
+    assert coord.controls["main_fuse_amps"] == 80.0
+    assert coord.controls["phase_assist_margin_pct"] == 95.0
+    assert coord.controls["inverter_offgrid_limit_kw"] == 8.0
+
+    # When GridIQNumber restores via async_added_to_hass(), it MUST keep 80 / 95 / 8 (never revert to 0 / 90 / 7)!
+    num_map = {d.key: d for d in NUMBERS}
+    for key, expected in (
+        ("main_fuse_amps", 80.0),
+        ("phase_assist_margin_pct", 95.0),
+        ("inverter_offgrid_limit_kw", 8.0),
+    ):
+        ent = GridIQNumber(coord, num_map[key])
+        ent.hass = fake_hass
+        await ent.async_added_to_hass()
+        assert ent.native_value == expected
+        assert coord.controls[key] == expected
+
+
+def test_phase_assist_card_slider_edit_persists_across_restart_when_options_unchanged(
+    fake_hass: Any,
+) -> None:
+    """After Options Flow synced 80A, dragging the card slider to 100A persists across restarts until Options Flow changes again."""
+    from types import SimpleNamespace
+    from custom_components.gridiq.const import CONF_MAIN_FUSE_AMPS
+    from custom_components.gridiq.coordinator import GridIQCoordinator
+    from custom_components.gridiq.storage import GridIQStorage
+
+    storage = GridIQStorage(fake_hass)
+    entry = SimpleNamespace(entry_id="entry_slider", data={}, options={CONF_MAIN_FUSE_AMPS: 80.0})
+
+    # Boot 1: Options Flow 80A syncs cleanly
+    c1 = GridIQCoordinator(fake_hass, entry, storage)
+    assert storage.get_persisted_control("main_fuse_amps") == 80.0
+
+    # User drags card slider to 100A
+    storage.set_persisted_control("main_fuse_amps", 100.0)
+
+    # Boot 2 (normal HA restart, entry.options still 80A): card slider value 100A is preserved!
+    c2 = GridIQCoordinator(fake_hass, entry, storage)
+    assert storage.get_persisted_control("main_fuse_amps") == 100.0
+
+    # Boot 3 (user edits Options Flow to 60A): new Options Flow value 60A propagates cleanly!
+    entry_edited = SimpleNamespace(entry_id="entry_slider", data={}, options={CONF_MAIN_FUSE_AMPS: 60.0})
+    c3 = GridIQCoordinator(fake_hass, entry_edited, storage)
+    assert storage.get_persisted_control("main_fuse_amps") == 60.0
+
+
+def test_hardware_commissioning_pill_shows_full_ev_verification_label_without_truncation() -> None:
+    """Verify gridiq-energy-card.js renders full EV verification badge (e.g. '✓ EV Charger Verified (4/4)') instead of bare 'EV ✓'."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "· EV ${evCard.overall === 'verified' ? '✓' : '✕'}" not in ge_txt
+    assert "evBadge.startsWith('EV') ? evBadge : `EV ${evBadge}`" in ge_txt
+    assert "white-space: normal;" in ge_txt

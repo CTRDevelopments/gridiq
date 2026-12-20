@@ -2500,7 +2500,23 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         self._offpeak_windows: list[dict[str, Any]] | None = None
 
     def _current_config(self) -> dict[str, Any]:
-        return {**self.config_entry.data, **self.config_entry.options, **self._updated}
+        merged = {**self.config_entry.data, **self.config_entry.options}
+        # Mirror live dashboard PhaseAssist slider values into Options Flow defaults when not yet edited here
+        hass = getattr(self, "hass", None)
+        if hass is not None:
+            coord = (hass.data.get(DOMAIN) or {}).get(self.config_entry.entry_id)
+            controls = getattr(coord, "controls", None)
+            if isinstance(controls, dict):
+                for ctrl_k, conf_k in (
+                    ("main_fuse_amps", CONF_MAIN_FUSE_AMPS),
+                    ("phase_assist_margin_pct", CONF_PHASE_ASSIST_MARGIN_PCT),
+                    ("inverter_passthrough_amps", CONF_INVERTER_PASSTHROUGH_AMPS),
+                    ("inverter_offgrid_limit_kw", CONF_INVERTER_OFFGRID_LIMIT_KW),
+                ):
+                    if ctrl_k in controls and controls[ctrl_k] is not None:
+                        merged[conf_k] = float(controls[ctrl_k])
+        merged.update(self._updated)
+        return merged
 
     def _ensure_offpeak_loaded(self) -> list[dict[str, Any]]:
         if self._offpeak_windows is None:

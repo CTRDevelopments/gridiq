@@ -2291,6 +2291,9 @@ export function registerEnergyCard(shared) {
           background: rgba(255, 255, 255, 0.055);
           border: 1px solid rgba(255, 255, 255, 0.09);
           color: rgba(255, 255, 255, 0.72);
+          white-space: normal;
+          line-height: 1.35;
+          text-align: left;
         }
         .ctrl-acc-summary.warn {
           background: rgba(255, 82, 82, 0.16);
@@ -6657,7 +6660,20 @@ export function registerEnergyCard(shared) {
         }
       }
       if (evCard && !isLiveSess) {
-        pillTxt += ` · EV ${evCard.overall === 'verified' ? '✓' : '✕'}`;
+        let evPart;
+        if (evCard.drift_detected) {
+          evPart = `⚠ EV ${evCard.drift_note || 'Hardware Changed'}`;
+        } else {
+          const evIco = evCard.overall === 'verified' ? '✓ ' : (evCard.overall === 'failed' ? '✕ ' : '');
+          const evBadge = String(evCard.badge || (evCard.overall === 'verified' ? 'Charger Verified' : 'Tested'));
+          evPart = `${evIco}${evBadge.startsWith('EV') ? evBadge : `EV ${evBadge}`}`;
+        }
+        pillTxt = invCard ? `${pillTxt} · ${evPart}` : evPart;
+        if (evCard.drift_detected || evCard.overall === 'failed') {
+          pillCls = 'warn';
+        } else if (!invCard && evCard.overall === 'verified') {
+          pillCls = 'ok';
+        }
       }
       return { cm, invCard, evCard, sess, isLiveSess, pillTxt, pillCls };
     }

@@ -170,6 +170,8 @@ def _default_data() -> dict[str, Any]:
         "dispatch_state": _default_dispatch_state(),
         # Persisted dashboard control values (numbers, switches, selects) immune to HA restore resets
         "persisted_controls": {},
+        # Snapshot of config-backed control values last synced from Options Flow so edits propagate cleanly
+        "synced_config_controls": {},
         # Persisted original hardware settings captured before GridIQ's first write
         "hardware_baselines": {
             "inverter": _default_inverter_baseline(),
@@ -301,6 +303,20 @@ class GridIQStorage:
     def set_persisted_control(self, key: str, value: Any) -> None:
         """Store a single control value in memory (call async_save to flush)."""
         self.get_persisted_controls()[key] = value
+
+    def get_synced_config_controls(self) -> dict[str, Any]:
+        """Return last Options Flow values synced into persisted dashboard controls."""
+        raw = self.data.get("synced_config_controls")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["synced_config_controls"] = raw
+        return raw
+
+    def get_synced_config_control(self, key: str, default: Any = None) -> Any:
+        return self.get_synced_config_controls().get(key, default)
+
+    def set_synced_config_control(self, key: str, value: Any) -> None:
+        self.get_synced_config_controls()[key] = value
 
     def get_dispatch_state(self) -> dict[str, Any]:
         """Return persisted dispatcher operating mode and kill-switch park state."""

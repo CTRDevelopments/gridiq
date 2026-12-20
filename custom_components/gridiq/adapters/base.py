@@ -269,6 +269,8 @@ class ChargerIntent:
     target_amps: int = 0
     display_enabled: bool | None = None
     manage_mode_manual: bool = True
+    bypass_cooldown: bool = False
+    force_switch_write: bool = False
     reason: str = ""
 
 

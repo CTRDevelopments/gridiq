@@ -257,6 +257,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._soc_cold_start_sync_pending: bool = False
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
 
+        # Sync PhaseAssist settings saved in Config/Options Flow into persisted dashboard controls
+        # whenever Options Flow holds a new value (prevents HA RestoreEntity from clobbering Options Flow).
+        self._sync_config_backed_controls()
+
         # Restore persisted Stop / Safe Park state so restarts never overwrite manual overrides
         persisted_dispatch = self.storage.get_dispatch_state()
         self._kill_switch_parked: bool = bool(
@@ -620,6 +624,28 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # Warn-only adapter conflict & one-way write-verification monitor
         self.conflict_monitor = AdapterConflictMonitor(self)
+
+    def _sync_config_backed_controls(self) -> None:
+        """Propagate Options Flow edits for PhaseAssist numbers into persisted_controls cleanly."""
+        raw_cfg = {**self.entry.data, **self.entry.options}
+        keys = (
+            ("main_fuse_amps", CONF_MAIN_FUSE_AMPS),
+            ("phase_assist_margin_pct", CONF_PHASE_ASSIST_MARGIN_PCT),
+            ("inverter_passthrough_amps", CONF_INVERTER_PASSTHROUGH_AMPS),
+            ("inverter_offgrid_limit_kw", CONF_INVERTER_OFFGRID_LIMIT_KW),
+        )
+        for ctrl_key, conf_key in keys:
+            if conf_key not in raw_cfg or raw_cfg[conf_key] is None:
+                continue
+            try:
+                cfg_val = float(raw_cfg[conf_key])
+            except (TypeError, ValueError):
+                continue
+            last_synced = self.storage.get_synced_config_control(ctrl_key)
+            if last_synced is None or abs(float(last_synced) - cfg_val) > 1e-6:
+                self.storage.set_persisted_control(ctrl_key, cfg_val)
+                self.storage.set_synced_config_control(ctrl_key, cfg_val)
+                self._controls_migration_dirty = True
 
     @property
     def config(self) -> dict[str, Any]:
