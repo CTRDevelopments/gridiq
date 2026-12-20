@@ -176,7 +176,23 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 
 ---
 
-## 5. Going Live Checklist (From Read-Only / Shadow Mode)
+## 5. Whole-Home Main Fuse "Power Guard" (Single-Phase & 3-Phase)
+
+> **Software Coordination Only — Not Certified Electrical Protection:** GridIQ Power Guard is a soft peak-shaving layer (1–5 s polling cadence) that coordinates battery charging, EV amps, and discharge assist. It **never** replaces certified hardware protection (DNO cut-out fuses, consumer-unit RCBOs, certified EV charger CT clamp curtailment, or inverter hardware AC input limits).
+
+GridIQ separates three physically distinct electrical limits in a 100% brand-agnostic engine (`engines/power_guard.py`):
+
+1. **House Main Fuse Rating (Per Phase — Universal):** Set your DNO fuse rating (`60 A`, `80 A`, `100 A`, or custom `5–200 A`; `0 = Off`) and Soft Shave Margin (default `90%`). Watches grid-meter import (`CONF_GRID_POWER` on 1P; `max(L1, L2, L3)` on 3P) and backs out grid-funded battery charging (excluding DC solar) so battery charging never oscillates against itself:
+   * **Tier 1 — Smooth Battery Charge Throttling:** Caps AC battery charging to tightest-phase headroom scaled by the inverter's phase count (`N_inv = 1` or `3`), with a universal `< 0.4 kW` pause floor (never emitting `FORCE_CHARGE(0.0 kW)` to inverters that treat `0` as unthrottled) and a 45-second Flash/EEPROM-safe ramp-up cooldown.
+   * **Tier 2 — Coordinated EV Throttling:** Feeds exact remaining per-phase fuse and pass-through headroom into `ev_engine.py` to modulate EV amps smoothly in sync with the battery.
+   * **Tier 3 — Active Battery Peak Shaving:** If non-battery load still exceeds the soft ceiling with SoC above hardware reserve, releases `HOLD_BATTERY` / `FORCE_CHARGE` cleanly to **`SELF_USE`** (never forcing negative export on 3-phase systems) with an 8% hysteresis clear band.
+   * **Tier 4 — Sustained Overload Safety Alerts:** If overload persists for **30+ seconds** after controllable loads are throttled, sends an urgent mobile/panel notification (bypassing quiet hours, 15-minute cooldown, auto-updating with a *"Resolved"* notice once clear).
+2. **Optional Inline Pass-Through Limit (`0 A = Off` by default):** Leave off for standard grid-parallel CT-clamp hybrids (SolaX, Solis, Growatt, GoodWe, SolarEdge, LuxPower). Only configure if whole-home loads pass inline through an inverter transfer relay smaller than your street fuse (e.g. `35 A` Sunsynk 5 kW or `50 A` MultiPlus-II 5kVA).
+3. **Dedicated Off-Grid Inverter Limit & Handshake-Safe Islanded EV Interlock (`supports_island_mode` only):** Replaces the legacy hardcoded `7.0 kW` on-grid pause so high-capacity supplies (e.g. `3×100 A` running a 22 kW EV + 20 kW battery charge) run unthrottled On-Grid. While islanded Off-Grid, unexpected EV charging is paused immediately while GridIQ commands On-Grid reconnect — while preserving the **8-second `6 A` supplier-smart EV plug-in handshake** (allowing it off-grid if headroom exists, or deferring it cleanly until On-Grid sync completes if house load is high).
+
+---
+
+## 6. Going Live Checklist (From Read-Only / Shadow Mode)
 
 1. **Check Telemetry & Polarity First:** Verify live Solar, Grid, Battery, and Home watts on the **Live** tab match your inverter app.
 2. **Disable Integration Read-Only Mode (Sigenergy / LuxPower) or Enable Power Control (SolarEdge):** Then run **GridIQ → Configure → Inverter, Battery & Grid → Rediscover Inverter Entities**.

@@ -114,7 +114,17 @@ from .const import (
     DEFAULT_HEATING_CURVE,
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     DEFAULT_HEATPUMP_MODEL,
+    CONF_INVERTER_OFFGRID_LIMIT_KW,
+    CONF_INVERTER_PASSTHROUGH_AMPS,
+    CONF_MAIN_FUSE_AMPS,
+    CONF_POWER_GUARD_ALERTS,
+    CONF_POWER_GUARD_MARGIN_PCT,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
+    DEFAULT_INVERTER_PASSTHROUGH_AMPS,
+    DEFAULT_MAIN_FUSE_AMPS,
+    DEFAULT_POWER_GUARD_ALERTS,
+    DEFAULT_POWER_GUARD_MARGIN_PCT,
     DEFAULT_LOAD_DRIFT_CAP_PCT,
     DEFAULT_LOAD_FORECAST_SCALING_PCT,
     DEFAULT_INVERTER_EFF,
@@ -241,6 +251,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._ev_lock = asyncio.Lock()
         self._billing_rates_cache: Any = None
         self._overload_guard_active: bool = False
+        self._islanded_ev_reconnect_requested: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
         self._last_drift_replan_ts: datetime.datetime | None = None
         self._soc_cold_start_sync_pending: bool = False
@@ -416,6 +427,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "max_export_rate": DEFAULT_MAX_EXPORT_RATE_KW,
             "free_energy_cap": 0.0,
             "idle_export_buffer": DEFAULT_IDLE_EXPORT_BUFFER_W,
+            "main_fuse_amps": float(self.config.get(CONF_MAIN_FUSE_AMPS, DEFAULT_MAIN_FUSE_AMPS) or 0.0),
+            "power_guard_margin_pct": float(self.config.get(CONF_POWER_GUARD_MARGIN_PCT, DEFAULT_POWER_GUARD_MARGIN_PCT) or DEFAULT_POWER_GUARD_MARGIN_PCT),
+            "inverter_passthrough_amps": float(self.config.get(CONF_INVERTER_PASSTHROUGH_AMPS, DEFAULT_INVERTER_PASSTHROUGH_AMPS) or 0.0),
+            "inverter_offgrid_limit_kw": float(self.config.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
+            "power_guard_alerts": bool(self.config.get(CONF_POWER_GUARD_ALERTS, DEFAULT_POWER_GUARD_ALERTS)),
             "peak_buy_price": DEFAULT_PEAK_BUY_GBP,
             "offpeak_buy_price": DEFAULT_OFFPEAK_BUY_GBP,
             "flat_export_price": DEFAULT_FLAT_EXPORT_GBP,
@@ -504,6 +520,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "inverter_dispatch_command": "0",
             "inverter_dispatch_attrs": {},
             "grid_switch_debug": "On-Grid (Connected)",
+            "power_guard_status": "Standby (Off)",
+            "power_guard_attrs": {},
             "grid_switch_debug_attrs": {},
             "overnight_target_soc": 95.0,
             "overnight_target_attrs": {},
@@ -1385,11 +1403,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.get_entity_id(CONF_PHASE_L1),
                 self.get_entity_id(CONF_PHASE_L2),
                 self.get_entity_id(CONF_PHASE_L3),
+                self.get_entity_id(CONF_GRID_POWER_L1),
+                self.get_entity_id(CONF_GRID_POWER_L2),
+                self.get_entity_id(CONF_GRID_POWER_L3),
             ]
             if self.is_three_phase
-            else [self.get_entity_id(CONF_HOME_POWER)]
+            else [self.get_entity_id(CONF_HOME_POWER), self.get_entity_id(CONF_GRID_POWER)]
         )
-        valid_phase_eids = [eid for eid in phase_eids if eid]
+        valid_phase_eids = list(dict.fromkeys(eid for eid in phase_eids if eid))
         if valid_phase_eids:
             self._unsubs.append(
                 async_track_state_change_event(
@@ -1809,15 +1830,31 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @callback
     def _handle_phase_state_trigger(self, event: Event) -> None:
+        from .engines.power_guard import get_power_guard_settings
+
         self.get_power_kw(CONF_HOME_POWER, 0.0)
-        max_phase_kw, _ = self.get_max_phase_kw()
+        inv_tel = read_inverter_telemetry(self)
+        max_load_kw, _ = self.get_max_phase_kw()
+        if self.is_three_phase and inv_tel.grid_phases_kw:
+            max_grid_kw = max((max(0.0, float(v)) for v in inv_tel.grid_phases_kw.values()), default=0.0)
+        else:
+            max_grid_kw = max(0.0, float(inv_tel.grid_power_kw))
+        pg_cfg = get_power_guard_settings(self)
         now = dt_util.utcnow()
 
-        if max_phase_kw >= _PHASE_OVERLOAD_TRIGGER_KW:
+        is_islanded = bool(self.supports_island_mode and not inv_tel.grid_connected)
+        over_offgrid = bool(is_islanded and max_load_kw >= float(pg_cfg["offgrid_limit_kw"]))
+        fuse_lim = pg_cfg["fuse_soft_phase_kw"]
+        pt_lim = pg_cfg["passthrough_soft_phase_kw"]
+        over_fuse = bool(fuse_lim is not None and max_grid_kw >= float(fuse_lim))
+        over_pt = bool(pt_lim is not None and max_load_kw >= float(pt_lim))
+
+        if over_offgrid or over_fuse or over_pt:
+            throttle_s = 10.0 if (over_offgrid or over_fuse) else _PHASE_DISPATCH_THROTTLE_S
             should_fire = (
                 not self._overload_guard_active
                 or self._last_phase_dispatch_ts is None
-                or (now - self._last_phase_dispatch_ts).total_seconds() >= _PHASE_DISPATCH_THROTTLE_S
+                or (now - self._last_phase_dispatch_ts).total_seconds() >= throttle_s
             )
             if should_fire:
                 self._overload_guard_active = True
@@ -1825,10 +1862,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.hass.async_create_task(self.async_run_dispatcher())
                 if self.ev_enabled:
                     self.hass.async_create_task(self.async_run_ev_controller())
-        elif self._overload_guard_active and max_phase_kw < _PHASE_OVERLOAD_CLEAR_KW:
-            self._overload_guard_active = False
-            self._last_phase_dispatch_ts = now
-            self.hass.async_create_task(self.async_run_dispatcher())
+        elif self._overload_guard_active:
+            clear_offgrid = (not is_islanded) or (max_load_kw < float(pg_cfg["offgrid_limit_kw"]) * 0.85)
+            clear_fuse = (fuse_lim is None) or (max_grid_kw < float(fuse_lim) * 0.90)
+            clear_pt = (pt_lim is None) or (max_load_kw < float(pt_lim) * 0.90)
+            if clear_offgrid and clear_fuse and clear_pt:
+                self._overload_guard_active = False
+                self._last_phase_dispatch_ts = now
+                self.hass.async_create_task(self.async_run_dispatcher())
+                if self.ev_enabled:
+                    self.hass.async_create_task(self.async_run_ev_controller())
 
     @callback
     def _handle_flexibility_tick(self, now: datetime.datetime) -> None:

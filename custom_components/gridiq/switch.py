@@ -18,6 +18,7 @@ from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_MANUAL_RATE_OVERRIDE,
+    DEFAULT_POWER_GUARD_ALERTS,
     DEFAULT_BATTERY_PREHEAT_ENABLED,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SHADOW_MODE,
@@ -106,6 +107,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         control_key="battery_preheat_enable",
         default_on=DEFAULT_BATTERY_PREHEAT_ENABLED,
         requires_battery_preheat=True,
+        trigger_dispatch=True,
+    ),
+    GridIQSwitchDescription(
+        key="power_guard_alerts",
+        name="Power Guard Overload Alerts",
+        icon="mdi:bell-alert",
+        control_key="power_guard_alerts",
+        default_on=DEFAULT_POWER_GUARD_ALERTS,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(

@@ -86,8 +86,11 @@ from ..const import (
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
 from .helpers import get_offpeak_windows, normalize_hhmm
+from .power_guard import evaluate_islanded_ev_interlock, evaluate_power_guard
 from .inverter_adapter import (
     async_execute_charger_intent,
+    get_active_inverter_adapter,
+    read_grid_connection_mode,
     get_active_charger_adapter,
     read_charger_telemetry,
     read_inverter_telemetry,
@@ -827,6 +830,20 @@ async def async_run_ev_controller(
     headroom_kw = max(0.0, phase_limit_kw - max_non_ev_phase_kw)
     phase_guard_max_amps = int((headroom_kw * 1000.0) / _VOLTAGE_V)
 
+    # 5B. Brand-Agnostic Whole-Home Power Guard (Tier 2 EV headroom + Off-Grid limit)
+    inv_adapter = get_active_inverter_adapter(coordinator)
+    inv_caps = inv_adapter.effective_capabilities(coordinator.config)
+    pg_ev = evaluate_power_guard(
+        coordinator,
+        inv_tel,
+        caps=inv_caps,
+        ev_power_kw=ev_power_kw,
+        ev_phase_map=ev_phase_map,
+        max_charge_rate_kw=float(coordinator.controls.get("max_charge_rate", 20.0)),
+    )
+    if pg_ev.enabled and pg_ev.tier2_ev_max_amps is not None:
+        phase_guard_max_amps = min(phase_guard_max_amps, int(pg_ev.tier2_ev_max_amps))
+
     # 6. Charging Decision Engine
     veh_max_amps = (
         min(charger_max_amps, int(detected_veh["max_amps"]))
@@ -1027,13 +1044,12 @@ async def async_run_ev_controller(
             target_amps = max(charger_min_amps, phase_guard_max_amps)
             throttled_by_phase_guard = True
 
-    # 6B. One-Shot 8s Low-Power Plug-In Handshake for Supplier Smart-Managed EVs (e.g. Tesla on IOG)
-    # When held OFF on plug-in, a brief 8s pulse at min amps closes AC contactors so the car
-    # registers "connected & ready" with the supplier cloud, then stops and restores full amps.
+    # 6B. Handshake-Safe Islanded EV Interlock & One-Shot 8s Low-Power Plug-In Handshake
     has_home_supplier_smart_ev = any(
         v.get("control") == EV_CONTROL_SUPPLIER_SMART and v.get("home") is not False
         for v in vehicles
     )
+    low_hs_amps = max(DEFAULT_EV_MIN_AMPS, charger_min_amps)
     handshake_eligible = bool(
         ev_auto_enabled
         and ev_backend not in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME)
@@ -1047,10 +1063,43 @@ async def async_run_ev_controller(
         and phase_guard_max_amps >= charger_min_amps
         and (is_supplier_managed_veh or (detection_pending and has_home_supplier_smart_ev))
     )
+    is_islanded_now = bool(
+        inv_caps.supports_island_mode
+        and ((not inv_tel.grid_connected) or read_grid_connection_mode(coordinator) == 2)
+    )
+    interlock = evaluate_islanded_ev_interlock(
+        is_islanded=is_islanded_now,
+        offgrid_limit_kw=pg_ev.offgrid_limit_kw,
+        max_load_phase_kw=pg_ev.max_load_phase_kw,
+        ev_power_kw=ev_power_kw,
+        should_charge=should_charge,
+        handshake_active=is_ev_handshake_active(coordinator),
+        handshake_eligible=bool(handshake_eligible and not rt["plugin_handshake_done"]),
+        handshake_low_amps=low_hs_amps,
+    )
+    islanded_interlock_active = False
+    if interlock["request_on_grid"]:
+        coordinator._islanded_ev_reconnect_requested = True
+        coordinator.hass.async_create_task(coordinator.async_run_dispatcher())
+    elif not is_islanded_now:
+        coordinator._islanded_ev_reconnect_requested = False
+
+    if interlock["pause_ev"]:
+        should_charge = False
+        target_amps = 0
+        passive_standby = False
+        islanded_interlock_active = True
+        status_label = "Paused (Islanded EV Interlock)"
+        reason = interlock["reason"]
+    elif interlock["defer_handshake"]:
+        handshake_eligible = False
+        islanded_interlock_active = True
+        status_label = "Awaiting On-Grid (Handshake)"
+        reason = interlock["reason"]
+
     if handshake_eligible and not rt["plugin_handshake_done"] and not rt["plugin_handshake_in_progress"]:
         rt["plugin_handshake_done"] = True
         rt["plugin_handshake_in_progress"] = True
-        low_hs_amps = max(DEFAULT_EV_MIN_AMPS, charger_min_amps)
         restore_hs_amps = max(low_hs_amps, min(charger_max_amps, int(veh_max_amps)))
         rt["plugin_handshake_task"] = coordinator.hass.async_create_task(
             async_run_plugin_handshake(
@@ -1160,6 +1209,8 @@ async def async_run_ev_controller(
         "offpeak_buy_rate_p": offpeak_buy_rate_p,
         "solar_profitable": solar_profitable,
         "throttled_by_phase_guard": throttled_by_phase_guard,
+        "islanded_ev_interlock_active": islanded_interlock_active,
+        "power_guard_ev_max_amps": pg_ev.tier2_ev_max_amps,
         "max_phase_load_kw": round(max_total_phase_kw, 2),
         "phase_limit_kw": round(phase_limit_kw, 1),
         "free_energy_cap_reached": free_cap_reached,

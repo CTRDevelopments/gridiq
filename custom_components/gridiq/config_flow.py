@@ -162,6 +162,16 @@ from .const import (
     CONF_SMART_CHARGE_SWITCH,
     CONF_INVERT_BATTERY_POWER,
     CONF_INVERT_GRID_POWER,
+    CONF_INVERTER_OFFGRID_LIMIT_KW,
+    CONF_INVERTER_PASSTHROUGH_AMPS,
+    CONF_INVERTER_PHASE_COUNT,
+    CONF_MAIN_FUSE_AMPS,
+    CONF_POWER_GUARD_MARGIN_PCT,
+    DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
+    DEFAULT_INVERTER_PASSTHROUGH_AMPS,
+    DEFAULT_INVERTER_PHASE_COUNT,
+    DEFAULT_MAIN_FUSE_AMPS,
+    DEFAULT_POWER_GUARD_MARGIN_PCT,
     CONF_INVERTER_BACKEND,
     CONF_MIN_SOC_ENTITY,
     CONF_MODBUS_HUB,
@@ -310,6 +320,12 @@ _DAY_OPTIONS = [
     {"value": "fri", "label": "Friday"},
     {"value": "sat", "label": "Saturday"},
     {"value": "sun", "label": "Sunday"},
+]
+
+_INVERTER_PHASE_COUNT_OPTIONS = [
+    {"value": "auto", "label": "Auto (Match Supply Topology)"},
+    {"value": "1", "label": "Single-Phase Inverter (1P)"},
+    {"value": "3", "label": "Three-Phase Inverter (3P)"},
 ]
 
 _PHASE_OPTIONS = [
@@ -997,6 +1013,56 @@ def _unified_inverter_schema(
                 _opt(CONF_MODE_OPT_FORCE_DISCHARGE): selector.TextSelector(),
             }
         )
+
+    if is_options:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_MAIN_FUSE_AMPS,
+                    default=float(defaults.get(CONF_MAIN_FUSE_AMPS, DEFAULT_MAIN_FUSE_AMPS) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=200, step=5, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_POWER_GUARD_MARGIN_PCT,
+                    default=float(defaults.get(CONF_POWER_GUARD_MARGIN_PCT, DEFAULT_POWER_GUARD_MARGIN_PCT) or DEFAULT_POWER_GUARD_MARGIN_PCT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=75, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_INVERTER_PASSTHROUGH_AMPS,
+                    default=float(defaults.get(CONF_INVERTER_PASSTHROUGH_AMPS, DEFAULT_INVERTER_PASSTHROUGH_AMPS) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=200, step=5, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_INVERTER_PHASE_COUNT,
+                    default=str(defaults.get(CONF_INVERTER_PHASE_COUNT) or DEFAULT_INVERTER_PHASE_COUNT),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_INVERTER_PHASE_COUNT_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+        if caps.supports_island_mode:
+            schema[
+                vol.Optional(
+                    CONF_INVERTER_OFFGRID_LIMIT_KW,
+                    default=float(defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
+                )
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                )
+            )
 
     return vol.Schema(schema)
 

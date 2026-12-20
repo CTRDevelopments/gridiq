@@ -40,6 +40,10 @@ from .const import (
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     DEFAULT_HP_MAX_OUTPUT_KW,
     DEFAULT_IDLE_EXPORT_BUFFER_W,
+    DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
+    DEFAULT_INVERTER_PASSTHROUGH_AMPS,
+    DEFAULT_MAIN_FUSE_AMPS,
+    DEFAULT_POWER_GUARD_MARGIN_PCT,
     DEFAULT_LOAD_DRIFT_CAP_PCT,
     DEFAULT_LOAD_FORECAST_SCALING_PCT,
     DEFAULT_MAX_CHARGE_RATE_KW,
@@ -70,6 +74,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     requires_ev: bool = False
     requires_flexibility: bool = False
     requires_battery_preheat: bool = False
+    requires_island_mode: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -160,6 +165,63 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         mode=NumberMode.SLIDER,
         control_key="free_energy_cap",
         default_value=0.0,
+        trigger_dispatch=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="main_fuse_amps",
+        name="Main Fuse Rating (Per Phase)",
+        icon="mdi:fuse",
+        native_min_value=0.0,
+        native_max_value=200.0,
+        native_step=5.0,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        mode=NumberMode.SLIDER,
+        control_key="main_fuse_amps",
+        default_value=DEFAULT_MAIN_FUSE_AMPS,
+        trigger_dispatch=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="power_guard_margin_pct",
+        name="Power Guard Soft Margin",
+        icon="mdi:shield-percent",
+        native_min_value=75.0,
+        native_max_value=100.0,
+        native_step=1.0,
+        native_unit_of_measurement=PERCENTAGE,
+        mode=NumberMode.SLIDER,
+        control_key="power_guard_margin_pct",
+        default_value=DEFAULT_POWER_GUARD_MARGIN_PCT,
+        trigger_dispatch=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="inverter_passthrough_amps",
+        name="Inverter Pass-Through Limit (Optional)",
+        icon="mdi:electric-switch",
+        native_min_value=0.0,
+        native_max_value=200.0,
+        native_step=5.0,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        mode=NumberMode.SLIDER,
+        control_key="inverter_passthrough_amps",
+        default_value=DEFAULT_INVERTER_PASSTHROUGH_AMPS,
+        trigger_dispatch=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
+        key="inverter_offgrid_limit_kw",
+        name="Off-Grid Inverter Limit (Per Phase)",
+        icon="mdi:transmission-tower-off",
+        native_min_value=1.0,
+        native_max_value=30.0,
+        native_step=0.5,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        mode=NumberMode.SLIDER,
+        control_key="inverter_offgrid_limit_kw",
+        default_value=DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
+        requires_island_mode=True,
         trigger_dispatch=True,
         trigger_ev=True,
     ),
@@ -618,6 +680,7 @@ async def async_setup_entry(
         and (not desc.requires_ev or coordinator.ev_enabled)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
     ]
     async_add_entities(entities)
 

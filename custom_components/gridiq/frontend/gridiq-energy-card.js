@@ -593,6 +593,7 @@ export function registerEnergyCard(shared) {
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'battery_preheat_enable', 'battery_preheat_target_temp', 'battery_preheat_lead_min',
+          'power_guard_status', 'main_fuse_amps', 'power_guard_margin_pct', 'inverter_passthrough_amps', 'inverter_offgrid_limit_kw', 'power_guard_alerts',
           'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
@@ -8440,6 +8441,16 @@ export function registerEnergyCard(shared) {
       const preheatLeadMin = this._num('battery_preheat_lead_min', 60);
       const preheatActive = Boolean(this._attr('dispatcher_sensor', 'battery_preheat_active', false));
       const preheatStatusTxt = String(this._attr('dispatcher_sensor', 'battery_preheat_status', preheatOn ? 'Armed' : 'Disabled'));
+      const hasPowerGuardCtrl = Boolean(this._st('main_fuse_amps'));
+      const pgFuseAmps = this._num('main_fuse_amps', 0);
+      const pgMarginPct = this._num('power_guard_margin_pct', 90);
+      const pgPassAmps = this._num('inverter_passthrough_amps', 0);
+      const hasOffGridLim = Boolean(this._st('inverter_offgrid_limit_kw') && this._st('inverter_offgrid_limit_kw').state !== 'unavailable');
+      const pgOffGridKw = this._num('inverter_offgrid_limit_kw', 7.0);
+      const hasPgAlerts = Boolean(this._st('power_guard_alerts'));
+      const pgAlertsOn = this._isOn('power_guard_alerts');
+      const pgStatusTxt = this._str('power_guard_status', pgFuseAmps > 0 ? 'Armed' : 'Standby (Off)');
+      const pgTier = Number(this._attr('power_guard_status', 'active_tier', 0)) || 0;
 
       return `
         <div class="sec-head">Master Control</div>
@@ -8569,6 +8580,23 @@ export function registerEnergyCard(shared) {
               <div class="ctrl-box" data-tip="Shared grid import cap (house + EV) per hour for Octopus Weekend Happy Hours (e.g. 16 kWh/h) and generic free-energy calendars. Automatically uncapped during Octopus Power Up sessions. Set to 0 for uncapped."><div class="slider-top"><span class="ctrl-label">Free Energy Import Cap</span><span class="slider-val cyan" data-fmt="cap">${freeCap > 0 ? `${freeCap.toFixed(1)} kWh` : 'Uncapped'}</span></div><input type="range" min="0" max="50" step="0.5" value="${freeCap}" data-slider="free_energy_cap" /></div>
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Idle Export Buffer</span><span class="slider-val blue" data-fmt="w">${idleBuf.toFixed(0)} W</span></div><input type="range" min="0" max="500" step="10" value="${idleBuf}" data-slider="idle_export_buffer" /></div>
             </div>
+            ${hasPowerGuardCtrl ? `
+              <div class="sec-head" style="margin-top:12px;">Whole-Home Main Fuse Power Guard (Soft Load Coordination)</div>
+              <div class="ctrl-grid-3" style="margin-bottom:10px;">
+                <div class="stat-tile" data-tip="Brand-agnostic 4-tier peak shaving: Tier 1 throttles battery charging, Tier 2 throttles EV amps, Tier 3 releases Self-Use discharge assist, Tier 4 sends sustained-overload alerts. Software coordination only — never replaces hardware fuses or EV CT clamps.">
+                  <div class="stat-label">POWER GUARD STATUS</div>
+                  <div class="stat-val ${pgTier >= 3 ? 'red' : (pgTier >= 1 ? 'amber' : (pgFuseAmps > 0 ? 'green' : 'cyan'))}" style="font-size:15px;">${this._escHtml(pgStatusTxt)}</div>
+                  <div class="stat-sub">${pgFuseAmps > 0 ? `Soft ceiling: <strong>${((pgFuseAmps * 0.23) * (pgMarginPct / 100)).toFixed(1)} kW/ph</strong> (${pgFuseAmps.toFixed(0)}A × ${pgMarginPct.toFixed(0)}%)` : 'Set Main Fuse Rating &gt; 0 A to arm'}</div>
+                </div>
+                ${hasPgAlerts ? `<div class="toggle-card ${pgAlertsOn ? 'on-amber' : ''}" data-toggle="power_guard_alerts" data-tip="Tier 4 Safety Alerts: notifies your phone / HA panel (bypassing quiet hours, 15-min cooldown) if load stays above your soft ceiling for 30+ seconds after battery &amp; EV are throttled."><div><div class="ctrl-title">Tier 4 Overload Alerts</div><div class="ctrl-sub">${pgAlertsOn ? 'Armed (30s Sustained · Quiet-Hours Bypass)' : 'Disabled'}</div></div><div class="switch ${pgAlertsOn ? 'checked' : ''}"></div></div>` : ''}
+              </div>
+              <div class="sliders-grid-3">
+                <div class="ctrl-box" data-tip="Your incoming DNO main cut-out fuse rating per phase (e.g. 60A, 80A, or 100A). Set to 0 A to disable Main Fuse Power Guard."><div class="slider-top"><span class="ctrl-label">Main Fuse Rating (Per Phase)</span><span class="slider-val amber" data-fmt="fuseamps">${pgFuseAmps > 0 ? `${pgFuseAmps.toFixed(0)} A · ${(pgFuseAmps * 0.23).toFixed(1)} kW/ph` : 'Off'}</span></div><input type="range" min="0" max="200" step="5" value="${pgFuseAmps}" data-slider="main_fuse_amps" /></div>
+                <div class="ctrl-box" data-tip="Soft ceiling percentage of your Main Fuse (default 90%, e.g. 20.7 kW on 100A or 12.4 kW on 60A) where Power Guard begins smooth Tier 1–3 shaving."><div class="slider-top"><span class="ctrl-label">Power Guard Soft Margin</span><span class="slider-val cyan" data-fmt="pct">${pgMarginPct.toFixed(0)}%</span></div><input type="range" min="75" max="100" step="1" value="${pgMarginPct}" data-slider="power_guard_margin_pct" /></div>
+                <div class="ctrl-box" data-tip="Optional inline inverter pass-through transfer-switch rating per phase (leave at 0 A for grid-parallel hybrids; set e.g. 35A or 50A only if whole-home loads pass through an internal relay smaller than your main fuse)."><div class="slider-top"><span class="ctrl-label">Inline Pass-Through Limit</span><span class="slider-val purple" data-fmt="fuseamps">${pgPassAmps > 0 ? `${pgPassAmps.toFixed(0)} A · ${(pgPassAmps * 0.23).toFixed(1)} kW/ph` : 'Off'}</span></div><input type="range" min="0" max="200" step="5" value="${pgPassAmps}" data-slider="inverter_passthrough_amps" /></div>
+                ${hasOffGridLim ? `<div class="ctrl-box" data-tip="Continuous per-phase inverter output limit while islanded in Off-Grid Idle Mode (never throttles On-Grid charging)."><div class="slider-top"><span class="ctrl-label">Off-Grid Inverter Limit</span><span class="slider-val red" data-fmt="kw">${pgOffGridKw.toFixed(1)} kW</span></div><input type="range" min="1" max="30" step="0.5" value="${pgOffGridKw}" data-slider="inverter_offgrid_limit_kw" /></div>` : ''}
+              </div>
+            ` : ''}
           `;
 
           const learnBody = `
