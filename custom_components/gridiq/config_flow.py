@@ -211,6 +211,13 @@ from .const import (
     CONF_SOLAX_RC_MODE_ENTITY,
     CONF_SOLAX_RC_POWER_ENTITY,
     CONF_SOLAX_RC_TRIGGER_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_PROG1_TIME_ENTITY,
+    CONF_SUNSYNK_PROG2_TIME_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -253,8 +260,15 @@ from .const import (
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
+    INVERTER_BACKEND_DEYE,
+    INVERTER_BACKEND_GROWATT,
+    INVERTER_BACKEND_SOFAR,
     INVERTER_BACKEND_SOLAX_MODBUS,
+    INVERTER_BACKEND_SOLIS,
+    INVERTER_BACKEND_SUNSYNK,
     INVERTER_BACKEND_VICTRON_GX,
+    SOLAX_FAMILY_BACKENDS,
+    SUNSYNK_DEYE_BACKENDS,
     PHASE_SINGLE,
     PHASE_THREE,
     SOLAX_CTRL_AUTO,
@@ -317,6 +331,37 @@ _GOODWE_CONTROL_METHOD_OPTIONS = [
         "label": "Standard Operation Mode + Eco Power / SoC (Built-In Integration)",
     },
 ]
+
+_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_SUNSYNK_PROG1_TIME_ENTITY,
+    CONF_SUNSYNK_PROG2_TIME_ENTITY,
+)
+
+_SOLIS_GROWATT_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
+
+_SOFAR_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
 
 _LUXPOWER_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_LUX_BATTERY_CHARGE_POWER,
@@ -555,7 +600,7 @@ def _validate_inverter_required_fields(
         if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-        elif backend_id in (INVERTER_BACKEND_SOLAX_MODBUS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
+        elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         else:
@@ -624,12 +669,13 @@ def _unified_inverter_schema(
     caps = adapter.capabilities
     is_three = defaults.get(CONF_PHASE_MODE) == PHASE_THREE
     is_generic = backend == INVERTER_BACKEND_GENERIC
-    is_solax = backend == INVERTER_BACKEND_SOLAX_MODBUS
+    is_solax = backend in SOLAX_FAMILY_BACKENDS
     is_goodwe = backend == INVERTER_BACKEND_GOODWE
     is_sigen = backend == INVERTER_BACKEND_SIGENERGY
     is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
     is_luxpower = backend == INVERTER_BACKEND_LUXPOWER
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower
+    is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_sunsynk_deye
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -724,7 +770,7 @@ def _unified_inverter_schema(
                     _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
                 }
             )
-        elif is_solax or is_sigen or is_solaredge:
+        elif is_solax or is_sigen or is_solaredge or is_sunsynk_deye:
             schema.update(
                 {
                     _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
@@ -798,6 +844,43 @@ def _unified_inverter_schema(
                 _opt(CONF_SOLAX_BATTERY_HEATING_ENTITY): _entity_sel(["select", "switch"]),
                 _opt(CONF_SOLAX_HEATING_START1_ENTITY): _entity_sel(["time", "select"]),
                 _opt(CONF_SOLAX_HEATING_END1_ENTITY): _entity_sel(["time", "select"]),
+            }
+        )
+    elif backend in (INVERTER_BACKEND_SOLIS, INVERTER_BACKEND_GROWATT):
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOFAR:
+        schema.update(
+            {
+                _opt(CONF_SOLAX_PASSIVE_GRID_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_UPDATE_ENTITY): _entity_sel("button"),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend in SUNSYNK_DEYE_BACKENDS:
+        schema.update(
+            {
+                _opt(CONF_SUNSYNK_USE_TIMER_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_PROG1_CHARGE_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_PROG1_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SUNSYNK_SOLAR_SELL_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SUNSYNK_PROG1_TIME_ENTITY): _entity_sel(["select", "time"]),
+                _opt(CONF_SUNSYNK_PROG2_TIME_ENTITY): _entity_sel(["select", "time"]),
             }
         )
     elif backend == INVERTER_BACKEND_GOODWE:
@@ -1802,10 +1885,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return False
         return all(self._data.get(k) for k in _REQUIRED_GX_CONTROL_KEYS)
 
-    def _has_all_required_solax_entities(self) -> bool:
+    def _has_all_required_solax_entities(self, backend_id: str = INVERTER_BACKEND_SOLAX_MODBUS) -> bool:
         phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
         if _validate_inverter_required_fields(
-            self._data, INVERTER_BACKEND_SOLAX_MODBUS, phase_mode
+            self._data, backend_id, phase_mode
         ):
             return False
         has_mode1 = all(
@@ -1870,6 +1953,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
         return bool(self._data.get(CONF_BATTERY_SOC) and has_grid)
 
+    def _has_all_required_sunsynk_deye_entities(self, backend_id: str) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(self._data, backend_id, phase_mode):
+            return False
+        return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Step 1: Choose inverter system, supply topology, and optional modules."""
         default_backend = detect_default_inverter_adapter_id(self.hass)
@@ -1896,8 +1985,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     and self._has_all_required_gx_entities()
                 )
                 or (
-                    selected_backend == INVERTER_BACKEND_SOLAX_MODBUS
-                    and self._has_all_required_solax_entities()
+                    selected_backend in SOLAX_FAMILY_BACKENDS
+                    and self._has_all_required_solax_entities(selected_backend)
+                )
+                or (
+                    selected_backend in SUNSYNK_DEYE_BACKENDS
+                    and self._has_all_required_sunsynk_deye_entities(selected_backend)
                 )
                 or (
                     selected_backend == INVERTER_BACKEND_GOODWE
@@ -2441,6 +2534,12 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.append(CONF_MIN_SOC_ENTITY)
             elif prev_backend == INVERTER_BACKEND_SOLAX_MODBUS:
                 visible_optional.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in (INVERTER_BACKEND_SOLIS, INVERTER_BACKEND_GROWATT):
+                visible_optional.extend(_SOLIS_GROWATT_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SOFAR:
+                visible_optional.extend(_SOFAR_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in SUNSYNK_DEYE_BACKENDS:
+                visible_optional.extend(_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GOODWE:
                 visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SIGENERGY:

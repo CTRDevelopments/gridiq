@@ -19,11 +19,16 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | **Victron GX (HA / MQTT)** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ (Grid Setpoint) | ✅ *(if Off-Grid Idle enabled)* |
 | **Victron Modbus TCP** | ✅ Local | ✅ Auto | ✅ (5% steps) | ✅ (+house load) | ✅ | ✅ (Grid Setpoint) | ✅ *(opt-in + user confirm if no readback)* |
-| **SolaX / Solis / Growatt / Sofar** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (RAM Mode 1 / Passive) | ✅ | ✅ (Mode 1 / Passive) | ❌ Omitted |
+| **SolaX (`solax_modbus`)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (RAM Mode 1) | ✅ | ✅ (RAM Mode 1) | ❌ Omitted |
+| **Solis (`solis_modbus` / `solax_modbus`)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (Work Mode) | ✅ | ✅ (Work Mode) | ❌ Omitted |
+| **Growatt (Local Modbus)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (Work Mode) | ✅ | ✅ (Work Mode) | ❌ Omitted |
+| **Sofar (Local Modbus)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (Passive Mode) | ✅ | ✅ (Passive Mode) | ❌ Omitted |
 | **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ (EMS W / Eco %) | ❌ Omitted |
 | **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ (PV/ESS-First) | ❌ Omitted |
 | **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ (Max Export) | ❌ Omitted |
 | **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
+| **Sunsynk (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
+| **Deye (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
 | **Generic Home Assistant Inverter** | Depends on HA | ✅ Auto | Optional | Optional | Optional | Optional | ❌ Omitted |
 
 *\*Force Export runs automatically in **Full Control (Charge & Export)** mode; it is skipped only if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`. **Force Charge** is skipped if Battery SoC is already `≥ 92%`.*
@@ -49,7 +54,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ---
 
-### 2.2 SolaX / Solis / Growatt / Sofar (`solax_modbus`)
+### 2.2 SolaX, Solis, Growatt & Sofar (Separate Zero-Touch Entries — Local Modbus)
+* **Individual Setup Entries:** Each brand appears under its own name (**SolaX**, **Solis**, **Growatt**, **Sofar**) with brand-specific configuration fields so Growatt/Solis users never see SolaX Mode 1 or Sofar Passive clutter. **Solis** auto-discovers across both standalone [`Pho3niX90/solis_modbus`](https://github.com/Pho3niX90/solis_modbus) and `wills106/homeassistant-solax-modbus`.
 * **Recommended Integration:** [`wills106/homeassistant-solax-modbus`](https://github.com/wills106/homeassistant-solax-modbus) (local Modbus TCP / RS485).
 * **Zero EEPROM Wear:** GridIQ automatically prefers **Mode 1 Remote Control (RAM)** on SolaX/Solis/Growatt or **Passive Mode** on Sofar — only falling back to Work Mode selects if neither is exposed.
 * **Sign Polarity:** Some Gen3/Gen4 firmware builds report grid power inverted (`+` export). If the Telemetry & Polarity check flags an energy balance mismatch, flip **Invert Grid Power Sign** under **Configure → Inverter, Battery & Grid**.
@@ -110,7 +116,18 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ---
 
-### 2.7 Generic Home Assistant Inverter
+### 2.7 Sunsynk & Deye (Separate Zero-Touch Entries — Local Modbus / MQTT, No Cloud)
+* **Supported Local Integrations:** Auto-discovers entities cleanly across **[`davidrapan/ha-solarman`](https://github.com/davidrapan/ha-solarman)** / `StephanJoubert/home_assistant_solarman` (local LAN port `8899` Solarman V5 stick logger), **[`kellerza/sunsynk`](https://github.com/kellerza/sunsynk)** Multi HA Add-On (RS485 → MQTT), **Solar Assistant** (local MQTT), and **`slipx06` ESPHome RS485** — with zero cloud dependency.
+* **Shared-Bus Safety:** Device-level filtering ensures Sunsynk / Deye discovery on shared `mqtt`, `esphome`, or `solarman` buses never conflicts with Victron MQTT or other inverter brands.
+* **Built-In Sunsynk / Deye Quirks Handled Automatically:**
+  * **24-Hour Time-of-Use Slot 1 (`Prog1` `00:00–23:55`):** Snapshots your original `use_timer`, `prog1_time`, `prog2_time`, `solar_sell`, and `max_sell_power` settings once, writes only when changed (protecting inverter EEPROM), and restores your original ToU schedule cleanly on Stop / Safe-Park.
+  * **DC Amps ↔ kW Scaling:** Automatically converts GridIQ `kW` charge/discharge targets to DC Amps (`A`) using live `battery_voltage` (falling back to `51.2 V`) and `Max Sell Power` to Watts (`W`) with flash-saving write deadbands (`2 A` / `50 W`).
+  * **PV-Safe Hold:** Turns `Prog1 Grid Charge` OFF and zeroes `Battery Max Discharge Current` (or raises `Prog1 Target SoC`), letting rooftop PV keep charging the battery while discharge stays frozen.
+  * **Battery Power Polarity Check:** Because `kellerza/sunsynk` and Solarman profiles sometimes report `battery_power` as `+discharging / -charging` while Solar Assistant uses `+charging`, run the **2-Minute Hardware Commissioning Self-Test** (Step 1: Telemetry & Polarity Check) — it automatically tells you if **Invert Battery Power Sign** should be toggled.
+
+---
+
+### 2.8 Generic Home Assistant Inverter
 * Works immediately in **Shadow Mode** or **Advisory** mode with any inverter brand already in Home Assistant (GivEnergy, FoxESS, Sunsynk, Huawei, Fronius, etc.) using your 5 core telemetry sensors (or split Grid Import/Export sensors).
 * Optional writable controls (`work_mode` select, `min_soc` number, charge/discharge limit numbers, force charge/discharge switches) let GridIQ control almost any inverter while you wait for a dedicated zero-touch adapter.
 

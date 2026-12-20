@@ -45,7 +45,10 @@ from ...const import (
     CONF_WORK_MODE_ENTITY,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    INVERTER_BACKEND_GROWATT,
+    INVERTER_BACKEND_SOFAR,
     INVERTER_BACKEND_SOLAX_MODBUS,
+    INVERTER_BACKEND_SOLIS,
     PHASE_THREE,
     SOLAX_CTRL_AUTO,
     SOLAX_CTRL_MODE1,
@@ -190,7 +193,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for wills106/homeassistant-solax-modbus (SolaX, Solis, Growatt, Sofar)."""
 
     adapter_id = INVERTER_BACKEND_SOLAX_MODBUS
-    display_name = "SolaX Modbus — SolaX / Solis / Growatt / Sofar (Zero-Touch)"
+    display_name = "SolaX — Local Modbus (Zero-Touch)"
     platforms = _SOLAX_PLATFORMS
 
     capabilities = InverterCapabilities(
@@ -209,6 +212,28 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     def __init__(self) -> None:
         super().__init__()
         self._orig_heat_state: dict[str, str] = {}
+
+    @staticmethod
+    def _solax_family_brand_hint(hass: HomeAssistant, platforms: tuple[str, ...]) -> str:
+        """Inspect entity IDs on solax_modbus / solis_modbus to distinguish SolaX, Solis, Growatt & Sofar."""
+        cands = collect_platform_candidates(hass, platforms)
+        if not cands:
+            return ""
+        blob = " ".join(str(c.get("blob") or c.get("entity_id") or "").lower() for c in cands)
+        if any(c.get("platform") == "solis_modbus" for c in cands) or "solis" in blob:
+            return "solis"
+        if any(c.get("platform") in ("growatt_local", "growatt_modbus") for c in cands) or "growatt" in blob:
+            return "growatt"
+        if "sofar" in blob or "passive_desired_grid_power" in blob:
+            return "sofar"
+        return "solax"
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Return True for genuine SolaX (or unlabelled solax_modbus) installs; yield to Solis/Growatt/Sofar."""
+        if not super().is_available(hass):
+            return False
+        hint = self._solax_family_brand_hint(hass, self.platforms)
+        return hint in ("", "solax")
 
     def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
         """Advertise native battery preheating ONLY when a SolaX battery_heating entity is mapped."""
@@ -314,7 +339,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
         """Auto-discover solax_modbus telemetry, Mode 1 RAM controls, Sofar Passive, and Work Mode."""
-        candidates = collect_platform_candidates(hass, _SOLAX_PLATFORMS)
+        candidates = collect_platform_candidates(hass, self.platforms)
         if not candidates:
             return {}
 
@@ -1360,3 +1385,214 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         if method == SOLAX_CTRL_SOFAR_PASSIVE:
             return await self._async_execute_sofar_passive(hass, config, intent)
         return await self._async_execute_work_mode(hass, config, intent)
+
+
+class SolisModbusInverterAdapter(SolaxModbusInverterAdapter):
+    """Zero-touch local Modbus adapter for Solis hybrid inverters (`solis_modbus` & `solax_modbus`)."""
+
+    adapter_id = INVERTER_BACKEND_SOLIS
+    display_name = "Solis — Local Modbus (Zero-Touch)"
+    platforms: tuple[str, ...] = ("solis_modbus", "solax_modbus")
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Detect standalone `solis_modbus` or a Solis inverter configured via `solax_modbus`."""
+        return self._solax_family_brand_hint(hass, self.platforms) == "solis"
+
+    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
+        """Solis does not expose SolaX-native battery_heating preheat controls."""
+        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Expose clean Solis Work Mode, Min SoC & Rate Limit fields without SolaX/Sofar clutter."""
+        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
+        keys: list[str] = [
+            CONF_BATTERY_SOC,
+            CONF_BATTERY_POWER,
+            CONF_INVERT_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+            CONF_PV_POWER,
+            CONF_PV_DAILY,
+        ]
+        if is_three:
+            keys.extend(
+                (
+                    CONF_GRID_POWER_L1,
+                    CONF_GRID_POWER_L2,
+                    CONF_GRID_POWER_L3,
+                    CONF_INVERT_GRID_POWER,
+                    CONF_PHASE_L1,
+                    CONF_PHASE_L2,
+                    CONF_PHASE_L3,
+                )
+            )
+        else:
+            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
+        keys.extend(
+            (
+                CONF_WORK_MODE_ENTITY,
+                CONF_MIN_SOC_ENTITY,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            )
+        )
+        return tuple(keys)
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Auto-discover Solis local Modbus entities (prefers `solis_modbus`, supports `solax_modbus`)."""
+        found = super().discover(hass)
+        for k in (
+            CONF_SOLAX_BATTERY_HEATING_ENTITY,
+            CONF_SOLAX_HEATING_START1_ENTITY,
+            CONF_SOLAX_HEATING_END1_ENTITY,
+            CONF_SOLAX_PASSIVE_GRID_ENTITY,
+            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+            CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+        ):
+            found.pop(k, None)
+        return found
+
+
+class GrowattModbusInverterAdapter(SolaxModbusInverterAdapter):
+    """Zero-touch local Modbus adapter for Growatt hybrid inverters (`solax_modbus` / local Modbus)."""
+
+    adapter_id = INVERTER_BACKEND_GROWATT
+    display_name = "Growatt — Local Modbus (Zero-Touch)"
+    platforms: tuple[str, ...] = ("growatt_local", "growatt_modbus", "solax_modbus")
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Detect local Growatt Modbus integrations or a Growatt inverter configured via `solax_modbus`."""
+        return self._solax_family_brand_hint(hass, self.platforms) == "growatt"
+
+    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
+        """Growatt does not expose SolaX-native battery_heating preheat controls."""
+        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Expose clean Growatt Work Mode, Min SoC & Rate Limit fields without SolaX/Sofar clutter."""
+        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
+        keys: list[str] = [
+            CONF_BATTERY_SOC,
+            CONF_BATTERY_POWER,
+            CONF_INVERT_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+            CONF_PV_POWER,
+            CONF_PV_DAILY,
+        ]
+        if is_three:
+            keys.extend(
+                (
+                    CONF_GRID_POWER_L1,
+                    CONF_GRID_POWER_L2,
+                    CONF_GRID_POWER_L3,
+                    CONF_INVERT_GRID_POWER,
+                    CONF_PHASE_L1,
+                    CONF_PHASE_L2,
+                    CONF_PHASE_L3,
+                )
+            )
+        else:
+            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
+        keys.extend(
+            (
+                CONF_WORK_MODE_ENTITY,
+                CONF_MIN_SOC_ENTITY,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            )
+        )
+        return tuple(keys)
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Auto-discover Growatt local Modbus entities cleanly."""
+        found = super().discover(hass)
+        for k in (
+            CONF_SOLAX_BATTERY_HEATING_ENTITY,
+            CONF_SOLAX_HEATING_START1_ENTITY,
+            CONF_SOLAX_HEATING_END1_ENTITY,
+            CONF_SOLAX_PASSIVE_GRID_ENTITY,
+            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+            CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+        ):
+            found.pop(k, None)
+        return found
+
+
+class SofarModbusInverterAdapter(SolaxModbusInverterAdapter):
+    """Zero-touch local Modbus adapter for Sofar HYD inverters (Passive Mode & Work Mode)."""
+
+    adapter_id = INVERTER_BACKEND_SOFAR
+    display_name = "Sofar — Local Modbus (Zero-Touch)"
+    platforms: tuple[str, ...] = ("solax_modbus",)
+
+    def is_available(self, hass: HomeAssistant) -> bool:
+        """Detect a Sofar inverter configured via `solax_modbus`."""
+        return self._solax_family_brand_hint(hass, self.platforms) == "sofar"
+
+    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
+        """Sofar does not expose SolaX-native battery_heating preheat controls."""
+        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
+
+    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
+        """Expose Sofar Passive Mode & Work Mode fields without SolaX Mode 1 / Battery Heating clutter."""
+        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
+        keys: list[str] = [
+            CONF_BATTERY_SOC,
+            CONF_BATTERY_POWER,
+            CONF_INVERT_BATTERY_POWER,
+            CONF_BATTERY_TEMP,
+            CONF_BATTERY_VOLTAGE_ENTITY,
+            CONF_BMS_CHARGE_LIMIT_ENTITY,
+            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+            CONF_PV_POWER,
+            CONF_PV_DAILY,
+        ]
+        if is_three:
+            keys.extend(
+                (
+                    CONF_GRID_POWER_L1,
+                    CONF_GRID_POWER_L2,
+                    CONF_GRID_POWER_L3,
+                    CONF_INVERT_GRID_POWER,
+                    CONF_PHASE_L1,
+                    CONF_PHASE_L2,
+                    CONF_PHASE_L3,
+                )
+            )
+        else:
+            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
+        keys.extend(
+            (
+                CONF_SOLAX_PASSIVE_GRID_ENTITY,
+                CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+                CONF_WORK_MODE_ENTITY,
+                CONF_MIN_SOC_ENTITY,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            )
+        )
+        return tuple(keys)
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Auto-discover Sofar HYD local Modbus entities."""
+        found = super().discover(hass)
+        for k in (
+            CONF_SOLAX_RC_MODE_ENTITY,
+            CONF_SOLAX_RC_POWER_ENTITY,
+            CONF_SOLAX_RC_DURATION_ENTITY,
+            CONF_SOLAX_RC_TRIGGER_ENTITY,
+            CONF_SOLAX_BATTERY_HEATING_ENTITY,
+            CONF_SOLAX_HEATING_START1_ENTITY,
+            CONF_SOLAX_HEATING_END1_ENTITY,
+        ):
+            found.pop(k, None)
+        return found

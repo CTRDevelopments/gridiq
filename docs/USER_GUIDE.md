@@ -33,7 +33,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
 ![GridIQ Options Hub Menu](images/config-hub-menu.png)
 
 ### 2.1 Inverter, Battery & Grid
-1. **Inverter / Battery System:** Choose **Victron GX**, **Victron Modbus TCP**, **SolaX Modbus**, **GoodWe Inverter**, **Sigenergy SigenStor**, **SolarEdge Local Modbus (No Cloud)**, **LuxPower Local Modbus (No Cloud)**, or **Generic Home Assistant Inverter**.
+1. **Inverter / Battery System:** Choose **Victron GX**, **SolaX**, **Solis**, **Growatt**, **Sofar**, **GoodWe**, **Sigenergy SigenStor**, **SolarEdge Local Modbus**, **LuxPower Local Modbus**, **Sunsynk**, **Deye**, **Victron Modbus TCP**, or **Generic Home Assistant Inverter**.
 2. **Auto-Populate Entities:** Enable the auto-populate toggle when changing hardware or after upgrading to discover matching sensors and control entities automatically.
 3. **Core Telemetry:**
    - **Battery State of Charge (%)** & **Battery Charge/Discharge Power (W/kW)** (with polarity invert toggle if your inverter reports positive discharge).

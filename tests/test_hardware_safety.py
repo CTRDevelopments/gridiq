@@ -9123,3 +9123,406 @@ def test_beta31_solax_preheat_config_flow_conflict_monitor_frontend_and_docs_wir
     assert "battery_preheat_enable" in (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "fmt === 'mins'" in (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
     assert "Native Battery Preheating" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+
+
+# =============================================================================
+# 39. V0.8.0-BETA.32: INDIVIDUAL BRAND ENTRIES + SUNSYNK & DEYE LOCAL ADAPTERS
+# =============================================================================
+
+
+def test_every_inverter_brand_has_its_own_clean_dropdown_entry() -> None:
+    """SolaX, Solis, Growatt, Sofar, Sunsynk, and Deye each appear as dedicated top-level setup entries."""
+    from custom_components.gridiq.adapters.registry import get_inverter_select_options
+    from custom_components.gridiq.const import (
+        INVERTER_BACKEND_DEYE,
+        INVERTER_BACKEND_GROWATT,
+        INVERTER_BACKEND_SOFAR,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+        INVERTER_BACKEND_SOLIS,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+
+    opts = {o["value"]: o["label"] for o in get_inverter_select_options()}
+    assert INVERTER_BACKEND_SOLAX_MODBUS in opts and opts[INVERTER_BACKEND_SOLAX_MODBUS].startswith("SolaX")
+    assert "Growatt" not in opts[INVERTER_BACKEND_SOLAX_MODBUS]
+    assert INVERTER_BACKEND_SOLIS in opts and opts[INVERTER_BACKEND_SOLIS].startswith("Solis")
+    assert INVERTER_BACKEND_GROWATT in opts and opts[INVERTER_BACKEND_GROWATT].startswith("Growatt")
+    assert INVERTER_BACKEND_SOFAR in opts and opts[INVERTER_BACKEND_SOFAR].startswith("Sofar")
+    assert INVERTER_BACKEND_SUNSYNK in opts and opts[INVERTER_BACKEND_SUNSYNK].startswith("Sunsynk")
+    assert INVERTER_BACKEND_DEYE in opts and opts[INVERTER_BACKEND_DEYE].startswith("Deye")
+
+
+def test_solis_growatt_sofar_auto_detection_and_clean_per_brand_schemas(
+    fake_hass: Any,
+) -> None:
+    """Auto-detection picks Solis/Growatt/Sofar individually and config schemas hide unrelated SolaX-only fields."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.registry import detect_default_inverter_adapter_id
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_PASSIVE_GRID_ENTITY,
+        CONF_SOLAX_RC_MODE_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_GROWATT,
+        INVERTER_BACKEND_SOFAR,
+        INVERTER_BACKEND_SOLIS,
+    )
+
+    # 1. Standalone solis_modbus auto-detects as INVERTER_BACKEND_SOLIS (NOT solax_modbus!)
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    fake_hass.states.set("sensor.solis_battery_soc", "55", {"device_class": "battery"})
+    reg.entities["sensor.solis_battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.solis_battery_soc", platform="solis_modbus", device_id="solis_1"
+    )
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_SOLIS
+
+    # 2. Growatt on solax_modbus auto-detects as INVERTER_BACKEND_GROWATT!
+    reg.entities.clear()
+    fake_hass.states.set("sensor.growatt_battery_soc", "55", {"device_class": "battery"})
+    reg.entities["sensor.growatt_battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.growatt_battery_soc", platform="solax_modbus", device_id="growatt_1"
+    )
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_GROWATT
+
+    # 3. Sofar on solax_modbus auto-detects as INVERTER_BACKEND_SOFAR!
+    reg.entities.clear()
+    fake_hass.states.set("number.sofar_passive_desired_grid_power", "0")
+    reg.entities["number.sofar_passive_desired_grid_power"] = er.RegistryEntry(
+        entity_id="number.sofar_passive_desired_grid_power", platform="solax_modbus", device_id="sofar_1"
+    )
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_SOFAR
+
+    # 4. Per-brand schemas hide unrelated fields (Growatt/Solis omit Mode 1, Heating & Sofar Passive)
+    growatt_keys = {
+        k.schema if hasattr(k, "schema") else k
+        for k in _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_GROWATT}, is_options=True).schema
+    }
+    assert CONF_WORK_MODE_ENTITY in growatt_keys and CONF_MIN_SOC_ENTITY in growatt_keys
+    assert CONF_SOLAX_RC_MODE_ENTITY not in growatt_keys
+    assert CONF_SOLAX_BATTERY_HEATING_ENTITY not in growatt_keys
+    assert CONF_SOLAX_PASSIVE_GRID_ENTITY not in growatt_keys
+
+    sofar_keys = {
+        k.schema if hasattr(k, "schema") else k
+        for k in _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOFAR}, is_options=True).schema
+    }
+    assert CONF_SOLAX_PASSIVE_GRID_ENTITY in sofar_keys
+    assert CONF_SOLAX_RC_MODE_ENTITY not in sofar_keys
+    assert CONF_SOLAX_BATTERY_HEATING_ENTITY not in sofar_keys
+
+
+def test_sunsynk_and_deye_discovery_distinguishes_brands_and_ignores_victron_mqtt(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """Sunsynk/Deye discovery finds local Solarman/MQTT entities cleanly and never matches Victron MQTT."""
+    from types import SimpleNamespace
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from custom_components.gridiq.adapters.registry import (
+        detect_default_inverter_adapter_id,
+        get_inverter_adapter,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_BATTERY_TEMP,
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_PV_POWER,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+        CONF_SUNSYNK_PROG1_SOC_ENTITY,
+        CONF_SUNSYNK_PROG1_TIME_ENTITY,
+        CONF_SUNSYNK_PROG2_TIME_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        CONF_SUNSYNK_USE_TIMER_ENTITY,
+        INVERTER_BACKEND_DEYE,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+
+    class _FakeDevReg:
+        def __init__(self) -> None:
+            self.devices: dict[str, Any] = {}
+
+        def async_get(self, device_id: str) -> Any:
+            return self.devices.get(device_id)
+
+    def _dev(dev_id: str, manufacturer: str = "", model: str = "", name: str = "") -> Any:
+        return SimpleNamespace(id=dev_id, manufacturer=manufacturer, model=model, name=name, name_by_user=None)
+
+    reg = er.EntityRegistry()
+    dev_reg = _FakeDevReg()
+    fake_hass._entity_registry = reg
+    monkeypatch.setattr(dr, "async_get", lambda _hass: dev_reg)
+
+    # Unrelated Victron MQTT device must NOT trigger Sunsynk or Deye!
+    dev_reg.devices["vic_mqtt"] = _dev("vic_mqtt", manufacturer="Victron Energy", name="Cerbo GX")
+    fake_hass.states.set("sensor.victron_battery_soc", "80", {"device_class": "battery"})
+    reg.entities["sensor.victron_battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.victron_battery_soc", platform="mqtt", device_id="vic_mqtt"
+    )
+    assert get_inverter_adapter(INVERTER_BACKEND_SUNSYNK).is_available(fake_hass) is False
+    assert get_inverter_adapter(INVERTER_BACKEND_DEYE).is_available(fake_hass) is False
+
+    # Add a local kellerza/sunsynk MQTT device
+    dev_reg.devices["ss_1"] = _dev("ss_1", manufacturer="Sunsynk", model="5K-SG01LP1", name="Sunsynk 5kW")
+    ss_ents = [
+        ("sensor.sunsynk_battery_soc", "65", {"device_class": "battery", "unit_of_measurement": "%"}),
+        ("sensor.sunsynk_battery_power", "1200", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.sunsynk_battery_temperature", "21.0", {"device_class": "temperature", "unit_of_measurement": "°C"}),
+        ("sensor.sunsynk_battery_voltage", "52.4", {"device_class": "voltage", "unit_of_measurement": "V"}),
+        ("sensor.sunsynk_total_pv_power", "2800", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.sunsynk_grid_ct_power", "300", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("sensor.sunsynk_load_power", "1900", {"device_class": "power", "unit_of_measurement": "W"}),
+        ("switch.sunsynk_use_timer", "on", {}),
+        ("switch.sunsynk_prog1_charge", "off", {}),
+        ("number.sunsynk_prog1_capacity", "20", {"unit_of_measurement": "%", "min": 10, "max": 100}),
+        ("switch.sunsynk_solar_sell", "off", {}),
+        ("number.sunsynk_max_sell_power", "3600", {"unit_of_measurement": "W", "min": 0, "max": 5000}),
+        ("number.sunsynk_battery_max_grid_charge_current", "60", {"unit_of_measurement": "A", "min": 0, "max": 100}),
+        ("number.sunsynk_battery_max_discharge_current", "100", {"unit_of_measurement": "A", "min": 0, "max": 100}),
+        ("select.sunsynk_prog1_time", "01:00", {"options": ["00:00", "01:00", "05:00", "23:55"]}),
+        ("select.sunsynk_prog2_time", "05:00", {"options": ["00:00", "01:00", "05:00", "23:55"]}),
+    ]
+    for eid, val, attrs in ss_ents:
+        fake_hass.states.set(eid, val, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid,
+            platform="mqtt",
+            device_id="ss_1",
+            device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_SUNSYNK
+    disc = get_inverter_adapter(INVERTER_BACKEND_SUNSYNK).discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.sunsynk_battery_soc"
+    assert disc[CONF_BATTERY_POWER] == "sensor.sunsynk_battery_power"
+    assert disc[CONF_BATTERY_TEMP] == "sensor.sunsynk_battery_temperature"
+    assert disc[CONF_BATTERY_VOLTAGE_ENTITY] == "sensor.sunsynk_battery_voltage"
+    assert disc[CONF_PV_POWER] == "sensor.sunsynk_total_pv_power"
+    assert disc[CONF_GRID_POWER] == "sensor.sunsynk_grid_ct_power"
+    assert disc[CONF_HOME_POWER] == "sensor.sunsynk_load_power"
+    assert disc[CONF_SUNSYNK_USE_TIMER_ENTITY] == "switch.sunsynk_use_timer"
+    assert disc[CONF_SUNSYNK_PROG1_CHARGE_ENTITY] == "switch.sunsynk_prog1_charge"
+    assert disc[CONF_SUNSYNK_PROG1_SOC_ENTITY] == "number.sunsynk_prog1_capacity"
+    assert disc[CONF_SUNSYNK_SOLAR_SELL_ENTITY] == "switch.sunsynk_solar_sell"
+    assert disc[CONF_SUNSYNK_MAX_SELL_POWER_ENTITY] == "number.sunsynk_max_sell_power"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.sunsynk_battery_max_grid_charge_current"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.sunsynk_battery_max_discharge_current"
+    assert disc[CONF_SUNSYNK_PROG1_TIME_ENTITY] == "select.sunsynk_prog1_time"
+    assert disc[CONF_SUNSYNK_PROG2_TIME_ENTITY] == "select.sunsynk_prog2_time"
+
+    # Deye on Solarman auto-detects specifically as INVERTER_BACKEND_DEYE!
+    reg.entities.clear()
+    dev_reg.devices.clear()
+    dev_reg.devices["deye_1"] = _dev("deye_1", manufacturer="Deye", model="SUN-8K-SG01LP1", name="Deye 8kW")
+    fake_hass.states.set("sensor.deye_battery_soc", "70", {"device_class": "battery"})
+    reg.entities["sensor.deye_battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.deye_battery_soc", platform="solarman", device_id="deye_1", device_class="battery"
+    )
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_DEYE
+
+
+@pytest.mark.asyncio
+async def test_sunsynk_deye_force_charge_export_pv_safe_hold_and_safe_park_restore(
+    fake_hass: Any,
+) -> None:
+    """Sunsynk/Deye opens 24h Prog1, scales kW to DC Amps/Watts, uses PV-safe Hold, and restores original ToU on SAFE_PARK."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.sunsynk_deye import SunsynkInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+        CONF_SUNSYNK_PROG1_SOC_ENTITY,
+        CONF_SUNSYNK_PROG1_TIME_ENTITY,
+        CONF_SUNSYNK_PROG2_TIME_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        CONF_SUNSYNK_USE_TIMER_ENTITY,
+    )
+
+    fake_hass.states.set("sensor.batt_v", "52.0", {"unit_of_measurement": "V"})
+    fake_hass.states.set("switch.use_timer", "off")
+    fake_hass.states.set("switch.prog1_charge", "off")
+    fake_hass.states.set("number.prog1_soc", "20", {"unit_of_measurement": "%", "min": 10, "max": 100})
+    fake_hass.states.set("switch.solar_sell", "off")
+    fake_hass.states.set("number.max_sell", "2000", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+    fake_hass.states.set("number.chg_a", "40", {"unit_of_measurement": "A", "min": 0, "max": 100})
+    fake_hass.states.set("number.dis_a", "100", {"unit_of_measurement": "A", "min": 0, "max": 100})
+    fake_hass.states.set("select.prog1_time", "01:00", {"options": ["00:00", "01:00", "05:00", "23:55"]})
+    fake_hass.states.set("select.prog2_time", "05:00", {"options": ["00:00", "01:00", "05:00", "23:55"]})
+
+    cfg = {
+        CONF_BATTERY_VOLTAGE_ENTITY: "sensor.batt_v",
+        CONF_SUNSYNK_USE_TIMER_ENTITY: "switch.use_timer",
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY: "switch.prog1_charge",
+        CONF_SUNSYNK_PROG1_SOC_ENTITY: "number.prog1_soc",
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY: "switch.solar_sell",
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY: "number.max_sell",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.chg_a",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.dis_a",
+        CONF_SUNSYNK_PROG1_TIME_ENTITY: "select.prog1_time",
+        CONF_SUNSYNK_PROG2_TIME_ENTITY: "select.prog2_time",
+    }
+    adapter = SunsynkInverterAdapter()
+
+    # 1. FORCE_CHARGE (2.6 kW @ 52V -> 50A, Prog1 00:00-23:55, Use Timer ON, Prog1 SoC 95%, Grid Charge ON)
+    out_c = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=2.6, target_soc_pct=95.0)
+    )
+    assert out_c.applied is True
+    assert ("select", "select_option", {"entity_id": "select.prog1_time", "option": "00:00"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.prog2_time", "option": "23:55"}) in fake_hass.services.calls
+    assert ("switch", "turn_on", {"entity_id": "switch.use_timer"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.chg_a", "value": 50.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.prog1_soc", "value": 95.0}) in fake_hass.services.calls
+    assert ("switch", "turn_on", {"entity_id": "switch.prog1_charge"}) in fake_hass.services.calls
+
+    # 2. HOLD_BATTERY -> Grid Charge OFF + Discharge Current Limit = 0A (PV-safe!)
+    fake_hass.states.set("switch.prog1_charge", "on")
+    fake_hass.services.calls.clear()
+    out_h = await adapter.async_execute_intent(fake_hass, cfg, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert out_h.applied is True
+    assert ("switch", "turn_off", {"entity_id": "switch.prog1_charge"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 0.0}) in fake_hass.services.calls
+
+    # 3. FORCE_EXPORT (3.9 kW @ 52V -> 75A, Solar Sell ON, Max Sell 3900W, Prog1 SoC 15%)
+    fake_hass.states.set("switch.prog1_charge", "off")
+    fake_hass.states.set("number.dis_a", "0", {"unit_of_measurement": "A", "min": 0, "max": 100})
+    fake_hass.services.calls.clear()
+    out_e = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=3.9, target_soc_pct=15.0)
+    )
+    assert out_e.applied is True
+    assert ("switch", "turn_on", {"entity_id": "switch.solar_sell"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.max_sell", "value": 3900.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 75.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.prog1_soc", "value": 15.0}) in fake_hass.services.calls
+
+    # 4. SAFE_PARK restores original ToU times (01:00 / 05:00), Use Timer OFF, Solar Sell OFF, Max Sell 2000W!
+    fake_hass.states.set("switch.use_timer", "on")
+    fake_hass.states.set("switch.solar_sell", "on")
+    fake_hass.states.set("number.max_sell", "3900", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+    fake_hass.states.set("select.prog1_time", "00:00", {"options": ["00:00", "01:00", "05:00", "23:55"]})
+    fake_hass.states.set("select.prog2_time", "23:55", {"options": ["00:00", "01:00", "05:00", "23:55"]})
+    fake_hass.services.calls.clear()
+    out_p = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=20.0, restore_discharge_limit=100.0)
+    )
+    assert out_p.applied is True
+    assert ("select", "select_option", {"entity_id": "select.prog1_time", "option": "01:00"}) in fake_hass.services.calls
+    assert ("select", "select_option", {"entity_id": "select.prog2_time", "option": "05:00"}) in fake_hass.services.calls
+    assert ("switch", "turn_off", {"entity_id": "switch.use_timer"}) in fake_hass.services.calls
+    assert ("switch", "turn_off", {"entity_id": "switch.solar_sell"}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.max_sell", "value": 2000.0}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_sunsynk_self_use_restores_zeroed_discharge_limit_after_hold(
+    fake_hass: Any,
+) -> None:
+    """Returning from HOLD_BATTERY to SELF_USE restores discharge current limit back to rated max."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.sunsynk_deye import DeyeInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    )
+
+    fake_hass.states.set("switch.prog1_charge", "off")
+    fake_hass.states.set("number.dis_a", "0", {"unit_of_measurement": "A", "min": 0, "max": 120})
+    cfg = {
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY: "switch.prog1_charge",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.dis_a",
+    }
+    out = await DeyeInverterAdapter().async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SELF_USE)
+    )
+    assert out.applied is True
+    assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 120.0}) in fake_hass.services.calls
+
+
+def test_sunsynk_deye_select_based_prog1_charge_and_advisory_fallback(
+    fake_hass: Any,
+) -> None:
+    """Sunsynk/Deye handles select-based prog1_charge ('Allow Grid'/'No Grid') and degrades safely when read-only."""
+    from custom_components.gridiq.adapters.inverters.sunsynk_deye import DeyeInverterAdapter
+
+    adapter = DeyeInverterAdapter()
+    ro_caps = adapter.effective_capabilities({})
+    assert ro_caps.supports_direct_charge_kw is False
+    assert ro_caps.supports_direct_export_kw is False
+    assert ro_caps.supports_hold_mode is False
+
+
+@pytest.mark.asyncio
+async def test_sunsynk_deye_select_allow_grid_option_matching(fake_hass: Any) -> None:
+    """Select-type prog1_charge (e.g. Solar Assistant 'Allow Grid' / 'No Grid') resolves accurately."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.sunsynk_deye import SunsynkInverterAdapter
+    from custom_components.gridiq.const import CONF_SUNSYNK_PROG1_CHARGE_ENTITY
+
+    fake_hass.states.set("select.prog1_charge", "No Grid", {"options": ["No Grid", "Allow Grid", "Allow Gen"]})
+    cfg = {CONF_SUNSYNK_PROG1_CHARGE_ENTITY: "select.prog1_charge"}
+    out = await SunsynkInverterAdapter().async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE)
+    )
+    assert out.applied is True
+    assert ("select", "select_option", {"entity_id": "select.prog1_charge", "option": "Allow Grid"}) in fake_hass.services.calls
+
+
+def test_sunsynk_deye_config_flow_conflict_monitor_and_commissioning_wiring() -> None:
+    """Config flow renders Sunsynk/Deye ToU fields; Conflict Monitor & Commissioning fingerprint include them."""
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+        CONF_SUNSYNK_PROG1_SOC_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        CONF_SUNSYNK_USE_TIMER_ENTITY,
+        INVERTER_BACKEND_DEYE,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    for backend in (INVERTER_BACKEND_SUNSYNK, INVERTER_BACKEND_DEYE):
+        keys = {
+            k.schema if hasattr(k, "schema") else k
+            for k in _unified_inverter_schema({CONF_INVERTER_BACKEND: backend}, is_options=True).schema
+        }
+        assert CONF_SUNSYNK_USE_TIMER_ENTITY in keys
+        assert CONF_SUNSYNK_PROG1_CHARGE_ENTITY in keys
+        assert CONF_SUNSYNK_PROG1_SOC_ENTITY in keys
+        assert CONF_SUNSYNK_SOLAR_SELL_ENTITY in keys
+        assert CONF_SUNSYNK_MAX_SELL_POWER_ENTITY in keys
+
+    watched = {spec[0] for spec in _WATCH_SPECS}
+    assert CONF_SUNSYNK_USE_TIMER_ENTITY in watched
+    assert CONF_SUNSYNK_PROG1_CHARGE_ENTITY in watched
+    assert CONF_SUNSYNK_SOLAR_SELL_ENTITY in watched
+
+
+def test_beta32_docs_cover_individual_brands_and_sunsynk_deye() -> None:
+    """Verify HARDWARE_GUIDE.md, README.md, USER_GUIDE.md, and QUICK_START.md cover split brands + Sunsynk & Deye."""
+    root_dir = Path(__file__).resolve().parents[1]
+    hw_txt = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    qs_txt = (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+
+    for brand in ("SolaX", "Solis", "Growatt", "Sofar", "Sunsynk", "Deye"):
+        assert brand in hw_txt, f"Missing {brand} in HARDWARE_GUIDE.md"
+        assert brand in rm_txt, f"Missing {brand} in README.md"
+        assert brand in ug_txt, f"Missing {brand} in USER_GUIDE.md"
+        assert brand in qs_txt, f"Missing {brand} in QUICK_START.md"

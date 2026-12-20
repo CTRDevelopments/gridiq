@@ -14,12 +14,13 @@ Make sure you already have these working in Home Assistant:
 1. **Home Assistant `2024.12` or newer** (`2026.11+` includes the built-in **Home Assistant Marketplace**).
 2. **Your Inverter / Battery already in Home Assistant:**
    * **Victron GX / Cerbo** (`victron_gx` / `victron_mqtt`) — *Zero-Touch*
-   * **SolaX / Solis / Growatt / Sofar** (`solax_modbus`) — *Zero-Touch*
+   * **SolaX**, **Solis** (`solis_modbus` / `solax_modbus`), **Growatt**, or **Sofar** (separate entries in setup) — *Zero-Touch*
    * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Zero-Touch*
    * **Sigenergy SigenStor** (`Sigenergy ESS` / `TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`) — *Zero-Touch* *(start with Read-Only Mode ON during your 7-day Shadow Mode trial!)*
    * **SolarEdge** (`solaredge_modbus_multi` or `solaredge_modbus` over local Modbus TCP — *no cloud*) — *Zero-Touch*
    * **LuxPower** (`ant0nkr/luxpower-ha-integration`, `LuxPython_DEV`, or local `eg4_web_monitor` over local Modbus TCP — *no cloud*) — *Zero-Touch*
-   * **Other brands (GivEnergy, FoxESS, Sunsynk, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
+   * **Sunsynk** or **Deye** (`solarman` LAN, `kellerza/sunsynk` MQTT, Solar Assistant, or ESPHome — *no cloud*) — *Zero-Touch*
+   * **Other brands (GivEnergy, FoxESS, Huawei, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
 3. **Optional (Recommended):**
    * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.
    * **Octopus Energy (`BottlecapDave`)** or **EDF Energy UK (`stevekirtley/HomeAssistant-EDFEnergy`)** — optional; GridIQ already fetches UK regional tariff rates automatically from your postcode with **no API key needed**, and auto-discovers your account sensors if either integration is installed.

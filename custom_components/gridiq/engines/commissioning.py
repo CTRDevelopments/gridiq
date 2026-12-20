@@ -48,6 +48,11 @@ from ..const import (
     CONF_LUX_DISCHARGE_START1,
     CONF_SE_AC_CHARGE_POLICY_ENTITY,
     CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_SE_CONTROL_MODE_ENTITY,
     CONF_SE_DEFAULT_MODE_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
@@ -126,6 +131,11 @@ def compute_hardware_fingerprint(config: dict[str, Any], domain: str) -> str:
             CONF_LUX_AC_CHARGE_SOC_ENTITY,
             CONF_LUX_AC_CHARGE_START1,
             CONF_LUX_DISCHARGE_START1,
+            CONF_SUNSYNK_USE_TIMER_ENTITY,
+            CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+            CONF_SUNSYNK_PROG1_SOC_ENTITY,
+            CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+            CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
         )
     payload = {k: config.get(k) for k in keys if config.get(k) is not None}
     raw = json.dumps(payload, sort_keys=True, default=str)

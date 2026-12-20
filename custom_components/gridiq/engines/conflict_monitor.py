@@ -49,6 +49,11 @@ from ..const import (
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_WORK_MODE_ENTITY,
     DOMAIN,
     EV_CONTROL_SUPPLIER_SMART,
@@ -118,6 +123,12 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SE_DEFAULT_MODE_ENTITY, "inverter", "SolarEdge Storage Default Mode", "text", 0.0, 35.0, ""),
     # Inverter / ESS — LuxPower Local Modbus (AC Charge End SoC; switches/limits watched in shared section)
     (CONF_LUX_AC_CHARGE_SOC_ENTITY, "inverter", "LuxPower AC Charge End SoC", "number", 2.0, 35.0, "%"),
+    # Inverter / ESS — Sunsynk & Deye Local Modbus / MQTT
+    (CONF_SUNSYNK_USE_TIMER_ENTITY, "inverter", "Sunsynk/Deye Use Timer", "bool", 0.0, 35.0, ""),
+    (CONF_SUNSYNK_PROG1_CHARGE_ENTITY, "inverter", "Sunsynk/Deye Prog1 Grid Charge", "bool", 0.0, 35.0, ""),
+    (CONF_SUNSYNK_PROG1_SOC_ENTITY, "inverter", "Sunsynk/Deye Prog1 Target SoC", "number", 2.0, 35.0, "%"),
+    (CONF_SUNSYNK_SOLAR_SELL_ENTITY, "inverter", "Sunsynk/Deye Solar Sell", "bool", 0.0, 35.0, ""),
+    (CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, "inverter", "Sunsynk/Deye Max Sell Power", "number", 75.0, 35.0, "W"),
     # Inverter / ESS — Shared Work Mode & Limits
     (CONF_WORK_MODE_ENTITY, "inverter", "Inverter Work Mode", "text", 0.0, 35.0, ""),
     (CONF_MIN_SOC_ENTITY, "inverter", "Battery Minimum SoC", "number", 2.5, 35.0, "%"),

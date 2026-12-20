@@ -117,6 +117,11 @@ from ..const import (
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_STANDING_CHARGE_SENSOR,
     CONF_WORK_MODE_ENTITY,
     EV_BACKEND_OHME,
@@ -128,6 +133,8 @@ from ..const import (
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_SOLAX_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
+    SOLAX_FAMILY_BACKENDS,
+    SUNSYNK_DEYE_BACKENDS,
     SOLAX_CTRL_MODE1,
     SOLAX_CTRL_SOFAR_PASSIVE,
 )
@@ -499,6 +506,73 @@ def _pre_record_solax_intent(
 
 
 
+
+def _pre_record_sunsynk_deye_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected Sunsynk / Deye ToU & power limit writes for the conflict monitor."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+
+    if intent_key in ("force_charge", "charge"):
+        _record_expected_write(coordinator, CONF_SUNSYNK_USE_TIMER_ENTITY, True, adapter="inverter")
+        _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_SUNSYNK_PROG1_SOC_ENTITY,
+                float(max(20.0, min(100.0, float(intent.target_soc_pct or 100.0)))),
+                adapter="inverter",
+            )
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        _record_expected_write(coordinator, CONF_SUNSYNK_USE_TIMER_ENTITY, True, adapter="inverter")
+        _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_SUNSYNK_SOLAR_SELL_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_SUNSYNK_MAX_SELL_POWER_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, val, adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_SUNSYNK_PROG1_SOC_ENTITY,
+                float(max(10.0, min(95.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+    elif intent_key in ("hold_battery", "hold"):
+        _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
+    else:
+        _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_SUNSYNK_PROG1_SOC_ENTITY,
+                float(max(10.0, min(95.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+
+
 def _pre_record_luxpower_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
@@ -797,8 +871,14 @@ def _pre_record_inverter_intent(
         None,
     )
 
-    if adapter_id == INVERTER_BACKEND_SOLAX_MODBUS:
+    if adapter_id in SOLAX_FAMILY_BACKENDS:
         _pre_record_solax_intent(
+            coordinator, adapter, intent, intent_key, target_kw, min_soc_val
+        )
+        return
+
+    if adapter_id in SUNSYNK_DEYE_BACKENDS:
+        _pre_record_sunsynk_deye_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return

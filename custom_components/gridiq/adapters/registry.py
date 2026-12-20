@@ -24,6 +24,9 @@ from ..const import (
     CONF_LUX_AC_CHARGE_START1,
     CONF_SE_COMMAND_MODE_ENTITY,
     CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
@@ -35,12 +38,17 @@ from ..const import (
     HEATPUMP_BACKEND_MONITOR,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_DEYE,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_GROWATT,
     INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
+    INVERTER_BACKEND_SOFAR,
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_SOLAX_MODBUS,
+    INVERTER_BACKEND_SOLIS,
+    INVERTER_BACKEND_SUNSYNK,
     INVERTER_BACKEND_VICTRON_GX,
 )
 from .base import (
@@ -60,7 +68,13 @@ from .inverters.goodwe import GoodWeInverterAdapter
 from .inverters.luxpower import LuxPowerInverterAdapter
 from .inverters.sigenergy import SigenergyInverterAdapter
 from .inverters.solaredge import SolarEdgeInverterAdapter
-from .inverters.solax_modbus import SolaxModbusInverterAdapter
+from .inverters.solax_modbus import (
+    GrowattModbusInverterAdapter,
+    SofarModbusInverterAdapter,
+    SolaxModbusInverterAdapter,
+    SolisModbusInverterAdapter,
+)
+from .inverters.sunsynk_deye import DeyeInverterAdapter, SunsynkInverterAdapter
 from .inverters.victron_gx import VictronGXInverterAdapter
 from .inverters.victron_modbus import VictronModbusInverterAdapter
 from .vehicles.base_vehicle import (
@@ -82,10 +96,15 @@ from .vehicles.tesla import TeslaVehicleAdapter
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
     SolaxModbusInverterAdapter(),
+    SolisModbusInverterAdapter(),
+    GrowattModbusInverterAdapter(),
+    SofarModbusInverterAdapter(),
     GoodWeInverterAdapter(),
     SigenergyInverterAdapter(),
     SolarEdgeInverterAdapter(),
     LuxPowerInverterAdapter(),
+    SunsynkInverterAdapter(),
+    DeyeInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )
@@ -212,6 +231,16 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_LUXPOWER]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_SUNSYNK_USE_TIMER_ENTITY,
+            CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+            CONF_SUNSYNK_PROG1_SOC_ENTITY,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_SUNSYNK]
 
     return _INVERTER_MAP[INVERTER_BACKEND_MODBUS]
 

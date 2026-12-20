@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.31"
+VERSION = "0.8.0-beta.32"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -16,11 +16,27 @@ PHASE_THREE = "three_phase"
 INVERTER_BACKEND_VICTRON_GX = "victron_gx"
 INVERTER_BACKEND_MODBUS = "victron_modbus"
 INVERTER_BACKEND_SOLAX_MODBUS = "solax_modbus"
+INVERTER_BACKEND_SOLIS = "solis_modbus"
+INVERTER_BACKEND_GROWATT = "growatt_modbus"
+INVERTER_BACKEND_SOFAR = "sofar_modbus"
 INVERTER_BACKEND_GOODWE = "goodwe"
 INVERTER_BACKEND_SIGENERGY = "sigenergy"
 INVERTER_BACKEND_SOLAREDGE = "solaredge"
 INVERTER_BACKEND_LUXPOWER = "luxpower"
+INVERTER_BACKEND_SUNSYNK = "sunsynk"
+INVERTER_BACKEND_DEYE = "deye"
 INVERTER_BACKEND_GENERIC = "generic_manual"
+
+SOLAX_FAMILY_BACKENDS: tuple[str, ...] = (
+    INVERTER_BACKEND_SOLAX_MODBUS,
+    INVERTER_BACKEND_SOLIS,
+    INVERTER_BACKEND_GROWATT,
+    INVERTER_BACKEND_SOFAR,
+)
+SUNSYNK_DEYE_BACKENDS: tuple[str, ...] = (
+    INVERTER_BACKEND_SUNSYNK,
+    INVERTER_BACKEND_DEYE,
+)
 
 # SolaX Modbus Control Mechanisms
 SOLAX_CTRL_AUTO = "auto"
@@ -56,6 +72,15 @@ CONF_LUX_DISCHARGE_START1 = "lux_discharge_start1"
 CONF_LUX_DISCHARGE_END1 = "lux_discharge_end1"
 CONF_LUX_RATED_POWER_KW = "lux_rated_power_kw"
 DEFAULT_LUX_RATED_POWER_KW = 5.0
+
+# Sunsynk / Deye Local Modbus & MQTT (Solarman V5, kellerza/sunsynk RS485, Solar Assistant, ESPHome)
+CONF_SUNSYNK_USE_TIMER_ENTITY = "sunsynk_use_timer_entity"
+CONF_SUNSYNK_PROG1_CHARGE_ENTITY = "sunsynk_prog1_charge_entity"
+CONF_SUNSYNK_PROG1_SOC_ENTITY = "sunsynk_prog1_soc_entity"
+CONF_SUNSYNK_SOLAR_SELL_ENTITY = "sunsynk_solar_sell_entity"
+CONF_SUNSYNK_MAX_SELL_POWER_ENTITY = "sunsynk_max_sell_power_entity"
+CONF_SUNSYNK_PROG1_TIME_ENTITY = "sunsynk_prog1_time_entity"
+CONF_SUNSYNK_PROG2_TIME_ENTITY = "sunsynk_prog2_time_entity"
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"

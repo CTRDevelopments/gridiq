@@ -5,6 +5,7 @@
     "audiconnect",
     "edfenergy_uk",
     "eg4_web_monitor",
+    "esphome",
     "goodwe",
     "logbook",
     "luxpower",
@@ -19,7 +20,10 @@
     "skoda",
     "solaredge_modbus",
     "solaredge_modbus_multi",
-    "solcast_solar"
+    "solarman",
+    "solax_modbus",
+    "solcast_solar",
+    "solis_modbus"
   ],
   "categories": [
     "energy",
@@ -38,5 +42,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.31"
+  "version": "0.8.0-beta.32"
 }
