@@ -181,6 +181,8 @@ def _default_data() -> dict[str, Any]:
         "calibration_test": _default_calibration_test(),
         # Rolling 24-hour adapter conflict & write-verification event log
         "adapter_events": [],
+        # Rolling 24-hour causal Decision Timeline ("Why Did GridIQ Do That?")
+        "decision_timeline": [],
     }
 
 
@@ -402,6 +404,53 @@ class GridIQStorage:
     def clear_calibration_test(self) -> None:
         """Reset persisted calibration test state after completion or cancellation."""
         self.data["calibration_test"] = _default_calibration_test()
+
+    # -------------------------------------------------------------------------
+    # ROLLING 24-HOUR CAUSAL DECISION TIMELINE ("WHY DID GRIDIQ DO THAT?")
+    # -------------------------------------------------------------------------
+    def prune_decision_timeline(
+        self,
+        now_ts: float | None = None,
+        max_age_sec: float = 86400.0,
+        max_items: int = 250,
+    ) -> list[dict[str, Any]]:
+        """Drop decision timeline entries older than 24 hours and keep newest 250."""
+        cutoff = (time.time() if now_ts is None else float(now_ts)) - max_age_sec
+        raw = self.data.get("decision_timeline")
+        if not isinstance(raw, list):
+            self.data["decision_timeline"] = []
+            return self.data["decision_timeline"]
+        kept = [
+            item
+            for item in raw
+            if isinstance(item, dict) and float(item.get("ts", 0.0)) >= cutoff
+        ]
+        kept.sort(key=lambda r: float(r.get("ts", 0.0)), reverse=True)
+        if len(kept) > max_items:
+            kept = kept[:max_items]
+        self.data["decision_timeline"] = kept
+        return kept
+
+    def append_decision_event(
+        self,
+        event: dict[str, Any],
+        *,
+        now_ts: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """Append one causal decision event and prune to the 24h / 250-entry window."""
+        items = self.prune_decision_timeline(now_ts=now_ts)
+        items.insert(0, event)
+        if len(items) > 250:
+            del items[250:]
+        self.data["decision_timeline"] = items
+        return items
+
+    def clear_decision_timeline(self) -> int:
+        """Clear all persisted 24h causal decision timeline entries."""
+        raw = self.data.get("decision_timeline")
+        count = len(raw) if isinstance(raw, list) else 0
+        self.data["decision_timeline"] = []
+        return count
 
     # -------------------------------------------------------------------------
     # ROLLING 24-HOUR ADAPTER CONFLICT & WRITE-VERIFICATION LOG

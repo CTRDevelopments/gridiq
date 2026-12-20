@@ -167,6 +167,31 @@ from .const import (
     CONF_INVERTER_PHASE_COUNT,
     CONF_MAIN_FUSE_AMPS,
     CONF_PHASE_ASSIST_MARGIN_PCT,
+    CONF_SMART_LOAD1_NAME,
+    CONF_SMART_LOAD1_PHASE,
+    CONF_SMART_LOAD1_POWER_ENTITY,
+    CONF_SMART_LOAD1_POWER_KW,
+    CONF_SMART_LOAD1_PRIORITY,
+    CONF_SMART_LOAD1_ROLE,
+    CONF_SMART_LOAD1_SWITCH,
+    CONF_SMART_LOAD2_NAME,
+    CONF_SMART_LOAD2_PHASE,
+    CONF_SMART_LOAD2_POWER_ENTITY,
+    CONF_SMART_LOAD2_POWER_KW,
+    CONF_SMART_LOAD2_PRIORITY,
+    CONF_SMART_LOAD2_ROLE,
+    CONF_SMART_LOAD2_SWITCH,
+    CONF_SMART_LOAD3_NAME,
+    CONF_SMART_LOAD3_PHASE,
+    CONF_SMART_LOAD3_POWER_ENTITY,
+    CONF_SMART_LOAD3_POWER_KW,
+    CONF_SMART_LOAD3_PRIORITY,
+    CONF_SMART_LOAD3_ROLE,
+    CONF_SMART_LOAD3_SWITCH,
+    SMART_LOAD_PHASE_ALL,
+    SMART_LOAD_ROLE_BOTH,
+    SMART_LOAD_ROLE_DUMP,
+    SMART_LOAD_ROLE_SHED,
     DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
     DEFAULT_INVERTER_PASSTHROUGH_AMPS,
     DEFAULT_INVERTER_PHASE_COUNT,
@@ -321,6 +346,31 @@ _DAY_OPTIONS = [
     {"value": "sat", "label": "Saturday"},
     {"value": "sun", "label": "Sunday"},
 ]
+
+_SMART_LOAD_ROLE_OPTIONS = [
+    {"value": SMART_LOAD_ROLE_BOTH, "label": "Shed & Dump (PhaseAssist Tier 1.5 + Surplus Dump)"},
+    {"value": SMART_LOAD_ROLE_SHED, "label": "Shed Only (PhaseAssist Tier 1.5 Overload Protection)"},
+    {"value": SMART_LOAD_ROLE_DUMP, "label": "Dump Only (Plunge / Free / Clipped / Cheap Solar)"},
+]
+
+_SMART_LOAD_PHASE_OPTIONS = [
+    {"value": SMART_LOAD_PHASE_ALL, "label": "All / 3-Phase (or Single-Phase Supply)"},
+    {"value": "L1", "label": "Phase L1"},
+    {"value": "L2", "label": "Phase L2"},
+    {"value": "L3", "label": "Phase L3"},
+]
+
+_SMART_LOAD_PRIORITY_OPTIONS = [
+    {"value": "1", "label": "Priority 1 (Shed First / Dump First)"},
+    {"value": "2", "label": "Priority 2"},
+    {"value": "3", "label": "Priority 3 (Shed Last / Dump Last)"},
+]
+
+_SMART_LOAD_OPTIONAL_KEYS: tuple[str, ...] = (
+    CONF_SMART_LOAD1_NAME, CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_ENTITY,
+    CONF_SMART_LOAD2_NAME, CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_ENTITY,
+    CONF_SMART_LOAD3_NAME, CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_ENTITY,
+)
 
 _INVERTER_PHASE_COUNT_OPTIONS = [
     {"value": "auto", "label": "Auto (Match Supply Topology)"},
@@ -1928,6 +1978,65 @@ def _apply_vehicle_profile_to_slot(
             target[dst_key] = val
 
 
+def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
+    """Optional PhaseAssist Tier 1.5 Smart Sheddable & Opportunistic Dump Loads (1–3 slots)."""
+    schema: dict[Any, Any] = {}
+    is_three = str(defaults.get(CONF_PHASE_MODE, PHASE_SINGLE)) == PHASE_THREE
+    phase_opts = _SMART_LOAD_PHASE_OPTIONS if is_three else _SMART_LOAD_PHASE_OPTIONS[:1]
+    specs = (
+        (
+            CONF_SMART_LOAD1_NAME, CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_KW,
+            CONF_SMART_LOAD1_POWER_ENTITY, CONF_SMART_LOAD1_PHASE, CONF_SMART_LOAD1_ROLE,
+            CONF_SMART_LOAD1_PRIORITY, "1",
+        ),
+        (
+            CONF_SMART_LOAD2_NAME, CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_KW,
+            CONF_SMART_LOAD2_POWER_ENTITY, CONF_SMART_LOAD2_PHASE, CONF_SMART_LOAD2_ROLE,
+            CONF_SMART_LOAD2_PRIORITY, "2",
+        ),
+        (
+            CONF_SMART_LOAD3_NAME, CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_KW,
+            CONF_SMART_LOAD3_POWER_ENTITY, CONF_SMART_LOAD3_PHASE, CONF_SMART_LOAD3_ROLE,
+            CONF_SMART_LOAD3_PRIORITY, "3",
+        ),
+    )
+    for k_name, k_sw, k_kw, k_peid, k_ph, k_role, k_pri, def_pri in specs:
+        schema.update(
+            {
+                vol.Optional(k_name, description=_opt_suggested(defaults, k_name)): selector.TextSelector(),
+                vol.Optional(k_sw, description=_opt_suggested(defaults, k_sw)): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    k_kw,
+                    default=float(defaults.get(k_kw) or 2.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.1, max=25.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(k_peid, description=_opt_suggested(defaults, k_peid)): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    k_ph,
+                    default=str(defaults.get(k_ph) or SMART_LOAD_PHASE_ALL),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=phase_opts, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    k_role,
+                    default=str(defaults.get(k_role) or SMART_LOAD_ROLE_BOTH),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_SMART_LOAD_ROLE_OPTIONS, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    k_pri,
+                    default=str(defaults.get(k_pri) or def_pri),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_SMART_LOAD_PRIORITY_OPTIONS, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+            }
+        )
+    return vol.Schema(schema)
+
+
 class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Handle the multi-step setup wizard for GridIQ."""
 
@@ -2547,7 +2656,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         menu_options = ["inverter", "tariffs"]
         if get_pairing(active_pid).is_custom:
             menu_options.append("offpeak_periods")
-        menu_options.extend(["thermal", "ev"])
+        menu_options.extend(["thermal", "ev", "smart_loads"])
         if self._updated:
             menu_options.append("save_and_close")
 
@@ -3084,4 +3193,17 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="ev",
             data_schema=_ev_schema(current, is_options=True, hass=self.hass),
+        )
+
+    async def async_step_smart_loads(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure optional PhaseAssist Tier 1.5 Sheddable & Opportunistic Dump Loads."""
+        current = self._current_config()
+        if user_input is not None:
+            self._store_step(user_input, _SMART_LOAD_OPTIONAL_KEYS)
+            return await self.async_step_section_saved()
+        return self.async_show_form(
+            step_id="smart_loads",
+            data_schema=_smart_loads_schema(current),
         )

@@ -35,6 +35,7 @@ class GridIQSensorDescription(SensorEntityDescription):
     attrs_key: str | None = None
     requires_hp: bool = False
     requires_solcast: bool = False
+    requires_smart_loads: bool = False
     requires_ev: bool = False
 
 
@@ -223,6 +224,14 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         icon="mdi:shield-lightning-bolt",
         value_key="phase_assist_status",
         attrs_key="phase_assist_attrs",
+    ),
+    GridIQSensorDescription(
+        key="smart_loads_status",
+        name="Smart Loads Status",
+        icon="mdi:power-socket-uk",
+        value_key="smart_loads_status",
+        attrs_key="smart_loads_attrs",
+        requires_smart_loads=True,
     ),
     GridIQSensorDescription(
         key="solar_damping_status",
@@ -439,6 +448,7 @@ async def async_setup_entry(
         for desc in SENSORS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_solcast or coordinator.solcast_enabled)
+        and (not desc.requires_smart_loads or coordinator.smart_loads_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
     ]
     async_add_entities(entities)

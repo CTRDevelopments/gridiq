@@ -359,6 +359,37 @@ PHASE_ASSIST_CLEAR_RATIO = 0.92
 PHASE_ASSIST_TIER4_SUSTAINED_S = 30.0
 PHASE_ASSIST_TIER4_COOLDOWN_S = 900.0
 
+# PhaseAssist Tier 1.5 — Smart Sheddable & Opportunistic Dump Loads (v0.8.0-beta.36)
+SMART_LOAD_ROLE_SHED = "shed_only"
+SMART_LOAD_ROLE_DUMP = "dump_only"
+SMART_LOAD_ROLE_BOTH = "both"
+SMART_LOAD_PHASE_ALL = "all"
+SMART_LOAD_DUMP_MIN_DWELL_S = 300.0
+SMART_LOAD_SHED_RESTORE_COOLDOWN_S = 60.0
+SMART_LOAD_SHED_CLEAR_RATIO = 0.90
+SMART_LOAD_CLIPPED_MARGIN_KW = 0.15
+CONF_SMART_LOAD1_NAME = "smart_load1_name"
+CONF_SMART_LOAD1_SWITCH = "smart_load1_switch"
+CONF_SMART_LOAD1_POWER_KW = "smart_load1_power_kw"
+CONF_SMART_LOAD1_POWER_ENTITY = "smart_load1_power_entity"
+CONF_SMART_LOAD1_PHASE = "smart_load1_phase"
+CONF_SMART_LOAD1_ROLE = "smart_load1_role"
+CONF_SMART_LOAD1_PRIORITY = "smart_load1_priority"
+CONF_SMART_LOAD2_NAME = "smart_load2_name"
+CONF_SMART_LOAD2_SWITCH = "smart_load2_switch"
+CONF_SMART_LOAD2_POWER_KW = "smart_load2_power_kw"
+CONF_SMART_LOAD2_POWER_ENTITY = "smart_load2_power_entity"
+CONF_SMART_LOAD2_PHASE = "smart_load2_phase"
+CONF_SMART_LOAD2_ROLE = "smart_load2_role"
+CONF_SMART_LOAD2_PRIORITY = "smart_load2_priority"
+CONF_SMART_LOAD3_NAME = "smart_load3_name"
+CONF_SMART_LOAD3_SWITCH = "smart_load3_switch"
+CONF_SMART_LOAD3_POWER_KW = "smart_load3_power_kw"
+CONF_SMART_LOAD3_POWER_ENTITY = "smart_load3_power_entity"
+CONF_SMART_LOAD3_PHASE = "smart_load3_phase"
+CONF_SMART_LOAD3_ROLE = "smart_load3_role"
+CONF_SMART_LOAD3_PRIORITY = "smart_load3_priority"
+
 DEFAULT_BATTERY_SIZE_KWH = 77.0
 DEFAULT_BATTERY_TEMP_C = 20.0
 DEFAULT_MIN_TARGET_SOC = 20.0

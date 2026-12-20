@@ -238,6 +238,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "learned_battery_capacity": "learned_battery_capacity",
     "learned_battery_rte": "learned_battery_rte",
     "phase_assist_status": "phase_assist_status",
+    "smart_loads_status": "smart_loads_status",
     "solar_damping_status": "solar_damping_status",
     "active_import_rate": "active_import_rate",
     "active_export_rate": "active_export_rate",
@@ -737,6 +738,8 @@ def _ws_get_config(
             "savings_ledger": get_savings_ledger_payload(coordinator),
             "battery_preheat": coordinator.data.get("battery_preheat"),
             "phase_assist": coordinator.data.get("phase_assist_attrs"),
+            "smart_loads": coordinator.data.get("smart_loads_attrs"),
+            "latest_decision_event": coordinator.data.get("latest_decision_event"),
             "commissioning": get_commissioning_state(coordinator),
             "home_tau": float(storage_data.get("home_tau", 94.0)),
             "tau_runs": list(storage_data.get("tau_runs", [])),
@@ -1495,6 +1498,63 @@ async def _ws_clear_adapter_events(
     connection.send_result(msg["id"], payload)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_decision_timeline",
+        vol.Optional("entry_id"): str,
+        vol.Optional("category"): str,
+        vol.Optional("limit", default=150): vol.All(int, vol.Range(min=1, max=250)),
+    }
+)
+@websocket_api.async_response
+async def _ws_get_decision_timeline(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return the rolling 24-hour causal Decision Timeline."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.decision_timeline import get_decision_timeline_payload
+
+    payload = get_decision_timeline_payload(
+        coordinator,
+        category=msg.get("category"),
+        limit=int(msg.get("limit", 150)),
+    )
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/clear_decision_timeline",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_clear_decision_timeline(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Clear the rolling 24-hour causal Decision Timeline."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.decision_timeline import (
+        async_clear_decision_timeline,
+        get_decision_timeline_payload,
+    )
+
+    removed = await async_clear_decision_timeline(coordinator)
+    payload = get_decision_timeline_payload(coordinator)
+    payload["cleared"] = removed
+    payload["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], payload)
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """Serve the frontend/ directory and load gridiq-card.js into the HA frontend."""
     if hass.data[DOMAIN].get("_frontend_registered"):
@@ -1667,6 +1727,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/dismiss_adapter_events", _ws_dismiss_adapter_events),
         ("gridiq/reapply_adapter", _ws_reapply_adapter),
         ("gridiq/clear_adapter_events", _ws_clear_adapter_events),
+        ("gridiq/get_decision_timeline", _ws_get_decision_timeline),
+        ("gridiq/clear_decision_timeline", _ws_clear_decision_timeline),
     ):
         if cmd_name not in ws_reg:
             websocket_api.async_register_command(hass, cmd_fn)

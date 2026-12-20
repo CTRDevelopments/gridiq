@@ -525,6 +525,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "grid_switch_debug": "On-Grid (Connected)",
             "phase_assist_status": "Standby (Off)",
             "phase_assist_attrs": {},
+            "smart_loads_status": "Not Configured",
+            "smart_loads_attrs": {},
+            "latest_decision_event": (self.storage.prune_decision_timeline()[:1] or [None])[0],
             "grid_switch_debug_attrs": {},
             "overnight_target_soc": 95.0,
             "overnight_target_attrs": {},
@@ -706,6 +709,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def ev_enabled(self) -> bool:
         """Return True if EV charging & smart tariff coordination module is enabled."""
         return bool(self.config.get(CONF_ENABLE_EV, False))
+
+    @property
+    def smart_loads_enabled(self) -> bool:
+        """Return True if at least one PhaseAssist Tier 1.5 smart load switch is configured."""
+        from .engines.smart_loads import get_configured_smart_loads
+
+        return len(get_configured_smart_loads(self.config)) > 0
 
     @property
     def is_charge_only_mode(self) -> bool:
@@ -1367,6 +1377,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug("Inverter restore hook not yet installed")
             except Exception as err:  # noqa: BLE001
                 _LOGGER.warning("Failed to restore inverter baseline: %s", err)
+
+        if self.smart_loads_enabled:
+            try:
+                from .engines.smart_loads import async_handback_smart_loads
+
+                await async_handback_smart_loads(
+                    self, reason="GridIQ Removed" if is_removal else "GridIQ Unloaded"
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Failed smart loads handback on unload: %s", err)
 
         if self.heat_pump_enabled:
             if self.storage.get_calibration_test().get("active"):
