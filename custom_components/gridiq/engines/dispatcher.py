@@ -59,10 +59,10 @@ from .flexibility import (
     resolve_session_import_cap_kwh,
 )
 from .ev_engine import is_ev_handshake_active
-from .power_guard import (
-    apply_power_guard_to_charge_kw,
+from .phase_assist import (
+    apply_phase_assist_to_charge_kw,
     async_evaluate_tier4_alert,
-    evaluate_power_guard,
+    evaluate_phase_assist,
 )
 from .load_forecaster import (
     compute_load_model,
@@ -1433,7 +1433,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     ev_grid_funded_ac_out = bool(coordinator.data.get("ev_grid_funded_ac_out", False))
 
     max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
-    pg_state = evaluate_power_guard(
+    pa_state = evaluate_phase_assist(
         coordinator,
         inv_tel,
         caps=caps,
@@ -1444,12 +1444,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         max_charge_rate_kw=eff_max_chg_kw_now,
     )
     if not shadow_info["active"]:
-        await async_evaluate_tier4_alert(coordinator, pg_state, now=now)
-    pg_state.islanded_ev_interlock_active = bool(getattr(coordinator, "_islanded_ev_reconnect_requested", False))
-    coordinator.data["power_guard_status"] = pg_state.status
-    coordinator.data["power_guard_attrs"] = pg_state.to_attrs()
-    is_offgrid_overloaded = pg_state.is_offgrid_overloaded
-    pg_non_batt_total_kw = max(0.0, sum(pg_state.grid_phases_kw.values()) - pg_state.batt_grid_ac_kw)
+        await async_evaluate_tier4_alert(coordinator, pa_state, now=now)
+    pa_state.islanded_ev_interlock_active = bool(getattr(coordinator, "_islanded_ev_reconnect_requested", False))
+    coordinator.data["phase_assist_status"] = pa_state.status
+    coordinator.data["phase_assist_attrs"] = pa_state.to_attrs()
+    is_offgrid_overloaded = pa_state.is_offgrid_overloaded
+    pa_non_batt_total_kw = max(0.0, sum(pa_state.grid_phases_kw.values()) - pa_state.batt_grid_ac_kw)
     is_ev_actively_charging = bool(
         ev_power_kw >= EV_EXPORT_FREEZE_THRESHOLD_KW
         and not (handshake_active_now and (not is_offgrid_overloaded) and ev_power_kw <= 4.8)
@@ -1468,29 +1468,29 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             else ""
         )
 
-        pg_allow_m, pg_cmd_m, pg_throt_m = apply_power_guard_to_charge_kw(
-            pg_state,
+        pa_allow_m, pa_cmd_m, pa_throt_m = apply_phase_assist_to_charge_kw(
+            pa_state,
             desired_batt_ac_kw=eff_max_chg_kw_now,
-            non_batt_total_kw=pg_non_batt_total_kw,
+            non_batt_total_kw=pa_non_batt_total_kw,
             caps=caps,
         )
-        if not pg_allow_m:
-            pg_intent_t = InverterIntentType.SELF_USE if pg_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
-            pg_soc_t = hw_min_soc_pct if pg_state.tier3_peak_shave_active else min(100.0, max(hw_min_soc_pct, current_soc_pct))
-            summary = f"On-Grid, manual Force Charge paused by Power Guard — {pg_state.reason}"
+        if not pa_allow_m:
+            pa_intent_t = InverterIntentType.SELF_USE if pa_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
+            pa_soc_t = hw_min_soc_pct if pa_state.tier3_peak_shave_active else min(100.0, max(hw_min_soc_pct, current_soc_pct))
+            summary = f"On-Grid, manual Force Charge paused by PhaseAssist — {pa_state.reason}"
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
-                    intent=pg_intent_t,
+                    intent=pa_intent_t,
                     target_power_kw=None,
-                    target_soc_pct=pg_soc_t,
+                    target_soc_pct=pa_soc_t,
                     reason=summary,
                     **restore_kw,
                 ),
                 signed_export_kw=0.0,
-                min_soc_pct=pg_soc_t,
+                min_soc_pct=pa_soc_t,
             )
-            export_mode_lbl = "Power Guard Peak Shaving" if pg_state.tier3_peak_shave_active else "Manual Charge Paused (Power Guard)"
+            export_mode_lbl = "PhaseAssist Peak Shaving" if pa_state.tier3_peak_shave_active else "Manual Charge Paused (PhaseAssist)"
         elif current_soc_pct >= 99.5:
             summary = "On-Grid, manual Force Charge active — battery full (100%). Tap Auto to resume."
             outcome = await _dispatch_inverter_intent(
@@ -1508,23 +1508,23 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             export_mode_lbl = "Manual Force Charge (Full)"
         else:
             summary = (
-                f"On-Grid, manual Force Charge throttled to {pg_state.max_allowed_batt_charge_kw:.1f} kW by Power Guard (SoC {current_soc_pct:.1f}%)."
-                if pg_throt_m and pg_cmd_m is not None
+                f"On-Grid, manual Force Charge throttled to {pa_state.max_allowed_batt_charge_kw:.1f} kW by PhaseAssist (SoC {current_soc_pct:.1f}%)."
+                if pa_throt_m and pa_cmd_m is not None
                 else f"On-Grid, manual Force Charge to 100% (SoC {current_soc_pct:.1f}%). Tap Auto to resume schedule."
             )
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
                     intent=InverterIntentType.FORCE_CHARGE,
-                    target_power_kw=pg_cmd_m,
+                    target_power_kw=pa_cmd_m,
                     target_soc_pct=100.0,
                     reason=summary,
                     **restore_kw,
                 ),
-                signed_export_kw=-(pg_cmd_m or 0.0),
+                signed_export_kw=-(pa_cmd_m or 0.0),
                 min_soc_pct=100.0,
             )
-            export_mode_lbl = "Manual Charge (Power Guard)" if pg_throt_m else "Manual Force Charge"
+            export_mode_lbl = "Manual Charge (PhaseAssist)" if pa_throt_m else "Manual Force Charge"
 
         attrs = {
             "last_calculated": str(now),
@@ -1679,16 +1679,16 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     if not grid_relay_ok
                     else ""
                 )
-                pg_allow_ov, pg_cmd_ov, pg_throt_ov = apply_power_guard_to_charge_kw(
-                    pg_state,
+                pa_allow_ov, pa_cmd_ov, pa_throt_ov = apply_phase_assist_to_charge_kw(
+                    pa_state,
                     desired_batt_ac_kw=eff_max_chg_kw_now,
-                    non_batt_total_kw=pg_non_batt_total_kw,
+                    non_batt_total_kw=pa_non_batt_total_kw,
                     caps=caps,
                 )
-                if not pg_allow_ov:
-                    ov_int = InverterIntentType.SELF_USE if pg_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
-                    hold_soc = hw_min_soc_pct if pg_state.tier3_peak_shave_active else min(100.0, max(ov_floor_soc, current_soc_pct))
-                    summary = f"On-Grid, {ov_lbl} paused by Power Guard — {pg_state.reason} (until {ov_ends})."
+                if not pa_allow_ov:
+                    ov_int = InverterIntentType.SELF_USE if pa_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
+                    hold_soc = hw_min_soc_pct if pa_state.tier3_peak_shave_active else min(100.0, max(ov_floor_soc, current_soc_pct))
+                    summary = f"On-Grid, {ov_lbl} paused by PhaseAssist — {pa_state.reason} (until {ov_ends})."
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -1703,11 +1703,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     )
                     ov_signed_kw = 0.0
                 else:
-                    chg_kw = pg_cmd_ov if (pg_throt_ov and pg_cmd_ov is not None) else max(0.0, eff_max_chg_kw_now)
+                    chg_kw = pa_cmd_ov if (pa_throt_ov and pa_cmd_ov is not None) else max(0.0, eff_max_chg_kw_now)
                     ov_signed_kw = -round(chg_kw, 2)
-                    pg_note = " (Power Guard throttled)" if pg_throt_ov else ""
+                    pa_note = " (PhaseAssist throttled)" if pa_throt_ov else ""
                     summary = (
-                        f"On-Grid, {ov_lbl} charging at {chg_kw:.1f} kW{pg_note} toward "
+                        f"On-Grid, {ov_lbl} charging at {chg_kw:.1f} kW{pa_note} toward "
                         f"{ov_target_soc:.0f}% SoC (currently {current_soc_pct:.1f}%, until {ov_ends})."
                     )
                     outcome = await _dispatch_inverter_intent(
@@ -2071,7 +2071,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     active_flex_down = get_active_power_down_event(coordinator, now=now)
     if active_flex_down is not None:
         coordinator.storage.mark_flex_event_day(now.strftime("%Y-%m-%d"))
-    if active_flex_down is not None and not is_ev_actively_charging and not pg_state.tier3_peak_shave_active:
+    if active_flex_down is not None and not is_ev_actively_charging and not pa_state.tier3_peak_shave_active:
         grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
             coordinator, GRID_MODE_ON_GRID, f"Flexibility Export: {active_flex_down.label}"
         )
@@ -2274,8 +2274,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
 
         coordinator.data["target_export_kw"] = 0.0
         until_end_suffix = f" until {hold_end_label}" if hold_end_label else ""
-        if pg_state.tier3_peak_shave_active:
-            summary = f"On-Grid, Power Guard Tier 3 peak shaving — {pg_state.reason}"
+        if pa_state.tier3_peak_shave_active:
+            summary = f"On-Grid, PhaseAssist Tier 3 peak shaving — {pa_state.reason}"
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
@@ -2295,12 +2295,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 "ess_mode": "Auto",
                 "debug_status": summary,
                 "active_strategy_mode": active_strategy,
-                "export_mode": "Power Guard Peak Shaving",
+                "export_mode": "PhaseAssist Peak Shaving",
                 "grid_connection_mode": "On-Grid",
                 "dynamic_reserve_floor_pct": round(terminal_floor_pct, 1),
                 "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-                "power_guard_tier": pg_state.active_tier,
-                "power_guard_status": pg_state.status,
+                "phase_assist_tier": pa_state.active_tier,
+                "phase_assist_status": pa_state.status,
             }
         elif use_jit_hold:
             jit_hold_soc = max(
@@ -2367,14 +2367,14 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     f"On-Grid, gentle off-peak charging at {target_imp_kw:.1f} kW → "
                     f"{snapped_target_soc}% by {bulk_end_label}."
                 )
-            pg_allow_g, pg_cmd_g, pg_throt_g = apply_power_guard_to_charge_kw(
-                pg_state,
+            pa_allow_g, pa_cmd_g, pa_throt_g = apply_phase_assist_to_charge_kw(
+                pa_state,
                 desired_batt_ac_kw=batt_ac_kw_planned,
-                non_batt_total_kw=pg_non_batt_total_kw,
+                non_batt_total_kw=pa_non_batt_total_kw,
                 caps=caps,
             )
-            if not pg_allow_g:
-                summary = f"On-Grid, gentle off-peak charge held by Power Guard — {pg_state.reason}"
+            if not pa_allow_g:
+                summary = f"On-Grid, gentle off-peak charge held by PhaseAssist — {pa_state.reason}"
                 hold_s = max(hw_min_soc_pct, min(float(snapped_target_soc), current_soc_pct))
                 outcome = await _dispatch_inverter_intent(
                     coordinator,
@@ -2389,9 +2389,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     min_soc_pct=hold_s,
                 )
             else:
-                eff_gentle_kw = pg_cmd_g if (pg_throt_g and pg_cmd_g is not None) else target_imp_kw
-                if pg_throt_g:
-                    summary = f"{summary} [Power Guard {pg_state.max_allowed_batt_charge_kw:.1f} kW cap]"
+                eff_gentle_kw = pa_cmd_g if (pa_throt_g and pa_cmd_g is not None) else target_imp_kw
+                if pa_throt_g:
+                    summary = f"{summary} [PhaseAssist {pa_state.max_allowed_batt_charge_kw:.1f} kW cap]"
                 outcome = await _dispatch_inverter_intent(
                     coordinator,
                     InverterIntent(
@@ -2443,37 +2443,37 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 summary = f"On-Grid, scheduled off-peak charging to {snapped_target_soc}%{until_end_suffix}."
                 mode_lbl = "Scheduled Charge"
 
-            pg_cmd_op: float | None = None
-            pg_soc_op: float = float(snapped_target_soc)
+            pa_cmd_op: float | None = None
+            pa_soc_op: float = float(snapped_target_soc)
             if intent_type == InverterIntentType.FORCE_CHARGE:
-                pg_allow_op, pg_cmd_op, pg_throt_op = apply_power_guard_to_charge_kw(
-                    pg_state,
+                pa_allow_op, pa_cmd_op, pa_throt_op = apply_phase_assist_to_charge_kw(
+                    pa_state,
                     desired_batt_ac_kw=eff_max_chg_kw_now,
-                    non_batt_total_kw=pg_non_batt_total_kw,
+                    non_batt_total_kw=pa_non_batt_total_kw,
                     caps=caps,
                 )
-                if not pg_allow_op:
+                if not pa_allow_op:
                     intent_type = InverterIntentType.HOLD_BATTERY
-                    pg_cmd_op = None
-                    pg_soc_op = max(hw_min_soc_pct, min(float(snapped_target_soc), current_soc_pct))
-                    mode_lbl = "Off-Peak Charge Paused (Power Guard)"
-                    summary = f"On-Grid, off-peak charge paused by Power Guard — {pg_state.reason}"
-                elif pg_throt_op and pg_cmd_op is not None:
-                    mode_lbl = f"Off-Peak Charge (Power Guard {pg_state.max_allowed_batt_charge_kw:.1f} kW)"
-                    summary = f"On-Grid, off-peak charging throttled to {pg_state.max_allowed_batt_charge_kw:.1f} kW by Power Guard → {snapped_target_soc}%{until_end_suffix}."
+                    pa_cmd_op = None
+                    pa_soc_op = max(hw_min_soc_pct, min(float(snapped_target_soc), current_soc_pct))
+                    mode_lbl = "Off-Peak Charge Paused (PhaseAssist)"
+                    summary = f"On-Grid, off-peak charge paused by PhaseAssist — {pa_state.reason}"
+                elif pa_throt_op and pa_cmd_op is not None:
+                    mode_lbl = f"Off-Peak Charge (PhaseAssist {pa_state.max_allowed_batt_charge_kw:.1f} kW)"
+                    summary = f"On-Grid, off-peak charging throttled to {pa_state.max_allowed_batt_charge_kw:.1f} kW by PhaseAssist → {snapped_target_soc}%{until_end_suffix}."
                     if grid_sp_includes_house:
-                        pg_soc_op = hw_min_soc_pct
+                        pa_soc_op = hw_min_soc_pct
             outcome = await _dispatch_inverter_intent(
                 coordinator,
                 InverterIntent(
                     intent=intent_type,
-                    target_power_kw=pg_cmd_op,
-                    target_soc_pct=pg_soc_op,
+                    target_power_kw=pa_cmd_op,
+                    target_soc_pct=pa_soc_op,
                     reason=summary,
                     **restore_kw,
                 ),
-                signed_export_kw=-(pg_cmd_op or 0.0),
-                min_soc_pct=pg_soc_op,
+                signed_export_kw=-(pa_cmd_op or 0.0),
+                min_soc_pct=pa_soc_op,
             )
             attrs = {
                 "last_calculated": str(now),
@@ -2601,16 +2601,16 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     else ""
                 )
                 coordinator.data["target_export_kw"] = 0.0
-                pg_allow_dp, pg_cmd_dp, pg_throt_dp = apply_power_guard_to_charge_kw(
-                    pg_state,
+                pa_allow_dp, pa_cmd_dp, pa_throt_dp = apply_phase_assist_to_charge_kw(
+                    pa_state,
                     desired_batt_ac_kw=dp_chg_kw,
-                    non_batt_total_kw=pg_non_batt_total_kw,
+                    non_batt_total_kw=pa_non_batt_total_kw,
                     caps=caps,
                 )
-                if not pg_allow_dp:
-                    dp_int = InverterIntentType.SELF_USE if pg_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
-                    dp_soc_t = hw_min_soc_pct if pg_state.tier3_peak_shave_active else max(hw_min_soc_pct, current_soc_pct)
-                    summary = f"On-Grid, scheduled charge paused by Power Guard — {pg_state.reason}"
+                if not pa_allow_dp:
+                    dp_int = InverterIntentType.SELF_USE if pa_state.tier3_peak_shave_active else InverterIntentType.HOLD_BATTERY
+                    dp_soc_t = hw_min_soc_pct if pa_state.tier3_peak_shave_active else max(hw_min_soc_pct, current_soc_pct)
+                    summary = f"On-Grid, scheduled charge paused by PhaseAssist — {pa_state.reason}"
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
@@ -2630,29 +2630,29 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
-                        "export_mode": "Power Guard Peak Shaving" if pg_state.tier3_peak_shave_active else "Charge Paused (Power Guard)",
+                        "export_mode": "PhaseAssist Peak Shaving" if pa_state.tier3_peak_shave_active else "Charge Paused (PhaseAssist)",
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-                        "power_guard_tier": pg_state.active_tier,
-                        "power_guard_status": pg_state.status,
+                        "phase_assist_tier": pa_state.active_tier,
+                        "phase_assist_status": pa_state.status,
                     }
-                elif pg_throt_dp and pg_cmd_dp is not None:
+                elif pa_throt_dp and pa_cmd_dp is not None:
                     dp_soc_c = hw_min_soc_pct if grid_sp_includes_house else float(snapped_limit_soc)
                     summary = (
-                        f"On-Grid, {chg_label.lower()} throttled to {pg_state.max_allowed_batt_charge_kw:.1f} kW "
-                        f"by Power Guard → {snapped_limit_soc}%{chg_horizon_phrase}."
+                        f"On-Grid, {chg_label.lower()} throttled to {pa_state.max_allowed_batt_charge_kw:.1f} kW "
+                        f"by PhaseAssist → {snapped_limit_soc}%{chg_horizon_phrase}."
                     )
                     outcome = await _dispatch_inverter_intent(
                         coordinator,
                         InverterIntent(
                             intent=InverterIntentType.FORCE_CHARGE,
-                            target_power_kw=pg_cmd_dp,
+                            target_power_kw=pa_cmd_dp,
                             target_soc_pct=dp_soc_c,
                             reason=summary,
                             **restore_kw,
                         ),
-                        signed_export_kw=-pg_cmd_dp,
+                        signed_export_kw=-pa_cmd_dp,
                         min_soc_pct=dp_soc_c,
                     )
                     attrs = {
@@ -2662,13 +2662,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         "ess_mode": "Auto",
                         "debug_status": summary,
                         "active_strategy_mode": active_strategy,
-                        "export_mode": f"{chg_label} (Power Guard)",
+                        "export_mode": f"{chg_label} (PhaseAssist)",
                         "grid_connection_mode": "On-Grid",
                         "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
                         "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
-                        "scheduled_charge_kw": round(pg_state.max_allowed_batt_charge_kw or dp_chg_kw, 1),
-                        "power_guard_tier": pg_state.active_tier,
-                        "power_guard_status": pg_state.status,
+                        "scheduled_charge_kw": round(pa_state.max_allowed_batt_charge_kw or dp_chg_kw, 1),
+                        "phase_assist_tier": pa_state.active_tier,
+                        "phase_assist_status": pa_state.status,
                     }
                 elif dp_chg_kw >= max_charge_rate_kw * 0.8 or not caps.supports_direct_charge_kw:
                     summary = f"On-Grid, {chg_label.lower()} to {snapped_limit_soc}%{chg_horizon_phrase}."
@@ -3010,13 +3010,13 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         elif is_offgrid_overloaded:
             desired_grid_mode = GRID_MODE_ON_GRID
             grid_mode_reason = (
-                f"Off-Grid Inverter Limit Fallback ({pg_state.max_load_phase_kw:.2f}kW > {pg_state.offgrid_limit_kw:.1f}kW)"
+                f"Off-Grid Inverter Limit Fallback ({pa_state.max_load_phase_kw:.2f}kW > {pa_state.offgrid_limit_kw:.1f}kW)"
             )
             target_export_kw = idle_buffer_kw if use_idle_buffer else 0.0
-            debug_status = f"On-Grid Inverter Limit ({pg_state.max_load_phase_kw:.1f}kW > {pg_state.offgrid_limit_kw:.1f}kW)"
+            debug_status = f"On-Grid Inverter Limit ({pa_state.max_load_phase_kw:.1f}kW > {pa_state.offgrid_limit_kw:.1f}kW)"
             decision_summary = (
-                f"On-Grid — AC load {pg_state.max_load_phase_kw:.1f} kW/ph exceeds "
-                f"{pg_state.offgrid_limit_kw:.1f} kW off-grid inverter limit."
+                f"On-Grid — AC load {pa_state.max_load_phase_kw:.1f} kW/ph exceeds "
+                f"{pa_state.offgrid_limit_kw:.1f} kW off-grid inverter limit."
             )
         elif upcoming_on_grid:
             desired_grid_mode = GRID_MODE_ON_GRID
@@ -3131,9 +3131,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "battery_temp_measured": batt_temp_measured,
         "battery_preheat_active": bool(preheat_info.get("active", False)),
         "battery_preheat_status": str(preheat_info.get("status", "Unsupported")),
-        "power_guard_enabled": pg_state.enabled,
-        "power_guard_tier": pg_state.active_tier,
-        "power_guard_status": pg_state.status,
+        "phase_assist_enabled": pa_state.enabled,
+        "phase_assist_tier": pa_state.active_tier,
+        "phase_assist_status": pa_state.status,
         "effective_max_charge_kw": round(eff_max_chg_kw_now, 2),
         "effective_max_export_kw": round(eff_max_exp_kw_now, 2),
         "ev_export_freeze_active": is_ev_actively_charging,

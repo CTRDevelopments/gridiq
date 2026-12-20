@@ -9626,25 +9626,25 @@ def test_hardware_guide_documents_all_heatpump_en14511_cop_sources() -> None:
 
 
 # =============================================================================
-# 41. V0.8.0-BETA.34: BRAND-AGNOSTIC 4-TIER POWER GUARD, INTERLOCK & ALERTS
+# 41. V0.8.0-BETA.34: BRAND-AGNOSTIC 4-TIER PHASEASSIST, INTERLOCK & ALERTS
 # =============================================================================
 
 
-def test_power_guard_engine_is_completely_brand_agnostic() -> None:
-    """Verify power_guard.py, dispatcher.py, and ev_engine.py contain zero inverter brand IDs."""
+def test_phase_assist_engine_is_completely_brand_agnostic() -> None:
+    """Verify phase_assist.py, dispatcher.py, and ev_engine.py contain zero inverter brand IDs."""
     cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
-    for rel in ("engines/power_guard.py", "engines/dispatcher.py", "engines/ev_engine.py"):
+    for rel in ("engines/phase_assist.py", "engines/dispatcher.py", "engines/ev_engine.py"):
         txt = (cc_dir / rel).read_text(encoding="utf-8")
         assert "INVERTER_BACKEND_" not in txt, f"Brand ID leak in {rel}"
 
 
-def test_power_guard_3phase_taycan_22kw_battery_20kw_house_5kw_across_100a_80a_60a_fuses(
+def test_phase_assist_3phase_taycan_22kw_battery_20kw_house_5kw_across_100a_80a_60a_fuses(
     fake_hass: Any,
 ) -> None:
     """Verify exact 3-phase math (22kW EV + 20kW batt + 5kW house on L1) on 100A, 80A, and 60A fuses."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
     from custom_components.gridiq.const import CONF_PHASE_MODE, PHASE_THREE
-    from custom_components.gridiq.engines.power_guard import evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
 
     caps = InverterCapabilities(supports_direct_charge_kw=True, supports_three_phase=True)
     tel = InverterTelemetry(
@@ -9659,35 +9659,35 @@ def test_power_guard_3phase_taycan_22kw_battery_20kw_house_5kw_across_100a_80a_6
 
     coord100 = _make_coordinator(fake_hass, {CONF_PHASE_MODE: PHASE_THREE})
     coord100.controls["main_fuse_amps"] = 100.0
-    coord100.controls["power_guard_margin_pct"] = 90.0
-    pg100 = evaluate_power_guard(coord100, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
+    coord100.controls["phase_assist_margin_pct"] = 90.0
+    pg100 = evaluate_phase_assist(coord100, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
     assert pg100.tier1_battery_throttled is False
     assert pg100.tier1_battery_pause is False
     assert pg100.max_allowed_batt_charge_kw == pytest.approx(25.1, abs=0.2)
 
     coord80 = _make_coordinator(fake_hass, {CONF_PHASE_MODE: PHASE_THREE})
     coord80.controls["main_fuse_amps"] = 80.0
-    coord80.controls["power_guard_margin_pct"] = 90.0
-    pg80 = evaluate_power_guard(coord80, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
+    coord80.controls["phase_assist_margin_pct"] = 90.0
+    pg80 = evaluate_phase_assist(coord80, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
     assert pg80.tier1_battery_throttled is True
     assert pg80.tier1_battery_pause is False
     assert pg80.max_allowed_batt_charge_kw == pytest.approx(12.68, abs=0.25)
 
     coord60 = _make_coordinator(fake_hass, {CONF_PHASE_MODE: PHASE_THREE})
     coord60.controls["main_fuse_amps"] = 60.0
-    coord60.controls["power_guard_margin_pct"] = 90.0
-    pg60 = evaluate_power_guard(coord60, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
+    coord60.controls["phase_assist_margin_pct"] = 90.0
+    pg60 = evaluate_phase_assist(coord60, tel, caps=caps, ev_power_kw=22.0, max_charge_rate_kw=20.0, mono_now=100.0)
     assert pg60.tier1_battery_pause is True
     assert pg60.max_allowed_batt_charge_kw == 0.0
 
 
-def test_power_guard_anti_oscillation_excludes_dc_solar_and_respects_single_phase_inverter_on_3p_house(
+def test_phase_assist_anti_oscillation_excludes_dc_solar_and_respects_single_phase_inverter_on_3p_house(
     fake_hass: Any,
 ) -> None:
     """DC solar battery charging is NOT subtracted from grid import, and 1P inverter on 3P supply uses N_inv=1."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
     from custom_components.gridiq.const import CONF_INVERTER_PHASE_COUNT, CONF_PHASE_MODE, PHASE_THREE
-    from custom_components.gridiq.engines.power_guard import evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
 
     caps = InverterCapabilities(supports_direct_charge_kw=True)
     coord = _make_coordinator(
@@ -9702,55 +9702,55 @@ def test_power_guard_anti_oscillation_excludes_dc_solar_and_respects_single_phas
         grid_power_kw=12.0,
         grid_phases_kw={"L1": 10.0, "L2": 1.0, "L3": 1.0},
     )
-    pg = evaluate_power_guard(coord, tel, caps=caps, max_charge_rate_kw=5.0, mono_now=100.0)
+    pg = evaluate_phase_assist(coord, tel, caps=caps, max_charge_rate_kw=5.0, mono_now=100.0)
     assert pg.inverter_phase_count == 1
     assert pg.batt_grid_ac_kw == pytest.approx(0.0, abs=0.05)
     assert pg.max_allowed_batt_charge_kw == pytest.approx(2.42, abs=0.05)
 
 
-def test_power_guard_charge_clamp_routes_grid_setpoint_vs_direct_battery_and_never_emits_zero_kw(
+def test_phase_assist_charge_clamp_routes_grid_setpoint_vs_direct_battery_and_never_emits_zero_kw(
     fake_hass: Any,
 ) -> None:
-    """apply_power_guard_to_charge_kw respects grid_setpoint_includes_house_load and blocks < 0.4 kW FORCE_CHARGE."""
+    """apply_phase_assist_to_charge_kw respects grid_setpoint_includes_house_load and blocks < 0.4 kW FORCE_CHARGE."""
     from custom_components.gridiq.adapters.base import InverterCapabilities
-    from custom_components.gridiq.engines.power_guard import PowerGuardState, apply_power_guard_to_charge_kw
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState, apply_phase_assist_to_charge_kw
 
     caps_direct = InverterCapabilities(grid_setpoint_includes_house_load=False)
     caps_gridsp = InverterCapabilities(grid_setpoint_includes_house_load=True)
 
-    pg_cap = PowerGuardState(enabled=True, max_allowed_batt_charge_kw=3.2, tier1_battery_throttled=True)
-    ok_d, kw_d, th_d = apply_power_guard_to_charge_kw(
+    pg_cap = PhaseAssistState(enabled=True, max_allowed_batt_charge_kw=3.2, tier1_battery_throttled=True)
+    ok_d, kw_d, th_d = apply_phase_assist_to_charge_kw(
         pg_cap, desired_batt_ac_kw=6.0, non_batt_total_kw=8.0, caps=caps_direct
     )
     assert ok_d is True and th_d is True and kw_d == pytest.approx(3.2, abs=0.01)
 
-    ok_g, kw_g, th_g = apply_power_guard_to_charge_kw(
+    ok_g, kw_g, th_g = apply_phase_assist_to_charge_kw(
         pg_cap, desired_batt_ac_kw=6.0, non_batt_total_kw=8.0, caps=caps_gridsp
     )
     assert ok_g is True and th_g is True and kw_g == pytest.approx(11.2, abs=0.01)
 
-    pg_zero = PowerGuardState(enabled=True, max_allowed_batt_charge_kw=0.0, tier1_battery_pause=True)
-    ok_z, _, _ = apply_power_guard_to_charge_kw(
+    pg_zero = PhaseAssistState(enabled=True, max_allowed_batt_charge_kw=0.0, tier1_battery_pause=True)
+    ok_z, _, _ = apply_phase_assist_to_charge_kw(
         pg_zero, desired_batt_ac_kw=5.0, non_batt_total_kw=12.5, caps=caps_direct
     )
     assert ok_z is False
 
 
-def test_power_guard_tier2_ev_budget_and_inline_passthrough_limit(
+def test_phase_assist_tier2_ev_budget_and_inline_passthrough_limit(
     fake_hass: Any,
 ) -> None:
     """Optional inline pass-through limit (e.g. 50A) independently caps AC-Out EV amps even on a 100A street fuse."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
     from custom_components.gridiq.const import CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT
-    from custom_components.gridiq.engines.power_guard import evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
 
     coord = _make_coordinator(fake_hass, {CONF_EV_WIRING_POSITION: EV_WIRING_AC_OUT})
     coord.controls["main_fuse_amps"] = 100.0
     coord.controls["inverter_passthrough_amps"] = 50.0
-    coord.controls["power_guard_margin_pct"] = 90.0
+    coord.controls["phase_assist_margin_pct"] = 90.0
 
     tel = InverterTelemetry(grid_power_kw=13.0, home_power_kw=13.0)
-    pg = evaluate_power_guard(
+    pg = evaluate_phase_assist(
         coord,
         tel,
         caps=InverterCapabilities(),
@@ -9763,68 +9763,68 @@ def test_power_guard_tier2_ev_budget_and_inline_passthrough_limit(
     assert 17 <= pg.tier2_ev_max_amps <= 19
 
 
-def test_power_guard_tier3_peak_shaving_hysteresis_and_asymmetric_flash_cooldown(
+def test_phase_assist_tier3_peak_shaving_hysteresis_and_asymmetric_flash_cooldown(
     fake_hass: Any,
 ) -> None:
     """Tier 3 engages over soft limit and clears only below 92%; ramp-up respects 45s EEPROM cooldown."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
-    from custom_components.gridiq.engines.power_guard import evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
 
     coord = _make_coordinator(fake_hass, {})
     coord.controls["main_fuse_amps"] = 60.0
     caps = InverterCapabilities(supports_direct_charge_kw=True)
 
-    pg1 = evaluate_power_guard(
+    pg1 = evaluate_phase_assist(
         coord, InverterTelemetry(grid_power_kw=13.2), caps=caps, current_soc_pct=50.0, hw_min_soc_pct=10.0, mono_now=100.0
     )
     assert pg1.tier3_peak_shave_active is True
     assert pg1.active_tier == 3
 
-    pg2 = evaluate_power_guard(
+    pg2 = evaluate_phase_assist(
         coord, InverterTelemetry(grid_power_kw=11.9), caps=caps, current_soc_pct=50.0, hw_min_soc_pct=10.0, mono_now=110.0
     )
     assert pg2.tier3_peak_shave_active is True
 
-    pg3 = evaluate_power_guard(
+    pg3 = evaluate_phase_assist(
         coord, InverterTelemetry(grid_power_kw=9.0), caps=caps, current_soc_pct=50.0, hw_min_soc_pct=10.0, mono_now=115.0
     )
     assert pg3.tier3_peak_shave_active is False
     assert pg3.max_allowed_batt_charge_kw == 0.0
 
-    pg4 = evaluate_power_guard(
+    pg4 = evaluate_phase_assist(
         coord, InverterTelemetry(grid_power_kw=9.0), caps=caps, current_soc_pct=50.0, hw_min_soc_pct=10.0, mono_now=160.0
     )
     assert pg4.max_allowed_batt_charge_kw == pytest.approx(3.42, abs=0.05)
 
 
 @pytest.mark.asyncio
-async def test_power_guard_tier4_sustained_overload_alert_cooldown_and_resolved_notice(
+async def test_phase_assist_tier4_sustained_overload_alert_cooldown_and_resolved_notice(
     fake_hass: Any,
 ) -> None:
     """Tier 4 fires after >=30s sustained overload, honours 15m cooldown, and sends Resolved notice when clear."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
-    from custom_components.gridiq.engines.power_guard import async_evaluate_tier4_alert, evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import async_evaluate_tier4_alert, evaluate_phase_assist
 
     fake_hass.services.set_available("persistent_notification", "create", True)
     coord = _make_coordinator(fake_hass, {})
     coord.controls["main_fuse_amps"] = 60.0
-    coord.controls["power_guard_alerts"] = True
+    coord.controls["phase_assist_alerts"] = True
     caps = InverterCapabilities()
 
-    pg0 = evaluate_power_guard(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=100.0)
+    pg0 = evaluate_phase_assist(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=100.0)
     assert await async_evaluate_tier4_alert(coord, pg0, mono_now=100.0) is False
     assert fake_hass.services.calls == []
 
-    pg1 = evaluate_power_guard(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=135.0)
+    pg1 = evaluate_phase_assist(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=135.0)
     assert await async_evaluate_tier4_alert(coord, pg1, mono_now=135.0) is True
     assert len(fake_hass.services.calls) == 1
     assert "Sustained Overload" in fake_hass.services.calls[0][2]["title"]
 
-    pg2 = evaluate_power_guard(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=200.0)
+    pg2 = evaluate_phase_assist(coord, InverterTelemetry(grid_power_kw=14.0), caps=caps, mono_now=200.0)
     await async_evaluate_tier4_alert(coord, pg2, mono_now=200.0)
     assert len(fake_hass.services.calls) == 1
 
-    pg3 = evaluate_power_guard(coord, InverterTelemetry(grid_power_kw=8.0), caps=caps, mono_now=220.0)
+    pg3 = evaluate_phase_assist(coord, InverterTelemetry(grid_power_kw=8.0), caps=caps, mono_now=220.0)
     await async_evaluate_tier4_alert(coord, pg3, mono_now=220.0)
     assert len(fake_hass.services.calls) == 2
     assert "Back Within Safe Margin" in fake_hass.services.calls[1][2]["title"]
@@ -9832,7 +9832,7 @@ async def test_power_guard_tier4_sustained_overload_alert_cooldown_and_resolved_
 
 def test_islanded_ev_interlock_three_cases_preserve_8s_plugin_handshake() -> None:
     """Verify all 3 Islanded EV Interlock cases: handshake allowed w/ headroom, deferred w/o headroom, real EV paused."""
-    from custom_components.gridiq.engines.power_guard import evaluate_islanded_ev_interlock
+    from custom_components.gridiq.engines.phase_assist import evaluate_islanded_ev_interlock
 
     c1 = evaluate_islanded_ev_interlock(
         is_islanded=True,
@@ -9879,7 +9879,7 @@ def test_islanded_ev_interlock_three_cases_preserve_8s_plugin_handshake() -> Non
 
 def test_islanded_ev_interlock_case1_active_handshake_stays_allowed_without_grid_bounce() -> None:
     """An in-progress 8s 6A handshake (4.14 kW 3P) within off-grid headroom is never cut off by the interlock."""
-    from custom_components.gridiq.engines.power_guard import evaluate_islanded_ev_interlock
+    from custom_components.gridiq.engines.phase_assist import evaluate_islanded_ev_interlock
 
     res = evaluate_islanded_ev_interlock(
         is_islanded=True,
@@ -9896,8 +9896,8 @@ def test_islanded_ev_interlock_case1_active_handshake_stays_allowed_without_grid
     assert res["request_on_grid"] is False
 
 
-def test_power_guard_entities_config_flow_frontend_and_docs_wiring(fake_hass: Any) -> None:
-    """Verify Power Guard entities, island-mode capability gating, Config Flow, frontend UI, and HARDWARE_GUIDE."""
+def test_phase_assist_entities_config_flow_frontend_and_docs_wiring(fake_hass: Any) -> None:
+    """Verify PhaseAssist entities, island-mode capability gating, Config Flow, frontend UI, and HARDWARE_GUIDE."""
     from custom_components.gridiq.config_flow import _unified_inverter_schema
     from custom_components.gridiq.const import (
         CONF_INVERTER_BACKEND,
@@ -9913,11 +9913,11 @@ def test_power_guard_entities_config_flow_frontend_and_docs_wiring(fake_hass: An
 
     num_map = {d.key: d for d in NUMBERS}
     assert "main_fuse_amps" in num_map and num_map["main_fuse_amps"].requires_island_mode is False
-    assert "power_guard_margin_pct" in num_map
+    assert "phase_assist_margin_pct" in num_map
     assert "inverter_passthrough_amps" in num_map
     assert "inverter_offgrid_limit_kw" in num_map and num_map["inverter_offgrid_limit_kw"].requires_island_mode is True
-    assert any(d.key == "power_guard_status" for d in SENSORS)
-    assert any(d.key == "power_guard_alerts" for d in SWITCHES)
+    assert any(d.key == "phase_assist_status" for d in SENSORS)
+    assert any(d.key == "phase_assist_alerts" for d in SWITCHES)
 
     sx_keys = {
         k.schema if hasattr(k, "schema") else k
@@ -9937,14 +9937,14 @@ def test_power_guard_entities_config_flow_frontend_and_docs_wiring(fake_hass: An
     cc_dir = root_dir / "custom_components" / "gridiq"
     assert "main_fuse_amps" in (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "fmt === 'fuseamps'" in (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
-    assert 'Whole-Home Main Fuse "Power Guard"' in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert 'Whole-Home Main Fuse "PhaseAssist"' in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
 
 
 @pytest.mark.asyncio
 async def test_on_grid_manual_charge_not_falsely_blocked_by_legacy_7kw_limit_on_100a_supply(
     fake_hass: Any,
 ) -> None:
-    """With Power Guard at 100A (or Off), a 12.3 kW AC load no longer triggers the legacy hardcoded 7 kW charge pause."""
+    """With PhaseAssist at 100A (or Off), a 12.3 kW AC load no longer triggers the legacy hardcoded 7 kW charge pause."""
     from custom_components.gridiq.const import (
         CONF_BATTERY_POWER,
         CONF_BATTERY_SOC,
@@ -9998,24 +9998,24 @@ async def test_on_grid_manual_charge_not_falsely_blocked_by_legacy_7kw_limit_on_
     assert ("select", "select_option", {"entity_id": "select.wm", "option": "Force Time Use"}) in fake_hass.services.calls
 
 
-def test_power_guard_binary_inverter_pauses_cleanly_when_headroom_below_rated_charge(
+def test_phase_assist_binary_inverter_pauses_cleanly_when_headroom_below_rated_charge(
     fake_hass: Any,
 ) -> None:
     """Inverters without continuous charge-rate control (supports_direct_charge_kw=False) pause cleanly when headroom < rated."""
     from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
-    from custom_components.gridiq.engines.power_guard import evaluate_power_guard
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
 
     coord = _make_coordinator(fake_hass, {})
     coord.controls["main_fuse_amps"] = 60.0
     caps_bin = InverterCapabilities(supports_direct_charge_kw=False)
-    pg = evaluate_power_guard(
+    pg = evaluate_phase_assist(
         coord, InverterTelemetry(grid_power_kw=10.0), caps=caps_bin, max_charge_rate_kw=5.0, mono_now=100.0
     )
     assert pg.tier1_battery_pause is True
     assert pg.max_allowed_batt_charge_kw == 0.0
 
 
-def test_power_guard_detect_inverter_model_hint_reads_device_registry_safely(
+def test_phase_assist_detect_inverter_model_hint_reads_device_registry_safely(
     fake_hass: Any,
     monkeypatch: Any,
 ) -> None:
@@ -10023,7 +10023,7 @@ def test_power_guard_detect_inverter_model_hint_reads_device_registry_safely(
     from types import SimpleNamespace
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     from custom_components.gridiq.const import CONF_BATTERY_SOC
-    from custom_components.gridiq.engines.power_guard import detect_inverter_model_hint
+    from custom_components.gridiq.engines.phase_assist import detect_inverter_model_hint
 
     reg = er.EntityRegistry()
     fake_hass._entity_registry = reg

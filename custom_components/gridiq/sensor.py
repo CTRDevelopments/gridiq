@@ -218,11 +218,11 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         attrs_key="learned_battery_rte_attrs",
     ),
     GridIQSensorDescription(
-        key="power_guard_status",
-        name="Power Guard Status",
+        key="phase_assist_status",
+        name="PhaseAssist Status",
         icon="mdi:shield-lightning-bolt",
-        value_key="power_guard_status",
-        attrs_key="power_guard_attrs",
+        value_key="phase_assist_status",
+        attrs_key="phase_assist_attrs",
     ),
     GridIQSensorDescription(
         key="solar_damping_status",

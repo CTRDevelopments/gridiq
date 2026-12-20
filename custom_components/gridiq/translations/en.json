@@ -82,9 +82,9 @@
           "goodwe_eco_power_entity": "GoodWe Eco Mode Power Entity (number, % — Built-In Integration)",
           "goodwe_eco_soc_entity": "GoodWe Eco Mode Target SoC Entity (number, % — Built-In Integration)",
           "goodwe_rated_power_kw": "GoodWe Inverter Rated Power (kW — for Eco Mode % Scaling)",
-          "main_fuse_amps": "Power Guard — House Main Fuse Rating (Per Phase, 0 = Off)",
-          "power_guard_margin_pct": "Power Guard — Soft Shave Margin (%)",
-          "inverter_passthrough_amps": "Power Guard — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
+          "main_fuse_amps": "PhaseAssist — House Main Fuse Rating (Per Phase, 0 = Off)",
+          "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
+          "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)"
         },
@@ -142,7 +142,7 @@
           "goodwe_eco_soc_entity": "Built-in GoodWe number.*_eco_mode_soc entity (0–100%). Written automatically before switching to eco_charge.",
           "goodwe_rated_power_kw": "Rated AC inverter power in kW (e.g. 5.0 kW for GW5000-EH or 10.0 kW for GW10K-ET), used to scale target kW into Eco Mode % and full-rate EMS power.",
           "main_fuse_amps": "Optional software peak-shaving ceiling per phase (e.g. 60A, 80A, or 100A DNO cut-out fuse; 0 = disabled). Does not replace certified hardware fuse or EV CT clamp protection.",
-          "power_guard_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
+          "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging."
@@ -433,9 +433,9 @@
           "goodwe_eco_power_entity": "GoodWe Eco Mode Power Entity (number, % — Built-In Integration)",
           "goodwe_eco_soc_entity": "GoodWe Eco Mode Target SoC Entity (number, % — Built-In Integration)",
           "goodwe_rated_power_kw": "GoodWe Inverter Rated Power (kW — for Eco Mode % Scaling)",
-          "main_fuse_amps": "Power Guard — House Main Fuse Rating (Per Phase, 0 = Off)",
-          "power_guard_margin_pct": "Power Guard — Soft Shave Margin (%)",
-          "inverter_passthrough_amps": "Power Guard — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
+          "main_fuse_amps": "PhaseAssist — House Main Fuse Rating (Per Phase, 0 = Off)",
+          "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
+          "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)"
         },
@@ -461,7 +461,7 @@
           "goodwe_rated_power_kw": "Rated AC inverter power in kW (e.g. 5.0 kW for GW5000-EH or 10.0 kW for GW10K-ET), used to scale target kW into Eco Mode % and full-rate EMS power.",
           "min_soc_entity": "Optional number entity controlling minimum battery reserve SoC (%) — on GoodWe, map Depth of Discharge (on-grid) and GridIQ automatically converts DoD = 100 - Min SoC.",
           "main_fuse_amps": "Optional software peak-shaving ceiling per phase (e.g. 60A, 80A, or 100A DNO cut-out fuse; 0 = disabled). Does not replace certified hardware fuse or EV CT clamp protection.",
-          "power_guard_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
+          "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging."

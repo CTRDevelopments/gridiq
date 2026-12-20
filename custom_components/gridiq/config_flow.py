@@ -166,12 +166,12 @@ from .const import (
     CONF_INVERTER_PASSTHROUGH_AMPS,
     CONF_INVERTER_PHASE_COUNT,
     CONF_MAIN_FUSE_AMPS,
-    CONF_POWER_GUARD_MARGIN_PCT,
+    CONF_PHASE_ASSIST_MARGIN_PCT,
     DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
     DEFAULT_INVERTER_PASSTHROUGH_AMPS,
     DEFAULT_INVERTER_PHASE_COUNT,
     DEFAULT_MAIN_FUSE_AMPS,
-    DEFAULT_POWER_GUARD_MARGIN_PCT,
+    DEFAULT_PHASE_ASSIST_MARGIN_PCT,
     CONF_INVERTER_BACKEND,
     CONF_MIN_SOC_ENTITY,
     CONF_MODBUS_HUB,
@@ -1026,8 +1026,8 @@ def _unified_inverter_schema(
                     )
                 ),
                 vol.Optional(
-                    CONF_POWER_GUARD_MARGIN_PCT,
-                    default=float(defaults.get(CONF_POWER_GUARD_MARGIN_PCT, DEFAULT_POWER_GUARD_MARGIN_PCT) or DEFAULT_POWER_GUARD_MARGIN_PCT),
+                    CONF_PHASE_ASSIST_MARGIN_PCT,
+                    default=float(defaults.get(CONF_PHASE_ASSIST_MARGIN_PCT, DEFAULT_PHASE_ASSIST_MARGIN_PCT) or DEFAULT_PHASE_ASSIST_MARGIN_PCT),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=75, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX

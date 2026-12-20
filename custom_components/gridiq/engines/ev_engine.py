@@ -86,7 +86,7 @@ from ..const import (
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
 from .helpers import get_offpeak_windows, normalize_hhmm
-from .power_guard import evaluate_islanded_ev_interlock, evaluate_power_guard
+from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
 from .inverter_adapter import (
     async_execute_charger_intent,
     get_active_inverter_adapter,
@@ -830,10 +830,10 @@ async def async_run_ev_controller(
     headroom_kw = max(0.0, phase_limit_kw - max_non_ev_phase_kw)
     phase_guard_max_amps = int((headroom_kw * 1000.0) / _VOLTAGE_V)
 
-    # 5B. Brand-Agnostic Whole-Home Power Guard (Tier 2 EV headroom + Off-Grid limit)
+    # 5B. Brand-Agnostic Whole-Home PhaseAssist (Tier 2 EV headroom + Off-Grid limit)
     inv_adapter = get_active_inverter_adapter(coordinator)
     inv_caps = inv_adapter.effective_capabilities(coordinator.config)
-    pg_ev = evaluate_power_guard(
+    pa_ev = evaluate_phase_assist(
         coordinator,
         inv_tel,
         caps=inv_caps,
@@ -841,8 +841,8 @@ async def async_run_ev_controller(
         ev_phase_map=ev_phase_map,
         max_charge_rate_kw=float(coordinator.controls.get("max_charge_rate", 20.0)),
     )
-    if pg_ev.enabled and pg_ev.tier2_ev_max_amps is not None:
-        phase_guard_max_amps = min(phase_guard_max_amps, int(pg_ev.tier2_ev_max_amps))
+    if pa_ev.enabled and pa_ev.tier2_ev_max_amps is not None:
+        phase_guard_max_amps = min(phase_guard_max_amps, int(pa_ev.tier2_ev_max_amps))
 
     # 6. Charging Decision Engine
     veh_max_amps = (
@@ -1069,8 +1069,8 @@ async def async_run_ev_controller(
     )
     interlock = evaluate_islanded_ev_interlock(
         is_islanded=is_islanded_now,
-        offgrid_limit_kw=pg_ev.offgrid_limit_kw,
-        max_load_phase_kw=pg_ev.max_load_phase_kw,
+        offgrid_limit_kw=pa_ev.offgrid_limit_kw,
+        max_load_phase_kw=pa_ev.max_load_phase_kw,
         ev_power_kw=ev_power_kw,
         should_charge=should_charge,
         handshake_active=is_ev_handshake_active(coordinator),
@@ -1210,7 +1210,7 @@ async def async_run_ev_controller(
         "solar_profitable": solar_profitable,
         "throttled_by_phase_guard": throttled_by_phase_guard,
         "islanded_ev_interlock_active": islanded_interlock_active,
-        "power_guard_ev_max_amps": pg_ev.tier2_ev_max_amps,
+        "phase_assist_ev_max_amps": pa_ev.tier2_ev_max_amps,
         "max_phase_load_kw": round(max_total_phase_kw, 2),
         "phase_limit_kw": round(phase_limit_kw, 1),
         "free_energy_cap_reached": free_cap_reached,

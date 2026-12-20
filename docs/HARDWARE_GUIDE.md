@@ -176,11 +176,11 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 
 ---
 
-## 5. Whole-Home Main Fuse "Power Guard" (Single-Phase & 3-Phase)
+## 5. Whole-Home Main Fuse "PhaseAssist" (Single-Phase & 3-Phase)
 
-> **Software Coordination Only — Not Certified Electrical Protection:** GridIQ Power Guard is a soft peak-shaving layer (1–5 s polling cadence) that coordinates battery charging, EV amps, and discharge assist. It **never** replaces certified hardware protection (DNO cut-out fuses, consumer-unit RCBOs, certified EV charger CT clamp curtailment, or inverter hardware AC input limits).
+> **Software Coordination Only — Not Certified Electrical Protection:** GridIQ PhaseAssist is a soft peak-shaving layer (1–5 s polling cadence) that coordinates battery charging, EV amps, and discharge assist. It **never** replaces certified hardware protection (DNO cut-out fuses, consumer-unit RCBOs, certified EV charger CT clamp curtailment, or inverter hardware AC input limits).
 
-GridIQ separates three physically distinct electrical limits in a 100% brand-agnostic engine (`engines/power_guard.py`):
+GridIQ separates three physically distinct electrical limits in a 100% brand-agnostic engine (`engines/phase_assist.py`):
 
 1. **House Main Fuse Rating (Per Phase — Universal):** Set your DNO fuse rating (`60 A`, `80 A`, `100 A`, or custom `5–200 A`; `0 = Off`) and Soft Shave Margin (default `90%`). Watches grid-meter import (`CONF_GRID_POWER` on 1P; `max(L1, L2, L3)` on 3P) and backs out grid-funded battery charging (excluding DC solar) so battery charging never oscillates against itself:
    * **Tier 1 — Smooth Battery Charge Throttling:** Caps AC battery charging to tightest-phase headroom scaled by the inverter's phase count (`N_inv = 1` or `3`), with a universal `< 0.4 kW` pause floor (never emitting `FORCE_CHARGE(0.0 kW)` to inverters that treat `0` as unthrottled) and a 45-second Flash/EEPROM-safe ramp-up cooldown.
