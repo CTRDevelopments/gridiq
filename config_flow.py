@@ -1,0 +1,3209 @@
+"""Config flow and Options flow for GridIQ Energy Controller."""
+
+from __future__ import annotations
+
+from typing import Any
+import voluptuous as vol
+
+from homeassistant import config_entries
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import FlowResult
+from homeassistant.helpers import selector
+
+from .adapters.registry import (
+    detect_default_charger_adapter_id,
+    detect_default_heatpump_adapter_id,
+    detect_default_inverter_adapter_id,
+    get_charger_adapter,
+    get_charger_select_options,
+    get_heatpump_adapter,
+    get_heatpump_select_options,
+    get_inverter_adapter,
+    get_inverter_select_options,
+    get_vehicle_adapter,
+    get_vehicle_select_options,
+    has_any_detected_ev_charger,
+    resolve_charger_adapter,
+    resolve_heatpump_adapter,
+    resolve_inverter_adapter,
+    resolve_vehicle_adapter,
+)
+from .adapters.tariffs import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_COMPARE_TARIFF_PAIRINGS,
+    get_dno_region_select_options,
+    get_pairing,
+    get_pairing_select_options,
+)
+from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
+from .adapters.vehicles.base_vehicle import (
+    CONF_VEHICLE_ADAPTER,
+    CONF_VEHICLE_CONTROL,
+    CONF_VEHICLE_MAX_AMPS,
+    CONF_VEHICLE_NAME,
+    CONF_VEHICLE_PLUGGED_ENTITY,
+    CONF_VEHICLE_REFRESH_ENTITY,
+    CONF_VEHICLE_SOC_ENTITY,
+    CONF_VEHICLE_TRACKER_ENTITY,
+    CONF_VEHICLE_WAKE_ENTITY,
+)
+from .const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
+    CONF_ACTUAL_REBATE_TODAY,
+    CONF_ACTUAL_SPEND_TODAY,
+    CONF_EXPORT_RATE_SENSOR,
+    CONF_IMPORT_RATE_SENSOR,
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_BATTERY_TEMP,
+    CONF_BATTERY_VOLTAGE_ENTITY,
+    CONF_BMS_CHARGE_LIMIT_ENTITY,
+    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_COMPARE_TARIFF_PAIRINGS,
+    CONF_DHW_CYLINDER_TEMP,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_DIVERTER_BOOST_ENTITY,
+    CONF_EBUSD_OPERATING_MODE_ENTITY,
+    CONF_EBUSD_PREFIX,
+    CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+    CONF_DIVERTER_POWER,
+    CONF_ENABLE_AGILE_FORECAST,
+    CONF_ENABLE_EV,
+    CONF_ENABLE_HEAT_PUMP,
+    CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_EV1_ADAPTER,
+    CONF_EV1_CONTROL,
+    CONF_EV1_MAX_AMPS,
+    CONF_EV1_NAME,
+    CONF_EV1_PLUGGED_ENTITY,
+    CONF_EV1_PLUGGED_STATES,
+    CONF_EV1_REFRESH_ENTITY,
+    CONF_EV1_SOC_ENTITY,
+    CONF_EV1_TRACKER_ENTITY,
+    CONF_EV1_UNPLUGGED_STATES,
+    CONF_EV1_WAKE_ENTITY,
+    CONF_EV2_ADAPTER,
+    CONF_EV2_CONTROL,
+    CONF_EV2_MAX_AMPS,
+    CONF_EV2_NAME,
+    CONF_EV2_PLUGGED_ENTITY,
+    CONF_EV2_PLUGGED_STATES,
+    CONF_EV2_REFRESH_ENTITY,
+    CONF_EV2_SOC_ENTITY,
+    CONF_EV2_TRACKER_ENTITY,
+    CONF_EV2_UNPLUGGED_STATES,
+    CONF_EV2_WAKE_ENTITY,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
+    CONF_EV_CHARGER_BACKEND,
+    CONF_EV_CHARGER_CHARGING_STATES,
+    CONF_EV_CHARGER_CONNECTED_STATES,
+    CONF_EV_CHARGER_DISCONNECTED_STATES,
+    CONF_EV_CURRENT_LIMIT_ENTITY,
+    CONF_EV_DISPLAY_CONTROL_SENSOR,
+    CONF_EV_MODBUS_HUB,
+    CONF_EV_MODBUS_SLAVE_ID,
+    CONF_EV_MODE_ENTITY,
+    CONF_EV_PHASE_MODE,
+    CONF_EV_POWER,
+    CONF_EV_POWER_L1,
+    CONF_EV_POWER_L2,
+    CONF_EV_POWER_L3,
+    CONF_EV_SESSION_ENERGY_ENTITY,
+    CONF_EV_STATUS_ENTITY,
+    CONF_EV_WIRING_POSITION,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    AXLE_MODE_EVENTS_ONLY,
+    AXLE_MODE_SELF_DISPATCH,
+    CONF_AXLE_API_TOKEN,
+    CONF_AXLE_DISPATCH_MODE,
+    CONF_AXLE_EVENT_ENTITY,
+    CONF_ENABLE_AXLE_VPP,
+    CONF_ENABLE_FLEX_NOTIFICATIONS,
+    CONF_FLEX_NOTIFY_LEAD_MIN,
+    CONF_FLEX_NOTIFY_TARGETS,
+    CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_FREE_ENERGY_CALENDAR,
+    CONF_GOODWE_CONTROL_METHOD,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
+    CONF_GOODWE_RATED_POWER_KW,
+    CONF_OCTOPLUS_POINTS_ENTITY,
+    CONF_POWER_DOWN_CALENDAR,
+    CONF_GRID_EXPORT_DAILY,
+    CONF_GRID_EXPORT_POWER,
+    CONF_GRID_IMPORT_DAILY,
+    CONF_GRID_IMPORT_POWER,
+    CONF_GRID_POWER,
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
+    CONF_GRID_SWITCH_POSITION,
+    CONF_GX_GRID_SETPOINT_ENTITY,
+    CONF_GX_MIN_SOC_ENTITY,
+    CONF_GX_SLAVE_ID,
+    CONF_GX_VEBUS_MODE_ENTITY,
+    CONF_HEAT_PUMP_POWER,
+    CONF_HEATPUMP_BACKEND,
+    CONF_HEATPUMP_MODEL,
+    CONF_HOME_POWER,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_COOLING_ENABLED,
+    CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_HEATING_CURVE_ENTITY,
+    CONF_HP_THERMAL_POWER,
+    CONF_HP_WATER_HEATER_ENTITY,
+    CONF_INDOOR_TEMP,
+    CONF_SMART_SLOT_SENSOR,
+    CONF_SMART_CHARGE_SWITCH,
+    CONF_INVERT_BATTERY_POWER,
+    CONF_INVERT_GRID_POWER,
+    CONF_INVERTER_OFFGRID_LIMIT_KW,
+    CONF_INVERTER_PASSTHROUGH_AMPS,
+    CONF_INVERTER_PHASE_COUNT,
+    CONF_MAIN_FUSE_AMPS,
+    CONF_PHASE_ASSIST_MARGIN_PCT,
+    CONF_SMART_LOAD1_NAME,
+    CONF_SMART_LOAD1_PHASE,
+    CONF_SMART_LOAD1_POWER_ENTITY,
+    CONF_SMART_LOAD1_POWER_KW,
+    CONF_SMART_LOAD1_PRIORITY,
+    CONF_SMART_LOAD1_ROLE,
+    CONF_SMART_LOAD1_SWITCH,
+    CONF_SMART_LOAD2_NAME,
+    CONF_SMART_LOAD2_PHASE,
+    CONF_SMART_LOAD2_POWER_ENTITY,
+    CONF_SMART_LOAD2_POWER_KW,
+    CONF_SMART_LOAD2_PRIORITY,
+    CONF_SMART_LOAD2_ROLE,
+    CONF_SMART_LOAD2_SWITCH,
+    CONF_SMART_LOAD3_NAME,
+    CONF_SMART_LOAD3_PHASE,
+    CONF_SMART_LOAD3_POWER_ENTITY,
+    CONF_SMART_LOAD3_POWER_KW,
+    CONF_SMART_LOAD3_PRIORITY,
+    CONF_SMART_LOAD3_ROLE,
+    CONF_SMART_LOAD3_SWITCH,
+    SMART_LOAD_PHASE_ALL,
+    SMART_LOAD_ROLE_BOTH,
+    SMART_LOAD_ROLE_DUMP,
+    SMART_LOAD_ROLE_SHED,
+    DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
+    DEFAULT_INVERTER_PASSTHROUGH_AMPS,
+    DEFAULT_INVERTER_PHASE_COUNT,
+    DEFAULT_MAIN_FUSE_AMPS,
+    DEFAULT_PHASE_ASSIST_MARGIN_PCT,
+    CONF_INVERTER_BACKEND,
+    CONF_MIN_SOC_ENTITY,
+    CONF_MODBUS_HUB,
+    CONF_MODE_OPT_FORCE_CHARGE,
+    CONF_MODE_OPT_FORCE_DISCHARGE,
+    CONF_MODE_OPT_HOLD,
+    CONF_MODE_OPT_SELF_USE,
+    CONF_NET_COST_TODAY,
+    CONF_OFFPEAK_SCHEDULE,
+    CONF_OFFPEAK_WINDOWS,
+    CONF_OUTDOOR_TEMP,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+    CONF_PHASE_MODE,
+    CONF_PV_DAILY,
+    CONF_PV_POWER,
+    CONF_ROOM_TEMP_SENSORS,
+    CONF_SMART_SLOT_CAP_HOURS,
+    CONF_SMART_SLOT_PASSIVE_WALLBOX,
+    CONF_SMART_SLOT_WHOLE_HOUSE,
+    CONF_LUX_AC_CHARGE_END1,
+    CONF_LUX_AC_CHARGE_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_START1,
+    CONF_LUX_BATTERY_CHARGE_POWER,
+    CONF_LUX_BATTERY_DISCHARGE_POWER,
+    CONF_LUX_DISCHARGE_END1,
+    CONF_LUX_DISCHARGE_START1,
+    CONF_LUX_RATED_POWER_KW,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_COMMAND_TIMEOUT_ENTITY,
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
+    CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+    CONF_SIGEN_EMS_MODE_ENTITY,
+    CONF_SIGEN_REMOTE_EMS_SWITCH,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
+    CONF_SOLAX_CONTROL_METHOD,
+    CONF_SOLAX_HEATING_END1_ENTITY,
+    CONF_SOLAX_HEATING_START1_ENTITY,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_PROG1_TIME_ENTITY,
+    CONF_SUNSYNK_PROG2_TIME_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
+    CONF_SOLCAST_POLL_INTERVAL,
+    CONF_SOLCAST_TODAY,
+    CONF_SOLCAST_TOMORROW,
+    CONF_STANDING_CHARGE_SENSOR,
+    CONF_TARIFF_POSTCODE,
+    CONF_TARIFF_REGION,
+    CONF_VEBUS_SLAVE_ID,
+    CONF_WEATHER_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    DEFAULT_ENABLE_AGILE_FORECAST,
+    DEFAULT_GOODWE_RATED_POWER_KW,
+    DEFAULT_LUX_RATED_POWER_KW,
+    DEFAULT_EV_MODBUS_HUB,
+    DEFAULT_EV_MODBUS_SLAVE,
+    DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+    DEFAULT_FLEX_NOTIFY_LEAD_MIN,
+    DEFAULT_HEATPUMP_MODEL,
+    DEFAULT_OFFPEAK_WINDOWS,
+    DEFAULT_SMART_SLOT_CAP_HOURS,
+    DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+    DEFAULT_SMART_SLOT_WHOLE_HOUSE,
+    DEFAULT_TARIFF_REGION,
+    DOMAIN,
+    EV_BACKEND_ADVISORY,
+    EV_BACKEND_OHME,
+    EV_BACKEND_VICTRON_GX,
+    EV_CONTROL_GRIDIQ,
+    EV_CONTROL_SUPPLIER_SMART,
+    EV_WIRING_AC_IN,
+    EV_WIRING_AC_OUT,
+    HEATPUMP_BACKEND_GENERIC,
+    HEATPUMP_BACKEND_MONITOR,
+    HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    GOODWE_CTRL_AUTO,
+    GOODWE_CTRL_ECO,
+    GOODWE_CTRL_EMS,
+    INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_LUXPOWER,
+    INVERTER_BACKEND_MODBUS,
+    INVERTER_BACKEND_SIGENERGY,
+    INVERTER_BACKEND_SOLAREDGE,
+    INVERTER_BACKEND_DEYE,
+    INVERTER_BACKEND_GROWATT,
+    INVERTER_BACKEND_SOFAR,
+    INVERTER_BACKEND_SOLAX_MODBUS,
+    INVERTER_BACKEND_SOLIS,
+    INVERTER_BACKEND_SUNSYNK,
+    INVERTER_BACKEND_VICTRON_GX,
+    SOLAX_FAMILY_BACKENDS,
+    SUNSYNK_DEYE_BACKENDS,
+    PHASE_SINGLE,
+    PHASE_THREE,
+    SOLAX_CTRL_AUTO,
+    SOLAX_CTRL_MODE1,
+    SOLAX_CTRL_SOFAR_PASSIVE,
+    SOLAX_CTRL_WORK_MODE,
+    SOLCAST_POLL_2H_DAYLIGHT,
+    SOLCAST_POLL_30M,
+    SOLCAST_POLL_4H_DAYLIGHT,
+    SOLCAST_POLL_DISABLED,
+    SOLCAST_POLL_HOURLY_30,
+    SOLCAST_POLL_HOURLY_DAYLIGHT,
+    VEHICLE_ADAPTER_GENERIC,
+    WEEKDAY_KEYS,
+)
+from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS
+from .engines.helpers import (
+    format_offpeak_window,
+    format_offpeak_windows_summary,
+    normalize_hhmm,
+    normalize_offpeak_windows,
+)
+from .engines.inverter_adapter import (
+    discover_charger_entities,
+    discover_ev_vehicles,
+    discover_inverter_entities,
+    discover_supplier_energy_entities,
+    discover_vehicle_entities_for_adapter,
+    has_edf_energy_integration,
+    has_octopus_energy_integration,
+    has_supplier_energy_integration,
+)
+
+_DAY_OPTIONS = [
+    {"value": "mon", "label": "Monday"},
+    {"value": "tue", "label": "Tuesday"},
+    {"value": "wed", "label": "Wednesday"},
+    {"value": "thu", "label": "Thursday"},
+    {"value": "fri", "label": "Friday"},
+    {"value": "sat", "label": "Saturday"},
+    {"value": "sun", "label": "Sunday"},
+]
+
+_SMART_LOAD_ROLE_OPTIONS = [
+    {"value": SMART_LOAD_ROLE_BOTH, "label": "Shed & Dump (PhaseAssist Tier 1.5 + Surplus Dump)"},
+    {"value": SMART_LOAD_ROLE_SHED, "label": "Shed Only (PhaseAssist Tier 1.5 Overload Protection)"},
+    {"value": SMART_LOAD_ROLE_DUMP, "label": "Dump Only (Plunge / Free / Clipped / Cheap Solar)"},
+]
+
+_SMART_LOAD_PHASE_OPTIONS = [
+    {"value": SMART_LOAD_PHASE_ALL, "label": "All / 3-Phase (or Single-Phase Supply)"},
+    {"value": "L1", "label": "Phase L1"},
+    {"value": "L2", "label": "Phase L2"},
+    {"value": "L3", "label": "Phase L3"},
+]
+
+_SMART_LOAD_PRIORITY_OPTIONS = [
+    {"value": "1", "label": "Priority 1 (Shed First / Dump First)"},
+    {"value": "2", "label": "Priority 2"},
+    {"value": "3", "label": "Priority 3 (Shed Last / Dump Last)"},
+]
+
+_SMART_LOAD_OPTIONAL_KEYS: tuple[str, ...] = (
+    CONF_SMART_LOAD1_NAME, CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_ENTITY,
+    CONF_SMART_LOAD2_NAME, CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_ENTITY,
+    CONF_SMART_LOAD3_NAME, CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_ENTITY,
+)
+
+_INVERTER_PHASE_COUNT_OPTIONS = [
+    {"value": "auto", "label": "Auto (Match Supply Topology)"},
+    {"value": "1", "label": "Single-Phase Inverter (1P)"},
+    {"value": "3", "label": "Three-Phase Inverter (3P)"},
+]
+
+_PHASE_OPTIONS = [
+    {"value": PHASE_SINGLE, "label": "Single-Phase Supply"},
+    {"value": PHASE_THREE, "label": "Three-Phase Supply (L1 / L2 / L3)"},
+]
+
+_GOODWE_CONTROL_METHOD_OPTIONS = [
+    {
+        "value": GOODWE_CTRL_AUTO,
+        "label": "Auto-Detect Best Method (EMS Mode Preferred)",
+    },
+    {
+        "value": GOODWE_CTRL_EMS,
+        "label": "GoodWe EMS Mode (Experimental Integration — Direct Watts)",
+    },
+    {
+        "value": GOODWE_CTRL_ECO,
+        "label": "Standard Operation Mode + Eco Power / SoC (Built-In Integration)",
+    },
+]
+
+_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SUNSYNK_USE_TIMER_ENTITY,
+    CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_SUNSYNK_PROG1_TIME_ENTITY,
+    CONF_SUNSYNK_PROG2_TIME_ENTITY,
+)
+
+_SOLIS_GROWATT_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
+
+_SOFAR_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
+
+_LUXPOWER_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_LUX_BATTERY_CHARGE_POWER,
+    CONF_LUX_BATTERY_DISCHARGE_POWER,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_SOC_ENTITY,
+    CONF_LUX_AC_CHARGE_START1,
+    CONF_LUX_AC_CHARGE_END1,
+    CONF_LUX_DISCHARGE_START1,
+    CONF_LUX_DISCHARGE_END1,
+)
+
+_SOLAREDGE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SE_CONTROL_MODE_ENTITY,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SE_COMMAND_MODE_ENTITY,
+    CONF_SE_DEFAULT_MODE_ENTITY,
+    CONF_SE_COMMAND_TIMEOUT_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+)
+
+_SIGEN_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SIGEN_REMOTE_EMS_SWITCH,
+    CONF_SIGEN_EMS_MODE_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+)
+
+_GOODWE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_GOODWE_EMS_MODE_ENTITY,
+    CONF_GOODWE_EMS_POWER_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_GOODWE_ECO_POWER_ENTITY,
+    CONF_GOODWE_ECO_SOC_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+)
+
+_SOLAX_CONTROL_METHOD_OPTIONS = [
+    {
+        "value": SOLAX_CTRL_AUTO,
+        "label": "Auto-Detect Best Method (RAM Preferred)",
+    },
+    {
+        "value": SOLAX_CTRL_MODE1,
+        "label": "SolaX Mode 1 Remote Control (RAM — Gen4+)",
+    },
+    {
+        "value": SOLAX_CTRL_SOFAR_PASSIVE,
+        "label": "Sofar HYD Passive Mode",
+    },
+    {
+        "value": SOLAX_CTRL_WORK_MODE,
+        "label": "Standard Work Mode + Min SoC (Solis / Growatt / Gen2–3)",
+    },
+]
+
+_EV_WIRING_OPTIONS = [
+    {
+        "value": EV_WIRING_AC_OUT,
+        "label": "AC-Out / Essential Loads (Downstream of Inverter)",
+    },
+    {
+        "value": EV_WIRING_AC_IN,
+        "label": "AC-In / Grid Side (Upstream of Inverter)",
+    },
+]
+
+_EV_PHASE_OPTIONS = [
+    {"value": PHASE_THREE, "label": "Three-Phase EV Charger (4.1–22 kW)"},
+    {"value": PHASE_SINGLE, "label": "Single-Phase EV Charger (1.4–7.4 kW)"},
+]
+
+_EV_CONTROL_OPTIONS = [
+    {
+        "value": EV_CONTROL_SUPPLIER_SMART,
+        "label": "Supplier Smart-Managed (Octopus IOG / E.ON Next Drive Smart / Similar)",
+    },
+    {
+        "value": EV_CONTROL_GRIDIQ,
+        "label": "GridIQ Smart-Managed (Hold peak; charge profitable solar & off-peak)",
+    },
+]
+
+_REQUIRED_BASE_CORE_KEYS: tuple[str, ...] = (
+    CONF_BATTERY_SOC,
+    CONF_BATTERY_POWER,
+    CONF_PV_POWER,
+    CONF_PV_DAILY,
+)
+
+_REQUIRED_THREE_PHASE_KEYS: tuple[str, ...] = (
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+)
+
+_REQUIRED_GX_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_GX_GRID_SETPOINT_ENTITY,
+    CONF_GX_MIN_SOC_ENTITY,
+    CONF_GX_VEBUS_MODE_ENTITY,
+)
+
+_SOLAX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_SOLAX_RC_MODE_ENTITY,
+    CONF_SOLAX_RC_POWER_ENTITY,
+    CONF_SOLAX_RC_DURATION_ENTITY,
+    CONF_SOLAX_RC_TRIGGER_ENTITY,
+    CONF_SOLAX_PASSIVE_GRID_ENTITY,
+    CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+    CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_SOLAX_BATTERY_HEATING_ENTITY,
+    CONF_SOLAX_HEATING_START1_ENTITY,
+    CONF_SOLAX_HEATING_END1_ENTITY,
+)
+
+_CUSTOM_ONLY_TARIFF_KEYS: tuple[str, ...] = (CONF_OFFPEAK_SCHEDULE,)
+
+_TRANSIENT_KEYS: tuple[str, ...] = (
+    "rediscover_inverter",
+    "rediscover_supplier",
+    "rediscover_heatpump",
+    "rediscover_ev",
+)
+
+
+def _entity_sel(
+    domain: str | list[str],
+    device_class: str | None = None,
+    multiple: bool = False,
+) -> selector.EntitySelector:
+    cfg = selector.EntitySelectorConfig(domain=domain, multiple=multiple)
+    if device_class:
+        cfg = selector.EntitySelectorConfig(
+            domain=domain, device_class=device_class, multiple=multiple
+        )
+    return selector.EntitySelector(cfg)
+
+
+def _opt_suggested(defaults: dict[str, Any], key: str) -> dict[str, Any] | None:
+    """Return suggested_value dict for optional fields so empty fields can be cleared cleanly."""
+    val = defaults.get(key)
+    if val in (None, ""):
+        return None
+    return {"suggested_value": val}
+
+
+def _get_notify_target_options(hass: HomeAssistant | None) -> list[dict[str, str]]:
+    """Build dropdown options for Companion App phones, HA notify entities & Persistent Panel."""
+    from .engines.flexibility import discover_notify_target_options
+    return discover_notify_target_options(hass)
+
+
+def _discover_standing_charge_entity(
+    hass: HomeAssistant, *, preferred_supplier: str | None = None
+) -> str | None:
+    """Find BottlecapDave Octopus or stevekirtley EDF Energy UK electricity standing charge sensor."""
+    prefixes = (
+        ("edfenergy_uk_electricity_", "edf_energy_electricity_")
+        if preferred_supplier == "EDF Energy"
+        else (
+            ("octopus_energy_electricity_",)
+            if preferred_supplier == "Octopus Energy"
+            else ("octopus_energy_electricity_", "edfenergy_uk_electricity_", "edf_energy_electricity_")
+        )
+    )
+    for eid in sorted(hass.states.async_entity_ids("sensor")):
+        low = eid.lower()
+        if (
+            any(p in low for p in prefixes)
+            and "standing_charge" in low
+            and "export" not in low
+            and "gas" not in low
+        ):
+            return eid
+    return None
+
+
+def _resolve_slot_vehicle_adapter_id(
+    defaults: dict[str, Any], slot: int, hass: HomeAssistant | None = None
+) -> str:
+    """Resolve current or inferred vehicle adapter ID for slot 1 or 2."""
+    if slot == 1:
+        probe = {
+            CONF_VEHICLE_ADAPTER: defaults.get(CONF_EV1_ADAPTER),
+            CONF_VEHICLE_NAME: defaults.get(CONF_EV1_NAME),
+            CONF_VEHICLE_PLUGGED_ENTITY: defaults.get(CONF_EV1_PLUGGED_ENTITY),
+            CONF_VEHICLE_SOC_ENTITY: defaults.get(CONF_EV1_SOC_ENTITY),
+        }
+    else:
+        probe = {
+            CONF_VEHICLE_ADAPTER: defaults.get(CONF_EV2_ADAPTER),
+            CONF_VEHICLE_NAME: defaults.get(CONF_EV2_NAME),
+            CONF_VEHICLE_PLUGGED_ENTITY: defaults.get(CONF_EV2_PLUGGED_ENTITY),
+            CONF_VEHICLE_SOC_ENTITY: defaults.get(CONF_EV2_SOC_ENTITY),
+        }
+    return resolve_vehicle_adapter(probe, hass).adapter_id
+
+
+def _validate_inverter_required_fields(
+    config: dict[str, Any], backend_id: str, phase_mode: str
+) -> dict[str, str]:
+    """Validate mandatory telemetry fields for the chosen inverter and supply topology."""
+    errors: dict[str, str] = {}
+    for req_key in _REQUIRED_BASE_CORE_KEYS:
+        if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_LUXPOWER:
+            if config.get(CONF_LUX_BATTERY_CHARGE_POWER) or config.get(CONF_LUX_BATTERY_DISCHARGE_POWER):
+                continue
+        if not config.get(req_key):
+            errors[req_key] = "required_entity"
+
+    if phase_mode == PHASE_THREE:
+        for req_key in _REQUIRED_THREE_PHASE_KEYS:
+            if not config.get(req_key):
+                errors[req_key] = "required_entity"
+    else:
+        has_signed_grid = bool(config.get(CONF_GRID_POWER))
+        has_split_grid = bool(
+            config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
+        )
+        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER):
+            if not has_signed_grid and not has_split_grid:
+                errors[CONF_GRID_POWER] = "required_entity"
+        elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
+            if not has_signed_grid:
+                errors[CONF_GRID_POWER] = "required_entity"
+        else:
+            if not has_signed_grid:
+                errors[CONF_GRID_POWER] = "required_entity"
+            if not config.get(CONF_HOME_POWER):
+                errors[CONF_HOME_POWER] = "required_entity"
+
+    return errors
+
+
+def _system_setup_schema(
+    defaults: dict[str, Any], default_backend: str, default_ev: bool
+) -> vol.Schema:
+    """Initial setup Step 1: inverter system choice, supply topology, and optional modules."""
+    selected_backend = str(defaults.get(CONF_INVERTER_BACKEND, default_backend))
+    inv_adapter = get_inverter_adapter(selected_backend)
+
+    schema: dict[Any, Any] = {
+        vol.Required(
+            CONF_INVERTER_BACKEND,
+            default=selected_backend,
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=get_inverter_select_options(),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Required(
+            CONF_PHASE_MODE, default=defaults.get(CONF_PHASE_MODE, PHASE_SINGLE)
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=_PHASE_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Required(
+            CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, default_ev)
+        ): selector.BooleanSelector(),
+    }
+
+    if inv_adapter.capabilities.supports_island_mode:
+        schema[
+            vol.Required(
+                CONF_ENABLE_OFF_GRID_IDLE,
+                default=defaults.get(CONF_ENABLE_OFF_GRID_IDLE, False),
+            )
+        ] = selector.BooleanSelector()
+
+    schema[vol.Optional("override_discovered_entities", default=False)] = (
+        selector.BooleanSelector()
+    )
+    return vol.Schema(schema)
+
+
+def _unified_inverter_schema(
+    defaults: dict[str, Any], *, is_options: bool = False
+) -> vol.Schema:
+    """Unified Inverter, Battery, Solar, Grid & Control schema scoped to selected inverter."""
+    adapter = resolve_inverter_adapter(defaults)
+    backend = str(defaults.get(CONF_INVERTER_BACKEND) or adapter.adapter_id)
+    adapter = get_inverter_adapter(backend)
+    caps = adapter.capabilities
+    is_three = defaults.get(CONF_PHASE_MODE) == PHASE_THREE
+    is_generic = backend == INVERTER_BACKEND_GENERIC
+    is_solax = backend in SOLAX_FAMILY_BACKENDS
+    is_goodwe = backend == INVERTER_BACKEND_GOODWE
+    is_sigen = backend == INVERTER_BACKEND_SIGENERGY
+    is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
+    is_luxpower = backend == INVERTER_BACKEND_LUXPOWER
+    is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_sunsynk_deye
+    schema: dict[Any, Any] = {}
+
+    def _req_or_opt(conf_key: str) -> Any:
+        if is_options:
+            return vol.Optional(conf_key, description=_opt_suggested(defaults, conf_key))
+        return vol.Required(conf_key, default=defaults.get(conf_key, vol.UNDEFINED))
+
+    def _opt(conf_key: str) -> Any:
+        return vol.Optional(conf_key, description=_opt_suggested(defaults, conf_key))
+
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_INVERTER_BACKEND,
+                default=backend,
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=get_inverter_select_options(),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+        schema[vol.Optional("rediscover_inverter", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            _req_or_opt(CONF_BATTERY_SOC): _entity_sel("sensor", "battery"),
+            (_opt(CONF_BATTERY_POWER) if is_luxpower else _req_or_opt(CONF_BATTERY_POWER)): _entity_sel("sensor", "power"),
+        }
+    )
+    if is_luxpower:
+        schema.update(
+            {
+                _opt(CONF_LUX_BATTERY_CHARGE_POWER): _entity_sel("sensor", "power"),
+                _opt(CONF_LUX_BATTERY_DISCHARGE_POWER): _entity_sel("sensor", "power"),
+            }
+        )
+    if show_polarity:
+        schema[
+            vol.Optional(
+                CONF_INVERT_BATTERY_POWER,
+                default=bool(defaults.get(CONF_INVERT_BATTERY_POWER, False)),
+            )
+        ] = selector.BooleanSelector()
+
+    schema.update(
+        {
+            _opt(CONF_BATTERY_TEMP): _entity_sel("sensor", "temperature"),
+            _opt(CONF_BATTERY_VOLTAGE_ENTITY): _entity_sel("sensor", "voltage"),
+            _opt(CONF_BMS_CHARGE_LIMIT_ENTITY): _entity_sel("sensor", ["current", "power"]),
+            _opt(CONF_BMS_DISCHARGE_LIMIT_ENTITY): _entity_sel("sensor", ["current", "power"]),
+            _req_or_opt(CONF_PV_POWER): _entity_sel("sensor", "power"),
+            _req_or_opt(CONF_PV_DAILY): _entity_sel("sensor", "energy"),
+        }
+    )
+
+    if is_three:
+        schema.update(
+            {
+                _req_or_opt(CONF_GRID_POWER_L1): _entity_sel("sensor", "power"),
+                _req_or_opt(CONF_GRID_POWER_L2): _entity_sel("sensor", "power"),
+                _req_or_opt(CONF_GRID_POWER_L3): _entity_sel("sensor", "power"),
+            }
+        )
+        if show_polarity:
+            schema[
+                vol.Optional(
+                    CONF_INVERT_GRID_POWER,
+                    default=bool(defaults.get(CONF_INVERT_GRID_POWER, False)),
+                )
+            ] = selector.BooleanSelector()
+        schema.update(
+            {
+                _req_or_opt(CONF_PHASE_L1): _entity_sel("sensor", "power"),
+                _req_or_opt(CONF_PHASE_L2): _entity_sel("sensor", "power"),
+                _req_or_opt(CONF_PHASE_L3): _entity_sel("sensor", "power"),
+            }
+        )
+    else:
+        if is_generic or is_luxpower:
+            schema.update(
+                {
+                    _opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
+                    _opt(CONF_GRID_IMPORT_POWER): _entity_sel("sensor", "power"),
+                    _opt(CONF_GRID_EXPORT_POWER): _entity_sel("sensor", "power"),
+                    vol.Optional(
+                        CONF_INVERT_GRID_POWER,
+                        default=bool(defaults.get(CONF_INVERT_GRID_POWER, False)),
+                    ): selector.BooleanSelector(),
+                    _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
+                }
+            )
+        elif is_solax or is_sigen or is_solaredge or is_sunsynk_deye:
+            schema.update(
+                {
+                    _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
+                    vol.Optional(
+                        CONF_INVERT_GRID_POWER,
+                        default=bool(defaults.get(CONF_INVERT_GRID_POWER, False)),
+                    ): selector.BooleanSelector(),
+                    _opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
+                }
+            )
+        else:
+            schema.update(
+                {
+                    _req_or_opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
+                    _req_or_opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
+                }
+            )
+
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_PHASE_MODE, default=defaults.get(CONF_PHASE_MODE, PHASE_SINGLE)
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=_PHASE_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+        if caps.supports_island_mode:
+            schema[
+                vol.Required(
+                    CONF_ENABLE_OFF_GRID_IDLE,
+                    default=defaults.get(CONF_ENABLE_OFF_GRID_IDLE, False),
+                )
+            ] = selector.BooleanSelector()
+
+    if backend == INVERTER_BACKEND_VICTRON_GX:
+        schema.update(
+            {
+                _opt(CONF_GX_GRID_SETPOINT_ENTITY): _entity_sel("number"),
+                _opt(CONF_GX_MIN_SOC_ENTITY): _entity_sel("number"),
+                _opt(CONF_GX_VEBUS_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GRID_SWITCH_POSITION): _entity_sel(["sensor", "select"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOLAX_MODBUS:
+        schema.update(
+            {
+                vol.Required(
+                    CONF_SOLAX_CONTROL_METHOD,
+                    default=defaults.get(CONF_SOLAX_CONTROL_METHOD, SOLAX_CTRL_AUTO),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_SOLAX_CONTROL_METHOD_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                _opt(CONF_SOLAX_RC_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SOLAX_RC_POWER_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_RC_DURATION_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_RC_TRIGGER_ENTITY): _entity_sel("button"),
+                _opt(CONF_SOLAX_PASSIVE_GRID_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_UPDATE_ENTITY): _entity_sel("button"),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SOLAX_BATTERY_HEATING_ENTITY): _entity_sel(["select", "switch"]),
+                _opt(CONF_SOLAX_HEATING_START1_ENTITY): _entity_sel(["time", "select"]),
+                _opt(CONF_SOLAX_HEATING_END1_ENTITY): _entity_sel(["time", "select"]),
+            }
+        )
+    elif backend in (INVERTER_BACKEND_SOLIS, INVERTER_BACKEND_GROWATT):
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOFAR:
+        schema.update(
+            {
+                _opt(CONF_SOLAX_PASSIVE_GRID_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY): _entity_sel("number"),
+                _opt(CONF_SOLAX_PASSIVE_UPDATE_ENTITY): _entity_sel("button"),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend in SUNSYNK_DEYE_BACKENDS:
+        schema.update(
+            {
+                _opt(CONF_SUNSYNK_USE_TIMER_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_PROG1_CHARGE_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_PROG1_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SUNSYNK_SOLAR_SELL_ENTITY): _entity_sel(["switch", "select"]),
+                _opt(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SUNSYNK_PROG1_TIME_ENTITY): _entity_sel(["select", "time"]),
+                _opt(CONF_SUNSYNK_PROG2_TIME_ENTITY): _entity_sel(["select", "time"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_GOODWE:
+        schema.update(
+            {
+                vol.Required(
+                    CONF_GOODWE_CONTROL_METHOD,
+                    default=defaults.get(CONF_GOODWE_CONTROL_METHOD, GOODWE_CTRL_AUTO),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_GOODWE_CONTROL_METHOD_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                _opt(CONF_GOODWE_EMS_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GOODWE_EMS_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GOODWE_ECO_POWER_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_GOODWE_ECO_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_GOODWE_RATED_POWER_KW,
+                    default=float(defaults.get(CONF_GOODWE_RATED_POWER_KW) or DEFAULT_GOODWE_RATED_POWER_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SIGENERGY:
+        schema.update(
+            {
+                _opt(CONF_SIGEN_REMOTE_EMS_SWITCH): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_SIGEN_EMS_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_SOLAREDGE:
+        schema.update(
+            {
+                _opt(CONF_SE_CONTROL_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_AC_CHARGE_POLICY_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_COMMAND_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_DEFAULT_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_SE_COMMAND_TIMEOUT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_LUXPOWER:
+        schema.update(
+            {
+                _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_FORCE_DISCHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_LUX_AC_CHARGE_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_LUX_AC_CHARGE_START1): _entity_sel("time"),
+                _opt(CONF_LUX_AC_CHARGE_END1): _entity_sel("time"),
+                _opt(CONF_LUX_DISCHARGE_START1): _entity_sel("time"),
+                _opt(CONF_LUX_DISCHARGE_END1): _entity_sel("time"),
+                vol.Optional(
+                    CONF_LUX_RATED_POWER_KW,
+                    default=float(defaults.get(CONF_LUX_RATED_POWER_KW) or DEFAULT_LUX_RATED_POWER_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        )
+    elif backend == INVERTER_BACKEND_MODBUS:
+        schema.update(
+            {
+                vol.Required(
+                    CONF_MODBUS_HUB, default=defaults.get(CONF_MODBUS_HUB, "victron")
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_GX_SLAVE_ID, default=defaults.get(CONF_GX_SLAVE_ID, 100)
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Required(
+                    CONF_VEBUS_SLAVE_ID, default=defaults.get(CONF_VEBUS_SLAVE_ID, 227)
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["sensor", "number", "input_number"]),
+                _opt(CONF_GRID_SWITCH_POSITION): _entity_sel("sensor"),
+            }
+        )
+    else:
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_FORCE_DISCHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_MODE_OPT_SELF_USE): selector.TextSelector(),
+                _opt(CONF_MODE_OPT_HOLD): selector.TextSelector(),
+                _opt(CONF_MODE_OPT_FORCE_CHARGE): selector.TextSelector(),
+                _opt(CONF_MODE_OPT_FORCE_DISCHARGE): selector.TextSelector(),
+            }
+        )
+
+    if is_options:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_MAIN_FUSE_AMPS,
+                    default=float(defaults.get(CONF_MAIN_FUSE_AMPS, DEFAULT_MAIN_FUSE_AMPS) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=200, step=5, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_PHASE_ASSIST_MARGIN_PCT,
+                    default=float(defaults.get(CONF_PHASE_ASSIST_MARGIN_PCT, DEFAULT_PHASE_ASSIST_MARGIN_PCT) or DEFAULT_PHASE_ASSIST_MARGIN_PCT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=75, max=100, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_INVERTER_PASSTHROUGH_AMPS,
+                    default=float(defaults.get(CONF_INVERTER_PASSTHROUGH_AMPS, DEFAULT_INVERTER_PASSTHROUGH_AMPS) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=200, step=5, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_INVERTER_PHASE_COUNT,
+                    default=str(defaults.get(CONF_INVERTER_PHASE_COUNT) or DEFAULT_INVERTER_PHASE_COUNT),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_INVERTER_PHASE_COUNT_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+        if caps.supports_island_mode:
+            schema[
+                vol.Optional(
+                    CONF_INVERTER_OFFGRID_LIMIT_KW,
+                    default=float(defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
+                )
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                )
+            )
+
+    return vol.Schema(schema)
+
+
+def _tariffs_schema(
+    defaults: dict[str, Any],
+    *,
+    is_options: bool = False,
+    hass: HomeAssistant | None = None,
+) -> vol.Schema:
+    """Multi-supplier tariff catalog, UK postcode/DNO region, active account rate sensors & forecasts."""
+    pairing_opts = get_pairing_select_options()
+    active_pid = str(
+        defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING
+    )
+    active_pairing = get_pairing(active_pid)
+    is_custom_tariff = active_pairing.is_custom
+    is_octopus_tariff = active_pairing.supplier == "Octopus Energy"
+    is_supplier_api_tariff = active_pairing.supplier in ("Octopus Energy", "EDF Energy")
+    default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
+    if default_compare is None:
+        default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
+
+    schema: dict[Any, Any] = {}
+    if is_options and is_supplier_api_tariff:
+        schema[vol.Optional("rediscover_supplier", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            # Multi-Supplier Tariff Engine & Region Auto-Fetch
+            vol.Optional(
+                CONF_TARIFF_POSTCODE,
+                description=_opt_suggested(defaults, CONF_TARIFF_POSTCODE),
+            ): selector.TextSelector(),
+            vol.Required(
+                CONF_TARIFF_REGION,
+                default=str(defaults.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_dno_region_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_ACTIVE_TARIFF_PAIRING,
+                default=active_pid,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=pairing_opts,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_COMPARE_TARIFF_PAIRINGS,
+                default=list(default_compare),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=pairing_opts,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_ENABLE_AGILE_FORECAST,
+                default=bool(
+                    defaults.get(
+                        CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            # Solar Forecasts & Polling
+            vol.Optional(
+                CONF_SOLCAST_TODAY,
+                description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_SOLCAST_TOMORROW,
+                description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_SOLCAST_POLL_INTERVAL,
+                default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {
+                            "value": SOLCAST_POLL_DISABLED,
+                            "label": "Disabled (Use Solcast Auto-Update)",
+                        },
+                        {
+                            "value": SOLCAST_POLL_30M,
+                            "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
+                        },
+                        {
+                            "value": SOLCAST_POLL_HOURLY_30,
+                            "label": "Hourly at :30 (24 calls/day)",
+                        },
+                        {
+                            "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
+                            "label": "Hourly at :30 (Daylight Only)",
+                        },
+                        {
+                            "value": SOLCAST_POLL_2H_DAYLIGHT,
+                            "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
+                        },
+                        {
+                            "value": SOLCAST_POLL_4H_DAYLIGHT,
+                            "label": "Every 4 Hours at :30 (Daylight Only)",
+                        },
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            # Optional Active-Account Rate Sensors (e.g. BottlecapDave for Loyal/Fixed rates)
+            vol.Optional(
+                CONF_IMPORT_RATE_SENSOR,
+                description=_opt_suggested(defaults, CONF_IMPORT_RATE_SENSOR),
+            ): _entity_sel(["sensor", "event"]),
+            vol.Optional(
+                CONF_EXPORT_RATE_SENSOR,
+                description=_opt_suggested(defaults, CONF_EXPORT_RATE_SENSOR),
+            ): _entity_sel(["sensor", "event"]),
+            vol.Optional(
+                CONF_STANDING_CHARGE_SENSOR,
+                description=_opt_suggested(defaults, CONF_STANDING_CHARGE_SENSOR),
+            ): _entity_sel("sensor"),
+        }
+    )
+
+    # External Off-Peak Schedule binary sensor is only needed for Custom Tariff setups
+    if is_custom_tariff:
+        schema[
+            vol.Optional(
+                CONF_OFFPEAK_SCHEDULE,
+                description=_opt_suggested(defaults, CONF_OFFPEAK_SCHEDULE),
+            )
+        ] = _entity_sel(["schedule", "binary_sensor"])
+
+    # Account-specific smart slots (e.g. BottlecapDave IOG), Free Energy & optional overrides
+    schema.update(
+        {
+            vol.Optional(
+                CONF_SMART_SLOT_SENSOR,
+                description=_opt_suggested(defaults, CONF_SMART_SLOT_SENSOR),
+            ): _entity_sel("binary_sensor"),
+            vol.Optional(
+                CONF_SMART_SLOT_CAP_HOURS,
+                default=float(
+                    defaults.get(CONF_SMART_SLOT_CAP_HOURS, DEFAULT_SMART_SLOT_CAP_HOURS)
+                ),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=0.0,
+                    max=24.0,
+                    step=0.5,
+                    unit_of_measurement="h",
+                    mode=selector.NumberSelectorMode.BOX,
+                )
+            ),
+            vol.Optional(
+                CONF_SMART_SLOT_WHOLE_HOUSE,
+                default=bool(
+                    defaults.get(
+                        CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_SMART_SLOT_PASSIVE_WALLBOX,
+                default=bool(
+                    defaults.get(
+                        CONF_SMART_SLOT_PASSIVE_WALLBOX,
+                        DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_FREE_ENERGY_CALENDAR,
+                description=_opt_suggested(defaults, CONF_FREE_ENERGY_CALENDAR),
+            ): _entity_sel("calendar"),
+            **(
+                {
+                    vol.Optional(
+                        CONF_POWER_DOWN_CALENDAR,
+                        description=_opt_suggested(defaults, CONF_POWER_DOWN_CALENDAR),
+                    ): _entity_sel("calendar"),
+                    vol.Optional(
+                        CONF_OCTOPLUS_POINTS_ENTITY,
+                        description=_opt_suggested(defaults, CONF_OCTOPLUS_POINTS_ENTITY),
+                    ): _entity_sel("sensor"),
+                }
+                if is_octopus_tariff
+                else {}
+            ),
+            vol.Optional(
+                CONF_ENABLE_AXLE_VPP,
+                default=bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_ENABLE_FLEX_NOTIFICATIONS,
+                default=bool(
+                    defaults.get(
+                        CONF_ENABLE_FLEX_NOTIFICATIONS,
+                        DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_ACTUAL_SPEND_TODAY,
+                description=_opt_suggested(defaults, CONF_ACTUAL_SPEND_TODAY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_ACTUAL_REBATE_TODAY,
+                description=_opt_suggested(defaults, CONF_ACTUAL_REBATE_TODAY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_NET_COST_TODAY,
+                description=_opt_suggested(defaults, CONF_NET_COST_TODAY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_DIVERTER_POWER,
+                description=_opt_suggested(defaults, CONF_DIVERTER_POWER),
+            ): _entity_sel("sensor", "power"),
+        }
+    )
+    if bool(
+        defaults.get(
+            CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+        )
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_FLEX_NOTIFY_TARGETS,
+                    default=list(defaults.get(CONF_FLEX_NOTIFY_TARGETS) or []),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_get_notify_target_options(hass),
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_FLEX_NOTIFY_LEAD_MIN,
+                    default=int(
+                        defaults.get(
+                            CONF_FLEX_NOTIFY_LEAD_MIN,
+                            DEFAULT_FLEX_NOTIFY_LEAD_MIN,
+                        )
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=5,
+                        max=120,
+                        step=5,
+                        unit_of_measurement="min",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )
+    if bool(defaults.get(CONF_ENABLE_AXLE_VPP, False)):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_AXLE_API_TOKEN,
+                    description=_opt_suggested(defaults, CONF_AXLE_API_TOKEN),
+                ): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+                vol.Optional(
+                    CONF_AXLE_DISPATCH_MODE,
+                    default=str(
+                        defaults.get(CONF_AXLE_DISPATCH_MODE) or AXLE_MODE_SELF_DISPATCH
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {
+                                "value": AXLE_MODE_SELF_DISPATCH,
+                                "label": "Self-Dispatch (GridIQ pre-charges & exports locally)",
+                            },
+                            {
+                                "value": AXLE_MODE_EVENTS_ONLY,
+                                "label": "Events Only (Axle controls inverter; GridIQ pre-charges & pauses)",
+                            },
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_AXLE_EVENT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_AXLE_EVENT_ENTITY),
+                ): _entity_sel(["sensor", "calendar"]),
+            }
+        )
+    return vol.Schema(schema)
+
+
+def _offpeak_manage_schema(windows: list[dict[str, Any]], save_label: str) -> vol.Schema:
+    options = [
+        {"value": "done", "label": save_label},
+        {"value": "add", "label": "Add a new off-peak period"},
+    ]
+    if windows:
+        options.append({"value": "remove", "label": "Remove an existing off-peak period"})
+    return vol.Schema(
+        {
+            vol.Required("period_action", default="done"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            )
+        }
+    )
+
+
+def _offpeak_add_schema() -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required("start", default="23:30:00"): selector.TimeSelector(),
+            vol.Required("end", default="05:30:00"): selector.TimeSelector(),
+            vol.Required("days", default=list(WEEKDAY_KEYS)): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_DAY_OPTIONS,
+                    multiple=True,
+                    mode=selector.SelectSelectorMode.LIST,
+                )
+            ),
+        }
+    )
+
+
+def _offpeak_remove_schema(windows: list[dict[str, Any]]) -> vol.Schema:
+    options = [
+        {"value": str(idx), "label": format_offpeak_window(win)}
+        for idx, win in enumerate(windows)
+    ]
+    return vol.Schema(
+        {
+            vol.Required("period_index", default="0"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=options,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        }
+    )
+
+
+def _thermal_schema(
+    defaults: dict[str, Any], *, is_options: bool = False
+) -> vol.Schema:
+    """Adapter-scoped Heat Pump, Thermal Telemetry, Cooling, and Diverter schema."""
+    hp_adapter = resolve_heatpump_adapter(defaults)
+    hp_backend = str(defaults.get(CONF_HEATPUMP_BACKEND) or hp_adapter.adapter_id)
+    default_cooling = hp_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD
+
+    schema: dict[Any, Any] = {}
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
+            )
+        ] = selector.BooleanSelector()
+        schema[vol.Optional("rediscover_heatpump", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            vol.Required(
+                CONF_HEATPUMP_BACKEND,
+                default=hp_backend,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_heatpump_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_HEATPUMP_MODEL,
+                default=defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=HEATPUMP_MODEL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_WEATHER_ENTITY,
+                description=_opt_suggested(defaults, CONF_WEATHER_ENTITY),
+            ): _entity_sel("weather"),
+            vol.Optional(
+                CONF_INDOOR_TEMP,
+                description=_opt_suggested(defaults, CONF_INDOOR_TEMP),
+            ): _entity_sel("sensor", "temperature"),
+            vol.Optional(
+                CONF_OUTDOOR_TEMP,
+                description=_opt_suggested(defaults, CONF_OUTDOOR_TEMP),
+            ): _entity_sel("sensor", "temperature"),
+            vol.Optional(
+                CONF_HEAT_PUMP_POWER,
+                description=_opt_suggested(defaults, CONF_HEAT_PUMP_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_HP_THERMAL_POWER,
+                description=_opt_suggested(defaults, CONF_HP_THERMAL_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_HP_FLOW_TEMP,
+                description=_opt_suggested(defaults, CONF_HP_FLOW_TEMP),
+            ): _entity_sel("sensor", "temperature"),
+            vol.Optional(
+                CONF_DHW_CYLINDER_TEMP,
+                description=_opt_suggested(defaults, CONF_DHW_CYLINDER_TEMP),
+            ): _entity_sel("sensor", "temperature"),
+        }
+    )
+
+    if hp_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EBUSD_PREFIX, default=defaults.get(CONF_EBUSD_PREFIX, "ebusd")
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EBUSD_OPERATING_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EBUSD_OPERATING_MODE_ENTITY),
+                ): _entity_sel(["select", "sensor"]),
+                vol.Optional(
+                    CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EBUSD_ROOM_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+                vol.Optional(
+                    CONF_HP_HEATING_CURVE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_HEATING_CURVE_ENTITY),
+                ): _entity_sel(["number", "input_number", "sensor"]),
+            }
+        )
+    elif hp_backend == HEATPUMP_BACKEND_GENERIC:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_HP_CLIMATE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_CLIMATE_ENTITY),
+                ): _entity_sel("climate"),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number", "climate"]),
+                vol.Optional(
+                    CONF_HP_HEATING_CURVE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_HEATING_CURVE_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_HP_WATER_HEATER_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_WATER_HEATER_ENTITY),
+                ): _entity_sel("water_heater"),
+                vol.Optional(
+                    CONF_HP_DHW_BOOST_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_DHW_BOOST_ENTITY),
+                ): _entity_sel(["button", "switch", "select", "script"]),
+            }
+        )
+
+    schema[
+        vol.Optional(
+            CONF_HP_COOLING_ENABLED,
+            default=bool(defaults.get(CONF_HP_COOLING_ENABLED, default_cooling)),
+        )
+    ] = selector.BooleanSelector()
+
+    if hp_backend != HEATPUMP_BACKEND_MONITOR:
+        schema[
+            vol.Optional(
+                CONF_DIVERTER_BOOST_ENTITY,
+                description=_opt_suggested(defaults, CONF_DIVERTER_BOOST_ENTITY),
+            )
+        ] = _entity_sel(["button", "switch", "select", "script"])
+
+    schema[
+        vol.Optional(
+            CONF_ROOM_TEMP_SENSORS, default=defaults.get(CONF_ROOM_TEMP_SENSORS, [])
+        )
+    ] = _entity_sel("sensor", "temperature", multiple=True)
+
+    return vol.Schema(schema)
+
+
+def _ev_schema(
+    defaults: dict[str, Any],
+    *,
+    is_options: bool = False,
+    hass: HomeAssistant | None = None,
+) -> vol.Schema:
+    """EV Charger, Wiring Position, Charger Controls, and Vehicle Make Profiles."""
+    charger_adapter = resolve_charger_adapter(defaults)
+    ev_backend = str(defaults.get(CONF_EV_CHARGER_BACKEND) or charger_adapter.adapter_id)
+    charger_adapter = get_charger_adapter(ev_backend)
+    charger_caps = charger_adapter.capabilities
+
+    ev_phase = str(defaults.get(CONF_EV_PHASE_MODE, defaults.get(CONF_PHASE_MODE, PHASE_THREE)))
+    is_three_ev = ev_phase == PHASE_THREE
+
+    ev1_adapter_id = _resolve_slot_vehicle_adapter_id(defaults, 1, hass)
+    ev2_adapter_id = _resolve_slot_vehicle_adapter_id(defaults, 2, hass)
+    ev1_adapter = get_vehicle_adapter(ev1_adapter_id)
+    ev2_adapter = get_vehicle_adapter(ev2_adapter_id)
+
+    schema: dict[Any, Any] = {}
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, False)
+            )
+        ] = selector.BooleanSelector()
+        schema[vol.Optional("rediscover_ev", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV_CHARGER_BACKEND, default=ev_backend
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_charger_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_EV_WIRING_POSITION,
+                default=defaults.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_WIRING_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_EV_PHASE_MODE, default=ev_phase
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_PHASE_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV_POWER,
+                description=_opt_suggested(defaults, CONF_EV_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_EV_STATUS_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_STATUS_ENTITY),
+            ): _entity_sel(["sensor", "binary_sensor"]),
+            vol.Optional(
+                CONF_EV_SESSION_ENERGY_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_SESSION_ENERGY_ENTITY),
+            ): _entity_sel("sensor", "energy"),
+        }
+    )
+
+    if is_three_ev:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_POWER_L1,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L1),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L2,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L2),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L3,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L3),
+                ): _entity_sel("sensor", "power"),
+            }
+        )
+
+    if ev_backend != EV_BACKEND_ADVISORY:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGE_SWITCH_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGE_SWITCH_ENTITY),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_EV_CURRENT_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CURRENT_LIMIT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_EV_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_MODE_ENTITY),
+                ): _entity_sel("select"),
+            }
+        )
+
+    if charger_caps.supports_display_lock:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_MODBUS_HUB,
+                    description=_opt_suggested(defaults, CONF_EV_MODBUS_HUB)
+                    or {"suggested_value": DEFAULT_EV_MODBUS_HUB},
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_MODBUS_SLAVE_ID,
+                    default=int(
+                        defaults.get(CONF_EV_MODBUS_SLAVE_ID) or DEFAULT_EV_MODBUS_SLAVE
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_EV_DISPLAY_CONTROL_SENSOR,
+                    description=_opt_suggested(defaults, CONF_EV_DISPLAY_CONTROL_SENSOR),
+                ): _entity_sel(["sensor", "binary_sensor"]),
+            }
+        )
+
+    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGER_CONNECTED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER_CONNECTED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_CHARGER_CHARGING_STATES,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER_CHARGING_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_CHARGER_DISCONNECTED_STATES,
+                    description=_opt_suggested(
+                        defaults, CONF_EV_CHARGER_DISCONNECTED_STATES
+                    ),
+                ): selector.TextSelector(),
+            }
+        )
+
+    schema[
+        vol.Optional(
+            CONF_SMART_CHARGE_SWITCH,
+            description=_opt_suggested(defaults, CONF_SMART_CHARGE_SWITCH),
+        )
+    ] = _entity_sel("switch")
+
+    # Vehicle 1 Profile
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV1_ADAPTER,
+                default=ev1_adapter_id,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_vehicle_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV1_NAME,
+                description=_opt_suggested(defaults, CONF_EV1_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV1_CONTROL,
+                default=defaults.get(CONF_EV1_CONTROL, EV_CONTROL_SUPPLIER_SMART),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV1_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV1_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV1_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+        }
+    )
+    if ev1_adapter.capabilities.supports_wake:
+        schema[
+            vol.Optional(
+                CONF_EV1_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_WAKE_ENTITY),
+            )
+        ] = _entity_sel("button")
+    if ev1_adapter.capabilities.supports_force_refresh:
+        schema[
+            vol.Optional(
+                CONF_EV1_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_REFRESH_ENTITY),
+            )
+        ] = _entity_sel("button")
+    schema[
+        vol.Optional(
+            CONF_EV1_MAX_AMPS,
+            default=int(defaults.get(CONF_EV1_MAX_AMPS) or 16),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    if (
+        ev1_adapter_id == VEHICLE_ADAPTER_GENERIC
+        or defaults.get(CONF_EV1_PLUGGED_STATES)
+        or defaults.get(CONF_EV1_UNPLUGGED_STATES)
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV1_PLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV1_PLUGGED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV1_UNPLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV1_UNPLUGGED_STATES),
+                ): selector.TextSelector(),
+            }
+        )
+
+    # Vehicle 2 Profile
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV2_ADAPTER,
+                default=ev2_adapter_id,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_vehicle_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV2_NAME,
+                description=_opt_suggested(defaults, CONF_EV2_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV2_CONTROL,
+                default=defaults.get(CONF_EV2_CONTROL, EV_CONTROL_GRIDIQ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV2_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV2_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV2_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+        }
+    )
+    if ev2_adapter.capabilities.supports_wake:
+        schema[
+            vol.Optional(
+                CONF_EV2_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_WAKE_ENTITY),
+            )
+        ] = _entity_sel("button")
+    if ev2_adapter.capabilities.supports_force_refresh:
+        schema[
+            vol.Optional(
+                CONF_EV2_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_REFRESH_ENTITY),
+            )
+        ] = _entity_sel("button")
+    schema[
+        vol.Optional(
+            CONF_EV2_MAX_AMPS,
+            default=int(defaults.get(CONF_EV2_MAX_AMPS) or 32),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    if (
+        ev2_adapter_id == VEHICLE_ADAPTER_GENERIC
+        or defaults.get(CONF_EV2_PLUGGED_STATES)
+        or defaults.get(CONF_EV2_UNPLUGGED_STATES)
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV2_PLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV2_PLUGGED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV2_UNPLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV2_UNPLUGGED_STATES),
+                ): selector.TextSelector(),
+            }
+        )
+
+    return vol.Schema(schema)
+
+
+def _apply_vehicle_profile_to_slot(
+    target: dict[str, Any],
+    profile: dict[str, Any],
+    slot: int,
+    *,
+    overwrite: bool = False,
+) -> None:
+    """Populate ev1 or ev2 config keys from a discovered vehicle profile dict."""
+    if slot == 1:
+        mapping = (
+            (CONF_VEHICLE_ADAPTER, CONF_EV1_ADAPTER),
+            (CONF_VEHICLE_NAME, CONF_EV1_NAME),
+            (CONF_VEHICLE_CONTROL, CONF_EV1_CONTROL),
+            (CONF_VEHICLE_PLUGGED_ENTITY, CONF_EV1_PLUGGED_ENTITY),
+            (CONF_VEHICLE_SOC_ENTITY, CONF_EV1_SOC_ENTITY),
+            (CONF_VEHICLE_TRACKER_ENTITY, CONF_EV1_TRACKER_ENTITY),
+            (CONF_VEHICLE_WAKE_ENTITY, CONF_EV1_WAKE_ENTITY),
+            (CONF_VEHICLE_REFRESH_ENTITY, CONF_EV1_REFRESH_ENTITY),
+            (CONF_VEHICLE_MAX_AMPS, CONF_EV1_MAX_AMPS),
+        )
+    else:
+        mapping = (
+            (CONF_VEHICLE_ADAPTER, CONF_EV2_ADAPTER),
+            (CONF_VEHICLE_NAME, CONF_EV2_NAME),
+            (CONF_VEHICLE_CONTROL, CONF_EV2_CONTROL),
+            (CONF_VEHICLE_PLUGGED_ENTITY, CONF_EV2_PLUGGED_ENTITY),
+            (CONF_VEHICLE_SOC_ENTITY, CONF_EV2_SOC_ENTITY),
+            (CONF_VEHICLE_TRACKER_ENTITY, CONF_EV2_TRACKER_ENTITY),
+            (CONF_VEHICLE_WAKE_ENTITY, CONF_EV2_WAKE_ENTITY),
+            (CONF_VEHICLE_REFRESH_ENTITY, CONF_EV2_REFRESH_ENTITY),
+            (CONF_VEHICLE_MAX_AMPS, CONF_EV2_MAX_AMPS),
+        )
+
+    for src_key, dst_key in mapping:
+        val = profile.get(src_key)
+        if val in (None, ""):
+            continue
+        if overwrite or not target.get(dst_key):
+            target[dst_key] = val
+
+
+def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
+    """Optional PhaseAssist Tier 1.5 Smart Sheddable & Opportunistic Dump Loads (1–3 slots)."""
+    schema: dict[Any, Any] = {}
+    is_three = str(defaults.get(CONF_PHASE_MODE, PHASE_SINGLE)) == PHASE_THREE
+    phase_opts = _SMART_LOAD_PHASE_OPTIONS if is_three else _SMART_LOAD_PHASE_OPTIONS[:1]
+    specs = (
+        (
+            CONF_SMART_LOAD1_NAME, CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_KW,
+            CONF_SMART_LOAD1_POWER_ENTITY, CONF_SMART_LOAD1_PHASE, CONF_SMART_LOAD1_ROLE,
+            CONF_SMART_LOAD1_PRIORITY, "1",
+        ),
+        (
+            CONF_SMART_LOAD2_NAME, CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_KW,
+            CONF_SMART_LOAD2_POWER_ENTITY, CONF_SMART_LOAD2_PHASE, CONF_SMART_LOAD2_ROLE,
+            CONF_SMART_LOAD2_PRIORITY, "2",
+        ),
+        (
+            CONF_SMART_LOAD3_NAME, CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_KW,
+            CONF_SMART_LOAD3_POWER_ENTITY, CONF_SMART_LOAD3_PHASE, CONF_SMART_LOAD3_ROLE,
+            CONF_SMART_LOAD3_PRIORITY, "3",
+        ),
+    )
+    for k_name, k_sw, k_kw, k_peid, k_ph, k_role, k_pri, def_pri in specs:
+        schema.update(
+            {
+                vol.Optional(k_name, description=_opt_suggested(defaults, k_name)): selector.TextSelector(),
+                vol.Optional(k_sw, description=_opt_suggested(defaults, k_sw)): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    k_kw,
+                    default=float(defaults.get(k_kw) or 2.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.1, max=25.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(k_peid, description=_opt_suggested(defaults, k_peid)): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    k_ph,
+                    default=str(defaults.get(k_ph) or SMART_LOAD_PHASE_ALL),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=phase_opts, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    k_role,
+                    default=str(defaults.get(k_role) or SMART_LOAD_ROLE_BOTH),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_SMART_LOAD_ROLE_OPTIONS, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+                vol.Optional(
+                    k_pri,
+                    default=str(defaults.get(k_pri) or def_pri),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=_SMART_LOAD_PRIORITY_OPTIONS, mode=selector.SelectSelectorMode.DROPDOWN)
+                ),
+            }
+        )
+    return vol.Schema(schema)
+
+
+class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+    """Handle the multi-step setup wizard for GridIQ."""
+
+    VERSION = 2
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+        self._offpeak_windows: list[dict[str, Any]] = [
+            dict(w) for w in DEFAULT_OFFPEAK_WINDOWS
+        ]
+        self._inverter_detected_count: int = 0
+        self._octopus_detected_count: int = 0
+        self._hp_detected_count: int = 0
+        self._ev_detected_count: int = 0
+        self._override_discovered_entities: bool = False
+
+    def _has_all_required_gx_entities(self) -> bool:
+        backend_id = str(self._data.get(CONF_INVERTER_BACKEND) or INVERTER_BACKEND_GENERIC)
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(self._data, backend_id, phase_mode):
+            return False
+        return all(self._data.get(k) for k in _REQUIRED_GX_CONTROL_KEYS)
+
+    def _has_all_required_solax_entities(self, backend_id: str = INVERTER_BACKEND_SOLAX_MODBUS) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, backend_id, phase_mode
+        ):
+            return False
+        has_mode1 = all(
+            self._data.get(k)
+            for k in (
+                CONF_SOLAX_RC_MODE_ENTITY,
+                CONF_SOLAX_RC_POWER_ENTITY,
+                CONF_SOLAX_RC_TRIGGER_ENTITY,
+            )
+        )
+        has_passive = all(
+            self._data.get(k)
+            for k in (
+                CONF_SOLAX_PASSIVE_GRID_ENTITY,
+                CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+                CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+            )
+        )
+        has_work_mode = bool(self._data.get(CONF_WORK_MODE_ENTITY))
+        return has_mode1 or has_passive or has_work_mode
+
+    def _has_all_required_goodwe_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_GOODWE, phase_mode
+        ):
+            return False
+        has_ems = bool(
+            self._data.get(CONF_GOODWE_EMS_MODE_ENTITY)
+            and self._data.get(CONF_GOODWE_EMS_POWER_ENTITY)
+        )
+        has_op = bool(self._data.get(CONF_WORK_MODE_ENTITY))
+        return has_ems or has_op
+
+    def _has_all_required_sigen_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_SIGENERGY, phase_mode
+        ):
+            return False
+        return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
+
+    def _has_all_required_solaredge_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_SOLAREDGE, phase_mode
+        ):
+            return False
+        return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
+
+    def _has_all_required_luxpower_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_LUXPOWER, phase_mode
+        ):
+            return False
+        has_grid = bool(
+            self._data.get(CONF_GRID_POWER)
+            or self._data.get(CONF_GRID_IMPORT_POWER)
+            or self._data.get(CONF_GRID_EXPORT_POWER)
+        )
+        return bool(self._data.get(CONF_BATTERY_SOC) and has_grid)
+
+    def _has_all_required_sunsynk_deye_entities(self, backend_id: str) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(self._data, backend_id, phase_mode):
+            return False
+        return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Step 1: Choose inverter system, supply topology, and optional modules."""
+        default_backend = detect_default_inverter_adapter_id(self.hass)
+        default_charger = detect_default_charger_adapter_id(self.hass)
+        ev_charger_detected = has_any_detected_ev_charger(self.hass)
+
+        if user_input is not None:
+            clean_input = dict(user_input)
+            self._override_discovered_entities = bool(clean_input.pop("override_discovered_entities", False))
+            self._data.update(clean_input)
+            self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
+            self._inverter_detected_count = 0
+
+            selected_backend = str(self._data.get(CONF_INVERTER_BACKEND) or default_backend)
+            discovered = discover_inverter_entities(self.hass, selected_backend)
+            self._inverter_detected_count = len(discovered)
+            for k, v in discovered.items():
+                if k not in self._data or self._data.get(k) in (None, ""):
+                    self._data[k] = v
+
+            if not self._override_discovered_entities and (
+                (
+                    selected_backend == INVERTER_BACKEND_VICTRON_GX
+                    and self._has_all_required_gx_entities()
+                )
+                or (
+                    selected_backend in SOLAX_FAMILY_BACKENDS
+                    and self._has_all_required_solax_entities(selected_backend)
+                )
+                or (
+                    selected_backend in SUNSYNK_DEYE_BACKENDS
+                    and self._has_all_required_sunsynk_deye_entities(selected_backend)
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_GOODWE
+                    and self._has_all_required_goodwe_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_SIGENERGY
+                    and self._has_all_required_sigen_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_SOLAREDGE
+                    and self._has_all_required_solaredge_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_LUXPOWER
+                    and self._has_all_required_luxpower_entities()
+                )
+            ):
+                return await self.async_step_tariffs()
+
+            return await self.async_step_inverter()
+
+        detected_inv_name = get_inverter_adapter(default_backend).display_name
+        detection_hint = (
+            f"Detected {detected_inv_name} in Home Assistant — GridIQ will pre-fill matching entities automatically."
+            if default_backend != INVERTER_BACKEND_GENERIC
+            else "Select your inverter / battery system and property supply topology to begin."
+        )
+        if ev_charger_detected:
+            detection_hint += (
+                f" Also detected {get_charger_adapter(default_charger).display_name}."
+            )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_system_setup_schema(
+                self._data, default_backend, ev_charger_detected
+            ),
+            description_placeholders={"detection_hint": detection_hint},
+        )
+
+    async def async_step_inverter(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 2: Unified Inverter, Battery, Solar, Grid & Control configuration."""
+        errors: dict[str, str] = {}
+        backend_id = str(self._data.get(CONF_INVERTER_BACKEND) or INVERTER_BACKEND_GENERIC)
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+
+        if user_input is not None:
+            self._data.update(user_input)
+            errors = _validate_inverter_required_fields(
+                self._data, backend_id, phase_mode
+            )
+            if not errors:
+                return await self.async_step_tariffs()
+
+        adapter_name = get_inverter_adapter(backend_id).display_name
+        if self._inverter_detected_count > 0:
+            status_msg = (
+                f"Auto-detected {self._inverter_detected_count} entities for {adapter_name}. "
+                "Review or adjust any entity below before continuing."
+            )
+        else:
+            status_msg = (
+                f"Map your battery, solar, grid, load, and control entities for {adapter_name}."
+            )
+
+        return self.async_show_form(
+            step_id="inverter",
+            data_schema=_unified_inverter_schema(self._data, is_options=False),
+            description_placeholders={"detection_status": status_msg},
+            errors=errors,
+        )
+
+    async def async_step_tariffs(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
+        if user_input is not None:
+            prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
+            prev_notify = bool(
+                self._data.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            prev_pairing = get_pairing(
+                str(
+                    self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            )
+            prev_is_custom = prev_pairing.is_custom
+            prev_is_octopus = prev_pairing.supplier == "Octopus Energy"
+            clean = dict(user_input)
+            postcode = str(clean.get(CONF_TARIFF_POSTCODE) or "").strip()
+            if postcode:
+                resolved = await async_resolve_postcode_to_dno(self.hass, postcode)
+                if resolved:
+                    clean[CONF_TARIFF_REGION] = resolved
+            self._data.update(clean)
+
+            new_pairing = get_pairing(
+                str(
+                    self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            )
+            new_is_custom = new_pairing.is_custom
+            new_is_octopus = new_pairing.supplier == "Octopus Energy"
+
+            if not new_is_octopus:
+                self._data.pop(CONF_POWER_DOWN_CALENDAR, None)
+                self._data.pop(CONF_OCTOPLUS_POINTS_ENTITY, None)
+
+            new_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
+            new_notify = bool(
+                self._data.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            if (
+                (new_is_custom and not prev_is_custom)
+                or (new_axle != prev_axle)
+                or (new_notify != prev_notify)
+                or (new_is_octopus != prev_is_octopus)
+            ):
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
+                    description_placeholders={
+                        "octopus_hint": (
+                            "Axle Energy VPP enabled — paste your Axle Home Assistant API token (or map an Axle Event entity) and choose Self-Dispatch vs Events Only below."
+                            if new_axle and not prev_axle
+                            else (
+                                "Event reminder alerts enabled — select the specific phone(s), tablet(s), Notify entities, or HA Notifications Panel below."
+                                if new_notify and not prev_notify
+                                else "Updated tariff & grid flexibility fields below."
+                            )
+                        )
+                    },
+                )
+
+            if not new_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    self._data.pop(k, None)
+
+            if new_is_custom:
+                return await self.async_step_offpeak_periods()
+            if self._data.get(CONF_ENABLE_HEAT_PUMP):
+                return await self.async_step_thermal()
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
+            return self._create_gridiq_entry()
+
+        if (
+            not self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+            and has_edf_energy_integration(self.hass)
+            and not has_octopus_energy_integration(self.hass)
+        ):
+            self._data[CONF_ACTIVE_TARIFF_PAIRING] = "edf_goelectric__export_12m"
+
+        active_pairing_obj = get_pairing(
+            str(
+                self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+                or DEFAULT_ACTIVE_TARIFF_PAIRING
+            )
+        )
+        active_is_custom = active_pairing_obj.is_custom
+        preferred_sup = (
+            active_pairing_obj.supplier
+            if active_pairing_obj.supplier in ("Octopus Energy", "EDF Energy")
+            else None
+        )
+        if self._octopus_detected_count == 0 and has_supplier_energy_integration(self.hass):
+            sup_ents = discover_supplier_energy_entities(
+                self.hass, preferred_supplier=preferred_sup
+            )
+            if CONF_STANDING_CHARGE_SENSOR not in sup_ents:
+                sc_eid = _discover_standing_charge_entity(
+                    self.hass, preferred_supplier=preferred_sup
+                )
+                if sc_eid:
+                    sup_ents[CONF_STANDING_CHARGE_SENSOR] = sc_eid
+            if not active_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    sup_ents.pop(k, None)
+            self._octopus_detected_count = len(sup_ents)
+            for k, v in sup_ents.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        octopus_hint = (
+            f"Enter your UK postcode (or DNO region) and active tariff pairing — GridIQ fetches comparison tariffs from Kraken automatically. "
+            f"Auto-detected {self._octopus_detected_count} account rate & smart-slot entities below for exact billing (e.g. Loyal/retention rates)."
+            if self._octopus_detected_count > 0
+            else "Enter your UK postcode (or DNO region), choose your active tariff pairing and comparison tariffs, and map any optional account rate or smart-slot sensors."
+        )
+
+        return self.async_show_form(
+            step_id="tariffs",
+            data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
+            description_placeholders={"octopus_hint": octopus_hint},
+        )
+
+    async def async_step_offpeak_periods(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 4 (Custom Tariff Only): Manage manual off-peak periods."""
+        if user_input is not None:
+            action = user_input.get("period_action", "done")
+            if action == "add":
+                return await self.async_step_offpeak_add()
+            if action == "remove" and self._offpeak_windows:
+                return await self.async_step_offpeak_remove()
+            self._data[CONF_OFFPEAK_WINDOWS] = [dict(w) for w in self._offpeak_windows]
+            if self._data.get(CONF_ENABLE_HEAT_PUMP):
+                return await self.async_step_thermal()
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
+            return self._create_gridiq_entry()
+
+        if self._data.get(CONF_ENABLE_HEAT_PUMP):
+            next_label = "Save periods & continue to Thermal setup"
+        elif self._data.get(CONF_ENABLE_EV):
+            next_label = "Save periods & continue to EV Charging setup"
+        else:
+            next_label = "Save periods & finish setup"
+
+        return self.async_show_form(
+            step_id="offpeak_periods",
+            data_schema=_offpeak_manage_schema(self._offpeak_windows, next_label),
+            description_placeholders={
+                "periods": format_offpeak_windows_summary(self._offpeak_windows)
+            },
+        )
+
+    async def async_step_offpeak_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add a new off-peak charging window."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start_s = normalize_hhmm(user_input.get("start"))
+            end_s = normalize_hhmm(user_input.get("end"))
+            days = list(user_input.get("days") or [])
+            if start_s == end_s:
+                errors["base"] = "invalid_time_range"
+            elif not days:
+                errors["days"] = "no_days_selected"
+            else:
+                self._offpeak_windows.append(
+                    {"start": start_s, "end": end_s, "days": days}
+                )
+                return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_add",
+            data_schema=_offpeak_add_schema(),
+            errors=errors,
+        )
+
+    async def async_step_offpeak_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Remove an existing off-peak charging window."""
+        if not self._offpeak_windows:
+            return await self.async_step_offpeak_periods()
+
+        if user_input is not None:
+            try:
+                idx = int(user_input.get("period_index", -1))
+                if 0 <= idx < len(self._offpeak_windows):
+                    self._offpeak_windows.pop(idx)
+            except (ValueError, TypeError):
+                pass
+            return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_remove",
+            data_schema=_offpeak_remove_schema(self._offpeak_windows),
+        )
+
+    async def async_step_thermal(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 5 (Conditional): Heat pump adapter, performance profile & thermal sensors."""
+        if user_input is not None:
+            prev_backend = str(
+                self._data.get(CONF_HEATPUMP_BACKEND)
+                or detect_default_heatpump_adapter_id(self.hass)
+            )
+            new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
+            self._data.update(user_input)
+
+            if new_backend != prev_backend:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                for k, v in found.items():
+                    if not self._data.get(k):
+                        self._data[k] = v
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(self._data, is_options=False),
+                    description_placeholders={
+                        "thermal_hint": f"Updated fields for {get_heatpump_adapter(new_backend).display_name}."
+                    },
+                )
+
+            if self._data.get(CONF_ENABLE_EV):
+                return await self.async_step_ev()
+            return self._create_gridiq_entry()
+
+        if self._hp_detected_count == 0:
+            default_hp = str(
+                self._data.get(CONF_HEATPUMP_BACKEND)
+                or detect_default_heatpump_adapter_id(self.hass)
+            )
+            self._data.setdefault(CONF_HEATPUMP_BACKEND, default_hp)
+            found = get_heatpump_adapter(default_hp).discover(self.hass)
+            self._hp_detected_count = len(found)
+            for k, v in found.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        thermal_hint = (
+            f"Auto-detected {self._hp_detected_count} heat pump / thermal entities for "
+            f"{get_heatpump_adapter(self._data.get(CONF_HEATPUMP_BACKEND)).display_name}."
+            if self._hp_detected_count > 0
+            else "Select your heat pump control backend, performance profile, and thermal telemetry entities."
+        )
+
+        return self.async_show_form(
+            step_id="thermal",
+            data_schema=_thermal_schema(self._data, is_options=False),
+            description_placeholders={"thermal_hint": thermal_hint},
+        )
+
+    async def async_step_ev(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Step 6 (Conditional): EV Charger & Vehicle Make Profiles."""
+        if user_input is not None:
+            prev_charger = str(
+                self._data.get(CONF_EV_CHARGER_BACKEND)
+                or detect_default_charger_adapter_id(self.hass)
+            )
+            new_charger = str(user_input.get(CONF_EV_CHARGER_BACKEND, prev_charger))
+            prev_ev_phase = str(
+                self._data.get(
+                    CONF_EV_PHASE_MODE, self._data.get(CONF_PHASE_MODE, PHASE_THREE)
+                )
+            )
+            new_ev_phase = str(user_input.get(CONF_EV_PHASE_MODE, prev_ev_phase))
+            prev_ev1_make = _resolve_slot_vehicle_adapter_id(self._data, 1, self.hass)
+            new_ev1_make = str(user_input.get(CONF_EV1_ADAPTER, prev_ev1_make))
+            prev_ev2_make = _resolve_slot_vehicle_adapter_id(self._data, 2, self.hass)
+            new_ev2_make = str(user_input.get(CONF_EV2_ADAPTER, prev_ev2_make))
+
+            clean = dict(user_input)
+            for amp_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
+                if clean.get(amp_key) is not None:
+                    clean[amp_key] = int(clean[amp_key])
+            self._data.update(clean)
+
+            if (
+                new_charger != prev_charger
+                or new_ev_phase != prev_ev_phase
+                or new_ev1_make != prev_ev1_make
+                or new_ev2_make != prev_ev2_make
+            ):
+                if new_charger != prev_charger:
+                    for k, v in discover_charger_entities(self.hass, new_charger).items():
+                        if not self._data.get(k):
+                            self._data[k] = v
+                if new_ev1_make != prev_ev1_make:
+                    found1 = discover_vehicle_entities_for_adapter(self.hass, new_ev1_make)
+                    if found1:
+                        _apply_vehicle_profile_to_slot(
+                            self._data, found1[0], 1, overwrite=False
+                        )
+                if new_ev2_make != prev_ev2_make:
+                    found2 = discover_vehicle_entities_for_adapter(self.hass, new_ev2_make)
+                    if found2:
+                        pick = found2[1] if len(found2) > 1 else found2[0]
+                        _apply_vehicle_profile_to_slot(
+                            self._data, pick, 2, overwrite=False
+                        )
+                return self.async_show_form(
+                    step_id="ev",
+                    data_schema=_ev_schema(self._data, is_options=False, hass=self.hass),
+                    description_placeholders={
+                        "ev_hint": "Updated fields for your selected EV charger and vehicle make."
+                    },
+                )
+
+            return self._create_gridiq_entry()
+
+        if self._ev_detected_count == 0:
+            default_charger = str(
+                self._data.get(CONF_EV_CHARGER_BACKEND)
+                or detect_default_charger_adapter_id(self.hass)
+            )
+            self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
+            charger_found = discover_charger_entities(self.hass, default_charger)
+            veh_found = discover_ev_vehicles(self.hass)
+            merged_found = {**charger_found, **veh_found}
+            self._ev_detected_count = len(merged_found)
+            for k, v in merged_found.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        ev_hint = (
+            f"Auto-detected {self._ev_detected_count} EV charger & vehicle entities. "
+            "Confirm your charger wiring position (AC-Out vs AC-In) and connected vehicle profiles below."
+            if self._ev_detected_count > 0
+            else "Select your EV charger, wiring position, and connected vehicle make(s) below."
+        )
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(self._data, is_options=False, hass=self.hass),
+            description_placeholders={"ev_hint": ev_hint},
+        )
+
+    def _create_gridiq_entry(self) -> FlowResult:
+        return self.async_create_entry(title="GridIQ Energy Controller", data=self._data)
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> GridIQOptionsFlowHandler:
+        return GridIQOptionsFlowHandler()
+
+
+class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
+    """Button-driven configuration hub for GridIQ."""
+
+    def __init__(self) -> None:
+        self._updated: dict[str, Any] = {}
+        self._offpeak_windows: list[dict[str, Any]] | None = None
+
+    def _current_config(self) -> dict[str, Any]:
+        merged = {**self.config_entry.data, **self.config_entry.options}
+        # Mirror live dashboard PhaseAssist slider values into Options Flow defaults when not yet edited here
+        hass = getattr(self, "hass", None)
+        if hass is not None:
+            coord = (hass.data.get(DOMAIN) or {}).get(self.config_entry.entry_id)
+            controls = getattr(coord, "controls", None)
+            if isinstance(controls, dict):
+                for ctrl_k, conf_k in (
+                    ("main_fuse_amps", CONF_MAIN_FUSE_AMPS),
+                    ("phase_assist_margin_pct", CONF_PHASE_ASSIST_MARGIN_PCT),
+                    ("inverter_passthrough_amps", CONF_INVERTER_PASSTHROUGH_AMPS),
+                    ("inverter_offgrid_limit_kw", CONF_INVERTER_OFFGRID_LIMIT_KW),
+                ):
+                    if ctrl_k in controls and controls[ctrl_k] is not None:
+                        merged[conf_k] = float(controls[ctrl_k])
+        merged.update(self._updated)
+        return merged
+
+    def _ensure_offpeak_loaded(self) -> list[dict[str, Any]]:
+        if self._offpeak_windows is None:
+            current = self._current_config()
+            self._offpeak_windows = normalize_offpeak_windows(
+                current.get(CONF_OFFPEAK_WINDOWS)
+            )
+        return self._offpeak_windows
+
+    def _store_step(
+        self, user_input: dict[str, Any], optional_keys: tuple[str, ...]
+    ) -> None:
+        """Merge submitted values and explicitly clear removed optional entities."""
+        clean_input = dict(user_input)
+        for transient in _TRANSIENT_KEYS:
+            clean_input.pop(transient, None)
+        self._updated.update(clean_input)
+        for key in optional_keys:
+            if not clean_input.get(key):
+                self._updated[key] = None
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """Top-level configuration hub menu (native clickable buttons)."""
+        active_pid = str(
+            self._current_config().get(CONF_ACTIVE_TARIFF_PAIRING)
+            or DEFAULT_ACTIVE_TARIFF_PAIRING
+        )
+        menu_options = ["inverter", "tariffs"]
+        if get_pairing(active_pid).is_custom:
+            menu_options.append("offpeak_periods")
+        menu_options.extend(["thermal", "ev", "smart_loads"])
+        if self._updated:
+            menu_options.append("save_and_close")
+
+        return self.async_show_menu(
+            step_id="init",
+            menu_options=menu_options,
+        )
+
+    async def async_step_section_saved(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Post-submit button menu: return to main menu or save & close."""
+        return self.async_show_menu(
+            step_id="section_saved",
+            menu_options=["init", "save_and_close"],
+        )
+
+    async def async_step_save_and_close(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Commit staged multi-page option changes without overwriting untouched sections."""
+        merged_options = {**self.config_entry.options, **self._updated}
+        return self.async_create_entry(title="", data=merged_options)
+
+    async def async_step_inverter(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Unified Inverter, Battery, Solar, Grid & Controls page."""
+        current = self._current_config()
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            prev_adapter = resolve_inverter_adapter(current)
+            prev_backend = str(current.get(CONF_INVERTER_BACKEND) or prev_adapter.adapter_id)
+            new_backend = str(user_input.get(CONF_INVERTER_BACKEND, prev_backend))
+            prev_phase = str(current.get(CONF_PHASE_MODE, PHASE_SINGLE))
+            new_phase = str(user_input.get(CONF_PHASE_MODE, prev_phase))
+            rediscover = bool(user_input.get("rediscover_inverter", False))
+
+            visible_optional: list[str] = [
+                CONF_BATTERY_SOC,
+                CONF_BATTERY_POWER,
+                CONF_BATTERY_TEMP,
+                CONF_BATTERY_VOLTAGE_ENTITY,
+                CONF_BMS_CHARGE_LIMIT_ENTITY,
+                CONF_BMS_DISCHARGE_LIMIT_ENTITY,
+                CONF_PV_POWER,
+                CONF_PV_DAILY,
+                CONF_GRID_SWITCH_POSITION,
+            ]
+            if prev_phase == PHASE_THREE:
+                visible_optional.extend(_REQUIRED_THREE_PHASE_KEYS)
+            else:
+                visible_optional.extend(
+                    (
+                        CONF_GRID_POWER,
+                        CONF_GRID_IMPORT_POWER,
+                        CONF_GRID_EXPORT_POWER,
+                        CONF_HOME_POWER,
+                    )
+                )
+
+            if prev_backend == INVERTER_BACKEND_VICTRON_GX:
+                visible_optional.extend(_REQUIRED_GX_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_MODBUS:
+                visible_optional.append(CONF_MIN_SOC_ENTITY)
+            elif prev_backend == INVERTER_BACKEND_SOLAX_MODBUS:
+                visible_optional.extend(_SOLAX_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in (INVERTER_BACKEND_SOLIS, INVERTER_BACKEND_GROWATT):
+                visible_optional.extend(_SOLIS_GROWATT_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SOFAR:
+                visible_optional.extend(_SOFAR_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in SUNSYNK_DEYE_BACKENDS:
+                visible_optional.extend(_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_GOODWE:
+                visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SIGENERGY:
+                visible_optional.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_SOLAREDGE:
+                visible_optional.extend(_SOLAREDGE_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_LUXPOWER:
+                visible_optional.extend(_LUXPOWER_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_GENERIC:
+                visible_optional.extend(
+                    (
+                        CONF_WORK_MODE_ENTITY,
+                        CONF_MIN_SOC_ENTITY,
+                        CONF_CHARGE_POWER_LIMIT_ENTITY,
+                        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+                        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+                        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+                        CONF_MODE_OPT_SELF_USE,
+                        CONF_MODE_OPT_HOLD,
+                        CONF_MODE_OPT_FORCE_CHARGE,
+                        CONF_MODE_OPT_FORCE_DISCHARGE,
+                    )
+                )
+
+            self._store_step(user_input, tuple(visible_optional))
+
+            self._updated[CONF_GRID_IMPORT_DAILY] = None
+            self._updated[CONF_GRID_EXPORT_DAILY] = None
+
+            if rediscover:
+                discovered = discover_inverter_entities(self.hass, new_backend)
+                self._updated.update(discovered)
+                return self.async_show_form(
+                    step_id="inverter",
+                    data_schema=_unified_inverter_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
+            if new_backend != prev_backend or new_phase != prev_phase:
+                discovered = discover_inverter_entities(self.hass, new_backend)
+                merged_pre = self._current_config()
+                for k, v in discovered.items():
+                    if k not in merged_pre or merged_pre.get(k) in (None, ""):
+                        self._updated[k] = v
+                return self.async_show_form(
+                    step_id="inverter",
+                    data_schema=_unified_inverter_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
+            merged = self._current_config()
+            errors = _validate_inverter_required_fields(
+                merged, new_backend, new_phase
+            )
+
+            if not errors:
+                return await self.async_step_section_saved()
+
+            current = merged
+
+        return self.async_show_form(
+            step_id="inverter",
+            data_schema=_unified_inverter_schema(current, is_options=True),
+            errors=errors,
+        )
+
+    async def async_step_tariffs(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Multi-supplier tariffs, UK postcode/DNO region, account rate sensors & forecasts."""
+        current = self._current_config()
+        if user_input is not None:
+            rediscover_octo = bool(user_input.get("rediscover_supplier", False))
+            prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
+            new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
+            prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
+            new_axle = bool(user_input.get(CONF_ENABLE_AXLE_VPP, False))
+            prev_notify = bool(
+                current.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            new_notify = bool(
+                user_input.get(
+                    CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
+                )
+            )
+            prev_pairing = get_pairing(
+                str(
+                    current.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            )
+            new_pairing = get_pairing(
+                str(
+                    user_input.get(CONF_ACTIVE_TARIFF_PAIRING)
+                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                )
+            )
+            prev_is_custom = prev_pairing.is_custom
+            new_is_custom = new_pairing.is_custom
+            prev_is_octopus = prev_pairing.supplier == "Octopus Energy"
+            new_is_octopus = new_pairing.supplier == "Octopus Energy"
+
+            visible_optional: list[str] = [
+                CONF_TARIFF_POSTCODE,
+                CONF_SOLCAST_TODAY,
+                CONF_SOLCAST_TOMORROW,
+                CONF_IMPORT_RATE_SENSOR,
+                CONF_EXPORT_RATE_SENSOR,
+                CONF_STANDING_CHARGE_SENSOR,
+                CONF_SMART_SLOT_SENSOR,
+                CONF_FREE_ENERGY_CALENDAR,
+                CONF_ACTUAL_SPEND_TODAY,
+                CONF_ACTUAL_REBATE_TODAY,
+                CONF_NET_COST_TODAY,
+                CONF_DIVERTER_POWER,
+            ]
+            if prev_is_custom:
+                visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
+            if prev_is_octopus:
+                visible_optional.extend((CONF_POWER_DOWN_CALENDAR, CONF_OCTOPLUS_POINTS_ENTITY))
+            if prev_axle:
+                visible_optional.extend((CONF_AXLE_API_TOKEN, CONF_AXLE_EVENT_ENTITY))
+
+            self._store_step(user_input, tuple(visible_optional))
+            self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = list(
+                user_input.get(CONF_COMPARE_TARIFF_PAIRINGS, [])
+            )
+            if CONF_FLEX_NOTIFY_TARGETS in user_input:
+                self._updated[CONF_FLEX_NOTIFY_TARGETS] = list(
+                    user_input.get(CONF_FLEX_NOTIFY_TARGETS) or []
+                )
+
+            if not new_is_custom:
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    self._updated[k] = None
+            if not new_is_octopus:
+                self._updated[CONF_POWER_DOWN_CALENDAR] = None
+                self._updated[CONF_OCTOPLUS_POINTS_ENTITY] = None
+
+            if new_postcode and (new_postcode != prev_postcode or rediscover_octo):
+                resolved_dno = await async_resolve_postcode_to_dno(
+                    self.hass, new_postcode
+                )
+                if resolved_dno:
+                    self._updated[CONF_TARIFF_REGION] = resolved_dno
+
+            if rediscover_octo:
+                pref_sup = (
+                    new_pairing.supplier
+                    if new_pairing.supplier in ("Octopus Energy", "EDF Energy")
+                    else None
+                )
+                sup_ents = discover_supplier_energy_entities(
+                    self.hass, preferred_supplier=pref_sup
+                )
+                if CONF_STANDING_CHARGE_SENSOR not in sup_ents:
+                    sc_eid = _discover_standing_charge_entity(
+                        self.hass, preferred_supplier=pref_sup
+                    )
+                    if sc_eid:
+                        sup_ents[CONF_STANDING_CHARGE_SENSOR] = sc_eid
+                if not new_is_custom:
+                    for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                        sup_ents.pop(k, None)
+                self._updated.update(sup_ents)
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
+
+            if (
+                new_is_custom != prev_is_custom
+                or new_axle != prev_axle
+                or new_notify != prev_notify
+                or new_pairing.supplier != prev_pairing.supplier
+            ):
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
+
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="tariffs",
+            data_schema=_tariffs_schema(current, is_options=True, hass=self.hass),
+        )
+
+    async def async_step_offpeak_periods(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Manage manual off-peak charging windows (Custom Tariff only)."""
+        windows = self._ensure_offpeak_loaded()
+        if user_input is not None:
+            action = user_input.get("period_action", "done")
+            if action == "add":
+                return await self.async_step_offpeak_add()
+            if action == "remove" and windows:
+                return await self.async_step_offpeak_remove()
+
+            self._updated[CONF_OFFPEAK_WINDOWS] = [dict(w) for w in windows]
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="offpeak_periods",
+            data_schema=_offpeak_manage_schema(windows, "Save off-peak periods"),
+            description_placeholders={
+                "periods": format_offpeak_windows_summary(windows)
+            },
+        )
+
+    async def async_step_offpeak_add(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add a new off-peak charging window."""
+        windows = self._ensure_offpeak_loaded()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            start_s = normalize_hhmm(user_input.get("start"))
+            end_s = normalize_hhmm(user_input.get("end"))
+            days = list(user_input.get("days") or [])
+            if start_s == end_s:
+                errors["base"] = "invalid_time_range"
+            elif not days:
+                errors["days"] = "no_days_selected"
+            else:
+                windows.append({"start": start_s, "end": end_s, "days": days})
+                return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_add",
+            data_schema=_offpeak_add_schema(),
+            errors=errors,
+        )
+
+    async def async_step_offpeak_remove(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Remove an existing off-peak charging window."""
+        windows = self._ensure_offpeak_loaded()
+        if not windows:
+            return await self.async_step_offpeak_periods()
+
+        if user_input is not None:
+            try:
+                idx = int(user_input.get("period_index", -1))
+                if 0 <= idx < len(windows):
+                    windows.pop(idx)
+            except (ValueError, TypeError):
+                pass
+            return await self.async_step_offpeak_periods()
+
+        return self.async_show_form(
+            step_id="offpeak_remove",
+            data_schema=_offpeak_remove_schema(windows),
+        )
+
+    async def async_step_thermal(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Heat Pump adapter, performance profile, thermal telemetry, cooling & diverter."""
+        current = self._current_config()
+        if user_input is not None:
+            prev_adapter = resolve_heatpump_adapter(current)
+            prev_backend = str(
+                current.get(CONF_HEATPUMP_BACKEND) or prev_adapter.adapter_id
+            )
+            new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
+            rediscover_hp = bool(user_input.get("rediscover_heatpump", False))
+
+            visible_optional: list[str] = [
+                CONF_WEATHER_ENTITY,
+                CONF_INDOOR_TEMP,
+                CONF_OUTDOOR_TEMP,
+                CONF_HEAT_PUMP_POWER,
+                CONF_HP_THERMAL_POWER,
+                CONF_HP_FLOW_TEMP,
+                CONF_DHW_CYLINDER_TEMP,
+            ]
+            if prev_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
+                visible_optional.extend(
+                    (
+                        CONF_EBUSD_PREFIX,
+                        CONF_EBUSD_OPERATING_MODE_ENTITY,
+                        CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_HEATING_CURVE_ENTITY,
+                    )
+                )
+            elif prev_backend == HEATPUMP_BACKEND_GENERIC:
+                visible_optional.extend(
+                    (
+                        CONF_HP_CLIMATE_ENTITY,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_HEATING_CURVE_ENTITY,
+                        CONF_HP_WATER_HEATER_ENTITY,
+                        CONF_HP_DHW_BOOST_ENTITY,
+                    )
+                )
+            if prev_backend != HEATPUMP_BACKEND_MONITOR:
+                visible_optional.append(CONF_DIVERTER_BOOST_ENTITY)
+
+            self._store_step(user_input, tuple(visible_optional))
+
+            if rediscover_hp:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                self._updated.update(found)
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
+            if new_backend != prev_backend:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
+                merged_pre = self._current_config()
+                for k, v in found.items():
+                    if not merged_pre.get(k):
+                        self._updated[k] = v
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
+
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="thermal",
+            data_schema=_thermal_schema(current, is_options=True),
+        )
+
+    async def async_step_ev(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """EV Charging, Charger Discovery, and Vehicle Make Profiles."""
+        current = self._current_config()
+        if user_input is not None:
+            prev_charger_adapter = resolve_charger_adapter(current)
+            prev_backend = str(
+                current.get(CONF_EV_CHARGER_BACKEND) or prev_charger_adapter.adapter_id
+            )
+            new_backend = str(user_input.get(CONF_EV_CHARGER_BACKEND, prev_backend))
+            prev_phase = str(
+                current.get(CONF_EV_PHASE_MODE, current.get(CONF_PHASE_MODE, PHASE_THREE))
+            )
+            new_phase = str(user_input.get(CONF_EV_PHASE_MODE, prev_phase))
+            prev_ev1_make = _resolve_slot_vehicle_adapter_id(current, 1, self.hass)
+            new_ev1_make = str(user_input.get(CONF_EV1_ADAPTER, prev_ev1_make))
+            prev_ev2_make = _resolve_slot_vehicle_adapter_id(current, 2, self.hass)
+            new_ev2_make = str(user_input.get(CONF_EV2_ADAPTER, prev_ev2_make))
+            rediscover_ev = bool(user_input.get("rediscover_ev", False))
+
+            visible_optional: list[str] = [
+                CONF_EV_POWER,
+                CONF_EV_STATUS_ENTITY,
+                CONF_EV_SESSION_ENERGY_ENTITY,
+                CONF_SMART_CHARGE_SWITCH,
+                CONF_EV1_NAME,
+                CONF_EV1_PLUGGED_ENTITY,
+                CONF_EV1_SOC_ENTITY,
+                CONF_EV1_TRACKER_ENTITY,
+                CONF_EV1_WAKE_ENTITY,
+                CONF_EV1_REFRESH_ENTITY,
+                CONF_EV1_PLUGGED_STATES,
+                CONF_EV1_UNPLUGGED_STATES,
+                CONF_EV2_NAME,
+                CONF_EV2_PLUGGED_ENTITY,
+                CONF_EV2_SOC_ENTITY,
+                CONF_EV2_TRACKER_ENTITY,
+                CONF_EV2_WAKE_ENTITY,
+                CONF_EV2_REFRESH_ENTITY,
+                CONF_EV2_PLUGGED_STATES,
+                CONF_EV2_UNPLUGGED_STATES,
+            ]
+            if prev_phase == PHASE_THREE:
+                visible_optional.extend(
+                    (CONF_EV_POWER_L1, CONF_EV_POWER_L2, CONF_EV_POWER_L3)
+                )
+            if prev_backend != EV_BACKEND_ADVISORY:
+                visible_optional.extend(
+                    (
+                        CONF_EV_CHARGE_SWITCH_ENTITY,
+                        CONF_EV_CURRENT_LIMIT_ENTITY,
+                        CONF_EV_MODE_ENTITY,
+                    )
+                )
+            if prev_charger_adapter.capabilities.supports_display_lock:
+                visible_optional.extend(
+                    (CONF_EV_MODBUS_HUB, CONF_EV_DISPLAY_CONTROL_SENSOR)
+                )
+            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME):
+                visible_optional.extend(
+                    (
+                        CONF_EV_CHARGER_CONNECTED_STATES,
+                        CONF_EV_CHARGER_CHARGING_STATES,
+                        CONF_EV_CHARGER_DISCONNECTED_STATES,
+                    )
+                )
+
+            self._store_step(user_input, tuple(visible_optional))
+
+            for int_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
+                if self._updated.get(int_key) is not None:
+                    self._updated[int_key] = int(self._updated[int_key])
+
+            if rediscover_ev:
+                self._updated.update(discover_charger_entities(self.hass, new_backend))
+                self._updated.update(discover_ev_vehicles(self.hass))
+                return self.async_show_form(
+                    step_id="ev",
+                    data_schema=_ev_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
+
+            if (
+                new_backend != prev_backend
+                or new_phase != prev_phase
+                or new_ev1_make != prev_ev1_make
+                or new_ev2_make != prev_ev2_make
+            ):
+                merged_pre = self._current_config()
+                if new_backend != prev_backend:
+                    for k, v in discover_charger_entities(self.hass, new_backend).items():
+                        if not merged_pre.get(k):
+                            self._updated[k] = v
+                if new_ev1_make != prev_ev1_make:
+                    found1 = discover_vehicle_entities_for_adapter(self.hass, new_ev1_make)
+                    if found1:
+                        _apply_vehicle_profile_to_slot(
+                            self._updated, found1[0], 1, overwrite=False
+                        )
+                if new_ev2_make != prev_ev2_make:
+                    found2 = discover_vehicle_entities_for_adapter(self.hass, new_ev2_make)
+                    if found2:
+                        pick = found2[1] if len(found2) > 1 else found2[0]
+                        _apply_vehicle_profile_to_slot(
+                            self._updated, pick, 2, overwrite=False
+                        )
+                return self.async_show_form(
+                    step_id="ev",
+                    data_schema=_ev_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
+
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
+        )
+
+    async def async_step_smart_loads(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure optional PhaseAssist Tier 1.5 Sheddable & Opportunistic Dump Loads."""
+        current = self._current_config()
+        if user_input is not None:
+            self._store_step(user_input, _SMART_LOAD_OPTIONAL_KEYS)
+            return await self.async_step_section_saved()
+        return self.async_show_form(
+            step_id="smart_loads",
+            data_schema=_smart_loads_schema(current),
+        )
