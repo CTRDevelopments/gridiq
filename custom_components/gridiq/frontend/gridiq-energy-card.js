@@ -81,6 +81,7 @@ export function registerEnergyCard(shared) {
       this._pendingGridMode = null;
       this._pendingEssMode = null;
       this._ctrlSections = {
+        dispatch: false,
         commissioning: false,
         hardware: false,
         learning: false,
@@ -105,7 +106,8 @@ export function registerEnergyCard(shared) {
       this._loadSurfPitch = 0.50;
 
       // Solar 3-Tab Damping & Option B 3D Sky Obstruction Map state
-      this._solarDampTab = 'sky3d'; // 'sky3d' | 'profile' | 'changes'
+      this._solarDampTab = 'sky3d';
+      this._solarAdvOpen = false; // 'sky3d' | 'profile' | 'changes'
       this._solarDampZoom = 'daylight'; // 'daylight' | '24h'
       this._solarDampData = null;
       this._solarDampFetching = false;
@@ -6202,12 +6204,27 @@ export function registerEnergyCard(shared) {
                 <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
                 <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
               </div>
-              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
-              <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
-              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors from completed PV history immediately.">
+              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors and backfills 3D Sky Map cells from completed PV history immediately.">
                 <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
                 <span class="act-lbl">Tune Solcast</span>
               </button>
+              <div class="ctrl-acc ${this._solarAdvOpen ? 'open' : ''}" style="margin-top:2px;">
+                <button type="button" class="ctrl-acc-head" data-sd-adv-toggle aria-expanded="${this._solarAdvOpen ? 'true' : 'false'}">
+                  <div class="ctrl-acc-left">
+                    <span class="ctrl-acc-title">Advanced Damping Tuning</span>
+                    <span class="ctrl-acc-summary">${dampHist.toFixed(0)}d · ${dampScale.toFixed(2)} scale</span>
+                  </div>
+                  <span class="ctrl-acc-chev">${this._solarAdvOpen ? '▴' : '▾'}</span>
+                </button>
+                ${this._solarAdvOpen ? `
+                  <div class="ctrl-acc-body">
+                    <div class="solar-controls-stack">
+                      <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly Solcast API weights (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
+                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly Solcast API weights each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
             </div>
             ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${this._escHtml(lastUpdated)}</strong></span></div>` : ''}
           </div>
@@ -8594,25 +8611,37 @@ export function registerEnergyCard(shared) {
       const slBreakevenP = Number(this._attr('smart_loads_status', 'dump_breakeven_export_p', 0)) || 0;
       const slRows = Array.isArray(this._attr('smart_loads_status', 'loads', [])) ? this._attr('smart_loads_status', 'loads', []) : [];
 
-      return `
-        <div class="sec-head">Master Control</div>
+      const _shState = this._getShadowModeState();
+      const _csSt = this._st('control_scope');
+      const _scopeShort = _csSt && String(_csSt.state || '').toLowerCase().includes('charge-only') ? 'Charge-Only' : 'Full Control';
+      const _opShort = offpeakMode.exists
+        ? String(offpeakMode.current || 'Gentle').split(' ')[0]
+        : (hasGentle && gentleOn ? 'Gentle' : 'Full Rate');
+      const _dispPillParts = [
+        _shState.active ? 'Shadow Mode' : (dispatcherOn ? 'Live' : 'Stopped'),
+        _scopeShort,
+        _opShort,
+      ];
+      if (hasOffGridSwitch && offGridOn) _dispPillParts.push('Off-Grid ON');
+      const dispatchSummary = _dispPillParts.join(' · ');
+      const dispatchPillCls = (!dispatcherOn || _shState.active) ? 'warn' : 'ok';
+
+      const dispatchBody = `
         <div class="ctrl-grid-3">
           <div class="toggle-card ${dispatcherOn ? 'on-green' : 'on-red'}" data-toggle="dispatcher_enable">
             <div><div class="ctrl-title">GridIQ Dispatcher</div><div class="ctrl-sub">${dispatcherOn ? 'Live & Automating' : 'Stopped (Manual Mode)'}</div></div>
             <div class="switch ${dispatcherOn ? 'checked' : ''}"></div>
           </div>
           ${(() => {
-            const csSt = this._st('control_scope');
-            if (!csSt) return '';
-            const opts = Array.isArray(csSt.attributes && csSt.attributes.options) ? csSt.attributes.options : ['Full Control (Charge & Export)', 'Charge-Only (No Forced Export)'];
-            return `<div class="ctrl-box no-mb" data-tip="Charge-Only Mode disables forced battery export across both the 48h DP optimizer and real-time dispatcher (ideal while awaiting an export MPAN or avoiding export cycling). Passive solar overflow still exports normally."><label class="ctrl-label">Inverter Control Scope</label><select class="ctrl-select" data-select="control_scope">${opts.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === csSt.state ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>`;
+            if (!_csSt) return '';
+            const opts = Array.isArray(_csSt.attributes && _csSt.attributes.options) ? _csSt.attributes.options : ['Full Control (Charge & Export)', 'Charge-Only (No Forced Export)'];
+            return `<div class="ctrl-box no-mb" data-tip="Charge-Only Mode disables forced battery export across both the 48h DP optimizer and real-time dispatcher (ideal while awaiting an export MPAN or avoiding export cycling). Passive solar overflow still exports normally."><label class="ctrl-label">Inverter Control Scope</label><select class="ctrl-select" data-select="control_scope">${opts.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === _csSt.state ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>`;
           })()}
           ${(() => {
-            const sh = this._getShadowModeState();
-            const shSub = sh.forced
-              ? `Auto-Enforced (${sh.days_logged}/${sh.min_days}d history) · Tap Live Banner to Go Live Early`
-              : (sh.active ? 'Active · Zero Inverter Writes (Read-Only)' : 'Off · Live Inverter Control');
-            return `<div class="toggle-card ${sh.active ? 'on-purple' : ''}" data-shadow-toggle data-tip="Shadow Mode runs full 48h DP optimization and learning with zero inverter writes. Automatically enforced until 7 completed days of home usage are learned (unless Go Live Early is confirmed)."><div><div class="ctrl-title">Shadow Mode (Read-Only)</div><div class="ctrl-sub">${this._escHtml(shSub)}</div></div><div class="switch ${sh.active ? 'checked' : ''}"></div></div>`;
+            const shSub = _shState.forced
+              ? `Auto-Enforced (${_shState.days_logged}/${_shState.min_days}d history) · Tap Live Banner to Go Live Early`
+              : (_shState.active ? 'Active · Zero Inverter Writes (Read-Only)' : 'Off · Live Inverter Control');
+            return `<div class="toggle-card ${_shState.active ? 'on-purple' : ''}" data-shadow-toggle data-tip="Shadow Mode runs full 48h DP optimization and learning with zero inverter writes. Automatically enforced until 7 completed days of home usage are learned (unless Go Live Early is confirmed)."><div><div class="ctrl-title">Shadow Mode (Read-Only)</div><div class="ctrl-sub">${this._escHtml(shSub)}</div></div><div class="switch ${_shState.active ? 'checked' : ''}"></div></div>`;
           })()}
           ${hasOffGridSwitch ? `<div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
             <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
@@ -8629,12 +8658,10 @@ export function registerEnergyCard(shared) {
             <label class="ctrl-label">Active Tariff Pairing</label>
             <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === currentStrat ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>
-          <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight planner, and dynamic runway floor.">
-            <label class="ctrl-label">Solar Forecast Estimate</label>
-            <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
-          </div>
         </div>
+      `;
 
+      return `
         ${hwOverrideHtml}
 
         ${(() => {
@@ -8873,6 +8900,7 @@ export function registerEnergyCard(shared) {
           const _cmMeta = this._getCommissioningSummaryMeta();
           const commOpen = Boolean(cs.commissioning || _cmMeta.isLiveSess || this._commShadowUnlockAsk);
           return [
+            wrapAcc('dispatch', 'Dispatch &amp; Strategy Controls', dispatchSummary, Boolean(cs.dispatch), dispatchBody, dispatchPillCls),
             wrapAcc('commissioning', 'Hardware Commissioning &amp; Scorecard', _cmMeta.pillTxt, commOpen, this._renderCommissioningBody(), _cmMeta.pillCls),
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
             wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
@@ -9244,6 +9272,11 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-sd-zoom]').forEach((btn) => btn.addEventListener('click', () => {
         this._solarDampZoom = btn.dataset.sdZoom;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-sd-adv-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._solarAdvOpen = !this._solarAdvOpen;
         this._lastWatchedSig = '';
         this._render();
       }));

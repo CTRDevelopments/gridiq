@@ -10850,3 +10850,91 @@ def test_smart_loads_sensor_config_flow_timeline_ws_and_frontend_wiring() -> Non
     assert "_renderDecisionTimelineDrawer" in ge_txt
     assert "_renderLiveLatestDecisionPeek" in ge_txt
     assert "TIER 1.5 SMART LOADS" in ge_txt
+
+
+@pytest.mark.asyncio
+async def test_solar_damping_sky_grid_backfills_at_night_without_double_counting(
+    fake_hass: Any,
+) -> None:
+    """Running Tune Solcast / midnight damping while live sun.sun is below horizon still populates 3D sky cells without double-counting."""
+    from custom_components.gridiq.engines.solar_damping import (
+        async_recalculate_damping,
+        get_solar_damping_payload,
+    )
+
+    # Simulate midnight / evening run where HA sun.sun is well below horizon (-26.9 deg)!
+    fake_hass.states.set("sun.sun", "below_horizon", {"azimuth": 310.0, "elevation": -26.9})
+    coord = _make_coordinator(fake_hass, {})
+
+    # Seed 2 completed winter days with realistic cumulative PV & Solcast hourly history
+    def _day_arrays(scale: float) -> tuple[list[float], list[float]]:
+        fc = [0.0] * 24
+        for h, v in ((9, 0.6), (10, 1.4), (11, 2.2), (12, 2.5), (13, 2.1), (14, 1.3), (15, 0.5)):
+            fc[h] = v
+        cum = []
+        running = 0.0
+        for h in range(24):
+            running += fc[h] * scale
+            cum.append(round(running, 3))
+        return cum, fc
+
+    c1, f1 = _day_arrays(0.55)
+    c2, f2 = _day_arrays(0.65)
+    coord.storage.data["pv_daily_history"] = {"2026-12-18": c1, "2026-12-19": c2}
+    coord.storage.data["solcast_daily_history"] = {"2026-12-18": f1, "2026-12-19": f2}
+    coord.storage.data["solar_sky_grid"] = {}
+
+    await async_recalculate_damping(coord)
+    p1 = get_solar_damping_payload(coord, now=datetime.datetime(2026, 12, 20, 19, 30))
+    obs1 = p1["sky_map"]["observed_cells"]
+    tot_samples_1 = sum(sum(row) for row in p1["sky_map"]["samples"])
+    assert obs1 >= 4
+    assert tot_samples_1 >= 10
+
+    # Calling Tune Solcast a second time on the same day MUST NOT double-count already-recorded days!
+    await async_recalculate_damping(coord)
+    p2 = get_solar_damping_payload(coord, now=datetime.datetime(2026, 12, 20, 19, 35))
+    tot_samples_2 = sum(sum(row) for row in p2["sky_map"]["samples"])
+    assert tot_samples_2 == tot_samples_1
+
+
+def test_solar_damping_hydrate_backfills_existing_history_on_startup(fake_hass: Any) -> None:
+    """hydrate_damping_state() immediately backfills solar_sky_grid on startup from persisted PV/Solcast history."""
+    from custom_components.gridiq.engines.solar_damping import (
+        get_solar_damping_payload,
+        hydrate_damping_state,
+    )
+
+    fake_hass.states.set("sun.sun", "below_horizon", {"azimuth": 300.0, "elevation": -20.0})
+    coord = _make_coordinator(fake_hass, {})
+    fc = [0.0] * 24
+    for h, v in ((10, 1.2), (11, 2.0), (12, 2.4), (13, 1.9), (14, 1.1)):
+        fc[h] = v
+    cum = []
+    acc = 0.0
+    for h in range(24):
+        acc += fc[h] * 0.7
+        cum.append(round(acc, 3))
+    coord.storage.data["pv_daily_history"] = {"2026-12-19": cum}
+    coord.storage.data["solcast_daily_history"] = {"2026-12-19": fc}
+    coord.storage.data["solar_sky_grid"] = {}
+
+    hydrate_damping_state(coord)
+    payload = get_solar_damping_payload(coord, now=datetime.datetime(2026, 12, 20, 20, 0))
+    assert payload["sky_map"]["observed_cells"] >= 3
+
+
+def test_beta36_controls_tab_refresh_and_solar_advanced_damping_accordion() -> None:
+    """Verify Inverter Grid & Reserve Override sits at top of Controls, dispatch/strategy controls sit in an accordion, and Solar damping sliders sit in Advanced Damping Tuning."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    # 1. Solar tab tucks damping sliders inside Advanced Damping Tuning accordion
+    assert "Advanced Damping Tuning" in ge_txt
+    assert "data-sd-adv-toggle" in ge_txt
+
+    # 2. Controls tab renders hwOverrideHtml before Dispatch & Strategy Controls accordion, with no duplicate Solar Forecast Estimate
+    ctrl_section = ge_txt.split("_renderControlsTab() {", 1)[1].split("_ensureShell(", 1)[0]
+    assert "wrapAcc('dispatch', 'Dispatch &amp; Strategy Controls'" in ctrl_section
+    assert ctrl_section.index("${hwOverrideHtml}") < ctrl_section.index("wrapAcc('dispatch'")
+    assert 'data-select="solar_forecast_estimate"' not in ctrl_section

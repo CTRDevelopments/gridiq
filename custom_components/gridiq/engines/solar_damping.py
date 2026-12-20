@@ -105,11 +105,20 @@ def _record_sky_grid_observation(
     now: datetime.datetime,
     actual_hour_kwh: float,
     forecast_hour_kwh: float,
+    *,
+    use_live_sun: bool = True,
 ) -> None:
-    """Update the Azimuth x Elevation sky transmittance grid from a live/completed sunlit hour."""
+    """Update the Azimuth x Elevation sky transmittance grid from a live/completed sunlit hour.
+
+    Pass `use_live_sun=False` when replaying historical completed hours so midnight/evening runs
+    compute each hour's true historical solar angle instead of reading nighttime live `sun.sun`.
+    """
     if forecast_hour_kwh <= 0.15 or actual_hour_kwh < 0.0:
         return
-    az, el = _read_ha_sun_coords(coordinator)
+    az: float | None = None
+    el: float | None = None
+    if use_live_sun:
+        az, el = _read_ha_sun_coords(coordinator)
     if az is None or el is None:
         lat, lon = _get_location_lat_lon(coordinator)
         az, el = _approx_sun_position(now.replace(minute=30), lat, lon)
@@ -137,6 +146,89 @@ def _record_sky_grid_observation(
     sky_grid[key] = rec
 
 
+def _backfill_sky_grid_from_history(
+    coordinator: GridIQCoordinator,
+    today_str: str,
+) -> bool:
+    """Populate solar_sky_grid from any unprocessed completed paired PV/Solcast days.
+
+    Uses each historical hour's exact analytical sun position (`use_live_sun=False`) and tracks
+    processed dates in `solar_sky_grid_recorded_days` so repeated Tune Solcast runs never double-count.
+    """
+    store = coordinator.storage.data
+    pv_hist = store.get("pv_daily_history")
+    fc_hist = store.get("solcast_daily_history")
+    if not isinstance(pv_hist, dict) or not isinstance(fc_hist, dict):
+        return False
+
+    recorded_raw = store.get("solar_sky_grid_recorded_days")
+    recorded_days: list[str] = (
+        [str(d) for d in recorded_raw if isinstance(d, str)]
+        if isinstance(recorded_raw, list)
+        else []
+    )
+    recorded_set = set(recorded_days)
+
+    # If sky_grid was previously empty due to the pre-beta.36 live-sun bug, allow full re-seed
+    if not store.get("solar_sky_grid"):
+        recorded_days = []
+        recorded_set = set()
+
+    added_any = False
+    for day_str in sorted(d for d in pv_hist.keys() if isinstance(d, str) and d < today_str):
+        if day_str in recorded_set:
+            continue
+        cum_arr = pv_hist.get(day_str)
+        fc_arr = fc_hist.get(day_str)
+        if (
+            not isinstance(cum_arr, list)
+            or len(cum_arr) != 24
+            or not isinstance(fc_arr, list)
+            or len(fc_arr) != 24
+        ):
+            continue
+        recorded_vals = [float(v) for v in cum_arr if v is not None]
+        if not recorded_vals or max(recorded_vals) <= 0.05:
+            continue
+        try:
+            d_obj = datetime.date.fromisoformat(day_str)
+        except ValueError:
+            continue
+
+        day_hit = False
+        for h in range(24):
+            fc_kwh = float(fc_arr[h])
+            if fc_kwh <= 0.15:
+                continue
+            if h == 0:
+                if cum_arr[0] is None:
+                    continue
+                actual_kwh = max(0.0, float(cum_arr[0]))
+            else:
+                if cum_arr[h] is None or cum_arr[h - 1] is None:
+                    continue
+                actual_kwh = max(0.0, float(cum_arr[h]) - float(cum_arr[h - 1]))
+            _record_sky_grid_observation(
+                coordinator,
+                datetime.datetime(d_obj.year, d_obj.month, d_obj.day, h, 30),
+                actual_kwh,
+                fc_kwh,
+                use_live_sun=False,
+            )
+            day_hit = True
+
+        if day_hit:
+            recorded_days.append(day_str)
+            recorded_set.add(day_str)
+            added_any = True
+
+    if added_any:
+        if len(recorded_days) > 400:
+            recorded_days = recorded_days[-400:]
+        store["solar_sky_grid_recorded_days"] = recorded_days
+    return added_any
+
+
 def get_solar_damping_payload(
     coordinator: GridIQCoordinator,
     now: datetime.datetime | None = None,
@@ -148,6 +240,8 @@ def get_solar_damping_payload(
         now = now.replace(tzinfo=None, microsecond=0)
 
     store = coordinator.storage.data
+    if not store.get("solar_sky_grid"):
+        _backfill_sky_grid_from_history(coordinator, now.strftime("%Y-%m-%d"))
     raw_factors = store.get("solar_damping_factors", [1.0] * 24)
     factors = [
         round(max(0.1, min(1.0, float(raw_factors[h]))), 3) if h < len(raw_factors) else 1.0
@@ -287,6 +381,7 @@ def hydrate_damping_state(coordinator: GridIQCoordinator) -> None:
     pv_hist = storage.get("pv_daily_history", {})
     fc_hist = storage.get("solcast_daily_history", {})
     today_str = dt_util.now().strftime("%Y-%m-%d")
+    _backfill_sky_grid_from_history(coordinator, today_str)
     stored_days = storage.get("solar_damping_completed_days")
     if stored_days is None:
         stored_days = sum(
@@ -445,20 +540,10 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
             sum_forecast[h] += fc_kwh
             valid_counts[h] += 1
             day_contributed = True
-            if day_str == completed_days[-1]:
-                try:
-                    d_obj = datetime.date.fromisoformat(day_str)
-                    _record_sky_grid_observation(
-                        coordinator,
-                        datetime.datetime(d_obj.year, d_obj.month, d_obj.day, h, 30),
-                        actual_kwh,
-                        fc_kwh,
-                    )
-                except ValueError:
-                    pass
-
         if day_contributed:
             paired_days_used += 1
+
+    _backfill_sky_grid_from_history(coordinator, today_str)
 
     last_factors = list(coordinator.storage.data.get("solar_damping_factors", [1.0] * 24))
     if len(last_factors) != 24:
