@@ -10938,3 +10938,135 @@ def test_beta36_controls_tab_refresh_and_solar_advanced_damping_accordion() -> N
     assert "wrapAcc('dispatch', 'Dispatch &amp; Strategy Controls'" in ctrl_section
     assert ctrl_section.index("${hwOverrideHtml}") < ctrl_section.index("wrapAcc('dispatch'")
     assert 'data-select="solar_forecast_estimate"' not in ctrl_section
+
+
+def test_decision_timeline_suppresses_startup_ev_disconnected_but_logs_real_plug_and_unplug(
+    fake_hass: Any,
+) -> None:
+    """Fresh boot with EV unplugged does not pollute timeline/peek bar, while real plug-in and unplug transitions still log."""
+    from custom_components.gridiq.engines.decision_timeline import (
+        get_decision_timeline_payload,
+        record_dispatcher_transition,
+        record_ev_transition,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now_t = 1_800_000_000.0
+
+    # 1. Inverter logs startup state; EV boots Disconnected -> EV must NOT overwrite Live peek bar!
+    record_dispatcher_transition(
+        coord,
+        export_mode="Off-Grid Idle",
+        grid_mode="Off-Grid",
+        summary="Off-Grid (0 W) — zero-import idle.",
+        soc_pct=62.0,
+        now_ts=now_t,
+    )
+    record_ev_transition(
+        coord,
+        status_label="Disconnected",
+        reason="Plug in a vehicle to begin automatic identification and scheduling.",
+        vehicle_name="Disconnected",
+        ev_power_kw=0.0,
+        charger_connected=False,
+        switch_is_on=False,
+        should_charge=False,
+        target_amps=0,
+        now_ts=now_t + 1.0,
+    )
+    p1 = get_decision_timeline_payload(coord, now_ts=now_t + 2.0)
+    assert p1["total_24h"] == 1
+    assert p1["counts"]["ev"] == 0
+    assert p1["latest"]["category"] == "inverter"
+
+    # 2. Real plug-in transition (Disconnected -> Waiting for Smart Slot) logs immediately!
+    record_ev_transition(
+        coord,
+        status_label="Waiting for Smart Slot",
+        reason="Holding outside off-peak — awaiting next supplier smart charging slot.",
+        vehicle_name="Model 3",
+        ev_power_kw=0.0,
+        charger_connected=True,
+        switch_is_on=False,
+        should_charge=False,
+        target_amps=0,
+        now_ts=now_t + 60.0,
+    )
+    p2 = get_decision_timeline_payload(coord, now_ts=now_t + 61.0)
+    assert p2["counts"]["ev"] == 1
+    assert p2["latest"]["title"] == "EV: Waiting for Smart Slot — Model 3"
+
+    # 3. Real unplug transition (Connected -> Disconnected) STILL logs!
+    record_ev_transition(
+        coord,
+        status_label="Disconnected",
+        reason="Plug in a vehicle to begin automatic identification and scheduling.",
+        vehicle_name="Disconnected",
+        ev_power_kw=0.0,
+        charger_connected=False,
+        switch_is_on=False,
+        should_charge=False,
+        target_amps=0,
+        now_ts=now_t + 120.0,
+    )
+    p3 = get_decision_timeline_payload(coord, now_ts=now_t + 121.0)
+    assert p3["counts"]["ev"] == 2
+    assert p3["latest"]["title"] == "EV: Disconnected"
+
+
+def test_decision_timeline_skips_duplicate_state_relog_after_restart(
+    fake_hass: Any,
+) -> None:
+    """Restarting HA while inverter/EV stay in the same state does not append duplicate restart entries."""
+    from custom_components.gridiq.engines.decision_timeline import (
+        get_decision_timeline_payload,
+        record_dispatcher_transition,
+        record_ev_transition,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now_t = 1_800_000_000.0
+
+    record_dispatcher_transition(
+        coord,
+        export_mode="Off-Grid Idle",
+        grid_mode="Off-Grid",
+        summary="Off-Grid (0 W).",
+        now_ts=now_t,
+    )
+    record_ev_transition(
+        coord,
+        status_label="Waiting for Smart Slot",
+        reason="Awaiting slot.",
+        vehicle_name="Model 3",
+        ev_power_kw=0.0,
+        charger_connected=True,
+        switch_is_on=False,
+        should_charge=False,
+        target_amps=0,
+        now_ts=now_t + 5.0,
+    )
+    assert get_decision_timeline_payload(coord, now_ts=now_t + 10.0)["total_24h"] == 2
+
+    # Simulate HA restart: runtime signature cache resets, persisted storage remains intact
+    coord._timeline_runtime = None  # type: ignore[attr-defined]
+    record_dispatcher_transition(
+        coord,
+        export_mode="Off-Grid Idle",
+        grid_mode="Off-Grid",
+        summary="Off-Grid (0 W).",
+        now_ts=now_t + 30.0,
+    )
+    record_ev_transition(
+        coord,
+        status_label="Waiting for Smart Slot",
+        reason="Awaiting slot.",
+        vehicle_name="Model 3",
+        ev_power_kw=0.0,
+        charger_connected=True,
+        switch_is_on=False,
+        should_charge=False,
+        target_amps=0,
+        now_ts=now_t + 31.0,
+    )
+    assert get_decision_timeline_payload(coord, now_ts=now_t + 35.0)["total_24h"] == 2

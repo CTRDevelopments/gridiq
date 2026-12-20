@@ -39,6 +39,18 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
     return rt
 
 
+def _latest_persisted_title(coordinator: GridIQCoordinator, category: str) -> str | None:
+    """Return the most recent persisted event title for `category` (used to avoid restart duplicates)."""
+    raw = coordinator.storage.data.get("decision_timeline")
+    if not isinstance(raw, list):
+        return None
+    for item in raw:
+        if isinstance(item, dict) and item.get("category") == category:
+            t = item.get("title")
+            return str(t).strip() if t else None
+    return None
+
+
 def record_decision_event(
     coordinator: GridIQCoordinator,
     *,
@@ -115,23 +127,27 @@ def record_dispatcher_transition(
     elif "Charge" in mode_lbl or "Export" in mode_lbl or "Peak Shaving" in mode_lbl:
         sev = "ok"
 
-    record_decision_event(
-        coordinator,
-        category="inverter",
-        title=f"{mode_lbl} ({grid_lbl})",
-        detail=summary or f"Switched to {mode_lbl} ({grid_lbl}).",
-        severity=sev,
-        dedupe_key="inverter_mode",
-        signature=inv_sig,
-        telemetry={
-            "soc_pct": round(float(soc_pct), 1) if soc_pct is not None else None,
-            "export_kw": round(float(export_kw), 2),
-        },
-        now_ts=now_ts,
-    )
+    rt = _get_runtime(coordinator)
+    inv_title = f"{mode_lbl} ({grid_lbl})"
+    if rt["last_signatures"].get("inverter_mode") is None and _latest_persisted_title(coordinator, "inverter") == inv_title:
+        rt["last_signatures"]["inverter_mode"] = inv_sig
+    else:
+        record_decision_event(
+            coordinator,
+            category="inverter",
+            title=inv_title,
+            detail=summary or f"Switched to {inv_title}.",
+            severity=sev,
+            dedupe_key="inverter_mode",
+            signature=inv_sig,
+            telemetry={
+                "soc_pct": round(float(soc_pct), 1) if soc_pct is not None else None,
+                "export_kw": round(float(export_kw), 2),
+            },
+            now_ts=now_ts,
+        )
 
     # Track PhaseAssist tier transitions (0 <-> 1/2/3/4)
-    rt = _get_runtime(coordinator)
     prev_pa_sig = rt["last_signatures"].get("phase_assist_tier")
     cur_pa_sig = str(int(pa_tier))
     if prev_pa_sig is None:
@@ -187,23 +203,35 @@ def record_ev_transition(
     """Log EV state transitions AND detect external EV stops (e.g. Kraken/Tesla stopping early)."""
     rt = _get_runtime(coordinator)
     ev_sig = f"{status_label}|{vehicle_name}|{int(bool(throttled))}|{int(bool(interlock_active))}"
+    prev_ev_sig = rt["last_signatures"].get("ev_status")
+    is_idle_disconnected = (not charger_connected) or str(status_label).strip().lower() == "disconnected"
+    ev_title = f"EV: {status_label}" + (f" — {vehicle_name}" if vehicle_name and vehicle_name != "Disconnected" else "")
+    if prev_ev_sig is None and is_idle_disconnected:
+        # Suppress idle startup "EV: Disconnected" noise; seed baseline silently so real plug/unplug transitions still log.
+        rt["last_signatures"]["ev_status"] = ev_sig
+        rt["external_stop_flagged"] = False
+        rt["last_ev_power_kw"] = float(ev_power_kw)
+        return
     sev = "warn" if (throttled or interlock_active or "Paused" in status_label) else (
         "ok" if ("Charging" in status_label or "Slot Active" in status_label or "Handshake" in status_label) else "info"
     )
-    record_decision_event(
-        coordinator,
-        category="ev",
-        title=f"EV: {status_label}" + (f" — {vehicle_name}" if vehicle_name and vehicle_name != "Disconnected" else ""),
-        detail=reason or status_label,
-        severity=sev,
-        dedupe_key="ev_status",
-        signature=ev_sig,
-        telemetry={
-            "power_kw": round(float(ev_power_kw), 2),
-            "target_amps": int(target_amps),
-        },
-        now_ts=now_ts,
-    )
+    if prev_ev_sig is None and _latest_persisted_title(coordinator, "ev") == ev_title:
+        rt["last_signatures"]["ev_status"] = ev_sig
+    else:
+        record_decision_event(
+            coordinator,
+            category="ev",
+            title=ev_title,
+            detail=reason or status_label,
+            severity=sev,
+            dedupe_key="ev_status",
+            signature=ev_sig,
+            telemetry={
+                "power_kw": round(float(ev_power_kw), 2),
+                "target_amps": int(target_amps),
+            },
+            now_ts=now_ts,
+        )
 
     # Causal external-stop detector: EV was drawing >= 0.5 kW and dropped to < 0.25 kW
     # while GridIQ still wants charging AND the wallbox switch stayed ON!
