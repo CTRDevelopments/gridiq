@@ -365,7 +365,7 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
   - Automatically freezes house battery grid export while an EV is actively charging (`≥ 0.5 kW`), while still allowing **Gentle Off-Peak Charging** on the home battery alongside active 3-phase EVs (ratcheting `ESS Min SoC` safely below live SoC and re-syncing within 15 seconds on `≥ 1.5 kW` EV power steps).
   - Enforces the shared **Free Energy Import Cap** (managed from the single slider in **GridIQ → Controls → Hardware & Limits**) during capped Weekend Happy Hours and displays a live **`Shared Free Energy Cap Reached`** banner when paused, while staying uncapped during Octopus Power Up sessions.
   - Immediately invokes the EV controller whenever the charger switch flips ON or EV power rises above `0.5 kW`, cutting off unauthorized hardware auto-starts outside approved windows.
-  - Throttles or pauses EV charging if any electrical phase exceeds your **Per-Phase Overload Limit**.
+  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling.
 
 ![GridIQ EV Card Live](images/ev-card-live.png)
 

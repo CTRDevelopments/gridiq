@@ -10257,3 +10257,206 @@ def test_hardware_commissioning_pill_shows_full_ev_verification_label_without_tr
     assert "· EV ${evCard.overall === 'verified' ? '✓' : '✕'}" not in ge_txt
     assert "evBadge.startsWith('EV') ? evBadge : `EV ${evBadge}`" in ge_txt
     assert "white-space: normal;" in ge_txt
+
+
+# =============================================================================
+# 43. V0.8.0-BETA.36: UNIFIED PHASEASSIST-ONLY EV OVERLOAD CONTROLLER
+# =============================================================================
+
+
+def test_legacy_ev_phase_limit_kw_removed_from_entities_coordinator_and_frontend() -> None:
+    """Verify legacy ev_phase_limit_kw slider/entity is fully removed so PhaseAssist is the sole overload controller."""
+    from custom_components.gridiq import _NATIVE_KEY_TO_CARD_KEY
+    from custom_components.gridiq.number import NUMBERS
+
+    assert all(d.key != "ev_phase_limit_kw" for d in NUMBERS)
+    assert "ev_phase_limit_kw" not in _NATIVE_KEY_TO_CARD_KEY
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    for rel in (
+        "coordinator.py",
+        "engines/ev_engine.py",
+        "frontend/gridiq-base.js",
+        "frontend/gridiq-ev-card.js",
+    ):
+        txt = (cc_dir / rel).read_text(encoding="utf-8")
+        assert "ev_phase_limit_kw" not in txt, f"Legacy ev_phase_limit_kw still present in {rel}"
+    evc_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "Per-Phase Overload Limit" not in evc_txt
+    assert "PhaseAssist Headroom" in evc_txt
+
+
+@pytest.mark.asyncio
+async def test_ev_engine_runs_unthrottled_above_11kw_when_phase_assist_is_off_or_high_fuse(
+    fake_hass: Any,
+) -> None:
+    """With legacy 11 kW EV limit removed, a 32A (7.4 kW/ph) EV + 6 kW/ph house runs unthrottled on 100A PhaseAssist or Off."""
+    from custom_components.gridiq.const import (
+        CONF_EV1_CONTROL,
+        CONF_EV1_MAX_AMPS,
+        CONF_EV1_NAME,
+        CONF_EV1_PLUGGED_ENTITY,
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_PHASE_MODE,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_EV_WIRING_POSITION,
+        CONF_GRID_POWER_L1,
+        CONF_GRID_POWER_L2,
+        CONF_GRID_POWER_L3,
+        CONF_PHASE_L1,
+        CONF_PHASE_L2,
+        CONF_PHASE_L3,
+        CONF_PHASE_MODE,
+        CONF_SMART_SLOT_SENSOR,
+        EV_BACKEND_VICTRON_GX,
+        EV_CONTROL_SUPPLIER_SMART,
+        EV_WIRING_AC_OUT,
+        PHASE_THREE,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    fake_hass.states.set("sensor.ev_status", "Charging")
+    fake_hass.states.set("sensor.ev_power", "22000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "on")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set("binary_sensor.ev_plugged", "on")
+    fake_hass.states.set("sensor.ev_soc", "30")
+    fake_hass.states.set("binary_sensor.iog_slot", "on")
+    fake_hass.states.set("sensor.g1", "13330", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.g2", "7330", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.g3", "7330", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l1", "13330", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l2", "7330", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l3", "7330", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PHASE_MODE: PHASE_THREE,
+            CONF_EV_PHASE_MODE: PHASE_THREE,
+            CONF_EV_WIRING_POSITION: EV_WIRING_AC_OUT,
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+            CONF_GRID_POWER_L1: "sensor.g1",
+            CONF_GRID_POWER_L2: "sensor.g2",
+            CONF_GRID_POWER_L3: "sensor.g3",
+            CONF_PHASE_L1: "sensor.l1",
+            CONF_PHASE_L2: "sensor.l2",
+            CONF_PHASE_L3: "sensor.l3",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_EV1_NAME: "Taycan",
+            CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+            CONF_EV1_MAX_AMPS: 32,
+            CONF_EV1_PLUGGED_ENTITY: "binary_sensor.ev_plugged",
+            CONF_EV1_SOC_ENTITY: "sensor.ev_soc",
+        },
+    )
+    coord.controls["main_fuse_amps"] = 100.0
+    coord.controls["phase_assist_margin_pct"] = 90.0
+
+    attrs = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs["throttled_by_phase_guard"] is False
+    assert attrs["target_amps"] == 32
+    assert attrs["phase_limit_kw"] == 20.7
+
+    coord.controls["main_fuse_amps"] = 0.0
+    attrs_off = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs_off["throttled_by_phase_guard"] is False
+    assert attrs_off["target_amps"] == 32
+    assert attrs_off["phase_limit_kw"] is None
+
+
+@pytest.mark.asyncio
+async def test_ev_engine_throttles_and_pauses_cleanly_under_phase_assist_tier2(
+    fake_hass: Any,
+) -> None:
+    """When PhaseAssist is armed (e.g. 60A @ 90% = 12.42 kW/ph), EV throttles and pauses strictly via PhaseAssist Tier 2."""
+    from custom_components.gridiq.const import (
+        CONF_EV1_CONTROL,
+        CONF_EV1_MAX_AMPS,
+        CONF_EV1_NAME,
+        CONF_EV1_PLUGGED_ENTITY,
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_PHASE_MODE,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_EV_WIRING_POSITION,
+        CONF_GRID_POWER_L1,
+        CONF_GRID_POWER_L2,
+        CONF_GRID_POWER_L3,
+        CONF_PHASE_L1,
+        CONF_PHASE_L2,
+        CONF_PHASE_L3,
+        CONF_PHASE_MODE,
+        CONF_SMART_SLOT_SENSOR,
+        EV_BACKEND_VICTRON_GX,
+        EV_CONTROL_SUPPLIER_SMART,
+        EV_WIRING_AC_OUT,
+        PHASE_THREE,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    fake_hass.states.set("sensor.ev_status", "Charging")
+    fake_hass.states.set("sensor.ev_power", "22000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "on")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    fake_hass.states.set("binary_sensor.ev_plugged", "on")
+    fake_hass.states.set("sensor.ev_soc", "30")
+    fake_hass.states.set("binary_sensor.iog_slot", "on")
+    fake_hass.states.set("sensor.g1", "15333", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.g2", "7333", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.g3", "7333", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l1", "15333", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l2", "7333", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l3", "7333", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PHASE_MODE: PHASE_THREE,
+            CONF_EV_PHASE_MODE: PHASE_THREE,
+            CONF_EV_WIRING_POSITION: EV_WIRING_AC_OUT,
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+            CONF_GRID_POWER_L1: "sensor.g1",
+            CONF_GRID_POWER_L2: "sensor.g2",
+            CONF_GRID_POWER_L3: "sensor.g3",
+            CONF_PHASE_L1: "sensor.l1",
+            CONF_PHASE_L2: "sensor.l2",
+            CONF_PHASE_L3: "sensor.l3",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_EV1_NAME: "Taycan",
+            CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+            CONF_EV1_MAX_AMPS: 32,
+            CONF_EV1_PLUGGED_ENTITY: "binary_sensor.ev_plugged",
+            CONF_EV1_SOC_ENTITY: "sensor.ev_soc",
+        },
+    )
+    coord.controls["main_fuse_amps"] = 60.0
+    coord.controls["phase_assist_margin_pct"] = 90.0
+
+    attrs_th = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs_th["throttled_by_phase_guard"] is True
+    assert 18 <= attrs_th["target_amps"] <= 20
+    assert attrs_th["phase_limit_kw"] == 12.4
+
+    fake_hass.states.set("sensor.g1", "19133", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.l1", "19133", {"unit_of_measurement": "W"})
+    attrs_p = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs_p["throttled_by_phase_guard"] is True
+    assert attrs_p["target_amps"] == 0
+    assert coord.data["ev_status"] == "Paused (PhaseAssist)"

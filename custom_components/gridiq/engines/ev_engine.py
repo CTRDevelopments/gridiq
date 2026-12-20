@@ -671,7 +671,6 @@ async def async_run_ev_controller(
         ),
     )
     solar_buffer_soc = float(coordinator.controls.get("ev_solar_buffer_soc", DEFAULT_EV_SOLAR_BUFFER_SOC))
-    phase_limit_kw = max(3.0, float(coordinator.controls.get("ev_phase_limit_kw", 11.0)))
     free_energy_cap_kwh = max(0.0, float(coordinator.controls.get("free_energy_cap", 0.0)))
 
     # Supplier-agnostic tariff settings (safe defaults for existing configs)
@@ -873,7 +872,7 @@ async def async_run_ev_controller(
     smart_cap_enabled = smart_slot_cap_hours > 0.0
     smart_cap_reached = bool(smart_cap_enabled and smart_used_hours >= smart_slot_cap_hours)
 
-    # 5. 3-Phase Load Headroom & Overload Guard
+    # 5. Brand-Agnostic Whole-Home PhaseAssist (Sole Per-Phase EV Overload Controller)
     if inv_tel.load_phases_kw:
         house_phases = {
             ph: abs(float(val)) for ph, val in inv_tel.load_phases_kw.items()
@@ -890,10 +889,6 @@ async def async_run_ev_controller(
         max_non_ev_phase_kw = max(max_non_ev_phase_kw, non_ev_kw)
         max_total_phase_kw = max(max_total_phase_kw, tot_kw)
 
-    headroom_kw = max(0.0, phase_limit_kw - max_non_ev_phase_kw)
-    phase_guard_max_amps = int((headroom_kw * 1000.0) / _VOLTAGE_V)
-
-    # 5B. Brand-Agnostic Whole-Home PhaseAssist (Tier 2 EV headroom + Off-Grid limit)
     inv_adapter = get_active_inverter_adapter(coordinator)
     inv_caps = inv_adapter.effective_capabilities(coordinator.config)
     pa_ev = evaluate_phase_assist(
@@ -904,8 +899,21 @@ async def async_run_ev_controller(
         ev_phase_map=ev_phase_map,
         max_charge_rate_kw=float(coordinator.controls.get("max_charge_rate", 20.0)),
     )
-    if pa_ev.enabled and pa_ev.tier2_ev_max_amps is not None:
-        phase_guard_max_amps = min(phase_guard_max_amps, int(pa_ev.tier2_ev_max_amps))
+    # Effective per-phase soft ceiling from PhaseAssist (Main Fuse and/or AC-Out Pass-Through)
+    pa_limits_kw = [
+        lim
+        for lim in (
+            pa_ev.fuse_soft_phase_kw,
+            pa_ev.passthrough_soft_phase_kw if wiring_pos == EV_WIRING_AC_OUT else None,
+        )
+        if lim is not None and lim > 0.0
+    ]
+    effective_phase_limit_kw: float | None = min(pa_limits_kw) if pa_limits_kw else None
+    phase_guard_max_amps: int | None = (
+        int(pa_ev.tier2_ev_max_amps)
+        if (pa_ev.enabled and pa_ev.tier2_ev_max_amps is not None)
+        else None
+    )
 
     # 6. Charging Decision Engine
     veh_max_amps = (
@@ -1089,19 +1097,20 @@ async def async_run_ev_controller(
         hint = f' (plug sensor "{raw_p}")' if raw_p else ""
         reason = f"{reason} [Inferred {detected_veh['name']} as only EV at home{hint}]"
 
-    # Apply 3-phase overload guard clamp
+    # Apply unified PhaseAssist Tier 2 EV overload clamp (only when PhaseAssist is armed)
     throttled_by_phase_guard = False
     target_amps = desired_amps
-    if should_charge:
+    if should_charge and phase_guard_max_amps is not None:
         if phase_guard_max_amps < charger_min_amps:
             should_charge = False
             target_amps = 0
             throttled_by_phase_guard = True
             passive_standby = False
-            status_label = "Paused (Phase Guard)"
+            status_label = "Paused (PhaseAssist)"
+            lim_txt = f"{effective_phase_limit_kw:.1f} kW/ph" if effective_phase_limit_kw is not None else "PhaseAssist"
             reason = (
-                f"Phase load {max_non_ev_phase_kw:.1f} kW leaves insufficient headroom "
-                f"below {phase_limit_kw:.1f} kW limit."
+                f"PhaseAssist Tier 2: tightest phase non-EV load leaves {phase_guard_max_amps}A headroom "
+                f"below {lim_txt} soft ceiling (min {charger_min_amps}A required)."
             )
         elif charger_caps.supports_current_modulation and desired_amps > phase_guard_max_amps:
             target_amps = max(charger_min_amps, phase_guard_max_amps)
@@ -1130,8 +1139,8 @@ async def async_run_ev_controller(
             hs_skip_reason = f"Charging immediately ({status_label})"
         elif smart_cap_reached or free_cap_reached:
             hs_skip_reason = "Daily/session allowance cap reached"
-        elif throttled_by_phase_guard or phase_guard_max_amps < charger_min_amps:
-            hs_skip_reason = f"Insufficient phase headroom ({phase_guard_max_amps}A < {charger_min_amps}A)"
+        elif throttled_by_phase_guard or (phase_guard_max_amps is not None and phase_guard_max_amps < charger_min_amps):
+            hs_skip_reason = f"Insufficient PhaseAssist headroom ({phase_guard_max_amps}A < {charger_min_amps}A)"
 
     handshake_eligible = bool(
         ev_auto_enabled
@@ -1142,7 +1151,7 @@ async def async_run_ev_controller(
         and not smart_cap_reached
         and not free_cap_reached
         and not throttled_by_phase_guard
-        and phase_guard_max_amps >= charger_min_amps
+        and (phase_guard_max_amps is None or phase_guard_max_amps >= charger_min_amps)
         and supplier_handshake_candidate
     )
     is_islanded_now = bool(
@@ -1296,13 +1305,15 @@ async def async_run_ev_controller(
         "solar_profitable": solar_profitable,
         "throttled_by_phase_guard": throttled_by_phase_guard,
         "islanded_ev_interlock_active": islanded_interlock_active,
+        "phase_assist_enabled": pa_ev.enabled,
+        "phase_assist_status": pa_ev.status,
         "phase_assist_ev_max_amps": pa_ev.tier2_ev_max_amps,
         "plugin_handshake_done": bool(rt.get("plugin_handshake_done", False)),
         "plugin_handshake_in_progress": bool(rt.get("plugin_handshake_in_progress", False)),
         "plugin_handshake_result": str(rt.get("plugin_handshake_result", "idle")),
         "plugin_handshake_skip_reason": str(rt.get("plugin_handshake_skip_reason", "")),
         "max_phase_load_kw": round(max_total_phase_kw, 2),
-        "phase_limit_kw": round(phase_limit_kw, 1),
+        "phase_limit_kw": round(effective_phase_limit_kw, 1) if effective_phase_limit_kw is not None else None,
         "free_energy_cap_reached": free_cap_reached,
         "free_energy_session_grid_kwh": round(free_session_grid_kwh, 2),
         "free_energy_cap_kwh": round(effective_free_cap_kwh, 1),

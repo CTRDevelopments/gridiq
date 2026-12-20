@@ -326,7 +326,6 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # EV Numbers
     "ev_boost_amps": "ev_boost_amps",
     "ev_solar_buffer_soc": "ev_solar_buffer_soc",
-    "ev_phase_limit_kw": "ev_phase_limit_kw",
     "ev1_target_soc": "ev1_target_soc",
     "ev2_target_soc": "ev2_target_soc",
     # Selects

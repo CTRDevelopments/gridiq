@@ -411,7 +411,6 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_vehicle_override": "Auto-Detect",
             "ev_boost_amps": float(DEFAULT_EV_BOOST_AMPS),
             "ev_solar_buffer_soc": DEFAULT_EV_SOLAR_BUFFER_SOC,
-            "ev_phase_limit_kw": 11.0,
             "ev1_target_soc": DEFAULT_EV_TARGET_SOC,
             "ev2_target_soc": DEFAULT_EV_TARGET_SOC,
             # Core Selects & Numbers

@@ -28,7 +28,10 @@ const EV_WATCHED_KEYS = [
   'ev_vehicle_override',
   'ev_boost_amps',
   'ev_solar_buffer_soc',
-  'ev_phase_limit_kw',
+  'phase_assist_status',
+  'main_fuse_amps',
+  'phase_assist_margin_pct',
+  'inverter_passthrough_amps',
   'ev1_target_soc',
   'ev2_target_soc',
   'battery_soc',
@@ -236,12 +239,13 @@ export function registerEvCard(shared) {
       }
 
       if (attrs.throttled_by_phase_guard) {
+        const paLimTxt = attrs.phase_limit_kw ? `${Number(attrs.phase_limit_kw).toFixed(1)} kW/ph` : 'PhaseAssist ceiling';
         alerts.push(`
           <div class="alert alert-amber" data-tab-jump="fleet">
             <span class="alert-dot"></span>
             <div class="alert-body">
-              <div class="alert-title">3-Phase Overload Guard Active</div>
-              <div class="alert-sub">Peak phase at ${Number(attrs.max_phase_load_kw || 0).toFixed(1)} kW (limit ${Number(attrs.phase_limit_kw || 11).toFixed(1)} kW) — EV charge current dynamically throttled.</div>
+              <div class="alert-title">PhaseAssist EV Throttling Active</div>
+              <div class="alert-sub">Peak phase at ${Number(attrs.max_phase_load_kw || 0).toFixed(1)} kW (PhaseAssist soft limit ${paLimTxt}) — EV charge current dynamically coordinated.</div>
             </div>
           </div>
         `);
@@ -410,11 +414,21 @@ export function registerEvCard(shared) {
     }
 
     _renderPhaseHeadroom(attrs) {
-      const limitKw = Math.max(3, Number(attrs.phase_limit_kw || this._num('ev_phase_limit_kw', 11)));
+      const paFuseA = this._num('main_fuse_amps', 0);
+      const paMargin = this._num('phase_assist_margin_pct', 90);
+      const paPassA = this._num('inverter_passthrough_amps', 0);
+      const wiringPos = attrs.wiring_position || 'ac_out';
+      const liveLimits = [];
+      if (paFuseA > 0) liveLimits.push((paFuseA * 0.23) * (paMargin / 100));
+      if (paPassA > 0 && wiringPos === 'ac_out') liveLimits.push((paPassA * 0.23) * (paMargin / 100));
+      const paLimitKw = Number(attrs.phase_limit_kw) > 0
+        ? Number(attrs.phase_limit_kw)
+        : (liveLimits.length ? Math.min(...liveLimits) : 0);
+      const paArmed = paLimitKw > 0;
+      const scaleKw = paArmed ? Math.max(3, paLimitKw) : 23.0;
       const evPhases = this._getEvPhases(attrs);
       const evMap = attrs.ev_phase_powers_kw || {};
       const isThree = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.three_phase) || evPhases === 3;
-      const wiringPos = attrs.wiring_position || 'ac_out';
 
       const rows = isThree
         ? [
@@ -429,9 +443,12 @@ export function registerEvCard(shared) {
       const barsHtml = rows.map((r) => {
         const total = wiringPos === 'ac_out' ? Math.max(r.house, r.ev) : (r.house + r.ev);
         const nonEv = Math.max(0, total - r.ev);
-        const nonEvPct = Math.min(100, (nonEv / limitKw) * 100);
-        const evPct = Math.min(100 - nonEvPct, (r.ev / limitKw) * 100);
-        const hot = total >= (limitKw * 0.9);
+        const nonEvPct = Math.min(100, (nonEv / scaleKw) * 100);
+        const evPct = Math.min(100 - nonEvPct, (r.ev / scaleKw) * 100);
+        const hot = paArmed && total >= (paLimitKw * 0.9);
+        const valTxt = paArmed
+          ? `${total.toFixed(1)} / ${paLimitKw.toFixed(1)} kW`
+          : `${total.toFixed(1)} kW`;
         return `
           <div class="phase-row">
             <span class="phase-lbl">${r.p}</span>
@@ -439,21 +456,25 @@ export function registerEvCard(shared) {
               <div class="phase-seg-house" style="width:${nonEvPct.toFixed(1)}%"></div>
               <div class="phase-seg-ev" style="width:${evPct.toFixed(1)}%"></div>
             </div>
-            <span class="phase-val mono ${hot ? 'amber' : ''}">${total.toFixed(1)} / ${limitKw.toFixed(0)} kW</span>
+            <span class="phase-val mono ${hot ? 'amber' : ''}">${valTxt}</span>
           </div>
         `;
       }).join('');
 
+      const paSub = paArmed
+        ? `PhaseAssist ceiling: ${paLimitKw.toFixed(1)} kW/ph`
+        : 'PhaseAssist Off (set Main Fuse in Energy Card → Controls)';
       return `
         <div class="chart-card" style="margin-top:12px;">
           <div class="chart-header">
-            <span class="chart-title">${isThree ? '3-Phase' : 'Supply'} Load &amp; EV Headroom</span>
+            <span class="chart-title">${isThree ? '3-Phase' : 'Supply'} Load &amp; PhaseAssist Headroom</span>
             <div class="chart-legend">
               <span class="leg"><i style="background:#42A5F5"></i>House</span>
               <span class="leg"><i style="background:#00E676"></i>EV</span>
             </div>
           </div>
           <div class="phase-list">${barsHtml}</div>
+          <div style="margin-top:6px;font-size:11px;color:rgba(255,255,255,0.52);">${paSub}</div>
         </div>
       `;
     }
@@ -678,7 +699,6 @@ export function registerEvCard(shared) {
       const boostAmps = Math.round(this._num('ev_boost_amps', 16));
       const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
       const solarBuf = Math.round(this._num('ev_solar_buffer_soc', 90));
-      const phaseLim = Number(this._num('ev_phase_limit_kw', 11));
 
       const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
       const hasAnyRefresh = vehicles.some((v) => v.has_refresh);
@@ -790,14 +810,6 @@ export function registerEvCard(shared) {
               <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
             </div>
             <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
-          </div>
-
-          <div class="ctrl-box">
-            <div class="slider-top">
-              <span class="ctrl-label">Per-Phase Overload Limit</span>
-              <span class="slider-val cyan" data-fmt="kw">${phaseLim.toFixed(1)} kW</span>
-            </div>
-            <input type="range" min="3" max="25" step="0.5" value="${phaseLim}" data-slider="ev_phase_limit_kw">
           </div>
 
         </div>

@@ -121,7 +121,6 @@ export const GRIDIQ_DEFAULTS = {
     ev_vehicle_override: '',
     ev_boost_amps: '',
     ev_solar_buffer_soc: '',
-    ev_phase_limit_kw: '',
     ev1_target_soc: '',
     ev2_target_soc: '',
 
@@ -179,7 +178,6 @@ const ENTITY_FALLBACK_SUFFIXES = {
   ev_vehicle_override: ['select.', ['_ev_vehicle_selection']],
   ev_boost_amps: ['number.', ['_ev_boost_charge_current']],
   ev_solar_buffer_soc: ['number.', ['_ev_solar_house_battery_buffer']],
-  ev_phase_limit_kw: ['number.', ['_ev_per_phase_overload_limit']],
   ev1_target_soc: ['number.', ['_ev_vehicle_1_target_soc']],
   ev2_target_soc: ['number.', ['_ev_vehicle_2_target_soc']],
   ev_status_sensor: ['sensor.', ['_ev_charging_status']],
