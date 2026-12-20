@@ -58,6 +58,7 @@ from .flexibility import (
     get_active_vpp_yield_event,
     resolve_session_import_cap_kwh,
 )
+from .decision_timeline import record_dispatcher_transition
 from .ev_engine import is_ev_handshake_active
 from .phase_assist import (
     apply_phase_assist_to_charge_kw,
@@ -1445,6 +1446,31 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
     if not shadow_info["active"]:
         await async_evaluate_tier4_alert(coordinator, pa_state, now=now)
+    # PhaseAssist Tier 1.5 — Smart Sheddable & RTE/Wear-Aware Dump Loads
+    if coordinator.smart_loads_enabled:
+        from .smart_loads import async_evaluate_smart_loads
+
+        _imp_p = float(coordinator.data.get("active_import_rate_gbp") or 0.0) * 100.0
+        _exp_p = float(
+            coordinator.data.get("active_export_rate_gbp")
+            if coordinator.data.get("active_export_rate_gbp") is not None
+            else controls.get("flat_export_price", 0.12)
+        ) * 100.0
+        _free_up = get_active_power_up_event(coordinator, now=now) is not None or (
+            bool(coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR))
+            and coordinator.get_str(CONF_FREE_ENERGY_CALENDAR, "").lower() == "on"
+        )
+        await async_evaluate_smart_loads(
+            coordinator,
+            inv_tel,
+            pa_state,
+            current_soc_pct=current_soc_pct,
+            import_rate_p=_imp_p,
+            export_rate_p=_exp_p,
+            free_energy_active=_free_up,
+            shadow_active=bool(shadow_info["active"]),
+            dispatcher_enabled=bool(controls.get("dispatcher_enable", True)),
+        )
     pa_state.islanded_ev_interlock_active = bool(getattr(coordinator, "_islanded_ev_reconnect_requested", False))
     coordinator.data["phase_assist_status"] = pa_state.status
     coordinator.data["phase_assist_attrs"] = pa_state.to_attrs()
@@ -2950,7 +2976,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     # -------------------------------------------------------------------------
     # BRANCH 4: PHYSICAL GUARDRAILS, PASSIVE EV EXPORT FREEZE & OFF-GRID IDLE
     # -------------------------------------------------------------------------
-    pv_now_kw = raw_pv_today[current_hour]
+    pv_now_kw = max(float(raw_pv_today[current_hour]), max(0.0, float(inv_tel.pv_power_kw)))
     load_now_kw = predict_hourly_load_kwh(load_model, coordinator.hass, now, day_type_cache=load_day_cache)
 
     if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw and max_export_rate_kw > 0.0:
@@ -3142,8 +3168,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     }
 
     coordinator.data["target_export_kw"] = final_export_kw
-    coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+    final_attrs = _apply_outcome_to_attrs(
         attrs, outcome, default_summary=decision_summary, grid_relay_ok=grid_relay_ok, grid_relay_error=grid_relay_err
+    )
+    coordinator.data["target_export_attrs"] = final_attrs
+    record_dispatcher_transition(
+        coordinator,
+        export_mode=str(final_attrs.get("export_mode") or "Auto"),
+        grid_mode=str(final_attrs.get("grid_connection_mode") or "On-Grid"),
+        summary=str(final_attrs.get("decision_summary") or decision_summary),
+        soc_pct=current_soc_pct,
+        export_kw=final_export_kw,
+        pa_tier=pa_state.active_tier,
+        pa_status=pa_state.status,
+        pa_reason=pa_state.reason,
+        max_grid_phase_kw=pa_state.max_grid_phase_kw,
+        fuse_soft_phase_kw=pa_state.fuse_soft_phase_kw,
     )
 
     if desired_grid_mode == GRID_MODE_ON_GRID and grid_relay_ok and getattr(coordinator, "_islanded_ev_reconnect_requested", False):

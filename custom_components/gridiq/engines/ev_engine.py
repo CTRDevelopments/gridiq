@@ -55,6 +55,7 @@ from ..const import (
     CONF_EV2_UNPLUGGED_STATES,
     CONF_EV2_WAKE_ENTITY,
     CONF_EV_CHARGER_BACKEND,
+    CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_PHASE_MODE,
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
@@ -86,6 +87,7 @@ from ..const import (
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
 from .helpers import get_offpeak_windows, normalize_hhmm
+from .decision_timeline import record_ev_transition
 from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
 from .inverter_adapter import (
     async_execute_charger_intent,
@@ -1343,6 +1345,22 @@ async def async_run_ev_controller(
 
     coordinator.data["ev_status"] = status_label
     coordinator.data["ev_status_attrs"] = attrs
+    sw_eid_tl = coordinator.get_entity_id(CONF_EV_CHARGE_SWITCH_ENTITY)
+    sw_st_tl = coordinator.hass.states.get(sw_eid_tl) if sw_eid_tl else None
+    sw_on_tl = (str(sw_st_tl.state).strip().lower() == "on") if sw_st_tl is not None else None
+    record_ev_transition(
+        coordinator,
+        status_label=status_label,
+        reason=reason,
+        vehicle_name=detected_name,
+        ev_power_kw=ev_power_kw,
+        charger_connected=charger_connected,
+        switch_is_on=sw_on_tl,
+        should_charge=should_charge,
+        target_amps=target_amps if should_charge else 0,
+        throttled=throttled_by_phase_guard,
+        interlock_active=islanded_interlock_active,
+    )
     coordinator.data["ev_detected_vehicle"] = detected_name
     coordinator.data["ev_session_cost_gbp"] = round(rt["session_cost_gbp"], 2)
     coordinator.data["ev_smart_slot_hours"] = smart_used_hours
