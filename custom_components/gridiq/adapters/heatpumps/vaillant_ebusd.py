@@ -65,7 +65,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
     """Control adapter for Vaillant heat pumps connected via eBUSd over MQTT."""
 
     adapter_id = HEATPUMP_BACKEND_VAILLANT_EBUSD
-    display_name = "Vaillant (eBUSd / MQTT)"
+    display_name = "Vaillant Direct Local (eBUSd / MQTT)"
     platforms = ("mqtt",)
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=True,

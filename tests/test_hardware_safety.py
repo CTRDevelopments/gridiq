@@ -9526,3 +9526,100 @@ def test_beta32_docs_cover_individual_brands_and_sunsynk_deye() -> None:
         assert brand in rm_txt, f"Missing {brand} in README.md"
         assert brand in ug_txt, f"Missing {brand} in USER_GUIDE.md"
         assert brand in qs_txt, f"Missing {brand} in QUICK_START.md"
+
+
+# =============================================================================
+# 40. V0.8.0-BETA.33: HEAT PUMP EN 14511 COP AUDIT, PROVENANCE & LABEL CLARITY
+# =============================================================================
+
+
+def test_all_heatpump_cop_matrices_are_strictly_monotonic_and_have_en14511_provenance() -> None:
+    """Every heat pump profile has datasheet provenance, monotonic COP/EER grids, and audited EN 14511 anchors."""
+    from custom_components.gridiq.engines.heatpump_profiles import (
+        EER_FLOW_KEYS,
+        EER_OAT_KEYS,
+        FLOW_KEYS,
+        HEATPUMP_PROFILES,
+        OAT_KEYS,
+        get_profile_cop,
+        get_profile_eer,
+        get_profile_summary,
+    )
+
+    for name, prof in HEATPUMP_PROFILES.items():
+        assert prof.model_code, f"{name} missing model_code"
+        assert prof.data_source, f"{name} missing data_source"
+        assert prof.en14511_anchors, f"{name} missing en14511_anchors"
+
+        # Higher outdoor temp -> higher or equal COP at every flow temp
+        for flow in FLOW_KEYS:
+            vals = [prof.cop_table[oat][flow] for oat in OAT_KEYS]
+            assert vals == sorted(vals), f"{name} non-monotonic across OAT at flow {flow}: {vals}"
+
+        # Higher flow temp -> lower or equal COP at every outdoor temp
+        for oat in OAT_KEYS:
+            vals = [prof.cop_table[oat][flow] for flow in FLOW_KEYS]
+            assert vals == sorted(vals, reverse=True), f"{name} non-monotonic across flow at OAT {oat}: {vals}"
+
+        # Cooling EER: warmer outdoor air -> lower EER; warmer chilled water -> higher EER
+        for c_flow in EER_FLOW_KEYS:
+            vals = [prof.eer_table[oat][c_flow] for oat in EER_OAT_KEYS]
+            assert vals == sorted(vals, reverse=True), f"{name} EER non-monotonic across OAT at {c_flow}: {vals}"
+
+        summ = get_profile_summary(name)
+        assert summ["data_source"] == prof.data_source
+        assert summ["model_code"] == prof.model_code
+        assert summ["en14511_anchors"] == prof.en14511_anchors
+
+    # Exact audited EN 14511 manufacturer anchor spot-checks
+    assert get_profile_cop(HEATPUMP_PROFILES["Vaillant aroTHERM plus 7kW"], -7.0, 35.0) == pytest.approx(2.80, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Vaillant aroTHERM plus 7kW"], 7.0, 55.0) == pytest.approx(2.90, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Vaillant aroTHERM plus 7kW"], -7.0, 55.0) == pytest.approx(2.00, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Mitsubishi Ecodan 8.5kW (R32)"], -7.0, 35.0) == pytest.approx(2.60, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Mitsubishi Ecodan 11.2kW (R32)"], -7.0, 35.0) == pytest.approx(3.00, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Daikin Altherma 3 8kW (R32)"], 7.0, 35.0) == pytest.approx(4.60, abs=0.01)
+    assert get_profile_eer(HEATPUMP_PROFILES["Daikin Altherma 3 8kW (R32)"], 35.0, 7.0) == pytest.approx(3.14, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Grant Aerona³ 10kW (R32)"], 7.0, 35.0) == pytest.approx(5.28, abs=0.01)
+    assert get_profile_cop(HEATPUMP_PROFILES["Grant Aerona³ 10kW (R32)"], 7.0, 55.0) == pytest.approx(3.12, abs=0.01)
+
+
+def test_heatpump_backend_vs_cop_profile_labels_are_explicitly_clarified() -> None:
+    """Backend display names & translation labels clearly distinguish Control Integration from COP Profile."""
+    from custom_components.gridiq.adapters.registry import get_heatpump_select_options
+    from custom_components.gridiq.const import HEATPUMP_BACKEND_GENERIC, HEATPUMP_BACKEND_VAILLANT_EBUSD
+
+    opts = {o["value"]: o["label"] for o in get_heatpump_select_options()}
+    assert "MELCloud" in opts[HEATPUMP_BACKEND_GENERIC]
+    assert "Daikin" in opts[HEATPUMP_BACKEND_GENERIC]
+    assert "Direct Local" in opts[HEATPUMP_BACKEND_VAILLANT_EBUSD]
+
+    import json
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    en = json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    for sec in ("config", "options"):
+        th_step = en[sec]["step"]["thermal"]
+        assert "Control Integration" in th_step["data"]["heatpump_backend"]
+        assert "COP Performance Profile" in th_step["data"]["heatpump_model"]
+        assert "ANY Control Integration" in th_step["data_description"]["heatpump_model"]
+
+
+def test_thermal_card_and_engine_surface_cop_data_source_provenance() -> None:
+    """Verify thermal_engine & gridiq-thermal-card.js expose EN 14511 data source & anchors."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    te_txt = (cc_dir / "engines" / "thermal_engine.py").read_text(encoding="utf-8")
+    tc_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    assert "cop_data_source" in te_txt
+    assert "cop_en14511_anchors" in te_txt
+    assert "cop_data_source" in tc_txt
+    assert "EN 14511 PROFILE SPECS" in tc_txt
+    assert "COP Performance Profile" in tc_txt
+
+
+def test_hardware_guide_documents_all_heatpump_en14511_cop_sources() -> None:
+    """Verify docs/HARDWARE_GUIDE.md includes Section 4 Heat Pump EN 14511 COP Data Sources table."""
+    root_dir = Path(__file__).resolve().parents[1]
+    hw_txt = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "EN 14511 COP Data Sources" in hw_txt
+    for code in ("VWL 55/6", "VWL 75/6", "VWL 105/6", "VWL 125/6", "PUZ-WM85VAA", "PUZ-WM112VAA", "ERGA08EAV3A", "AE080BXYDEG/EU", "HPID10R32"):
+        assert code in hw_txt, f"Missing model code {code} in HARDWARE_GUIDE.md"

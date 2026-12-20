@@ -618,6 +618,9 @@ export function registerThermalCard(shared) {
       const minElecW = Number(this._attr('predicted_hp', 'min_elec_w', wsProfile.min_elec_w ?? 350));
       const refrigerant = String(this._attr('predicted_hp', 'refrigerant', wsProfile.refrigerant || 'R290'));
       const copA7W35 = Number(this._attr('predicted_hp', 'cop_a7_w35', wsProfile.cop_a7_w35 ?? 4.8));
+      const copSource = String(this._attr('predicted_hp', 'cop_data_source', wsProfile.data_source || 'Manufacturer EN 14511 Datasheet'));
+      const copAnchors = String(this._attr('predicted_hp', 'cop_en14511_anchors', wsProfile.en14511_anchors || ''));
+      const copSpecTip = copAnchors ? `Source: ${copSource} — Anchors: ${copAnchors}. Switch to Generic / Custom ASHP to override capacity manually.` : `Source: ${copSource}. Switch to Generic / Custom ASHP to override capacity manually.`;
 
       const roomMod = this._str('hp_room_mod', 'Active'), modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
       const dhwSched = this._str('hp_dhw_schedule', 'Auto (Optimizer)');
@@ -656,10 +659,12 @@ export function registerThermalCard(shared) {
         });
       }
 
-      const shortAdapter = adapterName.replace(' (No Control — Forecast & Battery Quarantine)', '');
+      const shortAdapter = adapterName
+        .replace(' (No Control — Forecast & Battery Quarantine)', '')
+        .replace(' (myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic)', '');
       const capacityCardHtml = isCustomProfile
         ? `<div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>`
-        : `<div class="stat-tile" data-tip="Auto-loaded from the selected heat pump datasheet profile. Switch to Generic / Custom ASHP to override capacity manually."><div class="stat-label">DATASHEET PROFILE SPECS</div><div class="stat-val amber" style="font-size:18px;">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(1)}</div><div class="stat-sub">Min Mod: <strong>${minElecW.toFixed(0)} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div></div>`;
+        : `<div class="stat-tile" data-tip="${this._escHtml(copSpecTip)}"><div class="stat-label">EN 14511 PROFILE SPECS</div><div class="stat-val amber" style="font-size:18px;">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(2)}</div><div class="stat-sub">Min Mod: <strong>${minElecW.toFixed(0)} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div><div class="stat-sub" style="margin-top:2px;font-size:10px;opacity:0.75;">Source: ${this._escHtml(copSource)}</div></div>`;
 
       return `
         <div class="thermal-charts-stack">
@@ -673,10 +678,10 @@ export function registerThermalCard(shared) {
           ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
         </div>
 
-        <div class="sec-head">Heat Pump Profile</div>
+        <div class="sec-head">Heat Pump COP Performance Profile (Forecasting Physics)</div>
         <div class="ctrl-grid-3">
-          <div class="ctrl-box no-mb" data-tip="Select your heat pump model to load calibrated COP/EER curves and minimum compressor modulation specs.">
-            <label class="ctrl-label">Heat Pump Model & COP Curve</label>
+          <div class="ctrl-box no-mb" data-tip="Select your heat pump model's EN 14511 COP curve for daily electricity demand forecasting (works with any Control Integration, including Autonomous / Monitor-Only).">
+            <label class="ctrl-label">COP Performance Profile</label>
             <select class="ctrl-select" data-select="heatpump_model">${modelOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === hpModel ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select>
           </div>
           ${capacityCardHtml}

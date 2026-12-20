@@ -226,8 +226,8 @@
         "title": "Heat Pump & Thermal Envelope Modeling",
         "description": "{thermal_hint}",
         "data": {
-          "heatpump_backend": "Heat Pump Control Backend",
-          "heatpump_model": "Heat Pump Model & COP Curve",
+          "heatpump_backend": "Heat Pump Control Integration (How GridIQ Connects)",
+          "heatpump_model": "Heat Pump COP Performance Profile (Forecasting Physics)",
           "weather_entity": "Hourly Weather Forecast Entity (e.g. Open-Meteo)",
           "indoor_temp": "Average Indoor Temperature Sensor (Optional)",
           "outdoor_temp": "Outdoor Temperature Sensor (Optional)",
@@ -248,8 +248,8 @@
           "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
         },
         "data_description": {
-          "heatpump_backend": "Choose Vaillant (eBUSd / MQTT) for direct eBUS control, Generic Home Assistant Heat Pump for myVAILLANT / MelCloud / Daikin / Nibe entities, or Autonomous / Monitor-Only for any heat pump running on its own controller (forecasts daily demand & protects battery runway with zero writes).",
-          "heatpump_model": "Select your heat pump model (works with any control backend, including Autonomous / Monitor-Only) to load calibrated EN 14511 COP/EER curves and rated output specs. Choose Generic / Custom ASHP to unlock manual thermal capacity tuning.",
+          "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
+          "heatpump_model": "Select your heat pump's EN 14511 COP performance curve used to forecast daily electricity demand from home heat loss (works with ANY Control Integration above, including Home Assistant Entities and Autonomous / Monitor-Only). Choose Generic / Custom ASHP to enter a manual kW rating.",
           "indoor_temp": "Optional live indoor temperature sensor. Seeds the thermal mass simulation from real indoor temperature and enables passive Solar Gain calibration; if blank, GridIQ models from your target indoor setpoint.",
           "outdoor_temp": "Optional local outdoor temperature sensor. Replaces coarse regional weather temperature for the live current-hour heat-loss anchor; if blank, GridIQ falls back to your weather forecast entity.",
           "heat_pump_power": "Optional electrical power meter / clamp for the heat pump. Displays live draw on Overview and plots Actual vs. Predicted heat pump kWh in Daily Energy Pace so you can dial in Design HTC and Heating Curve.",
@@ -538,8 +538,8 @@
         "data": {
           "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
           "rediscover_heatpump": "Auto-populate heat pump & diverter entities on submit",
-          "heatpump_backend": "Heat Pump Control Backend",
-          "heatpump_model": "Heat Pump Model & COP Curve",
+          "heatpump_backend": "Heat Pump Control Integration (How GridIQ Connects)",
+          "heatpump_model": "Heat Pump COP Performance Profile (Forecasting Physics)",
           "weather_entity": "Hourly Weather Forecast Entity",
           "indoor_temp": "Average Indoor Temperature Sensor (Optional)",
           "outdoor_temp": "Outdoor Temperature Sensor (Optional)",
@@ -560,8 +560,8 @@
           "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
         },
         "data_description": {
-          "heatpump_backend": "Choose Vaillant (eBUSd / MQTT) for direct eBUS control, Generic Home Assistant Heat Pump for myVAILLANT / MelCloud / Daikin / Nibe entities, or Autonomous / Monitor-Only for any heat pump running on its own controller (forecasts daily demand & protects battery runway with zero writes).",
-          "heatpump_model": "Select your heat pump model (works with any control backend, including Autonomous / Monitor-Only) to load calibrated EN 14511 COP/EER curves and rated output specs. Choose Generic / Custom ASHP to unlock manual thermal capacity tuning.",
+          "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
+          "heatpump_model": "Select your heat pump's EN 14511 COP performance curve used to forecast daily electricity demand from home heat loss (works with ANY Control Integration above, including Home Assistant Entities and Autonomous / Monitor-Only). Choose Generic / Custom ASHP to enter a manual kW rating.",
           "indoor_temp": "Optional live indoor temperature sensor. Seeds the thermal mass simulation from real indoor temperature and enables passive Solar Gain calibration; if blank, GridIQ models from your target indoor setpoint.",
           "outdoor_temp": "Optional local outdoor temperature sensor. Replaces coarse regional weather temperature for the live current-hour heat-loss anchor; if blank, GridIQ falls back to your weather forecast entity.",
           "heat_pump_power": "Optional electrical power meter / clamp for the heat pump. Displays live draw on Overview and plots Actual vs. Predicted heat pump kWh in Daily Energy Pace so you can dial in Design HTC and Heating Curve.",

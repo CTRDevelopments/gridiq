@@ -97,7 +97,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
     """Entity-driven adapter for any heat pump integrated into Home Assistant."""
 
     adapter_id = HEATPUMP_BACKEND_GENERIC
-    display_name = "Generic Home Assistant Heat Pump"
+    display_name = "Home Assistant Entities (myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic)"
     platforms = ()
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=False,

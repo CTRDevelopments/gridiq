@@ -151,7 +151,32 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ---
 
-## 4. Going Live Checklist (From Read-Only / Shadow Mode)
+## 4. Heat Pump Control Integrations & EN 14511 COP Data Sources
+
+GridIQ separates **how it connects to your heat pump** from **which COP physics curve it uses to forecast daily electricity demand**:
+
+* **Heat Pump Control Integration (How GridIQ Connects):**
+  * **Vaillant Direct Local (`eBUSd / MQTT`):** Direct local eBUS read/write for flow temperature, heating curve, room modulation, and DHW boost with verified readback.
+  * **Home Assistant Entities (`myVAILLANT` / `MELCloud` / `Daikin` / `NIBE` / `Samsung` / `Panasonic` / `Grant`):** Auto-discovers standard HA `climate.*`, `water_heater.*`, and `number.*` entities across 9 major heat pump integrations.
+  * **Autonomous / Monitor-Only:** Makes **zero writes** to your heat pump and uses the selected COP Performance Profile solely to forecast daily heat pump kWh and protect battery runway.
+* **Heat Pump COP Performance Profile (Forecasting Physics):** Works with **any** Control Integration above. All branded profiles are anchored directly to manufacturer-published **EN 14511 / BS EN 14511** lab test points; outer mild-air (`12 °C`, `17 °C`) and ultra-low flow (`25 °C`, `30 °C`) cells are smoothly extrapolated for continuous 2D bilinear interpolation.
+
+| Selectable COP Profile | Model Code | Refrigerant | Audited EN 14511 Anchor Points (`COP` / `EER`) | Primary Datasheet Source |
+|---|---|:---:|---|---|
+| **Vaillant aroTHERM plus 5 kW** | `VWL 55/6` | R290 | `A7/W35 4.80` · `A2/W35 3.90` · `A-7/W35 2.60` · `A7/W55 2.80` · `A-7/W55 2.00` · `EER A35/W18 4.25` | Vaillant UK aroTHERM plus Technical Data (EN 14511) |
+| **Vaillant aroTHERM plus 7 kW** | `VWL 75/6` | R290 | `A7/W35 4.80` · `A2/W35 4.10` · `A-7/W35 2.80` · `A7/W55 2.90` · `A-7/W55 2.00` · `EER A35/W18 4.25` | Vaillant UK aroTHERM plus Technical Data (EN 14511) |
+| **Vaillant aroTHERM plus 10 kW** | `VWL 105/6` | R290 | `A7/W35 5.30` · `A2/W35 4.60` · `A-7/W35 2.70` · `A7/W55 3.10` · `A-7/W55 2.00` · `EER A35/W18 4.60` | Vaillant UK aroTHERM plus Technical Data (EN 14511) |
+| **Vaillant aroTHERM plus 12 kW** | `VWL 125/6` | R290 | `A7/W35 5.40` · `A2/W35 4.60` · `A-7/W35 2.70` · `A7/W55 3.10` · `A-7/W55 1.90` · `EER A35/W18 4.60` | Vaillant UK aroTHERM plus Technical Data (EN 14511) |
+| **Mitsubishi Ecodan 8.5 kW** | `PUZ-WM85VAA` | R32 | `A7/W35 4.80` · `A-7/W35 2.60` · `SCOP W35 4.84` / `W55 3.48` | Mitsubishi Electric UK Ecodan R32 Monobloc Datasheet (BS EN 14511) |
+| **Mitsubishi Ecodan 11.2 kW** | `PUZ-WM112VAA` | R32 | `A7/W35 4.70` · `A-7/W35 3.00` · `SCOP W35 4.78` / `W55 3.34` | Mitsubishi Electric UK Ecodan R32 Monobloc Datasheet (BS EN 14511) |
+| **Daikin Altherma 3 8 kW** | `ERGA08EAV3A` | R32 | `A7/W35 4.60` · `SCOP W35 4.61` · `EER A35/W7 3.14` | Daikin Europe Altherma 3 R Technical Data (EN 14511) |
+| **Samsung EHS Mono HT 8 kW** | `AE080BXYDEG/EU` | R32 | `A7/W35 5.00` · `A7/W55 3.20` (flash-injection scroll) | Samsung Climate Solutions EHS Mono HT Quiet Technical Data Book (EN 14511) |
+| **Grant Aerona³ 10 kW** | `HPID10R32` | R32 | `A7/W35 5.28` (`11.1/2.10 kW`) · `A7/W55 3.12` (`10.5/3.37 kW`) | Grant UK Aerona³ R32 Technical Datasheet (BS EN 14511) |
+| **Generic / Custom ASHP** | `Custom` | R32/R290 | `A7/W35 4.80` · `A-7/W35 2.60` (manual kW capacity slider enabled) | Modeled Mid-Range R32/R290 ASHP Baseline |
+
+---
+
+## 5. Going Live Checklist (From Read-Only / Shadow Mode)
 
 1. **Check Telemetry & Polarity First:** Verify live Solar, Grid, Battery, and Home watts on the **Live** tab match your inverter app.
 2. **Disable Integration Read-Only Mode (Sigenergy / LuxPower) or Enable Power Control (SolarEdge):** Then run **GridIQ → Configure → Inverter, Battery & Grid → Rediscover Inverter Entities**.
