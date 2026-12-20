@@ -10460,3 +10460,393 @@ async def test_ev_engine_throttles_and_pauses_cleanly_under_phase_assist_tier2(
     assert attrs_p["throttled_by_phase_guard"] is True
     assert attrs_p["target_amps"] == 0
     assert coord.data["ev_status"] == "Paused (PhaseAssist)"
+
+
+# =============================================================================
+# 44. V0.8.0-BETA.36: 24H DECISION TIMELINE & PHASEASSIST TIER 1.5 SMART LOADS
+# =============================================================================
+
+
+def test_decision_timeline_records_dedupes_prunes_24h_and_filters_by_category(
+    fake_hass: Any,
+) -> None:
+    """Decision Timeline deduplicates identical transitions, prunes >24h events, and filters cleanly."""
+    from custom_components.gridiq.engines.decision_timeline import (
+        get_decision_timeline_payload,
+        record_decision_event,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now_t = 1_800_000_000.0
+
+    e_old = record_decision_event(
+        coord, category="inverter", title="Old", detail="Stale", now_ts=now_t - 90000.0
+    )
+    assert e_old is not None
+
+    e1 = record_decision_event(
+        coord,
+        category="inverter",
+        title="Scheduled Charge (On-Grid)",
+        detail="Charging at 12 kW",
+        dedupe_key="inverter_mode",
+        signature="Scheduled Charge|On-Grid",
+        now_ts=now_t - 60.0,
+    )
+    e1_dup = record_decision_event(
+        coord,
+        category="inverter",
+        title="Scheduled Charge (On-Grid)",
+        detail="Charging at 12 kW",
+        dedupe_key="inverter_mode",
+        signature="Scheduled Charge|On-Grid",
+        now_ts=now_t - 30.0,
+    )
+    assert e1 is not None and e1_dup is None
+
+    e2 = record_decision_event(
+        coord,
+        category="loads",
+        title="Tier 1.5 Shed: Hot Tub OFF",
+        detail="Shed on L1",
+        severity="warn",
+        now_ts=now_t,
+    )
+    assert e2 is not None
+
+    all_p = get_decision_timeline_payload(coord, now_ts=now_t)
+    assert all_p["total_24h"] == 2
+    assert all_p["latest"]["title"] == "Tier 1.5 Shed: Hot Tub OFF"
+    assert all_p["counts"]["inverter"] == 1
+    assert all_p["counts"]["loads"] == 1
+
+    loads_only = get_decision_timeline_payload(coord, category="loads", now_ts=now_t)
+    assert len(loads_only["events"]) == 1
+    assert loads_only["events"][0]["category"] == "loads"
+
+
+def test_decision_timeline_detects_external_ev_stop_when_wallbox_switch_stays_on(
+    fake_hass: Any,
+) -> None:
+    """When EV power drops from 11.9 kW to 0 kW while wallbox switch stays ON, Timeline logs External EV Stop."""
+    from custom_components.gridiq.engines.decision_timeline import (
+        get_decision_timeline_payload,
+        record_ev_transition,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now_t = 1_800_000_000.0
+
+    record_ev_transition(
+        coord,
+        status_label="Smart Slot Active",
+        reason="Supplier smart charging slot active.",
+        vehicle_name="Model 3",
+        ev_power_kw=11.9,
+        charger_connected=True,
+        switch_is_on=True,
+        should_charge=True,
+        target_amps=16,
+        now_ts=now_t,
+    )
+    record_ev_transition(
+        coord,
+        status_label="Smart Slot Active",
+        reason="Supplier smart charging slot active.",
+        vehicle_name="Model 3",
+        ev_power_kw=0.0,
+        charger_connected=True,
+        switch_is_on=True,
+        should_charge=True,
+        target_amps=16,
+        now_ts=now_t + 1500.0,
+    )
+    p = get_decision_timeline_payload(coord, category="ev", now_ts=now_t + 1500.0)
+    titles = [e["title"] for e in p["events"]]
+    assert any("EV Stopped Externally" in t for t in titles)
+
+
+@pytest.mark.asyncio
+async def test_decision_timeline_clear_resets_log_and_signatures(fake_hass: Any) -> None:
+    """async_clear_decision_timeline wipes persisted events and allows fresh transitions immediately."""
+    from custom_components.gridiq.engines.decision_timeline import (
+        async_clear_decision_timeline,
+        get_decision_timeline_payload,
+        record_decision_event,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    record_decision_event(coord, category="phase_assist", title="Tier 1", detail="Throttled")
+    removed = await async_clear_decision_timeline(coord)
+    assert removed == 1
+    assert get_decision_timeline_payload(coord)["total_24h"] == 0
+
+
+def test_smart_loads_auto_breakeven_accounts_for_inverter_rte_battery_rte_and_wear(
+    fake_hass: Any,
+) -> None:
+    """Verify exact auto-calculated stored-energy replacement cost: P_offpeak / (eta_inv^2 * eta_dc) + wear."""
+    from custom_components.gridiq.engines.smart_loads import compute_dump_breakeven_export_p
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["offpeak_buy_price"] = 0.07
+    coord.controls["inverter_efficiency"] = 0.96
+    coord.controls["round_trip_efficiency"] = 0.92
+    coord.controls["battery_wear_cost"] = 0.02
+    coord.controls["apply_learned_battery"] = False
+
+    econ = compute_dump_breakeven_export_p(coord)
+    assert econ["ac_rte_pct"] == pytest.approx(84.8, abs=0.1)
+    assert econ["dump_breakeven_export_p"] == pytest.approx(10.26, abs=0.05)
+
+
+@pytest.mark.asyncio
+async def test_smart_loads_dump_respects_rte_wear_breakeven_clipped_solar_and_plunge_prices(
+    fake_hass: Any,
+) -> None:
+    """12p unclipped export stays OFF (>10.26p breakeven); clipped solar & low SEG turn Dump Load ON with 5m dwell."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        SMART_LOAD_ROLE_DUMP,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    fake_hass.states.set("switch.immersion", "off")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Immersion",
+            CONF_SMART_LOAD1_SWITCH: "switch.immersion",
+            CONF_SMART_LOAD1_POWER_KW: 3.0,
+            CONF_SMART_LOAD1_PHASE: "all",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_DUMP,
+        },
+    )
+    coord.controls["offpeak_buy_price"] = 0.07
+    coord.controls["inverter_efficiency"] = 0.96
+    coord.controls["round_trip_efficiency"] = 0.92
+    coord.controls["battery_wear_cost"] = 0.02
+    coord.controls["max_export_rate"] = 10.0
+    pa = PhaseAssistState(enabled=False)
+
+    tel_unclipped = InverterTelemetry(battery_soc_pct=99.0, pv_power_kw=7.0, home_power_kw=1.0)
+    r1 = await async_evaluate_smart_loads(
+        coord, tel_unclipped, pa, current_soc_pct=99.0, import_rate_p=28.0, export_rate_p=12.0, mono_now=1000.0
+    )
+    assert r1["dump_count"] == 0
+    assert fake_hass.services.calls == []
+
+    coord.controls["max_export_rate"] = 3.68
+    r2 = await async_evaluate_smart_loads(
+        coord, tel_unclipped, pa, current_soc_pct=99.0, import_rate_p=28.0, export_rate_p=12.0, mono_now=1010.0
+    )
+    assert r2["dump_count"] == 1
+    assert ("switch", "turn_on", {"entity_id": "switch.immersion"}) in fake_hass.services.calls
+
+    fake_hass.states.set("switch.immersion", "on")
+    fake_hass.services.calls.clear()
+    tel_cloud = InverterTelemetry(battery_soc_pct=99.0, pv_power_kw=1.0, home_power_kw=1.0)
+    r3 = await async_evaluate_smart_loads(
+        coord, tel_cloud, pa, current_soc_pct=99.0, import_rate_p=28.0, export_rate_p=12.0, mono_now=1040.0
+    )
+    assert r3["dump_count"] == 1
+    assert fake_hass.services.calls == []
+
+    r4 = await async_evaluate_smart_loads(
+        coord, tel_cloud, pa, current_soc_pct=99.0, import_rate_p=28.0, export_rate_p=12.0, mono_now=1320.0
+    )
+    assert r4["dump_count"] == 0
+    assert ("switch", "turn_off", {"entity_id": "switch.immersion"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_smart_loads_tier15_phase_isolated_shedding_strict_ownership_and_restore_cooldown(
+    fake_hass: Any,
+) -> None:
+    """L1 overload sheds L1 load ONLY (leaving L2 untouched), respects 60s restore cooldown, and never turns on off loads."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_PHASE_MODE,
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        CONF_SMART_LOAD2_NAME,
+        CONF_SMART_LOAD2_PHASE,
+        CONF_SMART_LOAD2_POWER_KW,
+        CONF_SMART_LOAD2_ROLE,
+        CONF_SMART_LOAD2_SWITCH,
+        CONF_SMART_LOAD3_NAME,
+        CONF_SMART_LOAD3_PHASE,
+        CONF_SMART_LOAD3_POWER_KW,
+        CONF_SMART_LOAD3_ROLE,
+        CONF_SMART_LOAD3_SWITCH,
+        PHASE_THREE,
+        SMART_LOAD_ROLE_SHED,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    fake_hass.states.set("switch.l1_hottub", "on")
+    fake_hass.states.set("switch.l2_heater", "on")
+    fake_hass.states.set("switch.l1_off_load", "off")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PHASE_MODE: PHASE_THREE,
+            CONF_SMART_LOAD1_NAME: "Hot Tub",
+            CONF_SMART_LOAD1_SWITCH: "switch.l1_hottub",
+            CONF_SMART_LOAD1_POWER_KW: 3.0,
+            CONF_SMART_LOAD1_PHASE: "L1",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_SHED,
+            CONF_SMART_LOAD2_NAME: "Workshop Heater",
+            CONF_SMART_LOAD2_SWITCH: "switch.l2_heater",
+            CONF_SMART_LOAD2_POWER_KW: 2.5,
+            CONF_SMART_LOAD2_PHASE: "L2",
+            CONF_SMART_LOAD2_ROLE: SMART_LOAD_ROLE_SHED,
+            CONF_SMART_LOAD3_NAME: "Idle Kiln",
+            CONF_SMART_LOAD3_SWITCH: "switch.l1_off_load",
+            CONF_SMART_LOAD3_POWER_KW: 3.0,
+            CONF_SMART_LOAD3_PHASE: "L1",
+            CONF_SMART_LOAD3_ROLE: SMART_LOAD_ROLE_SHED,
+        },
+    )
+    pa_over_l1 = PhaseAssistState(
+        enabled=True,
+        fuse_soft_phase_kw=17.5,
+        grid_phases_kw={"L1": 18.4, "L2": 6.0, "L3": 5.0},
+        over_fuse_soft_limit=True,
+    )
+    r_shed = await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), pa_over_l1, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=12.0, mono_now=500.0
+    )
+    assert r_shed["shed_count"] == 1
+    assert ("switch", "turn_off", {"entity_id": "switch.l1_hottub"}) in fake_hass.services.calls
+    assert ("switch", "turn_off", {"entity_id": "switch.l2_heater"}) not in fake_hass.services.calls
+
+    fake_hass.states.set("switch.l1_hottub", "off")
+    fake_hass.services.calls.clear()
+    pa_clear = PhaseAssistState(
+        enabled=True,
+        fuse_soft_phase_kw=17.5,
+        grid_phases_kw={"L1": 11.0, "L2": 6.0, "L3": 5.0},
+        over_fuse_soft_limit=False,
+    )
+    r_cool = await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), pa_clear, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=12.0, mono_now=520.0
+    )
+    assert r_cool["shed_count"] == 1
+    assert fake_hass.services.calls == []
+
+    r_rest = await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), pa_clear, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=12.0, mono_now=565.0
+    )
+    assert r_rest["shed_count"] == 0
+    assert fake_hass.services.calls == [("switch", "turn_on", {"entity_id": "switch.l1_hottub"})]
+
+
+@pytest.mark.asyncio
+async def test_smart_loads_zero_writes_in_shadow_mode_and_clean_handback_on_unload(
+    fake_hass: Any,
+) -> None:
+    """Shadow Mode / Stop Mode blocks all smart load switch writes, and unload handback releases GridIQ-owned loads."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_SWITCH,
+        CONF_SMART_LOAD1_ROLE,
+        SMART_LOAD_ROLE_DUMP,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import (
+        async_evaluate_smart_loads,
+        async_handback_smart_loads,
+    )
+
+    fake_hass.states.set("switch.dump1", "off")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Dump 1",
+            CONF_SMART_LOAD1_SWITCH: "switch.dump1",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_DUMP,
+        },
+    )
+    pa = PhaseAssistState(enabled=False)
+
+    await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), pa, current_soc_pct=50.0, import_rate_p=-5.0, export_rate_p=0.0, shadow_active=True, mono_now=1000.0
+    )
+    assert fake_hass.services.calls == []
+
+    await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), pa, current_soc_pct=50.0, import_rate_p=-5.0, export_rate_p=0.0, shadow_active=False, mono_now=1000.0
+    )
+    assert ("switch", "turn_on", {"entity_id": "switch.dump1"}) in fake_hass.services.calls
+    fake_hass.states.set("switch.dump1", "on")
+    fake_hass.services.calls.clear()
+
+    changed = await async_handback_smart_loads(coord, reason="GridIQ Unloaded")
+    assert changed == 1
+    assert fake_hass.services.calls == [("switch", "turn_off", {"entity_id": "switch.dump1"})]
+
+
+@pytest.mark.asyncio
+async def test_smart_loads_never_turns_off_manually_switched_on_dump_load(
+    fake_hass: Any,
+) -> None:
+    """If the user manually turned a dump-role switch ON, GridIQ never turns it OFF when surplus ends."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        SMART_LOAD_ROLE_DUMP,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    fake_hass.states.set("switch.manual_tub", "on")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Manual Tub",
+            CONF_SMART_LOAD1_SWITCH: "switch.manual_tub",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_DUMP,
+        },
+    )
+    await async_evaluate_smart_loads(
+        coord, InverterTelemetry(), PhaseAssistState(enabled=False), current_soc_pct=50.0, import_rate_p=28.0, export_rate_p=12.0, mono_now=1000.0
+    )
+    assert fake_hass.services.calls == []
+
+
+def test_smart_loads_sensor_config_flow_timeline_ws_and_frontend_wiring() -> None:
+    """Verify Smart Loads sensor gating, Options Flow menu step, Timeline WS endpoints, and frontend drawers."""
+    from custom_components.gridiq.config_flow import _smart_loads_schema
+    from custom_components.gridiq.const import CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD3_ROLE
+    from custom_components.gridiq.sensor import SENSORS
+
+    sl_descs = [d for d in SENSORS if d.key == "smart_loads_status"]
+    assert len(sl_descs) == 1 and sl_descs[0].requires_smart_loads is True
+
+    sch_keys = {k.schema if hasattr(k, "schema") else k for k in _smart_loads_schema({}).schema}
+    assert CONF_SMART_LOAD1_SWITCH in sch_keys and CONF_SMART_LOAD3_ROLE in sch_keys
+
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    assert "gridiq/get_decision_timeline" in init_txt
+    assert "gridiq/clear_decision_timeline" in init_txt
+
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "_renderDecisionTimelineDrawer" in ge_txt
+    assert "_renderLiveLatestDecisionPeek" in ge_txt
+    assert "TIER 1.5 SMART LOADS" in ge_txt
