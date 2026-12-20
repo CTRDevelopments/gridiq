@@ -593,7 +593,7 @@ export function registerEnergyCard(shared) {
           'weekly_balance_enabled', 'manual_rate_override', 'max_grid_charge_soc',
           'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
           'battery_preheat_enable', 'battery_preheat_target_temp', 'battery_preheat_lead_min',
-          'phase_assist_status', 'main_fuse_amps', 'phase_assist_margin_pct', 'inverter_passthrough_amps', 'inverter_offgrid_limit_kw', 'phase_assist_alerts',
+          'phase_assist_status', 'smart_loads_status', 'main_fuse_amps', 'phase_assist_margin_pct', 'inverter_passthrough_amps', 'inverter_offgrid_limit_kw', 'phase_assist_alerts',
           'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
           'hp_quarantine', 'tariff_strategy', 'solar_forecast_estimate', 'inverter_grid_mode', 'grid_switch_position', 'battery_min_soc',
           'battery_capacity', 'battery_temperature', 'min_target_soc', 'max_charge_rate', 'max_export_rate', 'free_energy_cap',
@@ -6895,6 +6895,125 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    async _fetchDecisionTimeline(force = false) {
+      if (!this._hass || !this._nativeMode) return;
+      if (this._tlLoading && !force) return;
+      this._tlLoading = true;
+      try {
+        const msg = { type: 'gridiq/get_decision_timeline', limit: 150 };
+        if (this._wsEntryId) msg.entry_id = this._wsEntryId;
+        const res = await this._hass.callWS(msg);
+        if (res && Array.isArray(res.events)) {
+          this._tlData = res;
+          if (res.latest && this._wsMeta) this._wsMeta.latest_decision_event = res.latest;
+        }
+      } catch (_e) {
+        // Ignore transient WS errors
+      } finally {
+        this._tlLoading = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _clearDecisionTimeline() {
+      if (!this._hass || !this._nativeMode) return;
+      try {
+        const msg = { type: 'gridiq/clear_decision_timeline' };
+        if (this._wsEntryId) msg.entry_id = this._wsEntryId;
+        const res = await this._hass.callWS(msg);
+        this._tlData = res || { events: [], total_24h: 0, counts: {}, latest: null };
+        if (this._wsMeta) this._wsMeta.latest_decision_event = null;
+      } catch (_e) {
+        // Ignore
+      } finally {
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _renderLiveLatestDecisionPeek() {
+      if (!this._nativeMode) return '';
+      const latest = (this._tlData && this._tlData.latest) || (this._wsMeta && this._wsMeta.latest_decision_event) || null;
+      if (!latest || !latest.title) return '';
+      const catLbl = { inverter: 'INV', ev: 'EV', phase_assist: 'PA', thermal: 'HP', loads: 'LOAD' }[latest.category] || 'SYS';
+      const toneCls = latest.severity === 'danger' ? 'red' : (latest.severity === 'warn' ? 'amber' : (latest.severity === 'ok' ? 'green' : 'cyan'));
+      return `
+        <button type="button" class="tl-peek" data-tl-jump style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.78);cursor:pointer;text-align:left;font:inherit;">
+          <span style="display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;">
+            <span class="mono" style="font-size:10.5px;color:rgba(255,255,255,0.5);flex-shrink:0;">${this._escHtml(latest.time || '')}</span>
+            <span class="${toneCls}" style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.06);flex-shrink:0;">${catLbl}</span>
+            <span style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>${this._escHtml(latest.title)}</strong> · ${this._escHtml(latest.detail || '')}</span>
+          </span>
+          <span style="font-size:11px;color:rgba(255,255,255,0.45);flex-shrink:0;">Timeline ›</span>
+        </button>
+      `;
+    }
+
+    _renderDecisionTimelineDrawer() {
+      if (!this._nativeMode) return '';
+      const open = Boolean(this._tlDrawerOpen);
+      const data = this._tlData || { events: [], total_24h: 0, counts: {} };
+      const allEvents = Array.isArray(data.events) ? data.events : [];
+      const cat = this._tlFilter || 'all';
+      const filtered = cat === 'all' ? allEvents : allEvents.filter((e) => e && e.category === cat);
+      const cats = [
+        { k: 'all', l: 'All' },
+        { k: 'inverter', l: 'Inverter' },
+        { k: 'ev', l: 'EV' },
+        { k: 'phase_assist', l: 'PhaseAssist' },
+        { k: 'thermal', l: 'Thermal' },
+        { k: 'loads', l: 'Loads' },
+      ];
+      const pillSummary = data.total_24h > 0
+        ? `${data.total_24h} event${data.total_24h === 1 ? '' : 's'} (24h)`
+        : 'Why Did GridIQ Do That?';
+      const rowsHtml = filtered.length
+        ? filtered.slice(0, 60).map((e) => {
+            const c = e.severity === 'danger' ? '#FF5252' : (e.severity === 'warn' ? '#FFB300' : (e.severity === 'ok' ? '#00E676' : (e.severity === 'purple' ? '#CE93D8' : '#40C4FF')));
+            const tag = { inverter: 'INVERTER', ev: 'EV', phase_assist: 'PHASEASSIST', thermal: 'THERMAL', loads: 'SMART LOADS' }[e.category] || 'SYSTEM';
+            return `
+              <div style="display:flex;gap:10px;padding:7px 2px;border-bottom:1px solid rgba(255,255,255,0.06);align-items:flex-start;">
+                <span class="mono" style="font-size:11px;color:rgba(255,255,255,0.55);min-width:58px;flex-shrink:0;">${this._escHtml(e.time || '')}</span>
+                <div style="min-width:0;flex:1;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span style="font-size:9.5px;font-weight:700;letter-spacing:0.4px;color:${c};background:rgba(255,255,255,0.06);padding:1px 6px;border-radius:5px;">${tag}</span>
+                    <strong style="font-size:12px;color:rgba(255,255,255,0.92);">${this._escHtml(e.title || '')}</strong>
+                  </div>
+                  <div style="font-size:11.5px;color:rgba(255,255,255,0.68);margin-top:2px;line-height:1.35;">${this._escHtml(e.detail || '')}</div>
+                </div>
+              </div>
+            `;
+          }).join('')
+        : `<div style="padding:12px 4px;font-size:12px;color:rgba(255,255,255,0.55);">${this._tlLoading ? 'Loading 24h causal decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
+
+      return `
+        <div class="ctrl-acc ${open ? 'open' : ''}" style="margin-top:10px;">
+          <button type="button" class="ctrl-acc-head" data-tl-toggle aria-expanded="${open ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">Decision Timeline (24h)</span>
+              <span class="ctrl-acc-summary">${this._escHtml(pillSummary)}</span>
+            </div>
+            <span class="ctrl-acc-chev">${open ? '▴' : '▾'}</span>
+          </button>
+          ${open ? `
+            <div class="ctrl-acc-body">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div class="seg-group">
+                  ${cats.map((c) => `<button type="button" class="seg-btn ${cat === c.k ? 'active' : ''}" data-tl-cat="${c.k}">${c.l}</button>`).join('')}
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button type="button" class="seg-btn" data-tl-refresh>↻ Refresh</button>
+                  <button type="button" class="seg-btn" data-tl-clear>Clear</button>
+                </div>
+              </div>
+              <div style="max-height:320px;overflow-y:auto;">${rowsHtml}</div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
     _renderPlanOverrideBanner() {
       const ov = this._getActivePlanOverride();
       if (!ov) return '';
@@ -7180,6 +7299,7 @@ export function registerEnergyCard(shared) {
             <div class="brain-arrow">›</div>
           </div>
 
+          ${this._renderLiveLatestDecisionPeek()}
           ${this._renderEssModeCard(activeMode, activePairingLabel)}
           ${this._renderPlanOverrideDrawer()}
         </div>
@@ -7388,6 +7508,7 @@ export function registerEnergyCard(shared) {
           </table>
         </div>
 
+        ${this._renderDecisionTimelineDrawer()}
         ${this._renderFlexibilityDrawer()}
         ${this._renderEnergyPaceDrawer()}
       `;
@@ -8467,6 +8588,11 @@ export function registerEnergyCard(shared) {
       const paAlertsOn = this._isOn('phase_assist_alerts');
       const paStatusTxt = this._str('phase_assist_status', paFuseAmps > 0 ? 'Armed' : 'Standby (Off)');
       const paTier = Number(this._attr('phase_assist_status', 'active_tier', 0)) || 0;
+      const slSt = this._st('smart_loads_status');
+      const hasSmartLoads = Boolean(slSt && slSt.state !== 'unavailable' && slSt.state !== 'Not Configured');
+      const slStatusTxt = slSt ? String(slSt.state) : 'Not Configured';
+      const slBreakevenP = Number(this._attr('smart_loads_status', 'dump_breakeven_export_p', 0)) || 0;
+      const slRows = Array.isArray(this._attr('smart_loads_status', 'loads', [])) ? this._attr('smart_loads_status', 'loads', []) : [];
 
       return `
         <div class="sec-head">Master Control</div>
@@ -8605,6 +8731,11 @@ export function registerEnergyCard(shared) {
                   <div class="stat-sub">${paFuseAmps > 0 ? `Soft ceiling: <strong>${((paFuseAmps * 0.23) * (paMarginPct / 100)).toFixed(1)} kW/ph</strong> (${paFuseAmps.toFixed(0)}A × ${paMarginPct.toFixed(0)}%)` : 'Set Main Fuse Rating &gt; 0 A to arm'}</div>
                 </div>
                 ${hasPaAlerts ? `<div class="toggle-card ${paAlertsOn ? 'on-amber' : ''}" data-toggle="phase_assist_alerts" data-tip="Tier 4 Safety Alerts: notifies your phone / HA panel (bypassing quiet hours, 15-min cooldown) if load stays above your soft ceiling for 30+ seconds after battery &amp; EV are throttled."><div><div class="ctrl-title">Tier 4 Overload Alerts</div><div class="ctrl-sub">${paAlertsOn ? 'Armed (30s Sustained · Quiet-Hours Bypass)' : 'Disabled'}</div></div><div class="switch ${paAlertsOn ? 'checked' : ''}"></div></div>` : ''}
+                ${hasSmartLoads ? `<div class="stat-tile" data-tip="PhaseAssist Tier 1.5 Smart Loads: sheds configured switches on overloaded phases before EV throttling, and opportunistically dumps plunge/free/clipped solar or full-battery surplus below your auto-calculated stored-energy replacement cost (${slBreakevenP.toFixed(1)}p/kWh).">
+                  <div class="stat-label">TIER 1.5 SMART LOADS</div>
+                  <div class="stat-val ${slStatusTxt.startsWith('Shedding') ? 'amber' : (slStatusTxt.startsWith('Dumping') ? 'green' : 'cyan')}" style="font-size:15px;">${this._escHtml(slStatusTxt)}</div>
+                  <div class="stat-sub">${slRows.map((r) => `${this._escHtml(r.name)}: <strong>${this._escHtml(r.state)}</strong>`).join(' · ') || `Dump ≤ ${slBreakevenP.toFixed(1)}p/kWh`}</div>
+                </div>` : ''}
               </div>
               <div class="sliders-grid-3">
                 <div class="ctrl-box" data-tip="Your incoming DNO main cut-out fuse rating per phase (e.g. 60A, 80A, or 100A). Set to 0 A to disable Main Fuse PhaseAssist."><div class="slider-top"><span class="ctrl-label">Main Fuse Rating (Per Phase)</span><span class="slider-val amber" data-fmt="fuseamps">${paFuseAmps > 0 ? `${paFuseAmps.toFixed(0)} A · ${(paFuseAmps * 0.23).toFixed(1)} kW/ph` : 'Off'}</span></div><input type="range" min="0" max="200" step="5" value="${paFuseAmps}" data-slider="main_fuse_amps" /></div>
@@ -9500,6 +9631,28 @@ export function registerEnergyCard(shared) {
       });
       bodyEl.querySelectorAll('[data-ov-activate]').forEach((btn) => btn.addEventListener('click', () => this._activatePlanOverride()));
       bodyEl.querySelectorAll('[data-ov-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearPlanOverride()));
+
+      // 24h Causal Decision Timeline events (v0.8.0-beta.36)
+      bodyEl.querySelectorAll('[data-tl-jump]').forEach((btn) => btn.addEventListener('click', () => {
+        this._activeTab = 'agenda';
+        this._tlDrawerOpen = true;
+        this._lastWatchedSig = '';
+        this._render();
+        this._fetchDecisionTimeline(true);
+      }));
+      bodyEl.querySelectorAll('[data-tl-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._tlDrawerOpen = !this._tlDrawerOpen;
+        this._lastWatchedSig = '';
+        this._render();
+        if (this._tlDrawerOpen) this._fetchDecisionTimeline(true);
+      }));
+      bodyEl.querySelectorAll('[data-tl-cat]').forEach((btn) => btn.addEventListener('click', () => {
+        this._tlFilter = btn.getAttribute('data-tl-cat') || 'all';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-tl-refresh]').forEach((btn) => btn.addEventListener('click', () => this._fetchDecisionTimeline(true)));
+      bodyEl.querySelectorAll('[data-tl-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearDecisionTimeline()));
 
       this._bindCommonEvents(bodyEl);
     }
