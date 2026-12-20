@@ -1,0 +1,474 @@
+# GridIQ User Guide
+
+> **New to GridIQ?** Start with the 10-minute **[Quick-Start Guide (For Beginners)](QUICK_START.md)**, and check the **[Hardware Setup, Capabilities & Quirks Guide](HARDWARE_GUIDE.md)** for brand-specific inverter app settings and the exact 2-Minute Commissioning test matrix.
+
+Welcome to the **GridIQ Energy Controller** User Guide. This guide covers installation via the **Home Assistant Marketplace**, hardware & tariff mapping, **Timed Plan Overrides & Quick Presets**, the **48h What-If Sandbox**, **Daily Strategy Auto-Optimizer**, **12-Month Annual ROI Simulator** (including multi-year battery & solar degradation assumptions), **3D Sky Obstruction Mapping**, Grid Flexibility (Octopus Octoplus & Axle VPP), Smart Household Load Learning, Battery & Heat Pump physics models, EV coordination, Lovelace dashboards, services, and troubleshooting.
+
+---
+
+## 1. Prerequisites & Installation
+
+- **Minimum Home Assistant Version:** `2024.12.0` (`2026.11+` includes the built-in **Home Assistant Marketplace** under **Settings → Marketplace**).
+- **Recommended Companion Integrations:**
+  - Your inverter/battery integration (e.g. **Victron GX / Victron MQTT**, **Victron Modbus**, **SolaX Modbus**, **GoodWe Inverter** built-in or experimental EMS, or any Home Assistant entity-based inverter).
+  - **Solcast Solar** (optional, strongly recommended for P10/P50/P90 forecasts, **Auto (Risk-Blended)** mode, adaptive hourly solar damping, and the Option B **3D Sky Obstruction Map**).
+  - **Weather entity** with hourly forecasts (used for heat pump demand forecasting, outdoor-coupled battery temperature projection, and residual household thermal load scaling).
+  - **Octopus Energy (BottlecapDave `v19.x`)** or **EDF Energy UK (`edfenergy_uk`, `stevekirtley/HomeAssistant-EDFEnergy`)** (optional — auto-discovers exact account import/export rates with `next_day_rates` merging, electricity standing charge, smart-charging dispatch slots & pause switch, plus Octopus Power Up/Down or EDF Power Perks free-electricity calendars; GridIQ also fetches public regional Kraken rates automatically).
+  - **Home Assistant Workday integration** (optional — automatically maps UK Bank Holidays and non-working weekdays onto your Weekend household load curve with zero GridIQ configuration).
+
+### Installing via Home Assistant Marketplace (`2026.11+`)
+1. Open **Settings → Marketplace** in Home Assistant.
+2. Select **Add from link** in the upper-right corner (approve the GitHub device sign-in if prompted—required only for custom repositories).
+3. Enter `https://github.com/CTRDevelopments/gridiq`, select **Integration** if asked for **Type**, and select **Add**.
+4. Open **GridIQ Energy Controller** and select **Install**. Home Assistant launches the setup wizard directly without needing a restart for initial installation. *(On Home Assistant `2024.12–2026.10`, install as a custom Integration repository via the legacy community store, restart Home Assistant, and add **GridIQ Energy Controller** under **Settings → Devices & Services → Add Integration**.)*
+
+> **Upgrading from an earlier version:** GridIQ automatically migrates legacy entity `unique_id`s in place and migrates existing dashboard control values into crash-proof `.storage/gridiq_data` storage on startup without creating duplicate entities. After updating via **Settings → Updates** (or **Settings → Marketplace**) and restarting Home Assistant, perform a hard browser refresh (`Ctrl+Shift+R` / `Cmd+Shift+R`) and reset the Home Assistant Companion App frontend cache (**Settings → Companion App → Debugging → Reset frontend cache**) so the updated Lovelace cards load cleanly.
+
+---
+
+## 2. Configuration Wizard & Options Flow
+
+Every section can be revisited at any time via **Settings → Devices & Services → GridIQ Energy Controller → Configure**.
+
+![GridIQ Options Hub Menu](images/config-hub-menu.png)
+
+### 2.1 Inverter, Battery & Grid
+1. **Inverter / Battery System:** Choose **Victron GX**, **SolaX**, **Solis**, **Growatt**, **Sofar**, **GoodWe**, **Sigenergy SigenStor**, **SolarEdge Local Modbus**, **LuxPower Local Modbus**, **Sunsynk**, **Deye**, **Victron Modbus TCP**, or **Generic Home Assistant Inverter**.
+2. **Auto-Populate Entities:** Enable the auto-populate toggle when changing hardware or after upgrading to discover matching sensors and control entities automatically.
+3. **Core Telemetry:**
+   - **Battery State of Charge (%)** & **Battery Charge/Discharge Power (W/kW)** (with polarity invert toggle if your inverter reports positive discharge).
+   - **Solar PV Power** & **Daily Solar PV Energy**.
+   - **Grid Power** (single signed sensor, split Import/Export sensors, or 3-phase L1/L2/L3) and **Home Load Power** (derived automatically from energy balance if left blank).
+4. **Optional Battery Physics & BMS Streams (Auto-Gated):**
+   - **Battery / Min Cell Temperature Sensor (Optional):** Always map your **minimum cell temperature** (e.g. Victron `Minimum cell temperature`) rather than maximum cell temperature, because LFP/NMC BMSs enforce cold-charge cutoffs based on the coldest cell. Exact `0.0` readings from unpopulated probes are ignored and default safely to `20.0 °C`.
+   - **Battery DC Voltage Sensor (Optional):** Live DC bus / battery voltage (`V`), required when your BMS limits are reported in Amps (`A`).
+   - **BMS Charge / Discharge Current or Power Limit Sensors (Optional):** Read-only BMS limits (e.g. Victron DVCC `Charge current limit (CCL)` / `Discharge current limit (DCL)` in Amps, or SolaX `bms_charge_max_current` / `bms_discharge_max_current`). When mapped, GridIQ converts `A × V_dc` into kW (or reads W/kW directly) and populates your 7×6 rate curves even while idle.
+   - *Capability auto-gating:* If your inverter does not expose temperature or BMS limit sensors, leave them blank—GridIQ automatically disables pack thermal learning and falls back to passive DC power learning with zero errors.
+5. **Inverter Control Entities:**
+   - **Victron GX:** Grid Setpoint (`number`, supporting up to `±65 kW` on 3-phase GX MQTT while honoring the entity's live `min`/`max`), ESS Minimum SoC (`number`), VE.Bus Mode (`select`), and optional Grid Switch Position.
+   - **Victron Modbus TCP:** Hub name, GX Slave ID (`100`), VE.Bus Slave ID (`227`), and optional **Register 2901 Minimum SoC readback sensor** (supports both raw `0.1%` scale such as `200 = 20%` and `%` scale).
+   - **SolaX Modbus:** Choose **Auto-Detect** (prefers RAM-only Mode 1 Remote Control for zero EEPROM wear → Sofar HYD Passive Mode → Work Mode + Min SoC).
+   - **GoodWe Inverter (ET / EH / ES / EM / BT / BH):** Works zero-touch simultaneously with both the **built-in Home Assistant GoodWe integration** (Operation Mode `general` / `backup` / `eco_charge` / `eco_discharge` + `eco_mode_power` % scaling + `eco_mode_soc` written prior to charging) and the **experimental `mletenay/home-assistant-goodwe-inverter` EMS integration** (the same integration used under the hood by Predbat GoodWe EMS setups—exposing `select.*_ems_mode` + `number.*_ems_power_limit` in direct Watts, preferred automatically with zero custom HA scripts needed). When EMS Mode is active, GridIQ automatically keeps `inverter_operation_mode` in `general` to prevent clashes, picks daylight-safe (`charge_pv` / `buy_power`) vs. night (`charge_battery`) charging modes, prefers PV-safe `discharge_pv` / `sell_power` for export, and automatically converts GoodWe's inverted **`Depth of Discharge (on-grid)`** (`DoD = 100 - Min SoC`) across baseline capture, dispatch, manual overrides, and `Stop`/unload restores.
+   - **Generic Home Assistant Inverter:** Map any combination of Work Mode `select`, Minimum SoC `number`, Charge/Discharge Power Limit `number`s, Force Charge/Discharge `switch`es, and custom mode option keywords.
+
+![Inverter & BMS Configuration](images/setup-inverter-gx.png)
+
+- **LuxPower Local Modbus (`ant0nkr/luxpower-ha-integration`, `LuxPython_DEV` / `LuxPower-Advanced`, or local `eg4_web_monitor` — zero cloud):**
+  - Connects locally over your LAN (port `8000` WiFi dongle or RS485 Modbus bridge) as a single zero-touch **LuxPower — Local Modbus TCP (Zero-Touch, No Cloud)** option.
+  - Supports both signed and split unsigned Grid Import/Export and Battery Charge/Discharge sensors with zero template YAML, prioritizes CAN-bus **BMS Min Cell Temperature** (avoiding the constant `2 °C` dummy probe reading on unwired inverters), and automatically scales charge/discharge limits across `kW`, `W`, `%`, and `A`.
+  - Automatically opens Slot 1 (`00:00–23:59`, only writing when not already open) before enabling `AC Charge` or `Forced Discharge`, restores your original Slot 1 schedule on Stop/Safe-Park, and uses PV-safe Hold (`switches OFF + discharge limit = 0`) so rooftop solar keeps charging your battery. Works cleanly in `ant0nkr` Read-Only Mode during your 7-day Shadow Mode trial.
+- **SolarEdge Local Modbus (`WillCodeForCats/solaredge-modbus-multi` or `binsentsu/home-assistant-solaredge-modbus`, zero cloud):**
+  - Enable Modbus TCP (port `1502`) on your SolarEdge inverter locally via SetApp / Wi-Fi commissioning and reserve a static IP; do **not** use the rate-limited SolarEdge Cloud integration.
+  - GridIQ auto-discovers battery SoC/power, meter power (setting `Invert Grid Power Sign = ON` for SolarEdge's `+export / -import` meter), and storage control selects/limits — automatically compensating DC-coupled `i1_dc_power` (`PV = max(0, i1_dc_power + b1_dc_power)`) and deriving whole-home consumption with zero template YAML.
+  - Uses fail-safe `storage_command_mode` + 1-hour `storage_command_timeout` keepalive (keeping `storage_default_mode = Maximize Self Consumption` so the inverter automatically recovers if HA ever goes offline) and PV-safe `Charge from Solar Power Only` during Holds.
+- **Sigenergy SigenStor (`TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`):**
+  - Install **Sigenergy ESS** from Home Assistant Marketplace/HACS, enable Modbus TCP in the mySigen app (or via your installer), and reserve a static IP for the inverter.
+  - Leave `sigen` in **Read-Only Mode** during GridIQ's 7-day Shadow Mode trial. When ready to go live, disable Read-Only Mode in `sigen` options, enable the Remote EMS switch/select/limit entities in Home Assistant, and tick **Rediscover Inverter Entities** in GridIQ.
+  - GridIQ handles the Remote EMS enable handshake & transient `unavailable` settle window automatically, selects daylight PV-First vs. night Grid/ESS-First modes, filters Sigenergy's `0xFFFFFFFF` (`4,294,967.295 kW`) unset register sentinel, and freezes battery discharge via `ess_max_discharging_limit = 0 kW` (never setting `discharge_cut_off = 100%`, which triggers forced peak grid-charging on SigenStor firmware).
+
+### 2.2 Tariffs, Forecasts & Grid Flexibility
+- Enter your **UK Postcode** or select your **DNO Region** (`A–P`), pick your **Active Tariff Pairing**, and select any **Comparison Pairings** to evaluate side-by-side in the 48h DP simulator.
+- Optionally map **Account Import / Export Rate sensors**, **Standing Charge**, **Intelligent Dispatching**, and **Free Energy / Octoplus Power Up Calendar** entities for exact account pricing.
+- **Octopus Octoplus Auto-Discovery (Octopus Tariffs Only):**
+  - GridIQ automatically discovers BottlecapDave `v19.x` `calendar.*octoplus_power_up`, `calendar.*octoplus_power_down`, their companion `event.*_events` entities, and `sensor.*octoplus_points`.
+  - **Important BottlecapDave note:** In BottlecapDave `v19.x`, Octoplus calendar and event entities are often **disabled by default** in Home Assistant. Enable them under **Settings → Devices & Services → Octopus Energy → Entities** before running GridIQ auto-populate.
+  - On non-Octopus tariffs (EDF, E.ON, Custom, etc.), Octopus-specific fields and dashboard panels are automatically hidden so your UI stays clean and manufacturer-agnostic.
+- **Axle Energy VPP (Optional):** Toggle **Enable Axle Energy VPP** ON only if you participate in Axle VPP; provide your Axle API key or HA event entity and select **Self-Dispatch** (GridIQ drives the inverter directly) or **Events Only** (GridIQ yields inverter control to Axle during active windows and suppresses conflict alarms).
+- Choose **Solcast Today / Tomorrow** sensors and an optional polling schedule (`Disabled`, `30m`, `Hourly :30`, or daylight-only schedules).
+- If using a **Custom Tariff**, configure your recurring windows under **Off-Peak Tariff Periods**.
+
+![Off-Peak Tariff Periods](images/config-offpeak-periods.png)
+
+### 2.3 Heat Pump & Thermal Modeling (Optional)
+- **Control Backend:**
+  - **Vaillant (eBUSd / MQTT):** Direct eBUSd control with optional explicit readback entities (`Operating Mode`, `Room Setpoint`, `Flow Setpoint`, `Heating Curve`) so GridIQ never guesses pre-existing settings.
+  - **Generic Home Assistant Heat Pump:** Works with `myVAILLANT`, `MelCloud`, `Daikin`, `Nibe`, and standard HA `climate` / `water_heater` entities.
+  - **Autonomous / Monitor-Only:** Zero hardware writes—runs the 24h heat demand forecast, DHW model, and **HP Battery Quarantine** while your heat pump stays on its native controller.
+- **Heat Pump Model & COP Curve:** Pick your unit to load calibrated EN 14511 COP/EER specs (or select **Generic / Custom ASHP** to tune thermal capacity manually).
+- **Sensors:** Map Hourly Weather Forecast, Average Indoor Temp, Outdoor Temp, HP Electrical Power, optional Thermal Output Power (unlocks **Live Measured COP**), Flow Temp, Cylinder Temp, and Room Temperature sensors.
+
+### 2.4 EV Charging & Vehicles (Optional)
+- **EV Charger Backend:** **Victron EVCS**, **Generic Home Assistant EV Charger**, or **Advisory / Monitor-Only**.
+- **Victron EVCS Setup Tips (Important):**
+  - **Current Limit Entity:** Ensure **EV Charger Current Limit Entity** is mapped to your EVCS's live setpoint entity (e.g. `number.<name>_charge_current_setpoint` / `set_current`), **not** the static hardware ceiling (`max_charging_current`). GridIQ auto-discovery excludes `max_charging_current` automatically.
+  - **Disable Hardware AutoStart:** In **VictronConnect** or the **Victron EVCS web interface → Charging settings**, set **EV Charger autostart** to **Disabled**. This prevents the wallbox from briefly pulling full current (e.g. `22 kW`) on plug-in before Home Assistant can pause it outside off-peak or smart slots.
+- **Vehicles (Up to 2 + Guest):** Select **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Audi (Audi Connect — Zero-Touch)**, **Škoda (Official Škoda / MySkoda — Zero-Touch)**, or **Generic EV (Any Home Assistant Vehicle)**, choose **Supplier Smart-Managed** vs. **GridIQ Smart-Managed**, and map Plugged-In, Battery SoC, Location Tracker (geofence away-veto), per-vehicle Max Amps, and optional Wake/Refresh buttons.
+- **MINI / BMW CarData Notes:** BMW Group replaced the legacy ConnectedDrive polling API with **BMW CarData** (a live MQTT telemetry stream + 50-request/day REST fallback). GridIQ auto-discovers vehicle entities from Marketplace CarData integrations (**BavarianData** `bavariandata`, **BimmerData Streamline** `cardata` / `bmw_cardata`, plus legacy `bmw_connected_drive`) while automatically ignoring account-only hub devices (`stream_connection_status`, `api_quota`). Because CarData is strictly read-only, GridIQ disables vehicle wake commands (`supports_wake=False`), drives charging purely through your wallbox, and defaults the profile to `32 A` so `7.4 kW` single-phase MINIs are not throttled while `11 kW` 3-phase vehicles self-limit naturally.
+
+---
+
+- **Ohme EV Charger (`ohme` — Official Core HA Integration):** Zero-touch support for **Ohme Home Pro, Home, Go, and ePod**. Auto-discovers `sensor.*_power`, `sensor.*_status`, and `select.*_charge_mode`, starting/pausing GridIQ-managed sessions via `Max charge` / `Paused` while preserving `Smart charge` when a vehicle is set to **Supplier Smart-Managed** mode (e.g. Intelligent Octopus Go).
+
+## 3. Adding the Lovelace Dashboard Cards
+
+GridIQ automatically registers its three custom cards—no manual Lovelace resource entry is required. Add a Manual card to any dashboard:
+
+```yaml
+type: custom:gridiq-card
+title: GridIQ Energy
+```
+
+```yaml
+type: custom:gridiq-ev-card
+title: GridIQ EV
+```
+
+```yaml
+type: custom:gridiq-thermal-card
+title: GridIQ Thermal
+```
+
+---
+
+## 4. Understanding the Energy Controller (`custom:gridiq-card`)
+
+### 4.1 Live Tab
+Displays your live battery SoC bar, dynamic reserve floor, real-time PV/Grid/Home/Battery power flows, the **🧠 Brain** live status summary, today's live import spend, export rebate, and net electricity cost, plus **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**) protected by **two-step inline confirmation** (`Tap a mode to confirm`) so accidental taps never interrupt power.
+
+![GridIQ Live Overview](images/dashboard-overview.png)
+
+#### Shadow Mode (Read-Only Learning & Paper-Trading)
+GridIQ includes a selectable **Shadow Mode** (`switch.gridiq_shadow_mode`, also available in **Controls → Master Control**) that runs the entire 48h DP optimizer, Agenda, Smart Load Forecaster, Solcast Damping, and Battery Learner with **zero inverter writes**—showing an indigo **Shadow Mode** banner on the **Live** and **Agenda** tabs with a live preview of what GridIQ *would* command:
+- **Automatic 7-Day Onboarding Guard:** On brand-new installations with fewer than **7 completed days** of historical home usage (one full Mon–Sun week covering both Weekday and Weekend profiles), GridIQ automatically enforces Shadow Mode while it learns your home. Once Day 7 completes (or if you seed 7+ days via `gridiq.seed_models` / `gridiq.seed_load_profile`), GridIQ unlocks live control automatically.
+- **Go Live Early (2-Step Confirm):** Experienced users or migrators who want immediate hardware control before Day 7 can tap **Go Live Early** directly on the Live Shadow Mode banner and confirm.
+- **Safe Handback on Manual Shadow Mode:** Turning Shadow Mode ON manually from live control performs a clean one-shot restore of your saved inverter baseline before halting further writes.
+
+![GridIQ Shadow Mode Banner](images/shadow-mode.png)
+
+#### Timed Plan Overrides & Quick Presets (Live & Agenda Tabs)
+Below the **System Control Mode** buttons on the **Live** tab sits a collapsible **`Quick Plan Overrides (Timed)`** drawer. Every preset is stored in `.storage/gridiq_data` (`active_plan_override`) so it survives Home Assistant restarts, displays a live amber/cyan countdown banner with a one-tap **`Cancel Override`** button on both the **Live** and **Agenda** tabs, and automatically reverts to normal **`Auto`** optimization on expiry—without modifying any of your saved sliders or switches:
+
+| Preset | Temporary Behaviour | Default Duration (Editable) |
+|---|---|---|
+| **⛈️ Storm / Backup Prep** | Forces grid charge up to Target SoC (`100%` default), holds an elevated Backup Reserve Floor (`80%` default), and pauses voluntary battery export (`0 kW`). | `12h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **🏠 Guests / High-Load Day** | Multiplies residual household load forecast by **`1.25×` (+25%)** across the 48h DP solver, overnight planner, and dynamic reserve floor. | `Midnight (23:59)` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **✈️ Holiday / Away Mode** | Drops household load forecast to **`50%`**, shifts heat-pump targets by **`-4 °C`** (hard **`14 °C`** frost-protection floor), pauses DHW boosts, and keeps full export arbitrage active. | `3 Days` (`24h`, `3d`, `7d`, `14d`) |
+| **🛡️ Hold Battery (No Export)** | Temporarily blocks voluntary battery export (`0 kW`) while keeping solar self-consumption and normal off-peak charging intact. | `6h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+| **⚡ Timed Boost** | One-off timed grid **Charge to Target SoC** (export paused) or timed **Export down to Reserve Floor** (respecting EV export freeze & phase overload guards). | `2h` (`2h`, `6h`, `12h`, `Midnight`, `24h`) |
+
+![GridIQ Timed Plan Overrides & Quick Presets](images/plan-overrides.png)
+
+### 4.2 Agenda Tab
+Switches between **Today**, **Tomorrow**, and **48h** views:
+- **SoC & Export Trajectory Chart:** Plots planned vs. actual battery SoC and export power, with an auto-scaling right-hand kW axis matched to your configured **Max Battery Export Rate**.
+- **Daily Energy Pace:** Compares cumulative actual vs. forecast household load (tracked against today's active Weekday/Weekend smart forecast), solar PV, and heat pump usage through the day.
+- **Half-Hourly Action Table:** Click any row to inspect the exact tariff price, DP action (`📥` Charge, `📤` Export, `─` Hold), target SoC limit, and decision reason.
+- **Grid Flexibility Event Panel:** Displays active and upcoming Octoplus Power Up, Weekend Happy Hour, Power Down, and Axle VPP events with one-tap **Join** buttons, baseline-adjusted £ profitability estimates, and explicit **`0.0p Happy Hour (16 kWh cap)`** vs. **`0.0p Power Up (Uncapped)`** labels.
+
+![48h Cross-Day DP Foresight](images/dp-cross-day-foresight.png)
+
+![GridIQ Agenda Schedule](images/agenda-schedule.png)
+
+![Grid Flexibility & Octoplus Panel](images/flexibility-panel.png)
+
+### 4.3 Rates Tab — Rate Curve & Collapsible Accordions
+The **Rates** tab displays your active tariff pairing selector, DNO region badge, **Export / Import** and **Today / Tomorrow / 48h** toggles, 4 summary KPI tiles, and the **Rate Curve**, followed by two clean collapsible accordions:
+1. **`What-If Scenario Sandbox & Strategy Optimizer`:** Houses the **48h What-If Sandbox**, **Auto-Optimize KPI**, and **12-Month ROI** suite (detailed in **Section 5**).
+2. **`Half-Hourly Rate Schedule`:** Collapses the 48–96 half-hourly rate pills alongside the inline **Export**, **Peak Top-Up**, **Charge**, and **Source** legend under a live header summary pill (`48 slots · Best 23.05p @ 17:30`).
+
+![GridIQ Rates Comparison](images/rates-curve.png)
+
+#### Verified Savings & Daily Score Ledger (Rates Tab)
+Inside the **Rates** tab, expand **Verified Savings & Daily Score Ledger** to track GridIQ's verified real-world performance (`sensor.gridiq_yesterday_optimization_score` and `sensor.gridiq_verified_30d_savings`):
+- **Three SoC-Normalized Counterfactuals:** At `00:01` each night, GridIQ replays yesterday's exact actual household load, actual solar PV, and actual half-hourly rates across three baselines — **No Battery**, **Naive Self-Use Battery** (solar-only charge, zero arbitrage), and a **Perfect-Hindsight Oracle DP** — adjusting every scenario for start-vs-end battery SoC so carrying energy into tomorrow never skews the score.
+- **Dual Score & Regret Metric:** Shows both **Opportunity Capture % + Grade** (`A+`–`D`) and the exact **£ left on the table vs. Oracle** (with an automatic *"Why?"* tag highlighting *Spot On*, *Solar Forecast Miss*, *Unexpected Load Spike*, or *Manual / Timed Override*).
+- **Shadow Mode Potential:** Days completed in read-only **Shadow Mode** are tracked separately without distorting your Live averages, displaying estimated **Shadow Potential (+£X.XX)** so new users see real savings before unlocking live control.
+- **30-Day Verified Tariff Switch Watchdog:** Scores your real metered half-hourly import/export slots across your configured comparison tariffs and only flags a switch opportunity once **14+ live days** show **≥ £10/month** savings.
+
+![Verified Savings & Daily Score Ledger](images/savings-ledger.png)
+
+### 4.4 Solar Tab — 3-Tab Solar Damping & Option B 3D Sky Obstruction Map
+The **Solar** tab displays your hourly Solcast forecast, the **Solar Forecast Estimate** selector (**`Auto (Risk-Blended)`**, **`P10`**, **`P50`**, **`P90`**), and a unified 3-tab **Solar Damping & Sky Map** card:
+1. **`3D Sky Map` (Default Tab — Option B Azimuth × Elevation):**
+   - Drag-to-orbit **`Sun Azimuth (60° E → 180° S → 300° W)` × `Sun Elevation (0° → 65°)` → `Transmittance (0–100%)`** 3D mesh powered by Home Assistant's built-in `sun.sun` coordinates (with analytical solar-geometry fallback) and backed by a persistent 84-cell (`7 × 12`) `solar_sky_grid`.
+   - Seeds day-1 horizon obstructions from your existing 24-hour damping factors (clearing smoothly at higher spring/summer sun elevations), overlays **today's golden solar arc** with a glowing **live sun pin**, and transitions quads from dashed projected borders to solid white borders as real sun angles accumulate across seasons.
+   - Automatically feeds your learned horizon shading into the **12-Month Annual ROI Simulator**.
+2. **`Shading Profile` (2D):**
+   - Defaults to a smart **`Daylight`** zoom window (`first solar hour − 1h` to `last solar hour + 1h`) with a **`Daylight` / `24h`** toggle.
+   - Colour-codes sunlit hours by transmittance severity (**emerald/cyan** `≥ 95%`, **amber/gold** `60–94%`, **coral/red** `< 60%`), renders ghosted red shading-loss caps up to `100%`, overlays today's translucent **Solcast kW curve**, dims night hours, and marks the current hour with a dashed **`Now`** pin.
+3. **`Recent Changes` (2D):**
+   - Diverging percentage-point adjustment bars anchored flush to an explicit **`0%`** baseline with rounded `%` ticks and compact `+6.1%` / `-0.4%` labels from the latest tuning cycle.
+
+![GridIQ 3D Sky Obstruction Map](images/solar-damping.png)
+
+![GridIQ 2D Solar Shading Profile](images/solar-shading-profile.png)
+
+### 4.5 Controls Tab — Collapsible Accordions, Off-Peak Modes & Economics
+
+The **Controls** tab organizes **Master Control** at the top followed by collapsible accordions (`Hardware & Limits`, `Battery Health & Learning`, `Household Load Learning`, `Battery Economics`, `Grid Flexibility`, `Tariff Rate Source & Overrides`, and `System Actions & Adapter Health`), each displaying a live status pill even while collapsed.
+
+![GridIQ Collapsible Controls & Master Control](images/controls-accordions.png)
+
+![GridIQ Controls Tab](images/controls-tab.png)
+
+| Control | Location & Range / Default | What It Controls |
+|---|---|---|
+| **Off-Peak Charge Mode** | **Master Control** (`Gentle (Spread)`, `Just-In-Time (Late Start)`, `Full Rate (Immediate)`) | Mutually-exclusive off-peak strategy. **Gentle (Spread)** ramps smoothly across the window to hit target **5 minutes before off-peak ends** (including alongside active 22 kW EVs). **Just-In-Time (Late Start)** holds current SoC On-Grid and starts charging at the latest safe moment to finish 5 minutes before window end. **Full Rate** charges immediately. A 1-hour hold is reserved strictly for **100% balance targets** only. Free Energy / Power Up sessions and smart slots always charge immediately to `100%`. |
+| **Solar Forecast Estimate** | **Master Control** (`Auto (Risk-Blended)`, `P10`, `P50`, `P90`) | Selects the Solcast confidence band feeding the 48h DP simulator, overnight planner, and dynamic reserve floor. |
+| **Weekly 100% Balance** | **Master Control** (default `ON`) | Targets a Sunday off-peak `100%` cell-balance charge with a 1-hour absorption hold; automatically skipped if solar PV already reached `≥ 99.5%` within the past 6 days. |
+| **Off-Grid Idle Mode** | **Master Control** (only shown if inverter supports islanding) | Islands off-grid (`0 W` import) during idle periods when battery is healthy and phase load is below `7 kW`, automatically reconnecting 90 seconds before any scheduled charge/export slot. |
+| **Battery Size & End-of-Day Min SoC** | **Hardware & Limits** (`10–150 kWh` / `10–50%`, default `20%`) | Nominal pack capacity and hard reserve floor GridIQ protects at end of day and during exports. |
+| **Max Grid Charge SoC** | **Hardware & Limits** (`80–100%`, default `95%`) | Normal grid-charge ceiling. Free sessions, negative/plunge prices (`≤ 0p`), and Weekly 100% Balance unlock `100%` automatically. |
+| **Max Charge / Export Rate** | **Hardware & Limits** (`1–30 kW` / `0–30 kW`, `0.1 kW` export step) | Asymmetric AC charge and DNO export limits (`0.0 kW` disables voluntary battery export). |
+| **Free Energy Import Cap** | **Hardware & Limits** (`0–50 kWh`, `0.5 kWh` step) | Single shared grid import cap (house + EV combined) per hour for **Octopus Weekend Happy Hours** (e.g. `16.0 kWh/h`, scaling `2h → 32 kWh`) and generic free-energy calendars. **Automatically uncapped** during **Octopus Power Up** and **Axle VPP Import** sessions. Set to `0` for uncapped. |
+| **Battery Wear Cost** | **Battery Economics** (`0–25 p/kWh`, default `2.0 p`) | Cycle degradation cost factored into arbitrage break-even hurdles. |
+| **High-SoC Dwell Penalty** | **Battery Economics** (`0.00–1.00 p/kWh/h`, default `Off`) | Virtual hourly penalty for holding energy above `min(90%, Max Grid Charge SoC)`. Trims top-slice dwell early on flat spreads and delays discretionary charging; bypassed on Weekly 100% Balance and Power Up windows. Guide: `0.00` Off · `0.05–0.10p` LFP · `0.20–0.50p` NMC. |
+| **Inverter AC↔DC & Battery DC Eff.** | **Battery Economics** (`0.80–1.00` / `0.50–1.00`, defaults `0.96` / `0.92`) | Split efficiencies so DC-coupled solar avoids double AC conversion losses while AC grid arbitrage models two-way inverter losses (~84.8% AC-to-AC default). |
+| **Minimum Profit Margin** | **Battery Economics** (`0–50%`, default `10%`) | Extra spread hurdle required above break-even before cycling the battery for export arbitrage. |
+
+---
+
+## 5. What-If Sandbox, Daily Auto-Optimizer & 12-Month Annual ROI
+
+Inside **Rates → What-If Scenario Sandbox & Strategy Optimizer**, switch between three read-only planning modes without ever interrupting live dispatch:
+
+### 5.1 Mode 1 — 48h What-If Scenario Sandbox (`SANDBOX — READ-ONLY`)
+Runs completely in memory inside Home Assistant's executor thread with zero writes to live controls, storage, or hardware:
+- **One-Tap Presets:** `Reset to Live`, `Double Battery`, `No Export (0 kW)`, `Cold Snap (−5°C)`, `Cloudy Day (50% PV)`, `65p Spike Replay`, and `EV +40 kWh`.
+- **Three Parameter Sub-Tabs:**
+  - **`Strategy (Safe)`:** Off-Peak Charge Mode, Solar Forecast Estimate, End-of-Day Min SoC, Max Grid Charge SoC, High-SoC Dwell Penalty, Battery Wear Cost, Min Profit Margin, Load Forecast Scaling, Live Load Drift Cap, Peak Arbitrage Top-Up, Weekly 100% Balance, Smart Load Forecaster, and HP Battery Quarantine.
+  - **`Hardware & DNO` *(Hypothetical Only)*:** Battery Size, Max Charge Rate, Max Export Rate (DNO), Inverter AC↔DC Eff., Battery DC Eff., and Apply Learned Curves.
+  - **`Tariff & Weather` *(Stress Only)*:** Full-catalog Tariff Pairing selector, Hypothetical Free Session (`None` / `1h Happy Hour 16 kWh Cap` / `2h Power Up Uncapped`), Solar Yield Scale (`0–200%`), Outdoor Temp Shift (`−10 °C` to `+10 °C`), Overnight EV Charge (`0–80 kWh`), and `65p` Agile Export Spike toggle.
+- **Unified Output & Safe Apply:** Shows a plain-English **🧠 Brain** verdict (including Today + Tomorrow dates and whether tomorrow's rates are confirmed), 4 KPI tiles (**48h Net (Expected)**, **Cloudy-Day Risk (P10)**, **vs. No-Battery (48h)**, **Longevity (48h)** with hover tooltips), change chips, and a dual-overlay **48h SoC & Export Trajectory** chart. Clicking **Apply Strategy to Live** opens an inline confirmation explicitly listing every safe **`Setting: Old → New`** change alongside any **`Skipped hypothetical:`** overrides; a strict server-side allowlist (`SAFE_STRATEGY_META`) blocks physical hardware and DNO keys.
+
+![GridIQ 48h What-If Sandbox](images/whatif-sandbox.png)
+
+### 5.2 Mode 2 — Open-Loop Stress-Tested Daily Strategy Auto-Optimizer
+Evaluates Today + Tomorrow together (48 hours) to find the optimal safe daily strategy for your chosen risk/profit balance:
+- **2-Stage Coordinate-Descent Search:** Sweeps a 10-seed anchor portfolio followed by independent per-knob refinement across 6 safe tactical levers—**Max Grid Charge SoC** (`80–100%`), **End-of-Day Min SoC** (`10–30%`, strictly enforced `≥ 10%`), **Solar Forecast Estimate** (`P10` / `Auto` / `P50` / `P90`), **Off-Peak Charge Mode** (`Gentle` / `Just-In-Time` / `Full`), **Peak Arbitrage Top-Up** (`ON`/`OFF`), and **Minimum Profit Margin** (`0–20%`)—while displaying a live **`% complete`** progress pill (`3% → 98% → 100%`).
+- **Chemistry & Hardware Strictly Frozen:** Your physical/DNO limits and battery-chemistry degradation settings (`high_soc_dwell_penalty`, `battery_wear_cost`, inverter/DC efficiencies) are never modified by the optimizer.
+- **True Open-Loop P10 Cloud Stress Replay:** Freezes each candidate's committed 96-slot schedule and replays it open-loop (no hindsight re-charging) against both **Expected (`P50` solar + Smart Load)** and **Cloudy Stress (`P10` clouds + `+15%` load)** realities with terminal-SoC normalization.
+- **Controls & Automation:** Adjust **`Strategy Risk-Profit Appetite`** (`0% Protective` · `50% Balanced` · `100% Profit-First`) and optionally enable **`Daily Auto-Optimize (16:15)`** (default `OFF` — runs automatically at `16:15` after next-day dynamic rates publish, with `£0.08` anti-churn hysteresis and automatic skip if the dispatcher is paused). Uses the exact same unified **🧠 Brain** verdict, 4 KPI tiles, explicit **`Setting: Old → New`** confirmation, and **48h SoC & Export Trajectory** overlay as Mode 1.
+
+![GridIQ Auto-Optimize KPI](images/whatif-auto-optimize.png)
+
+### 5.3 Mode 3 — 12-Month Annual What-If & ROI Simulator
+Inherits your current **What-If Sandbox** hardware, tariff, and strategy overrides and projects a full trailing 12-month year with live **`% complete`** progress updates:
+- **Cached Historical Data (30-Day TTL):** Fetches hourly outdoor temperature, horizontal irradiance, and tilted irradiance from the free **Open-Meteo Archive** (`archive-api.open-meteo.com`, trailing ~5 days behind real time; falls back to deterministic latitude-aware climatology offline). For dynamic Agile pairings, fetches and caches paginated regional half-hourly rates from Octopus's Kraken API (`api.oegb-kraken.energy`), falling back cleanly to your current tariff shape if unavailable.
+- **Calibration & Physics Included:** Auto-calibrates effective PV kWp from stored Solcast/PV history, attenuates every hour through your **Option B 3D Sky Obstruction Map**, includes your calibrated **Heat Pump (HTC / $\gamma$ / EN 14511 COP) + daily DHW**, **Weekday/Weekend + HDD/CDD thermal residual load**, **Weekly EV Charge** (`0–250 kWh/wk`), and **seasonal battery cold-taper**.
+- **Sampling Speed:** Defaults to **Fast (`48` stratified sample days · ~4s)**—selecting Sunny, Typical, Cold, and Weekend days per month weighted to exact calendar length (`365.0` days)—or switch to **Full Year (`365` days · ~25s)** for an exact day-by-day replay.
+- **Four Energy-Conserving Counterfactuals:**
+  1. **No PV / No Battery** *(unmanaged EV priced at peak-average import rate + standing charges)*.
+  2. **PV Only** *(direct solar self-consumption + spill export, zero battery)*.
+  3. **PV + Battery (Standard Timer)** *(2-day periodic steady-state off-peak timer charging with zero export arbitrage or solar-void avoidance, so leftover SoC carries over cleanly between days without phantom refill overbilling)*.
+  4. **PV + Battery + GridIQ** *(full DP optimizer starting strictly at `floor_kwh` with Day-1 $\Delta\text{SoC}$ terminal-value normalization)*.
+- **True Solar Self-Consumption (`SC%`) & Self-Sufficiency (`SS%`):** Tracks direct solar served to load plus solar stored into battery headroom per slot, decoupling grid-to-grid arbitrage exports from solar self-consumption so `SC%` and `SS%` stay accurate even on heavy Agile Outgoing days.
+- **Interactive Visualizations & Saved Runs:**
+  - **`2D Monthly`:** Switch across **Bills (£)**, **Energy (kWh)**, **£/h**, **Surplus (kW)**, and **SoC%** monthly bar views.
+  - **`3D Terrain`:** Drag-to-orbit **`Month (Jan → Dec)` × `Hour (00:00 → 23:00)`** mesh for **£/h**, **Surplus**, and **SoC%**.
+  - **`Payback & Streams`:** Annual savings split into **Solar Self-Consumption**, **Off-Peak & HP/DHW Shift**, **EV Smart Charging**, and **Peak Export Arbitrage**, plus the 15-year cumulative cashflow curve (starting at Year 0 `-System Cost`, up to `£60,000`, coral below `£0`, emerald above `£0`, golden break-even pin, and translucent vertical **Annual Saving `£/yr` bars** plotted against a right-hand axis so yearly returns vs. degradation are immediately visible).
+  - **Saved Run Comparison:** Pin up to **5 labeled annual runs** in persistent storage to compare hardware or tariff upgrades side-by-side.
+- **Optional 1-Click Annual Sweeps:**
+  - **`4-Season Playbook`:** Runs open-loop P10 optimization on Winter, Spring, Summer, and Autumn anchor days to generate a seasonal rulebook, quarterly uplift estimate, and two-step **`Apply <Current Season> Strategy to Live`** confirmation.
+  - **`Tariff Tournament & Sizing`:** Ranks up to 6 regional UK tariff pairings against your exact home profile, sweeps **Battery Sizing Sweet-Spots** (`0.5×`, `1.0×`, `1.5×`, `2.0×` with marginal `£/kWh/yr` return), and evaluates **DNO Export Limits** (`3.68 kW` G98 vs. your current limit vs. `15 kW` / `30 kW` G99).
+
+![GridIQ 12-Month Annual ROI — 2D Monthly](images/annual-roi-2d.png)
+
+![GridIQ 12-Month Annual ROI — 3D Terrain](images/annual-roi-3d.png)
+
+![GridIQ Payback & 4-Season Strategy Playbook](images/annual-payback-playbook-seasonal.png)
+
+![GridIQ UK Tariff Tournament & Hardware Sizing](images/annual-payback-playbook-tariff-tournament.png)
+
+### 5.4 Multi-Year Battery & Solar Panel Fade, Reality Band & Payback Assumptions
+Because 15-year financial projections are sensitive to underlying assumptions, GridIQ models both battery and solar PV degradation transparently—weighted by your **actual simulated value-stream split** rather than assuming zero fade:
+
+| Parameter / Formula | LFP Profile *(default when `High-SoC Dwell Penalty < 0.18 p/kWh/h`)* | NMC Profile *(selected when `High-SoC Dwell Penalty ≥ 0.18 p/kWh/h`)* | Notes |
+|---|---|---|---|
+| **Base Calendar Fade (`cal_fade`)** | `0.80% / yr` (`0.008`) | `1.40% / yr` (`0.014`) | Annual baseline SEI / calendar ageing. |
+| **Cycle Fade (`cyc_fade`)** | `0.0035% / cycle` (`0.000035`) | `0.0090% / cycle` (`0.00009`) | Multiplied by simulated annual Equivalent Full Cycles (`cycles_yr`). |
+| **High-SoC Dwell Multiplier** | `1 + min(0.5, (dwell_hrs / 8760) × 0.4)` | `1 + min(0.5, (dwell_hrs / 8760) × 1.2)` | Reflects accelerated calendar ageing from sitting above `90%` SoC. |
+| **Combined Battery Fade (`annual_fade`)** | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | `min(4.5%, cal_fade × dwell_mult + cycles_yr × cyc_fade)` | Capped at `4.5%/yr`; battery State of Health (`SoH`) floored at `65.0%`. |
+| **Solar Panel Fade (`solar_fade_pct`)** | User slider (`0.0%–1.5%/yr`, default `0.5%/yr`) | User slider (`0.0%–1.5%/yr`, default `0.5%/yr`) | Applied to the simulated solar self-consumption share (`pv_soh` floored at `70.0%`; `92.5%` at Year 15 under `0.5%/yr`). |
+| **Value-Stream Degradation Weighting** | `ev_share + solar_share × pv_soh(y) + batt_share × batt_soh(y)` | `ev_share + solar_share × pv_soh(y) + batt_share × batt_soh(y)` | Battery shift & arbitrage scale with `batt_soh`, solar self-consumption scales with `pv_soh`, and EV off-peak tariff savings stay non-degrading. |
+| **Electricity Price Inflation** | User slider (`0%–10%/yr`, default `3.0%/yr`) | User slider (`0%–10%/yr`, default `3.0%/yr`) | Compounds savings annually by `(1 + inflation)^(y - 1)`. Setting to `0.0%` shows returns in real (today's-money) pounds. |
+| **Reality Band (Forecast Haircut)** | User slider (`0%–20%`, default `8%`) | User slider (`0%–20%`, default `8%`) | Applies a conservative forecast-surprise haircut (`2 × haircut%` off GridIQ's bonus vs. Standard Timer) because annual replays have perfect hindsight of weather and Agile prices. |
+
+> **Calibration Reference & Important Exclusions:**
+> - **Worked Example (`£12,000` system, `£2,000/yr` Year-1 savings, `260 cycles/yr`, `1,200 hrs/yr` above 90% SoC, `3.0%/yr` inflation, `0.5%/yr` solar fade across a 25% solar / 65% battery / 10% EV split):** Under LFP constants (`0.008` calendar + `0.000035`/cycle), battery fade is **`1.75%/yr`**, yielding **`82.5%` Year-10 Battery SoH**, **`92.5%` Year-15 PV output**, and **`5.8 years` payback** (`£21,410` 15-year nominal net, vs. `£21,784` with `0.0%` solar fade). Under NMC constants (`0.014` calendar + `0.00009`/cycle), higher wear produces **`3.97%/yr` fade**, hitting the **`65.0%` SoH floor** by Year 10 with **`6.0 years` payback**. *(Early pre-release constants of `0.009` + `0.000075`/cycle overstated LFP wear at `71.0%` Year-10 SoH and were recalibrated to match published LFP field longevity.)*
+> - **Nominal (Undiscounted) Cashflow:** The 15-year cumulative net figure is **nominal (undiscounted)** and does **not** include capital discount rates, financing interest, or mid-life inverter replacement costs (typically Year 10–15). Treat it as a structured comparison tool rather than formal financial advice.
+
+---
+
+## 6. Grid Flexibility, VPP & Smart Event Alerts (Octoplus, EDF Power Perks & Axle Energy)
+
+Under **Controls → Grid Flexibility** (and the **Agenda** event strip):
+
+- **Automatic Happy Hour vs. Power Up Handling:**
+  - **Octopus Weekend Happy Hour** (`WEEKEND_HAPPY_HOUR`, calendar title hints, or Sat/Sun joined sessions with `code: null`): Credits all import up to `16 kWh/h` with no baseline deduction. GridIQ paces your battery + EV combined import to stay cleanly under your **Free Energy Import Cap** (scaling automatically for consecutive multi-hour bookings).
+  - **Octopus Power Up (`TURN_UP`):** Credits extra import above your baseline with Octopoints. GridIQ automatically bypasses the `16 kWh` Happy Hour cap and charges battery + EV uncapped to `100%`.
+- **Octopus Rolling Baseline Ledger:** GridIQ records your actual 48 half-hour metered grid import/export slots on non-event days (tracking the last **10 weekdays** and **4 weekend days**) so every upcoming Power Down and Power Up event shows realistic baseline-adjusted net shift kWh, estimated £ reward, and **Happy Hour token eligibility** (`≥ 0.1 kWh` net shift on weekday Power Downs).
+- **Auto-Join & Manual Opt-In:** Toggle **Auto-Join Octoplus Events** ON to enroll automatically in eligible sessions (skipping 0-point events), or leave it OFF to review baseline profitability first and tap **Join** directly on the Agenda card.
+- **EDF Energy Power Perks (`edfenergy_uk`):** Free electricity sessions published via `stevekirtley/HomeAssistant-EDFEnergy` appear automatically inside the Agenda tab's **Grid Flexibility (EDF Power Perks)** panel and trigger uncapped `0.0p` charging in the 48h DP optimizer and dispatcher.
+- **Opt-In Selective Mobile & HA Event Reminders:** Disabled by default so GridIQ never spams phones or tablets uninvited. To turn them on, open **Configure → Tariffs & Forecasts**, toggle **Enable Grid Flexibility Event Notifications** ON, submit, and pick only the exact Companion App phone(s)/tablet(s), HA `2026.5+` Notify entities/groups, or built-in HA Notifications Panel you want alerted (plus your preferred lead time). You can also mute/unmute quickly anytime with `switch.gridiq_flex_event_notifications` or turn the toggle back OFF in Configure:
+  1. **Early Heads-Up:** Sent once when a new Power Up, EDF Power Perks, Power Down, or Axle VPP session is discovered (held until `07:00` during `22:30–07:00` quiet hours unless starting within 2 hours) so you can plan laundry/dishwasher runs.
+  2. **Pre-Event Reminder (`T − 30 min` default):** Replaces the earlier heads-up notification using the same mobile `tag` (no lock-screen clutter) with tailored appliance advice (run heavy loads for Power Up / Power Perks; hold off ovens/dryers during Power Down / VPP export). Use **Test Alert** inside the Agenda tab's Grid Flexibility drawer to verify delivery immediately.
+- **Axle Energy VPP:** When enabled in Configure, polls Axle every 10 minutes (plus optional HA event fallback). In **Events Only** mode, GridIQ yields inverter control during active Axle windows and mutes conflict alarms.
+
+---
+
+## 7. Smart Household Load Learning & 3D Load Surface
+
+Under **Controls → Household Load Learning**, GridIQ models your **residual household base load**—after automatically subtracting EV charging, heat pump demand, and solar immersion diverter power—so every planning engine (`simulator`, `overnight_planner`, `dispatcher`, and `annual_simulator`) forecasts accurately across weekdays, weekends, holidays, and weather swings without double-counting:
+
+![GridIQ 3D Household Load Surface](images/load-learning-3d.png)
+
+- **35-Day Weekday / Weekend Split:** Maintains 35 rolling days of hourly residual load, outdoor temperature, and day type with a **14-day exponential recency half-life** and **symmetric outlier rejection** (trimming both away-from-home days and single-day dinner-party spikes).
+- **Automatic Bank Holiday Detection:** If you install Home Assistant's built-in **Workday** integration (with a `days_offset: 0` sensor for today and optionally `days_offset: 1` for tomorrow), GridIQ automatically maps non-working weekdays onto your **Weekend** profile with no extra configuration.
+- **Residual HDD/CDD Thermal Scaling:** Fits constrained piecewise Heating (`< 15.5 °C`) and Cooling (`> 22.0 °C`) slopes per time-of-day band (**Overnight**, **Daytime**, **Evening**). Automatically gates to `Flat` when temperature span or correlation is weak—so heat-pump homes never double-count space heating while homes with secondary electric heating or AC automatically adapt.
+- **Bounded Live Intraday Drift:** Once `≥ 3` hours of today have completed, compares actual vs. expected load and applies a bounded multiplier (clamped to `±Live Load Drift Cap`) that linearly decays back to `1.00×` over 8 hours without distorting tomorrow's forecast.
+- **Interactive 3D Load Surface & 2D Curves:**
+  - **3D Surface (`Hour 00–23` × `Outdoor Temp <0° → ≥20°C` → `Load kW`):** Drag the mesh to orbit, switch between **Weekday** and **Weekend** surfaces, or click **Reset**. Solid white borders denote observed `(temp, hour)` quads; dashed borders denote thermally extrapolated cells; the glowing amber pin marks your current hour, outdoor temperature, and predicted kW.
+  - **2D Curves:** Overlays **Weekday** (cyan), **Weekend** (violet), **Today's Active Forecast** (amber dashed), and **Today's Actuals** (green hourly bars).
+- **Controls Inside the Accordion:**
+  - **Smart Load Forecaster** (Switch, default `ON` — switch OFF for preview / read-only mode using the legacy flat rolling average).
+  - **Load Forecast Scaling** (`80%–130%`, step `5%`, default `100%` — apply a manual buffer or away-mode reduction without altering learned history).
+  - **Live Load Drift Cap** (`0%–40%`, step `5%`, default `25%` — set to `0%` to disable intraday drift).
+
+![GridIQ 2D Household Load Curves](images/load-learning-2d.png)
+
+---
+
+## 8. Battery Health, 7×6 Rate Curves & Pack Thermal Learner
+
+Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles for **Learned Usable Capacity**, **Learned Round-Trip Efficiency**, and the **Apply Learned Battery Stats** toggle (off = preview / read-only; on = feeds learned capacity, split efficiencies, and 7×6 curves into the planner and 48h DP solver), followed by the **Battery Learning Logbook & 3D Rate Curves** drawer:
+
+![GridIQ 3D Battery Rate Surface](images/battery-learning-3d.png)
+
+### 8.1 Rate Surface (3D Mesh & 2D Heatmap)
+- **7 SoC × 6 Temp Grid:** Captures both high-SoC absorption taper (`85–90%`, `90–95%`, `95–100%`) and cold-temperature BMS throttling (`<0 °C` LFP charge cutoff through `≥20 °C`).
+- **Interactive Controls:** Switch between **Charge Curve** and **Discharge Curve**, toggle **3D Surface** (drag to orbit, click **Reset**) vs. **2D Heatmap** (exact kW values and sample counts per cell).
+- **Bias-Free Learning:** Throttled gentle off-peak charging never drags down your learned charge ceiling. If BMS CCL/DCL limits are mapped, GridIQ records true BMS limits continuously (even while idle, including `0 A` freeze cutoffs).
+
+![GridIQ 2D Rate Heatmap & Thermal Model](images/battery-learning-heatmap.png)
+
+### 8.2 Thermal Model, Capacity & RTE Tabs
+- **Thermal Model:** Passively fits enclosure coupling ($c_0, c_{\text{out}}$), cooling time constant ($\tau_{\text{batt}}$), and Joule self-heating ($k_{\text{heat}}$, active after `≥ 3` confirmed runs at `0.85×` conservative scaling) for conditional **2-pass winter DP refinement**.
+- **Capacity & RTE Logbooks:** Record contiguous `≥ 25%` SoC capacity runs (rejecting `±15%` outliers) and closed-loop `≥ 25%` RTE cycles decomposed into **AC RTE %**, **Battery DC RTE %**, and **Inverter Leg Efficiency %**.
+
+---
+
+## 9. Thermal & Heat Pump Card (`custom:gridiq-thermal-card`)
+
+- **Overview Tab:** Live (or modelled) indoor & outdoor temperatures, today's predicted off-peak vs. peak HP kWh, DHW optimization strategy and quick Boost button, live electrical power / **Live Measured COP**, and room temperature pills.
+- **Tuning Tab:** 24h indoor/outdoor/flow temperature and kWh/COP charts, MPC master switch, HP Battery Quarantine toggle, Heat Pump datasheet selector, target temperatures, weather-compensation heating curve, and DHW scheduling.
+- **Calibration Tab:** Live Envelope Loss (HTC), Thermal Mass & Tau, Passive Solar Gain ($\gamma$), **Prediction Fidelity** sensor badges, Solar Gain Calibrator controls, Active Commissioning Tests (Decay / Step / Emitter, automatically disabled in Monitor-Only mode), and calibration run history.
+
+![GridIQ Thermal Card](images/thermal-card.png)
+
+---
+
+## 10. EV Charging Card (`custom:gridiq-ev-card`)
+
+- **Modes:** **Auto** (follows supplier smart slots, Free Energy / Power Up sessions, or off-peak windows), **Solar Excess** (modulates current from solar surplus once house battery exceeds your buffer SoC), **Boost Now**, and **Hold / Stop**.
+- **Safety & Coordination Guards:**
+  - Automatically freezes house battery grid export while an EV is actively charging (`≥ 0.5 kW`), while still allowing **Gentle Off-Peak Charging** on the home battery alongside active 3-phase EVs (ratcheting `ESS Min SoC` safely below live SoC and re-syncing within 15 seconds on `≥ 1.5 kW` EV power steps).
+  - Enforces the shared **Free Energy Import Cap** (managed from the single slider in **GridIQ → Controls → Hardware & Limits**) during capped Weekend Happy Hours and displays a live **`Shared Free Energy Cap Reached`** banner when paused, while staying uncapped during Octopus Power Up sessions.
+  - Immediately invokes the EV controller whenever the charger switch flips ON or EV power rises above `0.5 kW`, cutting off unauthorized hardware auto-starts outside approved windows.
+  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling.
+
+![GridIQ EV Card Live](images/ev-card-live.png)
+
+![GridIQ EV Fleet & Geofence](images/ev-card-fleet.png)
+
+---
+
+## 10b. Guided 2-Minute Hardware Commissioning Test & Charge-Only Mode
+
+- **Hardware Compatibility & Expected Tests:** See **[Hardware Setup, Capabilities & Quirks Guide](HARDWARE_GUIDE.md)** for the full per-brand capability & Commissioning test matrix (e.g. why Off-Grid Islanding only appears on Victron or Current Modulation is omitted on Ohme).
+- **Separate `Test Inverter` & `Test EV Charger` Runners:** Available right on the **Shadow Mode banner**, under **Controls → Master Control**, and on **`custom:gridiq-ev-card`**. Each runner builds its checklist dynamically from your adapter's capabilities (e.g. omitting Off-Grid Islanding on GoodWe/Sigenergy and omitting Current Modulation on Ohme).
+- **Fail-Fast Safety & Measured Plain-English Evidence:** Every step records before/after live watt deltas (auto-clamped `1.5 kW` pulse, up to `25s` settle with early instant-pass) and immediately restores your pre-test baseline on any failure or after a 45-second backend watchdog. Failed steps halt immediately with a plain-English diagnosis (*e.g. inverted battery sign or Read-Only mode*) and offer **`Stop & Fix`**, **`Retry Step`**, or **`Override & Continue`**.
+- **Persistent Ticked Scorecard & Drift Awareness:** Completed scorecards persist in `.storage/gridiq_data` and automatically show **`Hardware Changed — Re-Test Recommended`** if you later change adapters or remap control entities.
+- **Charge-Only Mode (`select.gridiq_control_scope`):** Switch between **`Full Control (Charge & Export)`** and **`Charge-Only (No Forced Export)`** anytime (or use the one-tap **Go Live in Charge-Only Mode** bridge on the scorecard). Charge-Only zeroes forced export inside the 48h DP optimizer, scales down overnight charging to household/heat-pump demand only, and enforces a hard dispatcher invariant downgrading any `FORCE_EXPORT` intent to `SELF_USE`.
+
+![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
+
+---
+
+## 11. Safety Invariants, Persistence & Baseline Protection
+
+GridIQ is engineered so it never leaves your hardware or settings in an unexpected state:
+
+1. **Read-Before-Write Minimum SoC:** GridIQ will not write Minimum SoC to any inverter until your pre-existing reserve has been read and saved. Your original reserve is never silently lowered below its pre-GridIQ value unless you explicitly adjust **End-of-Day Min SoC**.
+2. **Two-Step Inline Confirmation:** Switching **System Control Mode** (`Auto` / `Charge` / `Export` / `Stop`), applying direct **Hardware Overrides** (`Inverter Grid Mode`, `Battery Min SoC`), or promoting What-If / Playbook strategies requires a second confirmation tap to prevent accidental changes.
+3. **Server-Side What-If Allowlist:** Promoting settings from What-If Sandbox, Auto-Optimize KPI, or 4-Season Playbook passes through `SAFE_STRATEGY_META`, physically blocking hardware capacity, charge/export rate, DNO, and tariff-swap overrides from ever reaching live controls.
+4. **Crash-Proof Control Persistence:** All dashboard switches, sliders, and dropdowns persist directly to `.storage/gridiq_data` (`persisted_controls`) on every change and restore from there first—protecting your configuration even if an integration setup error temporarily marks entities `unavailable`.
+5. **Stop, Reload & Removal Protection:** Switching to **Stop** (or applying a manual grid-relay override) hands control back, restores only fields GridIQ actually modified, and clears the saved baseline. Manual settings you apply while stopped (such as an 80% storm-prep reserve or VE.Bus Off) survive restarts, reloads, and removal untouched.
+6. **Unavailable Telemetry Guards & Cold-Start Sync:** If `battery_soc` is `unknown` or `unavailable`, the dispatcher skips execution with zero inverter writes and triggers a one-shot cold-start refresh the moment a valid SoC arrives.
+7. **Verified Heat Pump Restores:** Both Vaillant eBUSd and Generic HA heat pump adapters verify target availability and readback values after restoring from MPC or calibration tests, retrying every 60 seconds until confirmed.
+8. **Adapter Health & 24h Conflict Monitor:** Every card includes a collapsible **Adapter Health** log flagging unexpected external writes or unverified hardware commands with one-click **Re-Apply** and **Dismiss**.
+
+![Adapter Conflict Banner & 24h Log](images/adapter-conflict-banner.png)
+
+---
+
+## 12. Actions / Services
+
+### Standard Services
+| Service | Description |
+|---|---|
+| `gridiq.dispatch_now` | Immediately run the real-time battery & inverter dispatcher. |
+| `gridiq.calculate_overnight_target` | Recalculate the upcoming off-peak target SoC and tapered charge hours. |
+| `gridiq.run_tariff_simulation` | Re-run the 48-hour multi-tariff DP simulation (supports optional test export rate overrides when dispatcher is paused). |
+| `gridiq.refresh_tariffs` | Force-fetch regional Kraken rates and optional Agile forecasts, then re-simulate. |
+| `gridiq.tune_solcast` | Recalculate adaptive hourly Solcast solar damping multipliers and update the Option B 3D sky grid. |
+| `gridiq.predict_heatpump_load` | Refresh the 24-hour heat pump demand & COP forecast. |
+| `gridiq.optimize_dhw` / `gridiq.boost_dhw` | Recalculate daily DHW schedule or trigger an immediate DHW cylinder boost. |
+| `gridiq.run_ev_controller` / `gridiq.refresh_ev_vehicles` | Run EV charging control or trigger vehicle wake/poll buttons. |
+| `gridiq.set_plan_override` | Activate an auto-expiring Timed Plan Override (`storm_prep`, `guests_high_load`, `holiday_away`, `hold_no_export`, or `timed_boost`) with optional duration, target/reserve SoC, load scale, or note. |
+| `gridiq.clear_plan_override` | Cancel any active Timed Plan Override and immediately resume normal `Auto` planning and dispatch. |
+
+### Admin-Only Seeding Services
+Restricted to Home Assistant administrators with strict input validation:
+- `gridiq.seed_models` — Seed starting solar damping factors, 24-hour household load profile, thermal Tau, solar gain coefficient, or design HTC.
+- `gridiq.seed_load_profile` — Seed a 24-hour baseline household load profile.
+- `gridiq.seed_calibration_history` — Import historical Decay (Tau) or Solar Gain calibration runs.
+
+---
+
+## 13. Troubleshooting
+
+- **EV briefly pulls full power when plugged in outside off-peak (Victron EVCS):** Disable **EV Charger autostart** in **VictronConnect** or the **Victron EVCS web UI → Charging settings**. GridIQ also immediately cuts off unexpected power starts, and keeping hardware `AutoStart` disabled eliminates even a 1–2 second surge.
+- **EV card shows `Limit: 32A` while the car charges at lower amps (Victron EVCS):** Open **Configure → EV Charging** and verify **EV Charger Current Limit Entity** points to the live setpoint entity (`number.*_charge_current_setpoint` / `set_current`) rather than the static `max_charging_current` entity.
+- **Octopus Power Up / Power Down events don't appear:** Ensure BottlecapDave Octopus Energy `v19.x` `calendar.*octoplus_power_up`, `calendar.*octoplus_power_down`, and `event.*_events` entities are enabled in Home Assistant (they ship disabled by default), then re-run **Configure → Tariffs & Forecasts** with auto-populate enabled.
+- **Household Load Learning says `Flat (HP Sep.)` or `Learning…`:** Residual thermal scaling requires `≥ 18` logged temperature hours spanning `≥ 3.5 °C` and a meaningful correlation (`r ≥ 0.25`). If your heat pump is metered separately, a `Flat (HP Sep.)` reading is healthy—it confirms zero double-counting.
+- **3D Sky Map, 3D Load Surface, or 3D Rate Surface shows dashed borders:** Dashed quads indicate seeded/extrapolated curves; solid white borders appear automatically as real observations accumulate in each `(Azimuth, Elevation)`, `(Temp, Hour)`, or `(Temp, SoC)` cell.
+- **12-Month ROI shows `seasonal fallback` instead of `Open-Meteo archive`:** Indicates Open-Meteo was temporarily unreachable from your Home Assistant host during the fetch. Tap **↻ Refresh Archive** inside the **12-Month ROI** tab once connectivity returns to populate and cache 30 days of live local archive weather.
+- **MINI / BMW CarData vehicle shows no wake button or does not auto-discover:** BMW CarData is strictly read-only, so GridIQ hides the wake button automatically and controls charging through your wallbox. Ensure you have installed **BavarianData** (`bavariandata`) or **BimmerData Streamline** (`cardata`) from Marketplace, that the vehicle device (not just the CarData account status hub) has created its battery/charging sensors, and then re-run **Configure → EV Charging** with rediscovery enabled.
+- **Running the automated test suite locally:**
+  ```bash
+  pytest tests/test_hardware_safety.py
+  ```
+
+---
+
+## 13b. Connecting GridIQ to Home Assistant's Built-In Energy Dashboard
+
+GridIQ exposes restart-proof, brand-agnostic `kWh` (`state_class: total_increasing`) and normalized `kW` sensors for every section of **Settings → Dashboards → Energy** — eliminating the need for manual YAML `platform: integration` Riemann sum helpers or polarity-inverting templates:
+
+| HA Energy Dashboard Section | Field | GridIQ Entity | Sign / Tracking Setting |
+|---|---|---|---|
+| **Electricity Grid** | Energy imported from grid | `Daily Grid Import Energy` (`sensor.gridiq_daily_grid_import`) | — |
+| **Electricity Grid** | Energy exported to grid | `Daily Grid Export Energy` (`sensor.gridiq_daily_grid_export`) | — |
+| **Electricity Grid** | Type of power measurement | `Total Grid Power` (`sensor.gridiq_total_grid_power`) | **Standard** (`+` import / `-` export) |
+| **Electricity Grid** | Cost tracking | `Active Import Rate` (`sensor.gridiq_active_import_rate`) | **Use an entity with current price** (`£/kWh`) |
+| **Electricity Grid** | Export compensation | `Active Export Rate` (`sensor.gridiq_active_export_rate`) | **Use an entity with current price** (`£/kWh`) |
+| **Solar Panels** | Solar production energy | `Daily Solar PV Energy` (`sensor.gridiq_daily_solar_pv`) | — |
+| **Solar Panels** | Solar power (optional) | `Solar PV Power` (`sensor.gridiq_solar_pv_power`) | Standard (`≥ 0 kW`) |
+| **Home Battery Storage** | Energy going into battery | `Daily Battery Charge Energy` (`sensor.gridiq_daily_battery_charge`) | — |
+| **Home Battery Storage** | Energy coming out of battery | `Daily Battery Discharge Energy` (`sensor.gridiq_daily_battery_discharge`) | — |
+| **Home Battery Storage** | Type of power measurement | `Battery Power` (`sensor.gridiq_battery_power`) | **Standard** (`+` discharging / `-` charging — auto-normalized for all inverter brands!) |
+| **Home Consumption** *(optional)* | Whole-home meter | `Daily Home Consumption Energy` (`sensor.gridiq_daily_home_consumption`) + `Total Home Demand Power` | Standard |
+
+> **History Tip:** If your Energy Dashboard already points to older `daily_*` Utility Meter helpers, repointing each helper's `source` rather than replacing the entity ID inside **Settings → Dashboards → Energy** preserves all historical bars seamlessly.
+
+![Home Assistant Energy Dashboard Setup](images/ha-energy-dashboard-config.png)
+
+---
+
+## 14. Community, Support & Hardware Requests
+
+- **Questions & Setup Help:** Post in [GitHub Discussions — Q&A](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a).
+- **New Inverter / EV / Charger / Heat Pump Support:** Submit your model and Home Assistant entity list via [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support).
+- **Feature Ideas:** Discuss and upvote ideas in [GitHub Discussions — Ideas](https://github.com/CTRDevelopments/gridiq/discussions/categories/ideas).
+- **Bug Reports:** Open a structured report on [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues/new/choose).
