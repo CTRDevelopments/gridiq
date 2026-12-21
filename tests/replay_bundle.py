@@ -1,8 +1,13 @@
 """Unshipped developer tool for deterministic local replay of GridIQ Diagnostics / Debug Bundles.
 
 Lives strictly in tests/ (never packaged or installed into user Home Assistant configs).
+Supports both:
+  - GridIQ in-card "Download Debug Bundle" JSON files
+  - Home Assistant native "Download diagnostics" JSON files (auto-unwraps top-level "data")
+
 Usage:
-    python -m tests.replay_bundle path/to/gridiq-diagnostics-v0.8.0-beta.39.json
+    python -m tests.replay_bundle path/to/gridiq-diagnostics.json
+    python -m tests.replay_bundle --sample
 """
 from __future__ import annotations
 
@@ -26,8 +31,18 @@ from conftest import FakeHass  # noqa: E402
 
 from homeassistant.config_entries import ConfigEntry  # noqa: E402
 
+from custom_components.gridiq.const import (  # noqa: E402
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_GRID_POWER,
+    CONF_HOME_POWER,
+    CONF_PV_POWER,
+)
 from custom_components.gridiq.coordinator import GridIQCoordinator  # noqa: E402
-from custom_components.gridiq.diagnostics import run_health_checks  # noqa: E402
+from custom_components.gridiq.diagnostics import (  # noqa: E402
+    build_diagnostics_bundle,
+    run_health_checks,
+)
 from custom_components.gridiq.storage import GridIQStorage  # noqa: E402
 
 
@@ -43,18 +58,66 @@ class ReplayReport:
     replayed_reason_code: str
     service_calls: list[dict[str, Any]] = field(default_factory=list)
     health_checks: dict[str, Any] = field(default_factory=dict)
+    unwrapped_ha_envelope: bool = False
 
 
 def load_bundle(path_or_dict: str | Path | dict[str, Any]) -> dict[str, Any]:
-    """Load a GridIQ diagnostics JSON bundle from a file path or in-memory dict."""
+    """Load a GridIQ diagnostics JSON bundle, automatically unwrapping HA's native 'data' envelope."""
     if isinstance(path_or_dict, dict):
         data = path_or_dict
     else:
         raw = Path(path_or_dict).read_text(encoding="utf-8")
         data = json.loads(raw)
-    if not isinstance(data, dict) or "schema_version" not in data:
-        raise ValueError("Invalid GridIQ diagnostics bundle: missing 'schema_version'")
+
+    if not isinstance(data, dict):
+        raise ValueError("Invalid GridIQ diagnostics bundle: top-level JSON must be an object")
+
+    # Home Assistant's native "Download diagnostics" wraps our payload under top-level "data"
+    if (
+        "schema_version" not in data
+        and isinstance(data.get("data"), dict)
+        and "schema_version" in data["data"]
+    ):
+        data = dict(data["data"])
+        data["_unwrapped_ha_envelope"] = True
+
+    if "schema_version" not in data:
+        raise ValueError(
+            "Invalid GridIQ diagnostics bundle: missing 'schema_version' "
+            "(neither at top level nor under Home Assistant's 'data' key)"
+        )
     return data
+
+
+def build_sample_bundle() -> dict[str, Any]:
+    """Generate an in-memory sample diagnostics bundle for quick local CLI smoke testing."""
+    hass = FakeHass()
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.sample_battery_soc",
+        CONF_BATTERY_POWER: "sensor.sample_battery_power",
+        CONF_GRID_POWER: "sensor.sample_grid_power",
+        CONF_HOME_POWER: "sensor.sample_home_power",
+        CONF_PV_POWER: "sensor.sample_pv_power",
+    }
+    # Balanced daytime telemetry: PV 2.4 + Grid -1.8 - Batt(-1.2 discharging) = 1.8 kW Home
+    hass.states.set("sensor.sample_battery_soc", "65", {"unit_of_measurement": "%"})
+    hass.states.set("sensor.sample_pv_power", "2.4", {"unit_of_measurement": "kW"})
+    hass.states.set("sensor.sample_grid_power", "-1.8", {"unit_of_measurement": "kW"})
+    hass.states.set("sensor.sample_battery_power", "-1.2", {"unit_of_measurement": "kW"})
+    hass.states.set("sensor.sample_home_power", "1.8", {"unit_of_measurement": "kW"})
+
+    storage = GridIQStorage(hass)
+    storage.set_shadow_mode_bypass(True)
+    entry = ConfigEntry(entry_id="sample_replay_hub", data=cfg, options={})
+    coordinator = GridIQCoordinator(hass, entry, storage)
+    coordinator.data["active_import_rate"] = 0.245
+    coordinator.data["active_export_rate"] = 0.150
+    coordinator.data["dispatcher_attrs"] = {
+        "debug_status": "Standing By",
+        "decision_summary": "Sample daytime self-use & solar export",
+        "hardware_applied": True,
+    }
+    return build_diagnostics_bundle(hass, coordinator, summary_only=False)
 
 
 def hydrate_coordinator_from_bundle(
@@ -120,6 +183,7 @@ async def async_replay_dispatch(
 ) -> ReplayReport:
     """Hydrate a diagnostics bundle and execute a single isolated dispatcher replay pass."""
     bundle = load_bundle(path_or_dict)
+    unwrapped = bool(bundle.pop("_unwrapped_ha_envelope", False))
     hass, coordinator = hydrate_coordinator_from_bundle(bundle, shadow_bypass=shadow_bypass)
 
     await coordinator.async_run_dispatcher()
@@ -142,16 +206,27 @@ async def async_replay_dispatch(
         replayed_reason_code=str(disp_attrs.get("decision_reason_code") or ""),
         service_calls=calls,
         health_checks=health,
+        unwrapped_ha_envelope=unwrapped,
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    if not args:
-        print("Usage: python -m tests.replay_bundle <path-to-gridiq-diagnostics.json>")
-        return 2
-    report = asyncio.run(async_replay_dispatch(args[0]))
-    print(f"GridIQ Deterministic Replay (bundle v{report.bundle_version})")
+    if not args or args[0] in ("-h", "--help"):
+        print("Usage:")
+        print("  python -m tests.replay_bundle <path-to-gridiq-diagnostics.json>")
+        print("  python -m tests.replay_bundle --sample")
+        return 0 if args and args[0] in ("-h", "--help") else 2
+
+    if args[0] == "--sample":
+        source_label = "built-in --sample bundle"
+        report = asyncio.run(async_replay_dispatch(build_sample_bundle()))
+    else:
+        source_label = args[0]
+        report = asyncio.run(async_replay_dispatch(args[0]))
+
+    env_note = " [auto-unwrapped HA diagnostics envelope]" if report.unwrapped_ha_envelope else ""
+    print(f"GridIQ Deterministic Replay (bundle v{report.bundle_version} · {source_label}){env_note}")
     print(f"  Recorded : {report.recorded_debug_status} — {report.recorded_decision_summary}")
     print(f"  Replayed : {report.replayed_debug_status} — {report.replayed_decision_summary} [{report.replayed_reason_code}]")
     print(f"  Health   : {report.health_checks.get('overall')} ({report.health_checks.get('passed')} ok, {report.health_checks.get('warnings')} warn, {report.health_checks.get('errors')} err)")

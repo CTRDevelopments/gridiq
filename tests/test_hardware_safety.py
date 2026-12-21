@@ -11301,8 +11301,26 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     report = await async_replay_dispatch(clean_bundle)
     assert report.bundle_version == "0.8.0-beta.39"
+    assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
+
+    # 4. Native HA Download diagnostics wrapper ({"home_assistant": ..., "data": ...}) auto-unwraps cleanly
+    import replay_bundle as _rb
+
+    ha_wrapped = {
+        "home_assistant": {"version": "2026.11.0"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.39"},
+        "data": clean_bundle,
+    }
+    wrapped_report = await async_replay_dispatch(ha_wrapped)
+    assert wrapped_report.unwrapped_ha_envelope is True
+    assert wrapped_report.bundle_version == "0.8.0-beta.39"
+
+    # 5. Built-in sample bundle replays cleanly
+    sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
+    assert sample_report.bundle_version == "0.8.0-beta.39"
+    assert sample_report.health_checks["overall"] == "healthy"
 
 
 def test_beta39_tight_yellow_box_crop_readable_svg_badges_and_controls_diag_ui() -> None:
@@ -11312,6 +11330,10 @@ def test_beta39_tight_yellow_box_crop_readable_svg_badges_and_controls_diag_ui()
 
     assert (cc_dir / "diagnostics.py").exists()
     assert (root_dir / "tests" / "replay_bundle.py").exists()
+    assert (root_dir / "tests" / "README.md").exists()
+
+    import replay_bundle as _rb
+    assert _rb.main(["--sample"]) == 0
 
     init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
     assert "gridiq/get_diagnostics" in init_txt
