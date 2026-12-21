@@ -7559,7 +7559,7 @@ export function registerEnergyCard(shared) {
         : `<div style="padding:12px 4px;font-size:12px;color:rgba(255,255,255,0.55);">${this._tlLoading ? 'Loading 24h causal decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
 
       return `
-        <div class="ctrl-acc ${open ? 'open' : ''}" style="margin-top:10px;">
+        <div class="ctrl-acc ${open ? 'open' : ''}" style="margin:12px 0;">
           <button type="button" class="ctrl-acc-head" data-tl-toggle aria-expanded="${open ? 'true' : 'false'}">
             <div class="ctrl-acc-left">
               <span class="ctrl-acc-title">Decision Timeline (24h)</span>

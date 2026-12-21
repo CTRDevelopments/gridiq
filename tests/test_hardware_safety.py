@@ -10284,7 +10284,8 @@ def test_legacy_ev_phase_limit_kw_removed_from_entities_coordinator_and_frontend
         assert "ev_phase_limit_kw" not in txt, f"Legacy ev_phase_limit_kw still present in {rel}"
     evc_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
     assert "Per-Phase Overload Limit" not in evc_txt
-    assert "PhaseAssist Headroom" in evc_txt
+    assert "PhaseAssist EV Throttling Active" in evc_txt
+    assert "PhaseAssist soft ceiling:" in evc_txt
 
 
 @pytest.mark.asyncio
@@ -11191,3 +11192,23 @@ def test_beta37_boxed_zoom_viewport_fit_side_columns_and_kiosk_mode() -> None:
         doc_txt = (root_dir / rel).read_text(encoding="utf-8")
         assert "kiosk_mode" in doc_txt, f"Missing kiosk_mode in {rel}"
         assert "fit_viewport" in doc_txt, f"Missing fit_viewport in {rel}"
+
+
+def test_beta37_agenda_timeline_gap_and_ev_card_accordions() -> None:
+    """Verify Agenda Decision Timeline has symmetric vertical spacing and EV Fleet tab uses collapsible accordions without 3-phase bars."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    tl_block = ge_txt.split("_renderDecisionTimelineDrawer() {", 1)[1].split("_renderPlanOverrideBanner() {", 1)[0]
+    assert 'style="margin:12px 0;"' in tl_block
+
+    ev_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "_renderPhaseHeadroom" not in ev_txt
+    assert "Load &amp; PhaseAssist Headroom" not in ev_txt
+    assert "PhaseAssist EV Throttling Active" in ev_txt
+    assert 'data-ev-acc="limits"' in ev_txt
+    assert 'data-ev-acc="actions"' in ev_txt
+    assert "Charging Limits &amp; Settings" in ev_txt
+    assert "Actions &amp; Commissioning Scorecard" in ev_txt
+    assert "docs/HARDWARE_GUIDE.md" in ev_txt

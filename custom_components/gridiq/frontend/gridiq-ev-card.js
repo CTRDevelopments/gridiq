@@ -113,6 +113,7 @@ export function registerEvCard(shared) {
       super();
       this._adapterScope = 'ev';
       this._activeTab = 'live';
+      this._evAcc = { limits: false, actions: false };
     }
 
     static getStubConfig() {
@@ -159,7 +160,8 @@ export function registerEvCard(shared) {
         return;
       }
       const acSig = this._getAdapterHealthSig('ev_status_sensor');
-      const sig = `${this._activeTab}|ac:${acSig}|${this._computeWatchedSignature(EV_WATCHED_KEYS)}`;
+      const accSig = `${this._evAcc.limits ? 1 : 0}${this._evAcc.actions ? 1 : 0}`;
+      const sig = `${this._activeTab}|acc:${accSig}|ac:${acSig}|${this._computeWatchedSignature(EV_WATCHED_KEYS)}`;
       if (sig === this._lastWatchedSig && this._shellKey) return;
       this._lastWatchedSig = sig;
       this._render();
@@ -413,7 +415,7 @@ export function registerEvCard(shared) {
       `;
     }
 
-    _renderPhaseHeadroom(attrs) {
+    _getPhaseAssistSummary(attrs) {
       const paFuseA = this._num('main_fuse_amps', 0);
       const paMargin = this._num('phase_assist_margin_pct', 90);
       const paPassA = this._num('inverter_passthrough_amps', 0);
@@ -425,60 +427,17 @@ export function registerEvCard(shared) {
         ? Number(attrs.phase_limit_kw)
         : (liveLimits.length ? Math.min(...liveLimits) : 0);
       const paArmed = paLimitKw > 0;
-      const scaleKw = paArmed ? Math.max(3, paLimitKw) : 23.0;
-      const evPhases = this._getEvPhases(attrs);
-      const evMap = attrs.ev_phase_powers_kw || {};
-      const isThree = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.three_phase) || evPhases === 3;
-
-      const rows = isThree
-        ? [
-            { p: 'L1', house: Math.abs(this._readKw('phase_l1')), ev: Number(evMap.L1 || 0) },
-            { p: 'L2', house: Math.abs(this._readKw('phase_l2')), ev: Number(evMap.L2 || 0) },
-            { p: 'L3', house: Math.abs(this._readKw('phase_l3')), ev: Number(evMap.L3 || 0) },
-          ]
-        : [
-            { p: 'L1', house: Math.abs(this._readKw('home_power')), ev: Number(evMap.L1 || attrs.ev_power_kw || 0) },
-          ];
-
-      const barsHtml = rows.map((r) => {
-        const total = wiringPos === 'ac_out' ? Math.max(r.house, r.ev) : (r.house + r.ev);
-        const nonEv = Math.max(0, total - r.ev);
-        const nonEvPct = Math.min(100, (nonEv / scaleKw) * 100);
-        const evPct = Math.min(100 - nonEvPct, (r.ev / scaleKw) * 100);
-        const hot = paArmed && total >= (paLimitKw * 0.9);
-        const valTxt = paArmed
-          ? `${total.toFixed(1)} / ${paLimitKw.toFixed(1)} kW`
-          : `${total.toFixed(1)} kW`;
-        return `
-          <div class="phase-row">
-            <span class="phase-lbl">${r.p}</span>
-            <div class="phase-track">
-              <div class="phase-seg-house" style="width:${nonEvPct.toFixed(1)}%"></div>
-              <div class="phase-seg-ev" style="width:${evPct.toFixed(1)}%"></div>
-            </div>
-            <span class="phase-val mono ${hot ? 'amber' : ''}">${valTxt}</span>
-          </div>
-        `;
-      }).join('');
-
-      const paSub = paArmed
-        ? `PhaseAssist ceiling: ${paLimitKw.toFixed(1)} kW/ph`
-        : 'PhaseAssist Off (set Main Fuse in Energy Card → Controls)';
-      return `
-        <div class="chart-card" style="margin-top:12px;">
-          <div class="chart-header">
-            <span class="chart-title">${isThree ? '3-Phase' : 'Supply'} Load &amp; PhaseAssist Headroom</span>
-            <div class="chart-legend">
-              <span class="leg"><i style="background:#42A5F5"></i>House</span>
-              <span class="leg"><i style="background:#00E676"></i>EV</span>
-            </div>
-          </div>
-          <div class="phase-list">${barsHtml}</div>
-          <div style="margin-top:6px;font-size:11px;color:rgba(255,255,255,0.52);">${paSub}</div>
-        </div>
-      `;
+      const throttled = Boolean(attrs.throttled_by_phase_guard);
+      const shortPill = paArmed
+        ? `${throttled ? 'PA Throttling' : 'PA'} ${paLimitKw.toFixed(1)} kW/ph`
+        : 'PA Off';
+      const detail = paArmed
+        ? `PhaseAssist soft ceiling: ${paLimitKw.toFixed(1)} kW/ph (managed in Energy Card → Controls → Hardware & Limits).`
+        : 'PhaseAssist Off — configure Main Fuse in Energy Card → Controls → Hardware & Limits to enable per-phase coordination.';
+      return { paArmed, paLimitKw, throttled, shortPill, detail };
     }
-	_renderLiveTab(attrs, evAutoOn) {
+
+    _renderLiveTab(attrs, evAutoOn) {
       const caps = this._getChargerCapabilities(attrs);
       const supportsDisp = Boolean(caps.supports_display_lock);
       const supportsCurrentMod = caps.supports_current_modulation !== false;
@@ -790,50 +749,102 @@ export function registerEvCard(shared) {
         <div class="sec-head">Connected Fleet Profiles</div>
         ${fleetCardsHtml}
 
-        ${this._renderPhaseHeadroom(attrs)}
+        ${(() => {
+          const pa = this._getPhaseAssistSummary(attrs);
+          const limitsOpen = Boolean(this._evAcc && this._evAcc.limits);
+          const limitsSummary = [
+            supportsCurrentMod ? `Boost ${boostAmps}A` : null,
+            `Buffer ${solarBuf}%`,
+            pa.shortPill,
+          ].filter(Boolean).join(' · ');
+          const limitsCls = pa.throttled ? 'warn' : (pa.paArmed ? 'ok' : '');
 
-        <div class="sec-head">Charging Limits &amp; Protections</div>
-        <div class="sliders-grid-3">
-          ${supportsCurrentMod ? `
-            <div class="ctrl-box">
-              <div class="slider-top">
-                <span class="ctrl-label">Boost Charge Current</span>
-                <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
-              </div>
-              <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
+          const cm = this._evCommData || (this._wsMeta && this._wsMeta.commissioning) || null;
+          const evCard = cm && cm.scorecards ? cm.scorecards.ev_charger : null;
+          const sess = cm && cm.session && cm.session.domain === 'ev_charger' ? cm.session : null;
+          const isCommLive = Boolean(sess && ['running', 'awaiting_confirm', 'halted_on_fail'].includes(sess.state));
+          const actionsOpen = Boolean((this._evAcc && this._evAcc.actions) || isCommLive || this._evCommBusy);
+          const actionsSummary = isCommLive || this._evCommBusy
+            ? 'Test Running…'
+            : (evCard
+                ? (evCard.drift_detected
+                    ? `⚠ ${evCard.drift_note}`
+                    : `${evCard.overall === 'verified' ? '✓' : '✕'} ${evCard.badge}`)
+                : 'Ready · Untested');
+          const actionsCls = (evCard && evCard.drift_detected) || (evCard && evCard.overall !== 'verified' && !isCommLive)
+            ? 'warn'
+            : (evCard && evCard.overall === 'verified' ? 'ok' : '');
+
+          return `
+            <div class="ev-acc ${limitsOpen ? 'open' : ''}">
+              <button type="button" class="ev-acc-head" data-ev-acc="limits" aria-expanded="${limitsOpen ? 'true' : 'false'}">
+                <div class="ev-acc-left">
+                  <span class="ev-acc-title">Charging Limits &amp; Settings</span>
+                  <span class="ev-acc-summary ${limitsCls}">${escHtml(limitsSummary)}</span>
+                </div>
+                <span class="ev-acc-chev">${limitsOpen ? '▴' : '▾'}</span>
+              </button>
+              ${limitsOpen ? `
+                <div class="ev-acc-body">
+                  <div class="sliders-grid-3">
+                    ${supportsCurrentMod ? `
+                      <div class="ctrl-box">
+                        <div class="slider-top">
+                          <span class="ctrl-label">Boost Charge Current</span>
+                          <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
+                        </div>
+                        <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
+                      </div>
+                    ` : ''}
+
+                    <div class="ctrl-box">
+                      <div class="slider-top">
+                        <span class="ctrl-label">Solar House Battery Buffer</span>
+                        <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
+                      </div>
+                      <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
+                    </div>
+                  </div>
+                  <div style="margin-top:8px;font-size:11px;color:rgba(255,255,255,0.56);line-height:1.4;">${escHtml(pa.detail)}</div>
+                </div>
+              ` : ''}
             </div>
-          ` : ''}
 
-          <div class="ctrl-box">
-            <div class="slider-top">
-              <span class="ctrl-label">Solar House Battery Buffer</span>
-              <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
+            <div class="ev-acc ${actionsOpen ? 'open' : ''}">
+              <button type="button" class="ev-acc-head" data-ev-acc="actions" aria-expanded="${actionsOpen ? 'true' : 'false'}">
+                <div class="ev-acc-left">
+                  <span class="ev-acc-title">Actions &amp; Commissioning Scorecard</span>
+                  <span class="ev-acc-summary ${actionsCls}">${escHtml(actionsSummary)}</span>
+                </div>
+                <span class="ev-acc-chev">${actionsOpen ? '▴' : '▾'}</span>
+              </button>
+              ${actionsOpen ? `
+                <div class="ev-acc-body">
+                  <div class="actions-row-5">
+                    <button class="act-btn" data-svc="gridiq.run_ev_controller" data-label="Evaluate EV Now">
+                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></span>
+                      <span class="act-lbl">Evaluate EV Now</span>
+                    </button>
+
+                    <button class="act-btn" data-ev-comm-test data-label="Test EV Charger">
+                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg></span>
+                      <span class="act-lbl">${this._evCommBusy ? 'Testing…' : 'Test EV Charger'}</span>
+                    </button>
+
+                    <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
+                            data-tip="${escHtml(refreshTip)}">
+                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
+                      <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
+                    </button>
+                  </div>
+
+                  ${this._renderEvCommissioningBox()}
+                  ${!evCard && !isCommLive && !this._evCommMsg ? '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:#80deea;text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>' : ''}
+                </div>
+              ` : ''}
             </div>
-            <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
-          </div>
-
-        </div>
-
-        <div class="sec-head">Actions &amp; Diagnostics</div>
-        <div class="actions-row-5">
-          <button class="act-btn" data-svc="gridiq.run_ev_controller" data-label="Evaluate EV Now">
-            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></span>
-            <span class="act-lbl">Evaluate EV Now</span>
-          </button>
-
-          <button class="act-btn" data-ev-comm-test data-label="Test EV Charger">
-            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg></span>
-            <span class="act-lbl">${this._evCommBusy ? 'Testing…' : 'Test EV Charger'}</span>
-          </button>
-
-          <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
-                  data-tip="${escHtml(refreshTip)}">
-            <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
-            <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
-          </button>
-        </div>
-
-        ${this._renderEvCommissioningBox()}
+          `;
+        })()}
 
         ${this._renderAdapterLogDrawer('ev')}
 
@@ -1115,6 +1126,71 @@ export function registerEvCard(shared) {
           flex-wrap: wrap;
           gap: 6px;
         }
+        .ev-acc {
+          margin-top: 10px;
+          background: rgba(255, 255, 255, 0.025);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 13px;
+          overflow: hidden;
+        }
+        .ev-acc-head {
+          width: 100%;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 11px 13px;
+          background: transparent;
+          border: none;
+          color: inherit;
+          cursor: pointer;
+          text-align: left;
+          font-family: inherit;
+        }
+        .ev-acc-head:hover { background: rgba(255, 255, 255, 0.03); }
+        .ev-acc-left {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 8px;
+          min-width: 0;
+        }
+        .ev-acc-title {
+          font-size: 12px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.65px;
+          color: rgba(255, 255, 255, 0.88);
+        }
+        .ev-acc-summary {
+          font-size: 11px;
+          font-weight: 600;
+          padding: 2px 8px;
+          border-radius: 999px;
+          background: rgba(255, 255, 255, 0.055);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          color: rgba(255, 255, 255, 0.72);
+          line-height: 1.35;
+        }
+        .ev-acc-summary.warn {
+          background: rgba(255, 179, 0, 0.16);
+          border-color: rgba(255, 179, 0, 0.42);
+          color: #FFD54F;
+        }
+        .ev-acc-summary.ok {
+          background: rgba(0, 230, 118, 0.12);
+          border-color: rgba(0, 230, 118, 0.32);
+          color: #69F0AE;
+        }
+        .ev-acc-chev {
+          font-size: 12px;
+          color: rgba(255, 255, 255, 0.58);
+          flex-shrink: 0;
+        }
+        .ev-acc-body {
+          padding: 11px 12px 12px;
+          border-top: 1px solid rgba(255, 255, 255, 0.06);
+        }
         .ev-setup-empty {
           padding: 20px;
           border-radius: 12px;
@@ -1228,6 +1304,7 @@ export function registerEvCard(shared) {
 
     async _startEvCommissioning() {
       if (!this._hass || !this._nativeMode || this._evCommBusy) return;
+      if (this._evAcc) this._evAcc.actions = true;
       this._evCommBusy = true;
       this._evCommData = null;
       this._evCommMsg = 'Starting EV charger self-test…';
@@ -1271,6 +1348,15 @@ export function registerEvCard(shared) {
     _bindEvEvents(bodyEl) {
       this._bindCommonEvents(bodyEl);
 
+      bodyEl.querySelectorAll('[data-ev-acc]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.evAcc;
+          if (!key || !this._evAcc) return;
+          this._evAcc[key] = !this._evAcc[key];
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
       bodyEl.querySelectorAll('[data-ev-comm-test]').forEach((btn) => {
         btn.addEventListener('click', () => { this._startEvCommissioning(); });
       });
