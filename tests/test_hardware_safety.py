@@ -11072,10 +11072,29 @@ def test_decision_timeline_skips_duplicate_state_relog_after_restart(
     assert get_decision_timeline_payload(coord, now_ts=now_t + 35.0)["total_24h"] == 2
 
 
+def _read_webp_dimensions(raw: bytes) -> tuple[int, int]:
+    """Parse (width, height) from a RIFF/WEBP byte buffer using stdlib only (no Pillow dependency in CI)."""
+    import struct as _struct
+
+    assert len(raw) >= 30 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP", "Invalid WebP header"
+    chunk = raw[12:16]
+    if chunk == b"VP8 ":
+        assert raw[23:26] == b"\x9d\x01\x2a", "Invalid VP8 frame start code"
+        w, h = _struct.unpack_from("<HH", raw, 26)
+        return (w & 0x3FFF, h & 0x3FFF)
+    if chunk == b"VP8X":
+        w = 1 + int.from_bytes(raw[24:27], "little")
+        h = 1 + int.from_bytes(raw[27:30], "little")
+        return (w, h)
+    if chunk == b"VP8L":
+        bits = int.from_bytes(raw[21:25], "little")
+        return (1 + (bits & 0x3FFF), 1 + ((bits >> 14) & 0x3FFF))
+    raise AssertionError(f"Unsupported WebP chunk: {chunk!r}")
+
+
 def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     """Verify v0.8.0-beta.37 bundles 4 valid 960x720 WebP layers (<100 KB total) and sets Visual as default Live view."""
     import json as _json
-    from PIL import Image as _Image
     from custom_components.gridiq.const import VERSION
 
     root_dir = Path(__file__).resolve().parents[1]
@@ -11090,9 +11109,8 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
         fp = assets_dir / name
         assert fp.exists(), f"Missing bundled asset {fp}"
         raw = fp.read_bytes()
-        assert raw[:4] == b"RIFF" and raw[8:12] == b"WEBP", f"Invalid WebP header in {name}"
-        with _Image.open(fp) as im:
-            assert im.size == (960, 720), f"Unexpected size {im.size} for {name}"
+        dims = _read_webp_dimensions(raw)
+        assert dims == (960, 720), f"Unexpected size {dims} for {name}"
         total_bytes += len(raw)
     assert total_bytes < 100 * 1024, f"Visual WebP assets exceeded 100 KB budget: {total_bytes}"
 
