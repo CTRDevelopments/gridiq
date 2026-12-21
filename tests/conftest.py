@@ -356,7 +356,24 @@ def _install_ha_stubs_if_needed() -> None:
     sys.modules["homeassistant.components.number"] = num_mod
     sys.modules["homeassistant.components.switch"] = sw_mod
     sys.modules["homeassistant.components.select"] = sel_mod
+    diag_mod = types.ModuleType("homeassistant.components.diagnostics")
+    diag_mod.REDACTED = "**REDACTED**"
+
+    def _async_redact_data(data: Any, to_redact: Any) -> Any:
+        keys = set(to_redact)
+        if isinstance(data, dict):
+            return {
+                k: ("**REDACTED**" if k in keys else _async_redact_data(v, keys))
+                for k, v in data.items()
+            }
+        if isinstance(data, list):
+            return [_async_redact_data(v, keys) for v in data]
+        return data
+
+    diag_mod.async_redact_data = _async_redact_data
+
     sys.modules["homeassistant.components.sensor"] = sens_mod
+    sys.modules["homeassistant.components.diagnostics"] = diag_mod
     sys.modules["homeassistant.helpers.restore_state"] = rs_mod
     sys.modules["homeassistant.helpers.entity_platform"] = ep_mod
 

@@ -195,6 +195,12 @@ export function registerEnergyCard(shared) {
       this._commStatusMsg = '';
       this._commPollTimer = null;
 
+      // Diagnostics Health Check & One-Click Debug Bundle state (v0.8.0-beta.39)
+      this._diagData = null;
+      this._diagBusy = false;
+      this._diagMsg = '';
+      this._lastBoxScale = '';
+
       this._tariffPlansData = null;
       this._tariffPlansSig = '';
       this._tariffPlansFetching = false;
@@ -699,7 +705,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}|`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}|dg:${this._diagBusy ? 1 : 0}:${this._diagData ? `${this._diagData.overall}:${this._diagData.warnings}:${this._diagData.errors}` : ''}:${this._diagMsg}|`,
       };
     }
 
@@ -2837,10 +2843,19 @@ export function registerEnergyCard(shared) {
           transition: transform 0.24s ease;
         }
         .gvis-root.gvis-mode-boxed .gvis-canvas {
-          transform: scale(1.34) translate(-1.5%, -2.6%);
+          transform: scale(var(--gvis-box-scale, 1.62)) translate(-0.04%, -2.20%);
         }
         .gvis-root.gvis-mode-onhw .gvis-canvas {
           transform: none;
+        }
+        .gvis-root.gvis-w-mob [data-gvis="svg-batt-pct"] {
+          font-size: 18.5px;
+        }
+        .gvis-root.gvis-w-mob [data-gvis="island-pill-txt"] {
+          font-size: 16px;
+        }
+        .gvis-root.gvis-w-mob [data-gvis="grid-lbl"] {
+          font-size: 17px;
         }
         .gvis-img-layer {
           position: absolute;
@@ -2971,10 +2986,78 @@ export function registerEnergyCard(shared) {
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-side-col { display: contents; }
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-box.gvis-span-full { grid-column: 1 / -1; }
 
-        /* Mobile Boxed fallback */
+        /* Mobile Boxed fallback: 10:7 stage matches tight yellow-box house bounds cleanly */
         .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-bento { grid-template-columns: 1fr; }
-        .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-stage { order: -1; }
+        .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-stage {
+          order: -1;
+          aspect-ratio: 10 / 7;
+          max-height: 290px;
+        }
         .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-side-col { display: contents; }
+
+        /* Diagnostics Health Check & Debug Bundle panel (Controls → System Actions) */
+        .diag-panel {
+          margin-top: 10px;
+          padding: 10px 12px;
+          border-radius: 11px;
+          background: rgba(255, 255, 255, 0.028);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+        }
+        .diag-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .diag-title {
+          font-size: 12px;
+          font-weight: 700;
+          color: rgba(255, 255, 255, 0.9);
+          letter-spacing: 0.2px;
+        }
+        .diag-sub {
+          font-size: 11px;
+          color: rgba(255, 255, 255, 0.56);
+          margin-top: 2px;
+        }
+        .diag-btns {
+          display: flex;
+          gap: 6px;
+          flex-wrap: wrap;
+        }
+        .diag-checks {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+          margin-top: 9px;
+        }
+        .diag-row {
+          padding: 7px 9px;
+          border-radius: 8px;
+          font-size: 11.5px;
+          line-height: 1.38;
+          background: rgba(0, 0, 0, 0.22);
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-left: 3px solid rgba(148, 163, 184, 0.45);
+        }
+        .diag-row.st-ok { border-left-color: #22c55e; background: rgba(34, 197, 94, 0.07); }
+        .diag-row.st-warn { border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.09); }
+        .diag-row.st-error { border-left-color: #ef4444; background: rgba(239, 68, 68, 0.11); }
+        .diag-row.st-info { border-left-color: #38bdf8; background: rgba(56, 189, 248, 0.07); }
+        .diag-row-top {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          font-weight: 650;
+          color: #f1f5f9;
+        }
+        .diag-hint {
+          margin-top: 3px;
+          font-size: 11px;
+          color: #fde68a;
+        }
 
         @keyframes gvisFlowFwd { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
         @keyframes gvisFlowRev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 36; } }
@@ -7503,6 +7586,103 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    async _fetchDiagnostics(summaryOnly = true) {
+      if (!this._hass || !this._nativeMode || this._diagBusy) return null;
+      this._diagBusy = true;
+      this._diagMsg = summaryOnly ? 'Running Tier 2 Health Check…' : 'Building redacted Debug Bundle…';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/get_diagnostics', summary_only: Boolean(summaryOnly) };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && typeof res === 'object') {
+          if (res.health_checks) this._diagData = res.health_checks;
+          this._diagMsg = summaryOnly
+            ? `Health Check complete (${res.health_checks ? res.health_checks.passed : 0} ok · ${res.health_checks ? res.health_checks.warnings : 0} warn · ${res.health_checks ? res.health_checks.errors : 0} err).`
+            : 'Redacted Debug Bundle ready.';
+          return res;
+        }
+        this._diagMsg = 'Diagnostics returned empty response.';
+        return null;
+      } catch (err) {
+        this._diagMsg = `Diagnostics failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+        return null;
+      } finally {
+        this._diagBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _downloadDiagnosticsBundle() {
+      const bundle = await this._fetchDiagnostics(false);
+      if (!bundle) return;
+      try {
+        const ver = (bundle.integration && bundle.integration.version) || 'gridiq';
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = `gridiq-diagnostics-${ver}-${stamp}.json`;
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        this._diagMsg = `Downloaded ${filename} (API tokens & postcode redacted — safe for GitHub Issues).`;
+        this._lastWatchedSig = '';
+        this._render();
+      } catch (err) {
+        this._diagMsg = `Download blocked by browser: ${err && err.message ? err.message : 'try HA Settings → GridIQ → Download diagnostics'}`;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _renderDiagnosticsPanel() {
+      if (!this._nativeMode) return '';
+      const d = this._diagData;
+      const checks = d && Array.isArray(d.checks) ? d.checks : [];
+      const badgeTxt = d
+        ? (d.errors > 0
+            ? `${d.errors} Error${d.errors === 1 ? '' : 's'} · ${d.warnings} Warn`
+            : (d.warnings > 0 ? `${d.warnings} Warning${d.warnings === 1 ? '' : 's'}` : `All ${d.passed} Checks OK`))
+        : 'Read-Only Self-Check & Redacted Export';
+      const checksHtml = checks.length
+        ? `<div class="diag-checks">${checks.map((c) => {
+            const st = String(c.status || 'info');
+            const ico = st === 'ok' ? '✓' : (st === 'error' ? '✕' : (st === 'warn' ? '⚠' : 'ℹ'));
+            return `
+              <div class="diag-row st-${this._escHtml(st)}">
+                <div class="diag-row-top">
+                  <span>${ico} ${this._escHtml(c.title || c.id)}</span>
+                  <span style="font-size:10px;text-transform:uppercase;opacity:0.8;">${this._escHtml(st)}</span>
+                </div>
+                <div style="color:rgba(255,255,255,0.74);margin-top:2px;">${this._escHtml(c.detail || '')}</div>
+                ${c.action_hint ? `<div class="diag-hint">💡 ${this._escHtml(c.action_hint)}</div>` : ''}
+              </div>
+            `;
+          }).join('')}</div>`
+        : '';
+      return `
+        <div class="diag-panel">
+          <div class="diag-head">
+            <div>
+              <div class="diag-title">Health Check &amp; Debug Bundle</div>
+              <div class="diag-sub">${this._escHtml(this._diagMsg || badgeTxt)}</div>
+            </div>
+            <div class="diag-btns">
+              <button type="button" class="ac-btn" data-diag-check ${this._diagBusy ? 'disabled' : ''}>${this._diagBusy ? 'Working…' : 'Run Health Check'}</button>
+              <button type="button" class="ac-btn" data-diag-download ${this._diagBusy ? 'disabled' : ''}>Download Debug Bundle</button>
+            </div>
+          </div>
+          ${checksHtml}
+        </div>
+      `;
+    }
+
     _renderLiveLatestDecisionPeek() {
       if (!this._nativeMode) return '';
       const latest = (this._tlData && this._tlData.latest) || (this._wsMeta && this._wsMeta.latest_decision_event) || null;
@@ -7807,7 +7987,7 @@ export function registerEnergyCard(shared) {
         }
       }
 
-      // Size inner 4:3 .gvis-canvas to exact inscribed rectangle inside .gvis-stage (cross-browser, Android WebView safe)
+      // Size inner 4:3 .gvis-canvas + compute tight yellow-box auto-fill scale across every width
       if (canvasEl) {
         const sRect = stageEl.getBoundingClientRect();
         if (sRect.width > 40 && sRect.height > 40) {
@@ -7818,6 +7998,18 @@ export function registerEnergyCard(shared) {
             this._lastCanvasDims = dimKey;
             canvasEl.style.width = `${cw.toFixed(1)}px`;
             canvasEl.style.height = `${ch.toFixed(1)}px`;
+          }
+          if (!isOnHw) {
+            // Visible house + conduit tight bounds in 1152x864 SVG viewBox: 677 x 490
+            const pxPerU = cw / 1152;
+            const scaleW = (sRect.width * 0.95) / (677 * pxPerU);
+            const scaleH = (sRect.height * 0.95) / (490 * pxPerU);
+            const boxScale = Math.max(1.25, Math.min(1.85, Math.min(scaleW, scaleH)));
+            const scaleStr = boxScale.toFixed(3);
+            if (scaleStr !== this._lastBoxScale) {
+              this._lastBoxScale = scaleStr;
+              rootEl.style.setProperty('--gvis-box-scale', scaleStr);
+            }
           }
         }
       }
@@ -8227,9 +8419,9 @@ export function registerEnergyCard(shared) {
                   <polygon points="655,574 673,565 673,520 655,529" fill="rgba(15,23,42,0.52)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
                   <polygon data-gvis="batt-poly" points="656,573 672,565 672,${byR} 656,${byL}" fill="#22c55e" fill-opacity="0.88" filter="url(#gvisGlowGreen)"/>
                   <line data-gvis="batt-plan-tick-svg" x1="654" y1="${pyL}" x2="674" y2="${pyR}" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" style="${t.hasPlan ? 'opacity:0.94;' : 'display:none;'}"/>
-                  <g transform="translate(664, 602)">
-                    <rect x="-24" y="-11" width="48" height="20" rx="10" fill="rgba(15,23,42,0.9)" stroke="rgba(34,197,94,0.55)" stroke-width="1.2"/>
-                    <text data-gvis="svg-batt-pct" x="0" y="3" text-anchor="middle" fill="#86efac" font-size="11.5" font-weight="700">${t.hasSoc ? `${t.soc.toFixed(0)}%` : '—'}</text>
+                  <g transform="translate(664, 606)">
+                    <rect x="-32" y="-13" width="64" height="26" rx="13" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.6"/>
+                    <text data-gvis="svg-batt-pct" x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="16" font-weight="800">${t.hasSoc ? `${t.soc.toFixed(0)}%` : '—'}</text>
                   </g>
                 </g>
 
@@ -8283,7 +8475,7 @@ export function registerEnergyCard(shared) {
                   <path data-gvis="flow-grid-base" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-opacity="0.26" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
                   <path data-gvis="flow-grid" class="gvis-flow ${t.isExporting ? '' : 'rev'}" style="${Math.abs(t.gridKw) >= 0.03 ? '' : 'display:none;'}" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-width="4.4" stroke-linejoin="round" filter="${gridFilter}"/>
                   <circle data-gvis="grid-dot" cx="878" cy="650" r="6" fill="rgba(15,23,42,0.9)" stroke="${gridColor}" stroke-width="2"/>
-                  <text data-gvis="grid-lbl" style="${isOnHw ? 'display:none;' : ''}" x="886" y="672" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">GRID</text>
+                  <text data-gvis="grid-lbl" style="${isOnHw ? 'display:none;' : ''}" x="876" y="678" text-anchor="middle" fill="#cbd5e1" font-size="15" font-weight="800">GRID</text>
                 </g>
                 <g data-gvis="grid-island" style="${t.isOffGrid ? '' : 'display:none;'}">
                   <path d="M 728 556 L 728 574 L 782 601" fill="none" stroke="#a855f7" stroke-width="3.2" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
@@ -8291,18 +8483,18 @@ export function registerEnergyCard(shared) {
                   <line x1="782" y1="601" x2="814" y2="594" stroke="#c084fc" stroke-width="3.6" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
                   <circle cx="782" cy="601" r="4.5" fill="#c084fc"/>
                   <circle cx="822" cy="622" r="4.5" fill="#475569" stroke="#a855f7" stroke-width="1.5"/>
-                  <g data-gvis="island-pill" style="${isOnHw ? 'display:none;' : ''}" transform="translate(804, 646)">
-                    <rect x="-54" y="-12" width="108" height="22" rx="11" fill="rgba(30, 18, 48, 0.92)" stroke="#a855f7" stroke-width="1.3"/>
-                    <text x="0" y="3" text-anchor="middle" fill="#e9d5ff" font-size="11" font-weight="700">ISLANDED · 0 W</text>
+                  <g data-gvis="island-pill" style="${isOnHw ? 'display:none;' : ''}" transform="translate(796, 650)">
+                    <rect x="-68" y="-13.5" width="136" height="27" rx="13.5" fill="rgba(26, 14, 44, 0.95)" stroke="#c084fc" stroke-width="1.6"/>
+                    <text data-gvis="island-pill-txt" x="0" y="5" text-anchor="middle" fill="#f3e8ff" font-size="14.5" font-weight="800">ISLANDED · 0 W</text>
                   </g>
                 </g>
 
                 <!-- 6. PhaseAssist Inverter Shield Ring -->
                 <g data-gvis="pa-shield" style="${t.paTier >= 1 ? '' : 'display:none;'}">
                   <circle class="gvis-pa-ring" cx="724" cy="535" r="26" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" filter="url(#gvisGlowAmber)"/>
-                  <g transform="translate(724, 495)">
-                    <rect x="-46" y="-11" width="92" height="20" rx="10" fill="rgba(41, 24, 6, 0.92)" stroke="#f59e0b" stroke-width="1.2"/>
-                    <text data-gvis="pa-shield-txt" x="0" y="3" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">PA TIER ${t.paTier} ACTIVE</text>
+                  <g transform="translate(724, 492)">
+                    <rect x="-58" y="-12" width="116" height="24" rx="12" fill="rgba(41, 24, 6, 0.94)" stroke="#f59e0b" stroke-width="1.5"/>
+                    <text data-gvis="pa-shield-txt" x="0" y="4.5" text-anchor="middle" fill="#fef08a" font-size="13" font-weight="800">PA TIER ${t.paTier} ACTIVE</text>
                   </g>
                 </g>
               </svg>
@@ -10175,9 +10367,12 @@ export function registerEnergyCard(shared) {
           const acData = this._getScopedAdapterData(null);
           const hasAcConflict = acData.active && acData.active.length > 0;
           const sysOpen = Boolean(cs.system || hasAcConflict);
+          const hasDiagWarn = Boolean(this._diagData && (this._diagData.errors > 0 || this._diagData.warnings > 0));
           const sysSummary = hasAcConflict
             ? `${acData.active.length} Conflict${acData.active.length === 1 ? '' : 's'}`
-            : (acData.events24h && acData.events24h.length ? `${acData.events24h.length} Event${acData.events24h.length === 1 ? '' : 's'} (24h)` : 'All Healthy');
+            : (hasDiagWarn
+                ? `${this._diagData.errors ? `${this._diagData.errors} Err · ` : ''}${this._diagData.warnings} Warn`
+                : (acData.events24h && acData.events24h.length ? `${acData.events24h.length} Event${acData.events24h.length === 1 ? '' : 's'} (24h)` : 'All Healthy'));
 
           const wrapAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
             <div class="ctrl-acc ${isOpen ? 'open' : ''}">
@@ -10347,6 +10542,7 @@ export function registerEnergyCard(shared) {
             <div class="actions-row-5">
               ${systemActions.map((a) => `<button class="act-btn" data-btn-key="${a.btnKey}" data-svc="${a.svc}" data-label="${a.label}" data-tip="${a.tip}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${a.label}</span></button>`).join('')}
             </div>
+            ${this._renderDiagnosticsPanel()}
             ${this._renderAdapterLogDrawer(null)}
           `;
 
@@ -10361,7 +10557,7 @@ export function registerEnergyCard(shared) {
             wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
             showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
             wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
-            wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, hasAcConflict ? 'warn' : 'ok'),
+            wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, (hasAcConflict || hasDiagWarn) ? 'warn' : 'ok'),
           ].join('');
         })()}
       `;
@@ -11200,6 +11396,8 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-tl-refresh]').forEach((btn) => btn.addEventListener('click', () => this._fetchDecisionTimeline(true)));
       bodyEl.querySelectorAll('[data-tl-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearDecisionTimeline()));
+      bodyEl.querySelectorAll('[data-diag-check]').forEach((btn) => btn.addEventListener('click', () => this._fetchDiagnostics(true)));
+      bodyEl.querySelectorAll('[data-diag-download]').forEach((btn) => btn.addEventListener('click', () => this._downloadDiagnosticsBundle()));
 
       this._bindCommonEvents(bodyEl);
     }

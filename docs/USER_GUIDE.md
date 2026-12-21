@@ -421,6 +421,8 @@ GridIQ is engineered so it never leaves your hardware or settings in an unexpect
 
 ![Adapter Conflict Banner & 24h Log](images/adapter-conflict-banner.png)
 
+- **Tier 2 Health Check & One-Click Debug Bundle (`diagnostics.py`):** Open **Controls → System Actions & Adapter Health** to run a read-only **Health Check** (verifying core sensor availability, live power-balance polarity sanity, dispatch readiness, adapter conflicts, tariff rates, HA 16 KB recorder attribute hygiene, and commissioning status) or click **Download Debug Bundle** (also exposed natively in Home Assistant under **Settings → Devices & Services → GridIQ → ⋮ → Download diagnostics**). All API tokens, postcodes, and notification targets are automatically redacted before download, making bundles safe to attach to GitHub Issues for deterministic offline replay (`tests/replay_bundle.py`).
+
 ---
 
 ## 12. Actions / Services

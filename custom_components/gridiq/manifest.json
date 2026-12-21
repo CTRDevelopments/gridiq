@@ -42,5 +42,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.38"
+  "version": "0.8.0-beta.39"
 }

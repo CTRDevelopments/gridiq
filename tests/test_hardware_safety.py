@@ -11101,7 +11101,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.38"
+    assert manifest["version"] == VERSION == "0.8.0-beta.39"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11172,7 +11172,7 @@ def test_beta37_boxed_zoom_viewport_fit_side_columns_and_kiosk_mode() -> None:
 
     # 1. Synchronized .gvis-canvas zoom/crop in Boxed mode & proportional side columns
     assert ".gvis-canvas" in ge_txt
-    assert "transform: scale(1.34) translate(-1.5%, -2.6%);" in ge_txt
+    assert "transform: scale(var(--gvis-box-scale, 1.62)) translate(-0.04%, -2.20%);" in ge_txt
     assert "clamp(228px, 21%, 320px)" in ge_txt
     assert "gvis-bottom-strip" not in ge_txt
 
@@ -11212,3 +11212,129 @@ def test_beta38_agenda_timeline_gap_and_ev_card_accordions() -> None:
     assert "Charging Limits &amp; Settings" in ev_txt
     assert "Actions &amp; Commissioning Scorecard" in ev_txt
     assert "docs/HARDWARE_GUIDE.md" in ev_txt
+
+
+@pytest.mark.asyncio
+async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_replay(
+    fake_hass: Any,
+) -> None:
+    """Verify native HA diagnostics redacts secrets, Tier 2 Health Checks detect real faults, and tests/replay_bundle.py replays exported bundles."""
+    from custom_components.gridiq.const import (
+        CONF_AXLE_API_TOKEN,
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_FLEX_NOTIFY_TARGETS,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_PV_POWER,
+        CONF_TARIFF_POSTCODE,
+        DOMAIN,
+        VERSION,
+    )
+    from custom_components.gridiq.diagnostics import (
+        REDACTED,
+        async_get_config_entry_diagnostics,
+        build_diagnostics_bundle,
+        run_health_checks,
+    )
+    from replay_bundle import async_replay_dispatch
+
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.test_batt_soc",
+        CONF_BATTERY_POWER: "sensor.test_batt_power",
+        CONF_GRID_POWER: "sensor.test_grid_power",
+        CONF_HOME_POWER: "sensor.test_home_power",
+        CONF_PV_POWER: "sensor.test_pv_power",
+        CONF_AXLE_API_TOKEN: "sk_live_super_secret_axle_token_99999",
+        CONF_TARIFF_POSTCODE: "DE65 6AA",
+        CONF_FLEX_NOTIFY_TARGETS: ["mobile_app_pixel_9"],
+    }
+    fake_hass.states.set("sensor.test_batt_soc", "72", {"unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.test_pv_power", "2.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.test_grid_power", "1.0", {"unit_of_measurement": "kW"})
+    # Deliberately inverted battery sign: +2.0 kW charge would yield Home=1.0 kW, but Home reads 5.0 kW (flipping to -2.0 kW discharge gives 2+1+2=5.0 kW!)
+    fake_hass.states.set("sensor.test_batt_power", "2.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.test_home_power", "5.0", {"unit_of_measurement": "kW"})
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.data["active_import_rate"] = 0.066
+    coord.data["active_export_rate"] = 0.12
+    coord.data["dispatcher_attrs"] = {
+        "debug_status": "Standing By",
+        "decision_summary": "Normal self-use",
+        "hardware_applied": True,
+    }
+    fake_hass.data.setdefault(DOMAIN, {})[coord.entry.entry_id] = coord
+
+    # 1. Native HA diagnostics endpoint + full secret redaction
+    diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
+    assert diag["schema_version"] == "1.0"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.39"
+    assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
+    assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
+    assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
+    dumped = __import__("json").dumps(diag)
+    assert "sk_live_super_secret_axle_token_99999" not in dumped
+    assert "DE65 6AA" not in dumped
+
+    # 2. Tier 2 Health Checks detect inverted battery polarity & oversized HA attributes
+    hc_map = {c["id"]: c for c in diag["health_checks"]["checks"]}
+    assert hc_map["sensors_available"]["status"] == "ok"
+    assert hc_map["power_balance"]["status"] == "warn"
+    assert "inverted Battery Power sign" in hc_map["power_balance"]["detail"]
+
+    # Simulate oversized simulator_attrs (> 14.5 KB) & unavailable SoC
+    coord.data["simulator_attrs"] = {"blob": "x" * 15500}
+    fake_hass.states.set("sensor.test_batt_soc", "unavailable", {"unit_of_measurement": "%"})
+    hc_fault = run_health_checks(coord)
+    hc_fault_map = {c["id"]: c for c in hc_fault["checks"]}
+    assert hc_fault["overall"] == "error"
+    assert hc_fault_map["sensors_available"]["status"] == "error"
+    assert hc_fault_map["recorder_hygiene"]["status"] == "warn"
+
+    # 3. Restore clean states, export bundle, and verify deterministic offline replay via tests/replay_bundle.py
+    fake_hass.states.set("sensor.test_batt_soc", "72", {"unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.test_batt_power", "-2.0", {"unit_of_measurement": "kW"})
+    coord.data["simulator_attrs"] = {}
+    clean_bundle = build_diagnostics_bundle(fake_hass, coord, summary_only=False)
+    assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
+
+    report = await async_replay_dispatch(clean_bundle)
+    assert report.bundle_version == "0.8.0-beta.39"
+    assert report.health_checks["overall"] in ("healthy", "warning")
+    assert isinstance(report.service_calls, list)
+
+
+def test_beta39_tight_yellow_box_crop_readable_svg_badges_and_controls_diag_ui() -> None:
+    """Verify tight bounding-box mobile/wide crop, enlarged SVG badges, gridiq/get_diagnostics WS, and Controls Health Check UI."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+
+    assert (cc_dir / "diagnostics.py").exists()
+    assert (root_dir / "tests" / "replay_bundle.py").exists()
+
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    assert "gridiq/get_diagnostics" in init_txt
+    assert "_ws_get_diagnostics" in init_txt
+
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    # Tight yellow-box bounding-box auto-fill & mobile 10:7 stage
+    assert "677 * pxPerU" in ge_txt
+    assert "490 * pxPerU" in ge_txt
+    assert "--gvis-box-scale" in ge_txt
+    assert "aspect-ratio: 10 / 7;" in ge_txt
+    # Enlarged readable SVG badges
+    assert 'font-size="16" font-weight="800"' in ge_txt
+    assert 'data-gvis="island-pill-txt"' in ge_txt
+    assert "font-size: 18.5px;" in ge_txt
+    # In-card Health Check & One-Click Debug Bundle controls
+    assert "gridiq/get_diagnostics" in ge_txt
+    assert "data-diag-check" in ge_txt
+    assert "data-diag-download" in ge_txt
+    assert "Run Health Check" in ge_txt
+    assert "Download Debug Bundle" in ge_txt
+
+    # Docs updated
+    for rel in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md"):
+        doc_txt = (root_dir / rel).read_text(encoding="utf-8")
+        assert "Download Debug Bundle" in doc_txt or "Debug Bundle" in doc_txt, f"Missing Debug Bundle in {rel}"

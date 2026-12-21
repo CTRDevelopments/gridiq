@@ -1555,6 +1555,33 @@ async def _ws_clear_decision_timeline(
     connection.send_result(msg["id"], payload)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/get_diagnostics",
+        vol.Optional("entry_id"): str,
+        vol.Optional("summary_only", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_diagnostics(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return Tier 2 Health Checks and redacted Debug/Replay Bundle."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .diagnostics import build_diagnostics_bundle
+
+    payload = build_diagnostics_bundle(
+        hass,
+        coordinator,
+        summary_only=bool(msg.get("summary_only", False)),
+    )
+    connection.send_result(msg["id"], payload)
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """Serve the frontend/ directory and load gridiq-card.js into the HA frontend."""
     if hass.data[DOMAIN].get("_frontend_registered"):
@@ -1729,6 +1756,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/clear_adapter_events", _ws_clear_adapter_events),
         ("gridiq/get_decision_timeline", _ws_get_decision_timeline),
         ("gridiq/clear_decision_timeline", _ws_clear_decision_timeline),
+        ("gridiq/get_diagnostics", _ws_get_diagnostics),
     ):
         if cmd_name not in ws_reg:
             websocket_api.async_register_command(hass, cmd_fn)
