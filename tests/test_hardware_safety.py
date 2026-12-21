@@ -11101,7 +11101,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.37"
+    assert manifest["version"] == VERSION == "0.8.0-beta.38"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11194,7 +11194,7 @@ def test_beta37_boxed_zoom_viewport_fit_side_columns_and_kiosk_mode() -> None:
         assert "fit_viewport" in doc_txt, f"Missing fit_viewport in {rel}"
 
 
-def test_beta37_agenda_timeline_gap_and_ev_card_accordions() -> None:
+def test_beta38_agenda_timeline_gap_and_ev_card_accordions() -> None:
     """Verify Agenda Decision Timeline has symmetric vertical spacing and EV Fleet tab uses collapsible accordions without 3-phase bars."""
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
