@@ -106,9 +106,11 @@ GridIQ automatically registers its three custom cards—no manual Lovelace resou
 ```yaml
 type: custom:gridiq-card
 title: GridIQ Energy
-# Optional view overrides (per-device toggles in the card header are saved in localStorage):
+# Optional view & wall-tablet overrides (header toggles persist per device in localStorage):
 # default_live_view: visual   # visual (default) | classic
 # visual_layout: auto         # auto (default) | boxed | onhw
+# fit_viewport: auto          # auto (default) | true | false (fills viewport height on Panel views)
+# kiosk_mode: false           # true hides header/tabs, maximizes 3D house & locks out accidental taps
 ```
 
 ```yaml
@@ -131,7 +133,7 @@ The **Live** tab opens to the **Visual (3D Isometric Home View)** by default, wi
 - **Visual Mode (Default — 4 Bundled 3D WebP Layers):**
   - Renders your home from 4 lightweight bundled WebP assets (`home-base.webp`, `home-solar.webp`, `home-ev.webp`, `home-hp.webp`, served from `/gridiq/assets/` with synchronized cache-busting) so disabled **Solar PV**, **EV + 3D Wallbox**, and **Heat Pump** hardware disappear cleanly with no black cutouts or cropped borders.
   - **Live Animations & Telemetry:** Animated flow conduits scale speed and direction with live kW; the **3D wall battery** shows live SoC plus a white **48h DP Plan Target** tick; the **EV Wallbox LED** reflects charging, PhaseAssist throttling, or waiting/interlock state; the **Heat Pump fan** spins at power-scaled RPM (pausing cleanly when idle); **Off-Grid Idle Mode** opens a purple grid breaker (`ISLANDED · 0 W`); and **PhaseAssist** highlights the inverter with a pulsing amber shield ring.
-  - **Responsive Zero-Gap Layouts:** **`Auto`** uses the 3-column **Boxed** view on wide cards (`≥ 720 px`), a unified zero-gap 2-column grid (when **Boxed** is selected on HA columns) or compact **On-Hardware** perimeter pills on HA columns and mobile (`< 720 px`), with **Tier 1.5 Smart Loads** positioned cleanly in the top-left corner so nothing overlaps the house.
+  - **Zero-Scroll Wide & Wall-Tablet Layouts (`fit_viewport` & `kiosk_mode`):** In **`Boxed`** mode on wide cards (`≥ 720 px`), proportional side columns (`clamp(228px, 21%, 320px)`) tuck **Tier 1.5 Smart Loads** (left) and **Heat Pump** (right) beside a zoomed, tightly framed 3D house (transforming the 4 WebP layers and SVG conduits together with zero drift). **`fit_viewport: auto`** measures remaining viewport height on Panel/top-of-page views so the whole dashboard fits in a single glance without scrolling. On wall tablets (e.g., **Fully Kiosk Browser**), setting **`kiosk_mode: true`** hides the card header/tabs, enforces viewport-fit, and disables tap-through navigation so passers-by cannot accidentally open Controls or trigger overrides. On HA columns and mobile (`< 720 px`), **`Auto`** switches to compact **On-Hardware** perimeter pills (with **Tier 1.5 Smart Loads** in the top-left corner), or merges all active boxes into a unified zero-gap 2-column grid if **Boxed** is chosen.
   - **Forecast Pace, Active Events & Tap-Through:** Shows inline Solar vs. Solcast-to-now deltas, `Load Pace` multiplier vs. your learned baseline, the white **Plan Target** marker, auto-hiding **Shadow Mode / Timed Override / Grid Flexibility (Octoplus & Axle)** banners, the one-line **Latest Decision** peek bar (suppressing idle startup `EV: Disconnected` entries), and direct tap-through navigation to **Solar**, **Agenda**, **Rates**, and **Controls**.
 - **Classic Mode (Original Cockpit):** Preserves the existing hero battery SoC gauge, dynamic reserve floor & simulated plan markers, performance shimmer tiles, net ledger KPI, and two-step inline **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**).
 

@@ -79,8 +79,14 @@ export function registerEnergyCard(shared) {
       this._activeTab = 'live';
       this._liveView = this._readStoragePref('gridiq_live_view_mode', 'visual', ['visual', 'classic']); // 'visual' (default) | 'classic'
       this._visualLayout = this._readStoragePref('gridiq_visual_layout', 'auto', ['auto', 'boxed', 'onhw']); // 'auto' | 'boxed' | 'onhw'
+      this._kioskMode = false;
+      this._fitViewport = 'auto'; // 'auto' | true | false
       this._cardWidthMode = 'wide'; // 'wide' | 'col' | 'mob'
       this._cardResizeObserver = null;
+      this._lastStageFitH = 0;
+      this._lastCanvasDims = '';
+      this._vpRaf = null;
+      this._onWinResize = () => this._scheduleVisualViewportFit();
       this._agendaHorizon = 'Today'; // 'Today' | 'Tomorrow' | '48h'
       this._selectedPairingId = '';
       this._agendaSelectedIdx = '';
@@ -235,23 +241,53 @@ export function registerEnergyCard(shared) {
       this._tariffPlansSig = '';
       this._lastWatchedSig = '';
       this._lastLiveFastSig = '';
+      this._kioskMode = Boolean(config.kiosk_mode);
+      if (this._kioskMode) {
+        this._activeTab = 'live';
+      }
+      if (config.fit_viewport === true || config.fit_viewport === false || config.fit_viewport === 'auto') {
+        this._fitViewport = config.fit_viewport;
+      } else {
+        this._fitViewport = this._kioskMode ? true : 'auto';
+      }
+
       const savedLive = this._readStoragePref('gridiq_live_view_mode', null, ['visual', 'classic']);
       const yamlLive = (config.default_live_view === 'classic' || config.default_live_view === 'visual')
         ? config.default_live_view
         : null;
-      this._liveView = savedLive || yamlLive || 'visual';
+      this._liveView = this._kioskMode
+        ? (yamlLive || 'visual')
+        : (savedLive || yamlLive || 'visual');
 
       const savedLayout = this._readStoragePref('gridiq_visual_layout', null, ['auto', 'boxed', 'onhw']);
       const yamlLayout = (config.visual_layout === 'auto' || config.visual_layout === 'boxed' || config.visual_layout === 'onhw')
         ? config.visual_layout
         : null;
-      this._visualLayout = savedLayout || yamlLayout || 'auto';
+      this._visualLayout = this._kioskMode
+        ? (yamlLayout || 'auto')
+        : (savedLayout || yamlLayout || 'auto');
 
+      this._lastStageFitH = 0;
+      this._lastCanvasDims = '';
       this._shellKey = '';
       this._render(true);
     }
 
+    connectedCallback() {
+      super.connectedCallback();
+      if (typeof window !== 'undefined') {
+        window.addEventListener('resize', this._onWinResize, { passive: true });
+      }
+    }
+
     disconnectedCallback() {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', this._onWinResize);
+      }
+      if (this._vpRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this._vpRaf);
+        this._vpRaf = null;
+      }
       if (this._cardResizeObserver) {
         try { this._cardResizeObserver.disconnect(); } catch (_) {}
         this._cardResizeObserver = null;
@@ -2652,9 +2688,31 @@ export function registerEnergyCard(shared) {
         .gvis-ds-delta.good { color: #4ade80; }
         .gvis-ds-delta.warn { color: #fbbf24; }
 
+        /* Wall-tablet Kiosk Mode (kiosk_mode: true) */
+        .card.gvis-kiosk {
+          padding: 10px 12px;
+          border-radius: 14px;
+        }
+        .card.gvis-kiosk .header {
+          display: none !important;
+        }
+        .card.gvis-kiosk .gvis-box,
+        .card.gvis-kiosk .gvis-node,
+        .card.gvis-kiosk .gvis-compact-hero,
+        .card.gvis-kiosk .tl-peek,
+        .card.gvis-kiosk .alert {
+          cursor: default !important;
+        }
+        .card.gvis-kiosk .gvis-box:hover {
+          border-color: rgba(148, 163, 184, 0.15);
+        }
+        .card.gvis-kiosk .gvis-node:hover {
+          transform: translate(-50%, -50%);
+        }
+
         .gvis-bento {
           display: grid;
-          grid-template-columns: 220px minmax(0, 1fr) 220px;
+          grid-template-columns: clamp(228px, 21%, 320px) minmax(0, 1fr) clamp(228px, 21%, 320px);
           gap: 12px;
           align-items: center;
         }
@@ -2662,7 +2720,7 @@ export function registerEnergyCard(shared) {
           display: flex;
           flex-direction: column;
           justify-content: center;
-          gap: 9px;
+          gap: 8px;
           min-width: 0;
         }
 
@@ -2670,7 +2728,7 @@ export function registerEnergyCard(shared) {
           background: rgba(20, 26, 36, 0.88);
           border: 1px solid rgba(148, 163, 184, 0.15);
           border-radius: 13px;
-          padding: 10px 12px;
+          padding: 9px 11px;
           transition: border-color 0.2s ease, transform 0.15s ease;
           cursor: pointer;
           min-width: 0;
@@ -2752,11 +2810,37 @@ export function registerEnergyCard(shared) {
         .gvis-stage {
           position: relative;
           width: 100%;
-          aspect-ratio: 4 / 3;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          aspect-ratio: 16 / 10;
+          max-height: 540px;
           border-radius: 16px;
           overflow: hidden;
           background: #0f121c;
           box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.45);
+        }
+        .gvis-root.gvis-fit-vp .gvis-stage {
+          height: var(--gvis-stage-h, 460px);
+          max-height: var(--gvis-stage-h, 460px);
+          aspect-ratio: auto;
+        }
+        /* Synchronized 4:3 inner canvas: zooms 4 WebP layers + SVG conduits together with zero drift */
+        .gvis-canvas {
+          position: relative;
+          width: 100%;
+          aspect-ratio: 4 / 3;
+          max-width: 100%;
+          max-height: 100%;
+          flex-shrink: 0;
+          transform-origin: 50% 50%;
+          transition: transform 0.24s ease;
+        }
+        .gvis-root.gvis-mode-boxed .gvis-canvas {
+          transform: scale(1.34) translate(-1.5%, -2.6%);
+        }
+        .gvis-root.gvis-mode-onhw .gvis-canvas {
+          transform: none;
         }
         .gvis-img-layer {
           position: absolute;
@@ -2843,20 +2927,15 @@ export function registerEnergyCard(shared) {
           max-width: 185px;
         }
 
-        .gvis-bottom-strip {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-          gap: 10px;
-        }
-        .gvis-bottom-strip.gvis-hidden { display: none !important; }
-
         /* Mode switching: Boxed vs On-Hardware */
         .gvis-root.gvis-mode-onhw .gvis-bento { grid-template-columns: 1fr; }
-        .gvis-root.gvis-mode-onhw .gvis-side-col,
-        .gvis-root.gvis-mode-onhw .gvis-bottom-strip { display: none !important; }
+        .gvis-root.gvis-mode-onhw .gvis-side-col { display: none !important; }
         .gvis-root.gvis-mode-onhw .gvis-compact-hero { display: flex; }
         .gvis-root.gvis-mode-onhw .gvis-nodes { display: block; }
-        .gvis-root.gvis-mode-onhw .gvis-stage { aspect-ratio: 4 / 3.15; }
+        .gvis-root.gvis-mode-onhw:not(.gvis-fit-vp) .gvis-stage {
+          aspect-ratio: 4 / 3.1;
+          max-height: 620px;
+        }
 
         /* Responsive node sizing for HA Col & Mobile */
         .gvis-root.gvis-w-col .gvis-node {
@@ -2891,11 +2970,6 @@ export function registerEnergyCard(shared) {
         }
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-side-col { display: contents; }
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-box.gvis-span-full { grid-column: 1 / -1; }
-        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-bottom-strip {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 9px;
-        }
-        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-bottom-strip .gvis-box.gvis-span-full { grid-column: 1 / -1; }
 
         /* Mobile Boxed fallback */
         .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-bento { grid-template-columns: 1fr; }
@@ -7649,18 +7723,104 @@ export function registerEnergyCard(shared) {
       const iPill = rootEl.querySelector('[data-gvis="island-pill"]');
       if (iPill) iPill.style.display = isOnHw ? 'none' : '';
 
-      // Zero-gap unified 2-column grid span balancing for HA Col Boxed mode
-      const sideIds = ['box-brain', 'box-solar', 'box-ev', 'box-savings', 'box-battery', 'box-grid'];
+      // Zero-gap unified 2-column grid span balancing for HA Col Boxed mode (all 8 possible cards merged)
+      const sideIds = ['box-brain', 'box-solar', 'box-ev', 'box-load', 'box-savings', 'box-battery', 'box-grid', 'box-hp'];
       const sideEls = sideIds.map((k) => rootEl.querySelector(`[data-gvis="${k}"]`)).filter(Boolean);
       sideEls.forEach((el) => el.classList.remove('gvis-span-full'));
       const visSide = sideEls.filter((el) => !el.classList.contains('gvis-hidden'));
       if (visSide.length % 2 === 1) visSide[visSide.length - 1].classList.add('gvis-span-full');
 
-      const botIds = ['box-hp', 'box-load'];
-      const botEls = botIds.map((k) => rootEl.querySelector(`[data-gvis="${k}"]`)).filter(Boolean);
-      botEls.forEach((el) => el.classList.remove('gvis-span-full'));
-      const visBot = botEls.filter((el) => !el.classList.contains('gvis-hidden'));
-      if (visBot.length === 1) visBot[0].classList.add('gvis-span-full');
+      this._scheduleVisualViewportFit();
+    }
+
+    _scheduleVisualViewportFit() {
+      if (typeof requestAnimationFrame !== 'function') {
+        this._syncVisualViewportFit();
+        return;
+      }
+      if (this._vpRaf) return;
+      this._vpRaf = requestAnimationFrame(() => {
+        this._vpRaf = null;
+        this._syncVisualViewportFit();
+      });
+    }
+
+    _syncVisualViewportFit() {
+      if (!this.shadowRoot || this._activeTab !== 'live' || this._liveView !== 'visual') return;
+      const cardEl = this.shadowRoot.querySelector('.card');
+      const rootEl = this.shadowRoot.querySelector('.gvis-root');
+      const stageEl = rootEl && rootEl.querySelector('[data-gvis="stage"]');
+      const canvasEl = rootEl && rootEl.querySelector('[data-gvis="canvas"]');
+      if (!cardEl || !rootEl || !stageEl) return;
+
+      const isOnHw = this._isVisualOnHwMode();
+      const cardRect = cardEl.getBoundingClientRect();
+      const winH = typeof window !== 'undefined' ? window.innerHeight : 0;
+      const shouldFit =
+        this._fitViewport === true ||
+        (this._fitViewport === 'auto' &&
+          this._cardWidthMode === 'wide' &&
+          winH >= 520 &&
+          cardRect.top < 160);
+
+      if (shouldFit && winH > 0) {
+        const cardStyle = typeof getComputedStyle === 'function' ? getComputedStyle(cardEl) : null;
+        const padV = cardStyle
+          ? (parseFloat(cardStyle.paddingTop) || 0) + (parseFloat(cardStyle.paddingBottom) || 0)
+          : (this._kioskMode ? 20 : 36);
+        const headerEl = this.shadowRoot.querySelector('.header');
+        const headerH = (headerEl && !this._kioskMode) ? (headerEl.getBoundingClientRect().height + 16) : 0;
+        const bodyEl = this.shadowRoot.querySelector('.card-body');
+        let extraChromeH = 0;
+        if (bodyEl) {
+          Array.from(bodyEl.children).forEach((ch) => {
+            if (ch !== rootEl) extraChromeH += ch.getBoundingClientRect().height + 8;
+          });
+        }
+        let visSiblingsH = 0;
+        let visSiblingCount = 0;
+        Array.from(rootEl.children).forEach((ch) => {
+          if (ch.classList.contains('gvis-bento')) return;
+          const h = ch.getBoundingClientRect().height;
+          if (h > 0) {
+            visSiblingsH += h;
+            visSiblingCount += 1;
+          }
+        });
+        const gapsH = visSiblingCount * 10;
+        const availH = Math.max(320, winH - Math.max(0, cardRect.top) - 14);
+        const rawStageH = availH - padV - headerH - extraChromeH - visSiblingsH - gapsH;
+        const stageW = stageEl.getBoundingClientRect().width || Math.max(300, cardRect.width - 480);
+        const maxRatioH = Math.round(stageW * (isOnHw ? 0.82 : 0.72));
+        const targetH = Math.max(250, Math.min(Math.floor(rawStageH), maxRatioH));
+
+        rootEl.classList.add('gvis-fit-vp');
+        if (Math.abs(targetH - this._lastStageFitH) >= 4) {
+          this._lastStageFitH = targetH;
+          rootEl.style.setProperty('--gvis-stage-h', `${targetH}px`);
+        }
+      } else {
+        rootEl.classList.remove('gvis-fit-vp');
+        if (this._lastStageFitH !== 0) {
+          this._lastStageFitH = 0;
+          rootEl.style.removeProperty('--gvis-stage-h');
+        }
+      }
+
+      // Size inner 4:3 .gvis-canvas to exact inscribed rectangle inside .gvis-stage (cross-browser, Android WebView safe)
+      if (canvasEl) {
+        const sRect = stageEl.getBoundingClientRect();
+        if (sRect.width > 40 && sRect.height > 40) {
+          const cw = Math.min(sRect.width, sRect.height * (4 / 3));
+          const ch = cw * (3 / 4);
+          const dimKey = `${Math.round(cw)}x${Math.round(ch)}`;
+          if (dimKey !== this._lastCanvasDims) {
+            this._lastCanvasDims = dimKey;
+            canvasEl.style.width = `${cw.toFixed(1)}px`;
+            canvasEl.style.height = `${ch.toFixed(1)}px`;
+          }
+        }
+      }
     }
 
     _getVisualHomeTelemetry() {
@@ -7995,10 +8155,20 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-val" data-gvis="ev-val">${t.evKw.toFixed(1)} kW</div>
                 <div class="gvis-box-sub" data-gvis="ev-sub">${this._escHtml(t.evLongSub)}</div>
               </div>
+
+              <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
+                  <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
+                </div>
+                <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
+                <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
+              </div>
             </div>
 
-            <!-- CENTER 3D ISOMETRIC HOME STAGE -->
+            <!-- CENTER 3D ISOMETRIC HOME STAGE (Inner 4:3 .gvis-canvas zooms layers + SVG together) -->
             <div class="gvis-stage" data-gvis="stage">
+              <div class="gvis-canvas" data-gvis="canvas">
               <img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.base)}" alt="GridIQ 3D Home" decoding="async" />
               <img class="gvis-img-layer ${t.hasSolar ? '' : 'off'}" data-gvis="img-solar" src="${this._escHtml(VISUAL_ASSET_URLS.solar)}" alt="" decoding="async" />
               <img class="gvis-img-layer ${t.hasEv ? '' : 'off'}" data-gvis="img-ev" src="${this._escHtml(VISUAL_ASSET_URLS.ev)}" alt="" decoding="async" />
@@ -8182,6 +8352,7 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-hn-detail" data-gvis="n-home-det">Base house: ${t.demand.householdKw.toFixed(2)} kW</span>
                 </div>
               </div>
+              </div>
             </div>
 
             <!-- RIGHT BOXED COLUMN -->
@@ -8221,27 +8392,15 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
                 <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(t.phaseSub)}</div>
               </div>
-            </div>
-          </div>
 
-          <!-- Optional Bottom Strip (Heat Pump + Tier 1.5 Smart Loads in Boxed Mode) -->
-          <div class="gvis-bottom-strip ${(t.hasHp || t.hasSmartLoads) ? '' : 'gvis-hidden'}" data-gvis="bottom-strip">
-            <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
-              <div class="gvis-box-top">
-                <span class="gvis-box-title">Heat Pump (ASHP)</span>
-                <span class="gvis-tag orange" data-gvis="hp-tag">${this._escHtml(t.hpTag)}</span>
+              <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Heat Pump (ASHP)</span>
+                  <span class="gvis-tag orange" data-gvis="hp-tag">${this._escHtml(t.hpTag)}</span>
+                </div>
+                <div class="gvis-box-val sm" data-gvis="hp-val">${t.hpKw.toFixed(2)} kW · ${this._escHtml(t.hpShortSub)}</div>
+                <div class="gvis-box-sub" data-gvis="hp-sub">${this._escHtml(t.hpDetail)}</div>
               </div>
-              <div class="gvis-box-val sm" data-gvis="hp-val">${t.hpKw.toFixed(2)} kW · ${this._escHtml(t.hpShortSub)}</div>
-              <div class="gvis-box-sub" data-gvis="hp-sub">${this._escHtml(t.hpDetail)}</div>
-            </div>
-
-            <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
-              <div class="gvis-box-top">
-                <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
-                <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
-              </div>
-              <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
-              <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
             </div>
           </div>
 
@@ -8377,7 +8536,6 @@ export function registerEnergyCard(shared) {
       const boxLoad = g('box-load'); if (boxLoad) { boxLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); boxLoad.classList.toggle('ac-amber', t.slShedCount > 0); boxLoad.classList.toggle('ac-battery', t.slShedCount === 0); }
       const nodeLoad = g('node-load'); if (nodeLoad) { nodeLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); nodeLoad.classList.toggle('c-warn', t.slShedCount > 0); nodeLoad.classList.toggle('c-load', t.slShedCount === 0); }
       setShow('pin-load', t.hasSmartLoads);
-      const botStrip = g('bottom-strip'); if (botStrip) botStrip.classList.toggle('gvis-hidden', !t.hasHp && !t.hasSmartLoads);
       const lDot = g('n-load-dot'); if (lDot) lDot.style.background = t.slDot;
       setTxt('load-tag', t.slShortVal.toUpperCase());
       setTxt('load-val', t.slStatus);
@@ -10214,12 +10372,12 @@ export function registerEnergyCard(shared) {
       const solcastEnabled = this._isSolcastEnabled();
       if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
 
-      const nextKey = `${title}|${solcastEnabled ? 1 : 0}`;
+      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}`;
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
           <style>${this._sharedStyles()}${this._demandTileStyles()}${this._visualHomeStyles()}</style>
-          <div class="card">
+          <div class="card${this._kioskMode ? ' gvis-kiosk' : ''}">
             <div class="header">
               <div class="brand"><div class="brand-badge">IQ</div><span>${this._escHtml(title)}</span></div>
               <div class="gvis-header-right">
@@ -10255,6 +10413,8 @@ export function registerEnergyCard(shared) {
             if (next !== this._cardWidthMode) {
               this._cardWidthMode = next;
               this._syncVisualResponsiveClasses();
+            } else {
+              this._scheduleVisualViewportFit();
             }
           };
           updateWidthMode(cardEl.getBoundingClientRect().width);
@@ -10338,6 +10498,7 @@ export function registerEnergyCard(shared) {
 
     _bindBodyEvents(bodyEl) {
       bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
+        if (this._kioskMode) return;
         this._pendingGridMode = null;
         this._pendingEssMode = null;
         this._activeTab = el.dataset.nav;
@@ -10349,6 +10510,7 @@ export function registerEnergyCard(shared) {
         this._render();
       }));
       bodyEl.querySelectorAll('[data-action="resume-auto"]').forEach((el) => el.addEventListener('click', () => {
+        if (this._kioskMode) return;
         if (this._st('ess_mode')) this._setSelect('ess_mode', 'Auto');
         const dispSt = this._st('dispatcher_enable');
         if (dispSt && String(dispSt.state).toLowerCase() === 'off') {
@@ -11018,6 +11180,7 @@ export function registerEnergyCard(shared) {
 
       // 24h Causal Decision Timeline events (v0.8.0-beta.36)
       bodyEl.querySelectorAll('[data-tl-jump]').forEach((btn) => btn.addEventListener('click', () => {
+        if (this._kioskMode) return;
         this._activeTab = 'agenda';
         this._tlDrawerOpen = true;
         this._lastWatchedSig = '';

@@ -93,6 +93,8 @@ type: custom:gridiq-card
 type: custom:gridiq-card
 default_live_view: visual   # visual (default) | classic
 visual_layout: auto         # auto (default) | boxed | onhw
+fit_viewport: auto          # auto (default) | true | false (zero-scroll Panel fit)
+kiosk_mode: false           # true for wall tablets (hides header/tabs & locks taps)
 ```
 
 *(If you enabled EV or Heat Pump, you can also add `type: custom:gridiq-ev-card` and `type: custom:gridiq-thermal-card` the exact same way — all three cards auto-discover your GridIQ hub automatically!)*

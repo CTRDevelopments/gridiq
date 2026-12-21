@@ -11161,3 +11161,33 @@ def test_beta37_docs_reference_visual_home_and_timeline_screenshots() -> None:
     assert "visual_layout: auto" in ug_txt
     assert "ev_phase_limit_kw" in ug_txt
     assert "ev_phase_limit_kw" in hw_txt
+
+
+def test_beta37_boxed_zoom_viewport_fit_side_columns_and_kiosk_mode() -> None:
+    """Verify synchronized Boxed zoom/crop, dynamic viewport height auto-fit, side-column HP/Load placement, and kiosk_mode."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    # 1. Synchronized .gvis-canvas zoom/crop in Boxed mode & proportional side columns
+    assert ".gvis-canvas" in ge_txt
+    assert "transform: scale(1.34) translate(-1.5%, -2.6%);" in ge_txt
+    assert "clamp(228px, 21%, 320px)" in ge_txt
+    assert "gvis-bottom-strip" not in ge_txt
+
+    # 2. Dynamic viewport-height fitting
+    assert "_syncVisualViewportFit()" in ge_txt
+    assert "--gvis-stage-h" in ge_txt
+    assert "config.fit_viewport" in ge_txt
+    assert "gvis-fit-vp" in ge_txt
+
+    # 3. Wall-tablet kiosk_mode hides header & guards tap-through clicks
+    assert "this._kioskMode = Boolean(config.kiosk_mode);" in ge_txt
+    assert ".card.gvis-kiosk .header" in ge_txt
+    assert "if (this._kioskMode) return;" in ge_txt
+
+    # 4. Docs cover kiosk_mode & fit_viewport
+    for rel in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md"):
+        doc_txt = (root_dir / rel).read_text(encoding="utf-8")
+        assert "kiosk_mode" in doc_txt, f"Missing kiosk_mode in {rel}"
+        assert "fit_viewport" in doc_txt, f"Missing fit_viewport in {rel}"
