@@ -87,6 +87,14 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
 type: custom:gridiq-card
 ```
 
+*(The Energy card opens straight to the **3D Isometric Home View (`Visual`)** by default and automatically switches between **Boxed** desktop and compact **On-Hardware** mobile layouts. You can toggle **`Visual | Classic`** or **`⊞ Auto / Boxed / On-HW`** right from the header — remembered per device — or pin optional YAML defaults:)*
+
+```yaml
+type: custom:gridiq-card
+default_live_view: visual   # visual (default) | classic
+visual_layout: auto         # auto (default) | boxed | onhw
+```
+
 *(If you enabled EV or Heat Pump, you can also add `type: custom:gridiq-ev-card` and `type: custom:gridiq-thermal-card` the exact same way — all three cards auto-discover your GridIQ hub automatically!)*
 
 *(Tip: If the card doesn't appear right away, hard-refresh your browser with `Ctrl+Shift+R` / `Cmd+Shift+R`, or clear the frontend cache in the HA Companion App under **Settings → Companion App → Debugging → Reset frontend cache**.)*
@@ -97,7 +105,8 @@ type: custom:gridiq-card
 
 You should now see a purple **Shadow Mode Active** banner on your Live tab confirming **zero hardware writes**. Here is how to get the most out of your trial week:
 
-1. **Check the Live Tab (2 minutes):** Confirm Solar, Home Demand, Grid import/export, and Battery SoC match what your inverter app shows. If Grid or Battery arrows point the wrong way, flip the matching **Invert Sign** toggle under **Settings → Devices & Services → GridIQ → Configure → Inverter, Battery & Grid**.
+1. **Check the Live Tab (2 minutes):** The default **Visual** 3D Home View shows only the hardware you enabled (Solar, EV + 3D Wallbox, Heat Pump, and optional Tier 1.5 Smart Loads). Tap any box or perimeter node to jump straight to its tab (**Solar**, **Agenda**, **Rates**, or **Controls**), tap the one-line **Latest Decision** bar to open the **24h Decision Timeline**, or tap **Classic** for the original gauge cockpit. If Grid or Battery arrows flow the wrong way, flip **Invert Sign** under **Settings → Devices & Services → GridIQ → Configure → Inverter, Battery & Grid**.
+   - *(Optional)* To shed or dump surplus into immersion heaters, hot tubs, or workshop heaters, map 1–3 switches under **Configure → PhaseAssist Smart Loads (Shed & Dump)** — GridIQ only creates smart-load entities and UI tiles when switches are configured.
 2. **Set Your Battery Size & Rates (Controls Tab):** Open **Controls → Hardware & Limits** and enter your usable battery capacity (`kWh`), max charge/export rate (`kW`), and minimum reserve floor (`%`).
 3. **Watch the Agenda Tab:** Explore GridIQ's 48-hour plan — click any row to see *why* GridIQ chose to charge, hold, or export in that half-hour slot.
 4. **Check Your Shadow Potential (Rates Tab):** After your first midnight rollover (`00:01`), open **Rates → Verified Savings & Daily Score Ledger** to see **Shadow Potential (+£X.XX)** — a realistic estimate of what GridIQ would have saved you if it had been live!

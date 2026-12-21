@@ -2,16 +2,31 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-221%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-223%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
 
-![GridIQ Live Overview](docs/images/dashboard-overview.png)
+![GridIQ 3D Isometric Home View — Boxed Desktop](docs/images/visual-home-boxed.png)
 
 ---
 
 ## Key Features
+
+### 3D Isometric Home View (`Visual | Classic` Live Tab)
+- **Zero-Touch Default Landing View (`Visual`):** Opens directly to a dark matte-slate 3D isometric house view built from **4 lightweight bundled WebP layers** (`home-base.webp`, `home-solar.webp`, `home-ev.webp`, `home-hp.webp` — ~`34 KB` combined, served via `StaticPathConfig` under `/gridiq/assets/`). Hardware layers physically appear or disappear to match your setup (**Solar PV**, **EV + 3D Wallbox Charger**, and **Heat Pump**) with no black cutouts or cropped edges.
+- **Live Animated Energy Flows & Hardware State:** Animated conduits scale speed and direction with live kW. The **3D wall-mounted battery** displays its live SoC bar and white **48h DP Plan Target** tick, the **EV Wallbox LED** shifts color for charging/PhaseAssist/interlock states, the **Heat Pump fan** spins at power-scaled RPM (pausing cleanly when idle), **Off-Grid Idle Mode** opens a purple grid breaker (`ISLANDED · 0 W`), and **PhaseAssist** wraps the inverter in an amber shield ring.
+- **Responsive `Auto / Boxed / On-HW` Layouts & `Classic` Switcher:** Defaults to **`Auto`** (3-column **Boxed** view on wide desktop cards `≥ 720 px`; zero-gap unified 2-column or compact **On-Hardware** perimeter pills on Home Assistant columns and phones `< 720 px`, with **Tier 1.5 Smart Loads** tucked cleanly in the top-left corner). Switch between **`Visual`** (default) and **`Classic`** (original gauge cockpit) or lock **`Boxed` / `On-HW`** per device via `localStorage` or YAML (`default_live_view`, `visual_layout`). Every box and perimeter node jumps straight to its matching tab (**Solar**, **Agenda**, **Rates**, or **Controls**).
+
+![GridIQ 3D Isometric Home View — Boxed Desktop](docs/images/visual-home-boxed.png)
+
+![GridIQ 3D Isometric Home View — On-Hardware Compact](docs/images/visual-home-onhw.png)
+
+### 24h Causal Decision Timeline & PhaseAssist Tier 1.5 Smart Loads
+- **"Why Did GridIQ Do That?" (`decision_timeline.py`):** Rolling 24-hour causal log (up to 250 transitions) across **Inverter**, **EV**, **PhaseAssist**, **Thermal**, and **Smart Loads**, suppressing idle startup `EV: Disconnected` noise and restart duplicates while detecting external EV stops (such as supplier smart-slot completion or vehicle charge limits). Accessible from the one-line **Latest Decision** peek on **Live** and the filterable drawer on **Agenda**.
+- **Unified PhaseAssist & Opt-In Tier 1.5 Smart Loads (`smart_loads.py`):** Retired the legacy `ev_phase_limit_kw` slider so **PhaseAssist** is the single per-phase overload controller. Optionally map 1–3 switches (immersion heater, hot tub, workshop heater) for per-phase shedding *before* EV throttling and zero-slider RTE/wear-aware surplus dumping ($P_{\text{stored}} = P_{\text{offpeak}} / (\eta_{\text{inv}}^2 \cdot \eta_{\text{batt,DC}}) + W_{\text{wear}}$) with 5-minute anti-chatter dwell and strict manual-switch ownership safety.
+
+![GridIQ 24h Causal Decision Timeline](docs/images/decision-timeline.png)
 
 ### 48-Hour Multi-Tariff DP Optimizer & Real-Time Dispatcher
 - **Continuous 96-Slot Dynamic Programming:** Solves across Today and Tomorrow (48 hours) with live SoC snapping, real-time billing reconciliation, half-hourly tariff comparison across multiple UK suppliers (via live regional Kraken rates and optional account rate sensors), and Free Energy / Supplier Smart Slot support.
@@ -94,7 +109,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Guided 2-Minute Hardware Commissioning Self-Test & Persistent Scorecard:** Separate capability-aware **Test Inverter** and **Test EV Charger** runners verify live telemetry balance, Min SoC writes, `~1.5 kW` Force Charge & Export pulses, Hold/Standby, optional Off-Grid Islanding (opt-in with dual readback / human confirmation), and EV Start/Modulate/Stop — halting immediately with baseline auto-restore, a 45-second backend safety watchdog, plain-English measured wattage evidence, and automatic hardware-drift detection.
 - **Charge-Only Mode (Graduated Control Scope):** Choose **`Charge-Only (No Forced Export)`** (`select.gridiq_control_scope`) alongside **`Full Control (Charge & Export)`** — wired cleanly through the 48h DP optimizer, Overnight Target Planner, and real-time Dispatcher (so users awaiting an export MPAN or avoiding export cycling never over-charge overnight or push forced battery exports while keeping passive solar overflow active).
 - **Shadow Mode (Selectable & Auto-Enforced 7-Day Learning Guard):** Automatically keeps brand-new installs in read-only **Shadow Mode** (zero inverter writes, full 48h DP planning, Agenda & live *"would command"* previews) until **7 completed days** of weekday/weekend home usage history are learned (with an optional 2-step **Go Live Early** override for experienced users or seeded profiles), and can be toggled on/off anytime from **Controls → Master Control** or `switch.gridiq_shadow_mode`.
-- **Automated Safety Regression Suite:** Backed by **221 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **223 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 
@@ -149,6 +164,10 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 
 | View | Preview |
 |---|---|
+| **3D Isometric Home View (Boxed Desktop)** | ![3D Home View Boxed](docs/images/visual-home-boxed.png) |
+| **3D Isometric Home View (On-Hardware Compact)** | ![3D Home View On-Hardware](docs/images/visual-home-onhw.png) |
+| **Classic Live Overview** | ![Classic Live Overview](docs/images/dashboard-overview.png) |
+| **24h Causal Decision Timeline** | ![24h Decision Timeline](docs/images/decision-timeline.png) |
 | **Shadow Mode (Read-Only Learning)** | ![Shadow Mode](docs/images/shadow-mode.png) |
 | **2-Minute Hardware Commissioning Scorecard** | ![Hardware Commissioning Scorecard](docs/images/commissioning-scorecard.png) |
 | **Timed Plan Overrides & Quick Presets** | ![Timed Plan Overrides](docs/images/plan-overrides.png) |

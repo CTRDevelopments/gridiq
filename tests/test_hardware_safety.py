@@ -11070,3 +11070,76 @@ def test_decision_timeline_skips_duplicate_state_relog_after_restart(
         now_ts=now_t + 31.0,
     )
     assert get_decision_timeline_payload(coord, now_ts=now_t + 35.0)["total_24h"] == 2
+
+
+def test_beta37_visual_home_assets_version_and_default_landing() -> None:
+    """Verify v0.8.0-beta.37 bundles 4 valid 960x720 WebP layers (<100 KB total) and sets Visual as default Live view."""
+    import json as _json
+    from PIL import Image as _Image
+    from custom_components.gridiq.const import VERSION
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["version"] == VERSION == "0.8.0-beta.37"
+
+    assets_dir = cc_dir / "frontend" / "assets"
+    expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
+    total_bytes = 0
+    for name in expected_assets:
+        fp = assets_dir / name
+        assert fp.exists(), f"Missing bundled asset {fp}"
+        raw = fp.read_bytes()
+        assert raw[:4] == b"RIFF" and raw[8:12] == b"WEBP", f"Invalid WebP header in {name}"
+        with _Image.open(fp) as im:
+            assert im.size == (960, 720), f"Unexpected size {im.size} for {name}"
+        total_bytes += len(raw)
+    assert total_bytes < 100 * 1024, f"Visual WebP assets exceeded 100 KB budget: {total_bytes}"
+
+    gb_txt = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "phase_assist_status: ''" in gb_txt
+    assert "smart_loads_status: ''" in gb_txt
+    assert "phase_assist_status: ['sensor.', ['_phase_assist_status']]" in gb_txt
+    assert "smart_loads_status: ['sensor.', ['_smart_loads_status']]" in gb_txt
+
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "this._liveView = this._readStoragePref('gridiq_live_view_mode', 'visual'" in ge_txt
+    assert "this._visualLayout = this._readStoragePref('gridiq_visual_layout', 'auto'" in ge_txt
+    assert "config.default_live_view" in ge_txt
+    assert "config.visual_layout" in ge_txt
+    assert "new URL('./assets/', _selfModuleUrl)" in ge_txt
+    assert "evWallbox3d" in ge_txt
+    assert "hpFanRotor" in ge_txt
+    assert "batt-plan-tick-svg" in ge_txt
+    assert "display: contents;" in ge_txt
+    assert "ResizeObserver" in ge_txt
+    assert "_renderVisualLiveTab()" in ge_txt
+    assert "_renderClassicLiveTab()" in ge_txt
+    assert "_updateVisualLiveInPlace()" in ge_txt
+    assert 'data-live-view="visual"' in ge_txt
+    assert 'data-live-view="classic"' in ge_txt
+    assert "data-vis-layout-cycle" in ge_txt
+    # Ensure Classic Live & prior beta.36 assertions remain intact
+    assert "Advanced Damping Tuning" in ge_txt
+    assert "TIER 1.5 SMART LOADS" in ge_txt
+    assert "_renderDecisionTimelineDrawer" in ge_txt
+
+
+def test_beta37_docs_reference_visual_home_and_timeline_screenshots() -> None:
+    """Verify README, QUICK_START, USER_GUIDE, and HARDWARE_GUIDE document beta.37 Visual Home View & screenshot links."""
+    root_dir = Path(__file__).resolve().parents[1]
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    qs_txt = (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+    ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    hw_txt = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+
+    for img in ("visual-home-boxed.png", "visual-home-onhw.png", "decision-timeline.png", "commissioning-scorecard.png"):
+        assert f"docs/images/{img}" in rm_txt, f"README missing docs/images/{img}"
+        assert f"images/{img}" in ug_txt, f"USER_GUIDE missing images/{img}"
+    assert "images/commissioning-scorecard.png" in qs_txt
+    assert "default_live_view: visual" in qs_txt
+    assert "visual_layout: auto" in qs_txt
+    assert "default_live_view: visual" in ug_txt
+    assert "visual_layout: auto" in ug_txt
+    assert "ev_phase_limit_kw" in ug_txt
+    assert "ev_phase_limit_kw" in hw_txt

@@ -106,6 +106,9 @@ GridIQ automatically registers its three custom cards—no manual Lovelace resou
 ```yaml
 type: custom:gridiq-card
 title: GridIQ Energy
+# Optional view overrides (per-device toggles in the card header are saved in localStorage):
+# default_live_view: visual   # visual (default) | classic
+# visual_layout: auto         # auto (default) | boxed | onhw
 ```
 
 ```yaml
@@ -122,10 +125,21 @@ title: GridIQ Thermal
 
 ## 4. Understanding the Energy Controller (`custom:gridiq-card`)
 
-### 4.1 Live Tab
-Displays your live battery SoC bar, dynamic reserve floor, real-time PV/Grid/Home/Battery power flows, the **🧠 Brain** live status summary, today's live import spend, export rebate, and net electricity cost, plus **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**) protected by **two-step inline confirmation** (`Tap a mode to confirm`) so accidental taps never interrupt power.
+### 4.1 Live Tab (`Visual` Default & `Classic` Switcher)
+The **Live** tab opens to the **Visual (3D Isometric Home View)** by default, with a one-tap **`Visual | Classic`** switcher and a **`⊞ Auto / Boxed / On-HW`** layout toggle in the header (persisted per device in `localStorage`, or configured via `default_live_view` and `visual_layout` in YAML):
 
-![GridIQ Live Overview](images/dashboard-overview.png)
+- **Visual Mode (Default — 4 Bundled 3D WebP Layers):**
+  - Renders your home from 4 lightweight bundled WebP assets (`home-base.webp`, `home-solar.webp`, `home-ev.webp`, `home-hp.webp`, served from `/gridiq/assets/` with synchronized cache-busting) so disabled **Solar PV**, **EV + 3D Wallbox**, and **Heat Pump** hardware disappear cleanly with no black cutouts or cropped borders.
+  - **Live Animations & Telemetry:** Animated flow conduits scale speed and direction with live kW; the **3D wall battery** shows live SoC plus a white **48h DP Plan Target** tick; the **EV Wallbox LED** reflects charging, PhaseAssist throttling, or waiting/interlock state; the **Heat Pump fan** spins at power-scaled RPM (pausing cleanly when idle); **Off-Grid Idle Mode** opens a purple grid breaker (`ISLANDED · 0 W`); and **PhaseAssist** highlights the inverter with a pulsing amber shield ring.
+  - **Responsive Zero-Gap Layouts:** **`Auto`** uses the 3-column **Boxed** view on wide cards (`≥ 720 px`), a unified zero-gap 2-column grid (when **Boxed** is selected on HA columns) or compact **On-Hardware** perimeter pills on HA columns and mobile (`< 720 px`), with **Tier 1.5 Smart Loads** positioned cleanly in the top-left corner so nothing overlaps the house.
+  - **Forecast Pace, Active Events & Tap-Through:** Shows inline Solar vs. Solcast-to-now deltas, `Load Pace` multiplier vs. your learned baseline, the white **Plan Target** marker, auto-hiding **Shadow Mode / Timed Override / Grid Flexibility (Octoplus & Axle)** banners, the one-line **Latest Decision** peek bar (suppressing idle startup `EV: Disconnected` entries), and direct tap-through navigation to **Solar**, **Agenda**, **Rates**, and **Controls**.
+- **Classic Mode (Original Cockpit):** Preserves the existing hero battery SoC gauge, dynamic reserve floor & simulated plan markers, performance shimmer tiles, net ledger KPI, and two-step inline **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**).
+
+![GridIQ 3D Isometric Home View — Boxed Desktop](images/visual-home-boxed.png)
+
+![GridIQ 3D Isometric Home View — On-Hardware Compact](images/visual-home-onhw.png)
+
+![GridIQ Classic Live Overview](images/dashboard-overview.png)
 
 #### Shadow Mode (Read-Only Learning & Paper-Trading)
 GridIQ includes a selectable **Shadow Mode** (`switch.gridiq_shadow_mode`, also available in **Controls → Master Control**) that runs the entire 48h DP optimizer, Agenda, Smart Load Forecaster, Solcast Damping, and Battery Learner with **zero inverter writes**—showing an indigo **Shadow Mode** banner on the **Live** and **Agenda** tabs with a live preview of what GridIQ *would* command:
@@ -154,6 +168,9 @@ Switches between **Today**, **Tomorrow**, and **48h** views:
 - **Daily Energy Pace:** Compares cumulative actual vs. forecast household load (tracked against today's active Weekday/Weekend smart forecast), solar PV, and heat pump usage through the day.
 - **Half-Hourly Action Table:** Click any row to inspect the exact tariff price, DP action (`📥` Charge, `📤` Export, `─` Hold), target SoC limit, and decision reason.
 - **Grid Flexibility Event Panel:** Displays active and upcoming Octoplus Power Up, Weekend Happy Hour, Power Down, and Axle VPP events with one-tap **Join** buttons, baseline-adjusted £ profitability estimates, and explicit **`0.0p Happy Hour (16 kWh cap)`** vs. **`0.0p Power Up (Uncapped)`** labels.
+- **Decision Timeline (24h — "Why Did GridIQ Do That?"):** Collapsible causal transition log (up to 250 events over 24 hours) with category filter pills (**All**, **Inverter**, **EV**, **PhaseAssist**, **Thermal**, **Loads**), **Refresh**, and **Clear**. Suppresses idle startup `EV: Disconnected` noise and duplicate restart entries, while automatically flagging external EV stops (such as supplier smart-slot completion or vehicle charge limits) when power drops while the wallbox switch stays ON.
+
+![GridIQ 24h Causal Decision Timeline](images/decision-timeline.png)
 
 ![48h Cross-Day DP Foresight](images/dp-cross-day-foresight.png)
 
@@ -189,13 +206,15 @@ The **Solar** tab displays your hourly Solcast forecast, the **Solar Forecast Es
 3. **`Recent Changes` (2D):**
    - Diverging percentage-point adjustment bars anchored flush to an explicit **`0%`** baseline with rounded `%` ticks and compact `+6.1%` / `-0.4%` labels from the latest tuning cycle.
 
+- **Nighttime Historical Backfill & `Advanced Damping Tuning` Accordion:** On startup and damping recalculations, GridIQ automatically backfills the 84-cell 3D sky grid from persisted PV/Solcast history even when live `sun.sun` is below the horizon (avoiding `0/84 sky cells` without double-counting). Low-frequency damping sliders (**Damping History (Days)** and **Damping Delta Scale**) sit tucked inside a collapsed **`Advanced Damping Tuning`** accordion directly beneath **Tune Solcast**.
+
 ![GridIQ 3D Sky Obstruction Map](images/solar-damping.png)
 
 ![GridIQ 2D Solar Shading Profile](images/solar-shading-profile.png)
 
 ### 4.5 Controls Tab — Collapsible Accordions, Off-Peak Modes & Economics
 
-The **Controls** tab organizes **Master Control** at the top followed by collapsible accordions (`Hardware & Limits`, `Battery Health & Learning`, `Household Load Learning`, `Battery Economics`, `Grid Flexibility`, `Tariff Rate Source & Overrides`, and `System Actions & Adapter Health`), each displaying a live status pill even while collapsed.
+The **Controls** tab places **`Inverter Grid & Reserve Override`** directly at the top for immediate manual safety access, followed by collapsible accordions — **`Dispatch & Strategy Controls`**, `Hardware & Limits` (including **PhaseAssist** and optional **Tier 1.5 Smart Loads** status), `Battery Health & Learning`, `Household Load Learning`, `Battery Economics`, `Grid Flexibility`, `Tariff Rate Source & Overrides`, and `System Actions & Adapter Health` — each displaying a live status pill while collapsed. The **Solar Forecast Estimate** dropdown lives exclusively on the **Solar** tab to avoid duplication.
 
 ![GridIQ Collapsible Controls & Master Control](images/controls-accordions.png)
 
@@ -365,7 +384,7 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
   - Automatically freezes house battery grid export while an EV is actively charging (`≥ 0.5 kW`), while still allowing **Gentle Off-Peak Charging** on the home battery alongside active 3-phase EVs (ratcheting `ESS Min SoC` safely below live SoC and re-syncing within 15 seconds on `≥ 1.5 kW` EV power steps).
   - Enforces the shared **Free Energy Import Cap** (managed from the single slider in **GridIQ → Controls → Hardware & Limits**) during capped Weekend Happy Hours and displays a live **`Shared Free Energy Cap Reached`** banner when paused, while staying uncapped during Octopus Power Up sessions.
   - Immediately invokes the EV controller whenever the charger switch flips ON or EV power rises above `0.5 kW`, cutting off unauthorized hardware auto-starts outside approved windows.
-  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling.
+  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling. The legacy `ev_phase_limit_kw` slider/entity was retired in `v0.8.0-beta.36` so **PhaseAssist** is the single per-phase overload controller, and **`custom:gridiq-ev-card`** displays live **3-Phase Load & PhaseAssist Headroom** scaled to your active soft ceiling.
 
 ![GridIQ EV Card Live](images/ev-card-live.png)
 

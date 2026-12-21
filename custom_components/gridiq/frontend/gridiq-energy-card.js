@@ -6,6 +6,17 @@
  */
 
 export function registerEnergyCard(shared) {
+  const _selfModuleUrl = (() => {
+    try { return new URL(import.meta.url); } catch (_) { return null; }
+  })();
+  const _assetsBase = _selfModuleUrl ? new URL('./assets/', _selfModuleUrl).href : '/gridiq/assets/';
+  const _assetsQs = _selfModuleUrl ? _selfModuleUrl.search : '';
+  const VISUAL_ASSET_URLS = {
+    base: `${_assetsBase}home-base.webp${_assetsQs}`,
+    solar: `${_assetsBase}home-solar.webp${_assetsQs}`,
+    ev: `${_assetsBase}home-ev.webp${_assetsQs}`,
+    hp: `${_assetsBase}home-hp.webp${_assetsQs}`,
+  };
   const {
     GridIQBaseElement,
     GRIDIQ_DEFAULTS,
@@ -66,6 +77,10 @@ export function registerEnergyCard(shared) {
       super();
       this._adapterScope = null; // Energy card rolls up Inverter, EV & Thermal warnings
       this._activeTab = 'live';
+      this._liveView = this._readStoragePref('gridiq_live_view_mode', 'visual', ['visual', 'classic']); // 'visual' (default) | 'classic'
+      this._visualLayout = this._readStoragePref('gridiq_visual_layout', 'auto', ['auto', 'boxed', 'onhw']); // 'auto' | 'boxed' | 'onhw'
+      this._cardWidthMode = 'wide'; // 'wide' | 'col' | 'mob'
+      this._cardResizeObserver = null;
       this._agendaHorizon = 'Today'; // 'Today' | 'Tomorrow' | '48h'
       this._selectedPairingId = '';
       this._agendaSelectedIdx = '';
@@ -220,8 +235,46 @@ export function registerEnergyCard(shared) {
       this._tariffPlansSig = '';
       this._lastWatchedSig = '';
       this._lastLiveFastSig = '';
+      const savedLive = this._readStoragePref('gridiq_live_view_mode', null, ['visual', 'classic']);
+      const yamlLive = (config.default_live_view === 'classic' || config.default_live_view === 'visual')
+        ? config.default_live_view
+        : null;
+      this._liveView = savedLive || yamlLive || 'visual';
+
+      const savedLayout = this._readStoragePref('gridiq_visual_layout', null, ['auto', 'boxed', 'onhw']);
+      const yamlLayout = (config.visual_layout === 'auto' || config.visual_layout === 'boxed' || config.visual_layout === 'onhw')
+        ? config.visual_layout
+        : null;
+      this._visualLayout = savedLayout || yamlLayout || 'auto';
+
       this._shellKey = '';
       this._render(true);
+    }
+
+    disconnectedCallback() {
+      if (this._cardResizeObserver) {
+        try { this._cardResizeObserver.disconnect(); } catch (_) {}
+        this._cardResizeObserver = null;
+      }
+      this._stopCommPoll();
+      super.disconnectedCallback();
+    }
+
+    _readStoragePref(key, fallback, allowed) {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return fallback;
+        const val = window.localStorage.getItem(key);
+        if (val && (!allowed || allowed.includes(val))) return val;
+      } catch (_) {}
+      return fallback;
+    }
+
+    _writeStoragePref(key, val) {
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem(key, String(val));
+        }
+      } catch (_) {}
     }
 
     set hass(hass) {
@@ -528,14 +581,17 @@ export function registerEnergyCard(shared) {
           ],
           fastKeys: [
             'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'solar_damping_status',
-            'home_power', 'heat_pump_power', 'ev_power', 'diverter_power', 'grid_power', 'grid_export_daily',
-            'net_cost_today', 'actual_spend_today', 'actual_rebate_today',
+            'home_power', 'heat_pump_power', 'ev_power', 'diverter_power', 'grid_power',
+            'grid_import_daily', 'grid_export_daily',
+            'net_cost_today', 'actual_spend_today', 'actual_rebate_today', 'verified_30d_savings',
             'active_export_rate', 'active_import_rate', 'standing_charge',
             'phase_l1', 'phase_l2', 'phase_l3',
+            'phase_assist_status', 'smart_loads_status',
+            'dhw_cylinder_temp', 'indoor_temp', 'active_target_temp',
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
+          extra: `lv:${this._liveView}|vl:${this._visualLayout}|hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -2458,7 +2514,427 @@ export function registerEnergyCard(shared) {
         }
       `;
     }
-	_getSolarRemainingTodayKwh(pvDaily, forecastToday) {
+
+    _visualHomeStyles() {
+      return `
+        /* 3D Isometric Visual Home View (v0.8.0-beta.37) */
+        .gvis-header-right {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+          justify-content: flex-end;
+        }
+        .gvis-live-ctrls {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+        }
+        .gvis-view-switch {
+          display: inline-flex;
+          gap: 2px;
+          background: rgba(15, 23, 42, 0.72);
+          padding: 2px;
+          border-radius: 999px;
+          border: 1px solid rgba(148, 163, 184, 0.16);
+        }
+        .gvis-vs-btn {
+          font-size: 11px;
+          font-weight: 600;
+          padding: 4px 10px;
+          border-radius: 999px;
+          border: none;
+          background: transparent;
+          color: rgba(255, 255, 255, 0.62);
+          cursor: pointer;
+          font-family: inherit;
+          transition: all 0.15s ease;
+        }
+        .gvis-vs-btn:hover { color: #fff; }
+        .gvis-vs-btn.active {
+          background: #1e293b;
+          color: #fff;
+          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        }
+        .gvis-layout-btn {
+          font-size: 10.5px;
+          font-weight: 650;
+          padding: 4px 9px;
+          border-radius: 999px;
+          border: 1px solid rgba(148, 163, 184, 0.24);
+          background: rgba(30, 41, 59, 0.58);
+          color: #cbd5e1;
+          cursor: pointer;
+          font-family: inherit;
+          white-space: nowrap;
+          transition: all 0.15s ease;
+        }
+        .gvis-layout-btn:hover { background: rgba(51, 65, 85, 0.85); color: #fff; }
+
+        .gvis-root {
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          min-width: 0;
+        }
+        .gvis-compact-hero {
+          display: none;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 9px 12px;
+          background: rgba(20, 26, 36, 0.86);
+          border: 1px solid rgba(148, 163, 184, 0.15);
+          border-radius: 13px;
+          cursor: pointer;
+        }
+        .gvis-ch-left { min-width: 0; flex: 1; }
+        .gvis-ch-top {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          margin-bottom: 3px;
+        }
+        .gvis-ch-headline {
+          font-size: 13px;
+          font-weight: 680;
+          color: #f8fafc;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .gvis-ch-sub {
+          font-size: 11px;
+          color: #94a3b8;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .gvis-ch-savings {
+          text-align: right;
+          flex-shrink: 0;
+          padding-left: 11px;
+          border-left: 1px solid rgba(148, 163, 184, 0.15);
+        }
+        .gvis-ch-sav-val { font-size: 16px; font-weight: 750; color: #4ade80; line-height: 1.1; }
+        .gvis-ch-sav-lbl { font-size: 9.5px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.05em; }
+
+        .gvis-pace-chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          font-size: 10px;
+          font-weight: 700;
+          padding: 1.5px 6px;
+          border-radius: 999px;
+          white-space: nowrap;
+        }
+        .gvis-pace-chip.ahead { background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.34); }
+        .gvis-pace-chip.ontrack { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.32); }
+        .gvis-pace-chip.behind { background: rgba(245, 158, 11, 0.18); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+
+        .gvis-daily-strip {
+          display: flex;
+          justify-content: center;
+          flex-wrap: wrap;
+          gap: 6px 14px;
+          padding: 6px 10px;
+          background: rgba(15, 23, 42, 0.48);
+          border: 1px solid rgba(148, 163, 184, 0.11);
+          border-radius: 10px;
+          font-size: 11.5px;
+        }
+        .gvis-ds-item { display: flex; align-items: center; gap: 5px; color: #94a3b8; }
+        .gvis-ds-item strong { color: #f1f5f9; font-weight: 650; }
+        .gvis-ds-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+        .gvis-ds-delta { font-size: 10.5px; font-weight: 700; }
+        .gvis-ds-delta.good { color: #4ade80; }
+        .gvis-ds-delta.warn { color: #fbbf24; }
+
+        .gvis-bento {
+          display: grid;
+          grid-template-columns: 220px minmax(0, 1fr) 220px;
+          gap: 12px;
+          align-items: center;
+        }
+        .gvis-side-col {
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: 9px;
+          min-width: 0;
+        }
+
+        .gvis-box {
+          background: rgba(20, 26, 36, 0.88);
+          border: 1px solid rgba(148, 163, 184, 0.15);
+          border-radius: 13px;
+          padding: 10px 12px;
+          transition: border-color 0.2s ease, transform 0.15s ease;
+          cursor: pointer;
+          min-width: 0;
+        }
+        .gvis-box:hover { border-color: rgba(148, 163, 184, 0.34); }
+        .gvis-box.ac-solar { border-left: 3px solid #f59e0b; }
+        .gvis-box.ac-battery { border-left: 3px solid #22c55e; }
+        .gvis-box.ac-cyan { border-left: 3px solid #38bdf8; }
+        .gvis-box.ac-island { border-left: 3px solid #a855f7; }
+        .gvis-box.ac-hp { border-left: 3px solid #fb923c; }
+        .gvis-box.ac-amber { border-left: 3px solid #f59e0b; }
+        .gvis-box.gvis-hidden { display: none !important; }
+
+        .gvis-box-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+        .gvis-box-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; }
+        .gvis-tag {
+          font-size: 9.5px;
+          font-weight: 700;
+          padding: 2px 6px;
+          border-radius: 999px;
+          background: rgba(56, 189, 248, 0.14);
+          color: #7dd3fc;
+          white-space: nowrap;
+        }
+        .gvis-tag.green { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+        .gvis-tag.amber { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+        .gvis-tag.purple { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
+        .gvis-tag.orange { background: rgba(251, 146, 60, 0.18); color: #fdba74; }
+        .gvis-tag.red { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+        .gvis-box-val-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+        .gvis-box-val { font-size: 17.5px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; color: #f8fafc; font-variant-numeric: tabular-nums; }
+        .gvis-box-val.sm { font-size: 13px; font-weight: 650; line-height: 1.3; }
+        .gvis-box-sub { font-size: 11px; color: #94a3b8; margin-top: 3px; line-height: 1.32; }
+
+        .gvis-soc-wrap {
+          position: relative;
+          margin-top: 7px;
+          height: 7px;
+          border-radius: 999px;
+          background: rgba(148, 163, 184, 0.16);
+          overflow: visible;
+        }
+        .gvis-soc-fill {
+          height: 100%;
+          border-radius: 999px;
+          background: linear-gradient(90deg, #16a34a, #4ade80);
+          transition: width 0.35s ease;
+        }
+        .gvis-soc-plan-tick {
+          position: absolute;
+          top: -3px;
+          width: 2.5px;
+          height: 13px;
+          border-radius: 2px;
+          background: #f8fafc;
+          box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+          transform: translateX(-50%);
+          transition: left 0.35s ease;
+        }
+        .gvis-soc-floor-tick {
+          position: absolute;
+          top: -2px;
+          width: 2px;
+          height: 11px;
+          border-radius: 2px;
+          background: #ffb300;
+          transform: translateX(-50%);
+          opacity: 0.85;
+        }
+        .gvis-soc-row {
+          display: flex;
+          justify-content: space-between;
+          gap: 6px;
+          font-size: 10px;
+          color: #94a3b8;
+          margin-top: 4px;
+        }
+
+        .gvis-stage {
+          position: relative;
+          width: 100%;
+          aspect-ratio: 4 / 3;
+          border-radius: 16px;
+          overflow: hidden;
+          background: #0f121c;
+          box-shadow: inset 0 0 36px rgba(0, 0, 0, 0.45);
+        }
+        .gvis-img-layer {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          object-fit: contain;
+          display: block;
+          user-select: none;
+          pointer-events: none;
+          transition: opacity 0.28s ease;
+        }
+        .gvis-img-layer.off { opacity: 0; }
+        .gvis-vignette {
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          background: radial-gradient(ellipse at center, transparent 58%, #0f121c 100%);
+        }
+        .gvis-svg {
+          position: absolute;
+          inset: 0;
+          width: 100%;
+          height: 100%;
+          pointer-events: none;
+        }
+
+        .gvis-nodes {
+          position: absolute;
+          inset: 0;
+          pointer-events: none;
+          display: none;
+        }
+        .gvis-node {
+          position: absolute;
+          transform: translate(-50%, -50%);
+          background: rgba(15, 21, 31, 0.87);
+          border: 1.2px solid rgba(148, 163, 184, 0.24);
+          border-radius: 12px;
+          padding: 6px 10px;
+          backdrop-filter: blur(10px);
+          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          text-align: center;
+          min-width: 104px;
+          max-width: 205px;
+          pointer-events: auto;
+          cursor: pointer;
+          transition: transform 0.15s ease, border-color 0.2s ease;
+        }
+        .gvis-node:hover { transform: translate(-50%, -50%) scale(1.03); }
+        .gvis-node.gvis-hidden { display: none !important; }
+        .gvis-node.c-solar { border-color: rgba(245, 158, 11, 0.55); }
+        .gvis-node.c-battery { border-color: rgba(34, 197, 94, 0.55); }
+        .gvis-node.c-cyan { border-color: rgba(56, 189, 248, 0.55); }
+        .gvis-node.c-hp { border-color: rgba(251, 146, 60, 0.55); }
+        .gvis-node.c-load { border-color: rgba(34, 197, 94, 0.45); }
+        .gvis-node.c-warn { border-color: rgba(245, 158, 11, 0.7); }
+        .gvis-node.c-island { border-color: rgba(168, 85, 247, 0.7); background: rgba(32, 16, 52, 0.88); }
+        .gvis-node.c-home { border-color: rgba(148, 163, 184, 0.38); }
+        .gvis-hn-lbl {
+          font-size: 9px;
+          font-weight: 750;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: #94a3b8;
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          white-space: nowrap;
+        }
+        .gvis-hn-dot { width: 5.5px; height: 5.5px; border-radius: 50%; display: inline-block; }
+        .gvis-hn-val { font-size: 13.5px; font-weight: 800; color: #f8fafc; line-height: 1.15; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .gvis-hn-sub { font-size: 10px; color: #cbd5e1; line-height: 1.2; margin-top: 1.5px; white-space: nowrap; }
+        .gvis-hn-detail {
+          font-size: 9.5px;
+          color: #94a3b8;
+          line-height: 1.25;
+          margin-top: 3px;
+          padding-top: 3px;
+          border-top: 1px solid rgba(148, 163, 184, 0.14);
+          max-width: 185px;
+        }
+
+        .gvis-bottom-strip {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+          gap: 10px;
+        }
+        .gvis-bottom-strip.gvis-hidden { display: none !important; }
+
+        /* Mode switching: Boxed vs On-Hardware */
+        .gvis-root.gvis-mode-onhw .gvis-bento { grid-template-columns: 1fr; }
+        .gvis-root.gvis-mode-onhw .gvis-side-col,
+        .gvis-root.gvis-mode-onhw .gvis-bottom-strip { display: none !important; }
+        .gvis-root.gvis-mode-onhw .gvis-compact-hero { display: flex; }
+        .gvis-root.gvis-mode-onhw .gvis-nodes { display: block; }
+        .gvis-root.gvis-mode-onhw .gvis-stage { aspect-ratio: 4 / 3.15; }
+
+        /* Responsive node sizing for HA Col & Mobile */
+        .gvis-root.gvis-w-col .gvis-node {
+          padding: 4.5px 7.5px;
+          min-width: 74px;
+          max-width: 130px;
+        }
+        .gvis-root.gvis-w-col .gvis-hn-val { font-size: 12px; }
+        .gvis-root.gvis-w-col .gvis-hn-sub { font-size: 9px; }
+        .gvis-root.gvis-w-col .gvis-hn-detail,
+        .gvis-root.gvis-w-mob .gvis-hn-detail { display: none !important; }
+
+        .gvis-root.gvis-w-mob .gvis-node {
+          padding: 3px 5.5px;
+          border-radius: 9px;
+          min-width: 58px;
+          max-width: 100px;
+        }
+        .gvis-root.gvis-w-mob .gvis-hn-lbl { font-size: 7.5px; }
+        .gvis-root.gvis-w-mob .gvis-hn-val { font-size: 10.5px; }
+        .gvis-root.gvis-w-mob .gvis-hn-sub { font-size: 8px; }
+
+        /* Zero-gap HA Column Boxed layout: display:contents merges left & right into ONE 2-col grid */
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-bento {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          align-items: stretch;
+          gap: 9px;
+        }
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-stage {
+          grid-column: 1 / -1;
+          order: -1;
+        }
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-side-col { display: contents; }
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-box.gvis-span-full { grid-column: 1 / -1; }
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-bottom-strip {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 9px;
+        }
+        .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-bottom-strip .gvis-box.gvis-span-full { grid-column: 1 / -1; }
+
+        /* Mobile Boxed fallback */
+        .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-bento { grid-template-columns: 1fr; }
+        .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-stage { order: -1; }
+        .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-side-col { display: contents; }
+
+        @keyframes gvisFlowFwd { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+        @keyframes gvisFlowRev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 36; } }
+        @keyframes gvisPulseRing { 0%, 100% { opacity: 0.45; stroke-width: 2.5; } 50% { opacity: 1; stroke-width: 5; } }
+        @keyframes gvisLedPulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+        @keyframes gvisHpFanSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes gvisHpAir {
+          0% { stroke-dashoffset: 18; opacity: 0; }
+          25% { opacity: 0.72; }
+          80% { opacity: 0.45; }
+          100% { stroke-dashoffset: 0; opacity: 0; }
+        }
+        .gvis-flow {
+          stroke-dasharray: 8 28;
+          stroke-linecap: round;
+          animation: gvisFlowFwd var(--gvis-dur, 1.8s) linear infinite;
+        }
+        .gvis-flow.rev { animation-name: gvisFlowRev; }
+        .gvis-pa-ring { animation: gvisPulseRing 1.5s ease-in-out infinite; }
+        .gvis-led-pulse { animation: gvisLedPulse 1.4s ease-in-out infinite; }
+        .gvis-hp-rotor {
+          transform-origin: 0px 0px;
+          animation: gvisHpFanSpin var(--gvis-fan-dur, 0.7s) linear infinite;
+        }
+        .gvis-hp-rotor.paused { animation-play-state: paused; }
+        .gvis-hp-wisp {
+          stroke-dasharray: 6 14;
+          stroke-linecap: round;
+          animation: gvisHpAir var(--gvis-air-dur, 1.4s) ease-out infinite;
+        }
+      `;
+    }
+
+    _getSolarRemainingTodayKwh(pvDaily, forecastToday) {
       if (this._hass) {
         const remIds = this._getSolcastRemainingEntityIds();
         for (let i = 0; i < remIds.length; i++) {
@@ -3042,6 +3518,10 @@ export function registerEnergyCard(shared) {
     }
 
     _updateLiveInPlace() {
+      if (this._liveView === 'visual') {
+        this._updateVisualLiveInPlace();
+        return;
+      }
       const body = this.shadowRoot && this.shadowRoot.querySelector('.card-body');
       if (!body) return;
       const q = (key) => body.querySelector(`[data-live="${key}"]`);
@@ -7135,7 +7615,822 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _isVisualOnHwMode() {
+      return this._visualLayout === 'onhw' || (this._visualLayout === 'auto' && this._cardWidthMode !== 'wide');
+    }
+
+    _syncVisualResponsiveClasses() {
+      const rootEl = this.shadowRoot && this.shadowRoot.querySelector('.gvis-root');
+      const layoutBtn = this.shadowRoot && this.shadowRoot.querySelector('[data-vis-layout-cycle]');
+      const layoutLabels = { auto: '⊞ Auto', boxed: '⊞ Boxed', onhw: '◎ On-HW' };
+      if (layoutBtn) {
+        layoutBtn.textContent = layoutLabels[this._visualLayout] || '⊞ Auto';
+        layoutBtn.style.display = (this._activeTab === 'live' && this._liveView === 'visual') ? '' : 'none';
+      }
+      this.shadowRoot && this.shadowRoot.querySelectorAll('[data-live-view]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.liveView === this._liveView);
+      });
+      const vwWrap = this.shadowRoot && this.shadowRoot.querySelector('[data-live-view-wrap]');
+      if (vwWrap) vwWrap.style.display = this._activeTab === 'live' ? '' : 'none';
+
+      if (!rootEl) return;
+      const wm = this._cardWidthMode || 'wide';
+      const isOnHw = this._isVisualOnHwMode();
+      rootEl.classList.toggle('gvis-w-wide', wm === 'wide');
+      rootEl.classList.toggle('gvis-w-col', wm === 'col');
+      rootEl.classList.toggle('gvis-w-mob', wm === 'mob');
+      rootEl.classList.toggle('gvis-mode-onhw', isOnHw);
+      rootEl.classList.toggle('gvis-mode-boxed', !isOnHw);
+
+      const pins = rootEl.querySelector('[data-gvis="pins"]');
+      if (pins) pins.style.display = isOnHw ? '' : 'none';
+      const gLbl = rootEl.querySelector('[data-gvis="grid-lbl"]');
+      if (gLbl) gLbl.style.display = isOnHw ? 'none' : '';
+      const iPill = rootEl.querySelector('[data-gvis="island-pill"]');
+      if (iPill) iPill.style.display = isOnHw ? 'none' : '';
+
+      // Zero-gap unified 2-column grid span balancing for HA Col Boxed mode
+      const sideIds = ['box-brain', 'box-solar', 'box-ev', 'box-savings', 'box-battery', 'box-grid'];
+      const sideEls = sideIds.map((k) => rootEl.querySelector(`[data-gvis="${k}"]`)).filter(Boolean);
+      sideEls.forEach((el) => el.classList.remove('gvis-span-full'));
+      const visSide = sideEls.filter((el) => !el.classList.contains('gvis-hidden'));
+      if (visSide.length % 2 === 1) visSide[visSide.length - 1].classList.add('gvis-span-full');
+
+      const botIds = ['box-hp', 'box-load'];
+      const botEls = botIds.map((k) => rootEl.querySelector(`[data-gvis="${k}"]`)).filter(Boolean);
+      botEls.forEach((el) => el.classList.remove('gvis-span-full'));
+      const visBot = botEls.filter((el) => !el.classList.contains('gvis-hidden'));
+      if (visBot.length === 1) visBot[0].classList.add('gvis-span-full');
+    }
+
+    _getVisualHomeTelemetry() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
+      const gridPos = this._getGridModeInt();
+      const isOffGrid = supportsIsland && gridPos === 2;
+      const feats = (this._wsMeta && this._wsMeta.features) || {};
+
+      // Hardware capability gating (controls both 3D WebP layers AND cards/nodes!)
+      const hasSolar = Boolean(this._st('pv_power') || this._st('pv_daily') || this._isSolcastEnabled());
+      const hasEv = Boolean(feats.ev || this._st('ev_power') || this._st('ev_status_sensor'));
+      const hasHp = Boolean(feats.heat_pump || this._st('heat_pump_power'));
+      const slSt = this._st('smart_loads_status');
+      const slAttrs = (slSt && slSt.attributes) || (this._wsMeta && this._wsMeta.smart_loads) || {};
+      const slCount = Number(slAttrs.configured_count || 0);
+      const hasSmartLoads = slCount > 0;
+
+      // Live power flows (signed conventions match Classic Live tab)
+      const pvKw = Math.max(0, this._readKw('pv_power'));
+      const battKw = this._readKw('battery_power'); // >0 charging, <0 discharging
+      const gridKw = this._readKw('grid_power');    // <0 export, >0 import
+      const evKw = Math.max(0, this._readKw('ev_power'));
+      const hpKw = Math.max(0, this._readKw('heat_pump_power'));
+      const demand = this._getDemandBreakdown();
+
+      // Battery & 48h DP Plan target
+      const variance = this._getBatteryVariance();
+      const soc = variance.actualSoc;
+      const hasSoc = soc !== null;
+      const capKwh = this._getEffectiveBatteryCapacityKwh();
+      const floorPct = Number(this._attr('dispatcher_sensor', 'dynamic_reserve_floor_pct', 20));
+      const hasPlan = variance.planSocNow !== null;
+      const planSoc = hasPlan ? Math.min(100, Math.max(0, variance.planSocNow)) : null;
+      const battDelta = hasSoc && hasPlan ? variance.deltaPct : 0;
+      const battPaceCls = variance.status === 'ahead' ? 'ahead' : (variance.status === 'behind' ? 'behind' : 'ontrack');
+      const battPaceTxt = (hasSoc && hasPlan)
+        ? (variance.status === 'ahead'
+          ? `▲ +${Math.abs(battDelta).toFixed(0)}% ahead`
+          : (variance.status === 'behind' ? `▼ -${Math.abs(battDelta).toFixed(0)}% behind` : '● On track'))
+        : '';
+      const battPlanSub = (hasSoc && hasPlan)
+        ? `${battPaceTxt} vs ${planSoc.toFixed(0)}% plan`
+        : (battKw > 0.03 ? 'Charging' : (battKw < -0.03 ? 'Discharging' : 'Idle'));
+      const battValTxt = hasSoc
+        ? `${soc.toFixed(0)}%${Math.abs(battKw) >= 0.03 ? ` · ${battKw > 0 ? '+' : ''}${battKw.toFixed(1)} kW` : ''}`
+        : '—%';
+      const battTag = battKw > 0.03 ? 'CHARGING' : (battKw < -0.03 ? 'SUPPLYING' : (hasSoc && soc >= 98 ? 'FULL' : 'HOLD'));
+      const battTagCls = battKw > 0.03 ? 'green' : (battKw < -0.03 ? 'purple' : '');
+
+      // Solar & Forecast pace
+      const solar = this._getSolarBreakdown();
+      const pvDaily = solar.pvDaily;
+      const solDamp = this._getSolarDampingSnapshot();
+      const obsCells = Number((solDamp.sky_map && solDamp.sky_map.observed_cells) || 0);
+      const totCells = Number((solDamp.sky_map && solDamp.sky_map.total_cells) || 84);
+      const solDeltaPct = (solar.solcastEnabled && solar.expectedToNow !== null && solar.expectedToNow > 0.15)
+        ? ((pvDaily - solar.expectedToNow) / solar.expectedToNow) * 100
+        : null;
+      const solDeltaShort = solDeltaPct !== null ? `${solDeltaPct >= 0 ? '▲ +' : '▼ '}${solDeltaPct.toFixed(0)}%` : '';
+      const solDeltaCls = solDeltaPct === null ? '' : (solDeltaPct >= -5 ? 'good' : 'warn');
+      const solPaceCls = solDeltaPct === null ? 'ontrack' : (solDeltaPct >= 5 ? 'ahead' : (solDeltaPct <= -10 ? 'behind' : 'ontrack'));
+      const solPaceTxt = solDeltaPct !== null ? `${solDeltaPct >= 0 ? '▲ +' : '▼ '}${solDeltaPct.toFixed(0)}% vs Solcast` : '';
+      const activeFactors = (Array.isArray(solDamp.factors) ? solDamp.factors : []).filter((v) => Number.isFinite(v) && v > 0 && v < 1.5);
+      const dampAvg = activeFactors.length ? (activeFactors.reduce((a, b) => a + b, 0) / activeFactors.length) : 1.0;
+      const solDetail = solar.forecastTomorrow !== null
+        ? `Tomorrow ${solar.forecastTomorrow.toFixed(1)} kWh · Sky Map ${obsCells}/${totCells} (avg ${dampAvg.toFixed(2)})`
+        : `Sky Map ${obsCells}/${totCells} cells · Peak hr ${solar.peakHourKwh.toFixed(1)} kWh`;
+      const solTag = pvKw > 2.5 ? 'PEAK PV' : (pvKw > 0.05 ? 'GENERATING' : 'IDLE');
+
+      // Load Pace vs 35d baseline
+      const pace = this._getEnergyPaceSummary();
+      const loadRatio = (pace.predUsageToNow > 0.25 && pace.actUsageToNow >= 0) ? (pace.actUsageToNow / pace.predUsageToNow) : null;
+      const loadDiffPct = loadRatio !== null ? (loadRatio - 1) * 100 : null;
+      const loadPaceTxt = loadRatio !== null ? `${loadRatio.toFixed(2)}×` : '—';
+      const loadDeltaTxt = loadDiffPct !== null ? `(${loadDiffPct >= 0 ? '+' : ''}${loadDiffPct.toFixed(0)}%)` : '';
+      const loadDeltaCls = loadDiffPct === null ? '' : (loadDiffPct <= 8 ? 'good' : 'warn');
+
+      // Grid & Rates
+      const importDaily = this._st('grid_import_daily') ? Math.max(0, this._num('grid_import_daily', 0)) : null;
+      const exportDaily = this._st('grid_export_daily') ? Math.max(0, this._num('grid_export_daily', 0)) : (Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0);
+      const rawImpRate = this._num('active_import_rate', NaN);
+      const impRateP = Number.isFinite(rawImpRate) ? (Math.abs(rawImpRate) > 0 && Math.abs(rawImpRate) < 1 ? rawImpRate * 100 : rawImpRate) : null;
+      const rawExpRate = this._st('active_export_rate') ? this._num('active_export_rate', 0) : Number(this._attr('dispatcher_sensor', 'current_agile_export_rate_p', 0)) || 0;
+      const expRateP = Math.abs(rawExpRate) > 0 && Math.abs(rawExpRate) < 1 ? rawExpRate * 100 : rawExpRate;
+      const isExporting = !isOffGrid && gridKw < -0.05;
+      const gridFlow = this._formatGridFlow(gridKw);
+
+      // PhaseAssist telemetry
+      const paSt = this._st('phase_assist_status');
+      const paAttrs = (paSt && paSt.attributes) || (this._wsMeta && this._wsMeta.phase_assist) || {};
+      const paTier = Number(paAttrs.active_tier || 0) || 0;
+      const isThreePhase = Boolean(feats.three_phase !== undefined ? feats.three_phase : true);
+      const maxPhaseKwRaw = isThreePhase
+        ? Math.max(Math.abs(this._readKw('phase_l1')), Math.abs(this._readKw('phase_l2')), Math.abs(this._readKw('phase_l3')))
+        : Math.abs(demand.totalKw);
+      const maxPhaseKw = Number(paAttrs.max_grid_phase_kw) > 0 ? Number(paAttrs.max_grid_phase_kw) : maxPhaseKwRaw;
+      const softPhaseKw = Number(paAttrs.fuse_soft_phase_kw) > 0 ? Number(paAttrs.fuse_soft_phase_kw) : null;
+      const phaseSub = softPhaseKw
+        ? `Max phase: ${maxPhaseKw.toFixed(1)} / ${softPhaseKw.toFixed(1)} kW`
+        : `House load: ${demand.totalKw.toFixed(1)} kW`;
+
+      // EV & 3D Wallbox LED
+      const evSt = this._st('ev_status_sensor');
+      const evAttrs = (evSt && evSt.attributes) || {};
+      const evStatus = evSt && evSt.state ? String(evSt.state) : (evKw > 0.1 ? 'Charging' : 'Standby');
+      const evConnected = Boolean(evAttrs.charger_connected);
+      const evVehName = String(evAttrs.detected_vehicle_name || '');
+      const evSoc = Number.isFinite(Number(evAttrs.vehicle_soc_pct)) ? Number(evAttrs.vehicle_soc_pct) : null;
+      const evTgt = Number.isFinite(Number(evAttrs.vehicle_target_soc_pct)) ? Number(evAttrs.vehicle_target_soc_pct) : null;
+      const evAmps = Number(evAttrs.target_amps || 0) || 0;
+      const evThrottled = Boolean(evAttrs.throttled_by_phase_guard);
+      const evInterlock = Boolean(evAttrs.islanded_ev_interlock_active);
+      let wbLed = '#64748b';
+      if (evInterlock || evStatus.toLowerCase().includes('waiting')) wbLed = '#a855f7';
+      else if (evThrottled || paTier >= 1) wbLed = '#f59e0b';
+      else if (evKw > 0.1 && impRateP !== null && impRateP <= 0) wbLed = '#22c55e';
+      else if (evKw > 0.1) wbLed = '#38bdf8';
+      const evTag = evKw > 0.1 ? (evThrottled ? 'PA THROTTLE' : 'CHARGING') : (evConnected ? 'PLUGGED IN' : 'STANDBY');
+      const evTagCls = evThrottled ? 'amber' : (evKw > 0.1 ? '' : (evConnected ? 'purple' : ''));
+      const evShortSub = evSoc !== null
+        ? `${evSoc.toFixed(0)}%${evTgt ? ` → ${evTgt.toFixed(0)}%` : ''}${evAmps > 0 ? ` · ${evAmps}A` : ''}`
+        : (evKw > 0.1 && evAmps > 0 ? `${evAmps}A active` : (evConnected ? 'Connected' : 'Unplugged'));
+      const evLongSub = [
+        evVehName && evVehName !== 'Disconnected' ? evVehName : null,
+        evSoc !== null ? `${evSoc.toFixed(0)}%${evTgt ? ` → ${evTgt.toFixed(0)}%` : ''}` : null,
+        evAmps > 0 ? `${evAmps}A` : evStatus,
+      ].filter(Boolean).join(' · ') || 'Plug in to charge automatically';
+
+      // Heat Pump & Fan RPM
+      const dhwTemp = this._st('dhw_cylinder_temp') ? this._num('dhw_cylinder_temp', NaN) : NaN;
+      const inTemp = this._st('indoor_temp') ? this._num('indoor_temp', NaN) : NaN;
+      const tgtTemp = this._st('active_target_temp') ? this._num('active_target_temp', NaN) : NaN;
+      const hpRunning = hasHp && hpKw > 0.15;
+      const fanDurSec = hpRunning ? Math.max(0.32, Math.min(1.25, 1.55 - hpKw * 0.43)) : 0;
+      const hpTag = hpRunning ? (hpKw >= 2.2 ? 'BOOSTING' : 'RUNNING') : 'IDLE';
+      const hpShortSub = Number.isFinite(dhwTemp)
+        ? `DHW ${dhwTemp.toFixed(0)}°C`
+        : (Number.isFinite(inTemp) ? `In ${inTemp.toFixed(1)}°C` : hpTag);
+      const hpLongParts = [];
+      if (Number.isFinite(inTemp)) hpLongParts.push(`In ${inTemp.toFixed(1)}°C${Number.isFinite(tgtTemp) ? ` / ${tgtTemp.toFixed(1)}°C` : ''}`);
+      if (Number.isFinite(dhwTemp)) hpLongParts.push(`DHW ${dhwTemp.toFixed(0)}°C`);
+      const hpDetail = hpLongParts.join(' · ') || (hpRunning ? 'Active heating / DHW load' : 'Standby');
+
+      // Tier 1.5 Smart Loads
+      const slShedCount = Number(slAttrs.shed_count || 0) || 0;
+      const slDumpCount = Number(slAttrs.dump_count || 0) || 0;
+      const slShedKw = Number(slAttrs.shed_power_kw || 0) || 0;
+      const slBreakevenP = Number(slAttrs.dump_breakeven_export_p || 0) || 0;
+      const slReason = String(slAttrs.dump_mode_reason || '');
+      const slStatus = String(slAttrs.status || (slCount > 0 ? `Standby (${slCount})` : 'Off'));
+      const slActive = slShedCount > 0 || slDumpCount > 0;
+      const slShortVal = slShedCount > 0 ? `Shed (${slShedCount})` : (slDumpCount > 0 ? `Dumping (${slDumpCount})` : 'Standby');
+      const slShortSub = slShedCount > 0
+        ? `-${slShedKw.toFixed(1)} kW relieved`
+        : (slDumpCount > 0 ? (slReason || 'Surplus active') : `${slCount} load${slCount === 1 ? '' : 's'} ready`);
+      const slDot = slShedCount > 0 ? '#f59e0b' : (slDumpCount > 0 ? '#22c55e' : '#64748b');
+      const slDetail = slBreakevenP > 0 ? `Dump breakeven: ${slBreakevenP.toFixed(2)}p/kWh` : 'Per-phase shed & surplus dump';
+      const slTagCls = slShedCount > 0 ? 'amber' : (slDumpCount > 0 ? 'green' : '');
+
+      // Savings
+      const ledger = this._getSavingsLedgerState();
+      const shadowActive = Boolean(this._getShadowModeState().active);
+      const saved30d = this._st('verified_30d_savings')
+        ? this._num('verified_30d_savings', 0)
+        : Number(ledger.total_savings_vs_no_battery_30d_gbp || 0);
+      const shadowPot30d = Number(ledger.shadow_potential_30d_gbp || 0);
+      const showShadowPot = shadowActive && Math.abs(saved30d) < 0.01 && shadowPot30d > 0.01;
+      const savMain = showShadowPot ? `+£${shadowPot30d.toFixed(2)}` : `£${saved30d.toFixed(2)}`;
+      const savLbl = showShadowPot ? 'SHADOW POT.' : '30-DAY';
+      const netToday = this._num('net_cost_today', 0);
+      const predEndNet = this._getActiveEstimatedTodayNetGbp();
+      const savSub = `Today: ${this._formatSignedGBP(netToday)} · Est. End: ${this._formatSignedGBP(predEndNet)}`;
+
+      // Brain summary
+      const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');
+      const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
+      const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
+      const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
+      const brain = this._buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget);
+      const brainTag = isOffGrid ? 'ISLANDED' : (paTier >= 1 ? `PA TIER ${paTier}` : (String(debugStatus).toUpperCase().slice(0, 14) || 'AUTO'));
+      const brainTagCls = isOffGrid ? 'purple' : (paTier >= 1 ? 'amber' : (impRateP !== null && impRateP <= 0 ? 'green' : ''));
+
+      return {
+        hasSolar, hasEv, hasHp, hasSmartLoads,
+        isOffGrid, isExporting, paTier,
+        pvKw, pvDaily, solar, solTag, solDeltaShort, solDeltaCls, solPaceCls, solPaceTxt, solDetail,
+        battKw, soc, hasSoc, capKwh, floorPct, hasPlan, planSoc, battPaceCls, battPaceTxt, battPlanSub, battValTxt, battTag, battTagCls,
+        gridKw, gridFlow, importDaily, exportDaily, impRateP, expRateP, maxPhaseKw, softPhaseKw, phaseSub,
+        demand, loadPaceTxt, loadDeltaTxt, loadDeltaCls,
+        evKw, evStatus, evConnected, evTag, evTagCls, evShortSub, evLongSub, wbLed,
+        hpKw, hpRunning, fanDurSec, hpTag, hpShortSub, hpDetail,
+        slCount, slStatus, slActive, slShedCount, slDumpCount, slShortVal, slShortSub, slDot, slDetail, slTagCls,
+        savMain, savLbl, savSub,
+        brain, brainTag, brainTagCls,
+      };
+    }
+
+    _buildVisualAlertsHtml() {
+      const invCaps = this._getInverterCapabilities();
+      const supportsIsland = Boolean(invCaps.supports_island_mode);
+      const gridPos = this._getGridModeInt();
+      const isOffGrid = supportsIsland && gridPos === 2;
+      const dispSwitchSt = this._st('dispatcher_enable');
+      const hasValidDispSwitch = Boolean(
+        dispSwitchSt && !['unknown', 'unavailable'].includes(String(dispSwitchSt.state).toLowerCase())
+      );
+      const dispatcherLive = this._isOn('dispatcher_enable');
+      const activeMode = this._getActiveEssMode();
+      const hwApplied = this._attr('dispatcher_sensor', 'hardware_applied', true);
+      const reasonCode = String(this._attr('dispatcher_sensor', 'decision_reason_code', ''));
+      const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
+      const alerts = [];
+      if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
+        alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here to resume Auto.</div></div></div>`);
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
+        alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
+      }
+      if (isOffGrid) {
+        alerts.push(`<div class="alert alert-purple" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Off-Grid Idle Mode Active — Islanded (0 W)</div><div class="alert-sub">Grid breaker open to prevent peak bleed; auto-reconnects ahead of scheduled slots.</div></div></div>`);
+      }
+      return alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : '';
+    }
+
+    _renderVisualLiveTab() {
+      const t = this._getVisualHomeTelemetry();
+      const isOnHw = this._isVisualOnHwMode();
+      const wmCls = `gvis-w-${this._cardWidthMode || 'wide'}`;
+      const modeCls = isOnHw ? 'gvis-mode-onhw' : 'gvis-mode-boxed';
+      const solarNav = this._isSolcastEnabled() ? 'solar' : 'agenda';
+
+      const socFillW = t.hasSoc ? Math.min(100, Math.max(0, t.soc)) : 0;
+      const battF = t.hasSoc ? Math.max(0.06, Math.min(1, t.soc / 100)) : 0.06;
+      const byL = (573 - (573 - 529) * battF).toFixed(1);
+      const byR = (565 - (565 - 521) * battF).toFixed(1);
+      const planF = t.hasPlan ? Math.max(0.06, Math.min(1, t.planSoc / 100)) : 0.5;
+      const pyL = (573 - (573 - 529) * planF).toFixed(1);
+      const pyR = (565 - (565 - 521) * planF).toFixed(1);
+
+      const gridColor = t.isExporting ? '#22c55e' : '#38bdf8';
+      const gridFilter = t.isExporting ? 'url(#gvisGlowGreen)' : 'url(#gvisGlowCyan)';
+      const gridBoxCls = t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan');
+      const gridTagTxt = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `IMPORT ${t.impRateP.toFixed(1)}p` : 'GRID'));
+      const gridTagCls = t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '');
+      const gridValTxt = t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text;
+      const gridShortVal = t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`);
+      const gridShortSub = t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `Import · ${t.impRateP.toFixed(1)}p` : 'On-Grid'));
+      const nGridCls = t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan');
+      const nGridDotCol = t.isOffGrid ? '#a855f7' : gridColor;
+
+      const solFlowDur = t.pvKw > 4 ? '1.1s' : '2.0s';
+      const evFlowDur = t.evKw > 7 ? '1.0s' : '1.6s';
+      const hpFlowDur = t.hpKw > 2.2 ? '1.1s' : '1.8s';
+      const fanStyle = t.hpRunning ? `--gvis-fan-dur:${t.fanDurSec.toFixed(2)}s;` : '';
+      const airStyle = t.hpRunning ? `--gvis-air-dur:${(t.fanDurSec * 2.1).toFixed(2)}s;` : '';
+
+      const battShowFlow = Math.abs(t.battKw) >= 0.03;
+      const battRev = t.battKw > 0.03; // charge flows Inverter(712) -> Battery(680)
+
+      return `
+        ${this._buildVisualAlertsHtml()}
+        <div class="gvis-root ${wmCls} ${modeCls}" data-gvis-root>
+          <!-- Compact Brain + Savings Hero (On-Hardware Mode) -->
+          <div class="gvis-compact-hero" data-nav="agenda">
+            <div class="gvis-ch-left">
+              <div class="gvis-ch-top">
+                <span class="gvis-box-title">GridIQ Brain</span>
+                <span class="gvis-tag ${t.brainTagCls}" data-gvis="ch-brain-tag">${this._escHtml(t.brainTag)}</span>
+                <span class="gvis-pace-chip ${t.battPaceCls}" data-gvis="ch-pace-chip" style="${t.battPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.battPaceTxt)}</span>
+              </div>
+              <div class="gvis-ch-headline" data-gvis="ch-brain-h">${this._escHtml(t.brain.headline)}</div>
+              <div class="gvis-ch-sub" data-gvis="ch-brain-s">${this._escHtml(t.brain.subline)}</div>
+            </div>
+            <div class="gvis-ch-savings">
+              <div class="gvis-ch-sav-val" data-gvis="ch-sav-val">${this._escHtml(t.savMain)}</div>
+              <div class="gvis-ch-sav-lbl" data-gvis="ch-sav-lbl">${this._escHtml(t.savLbl)}</div>
+            </div>
+          </div>
+
+          <!-- Daily Totals Strip with Forecast Pace Deltas -->
+          <div class="gvis-daily-strip">
+            <div class="gvis-ds-item" data-gvis="ds-solar-wrap" style="${t.hasSolar ? '' : 'display:none;'}">
+              <span class="gvis-ds-dot" style="background:#f59e0b"></span>Solar: <strong data-gvis="ds-solar">${t.pvDaily.toFixed(1)} kWh</strong>
+              <span class="gvis-ds-delta ${t.solDeltaCls}" data-gvis="ds-solar-delta">${this._escHtml(t.solDeltaShort)}</span>
+            </div>
+            <div class="gvis-ds-item">
+              <span class="gvis-ds-dot" style="background:#38bdf8"></span>Import: <strong data-gvis="ds-imp">${t.importDaily !== null ? `${t.importDaily.toFixed(1)} kWh` : '—'}</strong>
+            </div>
+            <div class="gvis-ds-item">
+              <span class="gvis-ds-dot" style="background:#22c55e"></span>Export: <strong data-gvis="ds-exp">${t.exportDaily.toFixed(1)} kWh</strong>
+            </div>
+            <div class="gvis-ds-item">
+              <span class="gvis-ds-dot" style="background:#a855f7"></span>Load Pace: <strong data-gvis="ds-load-pace">${this._escHtml(t.loadPaceTxt)}</strong>
+              <span class="gvis-ds-delta ${t.loadDeltaCls}" data-gvis="ds-load-delta">${this._escHtml(t.loadDeltaTxt)}</span>
+            </div>
+          </div>
+
+          ${this._renderShadowModeBanner()}
+          ${this._renderPlanOverrideBanner()}
+          ${this._renderLiveFlexibilityBanner()}
+
+          <div class="gvis-bento">
+            <!-- LEFT BOXED COLUMN -->
+            <div class="gvis-side-col">
+              <div class="gvis-box ac-cyan" data-gvis="box-brain" data-nav="agenda">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">GridIQ AI Brain</span>
+                  <span class="gvis-tag ${t.brainTagCls}" data-gvis="brain-tag">${this._escHtml(t.brainTag)}</span>
+                </div>
+                <div class="gvis-box-val sm" data-gvis="brain-h">${this._escHtml(t.brain.headline)}</div>
+                <div class="gvis-box-sub" data-gvis="brain-s">${this._escHtml(t.brain.subline)}</div>
+                <div style="margin-top:6px;"><span class="gvis-pace-chip ${t.battPaceCls}" data-gvis="box-pace-chip" style="${t.battPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.battPaceTxt ? `${t.battPaceTxt} vs 48h DP` : '')}</span></div>
+              </div>
+
+              <div class="gvis-box ac-solar ${t.hasSolar ? '' : 'gvis-hidden'}" data-gvis="box-solar" data-nav="${solarNav}">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Solar PV</span>
+                  <span class="gvis-tag amber" data-gvis="solar-tag">${this._escHtml(t.solTag)}</span>
+                </div>
+                <div class="gvis-box-val-row">
+                  <span class="gvis-box-val" data-gvis="solar-val">${this._formatPower(t.pvKw, 'kW')}</span>
+                  <span class="gvis-pace-chip ${t.solPaceCls}" data-gvis="solar-pace" style="${t.solPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.solPaceTxt)}</span>
+                </div>
+                <div class="gvis-box-sub" data-gvis="solar-sub">${this._escHtml(t.solDetail)}</div>
+              </div>
+
+              <div class="gvis-box ac-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="box-ev" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">EV Wallbox</span>
+                  <span class="gvis-tag ${t.evTagCls}" data-gvis="ev-tag">${this._escHtml(t.evTag)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="ev-val">${t.evKw.toFixed(1)} kW</div>
+                <div class="gvis-box-sub" data-gvis="ev-sub">${this._escHtml(t.evLongSub)}</div>
+              </div>
+            </div>
+
+            <!-- CENTER 3D ISOMETRIC HOME STAGE -->
+            <div class="gvis-stage" data-gvis="stage">
+              <img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.base)}" alt="GridIQ 3D Home" decoding="async" />
+              <img class="gvis-img-layer ${t.hasSolar ? '' : 'off'}" data-gvis="img-solar" src="${this._escHtml(VISUAL_ASSET_URLS.solar)}" alt="" decoding="async" />
+              <img class="gvis-img-layer ${t.hasEv ? '' : 'off'}" data-gvis="img-ev" src="${this._escHtml(VISUAL_ASSET_URLS.ev)}" alt="" decoding="async" />
+              <img class="gvis-img-layer ${t.hasHp ? '' : 'off'}" data-gvis="img-hp" src="${this._escHtml(VISUAL_ASSET_URLS.hp)}" alt="" decoding="async" />
+              <div class="gvis-vignette"></div>
+
+              <svg class="gvis-svg" viewBox="0 0 1152 864" preserveAspectRatio="xMidYMid meet">
+                <defs>
+                  <filter id="gvisGlowAmber" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <filter id="gvisGlowCyan" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <filter id="gvisGlowGreen" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <filter id="gvisGlowOrange" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <filter id="gvisGlowPurple" x="-40%" y="-40%" width="180%" height="180%">
+                    <feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                  </filter>
+                  <filter id="gvisSoftShadow" x="-30%" y="-30%" width="160%" height="160%">
+                    <feGaussianBlur stdDeviation="3.5"/>
+                  </filter>
+                  <linearGradient id="gvisWbFace" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#c3cddb"/><stop offset="100%" stop-color="#8b96a8"/>
+                  </linearGradient>
+                  <linearGradient id="gvisWbSide" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0%" stop-color="#6e798a"/><stop offset="100%" stop-color="#4e5868"/>
+                  </linearGradient>
+                </defs>
+
+                <!-- Hairline leader pins (On-Hardware Mode only) -->
+                <g data-gvis="pins" style="${isOnHw ? '' : 'display:none;'}" stroke="rgba(148,163,184,0.40)" stroke-width="1.4" stroke-dasharray="3 3">
+                  <line data-gvis="pin-load"  style="${t.hasSmartLoads ? '' : 'display:none;'}" x1="215" y1="270" x2="555" y2="480" />
+                  <line data-gvis="pin-solar" style="${t.hasSolar ? '' : 'display:none;'}" x1="530" y1="168" x2="530" y2="338" />
+                  <line x1="835" y1="255" x2="672" y2="508" />
+                  <line data-gvis="pin-hp"    style="${t.hasHp ? '' : 'display:none;'}" x1="935" y1="455" x2="844" y2="516" />
+                  <line data-gvis="pin-ev"    style="${t.hasEv ? '' : 'display:none;'}" x1="210" y1="635" x2="352" y2="572" />
+                  <line x1="560" y1="726" x2="578" y2="562" />
+                </g>
+
+                <!-- 1. Solar Conduit -->
+                <g data-gvis="svg-solar" style="${t.hasSolar ? '' : 'display:none;'}">
+                  <path d="M 570 434 L 620 460 L 620 518 L 724 466 L 724 513" fill="none" stroke="#f59e0b" stroke-opacity="0.22" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-solar" class="gvis-flow" style="--gvis-dur:${solFlowDur};${t.pvKw > 0.05 ? '' : 'display:none;'}" d="M 570 434 L 620 460 L 620 518 L 724 466 L 724 513" fill="none" stroke="#fbbf24" stroke-width="4" stroke-linejoin="round" filter="url(#gvisGlowAmber)"/>
+                  <circle cx="570" cy="434" r="4" fill="#fbbf24" opacity="0.9"/>
+                </g>
+
+                <!-- 2. Battery Bridge + Isometric SoC Fill + 48h DP Plan Target Tick -->
+                <g>
+                  <path d="M 680 546 L 712 530" fill="none" stroke="#22c55e" stroke-opacity="0.28" stroke-width="3.4" stroke-linecap="round"/>
+                  <path data-gvis="flow-batt" class="gvis-flow ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 680 546 L 712 530" fill="none" stroke="#4ade80" stroke-width="4.2" filter="url(#gvisGlowGreen)"/>
+                  <polygon points="655,574 673,565 673,520 655,529" fill="rgba(15,23,42,0.52)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+                  <polygon data-gvis="batt-poly" points="656,573 672,565 672,${byR} 656,${byL}" fill="#22c55e" fill-opacity="0.88" filter="url(#gvisGlowGreen)"/>
+                  <line data-gvis="batt-plan-tick-svg" x1="654" y1="${pyL}" x2="674" y2="${pyR}" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" style="${t.hasPlan ? 'opacity:0.94;' : 'display:none;'}"/>
+                  <g transform="translate(664, 602)">
+                    <rect x="-24" y="-11" width="48" height="20" rx="10" fill="rgba(15,23,42,0.9)" stroke="rgba(34,197,94,0.55)" stroke-width="1.2"/>
+                    <text data-gvis="svg-batt-pct" x="0" y="3" text-anchor="middle" fill="#86efac" font-size="11.5" font-weight="700">${t.hasSoc ? `${t.soc.toFixed(0)}%` : '—'}</text>
+                  </g>
+                </g>
+
+                <!-- 3. EV Conduit + 3D Wallbox Charger + Tethered Cable -->
+                <g data-gvis="svg-ev" style="${t.hasEv ? '' : 'display:none;'}">
+                  <path d="M 718 558 L 718 577 L 620 627 L 502 566 L 484 557 L 484 540" fill="none" stroke="#38bdf8" stroke-opacity="0.24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-ev" class="gvis-flow" style="--gvis-dur:${evFlowDur};${t.evKw > 0.1 ? '' : 'display:none;'}" d="M 718 558 L 718 577 L 620 627 L 502 566 L 484 557 L 484 540" fill="none" stroke="#38bdf8" stroke-width="4" stroke-linejoin="round" filter="url(#gvisGlowCyan)"/>
+                  <path d="M 480 539 C 480 554, 468 564, 456 561" fill="none" stroke="#1e293b" stroke-width="4.2" stroke-linecap="round"/>
+                  <path data-gvis="tether-glow" style="${t.evKw > 0.1 ? '' : 'display:none;'}" d="M 480 539 C 480 554, 468 564, 456 561" fill="none" stroke="#38bdf8" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" filter="url(#gvisGlowCyan)"/>
+                  <g id="evWallbox3d">
+                    <polygon points="473,508 492,518 492,545 473,535" fill="rgba(6,10,18,0.62)" filter="url(#gvisSoftShadow)"/>
+                    <polygon points="474,507 478,505 478,537 474,539" fill="url(#gvisWbSide)"/>
+                    <polygon points="474,507 478,505 493,513 489,515" fill="#d8e1ec"/>
+                    <polygon points="474,507 489,515 489,543 474,535" fill="url(#gvisWbFace)" stroke="rgba(255,255,255,0.28)" stroke-width="0.7"/>
+                    <polygon points="476.5,511 486.5,516.2 486.5,536.5 476.5,531.3" fill="#1b2434"/>
+                    <line data-gvis="wb-led" class="gvis-led-pulse" x1="478.2" y1="517.5" x2="484.8" y2="520.9" stroke="${t.wbLed}" stroke-width="2.4" stroke-linecap="round" filter="url(#gvisGlowCyan)"/>
+                    <circle cx="481.5" cy="528.5" r="2.2" fill="#0f172a" stroke="#64748b" stroke-width="0.9"/>
+                  </g>
+                </g>
+
+                <!-- 4. Heat Pump Conduit + Perspective-Locked Spinning Fan + Airflow Wisps -->
+                <g data-gvis="svg-hp" style="${t.hasHp ? '' : 'display:none;'}">
+                  <path d="M 736 534 L 789 508 L 804 518" fill="none" stroke="#fb923c" stroke-opacity="0.25" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-hp" class="gvis-flow" style="--gvis-dur:${hpFlowDur};${t.hpRunning ? '' : 'display:none;'}" d="M 736 534 L 789 508 L 804 518" fill="none" stroke="#fb923c" stroke-width="3.8" stroke-linejoin="round" filter="url(#gvisGlowOrange)"/>
+                  <circle cx="804" cy="518" r="4" fill="#fb923c" opacity="0.9"/>
+                  <g transform="matrix(0.88, -0.44, 0, 0.96, 822.8, 529.6)">
+                    <circle cx="0" cy="0" r="13.2" fill="#131a24" stroke="#2d3848" stroke-width="1.2"/>
+                    <circle cx="0" cy="0" r="11.8" fill="#0d131c"/>
+                    <g id="hpFanRotor" data-gvis="hp-rotor" class="gvis-hp-rotor ${t.hpRunning ? '' : 'paused'}" style="${fanStyle}">
+                      <circle data-gvis="hp-blur" cx="0" cy="0" r="9.2" fill="none" stroke="#94a3b8" stroke-width="4.2" stroke-opacity="${t.hpRunning ? (t.hpKw >= 2.2 ? '0.26' : '0.12') : '0'}"/>
+                      <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45"/>
+                      <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45" transform="rotate(120)"/>
+                      <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45" transform="rotate(240)"/>
+                      <circle cx="0" cy="0" r="3.1" fill="#334155" stroke="#94a3b8" stroke-width="0.7"/>
+                      <circle cx="0.6" cy="-0.6" r="1.0" fill="#cbd5e1" opacity="0.65"/>
+                    </g>
+                    <circle cx="0" cy="0" r="6.2" fill="none" stroke="rgba(148,163,184,0.34)" stroke-width="0.6"/>
+                    <circle cx="0" cy="0" r="10.4" fill="none" stroke="rgba(148,163,184,0.38)" stroke-width="0.65"/>
+                    <line x1="-12.4" y1="0" x2="12.4" y2="0" stroke="rgba(148,163,184,0.28)" stroke-width="0.6"/>
+                    <line x1="0" y1="-12.4" x2="0" y2="12.4" stroke="rgba(148,163,184,0.28)" stroke-width="0.6"/>
+                  </g>
+                  <g data-gvis="hp-air" style="${t.hpRunning ? '' : 'display:none;'}" fill="none" stroke="#93c5fd" stroke-width="1.35">
+                    <path class="gvis-hp-wisp" d="M 831 524 Q 842 528 852 533" style="animation-delay:0s;${airStyle}"/>
+                    <path class="gvis-hp-wisp" d="M 826 534 Q 838 540 849 546" style="animation-delay:0.45s;${airStyle}"/>
+                    <path class="gvis-hp-wisp" d="M 834 517 Q 845 521 855 525" style="animation-delay:0.9s;${airStyle}"/>
+                  </g>
+                </g>
+
+                <!-- 5. Grid Feed (On-Grid vs Purple Off-Grid Islanded Breaker) -->
+                <g data-gvis="grid-normal" style="${t.isOffGrid ? 'display:none;' : ''}">
+                  <path data-gvis="flow-grid-base" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-opacity="0.26" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-grid" class="gvis-flow ${t.isExporting ? '' : 'rev'}" style="${Math.abs(t.gridKw) >= 0.03 ? '' : 'display:none;'}" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-width="4.4" stroke-linejoin="round" filter="${gridFilter}"/>
+                  <circle data-gvis="grid-dot" cx="878" cy="650" r="6" fill="rgba(15,23,42,0.9)" stroke="${gridColor}" stroke-width="2"/>
+                  <text data-gvis="grid-lbl" style="${isOnHw ? 'display:none;' : ''}" x="886" y="672" text-anchor="middle" fill="#94a3b8" font-size="12" font-weight="700">GRID</text>
+                </g>
+                <g data-gvis="grid-island" style="${t.isOffGrid ? '' : 'display:none;'}">
+                  <path d="M 728 556 L 728 574 L 782 601" fill="none" stroke="#a855f7" stroke-width="3.2" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
+                  <path d="M 822 622 L 874 648" fill="none" stroke="#64748b" stroke-width="2.6" stroke-dasharray="5 5" stroke-linecap="round"/>
+                  <line x1="782" y1="601" x2="814" y2="594" stroke="#c084fc" stroke-width="3.6" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
+                  <circle cx="782" cy="601" r="4.5" fill="#c084fc"/>
+                  <circle cx="822" cy="622" r="4.5" fill="#475569" stroke="#a855f7" stroke-width="1.5"/>
+                  <g data-gvis="island-pill" style="${isOnHw ? 'display:none;' : ''}" transform="translate(804, 646)">
+                    <rect x="-54" y="-12" width="108" height="22" rx="11" fill="rgba(30, 18, 48, 0.92)" stroke="#a855f7" stroke-width="1.3"/>
+                    <text x="0" y="3" text-anchor="middle" fill="#e9d5ff" font-size="11" font-weight="700">ISLANDED · 0 W</text>
+                  </g>
+                </g>
+
+                <!-- 6. PhaseAssist Inverter Shield Ring -->
+                <g data-gvis="pa-shield" style="${t.paTier >= 1 ? '' : 'display:none;'}">
+                  <circle class="gvis-pa-ring" cx="724" cy="535" r="26" fill="rgba(245,158,11,0.12)" stroke="#f59e0b" filter="url(#gvisGlowAmber)"/>
+                  <g transform="translate(724, 495)">
+                    <rect x="-46" y="-11" width="92" height="20" rx="10" fill="rgba(41, 24, 6, 0.92)" stroke="#f59e0b" stroke-width="1.2"/>
+                    <text data-gvis="pa-shield-txt" x="0" y="3" text-anchor="middle" fill="#fde68a" font-size="10.5" font-weight="700">PA TIER ${t.paTier} ACTIVE</text>
+                  </g>
+                </g>
+              </svg>
+
+              <!-- On-Hardware Floating Nodes (Power Flow Card Plus style — Tier 1.5 cleanly at top-left!) -->
+              <div class="gvis-nodes">
+                <div class="gvis-node ${t.slShedCount > 0 ? 'c-warn' : 'c-load'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="node-load" data-nav="controls" style="left:16%;top:24%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-load-dot" style="background:${t.slDot}"></span>TIER 1.5 LOAD</span>
+                  <span class="gvis-hn-val" data-gvis="n-load-val">${this._escHtml(t.slShortVal)}</span>
+                  <span class="gvis-hn-sub" data-gvis="n-load-sub">${this._escHtml(t.slShortSub)}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-load-det">${this._escHtml(t.slDetail)}</span>
+                </div>
+                <div class="gvis-node c-solar ${t.hasSolar ? '' : 'gvis-hidden'}" data-gvis="node-solar" data-nav="${solarNav}" style="left:46%;top:14%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#f59e0b"></span>SOLAR PV</span>
+                  <span class="gvis-hn-val" data-gvis="n-solar-val">${this._formatPower(t.pvKw, 'kW')}</span>
+                  <span class="gvis-hn-sub" data-gvis="n-solar-sub">${t.pvDaily.toFixed(1)} kWh${t.solDeltaShort ? ` · ${this._escHtml(t.solDeltaShort)}` : ''}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-solar-det">${this._escHtml(t.solDetail)}</span>
+                </div>
+                <div class="gvis-node c-battery" data-gvis="node-batt" data-nav="controls" style="left:79%;top:22%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#22c55e"></span>BATTERY</span>
+                  <span class="gvis-hn-val" data-gvis="n-batt-val">${this._escHtml(t.battValTxt)}</span>
+                  <span class="gvis-hn-sub" data-gvis="n-batt-sub">${this._escHtml(t.battPlanSub)}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-batt-det">${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%</span>
+                </div>
+                <div class="gvis-node c-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="node-hp" data-nav="controls" style="left:86%;top:50%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#fb923c"></span>HEAT PUMP</span>
+                  <span class="gvis-hn-val" data-gvis="n-hp-val">${t.hpKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-sub" data-gvis="n-hp-sub">${this._escHtml(t.hpShortSub)}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-hp-det">${this._escHtml(t.hpDetail)}</span>
+                </div>
+                <div class="gvis-node ${nGridCls}" data-gvis="node-grid" data-nav="rates" style="left:81%;top:81%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-grid-dot" style="background:${nGridDotCol}"></span>GRID</span>
+                  <span class="gvis-hn-val" data-gvis="n-grid-val">${this._escHtml(gridShortVal)}</span>
+                  <span class="gvis-hn-sub" data-gvis="n-grid-sub">${this._escHtml(gridShortSub)}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-grid-det">${this._escHtml(t.phaseSub)}</span>
+                </div>
+                <div class="gvis-node c-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="node-ev" data-nav="controls" style="left:16%;top:77%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:${t.wbLed}"></span>EV WALLBOX</span>
+                  <span class="gvis-hn-val" data-gvis="n-ev-val">${t.evKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-sub" data-gvis="n-ev-sub">${this._escHtml(t.evShortSub)}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-ev-det">${this._escHtml(t.evStatus)}</span>
+                </div>
+                <div class="gvis-node c-home" data-gvis="node-home" data-nav="agenda" style="left:48%;top:86%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#cbd5e1"></span>HOME LOAD</span>
+                  <span class="gvis-hn-val" data-gvis="n-home-val">${t.demand.totalKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-sub" data-gvis="n-home-sub">${this._escHtml(`${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim())}</span>
+                  <span class="gvis-hn-detail" data-gvis="n-home-det">Base house: ${t.demand.householdKw.toFixed(2)} kW</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- RIGHT BOXED COLUMN -->
+            <div class="gvis-side-col">
+              <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="rates">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Verified Savings</span>
+                  <span class="gvis-tag green" data-gvis="sav-lbl">${this._escHtml(t.savLbl)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(t.savMain)}</div>
+                <div class="gvis-box-sub" data-gvis="sav-sub">${this._escHtml(t.savSub)}</div>
+              </div>
+
+              <div class="gvis-box ac-battery" data-gvis="box-battery" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Home Battery</span>
+                  <span class="gvis-tag ${t.battTagCls}" data-gvis="batt-tag">${this._escHtml(t.battTag)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="batt-val">${this._escHtml(t.battValTxt)}</div>
+                <div class="gvis-box-sub" data-gvis="batt-sub">${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%</div>
+                <div class="gvis-soc-wrap">
+                  <div class="gvis-soc-fill" data-gvis="batt-fill" style="width:${socFillW}%"></div>
+                  <div class="gvis-soc-floor-tick" data-gvis="batt-floor-tick" style="left:${Math.min(98, Math.max(2, t.floorPct))}%"></div>
+                  <div class="gvis-soc-plan-tick" data-gvis="batt-plan-tick" style="${t.hasPlan ? `left:${Math.min(98, Math.max(2, t.planSoc))}%` : 'display:none;'}"></div>
+                </div>
+                <div class="gvis-soc-row">
+                  <span data-gvis="batt-plan-lbl">${t.hasPlan ? `Plan now: ${t.planSoc.toFixed(0)}%` : `Floor: ${t.floorPct.toFixed(0)}%`}</span>
+                  <span data-gvis="batt-plan-delta" style="font-weight:700;color:${t.battPaceCls === 'ahead' ? '#4ade80' : (t.battPaceCls === 'behind' ? '#fbbf24' : '#7dd3fc')}">${this._escHtml(t.battPaceTxt)}</span>
+                </div>
+              </div>
+
+              <div class="gvis-box ${gridBoxCls}" data-gvis="box-grid" data-nav="rates">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Home &amp; Grid</span>
+                  <span class="gvis-tag ${gridTagCls}" data-gvis="grid-tag">${this._escHtml(gridTagTxt)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
+                <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(t.phaseSub)}</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Optional Bottom Strip (Heat Pump + Tier 1.5 Smart Loads in Boxed Mode) -->
+          <div class="gvis-bottom-strip ${(t.hasHp || t.hasSmartLoads) ? '' : 'gvis-hidden'}" data-gvis="bottom-strip">
+            <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
+              <div class="gvis-box-top">
+                <span class="gvis-box-title">Heat Pump (ASHP)</span>
+                <span class="gvis-tag orange" data-gvis="hp-tag">${this._escHtml(t.hpTag)}</span>
+              </div>
+              <div class="gvis-box-val sm" data-gvis="hp-val">${t.hpKw.toFixed(2)} kW · ${this._escHtml(t.hpShortSub)}</div>
+              <div class="gvis-box-sub" data-gvis="hp-sub">${this._escHtml(t.hpDetail)}</div>
+            </div>
+
+            <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
+              <div class="gvis-box-top">
+                <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
+                <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
+              </div>
+              <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
+              <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
+            </div>
+          </div>
+
+          ${this._renderLiveLatestDecisionPeek()}
+        </div>
+      `;
+    }
+
+    _updateVisualLiveInPlace() {
+      const rootEl = this.shadowRoot && this.shadowRoot.querySelector('[data-gvis-root]');
+      if (!rootEl) return;
+      const g = (k) => rootEl.querySelector(`[data-gvis="${k}"]`);
+      const t = this._getVisualHomeTelemetry();
+
+      const setTxt = (k, v) => { const el = g(k); if (el) el.textContent = v; };
+      const setShow = (k, on) => { const el = g(k); if (el) el.style.display = on ? '' : 'none'; };
+
+      // 3D WebP layers
+      const imgSol = g('img-solar'); if (imgSol) imgSol.classList.toggle('off', !t.hasSolar);
+      const imgEv = g('img-ev'); if (imgEv) imgEv.classList.toggle('off', !t.hasEv);
+      const imgHp = g('img-hp'); if (imgHp) imgHp.classList.toggle('off', !t.hasHp);
+
+      // Daily strip
+      setShow('ds-solar-wrap', t.hasSolar);
+      setTxt('ds-solar', `${t.pvDaily.toFixed(1)} kWh`);
+      const dsd = g('ds-solar-delta');
+      if (dsd) { dsd.textContent = t.solDeltaShort; dsd.className = `gvis-ds-delta ${t.solDeltaCls}`; }
+      setTxt('ds-imp', t.importDaily !== null ? `${t.importDaily.toFixed(1)} kWh` : '—');
+      setTxt('ds-exp', `${t.exportDaily.toFixed(1)} kWh`);
+      setTxt('ds-load-pace', t.loadPaceTxt);
+      const dld = g('ds-load-delta');
+      if (dld) { dld.textContent = t.loadDeltaTxt; dld.className = `gvis-ds-delta ${t.loadDeltaCls}`; }
+
+      // Brain & Savings
+      ['brain-tag', 'ch-brain-tag'].forEach((k) => {
+        const el = g(k); if (el) { el.textContent = t.brainTag; el.className = `gvis-tag ${t.brainTagCls}`; }
+      });
+      setTxt('brain-h', t.brain.headline);
+      setTxt('brain-s', t.brain.subline);
+      setTxt('ch-brain-h', t.brain.headline);
+      setTxt('ch-brain-s', t.brain.subline);
+      const bpc = g('box-pace-chip');
+      if (bpc) { bpc.style.display = t.battPaceTxt ? '' : 'none'; bpc.className = `gvis-pace-chip ${t.battPaceCls}`; bpc.textContent = t.battPaceTxt ? `${t.battPaceTxt} vs 48h DP` : ''; }
+      const cpc = g('ch-pace-chip');
+      if (cpc) { cpc.style.display = t.battPaceTxt ? '' : 'none'; cpc.className = `gvis-pace-chip ${t.battPaceCls}`; cpc.textContent = t.battPaceTxt; }
+      setTxt('sav-val', t.savMain);
+      setTxt('sav-lbl', t.savLbl);
+      setTxt('sav-sub', t.savSub);
+      setTxt('ch-sav-val', t.savMain);
+      setTxt('ch-sav-lbl', t.savLbl);
+
+      // Battery & Plan Target tick (both Boxed bar & 3D Wall Battery!)
+      setTxt('batt-val', t.battValTxt);
+      const bt = g('batt-tag'); if (bt) { bt.textContent = t.battTag; bt.className = `gvis-tag ${t.battTagCls}`; }
+      const bf = g('batt-fill'); if (bf) bf.style.width = `${t.hasSoc ? Math.min(100, Math.max(0, t.soc)) : 0}%`;
+      const bft = g('batt-floor-tick'); if (bft) bft.style.left = `${Math.min(98, Math.max(2, t.floorPct))}%`;
+      const bpt = g('batt-plan-tick'); if (bpt) { bpt.style.display = t.hasPlan ? '' : 'none'; if (t.hasPlan) bpt.style.left = `${Math.min(98, Math.max(2, t.planSoc))}%`; }
+      setTxt('batt-plan-lbl', t.hasPlan ? `Plan now: ${t.planSoc.toFixed(0)}%` : `Floor: ${t.floorPct.toFixed(0)}%`);
+      const bpd = g('batt-plan-delta');
+      if (bpd) { bpd.textContent = t.battPaceTxt; bpd.style.color = t.battPaceCls === 'ahead' ? '#4ade80' : (t.battPaceCls === 'behind' ? '#fbbf24' : '#7dd3fc'); }
+      const battF = t.hasSoc ? Math.max(0.06, Math.min(1, t.soc / 100)) : 0.06;
+      const byL = (573 - (573 - 529) * battF).toFixed(1);
+      const byR = (565 - (565 - 521) * battF).toFixed(1);
+      const bp = g('batt-poly'); if (bp) bp.setAttribute('points', `656,573 672,565 672,${byR} 656,${byL}`);
+      const bsTick = g('batt-plan-tick-svg');
+      if (bsTick) {
+        bsTick.style.display = t.hasPlan ? '' : 'none';
+        if (t.hasPlan) {
+          const pf = Math.max(0.06, Math.min(1, t.planSoc / 100));
+          bsTick.setAttribute('y1', (573 - (573 - 529) * pf).toFixed(1));
+          bsTick.setAttribute('y2', (565 - (565 - 521) * pf).toFixed(1));
+        }
+      }
+      setTxt('svg-batt-pct', t.hasSoc ? `${t.soc.toFixed(0)}%` : '—');
+      const fb = g('flow-batt');
+      if (fb) { fb.style.display = Math.abs(t.battKw) >= 0.03 ? '' : 'none'; fb.classList.toggle('rev', t.battKw > 0.03); }
+
+      // Solar
+      const boxSol = g('box-solar'); if (boxSol) boxSol.classList.toggle('gvis-hidden', !t.hasSolar);
+      const nodeSol = g('node-solar'); if (nodeSol) nodeSol.classList.toggle('gvis-hidden', !t.hasSolar);
+      setShow('svg-solar', t.hasSolar);
+      setShow('pin-solar', t.hasSolar);
+      const fs = g('flow-solar'); if (fs) { fs.style.display = (t.hasSolar && t.pvKw > 0.05) ? '' : 'none'; fs.style.setProperty('--gvis-dur', t.pvKw > 4 ? '1.1s' : '2.0s'); }
+      setTxt('solar-tag', t.solTag);
+      setTxt('solar-val', this._formatPower(t.pvKw, 'kW'));
+      setTxt('solar-sub', t.solDetail);
+      const spc = g('solar-pace'); if (spc) { spc.style.display = t.solPaceTxt ? '' : 'none'; spc.className = `gvis-pace-chip ${t.solPaceCls}`; spc.textContent = t.solPaceTxt; }
+      setTxt('n-solar-val', this._formatPower(t.pvKw, 'kW'));
+      setTxt('n-solar-sub', `${t.pvDaily.toFixed(1)} kWh${t.solDeltaShort ? ` · ${t.solDeltaShort}` : ''}`);
+      setTxt('n-solar-det', t.solDetail);
+
+      // EV + Wallbox
+      const boxEv = g('box-ev'); if (boxEv) boxEv.classList.toggle('gvis-hidden', !t.hasEv);
+      const nodeEv = g('node-ev'); if (nodeEv) nodeEv.classList.toggle('gvis-hidden', !t.hasEv);
+      setShow('svg-ev', t.hasEv);
+      setShow('pin-ev', t.hasEv);
+      const fe = g('flow-ev'); if (fe) { fe.style.display = (t.hasEv && t.evKw > 0.1) ? '' : 'none'; fe.style.setProperty('--gvis-dur', t.evKw > 7 ? '1.0s' : '1.6s'); }
+      setShow('tether-glow', t.hasEv && t.evKw > 0.1);
+      const wl = g('wb-led'); if (wl) wl.setAttribute('stroke', t.wbLed);
+      const et = g('ev-tag'); if (et) { et.textContent = t.evTag; et.className = `gvis-tag ${t.evTagCls}`; }
+      setTxt('ev-val', `${t.evKw.toFixed(1)} kW`);
+      setTxt('ev-sub', t.evLongSub);
+      setTxt('n-ev-val', `${t.evKw.toFixed(1)} kW`);
+      setTxt('n-ev-sub', t.evShortSub);
+      setTxt('n-ev-det', t.evStatus);
+
+      // Heat Pump + Spinning Fan RPM
+      const boxHp = g('box-hp'); if (boxHp) boxHp.classList.toggle('gvis-hidden', !t.hasHp);
+      const nodeHp = g('node-hp'); if (nodeHp) nodeHp.classList.toggle('gvis-hidden', !t.hasHp);
+      setShow('svg-hp', t.hasHp);
+      setShow('pin-hp', t.hasHp);
+      const fh = g('flow-hp'); if (fh) { fh.style.display = t.hpRunning ? '' : 'none'; fh.style.setProperty('--gvis-dur', t.hpKw > 2.2 ? '1.1s' : '1.8s'); }
+      const rotor = g('hp-rotor');
+      const blur = g('hp-blur');
+      const air = g('hp-air');
+      if (rotor) {
+        rotor.classList.toggle('paused', !t.hpRunning);
+        if (t.hpRunning) rotor.style.setProperty('--gvis-fan-dur', `${t.fanDurSec.toFixed(2)}s`);
+      }
+      if (blur) blur.setAttribute('stroke-opacity', t.hpRunning ? (t.hpKw >= 2.2 ? '0.26' : '0.12') : '0');
+      if (air) {
+        air.style.display = t.hpRunning ? '' : 'none';
+        if (t.hpRunning) air.querySelectorAll('.gvis-hp-wisp').forEach((p) => p.style.setProperty('--gvis-air-dur', `${(t.fanDurSec * 2.1).toFixed(2)}s`));
+      }
+      setTxt('hp-tag', t.hpTag);
+      setTxt('hp-val', `${t.hpKw.toFixed(2)} kW · ${t.hpShortSub}`);
+      setTxt('hp-sub', t.hpDetail);
+      setTxt('n-hp-val', `${t.hpKw.toFixed(1)} kW`);
+      setTxt('n-hp-sub', t.hpShortSub);
+      setTxt('n-hp-det', t.hpDetail);
+
+      // Tier 1.5 Smart Loads
+      const boxLoad = g('box-load'); if (boxLoad) { boxLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); boxLoad.classList.toggle('ac-amber', t.slShedCount > 0); boxLoad.classList.toggle('ac-battery', t.slShedCount === 0); }
+      const nodeLoad = g('node-load'); if (nodeLoad) { nodeLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); nodeLoad.classList.toggle('c-warn', t.slShedCount > 0); nodeLoad.classList.toggle('c-load', t.slShedCount === 0); }
+      setShow('pin-load', t.hasSmartLoads);
+      const botStrip = g('bottom-strip'); if (botStrip) botStrip.classList.toggle('gvis-hidden', !t.hasHp && !t.hasSmartLoads);
+      const lDot = g('n-load-dot'); if (lDot) lDot.style.background = t.slDot;
+      setTxt('load-tag', t.slShortVal.toUpperCase());
+      setTxt('load-val', t.slStatus);
+      setTxt('load-sub', t.slDetail);
+      setTxt('n-load-val', t.slShortVal);
+      setTxt('n-load-sub', t.slShortSub);
+      setTxt('n-load-det', t.slDetail);
+
+      // Grid & Islanding
+      const gridColor = t.isExporting ? '#22c55e' : '#38bdf8';
+      const gridFilter = t.isExporting ? 'url(#gvisGlowGreen)' : 'url(#gvisGlowCyan)';
+      setShow('grid-normal', !t.isOffGrid);
+      setShow('grid-island', t.isOffGrid);
+      const fg = g('flow-grid');
+      if (fg && !t.isOffGrid) {
+        fg.style.display = Math.abs(t.gridKw) >= 0.03 ? '' : 'none';
+        fg.setAttribute('stroke', gridColor);
+        fg.setAttribute('filter', gridFilter);
+        fg.classList.toggle('rev', !t.isExporting);
+      }
+      const fgb = g('flow-grid-base'); if (fgb) fgb.setAttribute('stroke', gridColor);
+      const gd = g('grid-dot'); if (gd) gd.setAttribute('stroke', gridColor);
+      const boxGrid = g('box-grid'); if (boxGrid) { boxGrid.classList.remove('ac-island', 'ac-battery', 'ac-cyan'); boxGrid.classList.add(t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan')); }
+      const gt = g('grid-tag'); if (gt) { gt.textContent = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `IMPORT ${t.impRateP.toFixed(1)}p` : 'GRID')); gt.className = `gvis-tag ${t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '')}`; }
+      setTxt('grid-val', t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text);
+      setTxt('grid-sub', t.phaseSub);
+      const ng = g('node-grid'); if (ng) { ng.classList.remove('c-island', 'c-battery', 'c-cyan'); ng.classList.add(t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan')); }
+      const ngd = g('n-grid-dot'); if (ngd) ngd.style.background = t.isOffGrid ? '#a855f7' : gridColor;
+      setTxt('n-grid-val', t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`));
+      setTxt('n-grid-sub', t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `Import · ${t.impRateP.toFixed(1)}p` : 'On-Grid')));
+      setTxt('n-grid-det', t.phaseSub);
+
+      // Battery & Home nodes
+      setTxt('n-batt-val', t.battValTxt);
+      setTxt('n-batt-sub', t.battPlanSub);
+      setTxt('n-batt-det', `${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%`);
+      setTxt('n-home-val', `${t.demand.totalKw.toFixed(1)} kW`);
+      setTxt('n-home-sub', `${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim());
+      setTxt('n-home-det', `Base house: ${t.demand.householdKw.toFixed(2)} kW`);
+
+      // PhaseAssist Shield Ring
+      setShow('pa-shield', t.paTier >= 1);
+      setTxt('pa-shield-txt', `PA TIER ${t.paTier} ACTIVE`);
+
+      this._syncVisualResponsiveClasses();
+    }
+
     _renderLiveTab() {
+      if (this._liveView === 'visual') return this._renderVisualLiveTab();
+      return this._renderClassicLiveTab();
+    }
+
+    _renderClassicLiveTab() {
       const invCaps = this._getInverterCapabilities();
       const supportsIsland = Boolean(invCaps.supports_island_mode);
       const variance = this._getBatteryVariance();
@@ -8923,22 +10218,52 @@ export function registerEnergyCard(shared) {
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
-          <style>${this._sharedStyles()}${this._demandTileStyles()}</style>
+          <style>${this._sharedStyles()}${this._demandTileStyles()}${this._visualHomeStyles()}</style>
           <div class="card">
             <div class="header">
               <div class="brand"><div class="brand-badge">IQ</div><span>${this._escHtml(title)}</span></div>
-              <div class="tabs">
-                <button class="tab-btn" data-tab="live">Live</button>
-                <button class="tab-btn" data-tab="agenda">Agenda</button>
-                <button class="tab-btn" data-tab="rates">Rates</button>
-                ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
-                <button class="tab-btn" data-tab="controls">Controls</button>
+              <div class="gvis-header-right">
+                <div class="tabs">
+                  <button class="tab-btn" data-tab="live">Live</button>
+                  <button class="tab-btn" data-tab="agenda">Agenda</button>
+                  <button class="tab-btn" data-tab="rates">Rates</button>
+                  ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
+                  <button class="tab-btn" data-tab="controls">Controls</button>
+                </div>
+                <div class="gvis-live-ctrls">
+                  <button type="button" class="gvis-layout-btn" data-vis-layout-cycle title="Switch Visual layout (Auto / Boxed / On-Hardware)">⊞ Auto</button>
+                  <div class="gvis-view-switch" data-live-view-wrap>
+                    <button type="button" class="gvis-vs-btn" data-live-view="visual">Visual</button>
+                    <button type="button" class="gvis-vs-btn" data-live-view="classic">Classic</button>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="card-body"></div>
           </div>
         `;
         this._bindShellPointerGuard();
+        if (this._cardResizeObserver) {
+          try { this._cardResizeObserver.disconnect(); } catch (_) {}
+          this._cardResizeObserver = null;
+        }
+        const cardEl = this.shadowRoot.querySelector('.card');
+        if (cardEl && typeof ResizeObserver !== 'undefined') {
+          const updateWidthMode = (w) => {
+            if (!w || w <= 0) return;
+            const next = w >= 720 ? 'wide' : (w >= 430 ? 'col' : 'mob');
+            if (next !== this._cardWidthMode) {
+              this._cardWidthMode = next;
+              this._syncVisualResponsiveClasses();
+            }
+          };
+          updateWidthMode(cardEl.getBoundingClientRect().width);
+          this._cardResizeObserver = new ResizeObserver((entries) => {
+            const rect = entries && entries[0] && entries[0].contentRect;
+            if (rect) updateWidthMode(rect.width);
+          });
+          this._cardResizeObserver.observe(cardEl);
+        }
         this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
           btn.addEventListener('click', () => {
             if (this._activeTab === btn.dataset.tab) return;
@@ -8954,11 +10279,33 @@ export function registerEnergyCard(shared) {
             this._render();
           });
         });
+        this.shadowRoot.querySelectorAll('[data-live-view]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const nextView = btn.dataset.liveView === 'classic' ? 'classic' : 'visual';
+            if (this._liveView === nextView) return;
+            this._liveView = nextView;
+            this._writeStoragePref('gridiq_live_view_mode', nextView);
+            this._lastWatchedSig = '';
+            this._lastLiveFastSig = '';
+            this._render();
+          });
+        });
+        const layoutBtn = this.shadowRoot.querySelector('[data-vis-layout-cycle]');
+        if (layoutBtn) {
+          layoutBtn.addEventListener('click', () => {
+            const order = ['auto', 'boxed', 'onhw'];
+            const next = order[(order.indexOf(this._visualLayout) + 1) % order.length];
+            this._visualLayout = next;
+            this._writeStoragePref('gridiq_visual_layout', next);
+            this._syncVisualResponsiveClasses();
+          });
+        }
       }
 
       this.shadowRoot.querySelectorAll('[data-tab]').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
       });
+      this._syncVisualResponsiveClasses();
     }
 
     _render(forceShell = false) {
@@ -8977,9 +10324,13 @@ export function registerEnergyCard(shared) {
 
       bodyEl.innerHTML = `${this._renderAdapterWarningBanner(null)}${bodyHtml}`;
 
-      if (this._activeTab === 'live' && this._pendingShimmerRates) {
-        this._syncSpinnerRate(bodyEl.querySelector('[data-live="solar-spinner"]'), this._pendingShimmerRates.solar);
-        this._syncSpinnerRate(bodyEl.querySelector('[data-live="demand-spinner"]'), this._pendingShimmerRates.demand);
+      if (this._activeTab === 'live') {
+        if (this._liveView === 'visual') {
+          this._syncVisualResponsiveClasses();
+        } else if (this._pendingShimmerRates) {
+          this._syncSpinnerRate(bodyEl.querySelector('[data-live="solar-spinner"]'), this._pendingShimmerRates.solar);
+          this._syncSpinnerRate(bodyEl.querySelector('[data-live="demand-spinner"]'), this._pendingShimmerRates.demand);
+        }
       }
 
       this._bindBodyEvents(bodyEl);
