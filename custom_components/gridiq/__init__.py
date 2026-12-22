@@ -118,6 +118,7 @@ from .coordinator import GridIQCoordinator
 from .engines.battery_learner import get_battery_learning_payload
 from .engines.flexibility import (
     async_join_flexibility_event,
+    async_leave_flexibility_event,
     get_flexibility_payload,
 )
 from .engines.load_forecaster import get_load_learning_payload, get_shadow_mode_status
@@ -1334,6 +1335,37 @@ async def _ws_join_flexibility_event(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/leave_flexibility_event",
+        vol.Required("event_id"): str,
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_leave_flexibility_event(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Opt out of a joined flexibility session (before the 5-minute pre-start cut-off)."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    ok, message = await async_leave_flexibility_event(coordinator, str(msg["event_id"]))
+    payload = get_flexibility_payload(coordinator)
+    coordinator.data["flexibility"] = payload
+    if ok:
+        await coordinator.async_calculate_overnight_target()
+        await coordinator.async_run_tariff_simulation()
+        await coordinator.async_run_dispatcher()
+        coordinator.async_set_updated_data(coordinator.data)
+    connection.send_result(
+        msg["id"],
+        {"ok": ok, "message": message, "payload": payload},
+    )
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/get_battery_learning",
         vol.Optional("entry_id"): str,
     }
@@ -1822,6 +1854,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/commissioning_action", _ws_commissioning_action),
         ("gridiq/get_flexibility", _ws_get_flexibility),
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
+        ("gridiq/leave_flexibility_event", _ws_leave_flexibility_event),
         ("gridiq/test_flex_notification", _ws_test_flex_notification),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),
         ("gridiq/dismiss_adapter_events", _ws_dismiss_adapter_events),

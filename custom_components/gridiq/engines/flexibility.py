@@ -48,6 +48,73 @@ SHORT_NOTICE_HORIZON_HRS = 4.0
 _JOIN_SERVICE_POWER_DOWN = "join_octoplus_power_down_session_event"
 _JOIN_SERVICE_POWER_UP = "join_octoplus_weekend_happy_hour_event"
 _JOIN_SERVICE_LEGACY_SAVING = "join_octoplus_saving_session_event"
+_LEAVE_SERVICES_POWER_UP: tuple[str, ...] = (
+    "cancel_octoplus_weekend_happy_hour_event",
+    "leave_octoplus_weekend_happy_hour_event",
+    "cancel_octoplus_power_up_session_event",
+    "leave_octoplus_power_up_session_event",
+)
+_LEAVE_SERVICES_POWER_DOWN: tuple[str, ...] = (
+    "cancel_octoplus_power_down_session_event",
+    "leave_octoplus_power_down_session_event",
+    "cancel_octoplus_saving_session_event",
+    "leave_octoplus_saving_session_event",
+)
+_LEAVE_CUTOFF_MINUTES = 5
+
+
+def _span_key(provider: str, direction: str, st: datetime.datetime, et: datetime.datetime) -> str:
+    return f"{provider}|{direction}|{st.strftime('%Y%m%d%H%M')}-{et.strftime('%Y%m%d%H%M')}"
+
+
+def _discover_octopus_leave_service(hass: Any, is_power_up: bool) -> str:
+    """Return a registered `octopus_energy` cancel/leave service if upstream provides one."""
+    candidates = _LEAVE_SERVICES_POWER_UP if is_power_up else _LEAVE_SERVICES_POWER_DOWN
+    services = getattr(hass, "services", None)
+    if services is None or not hasattr(services, "has_service"):
+        return ""
+    for svc_name in candidates:
+        try:
+            if services.has_service("octopus_energy", svc_name):
+                return svc_name
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
+def _read_manual_state(coordinator: Any) -> dict[str, Any]:
+    """Merge persisted storage manual state with in-memory coordinator.data['flex_joined_codes']."""
+    stor = getattr(coordinator, "storage", None)
+    if stor is not None and hasattr(stor, "get_flex_manual_state"):
+        base = stor.get_flex_manual_state()
+    else:
+        base = {
+            "joined_codes": set(),
+            "joined_spans": {},
+            "opted_out_codes": set(),
+            "opted_out_spans": {},
+        }
+    mem_codes = set(coordinator.data.get("flex_joined_codes") or set())
+    base["joined_codes"] = set(base["joined_codes"]) | mem_codes
+    return base
+
+
+def _persist_manual_state(
+    coordinator: Any,
+    state: dict[str, Any],
+    *,
+    now_dt: datetime.datetime | None = None,
+) -> None:
+    coordinator.data["flex_joined_codes"] = set(state["joined_codes"])
+    stor = getattr(coordinator, "storage", None)
+    if stor is not None and hasattr(stor, "save_flex_manual_state"):
+        stor.save_flex_manual_state(
+            joined_codes=set(state["joined_codes"]),
+            joined_spans=dict(state["joined_spans"]),
+            opted_out_codes=set(state["opted_out_codes"]),
+            opted_out_spans=dict(state["opted_out_spans"]),
+            now_dt=now_dt,
+        )
 
 
 @dataclass
@@ -64,6 +131,11 @@ class FlexibilityEvent:
     event_code: str = ""
     target_entity: str = ""
     join_service: str = ""
+    leave_service: str = ""
+    can_leave: bool = False
+    opted_out_locally: bool = False
+    leave_cutoff_hm: str = ""
+    provider_cancel_supported: bool = False
     reward_p_per_kwh: float = 0.0
     octopoints_per_kwh: float | None = None
     dispatch_mode: str = AXLE_MODE_SELF_DISPATCH
@@ -122,9 +194,14 @@ class FlexibilityEvent:
             "status": status,
             "joined": bool(self.joined),
             "can_join": bool(self.can_join and not self.joined and not self.suppressed_by_overlap),
+            "can_leave": bool(self.can_leave and self.joined),
+            "opted_out_locally": bool(self.opted_out_locally),
+            "leave_cutoff_hm": self.leave_cutoff_hm,
+            "provider_cancel_supported": bool(self.provider_cancel_supported),
             "event_code": self.event_code,
             "target_entity": self.target_entity,
             "join_service": self.join_service,
+            "leave_service": self.leave_service,
             "reward_p_per_kwh": round(float(self.reward_p_per_kwh), 1),
             "octopoints_per_kwh": (
                 round(float(self.octopoints_per_kwh), 0)
@@ -503,9 +580,12 @@ def _collect_octopus_direction_events(
     cal_eid = coordinator.get_entity_id(cal_conf_key)
     events_by_span: dict[tuple[datetime.datetime, datetime.datetime], FlexibilityEvent] = {}
     joined_spans: set[tuple[datetime.datetime, datetime.datetime]] = set()
-    local_joined_codes: set[str] = set(
-        coordinator.data.get("flex_joined_codes") or set()
-    )
+    manual_state = _read_manual_state(coordinator)
+    local_joined_codes: set[str] = manual_state["joined_codes"]
+    local_joined_spans: dict[str, str] = manual_state["joined_spans"]
+    local_optout_codes: set[str] = manual_state["opted_out_codes"]
+    local_optout_spans: dict[str, str] = manual_state["opted_out_spans"]
+    octo_leave_svc = _discover_octopus_leave_service(coordinator.hass, direction == "power_up")
 
     is_power_up = direction == "power_up"
     default_label = "Octopus Power Up" if is_power_up else "Octopus Power Down"
@@ -562,15 +642,27 @@ def _collect_octopus_direction_events(
             subtype = ""
             ev_label = default_label if provider == "octopus" else "Power Down Event"
             cap_applies = False
+        s_key = _span_key(provider, direction, st, et)
+        opted_out_flag = bool(
+            (code and code in local_optout_codes) or (s_key in local_optout_spans)
+        )
+        cutoff_dt = st - datetime.timedelta(minutes=_LEAVE_CUTOFF_MINUTES)
+        before_cutoff = now < cutoff_dt
+        leave_svc_eff = octo_leave_svc if provider == "octopus" else ""
         events_by_span[span] = FlexibilityEvent(
             event_id=ev_id,
             provider=provider,
             direction=direction,
             start=st,
             end=et,
-            joined=True,
-            can_join=False,
+            joined=(not opted_out_flag),
+            can_join=opted_out_flag and before_cutoff,
             event_code=code,
+            leave_service=leave_svc_eff,
+            can_leave=(not opted_out_flag) and before_cutoff,
+            opted_out_locally=opted_out_flag,
+            leave_cutoff_hm=cutoff_dt.strftime("%H:%M"),
+            provider_cancel_supported=bool(leave_svc_eff),
             reward_p_per_kwh=reward_p,
             octopoints_per_kwh=pts,
             dispatch_mode=AXLE_MODE_SELF_DISPATCH,
@@ -634,6 +726,12 @@ def _collect_octopus_direction_events(
                 if jkey != "joined_events" and item.get("joined") is False:
                     continue
                 _add_joined_span(st, et, item=item, provider="octopus")
+                j_ev = events_by_span.get((st, et))
+                if j_ev is not None:
+                    j_ev.target_entity = comp_eid
+                    j_ev.join_service = join_svc
+                    j_ev.leave_service = octo_leave_svc
+                    j_ev.provider_cancel_supported = bool(octo_leave_svc)
 
         avail_items: list[dict[str, Any]] = []
         for akey in ("available_events", "unjoined_events"):
@@ -653,7 +751,15 @@ def _collect_octopus_direction_events(
             if span in joined_spans:
                 continue
             code = str(item.get("code") or item.get("event_code") or "").strip()
-            already_joined = bool(code and code in local_joined_codes)
+            s_key = _span_key("octopus", direction, st, et)
+            opted_out_flag = bool(
+                (code and code in local_optout_codes) or (s_key in local_optout_spans)
+            )
+            already_joined = (not opted_out_flag) and bool(
+                (code and code in local_joined_codes) or (s_key in local_joined_spans)
+            )
+            cutoff_dt = st - datetime.timedelta(minutes=_LEAVE_CUTOFF_MINUTES)
+            before_cutoff = now < cutoff_dt
             pts = _extract_octopoints_per_kwh(item)
             reward_p = (
                 0.0
@@ -665,7 +771,7 @@ def _collect_octopus_direction_events(
                 )
             )
             ev_id = f"octopus:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
-            can_join_ev = (not already_joined) and (bool(code) or is_power_up)
+            can_join_ev = (not already_joined) and (bool(code) or is_power_up) and (before_cutoff if opted_out_flag else True)
             if is_power_up:
                 subtype, ev_label, cap_applies = _classify_power_up_session(
                     item, provider="octopus", start=st, octopoints_per_kwh=pts
@@ -683,6 +789,11 @@ def _collect_octopus_direction_events(
                 event_code=code,
                 target_entity=comp_eid,
                 join_service=join_svc,
+                leave_service=octo_leave_svc,
+                can_leave=already_joined and before_cutoff,
+                opted_out_locally=opted_out_flag,
+                leave_cutoff_hm=cutoff_dt.strftime("%H:%M"),
+                provider_cancel_supported=bool(octo_leave_svc),
                 reward_p_per_kwh=reward_p,
                 octopoints_per_kwh=pts,
                 dispatch_mode=AXLE_MODE_SELF_DISPATCH,
@@ -898,7 +1009,21 @@ def collect_all_flexibility_events(
         )
         octo_down = []
 
+    manual_state = _read_manual_state(coordinator)
+    optout_codes = manual_state["opted_out_codes"]
+    optout_spans = manual_state["opted_out_spans"]
     for ax in axle_events:
+        ax_skey = _span_key(ax.provider, ax.direction, ax.start, ax.end)
+        cutoff_dt = ax.start - datetime.timedelta(minutes=_LEAVE_CUTOFF_MINUTES)
+        ax.leave_cutoff_hm = cutoff_dt.strftime("%H:%M")
+        before_cutoff = now < cutoff_dt
+        if (ax.event_code and ax.event_code in optout_codes) or (ax_skey in optout_spans):
+            ax.opted_out_locally = True
+            ax.joined = False
+            ax.can_leave = False
+            ax.can_join = before_cutoff
+        else:
+            ax.can_leave = ax.joined and before_cutoff
         enrich_event_profitability(coordinator, ax)
 
     all_events: list[FlexibilityEvent] = list(axle_events)
@@ -1008,6 +1133,26 @@ async def async_join_flexibility_event(
         return False, target.overlap_note or "Cannot join: overlaps an active Axle VPP window."
     if target.joined:
         return True, "Already joined."
+    manual_state = _read_manual_state(coordinator)
+    s_key = _span_key(target.provider, target.direction, target.start, target.end)
+
+    # Restore a locally opted-out session cleanly without re-calling Octopus / spending a second token
+    if target.opted_out_locally:
+        if target.event_code:
+            manual_state["opted_out_codes"].discard(target.event_code)
+        manual_state["opted_out_spans"].pop(s_key, None)
+        if target.provider == "octopus":
+            if target.event_code:
+                manual_state["joined_codes"].add(target.event_code)
+            manual_state["joined_spans"][s_key] = target.end.isoformat()
+        _persist_manual_state(coordinator, manual_state, now_dt=now)
+        if hasattr(coordinator.storage, "async_save"):
+            await coordinator.storage.async_save()
+        return (
+            True,
+            f"Restored {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')}) into your GridIQ plan.",
+        )
+
     if not target.target_entity or not target.join_service:
         return False, "No BottlecapDave Octoplus event entity available for joining."
 
@@ -1050,10 +1195,14 @@ async def async_join_flexibility_event(
         err_msg = str(resp.get("error") or resp.get("message") or "Join rejected by Octopus")
         return False, err_msg
 
-    joined_codes: set[str] = set(coordinator.data.get("flex_joined_codes") or set())
     if target.event_code:
-        joined_codes.add(target.event_code)
-    coordinator.data["flex_joined_codes"] = joined_codes
+        manual_state["joined_codes"].add(target.event_code)
+        manual_state["opted_out_codes"].discard(target.event_code)
+    manual_state["joined_spans"][s_key] = target.end.isoformat()
+    manual_state["opted_out_spans"].pop(s_key, None)
+    _persist_manual_state(coordinator, manual_state, now_dt=now)
+    if hasattr(coordinator.storage, "async_save"):
+        await coordinator.storage.async_save()
     _LOGGER.info(
         "GridIQ joined %s (%s–%s, code=%s)",
         target.label,
@@ -1062,6 +1211,122 @@ async def async_join_flexibility_event(
         target.event_code or "auto",
     )
     return True, f"Joined {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')})."
+
+
+async def async_leave_flexibility_event(
+    coordinator: GridIQCoordinator,
+    event_id: str,
+    *,
+    now: datetime.datetime | None = None,
+) -> tuple[bool, str]:
+    """Opt out of a joined flexibility session before the 5-minute pre-start cut-off.
+
+    If BottlecapDave exposes a matching cancel/leave service in Home Assistant, invokes it
+    directly. Otherwise persists a local opt-out so GridIQ removes the session from its 48h
+    plan immediately and reminds the user to release the booking in the Octopus app.
+    """
+    now_local = _normalize_local_naive(now)
+    events = collect_all_flexibility_events(coordinator, now=now_local)
+    target = next((ev for ev in events if ev.event_id == event_id), None)
+    if target is None:
+        return False, "Event not found or already expired."
+    if target.opted_out_locally:
+        return True, "Already opted out in GridIQ."
+    if not target.joined:
+        return False, "Session is not currently joined."
+
+    cutoff_dt = target.start - datetime.timedelta(minutes=_LEAVE_CUTOFF_MINUTES)
+    if now_local >= cutoff_dt:
+        return (
+            False,
+            f"Past the {_LEAVE_CUTOFF_MINUTES}-minute cut-off before {target.start.strftime('%H:%M')} — can no longer opt out.",
+        )
+
+    manual_state = _read_manual_state(coordinator)
+    s_key = _span_key(target.provider, target.direction, target.start, target.end)
+
+    # Try native Octopus cancel/leave service if upstream integration provides one
+    if target.provider == "octopus" and target.leave_service and target.target_entity:
+        if coordinator.hass.services.has_service("octopus_energy", target.leave_service):
+            service_data: dict[str, Any] = {}
+            if target.event_code:
+                service_data["event_code"] = target.event_code
+            try:
+                resp = await coordinator.hass.services.async_call(
+                    "octopus_energy",
+                    target.leave_service,
+                    service_data,
+                    target={"entity_id": target.target_entity},
+                    blocking=True,
+                    return_response=True,
+                )
+            except TypeError:
+                try:
+                    await coordinator.hass.services.async_call(
+                        "octopus_energy",
+                        target.leave_service,
+                        {**service_data, "entity_id": target.target_entity},
+                        blocking=True,
+                    )
+                    resp = {"success": True}
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("GridIQ Octoplus cancel failed (%s): %s", target.event_id, err)
+                    return False, f"Cancel failed: {err}"
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("GridIQ Octoplus cancel failed (%s): %s", target.event_id, err)
+                return False, f"Cancel failed: {err}"
+
+            if isinstance(resp, dict) and resp.get("success") is False:
+                err_msg = str(resp.get("error") or resp.get("message") or "Cancel rejected by Octopus")
+                return False, err_msg
+
+            if target.event_code:
+                manual_state["joined_codes"].discard(target.event_code)
+                manual_state["opted_out_codes"].discard(target.event_code)
+            manual_state["joined_spans"].pop(s_key, None)
+            manual_state["opted_out_spans"].pop(s_key, None)
+            _persist_manual_state(coordinator, manual_state, now_dt=now_local)
+            if hasattr(coordinator.storage, "async_save"):
+                await coordinator.storage.async_save()
+            _LOGGER.info(
+                "GridIQ cancelled %s (%s–%s, code=%s) via %s",
+                target.label,
+                target.start.strftime("%H:%M"),
+                target.end.strftime("%H:%M"),
+                target.event_code or "auto",
+                target.leave_service,
+            )
+            return (
+                True,
+                f"Cancelled {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')}) with Octopus.",
+            )
+
+    # Local opt-out fallback (current BottlecapDave upstream exposes join services only)
+    if target.event_code:
+        manual_state["joined_codes"].discard(target.event_code)
+        manual_state["opted_out_codes"].add(target.event_code)
+    manual_state["joined_spans"].pop(s_key, None)
+    manual_state["opted_out_spans"][s_key] = target.end.isoformat()
+    _persist_manual_state(coordinator, manual_state, now_dt=now_local)
+    if hasattr(coordinator.storage, "async_save"):
+        await coordinator.storage.async_save()
+    _LOGGER.info(
+        "GridIQ locally opted out of %s (%s–%s, code=%s)",
+        target.label,
+        target.start.strftime("%H:%M"),
+        target.end.strftime("%H:%M"),
+        target.event_code or "auto",
+    )
+    if target.provider == "octopus":
+        return (
+            True,
+            f"Opted out of {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')}) in GridIQ. "
+            "Cancel it in the Octopus app ('I've changed my mind', ≥5 min before start) to release your tokens.",
+        )
+    return (
+        True,
+        f"Opted out of {target.label} ({target.start.strftime('%H:%M')}–{target.end.strftime('%H:%M')}) in GridIQ — removed from your 48h plan.",
+    )
 
 
 async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int:
@@ -1075,7 +1340,7 @@ async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int
     joined_count = 0
 
     for ev in events:
-        if ev.provider != "octopus" or ev.joined or not ev.can_join or ev.suppressed_by_overlap:
+        if ev.provider != "octopus" or ev.joined or ev.opted_out_locally or not ev.can_join or ev.suppressed_by_overlap:
             continue
         if ev.end <= now:
             continue
@@ -1144,22 +1409,31 @@ def get_flexibility_payload(
         and (
             ev.start <= cutoff
             or (
-                ev.direction == "power_up"
-                and ev.can_join
-                and not ev.joined
-                and not ev.suppressed_by_overlap
-                and ev.start <= opt_in_cutoff
+                ev.start <= opt_in_cutoff
+                and (
+                    ev.joined
+                    or ev.opted_out_locally
+                    or (
+                        ev.direction == "power_up"
+                        and ev.can_join
+                        and not ev.suppressed_by_overlap
+                    )
+                )
             )
         )
     ]
+    joined_count = sum(1 for ev in upcoming if ev.joined and not ev.suppressed_by_overlap)
+    opted_out_count = sum(1 for ev in upcoming if ev.opted_out_locally)
     opt_in_available_count = sum(
         1
         for ev in upcoming
         if ev.direction == "power_up"
         and ev.can_join
         and not ev.joined
+        and not ev.opted_out_locally
         and not ev.suppressed_by_overlap
     )
+    has_events_beyond_48h = any(ev.start > cutoff for ev in upcoming)
 
     is_octopus = bool(getattr(coordinator, "is_octopus_tariff", True))
     is_edf = bool(getattr(coordinator, "is_edf_tariff", False))
@@ -1240,9 +1514,14 @@ def get_flexibility_payload(
             else None
         ),
         "events": [ev.to_dict(now) for ev in upcoming],
-        "active_count": sum(1 for ev in upcoming if ev.start <= now < ev.end),
+        "active_count": sum(1 for ev in upcoming if ev.start <= now < ev.end and ev.joined),
         "upcoming_count": len(upcoming),
+        "joined_count": joined_count,
+        "opted_out_count": opted_out_count,
         "opt_in_available_count": opt_in_available_count,
+        "has_events_beyond_48h": has_events_beyond_48h,
+        "horizon_label": "7d" if has_events_beyond_48h else "48h",
+        "leave_cutoff_minutes": _LEAVE_CUTOFF_MINUTES,
     }
 
 
@@ -1522,7 +1801,7 @@ async def async_dispatch_flexibility_notifications(
 
     sent_count = 0
     for ev in ev_list:
-        if ev.suppressed_by_overlap:
+        if ev.suppressed_by_overlap or ev.opted_out_locally:
             continue
         mins_until = (ev.start - now).total_seconds() / 60.0
         if mins_until <= 0.0 or mins_until > 48.0 * 60.0:

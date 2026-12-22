@@ -99,6 +99,12 @@ export function registerEnergyCard(shared) {
       this._flexFetching = false;
       this._flexLastFetchMs = 0;
       this._flexJoinMsg = '';
+      this._flexModalOpen = false;
+      this._flexPendingLeaveId = '';
+      this._flexBannerShrunkSig = '';
+      try {
+        this._flexBannerShrunkSig = String(window.localStorage.getItem('gridiq_flex_banner_shrunk_sig') || '');
+      } catch (_) {}
       this._pendingGridMode = null;
       this._pendingEssMode = null;
       this._ctrlSections = {
@@ -634,7 +640,7 @@ export function registerEnergyCard(shared) {
           ],
           rawIds: [],
           fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `lv:${this._liveView}|vl:${this._visualLayout}|hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
+          extra: `lv:${this._liveView}|vl:${this._visualLayout}|hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}:${this._flexModalOpen ? 1 : 0}:${this._flexPendingLeaveId}:${this._flexBannerShrunkSig}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -651,7 +657,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexPendingLeaveId}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -2346,6 +2352,175 @@ export function registerEnergyCard(shared) {
         .flex-join-btn:hover {
           background: rgba(0, 230, 118, 0.26);
         }
+        .cal-strip.cal-strip-flex {
+          flex-direction: column;
+          align-items: stretch;
+          gap: 5px;
+          padding: 9px 12px;
+        }
+        .cal-strip.cal-strip-flex.cal-strip-shrunk {
+          padding: 6px 12px;
+          gap: 0;
+        }
+        .cal-strip-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+          width: 100%;
+        }
+        .cal-strip-title {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          min-width: 0;
+          flex: 1 1 200px;
+        }
+        .cal-strip-actions {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          flex-shrink: 0;
+        }
+        .cal-strip-sub {
+          font-size: 11px;
+          line-height: 1.32;
+          color: rgba(255, 255, 255, 0.72);
+          width: 100%;
+        }
+        .flex-ev-row.ev-joined {
+          border-color: rgba(0, 230, 118, 0.45);
+          background: rgba(0, 230, 118, 0.08);
+        }
+        .flex-ev-row.ev-opted-out {
+          border-color: rgba(255, 193, 7, 0.4);
+          border-style: dashed;
+          background: rgba(255, 193, 7, 0.05);
+          opacity: 0.88;
+        }
+        .flex-ev-main {
+          flex: 1 1 220px;
+        }
+        .flex-section-lbl {
+          font-size: 10px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.06em;
+          color: rgba(255, 255, 255, 0.56);
+          margin: 6px 0 2px;
+        }
+        .flex-section-lbl.lbl-joined {
+          color: #69F0AE;
+        }
+        .flex-leave-btn {
+          padding: 4px 10px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 152, 0, 0.45);
+          background: rgba(255, 152, 0, 0.12);
+          color: #FFCC80;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .flex-leave-btn:hover {
+          background: rgba(255, 152, 0, 0.24);
+        }
+        .flex-leave-btn.confirm {
+          border-color: rgba(239, 83, 80, 0.55);
+          background: rgba(239, 83, 80, 0.22);
+          color: #FFCDD2;
+        }
+        .flex-restore-btn {
+          padding: 4px 10px;
+          border-radius: 8px;
+          border: 1px solid rgba(79, 195, 247, 0.45);
+          background: rgba(79, 195, 247, 0.14);
+          color: #81D4FA;
+          font-size: 11px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .flex-restore-btn:hover {
+          background: rgba(79, 195, 247, 0.24);
+        }
+        .flex-ghost-btn {
+          padding: 4px 9px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.18);
+          background: rgba(255, 255, 255, 0.05);
+          color: rgba(255, 255, 255, 0.8);
+          font-size: 11px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .flex-ghost-btn:hover {
+          background: rgba(255, 255, 255, 0.12);
+          color: #FFFFFF;
+        }
+        .flex-leave-confirm-bar {
+          width: 100%;
+          margin-top: 6px;
+          padding-top: 6px;
+          border-top: 1px solid rgba(255, 255, 255, 0.08);
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          flex-wrap: wrap;
+          gap: 8px;
+          font-size: 11px;
+          color: #FFE082;
+        }
+        .flex-modal-backdrop {
+          position: fixed;
+          inset: 0;
+          z-index: 9999;
+          background: rgba(7, 10, 16, 0.78);
+          backdrop-filter: blur(4px);
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          padding: 16px;
+          box-sizing: border-box;
+        }
+        .flex-modal {
+          width: min(620px, 100%);
+          max-height: 85vh;
+          display: flex;
+          flex-direction: column;
+          background: #141923;
+          border: 1px solid rgba(79, 195, 247, 0.35);
+          border-radius: 16px;
+          box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+          overflow: hidden;
+        }
+        .flex-modal-head {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 10px;
+          padding: 12px 16px;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+          background: rgba(255, 255, 255, 0.03);
+        }
+        .flex-modal-body {
+          padding: 12px 16px 14px;
+          overflow-y: auto;
+        }
+        .flex-modal-close {
+          padding: 4px 10px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.18);
+          background: rgba(255, 255, 255, 0.06);
+          color: #FFFFFF;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .flex-modal-close:hover {
+          background: rgba(255, 255, 255, 0.14);
+        }
         .ctrl-acc {
           margin-top: 10px;
           background: rgba(255, 255, 255, 0.025);
@@ -3900,9 +4075,10 @@ export function registerEnergyCard(shared) {
       this._render();
     }
 
-    async _joinFlexibilityEvent(eventId) {
+    async _joinFlexibilityEvent(eventId, isRestore = false) {
       if (!this._hass || !eventId) return;
-      this._flexJoinMsg = 'Joining event…';
+      this._flexPendingLeaveId = '';
+      this._flexJoinMsg = isRestore ? 'Restoring session…' : 'Joining event…';
       this._lastWatchedSig = '';
       this._render();
       try {
@@ -3911,11 +4087,45 @@ export function registerEnergyCard(shared) {
         const res = await this._hass.callWS(msg);
         if (res && res.payload) this._flexData = res.payload;
         this._flexLastFetchMs = Date.now();
-        this._flexJoinMsg = (res && res.message) || (res && res.ok ? 'Joined!' : 'Join failed');
+        this._flexJoinMsg = (res && res.message) || (res && res.ok ? (isRestore ? 'Restored!' : 'Joined!') : 'Join failed');
       } catch (err) {
         this._flexJoinMsg = `Join failed: ${err && err.message ? err.message : 'Service unavailable'}`;
       }
       this._lastWatchedSig = '';
+      this._render();
+    }
+
+    async _leaveFlexibilityEvent(eventId) {
+      if (!this._hass || !eventId) return;
+      this._flexPendingLeaveId = '';
+      this._flexJoinMsg = 'Opting out of session…';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/leave_flexibility_event', event_id: eventId };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.payload) this._flexData = res.payload;
+        this._flexLastFetchMs = Date.now();
+        this._flexJoinMsg = (res && res.message) || (res && res.ok ? 'Opted out!' : 'Opt-out failed');
+      } catch (err) {
+        this._flexJoinMsg = `Opt-out failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      }
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    _setFlexBannerShrunk(sig) {
+      this._flexBannerShrunkSig = String(sig || '');
+      try {
+        if (this._flexBannerShrunkSig) {
+          window.localStorage.setItem('gridiq_flex_banner_shrunk_sig', this._flexBannerShrunkSig);
+        } else {
+          window.localStorage.removeItem('gridiq_flex_banner_shrunk_sig');
+        }
+      } catch (_) {}
+      this._lastWatchedSig = '';
+      this._lastLiveFastSig = '';
       this._render();
     }
 
@@ -3924,39 +4134,65 @@ export function registerEnergyCard(shared) {
       const events = Array.isArray(flex.events) ? flex.events : [];
       if (!events.length) return this._renderFreeEnergyStrip();
       const nowMs = Date.now();
+
       const optInPowerUps = events.filter(
-        (e) => e && !e.suppressed_by_overlap && e.direction === 'power_up' && e.can_join && !e.joined && Number(e.end_ms) > nowMs
+        (e) => e && !e.suppressed_by_overlap && !e.opted_out_locally && e.direction === 'power_up' && e.can_join && !e.joined && Number(e.end_ms) > nowMs
       );
-      const activeOrJoined24h = events.filter(
-        (e) => e && !e.suppressed_by_overlap && Number(e.end_ms) > nowMs && Number(e.start_ms) <= nowMs + 24 * 3600000 && !(e.direction === 'power_up' && e.can_join && !e.joined)
+      const joinedUpcoming = events.filter(
+        (e) => e && !e.suppressed_by_overlap && e.joined && Number(e.end_ms) > nowMs
+      );
+      const activeOrJoined24h = joinedUpcoming.filter(
+        (e) => Number(e.start_ms) <= nowMs + 24 * 3600000
+      );
+      const unjoinedDown24h = events.filter(
+        (e) => e && !e.suppressed_by_overlap && !e.opted_out_locally && e.direction === 'power_down' && !e.joined && Number(e.end_ms) > nowMs && Number(e.start_ms) <= nowMs + 24 * 3600000
       );
 
       let primaryHtml = '';
-      if (activeOrJoined24h.length) {
-        const ev = activeOrJoined24h[0];
-        const isActive = ev.status === 'active';
-        const isDown = ev.direction === 'power_down';
-        const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+      const primaryEv = activeOrJoined24h[0] || unjoinedDown24h[0] || null;
+      if (primaryEv) {
+        const isActive = primaryEv.status === 'active';
+        const isDown = primaryEv.direction === 'power_down';
+        const isYield = primaryEv.provider === 'axle' && primaryEv.dispatch_mode === 'events_only';
         const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
         const cls = isActive ? 'cal-strip-live' : 'cal-strip-today';
         const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
-        const rewardTxt = isDown && Number(ev.reward_p_per_kwh) > 0
-          ? ` · +${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts)` : ''}`
+        const rewardTxt = isDown && Number(primaryEv.reward_p_per_kwh) > 0
+          ? ` · +${Number(primaryEv.reward_p_per_kwh).toFixed(0)}p/kWh${primaryEv.octopoints_per_kwh ? ` (${Number(primaryEv.octopoints_per_kwh).toFixed(0)} pts)` : ''}`
           : (isDown ? '' : ' · 0.0p import');
         const statusTxt = isYield
-          ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || ev.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
-          : (ev.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed') : 'Tap Join to enroll');
+          ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || primaryEv.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
+          : (primaryEv.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed in 48h DP') : 'Tap Join to enroll');
         primaryHtml = `
-          <div class="cal-strip ${cls}" style="cursor:default;">
+          <div class="cal-strip cal-strip-flex ${cls}" style="cursor:default;">
             <div class="cal-strip-head">
               <div class="cal-strip-title">
                 ${isActive ? '<span class="cal-live-dot"></span>' : ''}
-                <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label || 'Grid Flexibility')}</span></span>
-                <span class="var-pill var-cyan">${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}${this._escHtml(rewardTxt)}</span>
+                <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(primaryEv.label || 'Grid Flexibility')}</span></span>
+                <span class="var-pill var-cyan">${this._escHtml(primaryEv.day_label)} ${this._escHtml(primaryEv.start_hm)}–${this._escHtml(primaryEv.end_hm)}${this._escHtml(rewardTxt)}</span>
               </div>
-              ${ev.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>` : ''}
+              <div class="cal-strip-actions">
+                ${primaryEv.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(primaryEv.event_id)}">Join</button>` : ''}
+                <button type="button" class="flex-ghost-btn" data-open-flex-panel>${this._kioskMode ? 'Manage' : 'Flexibility →'}</button>
+              </div>
             </div>
             <div class="cal-strip-sub">${this._escHtml(statusTxt)}</div>
+          </div>
+        `;
+      } else if (joinedUpcoming.length && !optInPowerUps.length) {
+        const j0 = joinedUpcoming[0];
+        const jExtra = joinedUpcoming.length > 1 ? ` · +${joinedUpcoming.length - 1} more` : '';
+        primaryHtml = `
+          <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="border-color:rgba(0,230,118,0.45);background:rgba(0,230,118,0.07);">
+            <div class="cal-strip-head">
+              <div class="cal-strip-title">
+                <span class="var-pill var-ahead">✓ ${joinedUpcoming.length} Joined</span>
+                <span class="var-pill var-cyan">${this._escHtml(j0.label || 'Session')} · ${this._escHtml(j0.day_label)} ${this._escHtml(j0.start_hm)}–${this._escHtml(j0.end_hm)}${this._escHtml(jExtra)}</span>
+              </div>
+              <div class="cal-strip-actions">
+                <button type="button" class="flex-ghost-btn" data-open-flex-panel>Manage / Opt Out</button>
+              </div>
+            </div>
           </div>
         `;
       }
@@ -3965,44 +4201,75 @@ export function registerEnergyCard(shared) {
       if (optInPowerUps.length) {
         const first = optInPowerUps[0];
         const count = optInPowerUps.length;
+        const optInSig = optInPowerUps.map((e) => String(e.event_id || '')).sort().join('|');
+        const isShrunk = Boolean(this._flexBannerShrunkSig && this._flexBannerShrunkSig === optInSig);
         const badgeTxt = count > 1 ? `${count} Opt-In Options` : 'Opt-In Available';
         const extraTxt = count > 1 ? ` · +${count - 1} more` : '';
-        optInHtml = `
-          <div class="cal-strip cal-strip-today" style="cursor:pointer;${primaryHtml ? 'margin-top:6px;' : ''}" data-open-flex-panel>
-            <div class="cal-strip-head">
-              <div class="cal-strip-title">
-                <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
-                <span class="var-pill var-cyan">${this._escHtml(first.label || 'Free Session')} · ${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
+        const joinedPill = joinedUpcoming.length
+          ? `<span class="var-pill var-ahead">✓ ${joinedUpcoming.length} Joined</span>`
+          : '';
+        const ctaTxt = this._kioskMode ? 'Choose Sessions' : 'Choose in Flexibility →';
+
+        if (isShrunk) {
+          optInHtml = `
+            <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="${primaryHtml ? 'margin-top:6px;' : ''}">
+              <div class="cal-strip-head">
+                <div class="cal-strip-title">
+                  <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
+                  ${joinedPill}
+                  <span class="var-pill var-cyan">${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
+                </div>
+                <div class="cal-strip-actions">
+                  <button type="button" class="flex-join-btn" data-open-flex-panel>${ctaTxt}</button>
+                  <button type="button" class="flex-ghost-btn" data-flex-expand title="Expand banner">Show</button>
+                </div>
               </div>
-              <button type="button" class="flex-join-btn" data-open-flex-panel>Choose in Flexibility →</button>
             </div>
-            <div class="cal-strip-sub">Manual opt-in required — review &amp; pick which session(s) to join (tokens are not spent automatically).</div>
-          </div>
-        `;
+          `;
+        } else {
+          optInHtml = `
+            <div class="cal-strip cal-strip-flex cal-strip-today" style="${primaryHtml ? 'margin-top:6px;' : ''}">
+              <div class="cal-strip-head">
+                <div class="cal-strip-title">
+                  <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
+                  ${joinedPill}
+                  <span class="var-pill var-cyan">${this._escHtml(first.label || 'Free Session')} · ${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
+                </div>
+                <div class="cal-strip-actions">
+                  <button type="button" class="flex-join-btn" data-open-flex-panel>${ctaTxt}</button>
+                  <button type="button" class="flex-ghost-btn" data-flex-shrink="${this._escHtml(optInSig)}" title="Shrink to a single line until new sessions appear">Hide</button>
+                </div>
+              </div>
+              <div class="cal-strip-sub">Manual opt-in — tokens aren&#39;t spent automatically.</div>
+            </div>
+          `;
+        }
       }
 
       if (!primaryHtml && !optInHtml) return this._renderFreeEnergyStrip();
       return `${primaryHtml}${optInHtml}`;
     }
 
-    _renderFlexibilityDrawer() {
-      const flex = this._getFlexibilitySnapshot();
+    _buildFlexibilityChips(flex) {
       const prov = flex.providers || {};
-      const events = Array.isArray(flex.events) ? flex.events : [];
       const pts = flex.octoplus_points;
-      if (!flex.configured && !events.length) return '';
-
       const isOctopus = flex.is_octopus_tariff !== false;
       const hasEdfPerks = Boolean(prov.edf_power_perks);
       const hasFreeCal = Boolean(prov.free_energy_calendar);
       const axleEnabled = Boolean(prov.axle_enabled);
-      const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
-      const hasActive = Number(flex.active_count || 0) > 0;
       const autoJoinOn = Boolean(isOctopus && flex.auto_join_octoplus);
       const alertsConfigured = Boolean(flex.notifications_configured);
       const alertsOn = Boolean(flex.notifications_enabled);
+      const joinedCnt = Number(flex.joined_count || 0);
+      const optedOutCnt = Number(flex.opted_out_count || 0);
 
       const chips = [];
+      if (joinedCnt > 0) {
+        chips.push(`<span class="flex-chip flex-chip-on">✓ ${joinedCnt} Joined</span>`);
+      }
+      if (optedOutCnt > 0) {
+        chips.push(`<span class="flex-chip flex-chip-warn">${optedOutCnt} Opted Out (GridIQ)</span>`);
+      }
       if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up · Manual Opt-In</span>');
       if (isOctopus && prov.octopus_power_down) {
         chips.push(`<span class="flex-chip ${autoJoinOn ? 'flex-chip-on' : 'flex-chip-gold'}">Octopus Power Down${autoJoinOn ? ' · Auto-Join' : ''}</span>`);
@@ -4030,54 +4297,134 @@ export function registerEnergyCard(shared) {
         const ready = wdRec >= 3;
         chips.push(`<span class="flex-chip ${ready ? 'flex-chip-on' : ''}">Baseline: <strong>${wdRec}/${wdTgt}</strong> wk · <strong>${weRec}/${weTgt}</strong> wkend</span>`);
       }
+      return chips;
+    }
 
-      const metaSummary = hasActive
-        ? `${flex.active_count} Live Event${flex.active_count === 1 ? '' : 's'}`
-        : (events.length ? `${events.length} Upcoming (48h)` : 'No events in 48h');
+    _buildFlexibilityMetaSummary(flex) {
+      const events = Array.isArray(flex.events) ? flex.events : [];
+      const hasActive = Number(flex.active_count || 0) > 0;
+      const joinedCnt = Number(flex.joined_count ?? events.filter((e) => e && e.joined && !e.suppressed_by_overlap).length);
+      const optInCnt = Number(flex.opt_in_available_count ?? events.filter((e) => e && e.direction === 'power_up' && e.can_join && !e.joined && !e.opted_out_locally).length);
+      const horizon = flex.horizon_label || (flex.has_events_beyond_48h ? '7d' : '48h');
+      if (hasActive) return `${flex.active_count} Live Event${flex.active_count === 1 ? '' : 's'}`;
+      if (!events.length) return 'No events in 48h';
+      if (joinedCnt > 0 && optInCnt > 0) return `${joinedCnt} Joined · ${optInCnt} Opt-In (${horizon})`;
+      if (joinedCnt > 0) return `${joinedCnt} Joined (${horizon})`;
+      return `${events.length} Upcoming (${horizon})`;
+    }
 
-      const eventsHtml = events.length
-        ? `<div class="flex-ev-list">${events.map((ev) => {
-            const isDown = ev.direction === 'power_down';
-            const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
-            const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
-            const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
-            const rewardPart = isDown && Number(ev.reward_p_per_kwh) > 0
-              ? `+${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts/kWh)` : ''}`
-              : (isDown
-                ? 'Export shift'
-                : (ev.session_subtype === 'happy_hour'
-                  ? `0.0p Happy Hour${Number(ev.effective_import_cap_kwh) > 0 ? ` (${Number(ev.effective_import_cap_kwh).toFixed(0)} kWh cap)` : ''}`
-                  : (ev.session_subtype === 'edf_power_perks'
-                    ? '0.0p EDF Power Perks (Free)'
-                    : '0.0p Power Up (Uncapped)')));
-            let rightHtml = '';
-            if (ev.suppressed_by_overlap) {
-              rightHtml = '<span class="var-pill var-behind">Overlap Skipped</span>';
-            } else if (ev.status === 'active') {
-              rightHtml = `<span class="var-pill var-ahead">${isYield ? 'Yielding' : 'Live'}</span>`;
-            } else if (ev.joined) {
-              rightHtml = '<span class="var-pill var-ahead">Joined</span>';
-            } else if (ev.can_join) {
-              rightHtml = `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>`;
-            } else {
-              rightHtml = '<span class="var-pill var-neutral">Available</span>';
-            }
-            return `
-              <div class="flex-ev-row ${ev.status === 'active' ? 'ev-active' : ''} ${ev.suppressed_by_overlap ? 'ev-overlap' : ''}">
-                <div class="flex-ev-main">
-                  <div class="flex-ev-title">
-                    <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label)}</span></span>
-                    <span>${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}</span>
-                    ${ev.short_notice ? '<span class="var-pill var-amber">Short Notice</span>' : ''}
-                  </div>
-                  <div class="flex-ev-sub">${this._escHtml(rewardPart)}${ev.profitability_summary ? ` · ${this._escHtml(ev.profitability_summary)}` : ''}${isYield ? ' · GridIQ pre-charges &amp; pauses writes during event' : ''}</div>
-                  ${ev.overlap_note ? `<div class="flex-ev-note">${this._escHtml(ev.overlap_note)}</div>` : ''}
-                </div>
-                <div class="flex-ev-right">${rightHtml}</div>
-              </div>
-            `;
-          }).join('')}</div>`
-        : `<div class="ac-log-empty" style="margin-top:8px;">${hasEdfPerks && axleEnabled ? 'No EDF Power Perks or Axle VPP sessions scheduled in the next 48 hours.' : (hasEdfPerks ? 'No EDF Power Perks sessions scheduled in the next 48 hours.' : (isOctopus && axleEnabled ? 'No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.' : (axleEnabled ? 'No Axle VPP events scheduled in the next 48 hours.' : 'No Power Up or Power Down sessions scheduled in the next 48 hours.')))}</div>`;
+    _renderFlexibilityEventRow(ev) {
+      const isDown = ev.direction === 'power_down';
+      const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+      const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
+      const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
+      const rewardPart = isDown && Number(ev.reward_p_per_kwh) > 0
+        ? `+${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts/kWh)` : ''}`
+        : (isDown
+          ? 'Export shift'
+          : (ev.session_subtype === 'happy_hour'
+            ? '0.0p Happy Hour'
+            : (ev.session_subtype === 'edf_power_perks'
+              ? '0.0p EDF Power Perks (Free)'
+              : '0.0p Power Up (Uncapped)')));
+
+      const isOptedOut = Boolean(ev.opted_out_locally);
+      const isJoined = Boolean(ev.joined && !isOptedOut && !ev.suppressed_by_overlap);
+      const askingLeave = Boolean(isJoined && this._flexPendingLeaveId === ev.event_id);
+
+      let rightHtml = '';
+      if (ev.suppressed_by_overlap) {
+        rightHtml = '<span class="var-pill var-behind">Overlap Skipped</span>';
+      } else if (isOptedOut) {
+        rightHtml = `<span class="var-pill var-amber">Opted Out</span>${ev.can_join ? `<button type="button" class="flex-restore-btn" data-flex-restore="${this._escHtml(ev.event_id)}">Restore</button>` : ''}`;
+      } else if (ev.status === 'active') {
+        rightHtml = `<span class="var-pill var-ahead">${isYield ? 'Yielding' : 'Live'}</span>`;
+      } else if (isJoined) {
+        if (ev.can_leave) {
+          rightHtml = `<span class="var-pill var-ahead">✓ Joined</span><button type="button" class="flex-leave-btn" data-flex-leave-ask="${this._escHtml(ev.event_id)}" title="Opt out before ${this._escHtml(ev.leave_cutoff_hm || '5m prior')}">Opt Out</button>`;
+        } else {
+          rightHtml = `<span class="var-pill var-ahead">✓ Joined</span><span class="var-pill var-neutral" title="Within 5 minutes of start">Past cut-off</span>`;
+        }
+      } else if (ev.can_join) {
+        rightHtml = `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>`;
+      } else {
+        rightHtml = '<span class="var-pill var-neutral">Available</span>';
+      }
+
+      const rowCls = [
+        'flex-ev-row',
+        ev.status === 'active' ? 'ev-active' : '',
+        isJoined ? 'ev-joined' : '',
+        isOptedOut ? 'ev-opted-out' : '',
+        ev.suppressed_by_overlap ? 'ev-overlap' : '',
+      ].filter(Boolean).join(' ');
+
+      const optOutNote = isOptedOut && ev.provider === 'octopus'
+        ? '<div class="flex-ev-note">Excluded from GridIQ plan. Cancel in the Octopus app (&quot;I&#39;ve changed my mind&quot;, ≥5m before start) to release your tokens.</div>'
+        : '';
+
+      const confirmBar = askingLeave
+        ? `<div class="flex-leave-confirm-bar">
+            <span>${ev.provider_cancel_supported
+              ? `Cancel with Octopus before ${this._escHtml(ev.leave_cutoff_hm || '5m prior')}?`
+              : `Opt out in GridIQ? (Also cancel in the Octopus app &quot;I&#39;ve changed my mind&quot; before ${this._escHtml(ev.leave_cutoff_hm || '5m prior')} to refund tokens.)`}</span>
+            <span class="cal-strip-actions">
+              <button type="button" class="flex-leave-btn confirm" data-flex-leave-confirm="${this._escHtml(ev.event_id)}">Confirm Opt-Out</button>
+              <button type="button" class="flex-ghost-btn" data-flex-leave-cancel>Keep</button>
+            </span>
+          </div>`
+        : '';
+
+      return `
+        <div class="${rowCls}">
+          <div class="flex-ev-main">
+            <div class="flex-ev-title">
+              <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label)}</span></span>
+              <span>${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}</span>
+              ${ev.short_notice ? '<span class="var-pill var-amber">Short Notice</span>' : ''}
+            </div>
+            <div class="flex-ev-sub">${this._escHtml(rewardPart)}${ev.profitability_summary ? ` · ${this._escHtml(ev.profitability_summary)}` : ''}${isYield ? ' · GridIQ pre-charges &amp; pauses writes during event' : ''}</div>
+            ${ev.overlap_note ? `<div class="flex-ev-note">${this._escHtml(ev.overlap_note)}</div>` : ''}
+            ${optOutNote}
+          </div>
+          <div class="flex-ev-right">${rightHtml}</div>
+          ${confirmBar}
+        </div>
+      `;
+    }
+
+    _renderFlexibilityPanelBody(flex) {
+      const prov = flex.providers || {};
+      const events = Array.isArray(flex.events) ? flex.events : [];
+      const isOctopus = flex.is_octopus_tariff !== false;
+      const hasEdfPerks = Boolean(prov.edf_power_perks);
+      const axleEnabled = Boolean(prov.axle_enabled);
+      const alertsConfigured = Boolean(flex.notifications_configured);
+
+      const joinedEvs = events.filter((e) => e && e.joined && !e.opted_out_locally && !e.suppressed_by_overlap);
+      const availEvs = events.filter((e) => e && !e.joined && !e.opted_out_locally && !e.suppressed_by_overlap);
+      const otherEvs = events.filter((e) => e && (e.opted_out_locally || e.suppressed_by_overlap));
+      const multiGroup = (joinedEvs.length > 0 ? 1 : 0) + (availEvs.length > 0 ? 1 : 0) + (otherEvs.length > 0 ? 1 : 0) > 1;
+
+      let eventsHtml = '';
+      if (!events.length) {
+        eventsHtml = `<div class="ac-log-empty" style="margin-top:8px;">${hasEdfPerks && axleEnabled ? 'No EDF Power Perks or Axle VPP sessions scheduled in the next 48 hours.' : (hasEdfPerks ? 'No EDF Power Perks sessions scheduled in the next 48 hours.' : (isOctopus && axleEnabled ? 'No Power Up, Power Down, or Axle VPP sessions scheduled in the next 48 hours.' : (axleEnabled ? 'No Axle VPP events scheduled in the next 48 hours.' : 'No Power Up or Power Down sessions scheduled in the next 48 hours.')))}</div>`;
+      } else {
+        const parts = [];
+        if (joinedEvs.length) {
+          if (multiGroup) parts.push(`<div class="flex-section-lbl lbl-joined">✓ Your Joined Sessions (${joinedEvs.length})</div>`);
+          parts.push(joinedEvs.map((ev) => this._renderFlexibilityEventRow(ev)).join(''));
+        }
+        if (availEvs.length) {
+          if (multiGroup) parts.push(`<div class="flex-section-lbl">Available to Opt In (${availEvs.length})</div>`);
+          parts.push(availEvs.map((ev) => this._renderFlexibilityEventRow(ev)).join(''));
+        }
+        if (otherEvs.length) {
+          if (multiGroup) parts.push(`<div class="flex-section-lbl">Opted Out / Skipped (${otherEvs.length})</div>`);
+          parts.push(otherEvs.map((ev) => this._renderFlexibilityEventRow(ev)).join(''));
+        }
+        eventsHtml = `<div class="flex-ev-list">${parts.join('')}</div>`;
+      }
 
       const errBanner = axleEnabled && prov.axle_error
         ? `<div class="flex-ev-note" style="margin-top:8px;">${this._escHtml(prov.axle_error)}</div>`
@@ -4085,14 +4432,32 @@ export function registerEnergyCard(shared) {
       const joinBanner = this._flexJoinMsg
         ? `<div class="flex-ev-sub" style="margin-top:6px;color:#84FFFF;">${this._escHtml(this._flexJoinMsg)}</div>`
         : '';
-      const drawerTitle = (isOctopus || hasEdfPerks || hasFreeCal) && axleEnabled
-        ? 'Grid Flexibility &amp; VPP'
-        : (hasEdfPerks ? 'Grid Flexibility (EDF Power Perks)' : (axleEnabled ? 'Axle Energy VPP' : (isOctopus ? 'Grid Flexibility (Octoplus)' : 'Grid Flexibility')));
       const footerNote = hasEdfPerks && axleEnabled
         ? 'EDF Power Perks free sessions &amp; Axle VPP · Reminders via Companion App / HA'
         : (hasEdfPerks ? 'EDF Power Perks free sessions auto-priced at 0.0p · Reminders via Companion App / HA' : (isOctopus && axleEnabled
           ? 'Octopus sessions score net change vs 10-weekday baseline · Axle polls every 10m'
           : (axleEnabled ? 'Axle Energy VPP polls every 10 minutes (including short-notice events)' : 'Octopus sessions score net change vs 10-weekday (4-weekend) baseline')));
+
+      return `${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns">${alertsConfigured ? '<button type="button" class="ac-btn" data-flex-test-notify>Test Alert</button>' : ''}<button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div>`;
+    }
+
+    _renderFlexibilityDrawer() {
+      const flex = this._getFlexibilitySnapshot();
+      const prov = flex.providers || {};
+      const events = Array.isArray(flex.events) ? flex.events : [];
+      if (!flex.configured && !events.length) return '';
+
+      const isOctopus = flex.is_octopus_tariff !== false;
+      const hasEdfPerks = Boolean(prov.edf_power_perks);
+      const hasFreeCal = Boolean(prov.free_energy_calendar);
+      const axleEnabled = Boolean(prov.axle_enabled);
+      const isOpen = this._flexDrawerOpen !== null ? Boolean(this._flexDrawerOpen) : events.length > 0;
+      const hasActive = Number(flex.active_count || 0) > 0;
+      const chips = this._buildFlexibilityChips(flex);
+      const metaSummary = this._buildFlexibilityMetaSummary(flex);
+      const drawerTitle = (isOctopus || hasEdfPerks || hasFreeCal) && axleEnabled
+        ? 'Grid Flexibility &amp; VPP'
+        : (hasEdfPerks ? 'Grid Flexibility (EDF Power Perks)' : (axleEnabled ? 'Axle Energy VPP' : (isOctopus ? 'Grid Flexibility (Octoplus)' : 'Grid Flexibility')));
 
       return `
         <div class="flex-drawer ${isOpen ? 'open' : ''} ${hasActive ? 'has-active' : ''}">
@@ -4103,7 +4468,31 @@ export function registerEnergyCard(shared) {
             </div>
             <div class="flex-head-chips">${chips.join('')}</div>
           </button>
-          ${isOpen ? `<div class="pace-drawer-body">${errBanner}${eventsHtml}${joinBanner}<div class="ac-log-footer" style="margin-top:8px;"><span class="ac-log-count">${this._escHtml(footerNote)}</span><div class="ac-log-btns">${alertsConfigured ? '<button type="button" class="ac-btn" data-flex-test-notify>Test Alert</button>' : ''}<button type="button" class="ac-btn" data-flex-refresh>Refresh</button></div></div></div>` : ''}
+          ${isOpen ? `<div class="pace-drawer-body">${this._renderFlexibilityPanelBody(flex)}</div>` : ''}
+        </div>
+      `;
+    }
+
+    _renderFlexibilityModal() {
+      if (!this._flexModalOpen) return '';
+      const flex = this._getFlexibilitySnapshot();
+      const chips = this._buildFlexibilityChips(flex);
+      const metaSummary = this._buildFlexibilityMetaSummary(flex);
+      return `
+        <div class="flex-modal-backdrop" data-flex-modal-backdrop>
+          <div class="flex-modal" role="dialog" aria-label="Grid Flexibility Sessions">
+            <div class="flex-modal-head">
+              <div style="min-width:0;">
+                <div class="pace-drawer-title">Grid Flexibility &amp; Sessions</div>
+                <div style="font-size:11px;color:rgba(255,255,255,0.62);margin-top:2px;">${this._escHtml(metaSummary)}</div>
+              </div>
+              <button type="button" class="flex-modal-close" data-flex-modal-close>✕ Close</button>
+            </div>
+            <div class="flex-modal-body">
+              <div class="flex-head-chips" style="margin-bottom:8px;">${chips.join('')}</div>
+              ${this._renderFlexibilityPanelBody(flex)}
+            </div>
+          </div>
         </div>
       `;
     }
@@ -10867,7 +11256,7 @@ export function registerEnergyCard(shared) {
       else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
       else bodyHtml = this._renderControlsTab();
 
-      bodyEl.innerHTML = `${this._renderAdapterWarningBanner(null)}${bodyHtml}`;
+      bodyEl.innerHTML = `${this._renderAdapterWarningBanner(null)}${bodyHtml}${this._renderFlexibilityModal()}`;
 
       if (this._activeTab === 'live') {
         if (this._liveView === 'visual') {
@@ -10955,15 +11344,46 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-flex-test-notify]').forEach((btn) => btn.addEventListener('click', () => {
         this._handleFlexTestNotify();
       }));
+      bodyEl.querySelectorAll('[data-flex-shrink]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setFlexBannerShrunk(btn.dataset.flexShrink || '');
+      }));
+      bodyEl.querySelectorAll('[data-flex-expand]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setFlexBannerShrunk('');
+      }));
+      bodyEl.querySelectorAll('[data-flex-modal-close]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._flexModalOpen = false;
+        this._flexPendingLeaveId = '';
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-flex-modal-backdrop]').forEach((bd) => bd.addEventListener('click', (e) => {
+        if (e.target !== bd) return;
+        this._flexModalOpen = false;
+        this._flexPendingLeaveId = '';
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-open-flex-panel]').forEach((el) => el.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (this._kioskMode) return;
+        this._fetchFlexibility(false);
+        if (this._kioskMode) {
+          this._flexModalOpen = true;
+          this._flexPendingLeaveId = '';
+          this._lastWatchedSig = '';
+          this._lastLiveFastSig = '';
+          this._render();
+          return;
+        }
         this._activeTab = 'agenda';
         this._flexDrawerOpen = true;
         this._lastWatchedSig = '';
         this._lastLiveFastSig = '';
         this._fetchTariffPlans();
-        this._fetchFlexibility(false);
         this._render();
         requestAnimationFrame(() => {
           const target = this.shadowRoot && this.shadowRoot.querySelector('.flex-drawer');
@@ -10974,7 +11394,29 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-flex-join]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        this._joinFlexibilityEvent(btn.dataset.flexJoin);
+        this._joinFlexibilityEvent(btn.dataset.flexJoin, false);
+      }));
+      bodyEl.querySelectorAll('[data-flex-restore]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._joinFlexibilityEvent(btn.dataset.flexRestore, true);
+      }));
+      bodyEl.querySelectorAll('[data-flex-leave-ask]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._flexPendingLeaveId = btn.dataset.flexLeaveAsk || '';
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-flex-leave-cancel]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._flexPendingLeaveId = '';
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-flex-leave-confirm]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._leaveFlexibilityEvent(btn.dataset.flexLeaveConfirm);
       }));
       bodyEl.querySelectorAll('[data-ctrl-sec]').forEach((btn) => btn.addEventListener('click', () => {
         const k = btn.dataset.ctrlSec;

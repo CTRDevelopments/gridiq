@@ -144,6 +144,10 @@ def _default_data() -> dict[str, Any]:
         "flex_baseline_history": {},
         # Deduplication registry for Grid Flexibility event reminder notifications (7-day rolling)
         "flex_notified_events": {},
+        "flex_joined_codes": [],
+        "flex_joined_spans": {},
+        "flex_opted_out_codes": [],
+        "flex_opted_out_spans": {},
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
         "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -233,6 +237,14 @@ class GridIQStorage:
             defaults["savings_ledger"] = []
         if not isinstance(defaults.get("flex_notified_events"), dict):
             defaults["flex_notified_events"] = {}
+        if not isinstance(defaults.get("flex_joined_codes"), list):
+            defaults["flex_joined_codes"] = []
+        if not isinstance(defaults.get("flex_joined_spans"), dict):
+            defaults["flex_joined_spans"] = {}
+        if not isinstance(defaults.get("flex_opted_out_codes"), list):
+            defaults["flex_opted_out_codes"] = []
+        if not isinstance(defaults.get("flex_opted_out_spans"), dict):
+            defaults["flex_opted_out_spans"] = {}
         if not isinstance(defaults.get("commissioning_scorecard"), dict):
             defaults["commissioning_scorecard"] = {}
 
@@ -1088,6 +1100,51 @@ class GridIQStorage:
     # -------------------------------------------------------------------------
     # HARDWARE COMMISSIONING SCORECARDS (INVERTER & EV CHARGER)
     # -------------------------------------------------------------------------
+    def get_flex_manual_state(self) -> dict[str, Any]:
+        """Return persisted Grid Flexibility joined & locally opted-out codes/spans."""
+        j_codes = self.data.get("flex_joined_codes")
+        j_spans = self.data.get("flex_joined_spans")
+        o_codes = self.data.get("flex_opted_out_codes")
+        o_spans = self.data.get("flex_opted_out_spans")
+        return {
+            "joined_codes": {str(c) for c in j_codes if c} if isinstance(j_codes, list) else set(),
+            "joined_spans": dict(j_spans) if isinstance(j_spans, dict) else {},
+            "opted_out_codes": {str(c) for c in o_codes if c} if isinstance(o_codes, list) else set(),
+            "opted_out_spans": dict(o_spans) if isinstance(o_spans, dict) else {},
+        }
+
+    def save_flex_manual_state(
+        self,
+        *,
+        joined_codes: set[str],
+        joined_spans: dict[str, str],
+        opted_out_codes: set[str],
+        opted_out_spans: dict[str, str],
+        now_dt: datetime.datetime | None = None,
+    ) -> None:
+        """Persist joined & opted-out flexibility sessions, pruning entries >2 days past end."""
+        now_ref = now_dt or dt_util.now().replace(tzinfo=None)
+        cutoff = now_ref - datetime.timedelta(days=2)
+
+        def _prune_spans(raw: dict[str, str]) -> dict[str, str]:
+            kept: dict[str, str] = {}
+            for k, end_iso in raw.items():
+                try:
+                    dt_end = datetime.datetime.fromisoformat(str(end_iso))
+                    if dt_end.tzinfo is not None:
+                        dt_end = dt_end.replace(tzinfo=None)
+                    if dt_end >= cutoff:
+                        kept[str(k)] = dt_end.isoformat()
+                except (ValueError, TypeError):
+                    continue
+            return kept
+
+        self.data["flex_joined_codes"] = sorted({str(c) for c in joined_codes if str(c).strip()})[-100:]
+        self.data["flex_joined_spans"] = _prune_spans(joined_spans)
+        self.data["flex_opted_out_codes"] = sorted({str(c) for c in opted_out_codes if str(c).strip()})[-100:]
+        self.data["flex_opted_out_spans"] = _prune_spans(opted_out_spans)
+
+
     def get_commissioning_scorecards(self) -> dict[str, dict[str, Any]]:
         """Return persisted inverter & EV charger commissioning scorecards."""
         raw = self.data.get("commissioning_scorecard")

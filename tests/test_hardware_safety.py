@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.43"
+    assert manifest["version"] == VERSION == "0.8.0-beta.44"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.43"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.44"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.43"
+    assert report.bundle_version == "0.8.0-beta.44"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.43"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.44"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.43"
+    assert wrapped_report.bundle_version == "0.8.0-beta.44"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.43"
+    assert sample_report.bundle_version == "0.8.0-beta.44"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -13147,3 +13147,145 @@ async def test_beta43_octoplus_auto_join_skips_power_up_and_happy_hour_and_surfa
     assert "Choose in Flexibility →" in ge_txt
     assert "Octopus Power Up · Manual Opt-In" in ge_txt
     assert "Auto-Join Octoplus Power Down" in ge_txt
+
+
+# =============================================================================
+# BETA.44: FLEXIBILITY JOINED (>48H), OPT-OUT (5M CUT-OFF), SHRINK & KIOSK MODAL
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta44_flexibility_joined_visibility_7d_persistence_opt_out_cutoff_and_kiosk_ui(
+    fake_hass: Any,
+) -> None:
+    """Verify >48h joined Happy Hours stay visible & persisted, Opt Out enforces 5m cut-off, supports remote cancel OR local opt-out + Restore, and UI wires shrink/CSS/kiosk modal."""
+    from custom_components.gridiq.const import CONF_FREE_ENERGY_CALENDAR
+    from custom_components.gridiq.engines.flexibility import (
+        async_join_flexibility_event,
+        async_leave_flexibility_event,
+        get_effective_flexibility_events,
+        get_flexibility_payload,
+    )
+    from homeassistant.util import dt as dt_util
+
+    base_now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    hh_far_start = (base_now + datetime.timedelta(hours=65)).isoformat()  # >48h out (e.g. Tue -> Fri!)
+    hh_far_end = (base_now + datetime.timedelta(hours=66)).isoformat()
+    hh_soon_start = (base_now + datetime.timedelta(minutes=3)).isoformat()  # inside 5m cut-off!
+    hh_soon_end = (base_now + datetime.timedelta(minutes=63)).isoformat()
+
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_free_electricity_session", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        base_now.isoformat(),
+        {
+            "available_events": [
+                {
+                    "code": "HH-FRI-0800",
+                    "type": "WEEKEND_HAPPY_HOUR",
+                    "start": hh_far_start,
+                    "end": hh_far_end,
+                }
+            ],
+            "joined_events": [
+                {
+                    "code": "HH-SOON-LOCKED",
+                    "type": "WEEKEND_HAPPY_HOUR",
+                    "start": hh_soon_start,
+                    "end": hh_soon_end,
+                }
+            ],
+        },
+    )
+
+    join_calls: list[dict[str, Any]] = []
+    fake_hass.services.async_register(
+        "octopus_energy",
+        "join_octoplus_weekend_happy_hour_event",
+        lambda d: join_calls.append(dict(d)) or {"success": True},
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_free_electricity_session"},
+    )
+
+    # 1. Join the 65h-away Happy Hour -> MUST stay visible in payload (>48h bug fixed!) & persist in storage
+    p0 = get_flexibility_payload(coord, now=base_now)
+    assert p0["opt_in_available_count"] == 1
+    assert p0["joined_count"] == 1
+    assert p0["horizon_label"] == "7d"
+    far_ev = next(e for e in p0["events"] if e["event_code"] == "HH-FRI-0800")
+    soon_ev = next(e for e in p0["events"] if e["event_code"] == "HH-SOON-LOCKED")
+    assert soon_ev["can_leave"] is False  # only 3 mins until start (<5m cut-off!)
+
+    ok_j, _ = await async_join_flexibility_event(coord, far_ev["event_id"])
+    assert ok_j is True
+    assert len(join_calls) == 1
+    # Simulate HA restart by wiping in-memory coordinator.data["flex_joined_codes"]!
+    coord.data.pop("flex_joined_codes", None)
+    p1 = get_flexibility_payload(coord, now=base_now)
+    far_after = next(e for e in p1["events"] if e["event_code"] == "HH-FRI-0800")
+    assert far_after["joined"] is True
+    assert far_after["can_leave"] is True
+    assert far_after["provider_cancel_supported"] is False
+    assert p1["joined_count"] == 2
+    assert p1["opt_in_available_count"] == 0
+
+    # 2. Cut-off enforcement: leaving HH-SOON-LOCKED (<5 min) is rejected cleanly
+    ok_soon, msg_soon = await async_leave_flexibility_event(coord, soon_ev["event_id"], now=base_now)
+    assert ok_soon is False and "cut-off" in msg_soon.lower()
+
+    # 3. Local opt-out fallback (no BottlecapDave cancel service): drops from DP effective events & reminds about Octopus app
+    ok_opt, msg_opt = await async_leave_flexibility_event(coord, far_after["event_id"], now=base_now)
+    assert ok_opt is True
+    assert "octopus app" in msg_opt.lower()
+    assert all(e.event_code != "HH-FRI-0800" for e in get_effective_flexibility_events(coord, now=base_now))
+    p2 = get_flexibility_payload(coord, now=base_now)
+    far_opt = next(e for e in p2["events"] if e["event_code"] == "HH-FRI-0800")
+    assert far_opt["opted_out_locally"] is True and far_opt["joined"] is False and far_opt["can_join"] is True
+    assert p2["opted_out_count"] == 1
+
+    # 4. Restore clears local opt-out WITHOUT re-calling Octopus join service (no double-spend of tokens!)
+    ok_res, _ = await async_join_flexibility_event(coord, far_opt["event_id"])
+    assert ok_res is True
+    assert len(join_calls) == 1  # STILL 1 call!
+    assert any(e.event_code == "HH-FRI-0800" for e in get_effective_flexibility_events(coord, now=base_now))
+
+    # 5. If upstream `octopus_energy` exposes a cancel service, Opt Out invokes it directly
+    cancel_calls: list[dict[str, Any]] = []
+    fake_hass.services.async_register(
+        "octopus_energy",
+        "cancel_octoplus_weekend_happy_hour_event",
+        lambda d: cancel_calls.append(dict(d)) or {"success": True},
+    )
+    ok_rem, msg_rem = await async_leave_flexibility_event(coord, far_after["event_id"], now=base_now)
+    assert ok_rem is True and "with octopus" in msg_rem.lower()
+    assert [c["event_code"] for c in cancel_calls] == ["HH-FRI-0800"]
+
+    # 6. WS handler, CSS banner fix, shrink toggle, joined styling, opt-out confirm & kiosk modal wired
+    root_dir = Path(__file__).resolve().parents[1]
+    init_txt = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    assert "gridiq/leave_flexibility_event" in init_txt
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for token in (
+        ".cal-strip.cal-strip-flex",
+        ".cal-strip-head",
+        ".cal-strip-title",
+        ".cal-strip-sub",
+        ".flex-ev-row.ev-joined",
+        "flex: 1 1 220px;",
+        "gridiq_flex_banner_shrunk_sig",
+        "data-flex-shrink",
+        "data-flex-expand",
+        "data-flex-leave-ask",
+        "data-flex-leave-confirm",
+        "data-flex-restore",
+        "flex-modal-backdrop",
+        "gridiq/leave_flexibility_event",
+        "this._kioskMode ? 'Manage'",
+        "✓ Your Joined Sessions",
+        "Manual opt-in — tokens aren&#39;t spent automatically.",
+    ):
+        assert token in ge_txt, f"Missing UI token: {token}"
+    assert "0.0p Happy Hour (" not in ge_txt
