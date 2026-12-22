@@ -13039,3 +13039,111 @@ def test_beta43_foxess_hv_voltage_scaling_config_flow_conflict_monitor_and_docs_
     assert "fox_max_soc_entity" in en_data["options"]["step"]["inverter"]["data"]
     assert "FoxESS" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
     assert "FoxESS" in (root_dir / "README.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_beta43_octoplus_auto_join_skips_power_up_and_happy_hour_and_surfaces_opt_in_banner(
+    fake_hass: Any,
+) -> None:
+    """Auto-join enrolls paid Power Down ONLY — never spends Weekend Happy Hour / Power Up tokens; 7-day opt-in slots appear on payload & UI banner."""
+    from custom_components.gridiq.const import (
+        CONF_FREE_ENERGY_CALENDAR,
+        CONF_POWER_DOWN_CALENDAR,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        async_auto_join_octoplus_events,
+        get_flexibility_payload,
+    )
+    from homeassistant.util import dt as dt_util
+
+    # Anchor relative to dt_util.now() so async_auto_join_octoplus_events evaluates identically on any clock
+    base_now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    pd_start = (base_now + datetime.timedelta(hours=3)).isoformat()
+    pd_end = (base_now + datetime.timedelta(hours=4)).isoformat()
+    hh_start = (base_now + datetime.timedelta(hours=72)).isoformat()  # 3 days ahead (e.g. Thu -> Sun booking!)
+    hh_end = (base_now + datetime.timedelta(hours=73)).isoformat()
+    pu_start = (base_now + datetime.timedelta(hours=18)).isoformat()
+    pu_end = (base_now + datetime.timedelta(hours=19)).isoformat()
+
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_power_down", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_down_events",
+        base_now.isoformat(),
+        {
+            "available_events": [
+                {
+                    "code": "PD-AUTO-1",
+                    "start": pd_start,
+                    "end": pd_end,
+                    "octopoints_per_kwh": 1200,
+                }
+            ],
+            "joined_events": [],
+        },
+    )
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_free_electricity_session", "off")
+    fake_hass.states.set(
+        "event.octopus_energy_a_12345_octoplus_power_up_events",
+        base_now.isoformat(),
+        {
+            "available_events": [
+                {
+                    "code": "HH-SUN-1",
+                    "type": "WEEKEND_HAPPY_HOUR",
+                    "start": hh_start,
+                    "end": hh_end,
+                },
+                {
+                    "code": "PU-TURNUP-1",
+                    "type": "TURN_UP",
+                    "start": pu_start,
+                    "end": pu_end,
+                    "octopoints_per_kwh": 240,
+                },
+            ],
+            "joined_events": [],
+        },
+    )
+
+    pd_calls: list[dict[str, Any]] = []
+    pu_calls: list[dict[str, Any]] = []
+    fake_hass.services.async_register(
+        "octopus_energy",
+        "join_octoplus_power_down_session_event",
+        lambda d: pd_calls.append(dict(d)) or {"success": True},
+    )
+    fake_hass.services.async_register(
+        "octopus_energy",
+        "join_octoplus_weekend_happy_hour_event",
+        lambda d: pu_calls.append(dict(d)) or {"success": True},
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_POWER_DOWN_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_power_down",
+            CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_free_electricity_session",
+        },
+    )
+    coord.controls["flex_auto_join_octoplus"] = True
+
+    joined = await async_auto_join_octoplus_events(coord)
+    # Power Down joined (1), Happy Hour & Power Up untouched (0)!
+    assert joined == 1
+    assert [c["event_code"] for c in pd_calls] == ["PD-AUTO-1"]
+    assert pu_calls == [], f"Auto-join must NEVER enroll Power Up / Happy Hour sessions: {pu_calls}"
+
+    # Payload exposes BOTH the 72h-ahead Happy Hour AND the 18h-ahead Power Up for manual opt-in!
+    payload = get_flexibility_payload(coord, now=base_now)
+    assert payload["opt_in_available_count"] == 2
+    codes = {e["event_code"] for e in payload["events"]}
+    assert "HH-SUN-1" in codes
+    assert "PU-TURNUP-1" in codes
+
+    # Frontend banner & drawer chips match manual opt-in behavior
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "data-open-flex-panel" in ge_txt
+    assert "Choose in Flexibility →" in ge_txt
+    assert "Octopus Power Up · Manual Opt-In" in ge_txt
+    assert "Auto-Join Octoplus Power Down" in ge_txt

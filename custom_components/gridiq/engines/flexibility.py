@@ -1079,7 +1079,17 @@ async def async_auto_join_octoplus_events(coordinator: GridIQCoordinator) -> int
             continue
         if ev.end <= now:
             continue
-        if ev.direction == "power_down" and ev.octopoints_per_kwh is not None and ev.octopoints_per_kwh <= 0:
+        # Only auto-join Power Down Saving Sessions (earn points/tokens).
+        # Never auto-join Power Up or Weekend Happy Hour sessions so user credits/tokens
+        # are never spent automatically — leave those for manual opt-in.
+        if ev.direction != "power_down":
+            _LOGGER.debug(
+                "GridIQ leaving %s (%s) for manual opt-in (auto-join applies to Power Down only)",
+                ev.label,
+                ev.event_id,
+            )
+            continue
+        if ev.octopoints_per_kwh is not None and ev.octopoints_per_kwh <= 0:
             _LOGGER.debug(
                 "GridIQ skipping auto-join for 0-point Power Down event %s", ev.event_id
             )
@@ -1126,7 +1136,30 @@ def get_flexibility_payload(
     cfg = coordinator.config
     events = collect_all_flexibility_events(coordinator, now=now)
     cutoff = now + datetime.timedelta(hours=48)
-    upcoming = [ev for ev in events if ev.end > now and ev.start <= cutoff]
+    opt_in_cutoff = now + datetime.timedelta(days=7)
+    upcoming = [
+        ev
+        for ev in events
+        if ev.end > now
+        and (
+            ev.start <= cutoff
+            or (
+                ev.direction == "power_up"
+                and ev.can_join
+                and not ev.joined
+                and not ev.suppressed_by_overlap
+                and ev.start <= opt_in_cutoff
+            )
+        )
+    ]
+    opt_in_available_count = sum(
+        1
+        for ev in upcoming
+        if ev.direction == "power_up"
+        and ev.can_join
+        and not ev.joined
+        and not ev.suppressed_by_overlap
+    )
 
     is_octopus = bool(getattr(coordinator, "is_octopus_tariff", True))
     is_edf = bool(getattr(coordinator, "is_edf_tariff", False))
@@ -1209,6 +1242,7 @@ def get_flexibility_payload(
         "events": [ev.to_dict(now) for ev in upcoming],
         "active_count": sum(1 for ev in upcoming if ev.start <= now < ev.end),
         "upcoming_count": len(upcoming),
+        "opt_in_available_count": opt_in_available_count,
     }
 
 

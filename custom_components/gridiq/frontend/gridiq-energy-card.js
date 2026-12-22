@@ -3924,34 +3924,65 @@ export function registerEnergyCard(shared) {
       const events = Array.isArray(flex.events) ? flex.events : [];
       if (!events.length) return this._renderFreeEnergyStrip();
       const nowMs = Date.now();
-      const activeOr24h = events.filter((e) => e && !e.suppressed_by_overlap && Number(e.end_ms) > nowMs && Number(e.start_ms) <= nowMs + 24 * 3600000);
-      if (!activeOr24h.length) return this._renderFreeEnergyStrip();
-      const ev = activeOr24h[0];
-      const isActive = ev.status === 'active';
-      const isDown = ev.direction === 'power_down';
-      const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
-      const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
-      const cls = isActive ? 'cal-strip-live' : 'cal-strip-today';
-      const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
-      const rewardTxt = isDown && Number(ev.reward_p_per_kwh) > 0
-        ? ` · +${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts)` : ''}`
-        : (isDown ? '' : ' · 0.0p import');
-      const statusTxt = isYield
-        ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || ev.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
-        : (ev.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed') : 'Tap Join to enroll');
-      return `
-        <div class="cal-strip ${cls}" style="cursor:default;">
-          <div class="cal-strip-head">
-            <div class="cal-strip-title">
-              ${isActive ? '<span class="cal-live-dot"></span>' : ''}
-              <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label || 'Grid Flexibility')}</span></span>
-              <span class="var-pill var-cyan">${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}${this._escHtml(rewardTxt)}</span>
+      const optInPowerUps = events.filter(
+        (e) => e && !e.suppressed_by_overlap && e.direction === 'power_up' && e.can_join && !e.joined && Number(e.end_ms) > nowMs
+      );
+      const activeOrJoined24h = events.filter(
+        (e) => e && !e.suppressed_by_overlap && Number(e.end_ms) > nowMs && Number(e.start_ms) <= nowMs + 24 * 3600000 && !(e.direction === 'power_up' && e.can_join && !e.joined)
+      );
+
+      let primaryHtml = '';
+      if (activeOrJoined24h.length) {
+        const ev = activeOrJoined24h[0];
+        const isActive = ev.status === 'active';
+        const isDown = ev.direction === 'power_down';
+        const isYield = ev.provider === 'axle' && ev.dispatch_mode === 'events_only';
+        const icon = isYield ? WINDOW_BADGE_SVGS.vpp_yield : (isDown ? WINDOW_BADGE_SVGS.power_down : WINDOW_BADGE_SVGS.power_up);
+        const cls = isActive ? 'cal-strip-live' : 'cal-strip-today';
+        const badgeCls = isYield ? 'badge-teal' : (isDown ? 'badge-gold' : 'badge-cyan');
+        const rewardTxt = isDown && Number(ev.reward_p_per_kwh) > 0
+          ? ` · +${Number(ev.reward_p_per_kwh).toFixed(0)}p/kWh${ev.octopoints_per_kwh ? ` (${Number(ev.octopoints_per_kwh).toFixed(0)} pts)` : ''}`
+          : (isDown ? '' : ' · 0.0p import');
+        const statusTxt = isYield
+          ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || ev.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
+          : (ev.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed') : 'Tap Join to enroll');
+        primaryHtml = `
+          <div class="cal-strip ${cls}" style="cursor:default;">
+            <div class="cal-strip-head">
+              <div class="cal-strip-title">
+                ${isActive ? '<span class="cal-live-dot"></span>' : ''}
+                <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(ev.label || 'Grid Flexibility')}</span></span>
+                <span class="var-pill var-cyan">${this._escHtml(ev.day_label)} ${this._escHtml(ev.start_hm)}–${this._escHtml(ev.end_hm)}${this._escHtml(rewardTxt)}</span>
+              </div>
+              ${ev.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>` : ''}
             </div>
-            ${ev.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(ev.event_id)}">Join</button>` : ''}
+            <div class="cal-strip-sub">${this._escHtml(statusTxt)}</div>
           </div>
-          <div class="cal-strip-sub">${this._escHtml(statusTxt)}</div>
-        </div>
-      `;
+        `;
+      }
+
+      let optInHtml = '';
+      if (optInPowerUps.length) {
+        const first = optInPowerUps[0];
+        const count = optInPowerUps.length;
+        const badgeTxt = count > 1 ? `${count} Opt-In Options` : 'Opt-In Available';
+        const extraTxt = count > 1 ? ` · +${count - 1} more` : '';
+        optInHtml = `
+          <div class="cal-strip cal-strip-today" style="cursor:pointer;${primaryHtml ? 'margin-top:6px;' : ''}" data-open-flex-panel>
+            <div class="cal-strip-head">
+              <div class="cal-strip-title">
+                <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
+                <span class="var-pill var-cyan">${this._escHtml(first.label || 'Free Session')} · ${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
+              </div>
+              <button type="button" class="flex-join-btn" data-open-flex-panel>Choose in Flexibility →</button>
+            </div>
+            <div class="cal-strip-sub">Manual opt-in required — review &amp; pick which session(s) to join (tokens are not spent automatically).</div>
+          </div>
+        `;
+      }
+
+      if (!primaryHtml && !optInHtml) return this._renderFreeEnergyStrip();
+      return `${primaryHtml}${optInHtml}`;
     }
 
     _renderFlexibilityDrawer() {
@@ -3972,7 +4003,7 @@ export function registerEnergyCard(shared) {
       const alertsOn = Boolean(flex.notifications_enabled);
 
       const chips = [];
-      if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up</span>');
+      if (isOctopus && prov.octopus_power_up) chips.push('<span class="flex-chip flex-chip-cyan">Octopus Power Up · Manual Opt-In</span>');
       if (isOctopus && prov.octopus_power_down) {
         chips.push(`<span class="flex-chip ${autoJoinOn ? 'flex-chip-on' : 'flex-chip-gold'}">Octopus Power Down${autoJoinOn ? ' · Auto-Join' : ''}</span>`);
       }
@@ -10650,8 +10681,8 @@ export function registerEnergyCard(shared) {
 
           const flexBody = `
             <div class="ctrl-grid-3">
-              ${hasAutoJoinSw ? `<div class="toggle-card ${autoJoinOn ? 'on-green' : ''}" data-toggle="flex_auto_join_octoplus" data-tip="Automatically enrolls eligible BottlecapDave Octoplus Power Up and Power Down sessions (skips 0-point sessions).">
-                <div><div class="ctrl-title">Auto-Join Octoplus Events</div><div class="ctrl-sub">${autoJoinOn ? 'Enrolling eligible sessions automatically' : 'Manual Join (one-tap on Agenda)'}</div></div>
+              ${hasAutoJoinSw ? `<div class="toggle-card ${autoJoinOn ? 'on-green' : ''}" data-toggle="flex_auto_join_octoplus" data-tip="Automatically enrolls eligible BottlecapDave Octoplus Power Down Saving Sessions (skips 0-point sessions). Power Up and Weekend Happy Hour sessions always require manual opt-in so credits/tokens are never spent automatically.">
+                <div><div class="ctrl-title">Auto-Join Octoplus Power Down</div><div class="ctrl-sub">${autoJoinOn ? 'Power Down auto · Power Up manual' : 'Manual Join for all sessions'}</div></div>
                 <div class="switch ${autoJoinOn ? 'checked' : ''}"></div>
               </div>` : ''}
               ${hasFlexBonus ? `<div class="ctrl-box" data-tip="${axleEnabled ? 'Fallback export bonus (p/kWh) used for Axle VPP (default 100p = £1/kWh) or flexibility events without a published rate.' : 'Fallback export bonus (p/kWh) used for Power Down sessions if Octopoints per kWh is not published.'}"><div class="slider-top"><span class="ctrl-label">Flexibility Export Bonus</span><span class="slider-val amber" data-fmt="p">${flexBonusP.toFixed(0)}p/kWh</span></div><input type="range" min="0" max="400" step="5" value="${flexBonusP}" data-slider="flex_export_bonus_p" /></div>` : ''}
@@ -10923,6 +10954,23 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-flex-test-notify]').forEach((btn) => btn.addEventListener('click', () => {
         this._handleFlexTestNotify();
+      }));
+      bodyEl.querySelectorAll('[data-open-flex-panel]').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (this._kioskMode) return;
+        this._activeTab = 'agenda';
+        this._flexDrawerOpen = true;
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._fetchTariffPlans();
+        this._fetchFlexibility(false);
+        this._render();
+        requestAnimationFrame(() => {
+          const target = this.shadowRoot && this.shadowRoot.querySelector('.flex-drawer');
+          if (target && typeof target.scrollIntoView === 'function') {
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
+        });
       }));
       bodyEl.querySelectorAll('[data-flex-join]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation();

@@ -163,7 +163,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="flex_auto_join_octoplus",
-        name="Auto-Join Octoplus Events",
+        name="Auto-Join Octoplus Power Down",
         icon="mdi:lightning-bolt-circle",
         control_key="flex_auto_join_octoplus",
         default_on=DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
