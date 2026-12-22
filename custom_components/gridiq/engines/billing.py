@@ -22,6 +22,8 @@ from ..const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_ENABLE_AGILE_FORECAST,
+    CONF_EV_POWER,
+    CONF_EV_WIRING_POSITION,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
@@ -32,6 +34,8 @@ from ..const import (
     CONF_TARIFF_REGION,
     DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_TARIFF_REGION,
+    EV_WIRING_AC_IN,
+    EV_WIRING_AC_OUT,
 )
 from .helpers import (
     extract_free_energy_sessions,
@@ -40,6 +44,7 @@ from .helpers import (
     is_dt_in_offpeak,
     read_standing_charge_p,
 )
+from .inverter_adapter import read_inverter_telemetry
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
@@ -608,30 +613,55 @@ def update_billing_in_memory(
         slot_rec["export_kwh"] = round(float(slot_rec.get("export_kwh", 0.0)) + delta_export_kwh, 5)
         slot_rec["export_gbp"] = round(float(slot_rec.get("export_gbp", 0.0)) + exp_rebate_delta, 6)
 
-    # Integrate true total demand (House + Heat Pump + EV + Diverter) & PV per slot via energy conservation
-    curr_pv_kw = max(0.0, coordinator.get_power_kw(CONF_PV_POWER, 0.0))
-    has_batt_pwr = bool(coordinator.get_entity_id(CONF_BATTERY_POWER))
-    curr_batt_kw = coordinator.get_power_kw(CONF_BATTERY_POWER, 0.0) if has_batt_pwr else 0.0
-    curr_home_kw = max(0.0, coordinator.get_power_kw(CONF_HOME_POWER, 0.0))
+    # Integrate true total AC appliance demand (House + Heat Pump + EV + Diverter) & PV per slot.
+    # Avoids mixing discrete grid energy meters with live DC battery watts so neither inverter
+    # AC<->DC conversion heat losses nor export-meter step jitter inflate ledger load_kwh.
+    inv_tel = read_inverter_telemetry(coordinator)
+    curr_pv_kw = max(0.0, inv_tel.pv_power_kw)
+    curr_batt_kw = inv_tel.battery_power_kw  # signed DC side (+ charging / - discharging)
+    curr_home_kw = max(0.0, inv_tel.home_power_kw)
+    coordinator.data["total_home_power_kw"] = round(inv_tel.home_power_kw, 3)
+    coordinator.data["total_grid_power_kw"] = round(inv_tel.grid_power_kw, 3)
+    _ha_batt_kw = round(-inv_tel.battery_power_kw, 3)
+    coordinator.data["battery_power_ha_kw"] = 0.0 if _ha_batt_kw == 0.0 else _ha_batt_kw
+    coordinator.data["solar_pv_power_kw"] = round(curr_pv_kw, 3)
+
+    if not inv_tel.home_power_derived:
+        # Real AC load meter exists (e.g. 3-phase L1+L2+L3 or dedicated load CT)
+        curr_load_kw = curr_home_kw
+        ev_wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or EV_WIRING_AC_OUT)
+        if ev_wiring == EV_WIRING_AC_IN and coordinator.get_entity_id(CONF_EV_POWER):
+            curr_load_kw += max(0.0, coordinator.get_power_kw(CONF_EV_POWER, 0.0))
+    else:
+        # No AC load meter: compute on a single instantaneous power clock & adjust battery DC
+        # power for inverter efficiency so AC<->DC conversion losses stay out of household load.
+        from .battery_learner import get_effective_split_efficiencies
+
+        _, inv_eff, _ = get_effective_split_efficiencies(coordinator)
+        eff = max(0.70, min(1.0, float(inv_eff)))
+        if curr_batt_kw > 0.0:
+            batt_ac_kw = curr_batt_kw / eff
+        elif curr_batt_kw < 0.0:
+            batt_ac_kw = curr_batt_kw * eff
+        else:
+            batt_ac_kw = 0.0
+        curr_load_kw = max(0.0, inv_tel.grid_power_kw + curr_pv_kw - batt_ac_kw)
+
     last_flow_ts = getattr(coordinator, "_last_billing_flow_ts", None)
     if last_flow_ts is not None:
         flow_dt_hrs = (now - last_flow_ts).total_seconds() / 3600.0
         if 0.0 < flow_dt_hrs <= _MAX_TRAPEZOID_GAP_HRS:
             prev_pv_kw = float(getattr(coordinator, "_last_billing_pv_kw", curr_pv_kw))
-            prev_batt_kw = float(getattr(coordinator, "_last_billing_batt_kw", curr_batt_kw))
-            prev_home_kw = float(getattr(coordinator, "_last_billing_home_kw", curr_home_kw))
+            prev_load_kw = float(getattr(coordinator, "_last_billing_load_kw", curr_load_kw))
             d_pv_kwh = max(0.0, 0.5 * (prev_pv_kw + curr_pv_kw) * flow_dt_hrs)
-            if has_batt_pwr:
-                d_batt_kwh = 0.5 * (prev_batt_kw + curr_batt_kw) * flow_dt_hrs
-                d_load_kwh = max(0.0, delta_import_kwh - delta_export_kwh + d_pv_kwh - d_batt_kwh)
-            else:
-                d_load_kwh = max(0.0, 0.5 * (prev_home_kw + curr_home_kw) * flow_dt_hrs)
+            d_load_kwh = max(0.0, 0.5 * (prev_load_kw + curr_load_kw) * flow_dt_hrs)
             slot_rec["pv_kwh"] = round(float(slot_rec.get("pv_kwh", 0.0)) + d_pv_kwh, 5)
             slot_rec["load_kwh"] = round(float(slot_rec.get("load_kwh", 0.0)) + d_load_kwh, 5)
     coordinator._last_billing_flow_ts = now
     coordinator._last_billing_pv_kw = curr_pv_kw
     coordinator._last_billing_batt_kw = curr_batt_kw
     coordinator._last_billing_home_kw = curr_home_kw
+    coordinator._last_billing_load_kw = curr_load_kw
 
     coordinator.storage.record_flex_baseline_slot(
         date_str,

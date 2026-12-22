@@ -989,6 +989,7 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
         "avg_regret_30d_gbp": avg_regret_30d,
         "total_savings_vs_standard_tariff_30d_gbp": _sum_key(live_30, "savings_vs_standard_tariff_gbp"),
         "gridiq_gain_vs_dumb_timer_30d_gbp": _sum_key(live_30, "gridiq_gain_vs_dumb_timer_gbp"),
+        "dumb_timer_legacy_days_30d": sum(1 for r in live_30 if r.get("dumb_timer_legacy_fallback")),
         "total_savings_vs_standard_tariff_all_gbp": _sum_key(
             [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
             "savings_vs_standard_tariff_gbp",
@@ -1064,7 +1065,7 @@ def publish_ledger_sensor_state(coordinator: GridIQCoordinator) -> dict[str, Any
 
     wd = payload.get("tariff_watchdog") or {}
     std_b = payload.get("standard_tariff_benchmark") or {}
-    coordinator.data["verified_30d_savings_gbp"] = payload["total_savings_vs_standard_tariff_30d_gbp"]
+    coordinator.data["verified_30d_savings_gbp"] = payload["gridiq_gain_vs_dumb_timer_30d_gbp"]
     coordinator.data["verified_30d_savings_attrs"] = {
         "live_days_30d": payload["live_days_30d"],
         "shadow_days_30d": payload["shadow_days_30d"],
@@ -1073,6 +1074,7 @@ def publish_ledger_sensor_state(coordinator: GridIQCoordinator) -> dict[str, Any
         "avg_regret_30d_gbp": payload["avg_regret_30d_gbp"],
         "total_savings_vs_standard_tariff_30d_gbp": payload["total_savings_vs_standard_tariff_30d_gbp"],
         "gridiq_gain_vs_dumb_timer_30d_gbp": payload["gridiq_gain_vs_dumb_timer_30d_gbp"],
+        "dumb_timer_legacy_days_30d": payload["dumb_timer_legacy_days_30d"],
         "standard_tariff_rate_p": std_b.get("unit_rate_p"),
         "standard_tariff_standing_p": std_b.get("standing_charge_p"),
         "standard_tariff_label": std_b.get("label"),

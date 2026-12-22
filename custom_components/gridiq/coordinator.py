@@ -2381,6 +2381,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.warning("GridIQ Kraken tariff refresh encountered error: %s", err)
             finally:
                 self._billing_rates_cache = None
+                try:
+                    from .engines.savings_ledger import publish_ledger_sensor_state
+
+                    publish_ledger_sensor_state(self)
+                except Exception as ledger_err:  # noqa: BLE001
+                    _LOGGER.debug(
+                        "GridIQ ledger sensor refresh after Kraken sync skipped: %s",
+                        ledger_err,
+                    )
 
     async def async_run_ev_controller(self) -> None:
         """Execute EV smart charging, vehicle detection, and 3-phase overload controller."""

@@ -11498,7 +11498,9 @@ def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
     assert payload["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
     assert payload["total_savings_vs_standard_tariff_30d_gbp"] < payload["total_savings_vs_no_battery_30d_gbp"] - 2.0
     publish_ledger_sensor_state(coord)
-    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
+    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(14.67, abs=0.02)
+    assert coord.data["verified_30d_savings_attrs"]["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
+    assert coord.data["verified_30d_savings_attrs"]["dumb_timer_legacy_days_30d"] == 1
 
     # 6. Frontend UI exposes the new honest baseline titles & columns
     root_dir = Path(__file__).resolve().parents[1]
@@ -12223,3 +12225,153 @@ def test_beta40_stale_entity_pruning_duplicate_migration_and_gentle_switch_remov
         "sensor.other_integration_power",
     ):
         assert active in reg.entities
+
+
+@pytest.mark.asyncio
+async def test_beta40_billing_direct_ac_load_kraken_ledger_sync_and_front_page_timer_alignment(
+    fake_hass: Any,
+) -> None:
+    """Verify billing direct AC load integration (no inverter loss/meter jitter), efficiency-adjusted fallback, Kraken refresh sensor sync, Front Page VS TIMER alignment & legacy * markers."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_EV_POWER,
+        CONF_EV_WIRING_POSITION,
+        CONF_GRID_EXPORT_DAILY,
+        CONF_GRID_IMPORT_DAILY,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_PV_POWER,
+        CONF_TARIFF_REGION,
+        EV_WIRING_AC_IN,
+        EV_WIRING_AC_OUT,
+    )
+    from custom_components.gridiq.engines.billing import update_billing_in_memory
+
+    # 1. Direct AC load meter present (home_power_derived=False):
+    #    Heavy battery discharge/export + lagging export meter step MUST NOT inject phantom load!
+    fake_hass.states.set("sensor.batt_soc", "70")
+    fake_hass.states.set("sensor.pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.batt_pwr", "-10000", {"unit_of_measurement": "W"})  # discharging 10 kW DC
+    fake_hass.states.set("sensor.grid_pwr", "-8000", {"unit_of_measurement": "W"})   # exporting 8 kW AC
+    fake_hass.states.set("sensor.home_pwr", "1200", {"unit_of_measurement": "W"})    # real AC house load = 1.2 kW
+    fake_hass.states.set("sensor.grid_imp_kwh", "10.0", {"unit_of_measurement": "kWh"})
+    fake_hass.states.set("sensor.grid_exp_kwh", "5.0", {"unit_of_measurement": "kWh"})  # lagged (delta = 0!)
+    fake_hass.states.set("sensor.ev_pwr", "7000", {"unit_of_measurement": "W"})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_GRID_IMPORT_DAILY: "sensor.grid_imp_kwh",
+            CONF_GRID_EXPORT_DAILY: "sensor.grid_exp_kwh",
+            CONF_EV_POWER: "sensor.ev_pwr",
+            CONF_EV_WIRING_POSITION: EV_WIRING_AC_OUT,
+            CONF_ACTIVE_TARIFF_PAIRING: "octopus_iog__agile_outgoing",
+            CONF_TARIFF_REGION: "B",
+        },
+    )
+    t0 = _dt.datetime(2026, 12, 22, 16, 30, 0)
+    t1 = _dt.datetime(2026, 12, 22, 17, 0, 0)  # 0.5h later
+    update_billing_in_memory(coord, now=t0)
+    update_billing_in_memory(coord, now=t1, settle_previous_rates=True)
+    slot33 = coord.storage.data["daily_billing"]["slot_actuals"][33]
+    # 1.2 kW * 0.5h = 0.60 kWh ONLY (NOT 5.0 kWh phantom load from lagging export meter / inverter loss!)
+    assert slot33["load_kwh"] == pytest.approx(0.60, abs=0.01)
+
+    # 1b. EV wired on AC-IN adds EV power directly without double-counting AC-OUT
+    coord_acin = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_EV_POWER: "sensor.ev_pwr",
+            CONF_EV_WIRING_POSITION: EV_WIRING_AC_IN,
+        },
+    )
+    update_billing_in_memory(coord_acin, now=t0)
+    update_billing_in_memory(coord_acin, now=t1, settle_previous_rates=True)
+    # (1.2 + 7.0) kW * 0.5h = 4.10 kWh
+    assert coord_acin.storage.data["daily_billing"]["slot_actuals"][33]["load_kwh"] == pytest.approx(4.10, abs=0.01)
+
+    # 2. Derived fallback (no AC load meter): pure overnight grid-charge at 96% inverter eff
+    #    10.0 kW AC grid import -> 9.6 kW DC into battery -> 0.4 kW inverter heat loss MUST NOT count as load!
+    fake_hass.states.set("sensor.grid_pwr_2", "10000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.batt_pwr_2", "9600", {"unit_of_measurement": "W"})
+    coord_der = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_BATTERY_POWER: "sensor.batt_pwr_2",
+            CONF_GRID_POWER: "sensor.grid_pwr_2",
+        },
+    )
+    coord_der.controls["inverter_efficiency"] = 0.96
+    update_billing_in_memory(coord_der, now=t0)
+    update_billing_in_memory(coord_der, now=t1, settle_previous_rates=True)
+    assert coord_der.storage.data["daily_billing"]["slot_actuals"][33]["load_kwh"] == pytest.approx(0.0, abs=0.01)
+
+    # 3. Kraken refresh re-publishes verified_30d_savings sensor immediately (fixes stale Ofgem £38.80 vs £37.28!)
+    coord.storage.upsert_savings_ledger_entry(
+        {
+            "date": "2026-12-21",
+            "operating_mode": "live",
+            "actual_net_gbp": 1.07,
+            "actual_adj_net_gbp": 1.07,
+            "load_kwh": 60.0,
+            "savings_vs_no_battery_gbp": 14.0,
+            "gridiq_gain_vs_self_use_gbp": 13.69,
+            "score_pct": 90.0,
+            "grade": "A",
+            "regret_gbp": 1.58,
+        }
+    )
+    # Initial state before Kraken Flexible Octopus (B) cache arrives -> uses Ofgem 26.32p fallback
+    from custom_components.gridiq.engines.savings_ledger import publish_ledger_sensor_state
+    publish_ledger_sensor_state(coord)
+    before_std = coord.data["verified_30d_savings_attrs"]["total_savings_vs_standard_tariff_30d_gbp"]
+    expected_ofgem = round(((54.83 + 60.0 * 26.32) / 100.0) - 1.07, 2)
+    assert before_std == pytest.approx(expected_ofgem, abs=0.02)
+
+    # Simulate async_refresh_tariffs completing & populating Flexible Octopus (B) cache (25.36p / 50.20p)
+    import custom_components.gridiq.coordinator as _co_mod
+
+    async def _fake_refresh_cache(hass: Any, storage: Any, region: str, pids: Any, **kw: Any) -> dict[str, Any]:
+        storage.data.setdefault("tariff_rate_cache", {})["octopus_flexible_import__B"] = {
+            "product_id": "octopus_flexible_import",
+            "product_code": "VAR-22-11-01",
+            "region": "B",
+            "standing_charge_p": 50.20,
+            "rates": [{"valid_from": "2026-10-01T00:00:00Z", "valid_to": "2027-01-01T00:00:00Z", "value_inc_vat": 25.36}],
+        }
+        return {"region": region, "products_checked": 1}
+
+    orig_rf = _co_mod.async_refresh_tariff_cache
+    _co_mod.async_refresh_tariff_cache = _fake_refresh_cache  # type: ignore[assignment]
+    try:
+        await coord.async_refresh_tariffs(force=True)
+    finally:
+        _co_mod.async_refresh_tariff_cache = orig_rf  # type: ignore[assignment]
+
+    expected_flex = round(((50.20 + 60.0 * 25.36) / 100.0) - 1.07, 2)
+    assert coord.data["verified_30d_savings_attrs"]["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_flex, abs=0.02)
+    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(13.69, abs=0.02)  # vs Dumb Timer primary state!
+    assert coord.data["verified_30d_savings_attrs"]["dumb_timer_legacy_days_30d"] == 1
+
+    # 4. Frontend exposes VS TIMER · 30D badge & legacy * footnote
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "VS TIMER · 30D" in ge_txt
+    assert "VS TIMER* · 30D" in ge_txt
+    assert "Pre-upgrade day(s) recorded before Dumb Timer replay was added" in ge_txt
+    assert "legacy*" in ge_txt
