@@ -148,6 +148,8 @@ def _default_data() -> dict[str, Any]:
         "flex_joined_spans": {},
         "flex_opted_out_codes": [],
         "flex_opted_out_spans": {},
+        "flex_happy_hour_codes": [],
+        "flex_happy_hour_spans": {},
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
         "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -245,6 +247,10 @@ class GridIQStorage:
             defaults["flex_opted_out_codes"] = []
         if not isinstance(defaults.get("flex_opted_out_spans"), dict):
             defaults["flex_opted_out_spans"] = {}
+        if not isinstance(defaults.get("flex_happy_hour_codes"), list):
+            defaults["flex_happy_hour_codes"] = []
+        if not isinstance(defaults.get("flex_happy_hour_spans"), dict):
+            defaults["flex_happy_hour_spans"] = {}
         if not isinstance(defaults.get("commissioning_scorecard"), dict):
             defaults["commissioning_scorecard"] = {}
 
@@ -1106,11 +1112,15 @@ class GridIQStorage:
         j_spans = self.data.get("flex_joined_spans")
         o_codes = self.data.get("flex_opted_out_codes")
         o_spans = self.data.get("flex_opted_out_spans")
+        hh_codes = self.data.get("flex_happy_hour_codes")
+        hh_spans = self.data.get("flex_happy_hour_spans")
         return {
             "joined_codes": {str(c) for c in j_codes if c} if isinstance(j_codes, list) else set(),
             "joined_spans": dict(j_spans) if isinstance(j_spans, dict) else {},
             "opted_out_codes": {str(c) for c in o_codes if c} if isinstance(o_codes, list) else set(),
             "opted_out_spans": dict(o_spans) if isinstance(o_spans, dict) else {},
+            "happy_hour_codes": {str(c) for c in hh_codes if c} if isinstance(hh_codes, list) else set(),
+            "happy_hour_spans": dict(hh_spans) if isinstance(hh_spans, dict) else {},
         }
 
     def save_flex_manual_state(
@@ -1120,6 +1130,8 @@ class GridIQStorage:
         joined_spans: dict[str, str],
         opted_out_codes: set[str],
         opted_out_spans: dict[str, str],
+        happy_hour_codes: set[str] | None = None,
+        happy_hour_spans: dict[str, str] | None = None,
         now_dt: datetime.datetime | None = None,
     ) -> None:
         """Persist joined & opted-out flexibility sessions, pruning entries >2 days past end."""
@@ -1143,6 +1155,12 @@ class GridIQStorage:
         self.data["flex_joined_spans"] = _prune_spans(joined_spans)
         self.data["flex_opted_out_codes"] = sorted({str(c) for c in opted_out_codes if str(c).strip()})[-100:]
         self.data["flex_opted_out_spans"] = _prune_spans(opted_out_spans)
+        if happy_hour_codes is not None:
+            self.data["flex_happy_hour_codes"] = sorted(
+                {str(c) for c in happy_hour_codes if str(c).strip()}
+            )[-100:]
+        if happy_hour_spans is not None:
+            self.data["flex_happy_hour_spans"] = _prune_spans(happy_hour_spans)
 
 
     def get_commissioning_scorecards(self) -> dict[str, dict[str, Any]]:

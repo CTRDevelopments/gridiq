@@ -1929,6 +1929,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             async_dispatch_flexibility_notifications,
             async_poll_axle_vpp,
             get_flexibility_payload,
+            persist_happy_hour_hints_from_payload,
         )
 
         prev_events = list((self.data.get("flexibility") or {}).get("events") or [])
@@ -1937,6 +1938,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         axle_changed = await async_poll_axle_vpp(self)
         joined_cnt = await async_auto_join_octoplus_events(self)
         payload = get_flexibility_payload(self)
+        if persist_happy_hour_hints_from_payload(self, payload) and hasattr(self.storage, "async_save"):
+            await self.storage.async_save()
         self.data["flexibility"] = payload
         await async_dispatch_flexibility_notifications(self)
 

@@ -13378,3 +13378,130 @@ def test_beta44_flex_power_up_summary_dedupe_and_signed_zero_format(
         assert ev_pu_nb.profitability_summary == "Est. charge ~20.0 kWh"
     finally:
         coord.storage.compute_octopus_baseline = orig_compute
+
+
+@pytest.mark.asyncio
+async def test_beta44_joined_weekday_happy_hour_keeps_free_energy_cap_while_turn_up_stays_uncapped(
+    fake_hass: Any,
+) -> None:
+    """Verify joined weekday Happy Hours (e.g. Christmas Day Friday) preserve free_energy_cap across stripped metadata, siblings, and restarts — while TURN_UP Power Up stays uncapped."""
+    from custom_components.gridiq.const import CONF_FREE_ENERGY_CALENDAR
+    from custom_components.gridiq.engines.flexibility import (
+        async_join_flexibility_event,
+        get_flexibility_payload,
+        persist_happy_hour_hints_from_payload,
+        resolve_session_import_cap_kwh,
+    )
+
+    now = datetime.datetime(2026, 12, 22, 17, 0, 0)  # Tuesday before Christmas Day Friday 25 Dec 2026
+    fake_hass.states.set("calendar.octopus_energy_a_12345_octoplus_free_electricity_session", "off")
+    ev_eid = "event.octopus_energy_a_12345_octoplus_power_up_events"
+    fake_hass.states.set(
+        ev_eid,
+        "2026-12-22T16:30:00+00:00",
+        {
+            "available_events": [
+                # Explicit available Happy Hour on Fri 25 Dec 08:00-09:00
+                {
+                    "code": "HH-FRI-0800",
+                    "token_cost": 2,
+                    "start": "2026-12-25T08:00:00",
+                    "end": "2026-12-25T09:00:00",
+                },
+            ],
+            "joined_events": [
+                # 1. Booked in Octopus app on Fri 25 Dec 11:00-12:00: metadata stripped AND code=None!
+                {
+                    "code": None,
+                    "start": "2026-12-25T11:00:00",
+                    "end": "2026-12-25T12:00:00",
+                },
+                # 2. Booked in Octopus app on Fri 25 Dec 15:00-16:00: metadata stripped, opaque code kept!
+                {
+                    "code": "OCTO-OPAQUE-1500",
+                    "start": "2026-12-25T15:00:00",
+                    "end": "2026-12-25T16:00:00",
+                },
+                # 3. Genuine TURN_UP Power Up on the SAME Friday 13:00-14:00 -> MUST stay uncapped!
+                {
+                    "code": "PU-REAL-1300",
+                    "event_type": "TURN_UP",
+                    "start": "2026-12-25T13:00:00",
+                    "end": "2026-12-25T14:00:00",
+                },
+            ],
+        },
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_FREE_ENERGY_CALENDAR: "calendar.octopus_energy_a_12345_octoplus_free_electricity_session"},
+    )
+    coord.controls["free_energy_cap"] = 16.0
+    coord.controls["battery_capacity"] = 25.0
+    coord.controls["min_target_soc"] = 10.0
+    coord.controls["max_grid_charge_soc"] = 90.0
+    coord.controls["max_charge_rate"] = 20.0
+
+    # Set a near-zero weekday baseline so uncapped Power Up would show +20.0 kWh
+    coord.storage.compute_octopus_baseline = lambda d, slots: {
+        "has_baseline": True,
+        "days_sampled": 4,
+        "target_days": 10,
+        "day_type": "weekday",
+        "baseline_net_kwh": 0.0,
+        "baseline_import_kwh": 0.0,
+        "baseline_export_kwh": 0.0,
+    }
+
+    p0 = get_flexibility_payload(coord, now=now)
+    by_start = {e["start_hm"]: e for e in p0["events"]}
+
+    # Available 08:00 Happy Hour -> capped at 16.0 kWh
+    assert by_start["08:00"]["session_subtype"] == "happy_hour"
+    assert by_start["08:00"]["effective_import_cap_kwh"] == 16.0
+    assert by_start["08:00"]["planned_energy_kwh"] == 16.0
+
+    # Joined 11:00 (code=None on Friday!) -> MUST be Happy Hour, capped at 16.0 kWh (NOT +20.0 kWh!)
+    assert by_start["11:00"]["label"] == "Octopus Happy Hour"
+    assert by_start["11:00"]["session_subtype"] == "happy_hour"
+    assert by_start["11:00"]["import_cap_applies"] is True
+    assert by_start["11:00"]["effective_import_cap_kwh"] == 16.0
+    assert by_start["11:00"]["planned_energy_kwh"] == 16.0
+    assert "Capped at 16.0 kWh" in by_start["11:00"]["profitability_summary"]
+    assert "20.0 kWh" not in by_start["11:00"]["profitability_summary"]
+
+    # Joined 15:00 (opaque code, promoted via same-date Happy Hour sibling) -> capped at 16.0 kWh!
+    assert by_start["15:00"]["label"] == "Octopus Happy Hour"
+    assert by_start["15:00"]["session_subtype"] == "happy_hour"
+    assert by_start["15:00"]["effective_import_cap_kwh"] == 16.0
+    assert by_start["15:00"]["planned_energy_kwh"] == 16.0
+
+    # Real 13:00 TURN_UP Power Up on same day -> MUST remain UNCAPPED (+20.0 kWh)!
+    assert by_start["13:00"]["label"] == "Octopus Power Up"
+    assert by_start["13:00"]["session_subtype"] == "power_up"
+    assert by_start["13:00"]["import_cap_applies"] is False
+    assert by_start["13:00"]["effective_import_cap_kwh"] == 0.0
+    assert by_start["13:00"]["planned_energy_kwh"] == 20.0
+
+    # Persist hints, then remove ALL available_events (simulating user booking every slot in the app!)
+    assert persist_happy_hour_hints_from_payload(coord, p0, now_dt=now) is True
+    fake_hass.states.set(
+        ev_eid,
+        "2026-12-22T17:00:00+00:00",
+        {
+            "available_events": [],
+            "joined_events": [
+                {"code": None, "start": "2026-12-25T11:00:00", "end": "2026-12-25T12:00:00"},
+                {"code": "OCTO-OPAQUE-1500", "start": "2026-12-25T15:00:00", "end": "2026-12-25T16:00:00"},
+                {"code": "PU-REAL-1300", "event_type": "TURN_UP", "start": "2026-12-25T13:00:00", "end": "2026-12-25T14:00:00"},
+            ],
+        },
+    )
+    # Also verify slider change (e.g. 12.0 kWh) flows straight through
+    coord.controls["free_energy_cap"] = 12.0
+    p1 = get_flexibility_payload(coord, now=now)
+    by_s1 = {e["start_hm"]: e for e in p1["events"]}
+    assert by_s1["11:00"]["session_subtype"] == "happy_hour" and by_s1["11:00"]["planned_energy_kwh"] == 12.0
+    assert by_s1["15:00"]["session_subtype"] == "happy_hour" and by_s1["15:00"]["planned_energy_kwh"] == 12.0
+    assert by_s1["13:00"]["session_subtype"] == "power_up" and by_s1["13:00"]["planned_energy_kwh"] == 20.0

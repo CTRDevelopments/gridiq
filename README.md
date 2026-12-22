@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-246%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-247%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 **GridIQ** is a hardware-agnostic Home Assistant energy management integration and Lovelace dashboard suite. It combines a **48-hour Dynamic Programming (DP) battery optimizer**, **multi-supplier UK tariff comparison**, a **stateless 48h What-If Sandbox, Risk-vs-Reward Daily Strategy Auto-Optimizer, and 12-Month Annual ROI Simulator**, **auto-expiring Timed Plan Overrides**, **Octopus Octoplus & Axle Energy VPP flexibility automation**, **Weekday/Weekend thermal-aware household load learning**, **3D Solar Sky Obstruction mapping**, **physics-based battery & heat pump modeling**, and **smart EV charging coordination**—built around strict hardware safety invariants, two-step confirmation for high-risk overrides, and crash-proof control persistence.
@@ -116,7 +116,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Opt-In Read-Only Assist & MCP AI Integration (`llm_api.py`):** Enable **AI Assistant / Assist & MCP (Read-Only)** in Options Flow to register **`GridIQ (Read-Only)`** inside Home Assistant's LLM API (`ToolResult` + `ToolAnnotations`, HA `2026.10+`) — letting Assist or Claude/ChatGPT (via HA's built-in `mcp_server`) answer *"Why did GridIQ export at 16:30?"*, read compressed 48h plans, check verified Basic Timer savings, and run Health Checks with zero API keys inside GridIQ and no hardware write exposure. Companion `SupportsResponse.ONLY` services included for automations.
 - **Built-In Tier 2 Health Checks, Share-to-GitHub Auto-Triage & Offline Replay (`diagnostics.py`):** Run read-only self-checks directly from **Controls → System Actions & Adapter Health**, click **Download Debug Bundle** (or HA's native **Download diagnostics**), or click **Share to GitHub** to post a redacted bundle to **GitHub Diagnostics** where an automated GitHub Action runs `tests/replay_bundle.py` offline and replies with an instant triage report (and supports maintainer `/replay dev` re-verification).
 - **Opt-In DC-Coupled Solar Clipping Protection:** Hybrid inverters with oversized DC solar arrays on a G98/G99 AC export limit can opt into **DC-Coupled Hybrid** topology in **Configure → Inverter, Battery & Grid** so the 48h DP optimizer automatically reserves morning battery headroom whenever rescuing `0p` clipped midday DC solar beats overnight arbitrage.
-- **Automated Safety Regression Suite:** Backed by **246 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **247 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 

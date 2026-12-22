@@ -93,7 +93,11 @@ def _read_manual_state(coordinator: Any) -> dict[str, Any]:
             "joined_spans": {},
             "opted_out_codes": set(),
             "opted_out_spans": {},
+            "happy_hour_codes": set(),
+            "happy_hour_spans": {},
         }
+    base.setdefault("happy_hour_codes", set())
+    base.setdefault("happy_hour_spans", {})
     mem_codes = set(coordinator.data.get("flex_joined_codes") or set())
     base["joined_codes"] = set(base["joined_codes"]) | mem_codes
     return base
@@ -113,6 +117,8 @@ def _persist_manual_state(
             joined_spans=dict(state["joined_spans"]),
             opted_out_codes=set(state["opted_out_codes"]),
             opted_out_spans=dict(state["opted_out_spans"]),
+            happy_hour_codes=set(state.get("happy_hour_codes") or set()),
+            happy_hour_spans=dict(state.get("happy_hour_spans") or {}),
             now_dt=now_dt,
         )
 
@@ -358,6 +364,36 @@ def _is_axle_opted_out(payload: dict[str, Any]) -> bool:
     return False
 
 
+def _has_explicit_power_up_meta(
+    item: dict[str, Any] | None,
+    *,
+    octopoints_per_kwh: float | None = None,
+    cal_summary: str = "",
+) -> bool:
+    """Return True when raw event metadata explicitly marks an uncapped Power Up / Turn Up."""
+    rec = item if isinstance(item, dict) else {}
+    raw_type = str(
+        rec.get("event_type") or rec.get("type") or rec.get("session_type") or ""
+    ).strip().lower()
+    raw_title = " ".join(
+        str(x or "")
+        for x in (
+            rec.get("summary"),
+            rec.get("title"),
+            rec.get("name"),
+            rec.get("description"),
+            cal_summary,
+        )
+    ).strip().lower()
+    return bool(
+        "turn_up" in raw_type
+        or "turn up" in raw_title
+        or "power_up" in raw_type
+        or "power up" in raw_title
+        or (octopoints_per_kwh is not None and octopoints_per_kwh > 0.0)
+    )
+
+
 def _classify_power_up_session(
     item: dict[str, Any] | None,
     *,
@@ -395,8 +431,15 @@ def _classify_power_up_session(
         )
     ).strip().lower()
     has_happy_hour_meta = any(
-        rec.get(k) is not None for k in ("token_cost", "availability", "capacityStatus")
-    )
+        rec.get(k) is not None
+        for k in (
+            "token_cost",
+            "tokens",
+            "availability",
+            "capacityStatus",
+            "capacity_status",
+        )
+    ) or bool(rec.get("is_happy_hour"))
     code_val = str(rec.get("code") or rec.get("event_code") or "").strip()
 
     if (
@@ -407,17 +450,14 @@ def _classify_power_up_session(
     ):
         return "happy_hour", "Octopus Happy Hour", True
 
-    if (
-        "turn_up" in raw_type
-        or "turn up" in raw_title
-        or "power_up" in raw_type
-        or "power up" in raw_title
-        or (octopoints_per_kwh is not None and octopoints_per_kwh > 0.0)
-    ):
+    if _has_explicit_power_up_meta(item, octopoints_per_kwh=octopoints_per_kwh, cal_summary=cal_summary):
         return "power_up", "Octopus Power Up", False
 
-    # BottlecapDave v19.x publishes joined Weekend Happy Hours with code=None on Sat/Sun
-    if start.weekday() >= 5 and not code_val and octopoints_per_kwh is None:
+    # BottlecapDave v19.x strips token_cost/availability/type once a Happy Hour is joined and
+    # publishes code=None with no Octopoints reward — on weekends AND special weekday dates
+    # (e.g. Christmas Day Friday / Bank Holidays). National Power Up (TURN_UP) events carry a
+    # code, event_type="TURN_UP", or Octopoints reward.
+    if not code_val and octopoints_per_kwh is None:
         return "happy_hour", "Octopus Happy Hour", True
 
     return "power_up", "Octopus Power Up", False
@@ -593,6 +633,10 @@ def _collect_octopus_direction_events(
     local_joined_spans: dict[str, str] = manual_state["joined_spans"]
     local_optout_codes: set[str] = manual_state["opted_out_codes"]
     local_optout_spans: dict[str, str] = manual_state["opted_out_spans"]
+    local_hh_codes: set[str] = set(manual_state.get("happy_hour_codes") or set())
+    local_hh_spans: dict[str, str] = dict(manual_state.get("happy_hour_spans") or {})
+    explicit_power_up_spans: set[tuple[datetime.datetime, datetime.datetime]] = set()
+    happy_hour_dates: set[datetime.date] = set()
     octo_leave_svc = _discover_octopus_leave_service(coordinator.hass, direction == "power_up")
 
     is_power_up = direction == "power_up"
@@ -631,8 +675,14 @@ def _collect_octopus_direction_events(
             )
         )
         code = str((item or {}).get("code") or (item or {}).get("event_code") or "").strip()
+        s_key = _span_key(provider, direction, st, et)
         ev_id = f"{provider}:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
         if is_power_up:
+            is_exp_pu = _has_explicit_power_up_meta(
+                item, octopoints_per_kwh=pts, cal_summary=summary_hint
+            )
+            if is_exp_pu:
+                explicit_power_up_spans.add(span)
             subtype, ev_label, cap_applies = _classify_power_up_session(
                 item,
                 provider=provider,
@@ -640,17 +690,24 @@ def _collect_octopus_direction_events(
                 octopoints_per_kwh=pts,
                 cal_summary=summary_hint,
             )
-            # Preserve explicit Happy Hour classification if calendar already flagged it
+            # Preserve Happy Hour classification if calendar, prior observation, or persisted state flagged it
             prev_ev = events_by_span.get(span)
-            if prev_ev is not None and prev_ev.session_subtype == "happy_hour" and not (
-                isinstance(item, dict) and str(item.get("event_type") or "").strip().lower() == "turn_up"
-            ):
+            remembered_hh = (
+                provider == "octopus"
+                and (
+                    (s_key in local_hh_spans)
+                    or (bool(code) and code in local_hh_codes)
+                    or (prev_ev is not None and prev_ev.session_subtype == "happy_hour")
+                )
+            )
+            if remembered_hh and not is_exp_pu:
                 subtype, ev_label, cap_applies = "happy_hour", "Octopus Happy Hour", True
+            if subtype == "happy_hour" and provider == "octopus":
+                happy_hour_dates.add(st.date())
         else:
             subtype = ""
             ev_label = default_label if provider == "octopus" else "Power Down Event"
             cap_applies = False
-        s_key = _span_key(provider, direction, st, et)
         opted_out_flag = bool(
             (code and code in local_optout_codes) or (s_key in local_optout_spans)
         )
@@ -781,9 +838,19 @@ def _collect_octopus_direction_events(
             ev_id = f"octopus:{direction}:{st.strftime('%Y%m%d%H%M')}-{et.strftime('%H%M')}"
             can_join_ev = (not already_joined) and (bool(code) or is_power_up) and (before_cutoff if opted_out_flag else True)
             if is_power_up:
+                is_exp_pu = _has_explicit_power_up_meta(item, octopoints_per_kwh=pts)
+                if is_exp_pu:
+                    explicit_power_up_spans.add(span)
                 subtype, ev_label, cap_applies = _classify_power_up_session(
                     item, provider="octopus", start=st, octopoints_per_kwh=pts
                 )
+                if (
+                    (s_key in local_hh_spans or (bool(code) and code in local_hh_codes))
+                    and not is_exp_pu
+                ):
+                    subtype, ev_label, cap_applies = "happy_hour", "Octopus Happy Hour", True
+                if subtype == "happy_hour":
+                    happy_hour_dates.add(st.date())
             else:
                 subtype, ev_label, cap_applies = "", default_label, False
             events_by_span[span] = FlexibilityEvent(
@@ -810,6 +877,21 @@ def _collect_octopus_direction_events(
                 import_cap_applies=cap_applies,
                 short_notice=(0.0 <= (st - now).total_seconds() / 3600.0 <= SHORT_NOTICE_HORIZON_HRS),
             )
+
+    # Promote any unlabelled joined Octopus session sitting on a known Happy Hour date
+    # (e.g. booked directly in the Octopus app on Christmas Day Friday where joined_events
+    # drops token_cost/availability while sibling available slots prove it is a Happy Hour).
+    if is_power_up and happy_hour_dates:
+        for span_k, ev_obj in events_by_span.items():
+            if (
+                ev_obj.provider == "octopus"
+                and ev_obj.session_subtype != "happy_hour"
+                and span_k not in explicit_power_up_spans
+                and ev_obj.start.date() in happy_hour_dates
+            ):
+                ev_obj.session_subtype = "happy_hour"
+                ev_obj.label = "Octopus Happy Hour"
+                ev_obj.import_cap_applies = True
 
     return sorted(events_by_span.values(), key=lambda e: e.start)
 
@@ -1153,6 +1235,10 @@ async def async_join_flexibility_event(
             if target.event_code:
                 manual_state["joined_codes"].add(target.event_code)
             manual_state["joined_spans"][s_key] = target.end.isoformat()
+            if target.session_subtype == "happy_hour":
+                manual_state["happy_hour_spans"][s_key] = target.end.isoformat()
+                if target.event_code:
+                    manual_state["happy_hour_codes"].add(target.event_code)
         _persist_manual_state(coordinator, manual_state, now_dt=now)
         if hasattr(coordinator.storage, "async_save"):
             await coordinator.storage.async_save()
@@ -1208,6 +1294,10 @@ async def async_join_flexibility_event(
         manual_state["opted_out_codes"].discard(target.event_code)
     manual_state["joined_spans"][s_key] = target.end.isoformat()
     manual_state["opted_out_spans"].pop(s_key, None)
+    if target.provider == "octopus" and target.session_subtype == "happy_hour":
+        manual_state["happy_hour_spans"][s_key] = target.end.isoformat()
+        if target.event_code:
+            manual_state["happy_hour_codes"].add(target.event_code)
     _persist_manual_state(coordinator, manual_state, now_dt=now)
     if hasattr(coordinator.storage, "async_save"):
         await coordinator.storage.async_save()
@@ -1897,3 +1987,42 @@ async def async_send_test_flex_notification(
             else "No active notification services found — install the Home Assistant Companion App or enable Persistent Notifications."
         ),
     }
+
+
+def persist_happy_hour_hints_from_payload(
+    coordinator: GridIQCoordinator,
+    payload: dict[str, Any],
+    *,
+    now_dt: datetime.datetime | None = None,
+) -> bool:
+    """Persist newly discovered Octopus Happy Hour spans/codes so bookings made in the app stay capped."""
+    events = payload.get("events") if isinstance(payload, dict) else None
+    if not isinstance(events, list) or not events:
+        return False
+    manual_state = _read_manual_state(coordinator)
+    hh_spans: dict[str, str] = dict(manual_state.get("happy_hour_spans") or {})
+    hh_codes: set[str] = set(manual_state.get("happy_hour_codes") or set())
+    dirty = False
+    for ev_d in events:
+        if not isinstance(ev_d, dict):
+            continue
+        if ev_d.get("provider") != "octopus" or ev_d.get("session_subtype") != "happy_hour":
+            continue
+        st = parse_local_naive(ev_d.get("start"))
+        et = parse_local_naive(ev_d.get("end"))
+        if st is None or et is None:
+            continue
+        s_key = _span_key("octopus", str(ev_d.get("direction") or "power_up"), st, et)
+        end_iso = et.isoformat()
+        if hh_spans.get(s_key) != end_iso:
+            hh_spans[s_key] = end_iso
+            dirty = True
+        code = str(ev_d.get("event_code") or "").strip()
+        if code and code not in hh_codes:
+            hh_codes.add(code)
+            dirty = True
+    if dirty:
+        manual_state["happy_hour_spans"] = hh_spans
+        manual_state["happy_hour_codes"] = hh_codes
+        _persist_manual_state(coordinator, manual_state, now_dt=now_dt)
+    return dirty
