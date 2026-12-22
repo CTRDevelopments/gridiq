@@ -11655,3 +11655,177 @@ async def test_beta39_ev_vehicle_swap_handshake_and_bounded_tomorrow_aware_retry
     attrs5 = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
     assert attrs5["plugin_handshake_in_progress"] is False
     assert attrs5["plugin_handshake_attempts"] == 2
+
+
+def test_beta39_dc_coupled_solar_clipping_headroom_opt_in_and_profitability() -> None:
+    """Verify opt-in DC-coupled solar clipping leaves morning headroom when rescuing 0p clipped PV beats arbitrage, while AC-coupled default stays unchanged."""
+    import json as _json
+    from datetime import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_PV_COUPLING,
+        DEFAULT_PV_COUPLING,
+        PV_COUPLING_AC,
+        PV_COUPLING_DC,
+    )
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    assert DEFAULT_PV_COUPLING == PV_COUPLING_AC
+
+    # 8 kWp DC array on a 3.68 kW G98 export cap: 7.0 kW midday solar (10:00-15:00) vs 0.4 kW house load
+    # Off-peak import 7.0p (00:00-05:30), peak import 28.0p, flat export 15.0p, 15 kWh battery starting at 20%
+    rates_spec = {
+        "pairing_id": "test_iog_flat",
+        "supplier": "Octopus Energy",
+        "label": "Test IOG + Flat Export",
+        "short_label": "Test",
+        "region": "B",
+        "import_p": [7.0 if (i % 48) < 11 else 28.0 for i in range(96)],
+        "export_p": [15.0] * 96,
+        "offpeak_mask": [(i % 48) < 11 for i in range(96)],
+        "standing_charge_p": 55.0,
+        "import_is_dynamic": False,
+        "export_is_dynamic": False,
+        "supports_smart_slots": False,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "test",
+        "export_source": "test",
+        "forecast_slots_count": 0,
+    }
+    load_96 = [0.20] * 96  # 0.4 kW constant load (0.20 kWh per 30m slot)
+    solar_96 = [3.50 if 20 <= (i % 48) < 30 else 0.0 for i in range(96)]  # 7.0 kW midday PV (3.5 kWh / 30m)
+
+    common_kw = dict(
+        start_sim_dt=_dt(2026, 6, 15, 0, 0),
+        midnight_start_kwh=3.0,
+        live_start_kwh=3.0,
+        battery_capacity_kwh=15.0,
+        floor_kwh=1.5,
+        max_grid_charge_kwh=14.25,
+        max_charge_rate_kw=3.68,
+        max_export_rate_kw=3.68,
+        efficiency_loss=0.83,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=True,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=load_96,
+        solar_horizon=solar_96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+    )
+
+    # 1. Default AC-coupled (dc_coupled_solar_clipping=False): assumes full solar export is paid -> charges high overnight
+    res_ac = _solve_single_pairing_dp(
+        rates_spec,
+        dc_coupled_solar_clipping=False,
+        ac_export_cap_kw=3.68,
+        **common_kw,
+    )
+    # 2. Opt-in DC-coupled (dc_coupled_solar_clipping=True): excess PV above 3.68 kW is clipped at 0p -> leaves morning headroom!
+    res_dc = _solve_single_pairing_dp(
+        rates_spec,
+        dc_coupled_solar_clipping=True,
+        ac_export_cap_kw=3.68,
+        **common_kw,
+    )
+    assert res_ac["dc_coupled_solar_clipping"] is False
+    assert res_dc["dc_coupled_solar_clipping"] is True
+    # Check morning SoC right before solar ramps (slot 18 = 09:00): DC-coupled must keep meaningfully lower SoC to absorb clipped midday PV!
+    soc_ac_9am = float(res_ac["soc"][18][1])
+    soc_dc_9am = float(res_dc["soc"][18][1])
+    assert soc_dc_9am < soc_ac_9am - 10.0, f"Expected DC-coupled headroom at 09:00 ({soc_dc_9am}% vs AC {soc_ac_9am}%)"
+
+    # 3. Profitability check: on a low-PV winter day (no solar exceeds 3.68 kW cap), DC-coupled behaves identically to AC-coupled!
+    winter_kw = dict(common_kw, solar_horizon=[0.4 if 20 <= (i % 48) < 28 else 0.0 for i in range(96)])
+    res_w_ac = _solve_single_pairing_dp(rates_spec, dc_coupled_solar_clipping=False, ac_export_cap_kw=3.68, **winter_kw)
+    res_w_dc = _solve_single_pairing_dp(rates_spec, dc_coupled_solar_clipping=True, ac_export_cap_kw=3.68, **winter_kw)
+    assert res_w_dc["clipped_solar_48h_kwh"] == 0.0
+    assert abs(float(res_w_dc["soc"][11][1]) - float(res_w_ac["soc"][11][1])) <= 1.0
+
+    # 4. Config Flow & Translations expose CONF_PV_COUPLING cleanly
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    cf_txt = (cc_dir / "config_flow.py").read_text(encoding="utf-8")
+    assert CONF_PV_COUPLING in cf_txt or "CONF_PV_COUPLING" in cf_txt
+    assert PV_COUPLING_DC in cf_txt or "PV_COUPLING_DC" in cf_txt
+    en_data = _json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "pv_coupling" in en_data["config"]["step"]["inverter"]["data"]
+    assert "pv_coupling" in en_data["options"]["step"]["inverter"]["data"]
+
+
+def test_beta39_github_diagnostics_share_markdown_replay_and_workflow(tmp_path: Any) -> None:
+    """Verify Share to GitHub UI, Markdown bundle extraction, --event-file --markdown CLI, and replay-diagnostics.yml workflow."""
+    import json as _json
+    import replay_bundle as _rb
+
+    # 1. Extract bundle from Share-to-GitHub collapsible Markdown block
+    sample = _rb.build_sample_bundle()
+    md_post = (
+        "### What happened?\nBattery did not export at 17:00.\n\n"
+        "<details>\n<summary>GridIQ Debug Bundle</summary>\n\n"
+        "<!-- gridiq-bundle -->\n```json\n"
+        + _json.dumps(sample, indent=2)
+        + "\n```\n</details>\n"
+    )
+    extracted = _rb.extract_bundle_from_markdown(md_post, allow_remote_attachment=False)
+    assert extracted is not None
+    assert extracted["schema_version"] == "1.0"
+    assert _rb.extract_bundle_from_markdown("Just a regular Q&A question with no bundle.", allow_remote_attachment=False) is None
+
+    # 2. Simulate GitHub Actions GITHUB_EVENT_PATH for a Discussion with a bundle -> --markdown --output
+    ev_file = tmp_path / "discussion_event.json"
+    out_md = tmp_path / "reply.md"
+    ev_file.write_text(
+        _json.dumps(
+            {
+                "discussion": {
+                    "node_id": "D_kwDOTest123",
+                    "number": 42,
+                    "html_url": "https://github.com/CTRDevelopments/gridiq/discussions/42",
+                    "body": md_post,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc = _rb.main(["--event-file", str(ev_file), "--markdown", "--branch", "dev", "--output", str(out_md)])
+    assert rc == 0
+    reply_txt = out_md.read_text(encoding="utf-8")
+    assert "GridIQ Automated Triage & Replay Report" in reply_txt
+    assert "replayed against `dev`" in reply_txt
+    assert "Tier 2 Health Checks" in reply_txt
+    assert "python -m tests.replay_bundle --github https://github.com/CTRDevelopments/gridiq/discussions/42" in reply_txt
+
+    # Event with no bundle returns EXIT_NO_BUNDLE (3) so Actions stays silent on normal Q&A
+    ev_empty = tmp_path / "empty_discussion.json"
+    ev_empty.write_text(_json.dumps({"discussion": {"body": "Hello, how do I set up Solcast?"}}), encoding="utf-8")
+    assert _rb.main(["--event-file", str(ev_empty), "--markdown"]) == _rb.EXIT_NO_BUNDLE
+
+    # 3. Verify GitHub Actions workflow safety & structure
+    root_dir = Path(__file__).resolve().parents[1]
+    wf_path = root_dir / ".github" / "workflows" / "replay-diagnostics.yml"
+    assert wf_path.exists()
+    wf_txt = wf_path.read_text(encoding="utf-8")
+    for tok in ("discussion:", "discussion_comment:", "issues:", "issue_comment:", "discussions: write", "addDiscussionComment", "/replay", "GITHUB_EVENT_PATH"):
+        assert tok in wf_txt, f"Missing {tok} in replay-diagnostics.yml"
+    # Security invariant: never interpolate untrusted user body directly into shell!
+    assert "github.event.discussion.body" not in wf_txt
+    assert "github.event.comment.body" not in wf_txt
+    assert "github.event.issue.body" not in wf_txt
+
+    # 4. Verify frontend Share to GitHub button targets ?category=diagnostics
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "Share to GitHub" in ge_txt
+    assert "discussions/new?category=diagnostics" in ge_txt
+    assert "<!-- gridiq-bundle -->" in ge_txt
+    assert "data-diag-share" in ge_txt

@@ -34,7 +34,10 @@ from ..const import (
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     HIGH_SOC_DWELL_CAP_PCT,
+    CONF_PV_COUPLING,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    DEFAULT_PV_COUPLING,
+    PV_COUPLING_DC,
     DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
@@ -747,6 +750,8 @@ def _solve_single_pairing_dp(
     flex_event_labels: list[str] | None = None,
     high_soc_dwell_penalty_p: float = 0.0,
     offpeak_charge_mode: str | None = None,
+    dc_coupled_solar_clipping: bool = False,
+    ac_export_cap_kw: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -968,6 +973,12 @@ def _solve_single_pairing_dp(
         max(0.0, cheap_ref_imp_p) / ac_rt_eff
     ) * (max(0.0, arbitrage_margin_pct) / 100.0)
     inv_max_exp_kw = 1.0 / max(0.5, max_export_rate_kw)
+    eff_clip_cap_kw = (
+        float(ac_export_cap_kw)
+        if ac_export_cap_kw is not None
+        else float(max_export_rate_kw)
+    )
+    clip_solar_enabled = bool(dc_coupled_solar_clipping and eff_clip_cap_kw > 0.0)
 
     def simulate_free_slot_step(
         soc_in: float,
@@ -1215,6 +1226,13 @@ def _solve_single_pairing_dp(
                 else:
                     dwell_pen = 0.0
 
+                # DC-Coupled Solar Clipping: excess PV overflowing a full battery cannot cross
+                # the AC inverter / DNO export cap — curtailed kWh above the cap earn 0p/kWh.
+                paid_grid_exp = (
+                    min(grid_exp, eff_clip_cap_kw * slot_hrs)
+                    if clip_solar_enabled
+                    else grid_exp
+                )
                 if voluntary_chg_grid_kwh > 0.0 and not (
                     is_op or is_intel or is_plunge or is_bal or import_is_dynamic
                 ):
@@ -1222,7 +1240,7 @@ def _solve_single_pairing_dp(
                     dp_cost = (
                         (invol_imp * p_imp)
                         + (voluntary_chg_grid_kwh * (peak_eff_p + jit_nudge_p))
-                        - (grid_exp * p_exp)
+                        - (paid_grid_exp * p_exp)
                         + wear_pen
                         + exp_hurdle
                         + rate_pen
@@ -1234,7 +1252,7 @@ def _solve_single_pairing_dp(
                     dp_cost = (
                         (grid_imp * p_imp)
                         + (voluntary_chg_grid_kwh * jit_nudge_p)
-                        - (grid_exp * p_exp)
+                        - (paid_grid_exp * p_exp)
                         + wear_pen
                         + exp_hurdle
                         + rate_pen
@@ -1406,6 +1424,7 @@ def _solve_single_pairing_dp(
         return 0.0
 
     raw_costs_p = [0.0] * 96
+    clipped_solar_48h_kwh = 0.0
     rows: list[dict[str, Any]] = []
     soc_series: list[list[Any]] = []
     power_series: list[list[Any]] = []
@@ -1632,8 +1651,14 @@ def _solve_single_pairing_dp(
                     soc_curr -= bat_house
                     grid_imp += (-net) - house_ac_from_batt
 
+        paid_grid_exp_fwd = grid_exp
+        if clip_solar_enabled:
+            cap_slot_exp = eff_clip_cap_kw * slot_hrs
+            if grid_exp > cap_slot_exp:
+                clipped_solar_48h_kwh += grid_exp - cap_slot_exp
+                paid_grid_exp_fwd = cap_slot_exp
         elapsed_p = _elapsed_slot_cost_pence(idx) if (snap_live and idx == t_now) else 0.0
-        raw_costs_p[idx] = elapsed_p + (grid_imp * p_imp) - (grid_exp * p_exp)
+        raw_costs_p[idx] = elapsed_p + (grid_imp * p_imp) - (paid_grid_exp_fwd * p_exp)
 
         exp_kw_act = round(grid_exp_voluntary / slot_hrs, 1) if grid_exp_voluntary > 0.02 else 0.0
         chg_kw_act = round((act_chg / eta_ac_to_dc) / slot_hrs, 1) if act_chg > 0.02 else 0.0
@@ -1873,6 +1898,8 @@ def _solve_single_pairing_dp(
         "plan_tomorrow": plan_tomorrow,
         "charge_sched": charge_sched,
         "export_sched": export_sched,
+        "clipped_solar_48h_kwh": round(clipped_solar_48h_kwh, 2),
+        "dc_coupled_solar_clipping": clip_solar_enabled,
     }
 
 
@@ -1920,6 +1947,8 @@ def _execute_multi_tariff_worker(
     flex_event_labels: list[str] | None = None,
     high_soc_dwell_penalty_p: float = 0.0,
     offpeak_charge_mode: str | None = None,
+    dc_coupled_solar_clipping: bool = False,
+    ac_export_cap_kw: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -1978,6 +2007,8 @@ def _execute_multi_tariff_worker(
             flex_event_labels=flex_event_labels,
             high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
             offpeak_charge_mode=offpeak_charge_mode,
+            dc_coupled_solar_clipping=dc_coupled_solar_clipping,
+            ac_export_cap_kw=ac_export_cap_kw,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2040,6 +2071,15 @@ def _execute_multi_tariff_worker(
                     batt_temp_horizon=warmed_horizon,
                     inverter_eff=inverter_eff,
                     battery_dc_rte=battery_dc_rte,
+                    flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
+                    flex_power_up_mask=flex_power_up_mask,
+                    flex_power_down_mask=flex_power_down_mask,
+                    flex_vpp_yield_mask=flex_vpp_yield_mask,
+                    flex_event_labels=flex_event_labels,
+                    high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
+                    offpeak_charge_mode=offpeak_charge_mode,
+                    dc_coupled_solar_clipping=dc_coupled_solar_clipping,
+                    ac_export_cap_kw=ac_export_cap_kw,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -2164,8 +2204,13 @@ async def async_run_simulation(
     )
     efficiency = round((inverter_eff * inverter_eff) * battery_dc_rte, 4)
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
-    max_export_kw = max(
+    physical_export_cap_kw = max(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
+    )
+    max_export_kw = physical_export_cap_kw
+    dc_coupled_solar_clipping = (
+        str(coordinator.config.get(CONF_PV_COUPLING, DEFAULT_PV_COUPLING)).strip().lower()
+        == PV_COUPLING_DC
     )
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
     charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
@@ -2472,6 +2517,8 @@ async def async_run_simulation(
         flex_event_labels,
         high_soc_dwell_penalty_p,
         offpeak_charge_mode,
+        dc_coupled_solar_clipping,
+        physical_export_cap_kw,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]

@@ -580,6 +580,7 @@ def build_diagnostics_bundle(
             "heat_pump_enabled": bool(getattr(coordinator, "heat_pump_enabled", False)),
             "ev_enabled": bool(getattr(coordinator, "ev_enabled", False)),
             "solcast_enabled": bool(getattr(coordinator, "solcast_enabled", False)),
+            "pv_coupling": str((coordinator.config or {}).get("pv_coupling", "ac_coupled")),
             "smart_loads_enabled": bool(getattr(coordinator, "smart_loads_enabled", False)),
         },
         "live_entities": _snapshot_configured_entities(hass, coordinator),

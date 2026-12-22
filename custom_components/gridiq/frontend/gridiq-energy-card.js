@@ -199,6 +199,7 @@ export function registerEnergyCard(shared) {
       this._diagData = null;
       this._diagBusy = false;
       this._diagMsg = '';
+      this._diagShareMarkdown = '';
       this._lastBoxScale = '';
 
       this._tariffPlansData = null;
@@ -705,7 +706,7 @@ export function registerEnergyCard(shared) {
         fastKeys: [],
         rawIds: [],
         fastRawIds: [],
-        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}|dg:${this._diagBusy ? 1 : 0}:${this._diagData ? `${this._diagData.overall}:${this._diagData.warnings}:${this._diagData.errors}` : ''}:${this._diagMsg}|`,
+        extra: `ac:${acSig}|pg:${this._pendingGridMode || ''}|cs:${Object.values(this._ctrlSections).map((v) => (v ? 1 : 0)).join('')}|fx:${this._flexLastFetchMs}|bl:${this._battLearnOpen ? 1 : 0}:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}|dg:${this._diagBusy ? 1 : 0}:${this._diagData ? `${this._diagData.overall}:${this._diagData.warnings}:${this._diagData.errors}` : ''}:${this._diagMsg}:${this._diagShareMarkdown ? 1 : 0}|`,
       };
     }
 
@@ -7663,6 +7664,112 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    _buildGithubDiagnosticsSharePayload(bundle) {
+      const ver = (bundle.integration && bundle.integration.version) || 'gridiq';
+      const backend = (bundle.capabilities && bundle.capabilities.inverter_backend) || 'unknown';
+      const hc = bundle.health_checks || {};
+      const overall = String(hc.overall || 'unknown').toUpperCase();
+      const checks = Array.isArray(hc.checks) ? hc.checks : [];
+
+      let bundleCopy = bundle;
+      let jsonStr = JSON.stringify(bundleCopy, null, 2);
+      if (jsonStr.length > 52000) {
+        bundleCopy = { ...bundle };
+        if (bundleCopy.decision_timeline_24h && Array.isArray(bundleCopy.decision_timeline_24h.events)) {
+          bundleCopy.decision_timeline_24h = {
+            ...bundleCopy.decision_timeline_24h,
+            events: bundleCopy.decision_timeline_24h.events.slice(0, 30),
+          };
+        }
+        jsonStr = JSON.stringify(bundleCopy);
+      }
+
+      const mdBlock = [
+        '<details>',
+        '<summary>GridIQ Debug Bundle (click to expand — auto-replayable)</summary>',
+        '',
+        '<!-- gridiq-bundle -->',
+        '```json',
+        jsonStr,
+        '```',
+        '</details>',
+      ].join('\n');
+
+      const healthLines = checks.map((c) => {
+        const ico = c.status === 'ok' ? '✅' : (c.status === 'error' ? '❌' : (c.status === 'warn' ? '⚠️' : 'ℹ️'));
+        return `- ${ico} **${c.title || c.id}:** ${c.detail || ''}`;
+      }).join('\n');
+
+      const title = `[Diagnostics]: v${ver} · ${backend} · ${overall}`;
+      const body = [
+        '### What happened?',
+        '<!-- Briefly describe what you expected vs. what GridIQ did -->',
+        '',
+        '',
+        '### Automated System Summary',
+        `- **GridIQ Version:** \`${ver}\``,
+        `- **Inverter Backend:** \`${backend}\``,
+        `- **Health Check Overall:** \`${overall}\` (${hc.passed || 0} ok · ${hc.warnings || 0} warn · ${hc.errors || 0} err)`,
+        healthLines ? `\n${healthLines}` : '',
+        '',
+        '### Redacted Debug Bundle',
+        '<!-- Press Paste (Ctrl+V / Cmd+V) below, or drag-and-drop your downloaded gridiq-diagnostics-*.json file -->',
+        '',
+      ].join('\n');
+
+      const url = `https://github.com/CTRDevelopments/gridiq/discussions/new?category=diagnostics&title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+      return { mdBlock, url, ver };
+    }
+
+    async _copyTextFallback(text) {
+      try {
+        if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return Boolean(ok);
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async _shareDiagnosticsToGithub() {
+      const bundle = await this._fetchDiagnostics(false);
+      if (!bundle) return;
+      const { mdBlock, url } = this._buildGithubDiagnosticsSharePayload(bundle);
+      this._diagShareMarkdown = mdBlock;
+      const copied = await this._copyTextFallback(mdBlock);
+      try {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      } catch (_) {}
+      this._diagMsg = copied
+        ? 'Redacted bundle copied to clipboard & opened GitHub Diagnostics — paste (Ctrl+V / Cmd+V) at the bottom of the post and click Start discussion.'
+        : 'Opened GitHub Diagnostics (HTTP clipboard blocked by browser) — tap Copy Bundle Again below or use Download Debug Bundle and drag the .json into the post.';
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
+    async _copyLastShareMarkdown() {
+      if (!this._diagShareMarkdown) return;
+      const ok = await this._copyTextFallback(this._diagShareMarkdown);
+      this._diagMsg = ok
+        ? 'Copied redacted bundle Markdown — paste (Ctrl+V / Cmd+V) into your GitHub Diagnostics post.'
+        : 'Clipboard blocked on HTTP — use Download Debug Bundle and drag the .json file into your GitHub Diagnostics post.';
+      this._lastWatchedSig = '';
+      this._render();
+    }
+
     _renderDiagnosticsPanel() {
       if (!this._nativeMode) return '';
       const d = this._diagData;
@@ -7698,8 +7805,15 @@ export function registerEnergyCard(shared) {
             <div class="diag-btns">
               <button type="button" class="ac-btn" data-diag-check ${this._diagBusy ? 'disabled' : ''}>${this._diagBusy ? 'Working…' : 'Run Health Check'}</button>
               <button type="button" class="ac-btn" data-diag-download ${this._diagBusy ? 'disabled' : ''}>Download Debug Bundle</button>
+              <button type="button" class="ac-btn" style="border-color:rgba(56,189,248,0.45);color:#bae6fd;" data-diag-share ${this._diagBusy ? 'disabled' : ''}>Share to GitHub</button>
             </div>
           </div>
+          ${this._diagShareMarkdown ? `
+            <div style="margin-top:8px;padding:7px 9px;border-radius:8px;background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.25);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:#e0f2fe;">
+              <span>GitHub Diagnostics form opened — paste your bundle &amp; click Start discussion (triage bot replies automatically).</span>
+              <button type="button" class="ac-btn" data-diag-copy-md>Copy Bundle Again</button>
+            </div>
+          ` : ''}
           ${checksHtml}
         </div>
       `;
@@ -11420,6 +11534,8 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-tl-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearDecisionTimeline()));
       bodyEl.querySelectorAll('[data-diag-check]').forEach((btn) => btn.addEventListener('click', () => this._fetchDiagnostics(true)));
       bodyEl.querySelectorAll('[data-diag-download]').forEach((btn) => btn.addEventListener('click', () => this._downloadDiagnosticsBundle()));
+      bodyEl.querySelectorAll('[data-diag-share]').forEach((btn) => btn.addEventListener('click', () => this._shareDiagnosticsToGithub()));
+      bodyEl.querySelectorAll('[data-diag-copy-md]').forEach((btn) => btn.addEventListener('click', () => this._copyLastShareMarkdown()));
 
       this._bindCommonEvents(bodyEl);
     }

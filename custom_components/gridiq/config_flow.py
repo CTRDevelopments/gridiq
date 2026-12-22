@@ -197,6 +197,9 @@ from .const import (
     DEFAULT_INVERTER_PHASE_COUNT,
     DEFAULT_MAIN_FUSE_AMPS,
     DEFAULT_PHASE_ASSIST_MARGIN_PCT,
+    DEFAULT_PV_COUPLING,
+    PV_COUPLING_AC,
+    PV_COUPLING_DC,
     CONF_INVERTER_BACKEND,
     CONF_MIN_SOC_ENTITY,
     CONF_MODBUS_HUB,
@@ -212,6 +215,7 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PHASE_MODE,
+    CONF_PV_COUPLING,
     CONF_PV_DAILY,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
@@ -797,6 +801,24 @@ def _unified_inverter_schema(
             _opt(CONF_BMS_DISCHARGE_LIMIT_ENTITY): _entity_sel("sensor", ["current", "power"]),
             _req_or_opt(CONF_PV_POWER): _entity_sel("sensor", "power"),
             _req_or_opt(CONF_PV_DAILY): _entity_sel("sensor", "energy"),
+            vol.Optional(
+                CONF_PV_COUPLING,
+                default=str(defaults.get(CONF_PV_COUPLING, DEFAULT_PV_COUPLING)),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {
+                            "value": PV_COUPLING_AC,
+                            "label": "AC-Coupled / Standard (Default — no AC export clipping)",
+                        },
+                        {
+                            "value": PV_COUPLING_DC,
+                            "label": "DC-Coupled Hybrid (Export-Capped — protect against midday solar clipping)",
+                        },
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
         }
     )
 

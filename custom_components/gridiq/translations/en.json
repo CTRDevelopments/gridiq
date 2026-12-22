@@ -86,7 +86,8 @@
           "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
-          "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)"
+          "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
+          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -145,7 +146,8 @@
           "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
-          "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging."
+          "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
+          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage."
         }
       },
       "tariffs": {
@@ -438,7 +440,8 @@
           "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
-          "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)"
+          "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
+          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -465,7 +468,8 @@
           "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
-          "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging."
+          "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
+          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage."
         }
       },
       "tariffs": {
