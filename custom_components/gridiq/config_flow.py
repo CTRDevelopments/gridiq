@@ -95,6 +95,7 @@ from .const import (
     CONF_EV2_TRACKER_ENTITY,
     CONF_EV2_UNPLUGGED_STATES,
     CONF_EV2_WAKE_ENTITY,
+    CONF_EV_ACTIVATION_MODE_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CHARGER_BACKEND,
     CONF_EV_CHARGER_CHARGING_STATES,
@@ -121,6 +122,12 @@ from .const import (
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
     CONF_ENABLE_FLEX_NOTIFICATIONS,
+    CONF_ENABLE_HEALTH_ALERTS,
+    CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+    CONF_HEALTH_NOTIFY_TARGETS,
+    CONF_HEALTH_OFFLINE_MIN,
+    CONF_HEALTH_OVERNIGHT_MISS_PCT,
+    CONF_HEALTH_PV_DROP_PCT,
     CONF_FLEX_NOTIFY_LEAD_MIN,
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
@@ -288,6 +295,11 @@ from .const import (
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
     DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+    DEFAULT_ENABLE_HEALTH_ALERTS,
+    DEFAULT_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+    DEFAULT_HEALTH_OFFLINE_MIN,
+    DEFAULT_HEALTH_OVERNIGHT_MISS_PCT,
+    DEFAULT_HEALTH_PV_DROP_PCT,
     DEFAULT_FLEX_NOTIFY_LEAD_MIN,
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_OFFPEAK_WINDOWS,
@@ -297,6 +309,8 @@ from .const import (
     DEFAULT_TARIFF_REGION,
     DOMAIN,
     EV_BACKEND_ADVISORY,
+    EV_BACKEND_HYPERVOLT,
+    EV_BACKEND_MYENERGI_ZAPPI,
     EV_BACKEND_OCPP,
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
@@ -1834,6 +1848,13 @@ def _ev_schema(
                 ): _entity_sel("select"),
             }
         )
+        if ev_backend == EV_BACKEND_HYPERVOLT:
+            schema[
+                vol.Optional(
+                    CONF_EV_ACTIVATION_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_ACTIVATION_MODE_ENTITY),
+                )
+            ] = _entity_sel("select")
 
     if charger_caps.supports_display_lock:
         schema.update(
@@ -1860,7 +1881,7 @@ def _ev_schema(
             }
         )
 
-    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP):
+    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT):
         schema.update(
             {
                 vol.Optional(
@@ -2119,7 +2140,7 @@ def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
         schema.update(
             {
                 vol.Optional(k_name, description=_opt_suggested(defaults, k_name)): selector.TextSelector(),
-                vol.Optional(k_sw, description=_opt_suggested(defaults, k_sw)): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(k_sw, description=_opt_suggested(defaults, k_sw)): _entity_sel(["switch", "input_boolean", "select"]),
                 vol.Optional(
                     k_kw,
                     default=float(defaults.get(k_kw) or 2.0),
@@ -2806,7 +2827,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         menu_options = ["inverter", "tariffs"]
         if get_pairing(active_pid).is_custom:
             menu_options.append("offpeak_periods")
-        menu_options.extend(["thermal", "ev", "smart_loads", "ai_assist"])
+        menu_options.extend(["thermal", "ev", "smart_loads", "health_alerts", "ai_assist"])
         if self._updated:
             menu_options.append("save_and_close")
 
@@ -3299,7 +3320,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(
                     (CONF_EV_MODBUS_HUB, CONF_EV_DISPLAY_CONTROL_SENSOR)
                 )
-            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP):
+            if prev_backend == EV_BACKEND_HYPERVOLT:
+                visible_optional.append(CONF_EV_ACTIVATION_MODE_ENTITY)
+            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT):
                 visible_optional.extend(
                     (
                         CONF_EV_CHARGER_CONNECTED_STATES,
@@ -3374,6 +3397,91 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="smart_loads",
             data_schema=_smart_loads_schema(current),
         )
+
+    async def async_step_health_alerts(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure opt-in Proactive Health & Anomaly Push Alerts (separate notify target list)."""
+        current = self._current_config()
+        if user_input is not None:
+            prev_en = bool(current.get(CONF_ENABLE_HEALTH_ALERTS, DEFAULT_ENABLE_HEALTH_ALERTS))
+            new_en = bool(user_input.get(CONF_ENABLE_HEALTH_ALERTS, False))
+            self._updated[CONF_ENABLE_HEALTH_ALERTS] = new_en
+            if CONF_HEALTH_NOTIFY_TARGETS in user_input:
+                self._updated[CONF_HEALTH_NOTIFY_TARGETS] = list(
+                    user_input.get(CONF_HEALTH_NOTIFY_TARGETS) or []
+                )
+            if CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL in user_input:
+                self._updated[CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL] = bool(
+                    user_input.get(CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL, False)
+                )
+            if CONF_HEALTH_OFFLINE_MIN in user_input:
+                self._updated[CONF_HEALTH_OFFLINE_MIN] = int(round(float(user_input[CONF_HEALTH_OFFLINE_MIN])))
+            if CONF_HEALTH_OVERNIGHT_MISS_PCT in user_input:
+                self._updated[CONF_HEALTH_OVERNIGHT_MISS_PCT] = float(user_input[CONF_HEALTH_OVERNIGHT_MISS_PCT])
+            if CONF_HEALTH_PV_DROP_PCT in user_input:
+                self._updated[CONF_HEALTH_PV_DROP_PCT] = float(user_input[CONF_HEALTH_PV_DROP_PCT])
+            if new_en and not prev_en and CONF_HEALTH_NOTIFY_TARGETS not in user_input:
+                return await self.async_step_health_alerts()
+            return await self.async_step_section_saved()
+
+        en_now = bool(current.get(CONF_ENABLE_HEALTH_ALERTS, DEFAULT_ENABLE_HEALTH_ALERTS))
+        schema_dict: dict[Any, Any] = {
+            vol.Optional(
+                CONF_ENABLE_HEALTH_ALERTS,
+                default=en_now,
+            ): selector.BooleanSelector(),
+        }
+        if en_now:
+            schema_dict.update(
+                {
+                    vol.Optional(
+                        CONF_HEALTH_NOTIFY_TARGETS,
+                        default=list(current.get(CONF_HEALTH_NOTIFY_TARGETS) or []),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=_get_notify_target_options(self.hass),
+                            multiple=True,
+                            custom_value=True,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+                        default=bool(
+                            current.get(
+                                CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+                                DEFAULT_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+                            )
+                        ),
+                    ): selector.BooleanSelector(),
+                    vol.Optional(
+                        CONF_HEALTH_OFFLINE_MIN,
+                        default=int(current.get(CONF_HEALTH_OFFLINE_MIN, DEFAULT_HEALTH_OFFLINE_MIN)),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=5, max=240, step=5, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_HEALTH_OVERNIGHT_MISS_PCT,
+                        default=float(current.get(CONF_HEALTH_OVERNIGHT_MISS_PCT, DEFAULT_HEALTH_OVERNIGHT_MISS_PCT)),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=5, max=50, step=1, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_HEALTH_PV_DROP_PCT,
+                        default=float(current.get(CONF_HEALTH_PV_DROP_PCT, DEFAULT_HEALTH_PV_DROP_PCT)),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(
+                            min=15, max=80, step=5, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                        )
+                    ),
+                }
+            )
+        return self.async_show_form(step_id="health_alerts", data_schema=vol.Schema(schema_dict))
 
     async def async_step_ai_assist(
         self, user_input: dict[str, Any] | None = None

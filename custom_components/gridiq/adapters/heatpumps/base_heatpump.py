@@ -10,7 +10,11 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
+    CONF_DIVERTER_BOOST_MINS,
+    CONF_DIVERTER_BOOST_TARGET,
     CONF_DIVERTER_POWER,
+    DEFAULT_DIVERTER_BOOST_MINS,
+    DEFAULT_DIVERTER_BOOST_TARGET,
     CONF_HEAT_PUMP_POWER,
     CONF_HP_CLIMATE_ENTITY,
     CONF_HP_COOLING_ENABLED,
@@ -20,6 +24,7 @@ from ...const import (
     CONF_INDOOR_TEMP,
     CONF_OUTDOOR_TEMP,
 )
+from ..discovery import get_entity_platform
 from ..base import (
     BaseHeatPumpAdapter,
     DispatchOutcome,
@@ -201,7 +206,56 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             )
 
         domain = eid.split(".", 1)[0] if "." in eid else ""
+        is_myenergi_eddi = (
+            "eddi" in eid.lower()
+            or get_entity_platform(hass, eid) == "myenergi"
+        )
         try:
+            # Native CJNE/ha-myenergi Eddi boost service (`myenergi.myenergi_eddi_boost`)
+            if is_myenergi_eddi and hass.services.has_service("myenergi", "myenergi_eddi_boost"):
+                boost_target = str(
+                    intent.diverter_target
+                    or config.get(CONF_DIVERTER_BOOST_TARGET)
+                    or DEFAULT_DIVERTER_BOOST_TARGET
+                ).strip()
+                boost_mins = max(
+                    1,
+                    min(
+                        240,
+                        int(
+                            round(
+                                float(
+                                    intent.duration_mins
+                                    if intent.duration_mins is not None
+                                    else config.get(
+                                        CONF_DIVERTER_BOOST_MINS,
+                                        DEFAULT_DIVERTER_BOOST_MINS,
+                                    )
+                                )
+                            )
+                        ),
+                    ),
+                )
+                await hass.services.async_call(
+                    "myenergi",
+                    "myenergi_eddi_boost",
+                    {
+                        "entity_id": eid,
+                        "target": boost_target,
+                        "time": boost_mins,
+                    },
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="eddi_diverter_boosted",
+                    decision_summary=(
+                        intent.reason
+                        or f"Triggered myenergi Eddi boost ({boost_target}, {boost_mins} min) via {eid}."
+                    ),
+                    details={"target": boost_target, "time": boost_mins, "entity_id": eid},
+                )
+
             if domain == "button":
                 await hass.services.async_call(
                     "button", "press", {"entity_id": eid}, blocking=True

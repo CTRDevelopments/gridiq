@@ -280,6 +280,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "solcast_api_write": "damping_write_enable",
     "flex_auto_join_octoplus": "flex_auto_join_octoplus",
     "flex_event_notifications": "flex_event_notifications",
+    "health_alerts": "health_alerts_enabled",
     "hp_battery_quarantine": "hp_quarantine",
     "mpc_master_switch": "mpc_master_switch",
     "dhw_auto_schedule": "dhw_auto_schedule",
@@ -1304,6 +1305,29 @@ async def _ws_test_flex_notification(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/test_health_alert",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_test_health_alert(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Send a test Proactive Health Alert to configured health alert notify targets."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.health_alerts import async_send_test_health_alert
+
+    result = await async_send_test_health_alert(coordinator)
+    result["entry_id"] = coordinator.entry.entry_id
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/join_flexibility_event",
         vol.Required("event_id"): str,
         vol.Optional("entry_id"): str,
@@ -1856,6 +1880,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/join_flexibility_event", _ws_join_flexibility_event),
         ("gridiq/leave_flexibility_event", _ws_leave_flexibility_event),
         ("gridiq/test_flex_notification", _ws_test_flex_notification),
+        ("gridiq/test_health_alert", _ws_test_health_alert),
         ("gridiq/get_adapter_events", _ws_get_adapter_events),
         ("gridiq/dismiss_adapter_events", _ws_dismiss_adapter_events),
         ("gridiq/reapply_adapter", _ws_reapply_adapter),

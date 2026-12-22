@@ -151,6 +151,13 @@ def _default_data() -> dict[str, Any]:
         "flex_opted_out_spans": {},
         "flex_happy_hour_codes": [],
         "flex_happy_hour_spans": {},
+        # Proactive Health & Anomaly Push Alerts episode/debounce state
+        "health_alerts_state": {
+            "offline_since_iso": None,
+            "active_episodes": {},
+            "last_overnight_checked_date": "",
+            "last_pv_checked_slot": "",
+        },
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
         "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -252,6 +259,13 @@ class GridIQStorage:
             defaults["flex_happy_hour_codes"] = []
         if not isinstance(defaults.get("flex_happy_hour_spans"), dict):
             defaults["flex_happy_hour_spans"] = {}
+        if not isinstance(defaults.get("health_alerts_state"), dict):
+            defaults["health_alerts_state"] = {
+                "offline_since_iso": None,
+                "active_episodes": {},
+                "last_overnight_checked_date": "",
+                "last_pv_checked_slot": "",
+            }
         if not isinstance(defaults.get("commissioning_scorecard"), dict):
             defaults["commissioning_scorecard"] = {}
 
@@ -1163,6 +1177,19 @@ class GridIQStorage:
         if happy_hour_spans is not None:
             self.data["flex_happy_hour_spans"] = _prune_spans(happy_hour_spans)
 
+
+    def get_health_alerts_state(self) -> dict[str, Any]:
+        """Return persisted Proactive Health Alerts debounce & episode state."""
+        raw = self.data.get("health_alerts_state")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["health_alerts_state"] = raw
+        if not isinstance(raw.get("active_episodes"), dict):
+            raw["active_episodes"] = {}
+        raw.setdefault("offline_since_iso", None)
+        raw.setdefault("last_overnight_checked_date", "")
+        raw.setdefault("last_pv_checked_slot", "")
+        return raw
 
     def get_commissioning_scorecards(self) -> dict[str, dict[str, Any]]:
         """Return persisted inverter & EV charger commissioning scorecards."""

@@ -4087,6 +4087,26 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    async _handleHealthTestAlert() {
+      if (!this._hass || !this._nativeMode) return;
+      this._diagBusy = true;
+      this._diagMsg = 'Sending test health alert…';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = { type: 'gridiq/test_health_alert' };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        this._diagMsg = (res && res.message) || (res && res.ok ? 'Test health alert sent!' : 'Test health alert failed.');
+      } catch (err) {
+        this._diagMsg = `Test health alert failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      } finally {
+        this._diagBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
     async _handleFlexTestNotify() {
       if (!this._hass || !this._nativeMode) return;
       this._flexJoinMsg = 'Sending test alert…';
@@ -8266,6 +8286,7 @@ export function registerEnergyCard(shared) {
             </div>
             <div class="diag-btns">
               <button type="button" class="ac-btn" data-diag-check ${this._diagBusy ? 'disabled' : ''}>${this._diagBusy ? 'Working…' : 'Run Health Check'}</button>
+              <button type="button" class="ac-btn" data-diag-test-alert ${this._diagBusy ? 'disabled' : ''}>Test Health Alert</button>
               <button type="button" class="ac-btn" data-diag-download ${this._diagBusy ? 'disabled' : ''}>Download Debug Bundle</button>
               <button type="button" class="ac-btn" style="border-color:rgba(56,189,248,0.45);color:#bae6fd;" data-diag-share ${this._diagBusy ? 'disabled' : ''}>Share to GitHub</button>
             </div>
@@ -12081,6 +12102,7 @@ export function registerEnergyCard(shared) {
       bodyEl.querySelectorAll('[data-tl-refresh]').forEach((btn) => btn.addEventListener('click', () => this._fetchDecisionTimeline(true)));
       bodyEl.querySelectorAll('[data-tl-clear]').forEach((btn) => btn.addEventListener('click', () => this._clearDecisionTimeline()));
       bodyEl.querySelectorAll('[data-diag-check]').forEach((btn) => btn.addEventListener('click', () => this._fetchDiagnostics(true)));
+      bodyEl.querySelectorAll('[data-diag-test-alert]').forEach((btn) => btn.addEventListener('click', () => this._handleHealthTestAlert()));
       bodyEl.querySelectorAll('[data-diag-download]').forEach((btn) => btn.addEventListener('click', () => this._downloadDiagnosticsBundle()));
       bodyEl.querySelectorAll('[data-diag-share]').forEach((btn) => btn.addEventListener('click', () => this._shareDiagnosticsToGithub()));
       bodyEl.querySelectorAll('[data-diag-copy-md]').forEach((btn) => btn.addEventListener('click', () => this._copyLastShareMarkdown()));

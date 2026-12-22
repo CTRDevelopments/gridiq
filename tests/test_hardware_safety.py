@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.44"
+    assert manifest["version"] == VERSION == "0.8.0-beta.45"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.44"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.45"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.44"
+    assert report.bundle_version == "0.8.0-beta.45"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.44"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.45"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.44"
+    assert wrapped_report.bundle_version == "0.8.0-beta.45"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.44"
+    assert sample_report.bundle_version == "0.8.0-beta.45"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -13559,3 +13559,412 @@ def test_beta44_storage_dt_util_default_now_monetary_state_class_and_dispatcher_
 
     # 3. dispatcher.py binds CONF_FREE_ENERGY_CALENDAR (used in Tier 1.5 smart_loads check)
     assert getattr(disp_mod, "CONF_FREE_ENERGY_CALENDAR", None) == CONF_FREE_ENERGY_CALENDAR
+
+
+# =============================================================================
+# BETA.45: PROACTIVE HEALTH ALERTS, MYENERGI ZAPPI + EDDI & HYPERVOLT
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta45_proactive_health_alerts_separate_targets_debounce_guards_and_resolved(
+    fake_hass: Any,
+) -> None:
+    """Verify Proactive Health Alerts use separate notify targets, enforce 30m offline debounce, coalesce/dedupe episodes, suppress UK cloudy PV/Shadow Mode false positives, and send Resolved pings."""
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_ENABLE_FLEX_NOTIFICATIONS,
+        CONF_ENABLE_HEALTH_ALERTS,
+        CONF_FLEX_NOTIFY_TARGETS,
+        CONF_HEALTH_NOTIFY_TARGETS,
+        CONF_SOLCAST_TODAY,
+        DEFAULT_ENABLE_HEALTH_ALERTS,
+    )
+    from custom_components.gridiq.engines.health_alerts import (
+        async_evaluate_health_alerts,
+        async_send_test_health_alert,
+        resolve_health_notify_targets,
+    )
+    from custom_components.gridiq.switch import active_switch_descriptions
+
+    assert DEFAULT_ENABLE_HEALTH_ALERTS is False
+
+    sent_msgs: list[tuple[str, str, dict[str, Any]]] = []
+    fake_hass.services.set_available("notify", "mobile_app_admin_phone", True)
+    fake_hass.services.set_available("notify", "mobile_app_family_tablet", True)
+    fake_hass.services.on_call = lambda d, s, p: sent_msgs.append((d, s, dict(p)))
+
+    # 1. Opt-in OFF by default -> zero alerts & switch hidden
+    coord_off = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_FLEX_NOTIFICATIONS: True,
+            CONF_FLEX_NOTIFY_TARGETS: ["notify.mobile_app_family_tablet"],
+        },
+    )
+    assert coord_off.health_alerts_configured is False
+    assert all(d.key != "health_alerts" for d in active_switch_descriptions(coord_off))
+    assert resolve_health_notify_targets(coord_off) == []
+    assert (await async_evaluate_health_alerts(coord_off))["sent"] == 0
+
+    # 2. Separate target list: ONLY admin phone receives health alerts (never family_tablet!)
+    fake_hass.states.set("sensor.test_soc", "unavailable")
+    fake_hass.states.set("sensor.solcast_today", "12.0")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_BATTERY_SOC: "sensor.test_soc",
+            CONF_SOLCAST_TODAY: "sensor.solcast_today",
+            CONF_ENABLE_FLEX_NOTIFICATIONS: True,
+            CONF_FLEX_NOTIFY_TARGETS: ["notify.mobile_app_family_tablet"],
+            CONF_ENABLE_HEALTH_ALERTS: True,
+            CONF_HEALTH_NOTIFY_TARGETS: ["notify.mobile_app_admin_phone"],
+        },
+    )
+    assert coord.health_alerts_configured is True
+    assert any(d.key == "health_alerts" for d in active_switch_descriptions(coord))
+    assert resolve_health_notify_targets(coord) == ["notify.mobile_app_admin_phone"]
+
+    t_res = await async_send_test_health_alert(coord)
+    assert t_res["ok"] is True and t_res["delivered"] == 1
+    assert sent_msgs[-1][1] == "mobile_app_admin_phone"
+    sent_msgs.clear()
+
+    # 3. Inverter offline debounce: T+0 and T+20 min stay silent; T+35 min fires ONCE; T+45 min dedupes; recovery sends 1 Resolved
+    t0 = datetime.datetime(2026, 12, 22, 10, 0, 0)
+    assert (await async_evaluate_health_alerts(coord, now=t0))["sent"] == 0
+    assert (await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=20)))["sent"] == 0
+    r_fire = await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=35))
+    assert r_fire["sent"] == 1 and len(sent_msgs) == 1
+    assert "Inverter Telemetry Offline" in sent_msgs[0][2]["title"]
+    assert (await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=45)))["sent"] == 0
+    assert len(sent_msgs) == 1
+
+    fake_hass.states.set("sensor.test_soc", "85.0")
+    r_res = await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=50))
+    assert r_res["resolved"] == 1 and len(sent_msgs) == 2
+    assert "Resolved" in sent_msgs[-1][2]["title"]
+    sent_msgs.clear()
+
+    # 4. Overnight charge missed target (>15% short after 05:30 IOG off-peak end):
+    #    Suppressed in Shadow Mode, held during quiet hours (06:00), and delivered at 07:05!
+    t_ov_quiet = datetime.datetime(2026, 12, 22, 6, 0, 0)
+    t_ov = datetime.datetime(2026, 12, 22, 7, 5, 0)
+    coord.data["overnight_target_soc"] = 90.0
+    fake_hass.states.set("sensor.test_soc", "60.0")  # 30% short (>15%)
+    coord.controls["shadow_mode"] = True
+    assert (await async_evaluate_health_alerts(coord, now=t_ov))["sent"] == 0
+    coord.controls["shadow_mode"] = False
+    coord.storage.data["shadow_mode_bypass_min_days"] = True
+    assert (await async_evaluate_health_alerts(coord, now=t_ov_quiet))["sent"] == 0  # Held in quiet hours!
+    r_ov = await async_evaluate_health_alerts(coord, now=t_ov)
+    assert r_ov["sent"] == 1 and "Missed Target" in sent_msgs[-1][2]["title"]
+    sent_msgs.clear()
+
+    # 5. Clear-day PV drop (>35% vs damped Solcast over 2 completed hours):
+    #    Cloudy forecast (p10/p50 < 0.70) suppressed; clear sky (p10/p50 >= 0.85) fires!
+    t_pv = datetime.datetime(2026, 12, 22, 13, 10, 0)  # checks completed hours 11 & 12
+    pv_hist = [0.0] * 24
+    pv_hist[10] = 2.0
+    pv_hist[12] = 2.5  # 0.5 kWh actual vs 4.0 kWh expected (87.5% drop!)
+    coord.storage.data["pv_daily_history"] = {"2026-12-22": pv_hist}
+    coord.storage.data["solar_damping_factors"] = [1.0] * 24
+
+    def _mk_solcast_24(p50_mid: float, p10_mid: float) -> list[dict[str, Any]]:
+        out = []
+        for hr in range(24):
+            val50 = p50_mid if hr in (11, 12) else 0.0
+            val10 = p10_mid if hr in (11, 12) else 0.0
+            out.append({"period_start": f"2026-12-22T{hr:02d}:00:00", "pv_estimate": val50, "pv_estimate10": val10})
+        return out
+
+    # Cloudy forecast (p10=0.8 vs p50=2.0 -> ratio 0.40 < 0.70) -> MUST suppress
+    fake_hass.states.set("sensor.solcast_today", "10.0", {"detailedHourly": _mk_solcast_24(2.0, 0.8)})
+    assert (await async_evaluate_health_alerts(coord, now=t_pv))["sent"] == 0
+
+    # Clear-sky forecast (p10=1.8 vs p50=2.0 -> ratio 0.90 >= 0.70) -> fires!
+    fake_hass.states.set("sensor.solcast_today", "10.0", {"detailedHourly": _mk_solcast_24(2.0, 1.8)})
+    r_pv = await async_evaluate_health_alerts(coord, now=t_pv)
+    assert r_pv["sent"] == 1 and "Solar Output Drop" in sent_msgs[-1][2]["title"]
+
+    # 6. Options Flow exposes separate `health_alerts` menu step & target picker
+    flow = GridIQOptionsFlowHandler()
+    flow.hass = fake_hass
+    flow.config_entry = coord.entry
+    init_res = await flow.async_step_init()
+    assert "health_alerts" in init_res["menu_options"]
+    h_form = await flow.async_step_health_alerts()
+    h_keys = {getattr(k, "schema", k) for k in h_form["data_schema"].schema}
+    assert CONF_ENABLE_HEALTH_ALERTS in h_keys and CONF_HEALTH_NOTIFY_TARGETS in h_keys
+
+
+@pytest.mark.asyncio
+async def test_beta45_myenergi_zappi_discovery_fast_start_stop_and_eddi_isolation(
+    fake_hass: Any,
+) -> None:
+    """Verify Zappi auto-discovers strictly on Zappi entities (ignoring Eddi-only hubs), defaults START -> Fast and STOP -> Stopped, and reports supports_current_modulation=False."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType, ChargerState
+    from custom_components.gridiq.adapters.chargers.myenergi_zappi import MyenergiZappiChargerAdapter
+    from custom_components.gridiq.adapters.registry import detect_default_charger_adapter_id
+    from custom_components.gridiq.const import (
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_SESSION_ENERGY_ENTITY,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_MYENERGI_ZAPPI,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    adapter = MyenergiZappiChargerAdapter()
+    assert adapter.capabilities.supports_current_modulation is False
+    assert adapter.capabilities.min_write_interval_s == 30.0
+
+    # 1. Eddi-only myenergi hub MUST NOT trigger Zappi auto-detection!
+    fake_hass.states.set("select.myenergi_eddi_123_operating_mode", "Normal", {"options": ["Stopped", "Normal"]})
+    reg.entities["select.myenergi_eddi_123_operating_mode"] = er.RegistryEntry(
+        entity_id="select.myenergi_eddi_123_operating_mode", platform="myenergi", device_id="eddi_1"
+    )
+    assert adapter.is_available(fake_hass) is False
+
+    # 2. Add Zappi entities -> detected & mapped cleanly without picking Eddi
+    zappi_ents = [
+        ("sensor.myenergi_zappi_456_power_charging", "0", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.myenergi_zappi_456_plug_status", "EV Connected", {}),
+        ("select.myenergi_zappi_456_charge_mode", "Eco+", {"options": ["Stopped", "Fast", "Eco", "Eco+"]}),
+        ("sensor.myenergi_zappi_456_charge_added_session", "12.4", {"unit_of_measurement": "kWh", "device_class": "energy"}),
+    ]
+    for eid, st, attrs in zappi_ents:
+        fake_hass.states.set(eid, st, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, platform="myenergi", device_id="zappi_1", device_class=attrs.get("device_class")
+        )
+
+    assert adapter.is_available(fake_hass) is True
+    assert detect_default_charger_adapter_id(fake_hass) == EV_BACKEND_MYENERGI_ZAPPI
+    found = adapter.discover(fake_hass)
+    assert found[CONF_EV_POWER] == "sensor.myenergi_zappi_456_power_charging"
+    assert found[CONF_EV_STATUS_ENTITY] == "sensor.myenergi_zappi_456_plug_status"
+    assert found[CONF_EV_MODE_ENTITY] == "select.myenergi_zappi_456_charge_mode"
+    assert found[CONF_EV_SESSION_ENERGY_ENTITY] == "sensor.myenergi_zappi_456_charge_added_session"
+
+    tel = adapter.read_telemetry(fake_hass, found)
+    assert tel.state == ChargerState.CONNECTED_IDLE and tel.connected is True and tel.charging is False
+
+    def _apply(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "select" and service == "select_option":
+            st = fake_hass.states.get(data["entity_id"])
+            fake_hass.states.set(data["entity_id"], data["option"], dict(st.attributes) if st else {})
+
+    fake_hass.services.on_call = _apply
+    o_start = await adapter.async_execute_intent(fake_hass, found, ChargerIntent(intent=ChargerIntentType.START))
+    assert o_start.applied is True
+    assert fake_hass.states.get("select.myenergi_zappi_456_charge_mode").state == "Fast"
+
+    o_stop = await adapter.async_execute_intent(fake_hass, found, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert o_stop.applied is True
+    assert fake_hass.states.get("select.myenergi_zappi_456_charge_mode").state == "Stopped"
+
+    o_cur = await adapter.async_execute_intent(fake_hass, found, ChargerIntent(intent=ChargerIntentType.SET_CURRENT, target_amps=16))
+    assert o_cur.applied is True and o_cur.reason_code == "zappi_fixed_rate"
+
+
+@pytest.mark.asyncio
+async def test_beta45_myenergi_eddi_dhw_boost_phaseassist_tier15_shed_and_lockout(
+    fake_hass: Any,
+) -> None:
+    """Verify Eddi integrates into BOTH DHW (`myenergi.myenergi_eddi_boost`, Heater 1 default) and PhaseAssist Tier 1.5 (`select` Normal->Stopped + boost cancel `time: 0`), blocking DHW boosts while shed."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_ENTITY,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        SMART_LOAD_ROLE_SHED,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_boost_diverter
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import (
+        async_evaluate_smart_loads,
+        is_entity_shed_by_phase_assist,
+    )
+
+    eddi_mode = "select.myenergi_eddi_123_operating_mode"
+    eddi_pwr = "sensor.myenergi_eddi_123_power_ct_internal_load"
+    fake_hass.states.set(eddi_mode, "Normal", {"options": ["Stopped", "Normal"]})
+    fake_hass.states.set(eddi_pwr, "3000", {"unit_of_measurement": "W"})
+
+    eddi_boost_calls: list[dict[str, Any]] = []
+    fake_hass.services.set_available("myenergi", "myenergi_eddi_boost", True)
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "myenergi" and service == "myenergi_eddi_boost":
+            eddi_boost_calls.append(dict(data))
+            if int(data.get("time", 0)) > 0:
+                fake_hass.states.set(eddi_mode, "Normal", {"options": ["Stopped", "Normal"]})
+        elif domain == "select" and service == "select_option":
+            fake_hass.states.set(data["entity_id"], data["option"], {"options": ["Stopped", "Normal"]})
+
+    fake_hass.services.on_call = _on_call
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DIVERTER_BOOST_ENTITY: eddi_mode,
+            CONF_SMART_LOAD1_NAME: "Eddi Immersion",
+            CONF_SMART_LOAD1_SWITCH: eddi_mode,
+            CONF_SMART_LOAD1_POWER_KW: 3.0,
+            CONF_SMART_LOAD1_POWER_ENTITY: eddi_pwr,
+            CONF_SMART_LOAD1_PHASE: "L1",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_SHED,
+        },
+    )
+
+    await async_boost_diverter(coord)
+    assert len(eddi_boost_calls) == 1
+    assert eddi_boost_calls[0]["target"] == "Heater 1" and eddi_boost_calls[0]["time"] == 60
+    assert coord.data["dhw_result_attrs"]["last_diverter_applied"] is True
+
+    pa_over = PhaseAssistState(
+        enabled=True,
+        fuse_soft_phase_kw=14.0,
+        grid_phases_kw={"L1": 16.5},
+        load_phases_kw={"L1": 16.5},
+    )
+    inv_tel = InverterTelemetry(battery_soc_pct=60.0, pv_power_kw=0.0, home_power_kw=16.5)
+    res_shed = await async_evaluate_smart_loads(
+        coord, inv_tel, pa_over, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=12.0, mono_now=1000.0
+    )
+    assert res_shed["shed_count"] == 1
+    assert fake_hass.states.get(eddi_mode).state == "Stopped"
+    assert eddi_boost_calls[-1]["time"] == 0
+    assert is_entity_shed_by_phase_assist(coord, eddi_mode) is True
+
+    prev_boost_len = len(eddi_boost_calls)
+    await async_boost_diverter(coord)
+    assert len(eddi_boost_calls) == prev_boost_len
+    assert coord.data["dhw_result_attrs"]["last_diverter_applied"] is False
+    assert "PhaseAssist" in coord.data["dhw_result_attrs"]["last_diverter_summary"]
+
+    pa_clear = PhaseAssistState(
+        enabled=True,
+        fuse_soft_phase_kw=14.0,
+        grid_phases_kw={"L1": 6.0},
+        load_phases_kw={"L1": 6.0},
+    )
+    await async_evaluate_smart_loads(
+        coord, inv_tel, pa_clear, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=12.0, mono_now=1080.0
+    )
+    assert fake_hass.states.get(eddi_mode).state == "Normal"
+    assert is_entity_shed_by_phase_assist(coord, eddi_mode) is False
+
+
+@pytest.mark.asyncio
+async def test_beta45_hypervolt_discovery_activation_mode_amps_and_octopus_iog_lockout(
+    fake_hass: Any,
+) -> None:
+    """Verify Hypervolt uses activation_mode (Plug and Charge / Schedule) + charge_mode (Boost) + max_current (A), avoids deprecated switch, and respects Octopus IOG lockout."""
+    import json as _json
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType, ChargerState
+    from custom_components.gridiq.adapters.chargers.hypervolt import HypervoltChargerAdapter
+    from custom_components.gridiq.adapters.registry import detect_default_charger_adapter_id
+    from custom_components.gridiq.const import (
+        CONF_EV_ACTIVATION_MODE_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_MODE_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_SESSION_ENERGY_ENTITY,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_HYPERVOLT,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    hv_ents = [
+        ("sensor.hypervolt_ev_power", "0", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.hypervolt_charging_readiness", "Ready", {}),
+        ("select.hypervolt_activation_mode", "Schedule", {"options": ["Plug and Charge", "Schedule", "Octopus"]}),
+        ("select.hypervolt_charge_mode", "Super Eco", {"options": ["Boost", "Eco", "Super Eco"]}),
+        ("number.hypervolt_max_current", "32", {"unit_of_measurement": "A", "min": 6, "max": 32}),
+        ("sensor.hypervolt_session_energy_total_increasing", "unknown", {"unit_of_measurement": "kWh", "device_class": "energy"}),
+        ("switch.hypervolt_charging", "off", {}),
+    ]
+    for eid, st, attrs in hv_ents:
+        fake_hass.states.set(eid, st, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, platform="hypervolt_charger", device_id="hv_1", device_class=attrs.get("device_class")
+        )
+
+    adapter = HypervoltChargerAdapter()
+    assert adapter.capabilities.supports_current_modulation is True
+    assert adapter.is_available(fake_hass) is True
+    assert detect_default_charger_adapter_id(fake_hass) == EV_BACKEND_HYPERVOLT
+
+    found = adapter.discover(fake_hass)
+    assert found[CONF_EV_POWER] == "sensor.hypervolt_ev_power"
+    assert found[CONF_EV_STATUS_ENTITY] == "sensor.hypervolt_charging_readiness"
+    assert found[CONF_EV_ACTIVATION_MODE_ENTITY] == "select.hypervolt_activation_mode"
+    assert found[CONF_EV_MODE_ENTITY] == "select.hypervolt_charge_mode"
+    assert found[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.hypervolt_max_current"
+    assert found[CONF_EV_SESSION_ENERGY_ENTITY] == "sensor.hypervolt_session_energy_total_increasing"
+
+    tel = adapter.read_telemetry(fake_hass, found)
+    assert tel.state == ChargerState.CONNECTED_IDLE and tel.connected is True and tel.session_kwh is None
+
+    def _apply(domain: str, service: str, data: dict[str, Any]) -> None:
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        st = fake_hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if domain == "select" and service == "select_option":
+            fake_hass.states.set(eid, data["option"], attrs)
+        elif domain == "number" and service == "set_value":
+            fake_hass.states.set(eid, str(data["value"]), attrs)
+
+    fake_hass.services.on_call = _apply
+
+    # START(18A, bypass_cooldown=True) -> sets max_current=18, charge_mode=Boost, activation_mode=Plug and Charge
+    o_st = await adapter.async_execute_intent(
+        fake_hass, found, ChargerIntent(intent=ChargerIntentType.START, target_amps=18, bypass_cooldown=True)
+    )
+    assert o_st.applied is True
+    assert float(fake_hass.states.get("number.hypervolt_max_current").state) == 18.0
+    assert fake_hass.states.get("select.hypervolt_charge_mode").state == "Boost"
+    assert fake_hass.states.get("select.hypervolt_activation_mode").state == "Plug and Charge"
+    assert fake_hass.states.get("switch.hypervolt_charging").state == "off"
+
+    # SET_CURRENT(12A, bypass_cooldown=True) -> modulates live amps cleanly
+    o_amp = await adapter.async_execute_intent(
+        fake_hass, found, ChargerIntent(intent=ChargerIntentType.SET_CURRENT, target_amps=12, bypass_cooldown=True)
+    )
+    assert o_amp.applied is True
+    assert float(fake_hass.states.get("number.hypervolt_max_current").state) == 12.0
+
+    # STOP -> sets activation_mode=Schedule
+    o_sp = await adapter.async_execute_intent(fake_hass, found, ChargerIntent(intent=ChargerIntentType.STOP))
+    assert o_sp.applied is True
+    assert fake_hass.states.get("select.hypervolt_activation_mode").state == "Schedule"
+
+    # Octopus IOG Lockout: when activation_mode == "Octopus", GridIQ skips writes cleanly!
+    fake_hass.states.set("select.hypervolt_activation_mode", "Octopus", {"options": ["Plug and Charge", "Schedule", "Octopus"]})
+    o_lock = await adapter.async_execute_intent(
+        fake_hass, found, ChargerIntent(intent=ChargerIntentType.START, target_amps=24, bypass_cooldown=True)
+    )
+    assert o_lock.applied is False and o_lock.reason_code == "hypervolt_octopus_locked"
+    assert fake_hass.states.get("select.hypervolt_activation_mode").state == "Octopus"
+
+    # Verify conflict monitor watches CONF_EV_ACTIVATION_MODE_ENTITY + manifest/UI/docs wired
+    assert CONF_EV_ACTIVATION_MODE_ENTITY in {spec[0] for spec in _WATCH_SPECS}
+    root_dir = Path(__file__).resolve().parents[1]
+    manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
+    assert "myenergi" in manifest["after_dependencies"]
+    assert "hypervolt_charger" in manifest["after_dependencies"]
+    assert "data-diag-test-alert" in (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")

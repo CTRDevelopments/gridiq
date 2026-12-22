@@ -76,6 +76,7 @@ from ..const import (
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     EV_BACKEND_ADVISORY,
+    EV_BACKEND_MYENERGI_ZAPPI,
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     EV_CONTROL_GRIDIQ,
@@ -1301,7 +1302,7 @@ async def async_run_ev_controller(
     ):
         if not ev_auto_enabled:
             hs_skip_reason = "EV Automation is OFF"
-        elif ev_backend in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME):
+        elif ev_backend in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME, EV_BACKEND_MYENERGI_ZAPPI):
             hs_skip_reason = f"Managed directly by {ev_backend}"
         elif ev_mode != "Auto":
             hs_skip_reason = f"EV Mode is {ev_mode}"
@@ -1314,7 +1315,7 @@ async def async_run_ev_controller(
 
     handshake_eligible = bool(
         ev_auto_enabled
-        and ev_backend not in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME)
+        and ev_backend not in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME, EV_BACKEND_MYENERGI_ZAPPI)
         and charger_connected
         and not should_charge
         and ev_mode == "Auto"

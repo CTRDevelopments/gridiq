@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.44"
+VERSION = "0.8.0-beta.45"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -106,6 +106,8 @@ CONF_SUNSYNK_PROG2_TIME_ENTITY = "sunsynk_prog2_time_entity"
 EV_BACKEND_VICTRON_GX = "victron_gx"
 EV_BACKEND_OHME = "ohme"
 EV_BACKEND_OCPP = "ocpp"
+EV_BACKEND_MYENERGI_ZAPPI = "myenergi_zappi"
+EV_BACKEND_HYPERVOLT = "hypervolt"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 
@@ -225,6 +227,20 @@ CONF_FLEX_NOTIFY_TARGETS = "flex_notify_targets"
 CONF_FLEX_NOTIFY_LEAD_MIN = "flex_notify_lead_min"
 FLEX_NOTIFY_ALL_MOBILE_APPS = "__all_mobile_apps__"
 FLEX_NOTIFY_PERSISTENT = "persistent_notification"
+
+# Proactive Health & Anomaly Push Alerts (Separate Opt-In Target List)
+CONF_ENABLE_HEALTH_ALERTS = "enable_health_alerts"
+CONF_HEALTH_NOTIFY_TARGETS = "health_notify_targets"
+CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL = "health_alerts_bypass_quiet_critical"
+CONF_HEALTH_OFFLINE_MIN = "health_offline_min"
+CONF_HEALTH_OVERNIGHT_MISS_PCT = "health_overnight_miss_pct"
+CONF_HEALTH_PV_DROP_PCT = "health_pv_drop_pct"
+DEFAULT_ENABLE_HEALTH_ALERTS = False
+DEFAULT_HEALTH_ALERTS_ENABLED = True
+DEFAULT_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL = False
+DEFAULT_HEALTH_OFFLINE_MIN = 30
+DEFAULT_HEALTH_OVERNIGHT_MISS_PCT = 15.0
+DEFAULT_HEALTH_PV_DROP_PCT = 35.0
 CONF_AXLE_API_TOKEN = "axle_api_token"
 CONF_AXLE_EVENT_ENTITY = "axle_event_entity"
 CONF_AXLE_DISPATCH_MODE = "axle_dispatch_mode"
@@ -303,6 +319,10 @@ CONF_HP_WATER_HEATER_ENTITY = "hp_water_heater_entity"
 CONF_HP_DHW_BOOST_ENTITY = "hp_dhw_boost_entity"
 CONF_HP_COOLING_ENABLED = "hp_cooling_enabled"
 CONF_DIVERTER_BOOST_ENTITY = "diverter_boost_entity"
+CONF_DIVERTER_BOOST_TARGET = "diverter_boost_target"
+CONF_DIVERTER_BOOST_MINS = "diverter_boost_mins"
+DEFAULT_DIVERTER_BOOST_TARGET = "Heater 1"
+DEFAULT_DIVERTER_BOOST_MINS = 60
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
 
 # EV Charging & Multi-Vehicle Module
@@ -317,6 +337,7 @@ CONF_EV_POWER_L3 = "ev_power_l3"
 CONF_EV_CHARGE_SWITCH_ENTITY = "ev_charge_switch_entity"
 CONF_EV_CURRENT_LIMIT_ENTITY = "ev_current_limit_entity"
 CONF_EV_MODE_ENTITY = "ev_mode_entity"
+CONF_EV_ACTIVATION_MODE_ENTITY = "ev_activation_mode_entity"
 CONF_EV_MODBUS_HUB = "ev_modbus_hub"
 CONF_EV_MODBUS_SLAVE_ID = "ev_modbus_slave_id"
 CONF_EV_DISPLAY_CONTROL_SENSOR = "ev_display_control_sensor"

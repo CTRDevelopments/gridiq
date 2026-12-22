@@ -1,0 +1,560 @@
+"""Proactive Health & Anomaly Push Alerts (Local Extension of Tier 2 Diagnostics).
+
+Strictly opt-in (`enable_health_alerts`, default False) with its own separate target
+list (`health_notify_targets`) and quick-mute switch (`switch.gridiq_health_alerts`).
+
+Anti-spam & UK-weather false-positive guards:
+- Episode deduplication: fires once per active fault episode, never every 5 minutes.
+- Coalescing: simultaneous new faults combine into a single grouped push alert.
+- Resolution pings: sends one calm "Resolved" update using the same Companion App `tag`.
+- Quiet hours (`22:30-06:59`): holds non-critical advisories until 07:00 unless
+  `health_alerts_bypass_quiet_critical` is explicitly enabled for inverter offline faults.
+- 4 core checks:
+  1. Inverter / core telemetry offline (>30 min continuous debounce)
+  2. Overnight charge missed target (>15% short after off-peak ends; 10-150 min window
+     so 05:30 IOG misses held during quiet hours still fire at 07:00; suppressed in
+     Shadow Mode, Stop/Manual mode, Timed Override, EV-only priority, or offline fault)
+  3. Clear-day PV output drop (>35% below damped Solcast across >=2 completed daylight
+     hours with >=1.5 kWh expected yield & high Solcast confidence p10/p50 >= 0.70;
+     suppressed during clipping, negative-price pauses, PV-Safe Hold, or offline fault)
+  4. Persistent external automation conflict / tug-of-war from `conflict_monitor.py`
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.util import dt as dt_util
+
+from ..const import (
+    CONF_BATTERY_POWER,
+    CONF_BATTERY_SOC,
+    CONF_ENABLE_HEALTH_ALERTS,
+    CONF_GRID_EXPORT_POWER,
+    CONF_GRID_IMPORT_POWER,
+    CONF_GRID_POWER,
+    CONF_GRID_POWER_L1,
+    CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+    CONF_HEALTH_NOTIFY_TARGETS,
+    CONF_HEALTH_OFFLINE_MIN,
+    CONF_HEALTH_OVERNIGHT_MISS_PCT,
+    CONF_HEALTH_PV_DROP_PCT,
+    CONF_SOLCAST_TODAY,
+    DEFAULT_ENABLE_HEALTH_ALERTS,
+    DEFAULT_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+    DEFAULT_HEALTH_ALERTS_ENABLED,
+    DEFAULT_HEALTH_OFFLINE_MIN,
+    DEFAULT_HEALTH_OVERNIGHT_MISS_PCT,
+    DEFAULT_HEALTH_PV_DROP_PCT,
+)
+from .helpers import extract_solcast_hourly, get_offpeak_windows, parse_local_naive
+from .load_forecaster import get_shadow_mode_status
+from .notifications import (
+    async_deliver_notification,
+    is_quiet_hours,
+    resolve_notify_targets,
+)
+from .plan_overrides import get_active_plan_override
+
+if TYPE_CHECKING:
+    from ..coordinator import GridIQCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+_UNAVAILABLE_STATES = frozenset({"unknown", "unavailable", "none", ""})
+_PV_CHECK_MIN_EXPECTED_KWH = 1.5
+_PV_CLEAR_CONFIDENCE_RATIO = 0.70
+_HEALTH_GROUP = "gridiq-health-alerts"
+
+
+def resolve_health_notify_targets(coordinator: GridIQCoordinator) -> list[str]:
+    """Resolve explicitly selected Proactive Health Alert targets (separate from Flexibility)."""
+    enabled = bool(
+        coordinator.config.get(CONF_ENABLE_HEALTH_ALERTS, DEFAULT_ENABLE_HEALTH_ALERTS)
+    )
+    return resolve_notify_targets(
+        coordinator.hass,
+        coordinator.config.get(CONF_HEALTH_NOTIFY_TARGETS),
+        enabled=enabled,
+    )
+
+
+def _norm_now(now: datetime.datetime | None) -> datetime.datetime:
+    if now is None:
+        return dt_util.now().replace(tzinfo=None, microsecond=0)
+    if now.tzinfo is not None:
+        return now.replace(tzinfo=None, microsecond=0)
+    return now.replace(microsecond=0)
+
+
+def _sensor_is_unavailable(coordinator: GridIQCoordinator, conf_key: str) -> tuple[bool, str | None]:
+    eid = coordinator.get_entity_id(conf_key)
+    if not eid:
+        return False, None
+    st = coordinator.hass.states.get(eid)
+    if st is None or str(st.state).strip().lower() in _UNAVAILABLE_STATES:
+        return True, eid
+    return False, eid
+
+
+def _check_inverter_offline(
+    coordinator: GridIQCoordinator,
+    state: dict[str, Any],
+    now: datetime.datetime,
+) -> dict[str, Any] | None:
+    """Detect core inverter telemetry unavailable continuously past the debounce threshold."""
+    offline_min = max(
+        5,
+        min(
+            240,
+            int(round(float(coordinator.config.get(CONF_HEALTH_OFFLINE_MIN, DEFAULT_HEALTH_OFFLINE_MIN)))),
+        ),
+    )
+    core_keys: list[str] = [CONF_BATTERY_SOC]
+    if coordinator.get_entity_id(CONF_BATTERY_POWER):
+        core_keys.append(CONF_BATTERY_POWER)
+    for gk in (CONF_GRID_POWER, CONF_GRID_POWER_L1, CONF_GRID_IMPORT_POWER, CONF_GRID_EXPORT_POWER):
+        if coordinator.get_entity_id(gk):
+            core_keys.append(gk)
+            break
+
+    missing_eids: list[str] = []
+    for k in core_keys:
+        unavail, eid = _sensor_is_unavailable(coordinator, k)
+        if unavail and eid:
+            missing_eids.append(eid)
+
+    if not missing_eids:
+        state["offline_since_iso"] = None
+        return None
+
+    since_iso = state.get("offline_since_iso")
+    since_dt = parse_local_naive(since_iso) if since_iso else None
+    if since_dt is None or since_dt > now:
+        state["offline_since_iso"] = now.isoformat()
+        return None
+
+    elapsed_min = (now - since_dt).total_seconds() / 60.0
+    if elapsed_min < float(offline_min):
+        return None
+
+    return {
+        "episode_id": "inverter_offline",
+        "fingerprint": f"offline:{','.join(sorted(missing_eids))}",
+        "critical": True,
+        "title": "Inverter Telemetry Offline",
+        "detail": (
+            f"Core sensor(s) unavailable for {int(round(elapsed_min))} min: "
+            f"{', '.join(missing_eids[:3])}."
+        ),
+    }
+
+
+def _check_overnight_miss(
+    coordinator: GridIQCoordinator,
+    state: dict[str, Any],
+    now: datetime.datetime,
+    *,
+    inverter_offline: bool,
+) -> dict[str, Any] | None:
+    """Check after off-peak closes if battery missed overnight target by > threshold."""
+    if inverter_offline:
+        return None
+    if get_shadow_mode_status(coordinator)["active"]:
+        return None
+    controls = coordinator.controls
+    if not bool(controls.get("dispatcher_enable", True)):
+        return None
+    if str(controls.get("ess_mode", "Auto")) != "Auto":
+        return None
+    if get_active_plan_override(coordinator, now=now) is not None:
+        return None
+
+    disp = coordinator.data.get("dispatcher_attrs") or {}
+    reason_code = str(disp.get("decision_reason_code") or "").lower()
+    if any(tok in reason_code for tok in ("ev_only", "override", "shadow", "stop", "commissioning")):
+        return None
+
+    target_soc = float(coordinator.data.get("overnight_target_soc") or 0.0)
+    if target_soc < 30.0:
+        return None
+
+    soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+    if soc is None:
+        return None
+
+    miss_thresh = max(
+        5.0,
+        min(
+            50.0,
+            float(coordinator.config.get(CONF_HEALTH_OVERNIGHT_MISS_PCT, DEFAULT_HEALTH_OVERNIGHT_MISS_PCT)),
+        ),
+    )
+
+    # 10..150 min post-offpeak window so 05:30 IOG misses held in quiet hours deliver cleanly at 07:00
+    windows = get_offpeak_windows(coordinator)
+    recent_end: datetime.datetime | None = None
+    for win in windows:
+        try:
+            eh, em = (int(x) for x in str(win.get("end", "05:30")).split(":")[:2])
+        except (TypeError, ValueError):
+            continue
+        end_dt = now.replace(hour=eh, minute=em, second=0, microsecond=0)
+        mins_since = (now - end_dt).total_seconds() / 60.0
+        if 10.0 <= mins_since <= 150.0:
+            recent_end = end_dt
+            break
+
+    if recent_end is None:
+        return None
+
+    today_str = now.strftime("%Y-%m-%d")
+    shortfall = target_soc - float(soc)
+    if shortfall <= miss_thresh:
+        state["last_overnight_checked_date"] = today_str
+        return None
+
+    return {
+        "episode_id": f"overnight_miss:{today_str}",
+        "fingerprint": f"overnight:{today_str}",
+        "critical": False,
+        "title": "Overnight Charge Missed Target",
+        "detail": (
+            f"Battery reached {soc:.0f}% vs {target_soc:.0f}% target "
+            f"({shortfall:.0f}% short after {recent_end.strftime('%H:%M')} off-peak end)."
+        ),
+    }
+
+
+def _check_clear_day_pv_drop(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    *,
+    inverter_offline: bool,
+) -> dict[str, Any] | None:
+    """Detect clear-day PV fault (>35% below damped Solcast across >=2 completed daylight hours)."""
+    if inverter_offline or not getattr(coordinator, "solcast_enabled", False):
+        return None
+    if now.hour < 11 or now.hour > 16:
+        return None
+
+    disp = coordinator.data.get("dispatcher_attrs") or {}
+    reason_code = str(disp.get("decision_reason_code") or "").lower()
+    if any(tok in reason_code for tok in ("hold", "curtail", "clip", "neg_export")):
+        return None
+    sim_attrs = coordinator.data.get("simulator_attrs") or {}
+    if float(sim_attrs.get("clipped_solar_48h_kwh") or 0.0) > 0.25:
+        soc_now = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+        if soc_now is not None and soc_now >= 96.0:
+            return None
+    imp_gbp = coordinator.data.get("active_import_rate_gbp")
+    exp_gbp = coordinator.data.get("active_export_rate_gbp")
+    if (exp_gbp is not None and float(exp_gbp) < 0.0) or (imp_gbp is not None and float(imp_gbp) < 0.0):
+        return None
+
+    date_str = now.strftime("%Y-%m-%d")
+    pv_hist = coordinator.storage.data.get("pv_daily_history", {}).get(date_str)
+    if not isinstance(pv_hist, list) or len(pv_hist) != 24:
+        return None
+
+    h_end = now.hour - 1
+    h_start = h_end - 1  # Two completed consecutive hours: [h_start, h_end]
+    if h_start < 9:
+        return None
+    c_before = pv_hist[h_start - 1]
+    c_after = pv_hist[h_end]
+    if c_before is None or c_after is None:
+        return None
+    actual_2h = max(0.0, float(c_after) - float(c_before))
+
+    damped_hourly = extract_solcast_hourly(
+        coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True
+    )
+    expected_2h = float(damped_hourly[h_start]) + float(damped_hourly[h_end])
+    if expected_2h < _PV_CHECK_MIN_EXPECTED_KWH:
+        return None
+
+    # Clear-sky confidence guard supporting BOTH 24-slot detailedHourly AND detailedForecast
+    sol_eid = coordinator.get_entity_id(CONF_SOLCAST_TODAY)
+    st_sol = coordinator.hass.states.get(sol_eid) if sol_eid else None
+    attrs_sol = (st_sol.attributes or {}) if st_sol else {}
+    p50_sum = 0.0
+    p10_sum = 0.0
+
+    detailed_h = attrs_sol.get("detailedHourly")
+    if isinstance(detailed_h, list) and len(detailed_h) > h_end:
+        for h_idx in (h_start, h_end):
+            slot = detailed_h[h_idx]
+            if isinstance(slot, dict):
+                p50_val = float(slot.get("pv_estimate") or 0.0)
+                p10_raw = slot.get("pv_estimate10")
+                p50_sum += p50_val
+                p10_sum += float(p10_raw) if p10_raw is not None else p50_val
+    else:
+        detailed_f = attrs_sol.get("detailedForecast")
+        if isinstance(detailed_f, list) and detailed_f:
+            for slot in detailed_f:
+                if not isinstance(slot, dict):
+                    continue
+                p_start = parse_local_naive(slot.get("period_start"))
+                if p_start is None or p_start.strftime("%Y-%m-%d") != date_str:
+                    continue
+                if p_start.hour in (h_start, h_end):
+                    p50_val = float(slot.get("pv_estimate") or 0.0) / 2.0
+                    p10_raw = slot.get("pv_estimate10")
+                    p50_sum += p50_val
+                    p10_sum += (float(p10_raw) / 2.0) if p10_raw is not None else p50_val
+
+    if p50_sum > 0.2 and (p10_sum / p50_sum) < _PV_CLEAR_CONFIDENCE_RATIO:
+        return None
+
+    drop_pct = ((expected_2h - actual_2h) / expected_2h) * 100.0
+    drop_thresh = max(
+        15.0,
+        min(
+            80.0,
+            float(coordinator.config.get(CONF_HEALTH_PV_DROP_PCT, DEFAULT_HEALTH_PV_DROP_PCT)),
+        ),
+    )
+    if drop_pct <= drop_thresh:
+        return None
+
+    return {
+        "episode_id": f"pv_drop:{date_str}",
+        "fingerprint": f"pv_drop:{date_str}",
+        "critical": False,
+        "title": "Clear-Day Solar Output Drop",
+        "detail": (
+            f"PV generated {actual_2h:.2f} kWh vs {expected_2h:.2f} kWh damped Solcast "
+            f"({drop_pct:.0f}% low across {h_start:02d}:00–{h_end + 1:02d}:00) — check inverter/strings."
+        ),
+    }
+
+
+def _check_external_conflicts(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+) -> list[dict[str, Any]]:
+    """Surface persistent external automation conflicts / tug-of-war from conflict_monitor."""
+    cm = getattr(coordinator, "conflict_monitor", None)
+    if cm is None or not hasattr(cm, "get_payload"):
+        return []
+    payload = cm.get_payload()
+    active = payload.get("active_warnings") or []
+    out: list[dict[str, Any]] = []
+    now_ts = now.timestamp()
+    for ev in active:
+        if not isinstance(ev, dict):
+            continue
+        kind = str(ev.get("kind") or "")
+        occ = int(ev.get("occurrences") or ev.get("count") or 1)
+        first_ts = float(ev.get("first_seen_ts") or ev.get("last_seen_ts") or now_ts)
+        age_min = max(0.0, (now_ts - first_ts) / 60.0)
+        is_persistent = (kind == "tug_of_war") or (occ >= 2) or (age_min >= 15.0)
+        if not is_persistent:
+            continue
+        eid = str(ev.get("entity_id") or ev.get("entity_label") or "unknown")
+        lbl = str(ev.get("entity_label") or eid)
+        summary = str(ev.get("summary") or f"External conflict detected on {lbl}.")
+        out.append(
+            {
+                "episode_id": f"conflict:{eid}",
+                "fingerprint": f"conflict:{eid}:{kind}",
+                "critical": False,
+                "title": f"External Conflict: {lbl}",
+                "detail": summary,
+            }
+        )
+    return out
+
+
+async def async_evaluate_health_alerts(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime | None = None,
+) -> dict[str, Any]:
+    """Evaluate the 4 debounced anomaly checks and dispatch coalesced episode push alerts."""
+    if not bool(
+        coordinator.config.get(CONF_ENABLE_HEALTH_ALERTS, DEFAULT_ENABLE_HEALTH_ALERTS)
+    ):
+        return {"sent": 0, "resolved": 0, "active": 0, "skipped": "disabled_in_config"}
+    if not bool(
+        coordinator.controls.get("health_alerts_enabled", DEFAULT_HEALTH_ALERTS_ENABLED)
+    ):
+        return {"sent": 0, "resolved": 0, "active": 0, "skipped": "muted"}
+
+    targets = resolve_health_notify_targets(coordinator)
+    if not targets:
+        return {"sent": 0, "resolved": 0, "active": 0, "skipped": "no_targets"}
+
+    now_local = _norm_now(now)
+    state = coordinator.storage.get_health_alerts_state()
+    active_eps: dict[str, dict[str, Any]] = state["active_episodes"]
+    dirty = False
+
+    prev_offline = state.get("offline_since_iso")
+    current_faults: dict[str, dict[str, Any]] = {}
+
+    f_off = _check_inverter_offline(coordinator, state, now_local)
+    if state.get("offline_since_iso") != prev_offline:
+        dirty = True
+    if f_off:
+        current_faults[f_off["episode_id"]] = f_off
+
+    f_ov = _check_overnight_miss(
+        coordinator, state, now_local, inverter_offline=bool(f_off)
+    )
+    if f_ov:
+        current_faults[f_ov["episode_id"]] = f_ov
+
+    f_pv = _check_clear_day_pv_drop(
+        coordinator, now_local, inverter_offline=bool(f_off)
+    )
+    if f_pv:
+        current_faults[f_pv["episode_id"]] = f_pv
+
+    for f_cf in _check_external_conflicts(coordinator, now_local):
+        current_faults[f_cf["episode_id"]] = f_cf
+
+    quiet = is_quiet_hours(now_local)
+    bypass_quiet_critical = bool(
+        coordinator.config.get(
+            CONF_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+            DEFAULT_HEALTH_ALERTS_BYPASS_QUIET_CRITICAL,
+        )
+    )
+
+    to_notify: list[dict[str, Any]] = []
+    for ep_id, fault in current_faults.items():
+        existing = active_eps.get(ep_id)
+        if existing is None:
+            active_eps[ep_id] = {
+                "fingerprint": fault["fingerprint"],
+                "title": fault["title"],
+                "detail": fault["detail"],
+                "critical": bool(fault["critical"]),
+                "first_seen": now_local.isoformat(),
+                "notified": False,
+            }
+            dirty = True
+            existing = active_eps[ep_id]
+        if not existing.get("notified"):
+            if (not quiet) or (fault["critical"] and bypass_quiet_critical):
+                to_notify.append(fault)
+
+    resolved_titles: list[str] = []
+    for ep_id in list(active_eps.keys()):
+        if ep_id in current_faults:
+            continue
+        if ep_id.startswith(("overnight_miss:", "pv_drop:")):
+            ep_date = ep_id.split(":", 1)[1]
+            if ep_date == now_local.strftime("%Y-%m-%d"):
+                continue
+            active_eps.pop(ep_id, None)
+            dirty = True
+            continue
+        ep_rec = active_eps.pop(ep_id, None)
+        dirty = True
+        if isinstance(ep_rec, dict) and ep_rec.get("notified"):
+            resolved_titles.append(str(ep_rec.get("title") or ep_id))
+
+    sent_alerts = 0
+    sent_resolved = 0
+
+    if to_notify:
+        if len(to_notify) == 1:
+            f0 = to_notify[0]
+            title = f"⚠️ GridIQ Health Alert: {f0['title']}"
+            body = f0["detail"]
+            tag = f"gridiq-health-{f0['episode_id']}"
+        else:
+            title = f"⚠️ GridIQ Health Alert ({len(to_notify)} issues)"
+            body = " • ".join(f"{f['title']}: {f['detail']}" for f in to_notify)
+            tag = "gridiq-health-summary"
+        delivered = await async_deliver_notification(
+            coordinator.hass,
+            targets,
+            title=title,
+            message=body,
+            tag=tag,
+            group=_HEALTH_GROUP,
+        )
+        if delivered > 0:
+            for f in to_notify:
+                if f["episode_id"] in active_eps:
+                    active_eps[f["episode_id"]]["notified"] = True
+                    active_eps[f["episode_id"]]["notified_at"] = now_local.isoformat()
+            dirty = True
+            sent_alerts = len(to_notify)
+
+    if resolved_titles and not quiet:
+        res_title = "✅ GridIQ Health Resolved"
+        res_body = f"Back to normal: {', '.join(resolved_titles)}."
+        res_tag = (
+            "gridiq-health-inverter_offline"
+            if len(resolved_titles) == 1 and "Offline" in resolved_titles[0]
+            else "gridiq-health-summary"
+        )
+        delivered = await async_deliver_notification(
+            coordinator.hass,
+            targets,
+            title=res_title,
+            message=res_body,
+            tag=res_tag,
+            group=_HEALTH_GROUP,
+        )
+        if delivered > 0:
+            sent_resolved = len(resolved_titles)
+
+    if dirty and hasattr(coordinator.storage, "async_save"):
+        await coordinator.storage.async_save()
+
+    return {
+        "sent": sent_alerts,
+        "resolved": sent_resolved,
+        "active": len(active_eps),
+        "quiet_hours": quiet,
+    }
+
+
+async def async_send_test_health_alert(
+    coordinator: GridIQCoordinator,
+) -> dict[str, Any]:
+    """Send an immediate test notification to verify Health Alert delivery."""
+    if not bool(
+        coordinator.config.get(CONF_ENABLE_HEALTH_ALERTS, DEFAULT_ENABLE_HEALTH_ALERTS)
+    ):
+        return {
+            "ok": False,
+            "delivered": 0,
+            "targets": [],
+            "message": "Proactive Health Alerts are turned off — enable them under Configure → Proactive Health Alerts and pick your device(s).",
+        }
+    targets = resolve_health_notify_targets(coordinator)
+    if not targets:
+        return {
+            "ok": False,
+            "delivered": 0,
+            "targets": [],
+            "message": "No Health Alert devices selected — choose your phone or HA Notifications Panel under Configure → Proactive Health Alerts.",
+        }
+    delivered = await async_deliver_notification(
+        coordinator.hass,
+        targets,
+        title="🩺 GridIQ Health Alerts Ready",
+        message="Proactive Health & Anomaly Push Alerts are active. You will only be notified once per genuine fault episode (quiet hours 22:30–07:00).",
+        tag="gridiq-health-test",
+        group=_HEALTH_GROUP,
+    )
+    return {
+        "ok": delivered > 0,
+        "delivered": delivered,
+        "targets": targets,
+        "message": (
+            f"Test health alert sent to {delivered} target(s)."
+            if delivered > 0
+            else "No matching Home Assistant notify service was available."
+        ),
+    }

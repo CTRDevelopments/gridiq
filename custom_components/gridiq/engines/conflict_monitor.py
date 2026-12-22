@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from ..const import (
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_EV_ACTIVATION_MODE_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CURRENT_LIMIT_ENTITY,
     CONF_EV_DISPLAY_CONTROL_SENSOR,
@@ -152,6 +153,7 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_EV_CHARGE_SWITCH_ENTITY, "ev", "EV Charge Switch", "bool", 0.0, 25.0, ""),
     (CONF_EV_CURRENT_LIMIT_ENTITY, "ev", "EV Current Limit", "number", 0.6, 25.0, "A"),
     (CONF_EV_MODE_ENTITY, "ev", "EV Charger Mode", "text", 0.0, 25.0, ""),
+    (CONF_EV_ACTIVATION_MODE_ENTITY, "ev", "EV Activation Mode", "text", 0.0, 35.0, ""),
     (CONF_EV_DISPLAY_CONTROL_SENSOR, "ev", "EVCS Display Lock", "bool", 0.0, 20.0, ""),
     # Heat Pump
     (CONF_HP_CLIMATE_ENTITY, "thermal", "Heat Pump Climate", "text", 0.0, 45.0, ""),

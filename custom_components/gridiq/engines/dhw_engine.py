@@ -12,7 +12,12 @@ from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DIVERTER_BOOST_ENTITY,
+    CONF_DIVERTER_BOOST_MINS,
+    CONF_DIVERTER_BOOST_TARGET,
     CONF_DIVERTER_POWER,
+    DEFAULT_DIVERTER_BOOST_MINS,
+    DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_HEATPUMP_MODEL,
 )
 from .heatpump_profiles import get_heatpump_profile
@@ -244,9 +249,34 @@ async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
-    """Trigger optional solar diverter immersion boost via the active adapter."""
+    """Trigger optional solar diverter immersion boost via the active adapter (blocked if shed by PhaseAssist)."""
+    from .smart_loads import is_entity_shed_by_phase_assist
+
+    div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+    if div_eid and is_entity_shed_by_phase_assist(coordinator, div_eid):
+        attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+        attrs["last_diverter_applied"] = False
+        attrs["last_diverter_summary"] = (
+            "Blocked diverter boost — currently shed by PhaseAssist Tier 1.5 overload protection."
+        )
+        coordinator.data["dhw_result_attrs"] = attrs
+        return
+
     adapter = resolve_heatpump_adapter(coordinator.config)
-    target = str(coordinator.controls.get("diverter_boost_target", "Heater 1"))
+    target = str(
+        coordinator.controls.get("diverter_boost_target")
+        or coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+        or DEFAULT_DIVERTER_BOOST_TARGET
+    )
+    mins = int(
+        round(
+            float(
+                coordinator.config.get(
+                    CONF_DIVERTER_BOOST_MINS, DEFAULT_DIVERTER_BOOST_MINS
+                )
+            )
+        )
+    )
 
     outcome = await adapter.async_execute_intent(
         coordinator.hass,
@@ -254,7 +284,8 @@ async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
         HeatPumpIntent(
             intent=HeatPumpIntentType.BOOST_DIVERTER,
             diverter_target=target,
-            reason=f"Triggered solar diverter boost ({target}).",
+            duration_mins=mins,
+            reason=f"Triggered solar diverter boost ({target}, {mins} min).",
         ),
     )
 

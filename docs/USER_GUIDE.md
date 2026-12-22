@@ -457,6 +457,16 @@ Restricted to Home Assistant administrators with strict input validation:
 
 ---
 
+### 12a. Proactive Health & Anomaly Push Alerts (`engines/health_alerts.py`)
+Extending GridIQ's Tier 2 Health Checks, **Proactive Health & Anomaly Push Alerts** run locally on every 5-minute cycle to catch silent hardware or forecast faults without cloud subscriptions:
+1. **Separate Opt-In Target Picker (`OFF` by default):** Open **Settings → Devices & Services → GridIQ → Configure → Proactive Health & Anomaly Push Alerts**, turn it ON, submit, and pick only the phone(s), HA Notify entities, or HA Notifications Panel that should receive fault alerts *(completely separate from household Grid Flexibility Free Electricity reminders)*. Use `switch.gridiq_health_alerts` to mute/unmute quickly, or click **Test Health Alert** inside **Controls → System Actions → Health Check & Debug Bundle**.
+2. **4 Debounced Checks with Anti-Spam & UK Weather Guards:**
+   * **Inverter / Core Telemetry Offline (`> 30 min` default):** Continuous unavailable debounce prevents alerts during brief HA restarts or Modbus reconnects.
+   * **Overnight Charge Missed Target (`> 15%` default):** Evaluated after off-peak ends (10–150 min window so `05:30` IOG misses held during quiet hours deliver cleanly at `07:00`); automatically suppressed in Shadow Mode, Stop/Manual mode, Timed Plan Overrides, EV-only priority, or when inverter telemetry is already offline.
+   * **Clear-Day PV Output Drop (`> 35%` default):** Checks ≥ 2 completed peak daylight hours against damped Solcast (requiring ≥ `1.5 kWh` expected yield and clear-sky confidence `p10/p50 ≥ 0.70`), and automatically suppresses during solar clipping, negative-price pauses, or PV-Safe Hold.
+   * **External Automation Conflicts:** Escalates persistent tug-of-war or unresolved conflicts from `conflict_monitor.py`.
+3. **Coalesced Episode Alerts & Quiet Hours:** Fires **once per fault episode** (combining simultaneous issues into one push), respects **`22:30–07:00` quiet hours** (with an opt-in bypass for critical inverter-offline faults), and sends a single calm **Resolved** update using the same Companion App `tag`.
+
 ### 12b. Read-Only Home Assistant Assist & MCP AI Assistant Integration (`llm_api.py`)
 GridIQ can expose **five strictly read-only explanation tools** to Home Assistant's built-in LLM API — working with local Assist agents (e.g., Ollama), Gemini/Claude/OpenAI conversation agents, and Home Assistant's built-in **Model Context Protocol (`mcp_server`)** integration with **no API keys inside GridIQ** and **no hardware write capability**.
 

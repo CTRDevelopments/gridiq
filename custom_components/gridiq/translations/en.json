@@ -347,7 +347,8 @@
           "ev2_refresh_entity": "Vehicle 2 Refresh / Poll Button (Optional)",
           "ev2_max_amps": "Vehicle 2 Max AC Charge Current (A)",
           "ev2_plugged_states": "Vehicle 2 Custom Plugged-In States (Optional CSV)",
-          "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)"
+          "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
+          "ev_activation_mode_entity": "Hypervolt Activation Mode (select — Plug and Charge / Schedule)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",
@@ -367,7 +368,8 @@
           "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
-          "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged."
+          "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
+          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'."
         }
       }
     }
@@ -390,7 +392,8 @@
           "ev": "EV Charging & Vehicles",
           "save_and_close": "Save all changes & close",
           "smart_loads": "PhaseAssist Smart Loads (Shed & Dump)",
-          "ai_assist": "AI Assistant / Assist & MCP (Read-Only)"
+          "ai_assist": "AI Assistant / Assist & MCP (Read-Only)",
+          "health_alerts": "Proactive Health & Anomaly Push Alerts"
         }
       },
       "section_saved": {
@@ -699,7 +702,8 @@
           "ev2_refresh_entity": "Vehicle 2 Refresh / Poll Button (Optional)",
           "ev2_max_amps": "Vehicle 2 Max AC Charge Current (A)",
           "ev2_plugged_states": "Vehicle 2 Custom Plugged-In States (Optional CSV)",
-          "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)"
+          "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
+          "ev_activation_mode_entity": "Hypervolt Activation Mode (select — Plug and Charge / Schedule)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",
@@ -719,7 +723,8 @@
           "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
-          "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged."
+          "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
+          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'."
         }
       },
       "smart_loads": {
@@ -727,21 +732,21 @@
         "description": "Map 1–3 optional controllable switches (immersion heater, hot tub, workshop heater, dehumidifier). Tier 1.5 sheds loads on overloaded phases before EV throttling. Dump mode automatically uses live/learned inverter & battery RTE + wear math to fire only on plunge prices, Free Energy, clipped solar, or full-battery surplus below your stored-energy replacement cost.",
         "data": {
           "smart_load1_name": "Load 1 — Friendly Name",
-          "smart_load1_switch": "Load 1 — Switch Entity (Leave Blank to Disable)",
+          "smart_load1_switch": "Load 1 — Switch or Diverter Select Entity (Leave Blank to Disable)",
           "smart_load1_power_kw": "Load 1 — Nominal Power (kW)",
           "smart_load1_power_entity": "Load 1 — Live Power Sensor (Optional)",
           "smart_load1_phase": "Load 1 — Supply Phase",
           "smart_load1_role": "Load 1 — Coordination Role",
           "smart_load1_priority": "Load 1 — Priority",
           "smart_load2_name": "Load 2 — Friendly Name",
-          "smart_load2_switch": "Load 2 — Switch Entity (Leave Blank to Disable)",
+          "smart_load2_switch": "Load 2 — Switch or Diverter Select Entity (Leave Blank to Disable)",
           "smart_load2_power_kw": "Load 2 — Nominal Power (kW)",
           "smart_load2_power_entity": "Load 2 — Live Power Sensor (Optional)",
           "smart_load2_phase": "Load 2 — Supply Phase",
           "smart_load2_role": "Load 2 — Coordination Role",
           "smart_load2_priority": "Load 2 — Priority",
           "smart_load3_name": "Load 3 — Friendly Name",
-          "smart_load3_switch": "Load 3 — Switch Entity (Leave Blank to Disable)",
+          "smart_load3_switch": "Load 3 — Switch or Diverter Select Entity (Leave Blank to Disable)",
           "smart_load3_power_kw": "Load 3 — Nominal Power (kW)",
           "smart_load3_power_entity": "Load 3 — Live Power Sensor (Optional)",
           "smart_load3_phase": "Load 3 — Supply Phase",
@@ -749,9 +754,9 @@
           "smart_load3_priority": "Load 3 — Priority"
         },
         "data_description": {
-          "smart_load1_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed.",
-          "smart_load2_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed.",
-          "smart_load3_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed."
+          "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding.",
+          "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding.",
+          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding."
         }
       },
       "ai_assist": {
@@ -762,6 +767,26 @@
         },
         "data_description": {
           "enable_llm_api": "Off by default. After enabling and saving, go to Settings → Voice assistants (for Assist) or Settings → System → AI → Model Context Protocol (for Claude / ChatGPT) and explicitly tick 'GridIQ (Read-Only)' to grant access."
+        }
+      },
+      "health_alerts": {
+        "title": "Proactive Health & Anomaly Push Alerts",
+        "description": "Opt-in local anomaly alerts extending GridIQ's Tier 2 Health Checks with a separate notification target list from Grid Flexibility reminders. Fires once per fault episode (coalescing simultaneous faults) and respects 22:30–07:00 quiet hours.",
+        "data": {
+          "enable_health_alerts": "Enable Proactive Health & Anomaly Push Alerts",
+          "health_notify_targets": "Health Alert Target Device(s) (Separate from Flexibility Alerts)",
+          "health_alerts_bypass_quiet_critical": "Bypass Quiet Hours for Inverter Offline Alerts",
+          "health_offline_min": "Inverter / Telemetry Offline Debounce (min)",
+          "health_overnight_miss_pct": "Overnight Charge Missed Target Threshold (%)",
+          "health_pv_drop_pct": "Clear-Day PV Drop Threshold vs Damped Solcast (%)"
+        },
+        "data_description": {
+          "enable_health_alerts": "OFF by default. Turn ON and click Submit to choose target phones, HA Notify entities, or the built-in Notifications Panel.",
+          "health_notify_targets": "Pick only the device(s) that should receive system fault alerts (e.g. only your phone, separate from household Free Electricity reminders).",
+          "health_alerts_bypass_quiet_critical": "When OFF (default), all alerts hold until 07:00 during 22:30–07:00 quiet hours. Turn ON to wake immediately if inverter telemetry drops offline past debounce.",
+          "health_offline_min": "Continuous unavailable duration before alerting (default 30 min — ignores brief HA restarts & Modbus reconnects).",
+          "health_overnight_miss_pct": "Alert once after off-peak ends if battery SoC finished more than this % short of target (suppressed in Shadow Mode, Stop, Override, or Offline).",
+          "health_pv_drop_pct": "Alert if clear-day PV output across >=2 completed daylight hours drops more than this % below damped Solcast (suppressed on cloudy forecasts, clipping, or PV-Safe Hold)."
         }
       }
     }

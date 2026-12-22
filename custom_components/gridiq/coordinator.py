@@ -57,10 +57,13 @@ from .const import (
     CONF_AXLE_EVENT_ENTITY,
     CONF_ENABLE_AXLE_VPP,
     CONF_ENABLE_FLEX_NOTIFICATIONS,
+    CONF_ENABLE_HEALTH_ALERTS,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_OCTOPLUS_POINTS_ENTITY,
     CONF_POWER_DOWN_CALENDAR,
     DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+    DEFAULT_ENABLE_HEALTH_ALERTS,
+    DEFAULT_HEALTH_ALERTS_ENABLED,
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_FLEX_EXPORT_BONUS_P,
@@ -394,6 +397,11 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.storage.get_persisted_control("flex_event_notifications")
                 if self.storage.has_persisted_control("flex_event_notifications")
                 else DEFAULT_FLEX_EVENT_NOTIFICATIONS
+            ),
+            "health_alerts_enabled": bool(
+                self.storage.get_persisted_control("health_alerts_enabled")
+                if self.storage.has_persisted_control("health_alerts_enabled")
+                else DEFAULT_HEALTH_ALERTS_ENABLED
             ),
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
@@ -760,6 +768,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.config.get(
                 CONF_ENABLE_FLEX_NOTIFICATIONS,
                 DEFAULT_ENABLE_FLEX_NOTIFICATIONS,
+            )
+        )
+
+    @property
+    def health_alerts_configured(self) -> bool:
+        """Return True only when Proactive Health & Anomaly Push Alerts are enabled in config."""
+        return bool(
+            self.config.get(
+                CONF_ENABLE_HEALTH_ALERTS,
+                DEFAULT_ENABLE_HEALTH_ALERTS,
             )
         )
 
@@ -2193,6 +2211,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.flexibility_enabled:
             from .engines.flexibility import async_dispatch_flexibility_notifications
             await async_dispatch_flexibility_notifications(self)
+        if self.health_alerts_configured:
+            from .engines.health_alerts import async_evaluate_health_alerts
+            await async_evaluate_health_alerts(self)
         self.async_set_updated_data(self.data)
 
     async def _async_midnight_cycle(self) -> None:

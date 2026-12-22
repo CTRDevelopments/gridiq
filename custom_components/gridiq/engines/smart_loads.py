@@ -60,6 +60,8 @@ from ..const import (
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_INVERTER_EFF,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    CONF_DIVERTER_BOOST_TARGET,
+    DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_ROUND_TRIP_EFF,
     SMART_LOAD_CLIPPED_MARGIN_KW,
@@ -220,11 +222,22 @@ def compute_dump_breakeven_export_p(coordinator: GridIQCoordinator) -> dict[str,
     }
 
 
+_SELECT_OFF_OPTIONS: tuple[str, ...] = ("stopped", "stop", "off", "paused", "disabled")
+_SELECT_ON_OPTIONS: tuple[str, ...] = ("normal", "on", "active", "auto", "running", "enabled")
+
+
 def _read_switch_on(coordinator: GridIQCoordinator, entity_id: str) -> bool | None:
     st = coordinator.hass.states.get(entity_id)
-    if st is None or str(st.state).strip().lower() in ("unknown", "unavailable", "none", ""):
+    if st is None:
         return None
-    return str(st.state).strip().lower() == "on"
+    raw = str(st.state).strip().lower()
+    if raw in ("unknown", "unavailable", "none", ""):
+        return None
+    if entity_id.startswith("select."):
+        if raw in _SELECT_OFF_OPTIONS:
+            return False
+        return True
+    return raw == "on"
 
 
 def _read_load_power_kw(coordinator: GridIQCoordinator, slot: SmartLoadSlot) -> float:
@@ -244,6 +257,51 @@ def _read_load_power_kw(coordinator: GridIQCoordinator, slot: SmartLoadSlot) -> 
 
 async def _async_call_switch(coordinator: GridIQCoordinator, entity_id: str, turn_on: bool) -> bool:
     domain = entity_id.split(".", 1)[0]
+    if domain == "select":
+        if not coordinator.hass.services.has_service("select", "select_option"):
+            return False
+        st = coordinator.hass.states.get(entity_id)
+        opts = [str(o) for o in ((st.attributes or {}).get("options") or [])] if st else []
+        prefs = _SELECT_ON_OPTIONS if turn_on else _SELECT_OFF_OPTIONS
+        chosen = None
+        for want in prefs:
+            match = next((o for o in opts if o.strip().lower() == want), None)
+            if match is not None:
+                chosen = match
+                break
+        if chosen is None:
+            chosen = "Normal" if turn_on else "Stopped"
+        try:
+            if (
+                not turn_on
+                and "eddi" in entity_id.lower()
+                and coordinator.hass.services.has_service("myenergi", "myenergi_eddi_boost")
+            ):
+                target_h = str(
+                    coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+                    or DEFAULT_DIVERTER_BOOST_TARGET
+                ).strip()
+                try:
+                    await coordinator.hass.services.async_call(
+                        "myenergi",
+                        "myenergi_eddi_boost",
+                        {"entity_id": entity_id, "target": target_h, "time": 0},
+                        blocking=True,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("GridIQ Smart Loads Eddi boost-cancel before shed failed: %s", err)
+
+            await coordinator.hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": entity_id, "option": chosen},
+                blocking=True,
+            )
+            return True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ Smart Loads failed select_option(%s -> %s): %s", entity_id, chosen, err)
+            return False
+
     svc_dom = "input_boolean" if domain == "input_boolean" else "switch"
     svc = "turn_on" if turn_on else "turn_off"
     if not coordinator.hass.services.has_service(svc_dom, svc):
@@ -256,6 +314,23 @@ async def _async_call_switch(coordinator: GridIQCoordinator, entity_id: str, tur
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("GridIQ Smart Loads failed %s.%s on %s: %s", svc_dom, svc, entity_id, err)
         return False
+
+
+def is_entity_shed_by_phase_assist(
+    coordinator: GridIQCoordinator, entity_id: str | None
+) -> bool:
+    """Return True if `entity_id` is currently held shed under PhaseAssist Tier 1.5."""
+    eid = str(entity_id or "").strip()
+    if not eid:
+        return False
+    rt = _get_runtime(coordinator)
+    owned_shed = rt.get("owned_shed") or {}
+    if not owned_shed:
+        return False
+    for slot in get_configured_smart_loads(coordinator.config):
+        if slot.switch_entity == eid and slot.slot_id in owned_shed:
+            return True
+    return False
 
 
 def _slot_matches_phases(slot: SmartLoadSlot, overloaded_phases: set[str]) -> bool:

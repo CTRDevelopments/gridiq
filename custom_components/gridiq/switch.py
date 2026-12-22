@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import (
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
+    DEFAULT_HEALTH_ALERTS_ENABLED,
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_PHASE_ASSIST_ALERTS,
     DEFAULT_BATTERY_PREHEAT_ENABLED,
@@ -47,6 +48,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_octopus: bool = False
     requires_flexibility: bool = False
     requires_flex_notifications: bool = False
+    requires_health_alerts: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -180,6 +182,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         requires_flexibility=True,
         requires_flex_notifications=True,
     ),
+    GridIQSwitchDescription(
+        key="health_alerts",
+        name="Proactive Health Alerts",
+        icon="mdi:heart-pulse",
+        control_key="health_alerts_enabled",
+        default_on=DEFAULT_HEALTH_ALERTS_ENABLED,
+        requires_health_alerts=True,
+    ),
     # Conditional EV Charging Switches
     GridIQSwitchDescription(
         key="ev_automation_enable",
@@ -269,6 +279,7 @@ def active_switch_descriptions(
         and (not desc.requires_octopus or coordinator.is_octopus_tariff)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
+        and (not desc.requires_health_alerts or coordinator.health_alerts_configured)
     )
 
 

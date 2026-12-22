@@ -35,6 +35,13 @@ from ..const import (
     OCTOPOINTS_PER_GBP,
 )
 from .helpers import parse_local_naive
+from .notifications import (
+    async_deliver_notification,
+    discover_notify_target_options,
+    is_quiet_hours,
+    list_mobile_app_notify_services,
+    resolve_notify_targets,
+)
 
 if TYPE_CHECKING:
     from ..coordinator import GridIQCoordinator
@@ -1637,104 +1644,22 @@ def _get_notify_lead_min(coordinator: GridIQCoordinator) -> int:
     return max(5, min(120, raw))
 
 
-def _list_mobile_app_notify_services(hass: Any) -> list[str]:
-    """Return sorted list of registered `notify.mobile_app_*` service names."""
-    services_obj = getattr(hass, "services", None)
-    if services_obj is None:
-        return []
-    out: list[str] = []
-    if hasattr(services_obj, "async_services"):
-        try:
-            notify_map = services_obj.async_services().get("notify") or {}
-            for svc_name in sorted(notify_map.keys()):
-                if str(svc_name).startswith("mobile_app_"):
-                    out.append(f"notify.{svc_name}")
-        except Exception:  # pragma: no cover
-            pass
-    return out
-
-
-def discover_notify_target_options(hass: Any | None) -> list[dict[str, str]]:
-    """Build SelectSelector dropdown options listing individual phones/tablets first, then HA Panel & All."""
-    options: list[dict[str, str]] = []
-    seen: set[str] = set()
-
-    if hass is not None:
-        for full_svc in _list_mobile_app_notify_services(hass):
-            if full_svc in seen:
-                continue
-            seen.add(full_svc)
-            pretty = full_svc.replace("notify.mobile_app_", "").replace("_", " ").strip().title()
-            options.append({"value": full_svc, "label": f"Mobile App: {pretty} ({full_svc})"})
-
-        states_obj = getattr(hass, "states", None)
-        if states_obj is not None and hasattr(states_obj, "async_all"):
-            try:
-                for st in sorted(states_obj.async_all("notify"), key=lambda s: s.entity_id):
-                    val = f"entity:{st.entity_id}"
-                    if val in seen:
-                        continue
-                    seen.add(val)
-                    fname = str(st.attributes.get("friendly_name") or st.name or st.entity_id)
-                    options.append({"value": val, "label": f"Notify Entity: {fname} ({st.entity_id})"})
-            except Exception:  # pragma: no cover
-                pass
-
-    options.append(
-        {
-            "value": FLEX_NOTIFY_PERSISTENT,
-            "label": "Home Assistant Notifications Panel (No Mobile App Needed)",
-        }
-    )
-    options.append(
-        {
-            "value": FLEX_NOTIFY_ALL_MOBILE_APPS,
-            "label": "All Companion App Mobile Devices (Auto-Detect + HA Panel Fallback)",
-        }
-    )
-    return options
+_list_mobile_app_notify_services = list_mobile_app_notify_services
+_is_quiet_hours = is_quiet_hours
 
 
 def resolve_flex_notify_targets(coordinator: GridIQCoordinator) -> list[str]:
-    """Resolve explicitly selected notification targets; returns [] when disabled or unselected."""
-    if not bool(
+    """Resolve explicitly selected flexibility notification targets; returns [] when disabled or unselected."""
+    enabled = bool(
         coordinator.config.get(
             CONF_ENABLE_FLEX_NOTIFICATIONS, DEFAULT_ENABLE_FLEX_NOTIFICATIONS
         )
-    ):
-        return []
-
-    raw = coordinator.config.get(CONF_FLEX_NOTIFY_TARGETS)
-    if isinstance(raw, str):
-        configured = [raw] if raw.strip() else []
-    elif isinstance(raw, (list, tuple, set)):
-        configured = [str(x).strip() for x in raw if str(x).strip()]
-    else:
-        configured = []
-
-    if not configured:
-        return []
-
-    resolved: list[str] = []
-    for tok in configured:
-        if tok == FLEX_NOTIFY_ALL_MOBILE_APPS:
-            mobiles = _list_mobile_app_notify_services(coordinator.hass)
-            if mobiles:
-                for m in mobiles:
-                    if m not in resolved:
-                        resolved.append(m)
-            elif FLEX_NOTIFY_PERSISTENT not in resolved:
-                resolved.append(FLEX_NOTIFY_PERSISTENT)
-        elif tok not in resolved:
-            resolved.append(tok)
-
-    return resolved
-
-
-def _is_quiet_hours(now: datetime.datetime) -> bool:
-    """Return True during overnight quiet hours (22:30-06:59 local time)."""
-    mins = now.hour * 60 + now.minute
-    return mins >= (22 * 60 + 30) or mins < (7 * 60)
+    )
+    return resolve_notify_targets(
+        coordinator.hass,
+        coordinator.config.get(CONF_FLEX_NOTIFY_TARGETS),
+        enabled=enabled,
+    )
 
 
 def _format_day_word(start: datetime.datetime, now: datetime.datetime) -> str:
@@ -1812,61 +1737,15 @@ async def _async_deliver_notification(
     message: str,
     tag: str,
 ) -> int:
-    """Deliver notification to Companion App services, HA 2026.5+ notify entities, or Persistent Panel."""
-    delivered = 0
-    for target in targets:
-        try:
-            if target == FLEX_NOTIFY_PERSISTENT:
-                if hass.services.has_service("persistent_notification", "create"):
-                    await hass.services.async_call(
-                        "persistent_notification",
-                        "create",
-                        {
-                            "title": title,
-                            "message": message,
-                            "notification_id": tag,
-                        },
-                        blocking=False,
-                    )
-                    delivered += 1
-            elif target.startswith("entity:notify."):
-                eid = target.split(":", 1)[1]
-                if hass.services.has_service("notify", "send_message"):
-                    await hass.services.async_call(
-                        "notify",
-                        "send_message",
-                        {
-                            "entity_id": eid,
-                            "title": title,
-                            "message": message,
-                        },
-                        blocking=False,
-                    )
-                    delivered += 1
-            elif target.startswith("notify."):
-                svc_name = target.split(".", 1)[1]
-                if hass.services.has_service("notify", svc_name):
-                    payload: dict[str, Any] = {
-                        "title": title,
-                        "message": message,
-                    }
-                    if svc_name.startswith("mobile_app_"):
-                        payload["data"] = {
-                            "tag": tag,
-                            "group": "gridiq-flex-events",
-                            "url": "/lovelace/0",
-                            "clickAction": "/lovelace/0",
-                        }
-                    await hass.services.async_call(
-                        "notify",
-                        svc_name,
-                        payload,
-                        blocking=False,
-                    )
-                    delivered += 1
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("GridIQ failed sending flexibility alert to %s: %s", target, err)
-    return delivered
+    """Deliver flexibility reminder via shared notification helper."""
+    return await async_deliver_notification(
+        hass,
+        targets,
+        title=title,
+        message=message,
+        tag=tag,
+        group="gridiq-flex-events",
+    )
 
 
 async def async_dispatch_flexibility_notifications(
