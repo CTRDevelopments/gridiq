@@ -87,7 +87,7 @@ from ..const import (
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
 from .helpers import get_offpeak_windows, normalize_hhmm
-from .decision_timeline import record_ev_transition
+from .decision_timeline import record_decision_event, record_ev_transition
 from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
 from .inverter_adapter import (
     async_execute_charger_intent,
@@ -112,6 +112,9 @@ _PLUGIN_HANDSHAKE_WAKE_TIMEOUT_S = 20.0
 _PLUGIN_HANDSHAKE_HOLD_S = 5.0
 _PLUGIN_HANDSHAKE_POWER_KW = 0.30
 _PLUGIN_HANDSHAKE_GRACE_S = 10.0
+_PLUGIN_HANDSHAKE_MAX_ATTEMPTS = 2
+_PLUGIN_HANDSHAKE_RETRY_NO_POWER_S = 120.0  # 2 min retry if car stayed asleep (<0.3 kW)
+_PLUGIN_HANDSHAKE_RETRY_NO_SLOTS_S = 300.0  # 5 min retry if power confirmed but no upcoming dispatches (covers 3m BottlecapDave poll)
 
 
 def _is_in_offpeak_window(coordinator: GridIQCoordinator, now_local: datetime) -> bool:
@@ -178,6 +181,11 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "plugin_handshake_result": "idle",
             "plugin_handshake_skip_reason": "",
             "plugin_handshake_skip_logged": False,
+            "plugin_handshake_attempts": 0,
+            "plugin_handshake_vehicle_id": None,
+            "plugin_handshake_completed_mono": None,
+            "plugin_handshake_last_power_confirmed": False,
+            "last_detected_vehicle_id": None,
         }
         coordinator._ev_runtime = rt  # type: ignore[attr-defined]
     return rt
@@ -401,9 +409,57 @@ def _parse_supplier_dispatches(
                 )
         return out
 
-    planned = _clean_slots(attrs.get("planned_dispatches"))
-    completed = _clean_slots(attrs.get("completed_dispatches"))
+    planned = _clean_slots(attrs.get("planned_dispatches") or attrs.get("plannedDispatches"))
+    completed = _clean_slots(attrs.get("completed_dispatches") or attrs.get("completedDispatches"))
     return True, slot_active, planned, completed
+
+
+def _count_upcoming_supplier_dispatches(
+    coordinator: GridIQCoordinator,
+    planned_dispatches: list[dict[str, Any]],
+    now_local: datetime,
+) -> int:
+    """Count upcoming supplier smart-charging slots across both today and tomorrow.
+
+    BottlecapDave's Octopus Energy `intelligent_dispatching` sensor populates `planned_dispatches`
+    (and `next_start`/`next_end`) with all upcoming Octopus-allocated dispatches regardless of
+    midnight rollover. Any slot ending in the future (today or tomorrow) counts as scheduled so
+    GridIQ will NOT fire a duplicate handshake retry when Octopus allocated tomorrow's slots.
+    """
+    now_utc = dt_util.as_utc(now_local)
+    upcoming = 0
+    for slot in planned_dispatches:
+        end_raw = slot.get("end")
+        if not end_raw:
+            continue
+        end_dt = dt_util.parse_datetime(str(end_raw))
+        if end_dt is None:
+            # Conservatively treat unparseable planned slot as upcoming to prevent duplicate pulsing
+            upcoming += 1
+            continue
+        if end_dt.tzinfo is None:
+            end_dt = end_dt.replace(tzinfo=now_local.tzinfo)
+        if dt_util.as_utc(end_dt) > now_utc:
+            upcoming += 1
+
+    if upcoming > 0:
+        return upcoming
+
+    # Secondary check: BottlecapDave also exposes next_start / next_end attributes
+    eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
+    st = coordinator.hass.states.get(eid) if eid else None
+    attrs = (st.attributes or {}) if st is not None else {}
+    for key in ("next_end", "next_start"):
+        raw_ts = attrs.get(key)
+        if not raw_ts:
+            continue
+        ts_dt = dt_util.parse_datetime(str(raw_ts))
+        if ts_dt is not None:
+            if ts_dt.tzinfo is None:
+                ts_dt = ts_dt.replace(tzinfo=now_local.tzinfo)
+            if dt_util.as_utc(ts_dt) > now_utc:
+                return 1
+    return 0
 
 
 def _current_midday_window_id(now_local: datetime) -> str:
@@ -623,7 +679,9 @@ async def async_run_plugin_handshake(
             _LOGGER.warning("GridIQ EV: plug-in handshake restore error: %s", restore_err)
 
         rt["plugin_handshake_in_progress"] = False
-        rt["plugin_handshake_grace_until"] = time.monotonic() + _PLUGIN_HANDSHAKE_GRACE_S
+        rt["plugin_handshake_last_power_confirmed"] = bool(power_confirmed)
+        rt["plugin_handshake_completed_mono"] = time.monotonic()
+        rt["plugin_handshake_grace_until"] = rt["plugin_handshake_completed_mono"] + _PLUGIN_HANDSHAKE_GRACE_S
         rt["plugin_handshake_task"] = None
         if hasattr(coordinator, "_ev_last_power_active"):
             coordinator._ev_last_power_active = False
@@ -715,6 +773,11 @@ async def async_run_ev_controller(
         rt["plugin_handshake_result"] = "pending"
         rt["plugin_handshake_skip_reason"] = ""
         rt["plugin_handshake_skip_logged"] = False
+        rt["plugin_handshake_attempts"] = 0
+        rt["plugin_handshake_vehicle_id"] = None
+        rt["plugin_handshake_completed_mono"] = None
+        rt["plugin_handshake_last_power_confirmed"] = False
+        rt["last_detected_vehicle_id"] = None
         rt["session_kwh"] = 0.0
         rt["session_solar_kwh"] = 0.0
         rt["session_cost_gbp"] = 0.0
@@ -731,6 +794,11 @@ async def async_run_ev_controller(
             rt["plugin_handshake_result"] = "idle"
             rt["plugin_handshake_skip_reason"] = ""
             rt["plugin_handshake_skip_logged"] = False
+            rt["plugin_handshake_attempts"] = 0
+            rt["plugin_handshake_vehicle_id"] = None
+            rt["plugin_handshake_completed_mono"] = None
+            rt["plugin_handshake_last_power_confirmed"] = False
+            rt["last_detected_vehicle_id"] = None
             rt["solar_active"] = False
             hs_task = rt.get("plugin_handshake_task")
             if hs_task is not None and not hs_task.done():
@@ -1118,7 +1186,65 @@ async def async_run_ev_controller(
             target_amps = max(charger_min_amps, phase_guard_max_amps)
             throttled_by_phase_guard = True
 
-    # 6B. Handshake-Safe Islanded EV Interlock & One-Shot 8s Low-Power Plug-In Handshake
+    # 6B. Handshake-Safe Islanded EV Interlock, Vehicle-Swap Reset & Bounded Handshake Retry
+    upcoming_planned_count = _count_upcoming_supplier_dispatches(
+        coordinator, planned_dispatches, now_local
+    )
+    curr_veh_id = detected_veh["id"] if detected_veh else None
+    prev_veh_id = rt.get("last_detected_vehicle_id")
+    prev_hs_veh_id = rt.get("plugin_handshake_vehicle_id")
+
+    # Handle rapid vehicle swap (e.g. non-IOG EV -> Tesla) where charger never reported Disconnected:
+    # reset handshake state immediately so the newly connected supplier-smart EV gets Pulse #1.
+    vehicle_swapped_to_supplier = bool(
+        charger_connected
+        and is_supplier_managed_veh
+        and curr_veh_id is not None
+        and not rt.get("plugin_handshake_in_progress")
+        and (
+            (prev_veh_id is not None and prev_veh_id != curr_veh_id)
+            or (prev_hs_veh_id is not None and prev_hs_veh_id != curr_veh_id)
+        )
+    )
+    if vehicle_swapped_to_supplier:
+        _LOGGER.info(
+            "GridIQ EV: vehicle swap detected (%s -> %s); resetting plug-in handshake state for supplier-smart EV",
+            prev_veh_id or prev_hs_veh_id,
+            curr_veh_id,
+        )
+        rt["connected_since_mono"] = now_mono
+        rt["plugin_handshake_done"] = False
+        rt["plugin_handshake_result"] = "pending_swap"
+        rt["plugin_handshake_skip_reason"] = ""
+        rt["plugin_handshake_skip_logged"] = False
+        rt["plugin_handshake_attempts"] = 0
+        rt["plugin_handshake_vehicle_id"] = None
+        rt["plugin_handshake_completed_mono"] = None
+        rt["plugin_handshake_last_power_confirmed"] = False
+        record_decision_event(
+            coordinator,
+            category="ev",
+            title=f"EV Swapped to {detected_veh['name']} — Re-arming Handshake",
+            detail=(
+                f"Detected switch from {prev_veh_id or prev_hs_veh_id} to supplier-smart vehicle "
+                f"{detected_veh['name']} without an observed unplug — triggering fresh plug-in handshake."
+            ),
+            severity="info",
+            telemetry={"prev_vehicle": prev_veh_id or prev_hs_veh_id, "vehicle": curr_veh_id},
+        )
+    elif (
+        charger_connected
+        and curr_veh_id is not None
+        and rt.get("plugin_handshake_done")
+        and prev_hs_veh_id is None
+        and prev_veh_id is None
+    ):
+        # Bind an early unidentified plug-in handshake to the first vehicle identified in this session
+        rt["plugin_handshake_vehicle_id"] = curr_veh_id
+
+    if charger_connected and curr_veh_id is not None:
+        rt["last_detected_vehicle_id"] = curr_veh_id
+
     has_home_supplier_smart_ev = any(
         v.get("control") == EV_CONTROL_SUPPLIER_SMART and v.get("home") is not False
         for v in vehicles
@@ -1127,10 +1253,52 @@ async def async_run_ev_controller(
     supplier_handshake_candidate = bool(
         is_supplier_managed_veh or (detected_veh is None and has_home_supplier_smart_ev)
     )
+
+    # Bounded Failsafe Retry (max 2 pulses per vehicle session):
+    # - 2 min retry if Pulse #1 timed out without drawing >=0.3 kW (car stayed asleep)
+    # - 5 min retry if Pulse #1 drew power, confirmed supplier-smart EV is plugged in,
+    #   and BottlecapDave / supplier sensor still reports ZERO upcoming dispatches (today OR tomorrow)
+    hs_attempts = int(rt.get("plugin_handshake_attempts") or 0)
+    raw_completed_mono = rt.get("plugin_handshake_completed_mono")
+    hs_power_ok = bool(rt.get("plugin_handshake_last_power_confirmed", False))
+    hs_retry_wait_s = (
+        _PLUGIN_HANDSHAKE_RETRY_NO_SLOTS_S
+        if hs_power_ok
+        else _PLUGIN_HANDSHAKE_RETRY_NO_POWER_S
+    )
+    if raw_completed_mono is not None:
+        hs_anchor_mono: float | None = float(raw_completed_mono)
+    elif float(rt.get("connected_since_mono") or 0.0) > 0:
+        hs_anchor_mono = float(rt.get("connected_since_mono") or 0.0)
+    else:
+        hs_anchor_mono = None
+    since_last_hs_s = max(0.0, now_mono - hs_anchor_mono) if hs_anchor_mono is not None else 0.0
+    veh_actually_full = bool(veh_soc is not None and veh_soc >= 99.0 and hs_power_ok)
+
+    handshake_retry_due = bool(
+        charger_connected
+        and is_supplier_managed_veh
+        and has_slot_sensor
+        and not sensor_slot_active
+        and upcoming_planned_count == 0
+        and not in_offpeak
+        and not veh_actually_full
+        and rt.get("plugin_handshake_done")
+        and not rt.get("plugin_handshake_in_progress")
+        and hs_attempts < _PLUGIN_HANDSHAKE_MAX_ATTEMPTS
+        and hs_anchor_mono is not None
+        and since_last_hs_s >= hs_retry_wait_s
+    )
+
     # Note: Do NOT block supplier-smart handshakes on GridIQ local `soc_reached` — Octopus/supplier
     # manages the true target SoC and sleeping vehicle SoC sensors are often stale on plug-in.
     hs_skip_reason = ""
-    if charger_connected and supplier_handshake_candidate and not rt["plugin_handshake_done"] and not rt["plugin_handshake_in_progress"]:
+    if (
+        charger_connected
+        and supplier_handshake_candidate
+        and (not rt["plugin_handshake_done"] or handshake_retry_due)
+        and not rt["plugin_handshake_in_progress"]
+    ):
         if not ev_auto_enabled:
             hs_skip_reason = "EV Automation is OFF"
         elif ev_backend in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME):
@@ -1156,6 +1324,23 @@ async def async_run_ev_controller(
         and (phase_guard_max_amps is None or phase_guard_max_amps >= charger_min_amps)
         and supplier_handshake_candidate
     )
+    # Skip initial pulse if BottlecapDave already sees upcoming dispatches (today or tomorrow)
+    if (
+        handshake_eligible
+        and not rt["plugin_handshake_done"]
+        and not vehicle_swapped_to_supplier
+        and upcoming_planned_count > 0
+    ):
+        handshake_eligible = False
+        rt["plugin_handshake_done"] = True
+        rt["plugin_handshake_result"] = f"skipped_existing_dispatches ({upcoming_planned_count})"
+        rt["plugin_handshake_vehicle_id"] = curr_veh_id
+
+    want_handshake_now = bool(
+        handshake_eligible
+        and (not rt["plugin_handshake_done"] or handshake_retry_due)
+        and not rt["plugin_handshake_in_progress"]
+    )
     is_islanded_now = bool(
         inv_caps.supports_island_mode
         and ((not inv_tel.grid_connected) or read_grid_connection_mode(coordinator) == 2)
@@ -1167,7 +1352,7 @@ async def async_run_ev_controller(
         ev_power_kw=ev_power_kw,
         should_charge=should_charge,
         handshake_active=is_ev_handshake_active(coordinator),
-        handshake_eligible=bool(handshake_eligible and not rt["plugin_handshake_done"]),
+        handshake_eligible=want_handshake_now,
         handshake_low_amps=low_hs_amps,
     )
     islanded_interlock_active = False
@@ -1185,14 +1370,18 @@ async def async_run_ev_controller(
         status_label = "Paused (Islanded EV Interlock)"
         reason = interlock["reason"]
     elif interlock["defer_handshake"]:
+        want_handshake_now = False
         handshake_eligible = False
         islanded_interlock_active = True
         status_label = "Awaiting On-Grid (Handshake)"
         reason = interlock["reason"]
 
-    if handshake_eligible and not rt["plugin_handshake_done"] and not rt["plugin_handshake_in_progress"]:
+    if want_handshake_now:
+        is_retry_pulse = bool(handshake_retry_due and hs_attempts >= 1)
         rt["plugin_handshake_done"] = True
         rt["plugin_handshake_in_progress"] = True
+        rt["plugin_handshake_attempts"] = hs_attempts + 1
+        rt["plugin_handshake_vehicle_id"] = curr_veh_id
         restore_hs_amps = max(low_hs_amps, min(charger_max_amps, int(veh_max_amps)))
         rt["plugin_handshake_task"] = coordinator.hass.async_create_task(
             async_run_plugin_handshake(
@@ -1202,11 +1391,47 @@ async def async_run_ev_controller(
                 supports_current_modulation=bool(charger_caps.supports_current_modulation),
             )
         )
-        status_label = "Plug-In Handshake"
-        reason = (
-            f"Running power-confirmed handshake at {low_hs_amps}A (up to {int(_PLUGIN_HANDSHAKE_WAKE_TIMEOUT_S)}s wake + "
-            f"{int(_PLUGIN_HANDSHAKE_HOLD_S)}s hold) so supplier smart charging registers vehicle, then holding OFF at {restore_hs_amps}A."
-        )
+        if is_retry_pulse:
+            wait_min = int(round(hs_retry_wait_s / 60.0))
+            retry_cause = (
+                f"no upcoming dispatches (today/tomorrow) {wait_min}m after power-confirmed pulse"
+                if hs_power_ok
+                else f"initial pulse drew <{_PLUGIN_HANDSHAKE_POWER_KW:.1f} kW {wait_min}m ago"
+            )
+            _LOGGER.info(
+                "GridIQ EV: triggering bounded handshake retry (%d/%d) for %s (%s)",
+                rt["plugin_handshake_attempts"],
+                _PLUGIN_HANDSHAKE_MAX_ATTEMPTS,
+                detected_veh["name"] if detected_veh else "EV",
+                retry_cause,
+            )
+            record_decision_event(
+                coordinator,
+                category="ev",
+                title=f"EV Handshake Retry ({rt['plugin_handshake_attempts']}/{_PLUGIN_HANDSHAKE_MAX_ATTEMPTS})",
+                detail=(
+                    f"Re-pulsing {detected_veh['name'] if detected_veh else 'EV'} at {low_hs_amps}A because "
+                    f"{retry_cause}. Bounded to {_PLUGIN_HANDSHAKE_MAX_ATTEMPTS} pulses max per session."
+                ),
+                severity="info",
+                telemetry={
+                    "attempt": rt["plugin_handshake_attempts"],
+                    "low_amps": low_hs_amps,
+                    "prev_power_confirmed": hs_power_ok,
+                    "upcoming_dispatches": upcoming_planned_count,
+                },
+            )
+            status_label = f"Plug-In Handshake (Retry {rt['plugin_handshake_attempts']}/{_PLUGIN_HANDSHAKE_MAX_ATTEMPTS})"
+            reason = (
+                f"Failsafe handshake retry ({rt['plugin_handshake_attempts']}/{_PLUGIN_HANDSHAKE_MAX_ATTEMPTS}) at {low_hs_amps}A: "
+                f"{retry_cause}; then holding OFF at {restore_hs_amps}A."
+            )
+        else:
+            status_label = "Plug-In Handshake"
+            reason = (
+                f"Running power-confirmed handshake at {low_hs_amps}A (up to {int(_PLUGIN_HANDSHAKE_WAKE_TIMEOUT_S)}s wake + "
+                f"{int(_PLUGIN_HANDSHAKE_HOLD_S)}s hold) so supplier smart charging registers vehicle, then holding OFF at {restore_hs_amps}A."
+            )
     elif hs_skip_reason:
         rt["plugin_handshake_skip_reason"] = hs_skip_reason
         if not rt.get("plugin_handshake_skip_logged"):
@@ -1217,7 +1442,12 @@ async def async_run_ev_controller(
     charger_outcome_code = "automation_paused"
     if rt.get("plugin_handshake_in_progress"):
         charger_outcome_code = "plugin_handshake_active"
-        status_label = "Plug-In Handshake"
+        cur_att = int(rt.get("plugin_handshake_attempts") or 1)
+        status_label = (
+            f"Plug-In Handshake (Retry {cur_att}/{_PLUGIN_HANDSHAKE_MAX_ATTEMPTS})"
+            if cur_att > 1
+            else "Plug-In Handshake"
+        )
     elif ev_auto_enabled and ev_backend != EV_BACKEND_ADVISORY:
         await _sync_supplier_smart_charge_switch(coordinator, pause_supplier_for_solar)
         intent = ChargerIntent(
@@ -1314,6 +1544,9 @@ async def async_run_ev_controller(
         "plugin_handshake_in_progress": bool(rt.get("plugin_handshake_in_progress", False)),
         "plugin_handshake_result": str(rt.get("plugin_handshake_result", "idle")),
         "plugin_handshake_skip_reason": str(rt.get("plugin_handshake_skip_reason", "")),
+        "plugin_handshake_attempts": int(rt.get("plugin_handshake_attempts", 0)),
+        "plugin_handshake_vehicle_id": rt.get("plugin_handshake_vehicle_id"),
+        "upcoming_planned_dispatches_count": upcoming_planned_count,
         "max_phase_load_kw": round(max_total_phase_kw, 2),
         "phase_limit_kw": round(effective_phase_limit_kw, 1) if effective_phase_limit_kw is not None else None,
         "free_energy_cap_reached": free_cap_reached,

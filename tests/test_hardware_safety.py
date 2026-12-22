@@ -10124,6 +10124,7 @@ async def test_supplier_smart_ev_handshake_runs_even_when_local_soc_exceeds_grid
         CONF_EV_CURRENT_LIMIT_ENTITY,
         CONF_EV_POWER,
         CONF_EV_STATUS_ENTITY,
+        CONF_OFFPEAK_SCHEDULE,
         CONF_SMART_SLOT_SENSOR,
         EV_BACKEND_VICTRON_GX,
         EV_CONTROL_SUPPLIER_SMART,
@@ -10147,6 +10148,7 @@ async def test_supplier_smart_ev_handshake_runs_even_when_local_soc_exceeds_grid
             CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
             CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
             CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_OFFPEAK_SCHEDULE: "binary_sensor.offpeak_now",
             CONF_EV1_NAME: "Tesla",
             CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
             CONF_EV1_MAX_AMPS: 32,
@@ -11504,3 +11506,152 @@ def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
     assert "30D TOTAL (VS STANDARD TARIFF)" in ge_txt
     assert "30D GRIDIQ GAIN (VS DUMB TIMER)" in ge_txt
     assert "<th>vs Standard</th><th>vs Timer</th>" in ge_txt
+
+
+@pytest.mark.asyncio
+async def test_beta39_ev_vehicle_swap_handshake_and_bounded_tomorrow_aware_retry(
+    fake_hass: Any,
+) -> None:
+    """Verify rapid car swap resets handshake, tomorrow's BottlecapDave slots suppress retry, and retry is capped at 2 pulses."""
+    import time as _time
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_EV1_CONTROL,
+        CONF_EV1_MAX_AMPS,
+        CONF_EV1_NAME,
+        CONF_EV1_PLUGGED_ENTITY,
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV2_CONTROL,
+        CONF_EV2_MAX_AMPS,
+        CONF_EV2_NAME,
+        CONF_EV2_PLUGGED_ENTITY,
+        CONF_EV2_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY,
+        CONF_SMART_SLOT_SENSOR,
+        EV_BACKEND_VICTRON_GX,
+        EV_CONTROL_GRIDIQ,
+        EV_CONTROL_SUPPLIER_SMART,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_charge", "off")
+    fake_hass.states.set("number.ev_amps", "32", {"min": 6, "max": 32})
+    # Start with EV2 (non-IOG car) plugged in, Tesla (EV1) unplugged, and no planned dispatches
+    fake_hass.states.set("binary_sensor.tesla_plugged", "off")
+    fake_hass.states.set("sensor.tesla_soc", "55")
+    fake_hass.states.set("binary_sensor.mini_plugged", "on")
+    fake_hass.states.set("sensor.mini_soc", "80")
+    fake_hass.states.set("binary_sensor.iog_slot", "off", {"planned_dispatches": []})
+    fake_hass.states.set("binary_sensor.offpeak_now", "off")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev_amps",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_EV1_NAME: "Tesla",
+            CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+            CONF_EV1_MAX_AMPS: 32,
+            CONF_EV1_PLUGGED_ENTITY: "binary_sensor.tesla_plugged",
+            CONF_EV1_SOC_ENTITY: "sensor.tesla_soc",
+            CONF_EV2_NAME: "Mini",
+            CONF_EV2_CONTROL: EV_CONTROL_GRIDIQ,
+            CONF_EV2_MAX_AMPS: 16,
+            CONF_EV2_PLUGGED_ENTITY: "binary_sensor.mini_plugged",
+            CONF_EV2_SOC_ENTITY: "sensor.mini_soc",
+        },
+    )
+    # Pin off-peak windows empty so test is deterministic at any CI clock hour
+    coord.config["offpeak_periods"] = []
+
+    async def _cancel_hs_task(c: Any) -> None:
+        rt = getattr(c, "_ev_runtime", None) or {}
+        task = rt.get("plugin_handshake_task")
+        if task is not None:
+            if hasattr(task, "done"):
+                if not task.done():
+                    task.cancel()
+                    try:
+                        await task
+                    except BaseException:
+                        pass
+            elif hasattr(task, "close"):
+                task.close()
+        rt["plugin_handshake_in_progress"] = False
+        rt["plugin_handshake_task"] = None
+
+    # Step 1: Non-IOG car (Mini / ev2) is connected, and simulate stale plugin_handshake_done=True from overnight
+    attrs1 = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs1["detected_vehicle_id"] == "ev2"
+    coord._ev_runtime["plugin_handshake_done"] = True
+    coord._ev_runtime["plugin_handshake_attempts"] = 1
+
+    # Step 2: Rapid swap to Tesla (ev1) WITHOUT charger ever reporting Disconnected!
+    fake_hass.states.set("binary_sensor.mini_plugged", "off")
+    fake_hass.states.set("binary_sensor.tesla_plugged", "on")
+    attrs2 = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs2["detected_vehicle_id"] == "ev1"
+    assert attrs2["plugin_handshake_in_progress"] is True
+    assert attrs2["plugin_handshake_attempts"] == 1
+    assert attrs2["plugin_handshake_vehicle_id"] == "ev1"
+    await _cancel_hs_task(coord)
+
+    # Step 3: BottlecapDave reports slots allocated for TOMORROW -> MUST NOT trigger a 2nd pulse even after 10 minutes!
+    tom_start = (dt_util.now() + timedelta(days=1)).replace(hour=1, minute=30, second=0, microsecond=0)
+    tom_end = tom_start + timedelta(hours=3)
+    fake_hass.states.set(
+        "binary_sensor.iog_slot",
+        "off",
+        {"planned_dispatches": [{"start": tom_start.isoformat(), "end": tom_end.isoformat(), "source": "smart-charge"}]},
+    )
+    coord._ev_runtime["plugin_handshake_last_power_confirmed"] = True
+    coord._ev_runtime["plugin_handshake_completed_mono"] = _time.monotonic() - 600.0  # 10 min ago
+    attrs3 = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs3["upcoming_planned_dispatches_count"] == 1
+    assert attrs3["plugin_handshake_in_progress"] is False
+    assert attrs3["plugin_handshake_attempts"] == 1  # Still 1 — tomorrow's slots prevented duplicate pulse!
+
+    # Step 4: No upcoming dispatches anywhere (today or tomorrow):
+    #   4a) Only 2.5 minutes elapsed after power-confirmed Pulse #1 -> wait until 5 min (BottlecapDave 3m poll window)
+    fake_hass.states.set("binary_sensor.iog_slot", "off", {"planned_dispatches": []})
+    coord._ev_runtime["plugin_handshake_completed_mono"] = _time.monotonic() - 150.0  # 2.5 min ago
+    attrs4a = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs4a["plugin_handshake_in_progress"] is False
+    assert attrs4a["plugin_handshake_attempts"] == 1
+
+    #   4b) 5+ minutes elapsed after power-confirmed Pulse #1 with zero dispatches -> triggers Retry 2/2!
+    coord._ev_runtime["plugin_handshake_completed_mono"] = _time.monotonic() - 320.0  # 5m 20s ago
+    attrs4b_5m = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs4b_5m["plugin_handshake_in_progress"] is True
+    assert attrs4b_5m["plugin_handshake_attempts"] == 2
+    assert "Retry 2/2" in coord.data["ev_status"]
+    assert "Failsafe handshake retry (2/2)" in attrs4b_5m["reason"]
+    await _cancel_hs_task(coord)
+
+    #   4c) Reset attempts to 1 and verify 2.5 min elapsed after timeout_no_power Pulse #1 -> triggers Retry 2/2!
+    coord._ev_runtime["plugin_handshake_attempts"] = 1
+    coord._ev_runtime["plugin_handshake_last_power_confirmed"] = False
+    coord._ev_runtime["plugin_handshake_completed_mono"] = _time.monotonic() - 150.0  # 2.5 min ago
+    attrs4c = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs4c["plugin_handshake_in_progress"] is True
+    assert attrs4c["plugin_handshake_attempts"] == 2
+    assert "Retry 2/2" in coord.data["ev_status"]
+    assert "Failsafe handshake retry (2/2)" in attrs4c["reason"]
+    await _cancel_hs_task(coord)
+
+    # Step 5: Cap strictly at 2 pulses max per vehicle session — even 15 minutes later with empty dispatches, NO 3rd pulse!
+    coord._ev_runtime["plugin_handshake_completed_mono"] = _time.monotonic() - 900.0
+    attrs5 = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs5["plugin_handshake_in_progress"] is False
+    assert attrs5["plugin_handshake_attempts"] == 2
