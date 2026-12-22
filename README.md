@@ -67,6 +67,10 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **Opt-In Selective Event Reminder Alerts (Companion App + Zero-App HA Fallback):** Disabled by default until enabled under **Configure → Tariffs & Forecasts**, where you pick only the specific Companion App phones/tablets (`notify.mobile_app_*`, with lock-screen `tag` replacement & tap-to-open), HA `2026.5+` Notify entities/groups, or built-in HA Notifications Panel you want alerted (plus configurable lead time, `22:30–07:00` quiet hours, a quick-mute `switch.gridiq_flex_event_notifications`, and a **Test Alert** button) — reminding you to shift laundry/dishwashers for free electricity or pause heavy appliances during paid export events.
 - **Optional Axle Energy VPP:** Built-in 10-minute API poller + Home Assistant event entity fallback with **Self-Dispatch** and **Events Only** modes, explicitly gated behind a configuration toggle for non-Axle households.
 
+![Octopus Manual Opt-In Banner — Live Tab Token Protection](docs/images/octopus-opt-in-banner.png)
+
+*Live tab manual opt-in banner (above) — shrinks to a single line with **Hide** / **Show**, auto-re-expands when new slots appear, and opens an in-place modal in `kiosk_mode: true` so wall tablets work with hidden navigation tabs.*
+
 ![Grid Flexibility & Octoplus Panel](docs/images/flexibility-panel.png)
 
 ### Smart Household Load Learning & Interactive 3D Load Surface
@@ -176,6 +180,7 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 | **Timed Plan Overrides & Quick Presets** | ![Timed Plan Overrides](docs/images/plan-overrides.png) |
 | **48h Cross-Day DP Foresight** | ![48h DP Foresight](docs/images/dp-cross-day-foresight.png) |
 | **Agenda & Half-Hourly Schedule** | ![Agenda Schedule](docs/images/agenda-schedule.png) |
+| **Octopus Manual Opt-In Banner (Live Tab)** | ![Octopus Manual Opt-In Banner](docs/images/octopus-opt-in-banner.png) |
 | **Grid Flexibility & Octoplus Events** | ![Grid Flexibility Panel](docs/images/flexibility-panel.png) |
 | **Multi-Tariff Rate Curve & Accordions** | ![Rates Curve](docs/images/rates-curve.png) |
 | **Verified Savings & Daily Score Ledger** | ![Verified Savings & Daily Score Ledger](docs/images/savings-ledger.png) |
