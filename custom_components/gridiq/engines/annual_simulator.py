@@ -587,7 +587,7 @@ def _estimate_hp_hourly_kwh(
     return out
 
 
-def _simulate_dumb_timer_day(
+def _simulate_basic_timer_day(
     *,
     import_p: list[float],
     export_p: list[float],
@@ -814,7 +814,7 @@ def _run_annual_eval_sync(
             "weight": 0.0,
             "no_sys_gbp": 0.0,
             "pv_only_gbp": 0.0,
-            "dumb_gbp": 0.0,
+            "basic_gbp": 0.0,
             "gridiq_gbp": 0.0,
             "solar_kwh": 0.0,
             "load_kwh": 0.0,
@@ -908,10 +908,10 @@ def _run_annual_eval_sync(
 
         avg_imp_p = sum(imp_48) / 48.0
         peak_vals = [imp_48[i] for i in range(48) if not op_48[i]]
-        dumb_ev_rate_p = (sum(peak_vals) / len(peak_vals)) if peak_vals else avg_imp_p
-        no_sys_energy_p = sum(load_no_ev_48[i] * imp_48[i] for i in range(48)) + (ev_daily_kwh * dumb_ev_rate_p)
+        basic_ev_rate_p = (sum(peak_vals) / len(peak_vals)) if peak_vals else avg_imp_p
+        no_sys_energy_p = sum(load_no_ev_48[i] * imp_48[i] for i in range(48)) + (ev_daily_kwh * basic_ev_rate_p)
         no_sys_gbp = (no_sys_energy_p + standing_p) / 100.0
-        ev_smart_save_gbp = max(0.0, (ev_daily_kwh * dumb_ev_rate_p - sum(ev_48_smart[i] * imp_48[i] for i in range(48))) / 100.0)
+        ev_smart_save_gbp = max(0.0, (ev_daily_kwh * basic_ev_rate_p - sum(ev_48_smart[i] * imp_48[i] for i in range(48))) / 100.0)
 
         pv_only_energy_p = 0.0
         direct_pv_kwh = 0.0
@@ -924,7 +924,7 @@ def _run_annual_eval_sync(
         pv_only_gbp = (pv_only_energy_p + standing_p) / 100.0
         pv_self_save_gbp = max(0.0, no_sys_gbp - pv_only_gbp - ev_smart_save_gbp)
 
-        dumb_res = _simulate_dumb_timer_day(
+        basic_res = _simulate_basic_timer_day(
             import_p=imp_48,
             export_p=exp_48,
             offpeak_mask=op_48,
@@ -984,7 +984,7 @@ def _run_annual_eval_sync(
         )
 
         plan_48 = list(dp_res.get("plan") or [])
-        gridiq_gbp = float(dp_res.get("today_net_gbp", dumb_res["net_gbp"]))
+        gridiq_gbp = float(dp_res.get("today_net_gbp", basic_res["net_gbp"]))
         # Energy-conserving normalization: credit any positive Day-1 carryover above d_floor_kwh
         # at the DP terminal value so sunny days carrying SoC into Day 2 are accounted fairly.
         end_day1_kwh = (float(dp_res.get("end_of_day_soc_pct", d_floor_pct)) / 100.0) * battery_cap_kwh
@@ -1034,14 +1034,14 @@ def _run_annual_eval_sync(
             elif ld_i > pv_i and soc_pct_i <= d_floor_pct + 1.0:
                 day_imp += ld_i - pv_i
 
-        offpeak_shift_save = max(0.0, pv_only_gbp - dumb_res["net_gbp"])
-        arb_export_save = max(0.0, dumb_res["net_gbp"] - gridiq_gbp)
+        offpeak_shift_save = max(0.0, pv_only_gbp - basic_res["net_gbp"])
+        arb_export_save = max(0.0, basic_res["net_gbp"] - gridiq_gbp)
 
         mb = months[m]
         mb["weight"] += weight
         mb["no_sys_gbp"] += no_sys_gbp * weight
         mb["pv_only_gbp"] += pv_only_gbp * weight
-        mb["dumb_gbp"] += dumb_res["net_gbp"] * weight
+        mb["basic_gbp"] += basic_res["net_gbp"] * weight
         mb["gridiq_gbp"] += gridiq_gbp * weight
         mb["solar_kwh"] += sum(pv_24) * weight
         mb["load_kwh"] += sum(load_48) * weight
@@ -1073,7 +1073,7 @@ def _run_annual_eval_sync(
             progress_cb(s_idx + 1, n_total, _MONTH_SHORT[m - 1])
 
     monthly_rows: list[dict[str, Any]] = []
-    tot_no_sys = tot_pv_only = tot_dumb = tot_gridiq = 0.0
+    tot_no_sys = tot_pv_only = tot_basic = tot_gridiq = 0.0
     tot_solar = tot_load = tot_hp = tot_ev = tot_imp = tot_exp = tot_direct_pv = 0.0
     tot_cyc = tot_dwell = 0.0
     vs_ev = vs_pv = vs_shift = vs_arb = 0.0
@@ -1082,7 +1082,7 @@ def _run_annual_eval_sync(
         mb = months[m]
         tot_no_sys += mb["no_sys_gbp"]
         tot_pv_only += mb["pv_only_gbp"]
-        tot_dumb += mb["dumb_gbp"]
+        tot_basic += mb["basic_gbp"]
         tot_gridiq += mb["gridiq_gbp"]
         tot_solar += mb["solar_kwh"]
         tot_load += mb["load_kwh"]
@@ -1105,7 +1105,7 @@ def _run_annual_eval_sync(
                 "days": round(mb["weight"], 1),
                 "no_sys_gbp": round(mb["no_sys_gbp"], 2),
                 "pv_only_gbp": round(mb["pv_only_gbp"], 2),
-                "dumb_gbp": round(mb["dumb_gbp"], 2),
+                "basic_gbp": round(mb["basic_gbp"], 2),
                 "gridiq_gbp": round(mb["gridiq_gbp"], 2),
                 "solar_kwh": round(mb["solar_kwh"], 0),
                 "load_kwh": round(mb["load_kwh"], 0),
@@ -1121,7 +1121,7 @@ def _run_annual_eval_sync(
     terr_soc = [[round(terr_soc_sum[mi][h] / max(1e-6, terr_w_sum[mi]), 1) for h in range(24)] for mi in range(12)]
 
     total_savings = tot_no_sys - tot_gridiq
-    gridiq_bonus = tot_dumb - tot_gridiq
+    gridiq_bonus = tot_basic - tot_gridiq
     pv_self_cons_pct = round(max(0.0, min(100.0, (tot_direct_pv / max(1.0, tot_solar)) * 100.0)), 1) if tot_solar > 1.0 else 0.0
     self_suff_pct = round(max(0.0, min(100.0, (tot_direct_pv / max(1.0, tot_load)) * 100.0)), 1) if tot_load > 1.0 else 0.0
 
@@ -1129,10 +1129,10 @@ def _run_annual_eval_sync(
         "annual": {
             "no_sys_gbp": round(tot_no_sys, 2),
             "pv_only_gbp": round(tot_pv_only, 2),
-            "dumb_gbp": round(tot_dumb, 2),
+            "basic_gbp": round(tot_basic, 2),
             "gridiq_gbp": round(tot_gridiq, 2),
             "savings_vs_no_sys_gbp": round(total_savings, 2),
-            "gridiq_bonus_vs_dumb_gbp": round(gridiq_bonus, 2),
+            "gridiq_bonus_vs_basic_gbp": round(gridiq_bonus, 2),
             "solar_kwh": round(tot_solar, 0),
             "load_kwh": round(tot_load, 0),
             "hp_kwh": round(tot_hp, 0),
@@ -1346,7 +1346,7 @@ async def async_run_annual_simulation(
 
         ann = res["annual"]
         ideal_sav = float(ann["savings_vs_no_sys_gbp"])
-        ideal_bonus = float(ann["gridiq_bonus_vs_dumb_gbp"])
+        ideal_bonus = float(ann["gridiq_bonus_vs_basic_gbp"])
         haircut_frac = haircut_pct / 100.0
         realistic_sav = round(ideal_sav - (max(0.0, ideal_bonus) * haircut_frac * 2.0), 0)
         realistic_sav = round(max(0.0, min(ideal_sav, realistic_sav)), 0)
@@ -1880,7 +1880,7 @@ async def async_save_annual_run(
         "pv_kwp": last_sim.get("pv_kwp", 0),
         "gridiq_gbp": ann.get("gridiq_gbp", 0),
         "savings_vs_no_sys_gbp": ann.get("savings_vs_no_sys_gbp", 0),
-        "gridiq_bonus_vs_dumb_gbp": ann.get("gridiq_bonus_vs_dumb_gbp", 0),
+        "gridiq_bonus_vs_basic_gbp": ann.get("gridiq_bonus_vs_basic_gbp", 0),
         "cycles_yr": ann.get("cycles_yr", 0),
         "self_sufficiency_pct": ann.get("self_sufficiency_pct", 0),
         "payback_years": (last_sim.get("payback") or {}).get("payback_years"),

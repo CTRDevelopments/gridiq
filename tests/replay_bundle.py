@@ -352,8 +352,8 @@ def build_sample_bundle() -> dict[str, Any]:
     storage.set_shadow_mode_bypass(True)
     entry = ConfigEntry(entry_id="sample_replay_hub", data=cfg, options={})
     coordinator = GridIQCoordinator(hass, entry, storage)
-    coordinator.data["active_import_rate"] = 0.245
-    coordinator.data["active_export_rate"] = 0.150
+    coordinator.data["active_import_rate_gbp"] = 0.245
+    coordinator.data["active_export_rate_gbp"] = 0.150
     coordinator.data["dispatcher_attrs"] = {
         "debug_status": "Standing By",
         "decision_summary": "Sample daytime self-use & solar export",
@@ -404,14 +404,18 @@ def hydrate_coordinator_from_bundle(
     snap = bundle.get("coordinator_snapshot") or {}
     if isinstance(snap, dict):
         for k in (
-            "active_import_rate",
-            "active_export_rate",
+            "active_import_rate_gbp",
+            "active_export_rate_gbp",
             "overnight_target_soc",
             "target_export_kw",
             "grid_switch_debug",
         ):
             if snap.get(k) is not None:
                 coordinator.data[k] = snap[k]
+        if coordinator.data.get("active_import_rate_gbp") is None and snap.get("active_import_rate") is not None:
+            coordinator.data["active_import_rate_gbp"] = snap["active_import_rate"]
+        if coordinator.data.get("active_export_rate_gbp") is None and snap.get("active_export_rate") is not None:
+            coordinator.data["active_export_rate_gbp"] = snap["active_export_rate"]
 
     return hass, coordinator
 

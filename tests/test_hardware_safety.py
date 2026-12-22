@@ -4529,11 +4529,11 @@ def test_annual_simulator_stratified_sampling_and_payback_degradation() -> None:
     assert len(pb["series"]) == 15
 
 
-def test_annual_simulator_heatpump_and_dumb_timer_counterfactuals() -> None:
-    """HP demand rises in winter vs summer and Dumb Timer handles off-peak charging cleanly."""
+def test_annual_simulator_heatpump_and_basic_timer_counterfactuals() -> None:
+    """HP demand rises in winter vs summer and Basic Timer handles off-peak charging cleanly."""
     from custom_components.gridiq.engines.annual_simulator import (
         _estimate_hp_hourly_kwh,
-        _simulate_dumb_timer_day,
+        _simulate_basic_timer_day,
     )
 
     op_mask = [(i < 12) for i in range(48)]
@@ -4549,7 +4549,7 @@ def test_annual_simulator_heatpump_and_dumb_timer_counterfactuals() -> None:
     )
     assert sum(winter_hp) > sum(summer_hp) * 5.0
 
-    dumb = _simulate_dumb_timer_day(
+    basic = _simulate_basic_timer_day(
         import_p=[7.0 if op_mask[i] else 30.0 for i in range(48)],
         export_p=[15.0] * 48,
         offpeak_mask=op_mask,
@@ -4564,8 +4564,8 @@ def test_annual_simulator_heatpump_and_dumb_timer_counterfactuals() -> None:
         battery_dc_rte=0.92,
         start_soc_kwh=10.0,
     )
-    assert dumb["net_gbp"] > 0.0
-    assert dumb["efc"] > 0.4
+    assert basic["net_gbp"] > 0.0
+    assert basic["efc"] > 0.4
 
 
 @pytest.mark.asyncio
@@ -4601,7 +4601,7 @@ async def test_annual_simulator_full_run_stateless_and_saved_runs_cap(fake_hass:
     assert len(res["monthly"]) == 12
     assert len(res["terrain_3d"]["cost_grid"]) == 12
     assert len(res["terrain_3d"]["cost_grid"][0]) == 24
-    assert res["annual"]["gridiq_gbp"] <= res["annual"]["dumb_gbp"] + 50.0
+    assert res["annual"]["gridiq_gbp"] <= res["annual"]["basic_gbp"] + 50.0
     assert "reality_band" in res and "value_streams" in res and "payback" in res
     if res["annual"]["solar_kwh"] > 100:
         assert res["annual"]["solar_self_consumption_pct"] > 0.0
@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.40"
+    assert manifest["version"] == VERSION == "0.8.0-beta.41"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11259,8 +11259,8 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     fake_hass.states.set("sensor.test_home_power", "5.0", {"unit_of_measurement": "kW"})
 
     coord = _make_coordinator(fake_hass, cfg)
-    coord.data["active_import_rate"] = 0.066
-    coord.data["active_export_rate"] = 0.12
+    coord.data["active_import_rate_gbp"] = 0.066
+    coord.data["active_export_rate_gbp"] = 0.12
     coord.data["dispatcher_attrs"] = {
         "debug_status": "Standing By",
         "decision_summary": "Normal self-use",
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.40"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.41"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.40"
+    assert report.bundle_version == "0.8.0-beta.41"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.40"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.41"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.40"
+    assert wrapped_report.bundle_version == "0.8.0-beta.41"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.40"
+    assert sample_report.bundle_version == "0.8.0-beta.41"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -11364,10 +11364,10 @@ def test_beta39_tight_yellow_box_crop_readable_svg_badges_and_controls_diag_ui()
         assert "Download Debug Bundle" in doc_txt or "Debug Bundle" in doc_txt, f"Missing Debug Bundle in {rel}"
 
 
-def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
+def test_beta39_standard_variable_flat_benchmark_and_basic_timer_ledger(
     fake_hass: Any,
 ) -> None:
-    """Verify Kraken DIRECT_DEBIT filtering, timing-invariant SVT flat baseline, Dumb Off-Peak Timer gain, and legacy row backfill."""
+    """Verify Kraken DIRECT_DEBIT filtering, timing-invariant SVT flat baseline, Basic Off-Peak Timer gain, and legacy row backfill."""
     from custom_components.gridiq.adapters.tariffs.kraken_fetcher import (
         _filter_direct_debit_results,
         resolve_standard_flat_benchmark,
@@ -11440,7 +11440,7 @@ def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
     assert std_a["export_kwh"] == 0.0
 
     # 4. Realistic daytime-weighted winter IOG + Agile Outgoing day (~87% daytime Heat Pump & household load = 45.6 kWh):
-    #    Standard Variable flat baseline avoids IOG's punitive 34.3p daytime rate, and Dumb Off-Peak Timer captures
+    #    Standard Variable flat baseline avoids IOG's punitive 34.3p daytime rate, and Basic Off-Peak Timer captures
     #    simple overnight charging so GridIQ Brain Gain isolates true DP/arbitrage value!
     import_p = [6.6 if (i < 11 or i == 47) else 34.3 for i in range(48)]
     export_p = [23.6 if 32 <= i < 38 else 13.5 for i in range(48)]
@@ -11474,9 +11474,9 @@ def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
     )
     assert entry["standard_tariff_net_gbp"] < entry["no_battery_net_gbp"] - 1.5
     assert entry["savings_vs_standard_tariff_gbp"] < entry["savings_vs_no_battery_gbp"] - 1.5
-    assert entry["dumb_timer_net_gbp"] < entry["naive_battery_net_gbp"] - 5.0
-    assert entry["gridiq_gain_vs_dumb_timer_gbp"] < entry["gridiq_gain_vs_self_use_gbp"] - 5.0
-    assert entry["gridiq_gain_vs_dumb_timer_gbp"] > 0.5  # GridIQ still beats dumb timer via Agile export arbitrage!
+    assert entry["basic_timer_net_gbp"] < entry["naive_battery_net_gbp"] - 5.0
+    assert entry["gridiq_gain_vs_basic_timer_gbp"] < entry["gridiq_gain_vs_self_use_gbp"] - 5.0
+    assert entry["gridiq_gain_vs_basic_timer_gbp"] > 0.5  # GridIQ still beats basic timer via Agile export arbitrage!
 
     # 5. Backwards compatibility: legacy pre-upgrade ledger row auto-computes honest Standard Tariff savings on-the-fly
     coord.storage.upsert_savings_ledger_entry(
@@ -11500,13 +11500,13 @@ def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
     publish_ledger_sensor_state(coord)
     assert coord.data["verified_30d_savings_gbp"] == pytest.approx(14.67, abs=0.02)
     assert coord.data["verified_30d_savings_attrs"]["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
-    assert coord.data["verified_30d_savings_attrs"]["dumb_timer_legacy_days_30d"] == 1
+    assert coord.data["verified_30d_savings_attrs"]["basic_timer_legacy_days_30d"] == 1
 
     # 6. Frontend UI exposes the new honest baseline titles & columns
     root_dir = Path(__file__).resolve().parents[1]
     ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "30D TOTAL (VS STANDARD TARIFF)" in ge_txt
-    assert "30D GRIDIQ GAIN (VS DUMB TIMER)" in ge_txt
+    assert "30D GRIDIQ GAIN (VS BASIC TIMER)" in ge_txt
     assert "<th>vs Standard</th><th>vs Timer</th>" in ge_txt
 
 
@@ -12365,13 +12365,240 @@ async def test_beta40_billing_direct_ac_load_kraken_ledger_sync_and_front_page_t
 
     expected_flex = round(((50.20 + 60.0 * 25.36) / 100.0) - 1.07, 2)
     assert coord.data["verified_30d_savings_attrs"]["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_flex, abs=0.02)
-    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(13.69, abs=0.02)  # vs Dumb Timer primary state!
-    assert coord.data["verified_30d_savings_attrs"]["dumb_timer_legacy_days_30d"] == 1
+    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(13.69, abs=0.02)  # vs Basic Timer primary state!
+    assert coord.data["verified_30d_savings_attrs"]["basic_timer_legacy_days_30d"] == 1
 
     # 4. Frontend exposes VS TIMER · 30D badge & legacy * footnote
     root_dir = Path(__file__).resolve().parents[1]
     ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "VS TIMER · 30D" in ge_txt
     assert "VS TIMER* · 30D" in ge_txt
-    assert "Pre-upgrade day(s) recorded before Dumb Timer replay was added" in ge_txt
+    assert "Pre-upgrade day(s) recorded before Basic Timer replay was added" in ge_txt
     assert "legacy*" in ge_txt
+
+
+# =============================================================================
+# BETA.41: DIAGNOSTICS FIXES, FULL 'BASIC TIMER' RENAME & UNIVERSAL OCPP CHARGER
+# =============================================================================
+
+
+def test_beta41_diagnostics_3phase_rates_unrecorded_hygiene_and_commissioning_key(
+    fake_hass: Any,
+) -> None:
+    """Verify beta.41 fixes all 4 Health Check false positives using real storage.py & read_inverter_telemetry."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_GRID_POWER_L1,
+        CONF_GRID_POWER_L2,
+        CONF_GRID_POWER_L3,
+        CONF_PHASE_L1,
+        CONF_PHASE_L2,
+        CONF_PHASE_L3,
+        CONF_PHASE_MODE,
+        CONF_PV_POWER,
+        PHASE_THREE,
+    )
+    from custom_components.gridiq.diagnostics import build_diagnostics_bundle, run_health_checks
+    from custom_components.gridiq.sensor import GridIQSensor
+
+    cfg = {
+        CONF_PHASE_MODE: PHASE_THREE,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_PV_POWER: "sensor.gx_pv_pwr",
+        CONF_GRID_POWER: "sensor.grid_power_victron",  # stale leftover 1P template mapping!
+        CONF_GRID_POWER_L1: "sensor.gx_grid_l1",
+        CONF_GRID_POWER_L2: "sensor.gx_grid_l2",
+        CONF_GRID_POWER_L3: "sensor.gx_grid_l3",
+        CONF_PHASE_L1: "sensor.gx_load_l1",
+        CONF_PHASE_L2: "sensor.gx_load_l2",
+        CONF_PHASE_L3: "sensor.gx_load_l3",
+    }
+    fake_hass.states.set("sensor.gx_soc", "76.0", {"unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.grid_power_victron", "unavailable", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_pv_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_batt_pwr", "-1500", {"unit_of_measurement": "W"})  # discharging 1.5 kW
+    fake_hass.states.set("sensor.gx_grid_l1", "200", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_grid_l2", "100", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_grid_l3", "200", {"unit_of_measurement": "W"})  # +0.5 kW import
+    fake_hass.states.set("sensor.gx_load_l1", "700", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_load_l2", "600", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.gx_load_l3", "700", {"unit_of_measurement": "W"})  # 2.0 kW load
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.data["active_import_rate_gbp"] = 0.066
+    coord.data["active_export_rate_gbp"] = 0.150
+    coord.data["dispatcher_attrs"] = {
+        "debug_status": "Standing By",
+        "decision_summary": "Balanced 3-phase test",
+        "hardware_applied": True,
+    }
+    # Bulky unrecorded simulator arrays (>110 KB raw!) with tiny recorded metadata
+    assert "active_plan" in GridIQSensor._unrecorded_attributes
+    coord.data["simulator_attrs"] = {
+        "active_pairing_id": "octopus_iog__agile_outgoing",
+        "active_plan": [{"slot": i, "note": "x" * 1200} for i in range(96)],
+    }
+
+    # Save real commissioning scorecards via storage.py's singular "commissioning_scorecard" key!
+    coord.storage.save_commissioning_scorecard(
+        "inverter", {"overall": "verified", "badge": "Inverter Verified (6/6)"}
+    )
+    coord.storage.save_commissioning_scorecard(
+        "ev_charger", {"overall": "verified", "badge": "EV Charger Verified (4/4)"}
+    )
+
+    hc = run_health_checks(coord)
+    hc_map = {c["id"]: c for c in hc["checks"]}
+    assert hc["overall"] == "healthy", hc
+    assert hc_map["sensors_available"]["status"] == "ok"
+    assert "sensor.grid_power_victron" in hc_map["sensors_available"]["detail"]
+    assert hc_map["power_balance"]["status"] == "ok"
+    assert hc_map["tariffs_and_forecasts"]["status"] == "ok"
+    assert "6.6p/kWh" in hc_map["tariffs_and_forecasts"]["detail"]
+    assert hc_map["recorder_hygiene"]["status"] == "ok"
+    assert "unrecorded arrays excluded from DB" in hc_map["recorder_hygiene"]["detail"]
+    assert hc_map["commissioning"]["status"] == "ok"
+    assert "Inverter Verified (6/6)" in hc_map["commissioning"]["detail"]
+    assert "EV Charger Verified (4/4)" in hc_map["commissioning"]["detail"]
+
+    # Oversized *recorded* attribute must still warn
+    coord.data["simulator_attrs"]["recorded_blob"] = "x" * 15500
+    hc_warn = run_health_checks(coord)
+    assert {c["id"]: c for c in hc_warn["checks"]}["recorder_hygiene"]["status"] == "warn"
+    coord.data["simulator_attrs"].pop("recorded_blob")
+
+    bundle = build_diagnostics_bundle(fake_hass, coord, summary_only=False)
+    assert bundle["coordinator_snapshot"]["active_import_rate_gbp"] == pytest.approx(0.066, abs=0.0001)
+    assert bundle["coordinator_snapshot"]["active_export_rate_gbp"] == pytest.approx(0.150, abs=0.0001)
+    assert bundle["commissioning"]["inverter"]["overall"] == "verified"
+
+    # Zero leftover 'dumb' strings anywhere in repo code/docs/tests
+    root_dir = Path(__file__).resolve().parents[1]
+    for rel in (
+        "custom_components/gridiq/engines/savings_ledger.py",
+        "custom_components/gridiq/engines/annual_simulator.py",
+        "custom_components/gridiq/frontend/gridiq-energy-card.js",
+        "docs/USER_GUIDE.md",
+    ):
+        txt = (root_dir / rel).read_text(encoding="utf-8")
+        assert "dumb" not in txt.lower(), f"Found leftover 'dumb' in {rel}"
+
+
+@pytest.mark.asyncio
+async def test_beta41_ocpp_zero_touch_discovery_safety_exclusions_and_control(
+    fake_hass: Any,
+) -> None:
+    """Verify Universal OCPP charger discovery excludes availability/reset, modulates maximum_current, handles session_current_limit deferral, and maps OCPP statuses."""
+    import json as _json
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import ChargerIntent, ChargerIntentType, ChargerState
+    from custom_components.gridiq.adapters.chargers.ocpp import OCPPChargerAdapter
+    from custom_components.gridiq.adapters.registry import detect_default_charger_adapter_id, get_charger_adapter
+    from custom_components.gridiq.config_flow import _ev_schema
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_CHARGER_CONNECTED_STATES,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_PHASE_MODE,
+        CONF_EV_POWER,
+        CONF_EV_SESSION_ENERGY_ENTITY,
+        CONF_EV_STATUS_ENTITY,
+        EV_BACKEND_OCPP,
+        PHASE_SINGLE,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    ocpp_entities = [
+        ("sensor.wallbox_power_active_import", "7200", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.wallbox_power_offered", "7400", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.wallbox_status_connector", "Preparing", {}),
+        ("sensor.wallbox_stop_reason", "Local", {}),
+        ("sensor.wallbox_energy_active_import_register", "124.5", {"unit_of_measurement": "kWh", "device_class": "energy"}),
+        ("switch.wallbox_availability", "on", {}),
+        ("switch.wallbox_charge_control", "off", {}),
+        ("number.wallbox_session_current_limit", "unavailable", {"unit_of_measurement": "A", "min": 6, "max": 32}),
+        ("number.wallbox_maximum_current", "32", {"unit_of_measurement": "A", "min": 6, "max": 32}),
+    ]
+    for eid, st, attrs in ocpp_entities:
+        fake_hass.states.set(eid, st, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, platform="ocpp", device_id="ocpp_1", device_class=attrs.get("device_class")
+        )
+
+    assert detect_default_charger_adapter_id(fake_hass) == EV_BACKEND_OCPP
+    adapter = get_charger_adapter(EV_BACKEND_OCPP)
+    assert isinstance(adapter, OCPPChargerAdapter)
+
+    found = adapter.discover(fake_hass)
+    assert found[CONF_EV_PHASE_MODE] == PHASE_SINGLE
+    assert found[CONF_EV_POWER] == "sensor.wallbox_power_active_import"
+    assert found[CONF_EV_STATUS_ENTITY] == "sensor.wallbox_status_connector"
+    assert found[CONF_EV_SESSION_ENERGY_ENTITY] == "sensor.wallbox_energy_active_import_register"
+    assert found[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.wallbox_charge_control"
+    assert found[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.wallbox_maximum_current"
+
+    # Verify OCPP connector states map cleanly
+    tel_prep = adapter.read_telemetry(fake_hass, found)
+    assert tel_prep.state == ChargerState.CHARGING  # 7.2 kW live power wins!
+    fake_hass.states.set("sensor.wallbox_power_active_import", "0", {"unit_of_measurement": "W"})
+    assert adapter.read_telemetry(fake_hass, found).state == ChargerState.CONNECTED_IDLE
+    for raw_st, exp in (
+        ("Available", ChargerState.DISCONNECTED),
+        ("SuspendedEV", ChargerState.CONNECTED_IDLE),
+        ("SuspendedEVSE", ChargerState.CONNECTED_IDLE),
+        ("Reserved", ChargerState.CONNECTED_IDLE),
+        ("Finishing", ChargerState.CHARGED),
+        ("Faulted", ChargerState.FAULT),
+        ("Unavailable", ChargerState.UNKNOWN),
+    ):
+        fake_hass.states.set("sensor.wallbox_status_connector", raw_st)
+        assert adapter.read_telemetry(fake_hass, found).state == exp, f"{raw_st} -> expected {exp}"
+
+    def _apply_ocpp(domain: str, service: str, data: dict[str, Any]) -> None:
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        st = fake_hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if domain == "switch":
+            fake_hass.states.set(eid, "on" if service == "turn_on" else "off", attrs)
+        elif domain == "number" and service == "set_value":
+            fake_hass.states.set(eid, str(data["value"]), attrs)
+
+    fake_hass.services.on_call = _apply_ocpp
+    out_start = await adapter.async_execute_intent(
+        fake_hass, found, ChargerIntent(intent=ChargerIntentType.START, target_amps=16)
+    )
+    assert out_start.applied is True
+    assert fake_hass.states.get("switch.wallbox_charge_control").state == "on"
+    assert float(fake_hass.states.get("number.wallbox_maximum_current").state) == 16.0
+
+    out_stop = await adapter.async_execute_intent(
+        fake_hass, found, ChargerIntent(intent=ChargerIntentType.STOP)
+    )
+    assert out_stop.applied is True
+    assert fake_hass.states.get("switch.wallbox_charge_control").state == "off"
+
+    # Session-only current limit unavailable before transaction starts -> START still turns on switch cleanly!
+    sess_cfg = dict(found, **{CONF_EV_CURRENT_LIMIT_ENTITY: "number.wallbox_session_current_limit"})
+    out_sess = await adapter.async_execute_intent(
+        fake_hass, sess_cfg, ChargerIntent(intent=ChargerIntentType.START, target_amps=10)
+    )
+    assert out_sess.applied is True
+    assert out_sess.details.get("session_limit_deferred") is True
+    assert fake_hass.states.get("switch.wallbox_charge_control").state == "on"
+
+    # Verify config_flow hides custom CSV states for OCPP & manifest/docs wired
+    ev_schema = _ev_schema({CONF_EV_CHARGER_BACKEND: EV_BACKEND_OCPP}, hass=fake_hass)
+    ev_keys = {getattr(k, "schema", k) for k in ev_schema.schema}
+    assert CONF_EV_CHARGER_CONNECTED_STATES not in ev_keys
+    root_dir = Path(__file__).resolve().parents[1]
+    manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
+    assert "ocpp" in manifest["after_dependencies"]
+    assert "Universal OCPP" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "Universal OCPP" in (root_dir / "README.md").read_text(encoding="utf-8")

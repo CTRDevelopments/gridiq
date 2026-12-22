@@ -14,6 +14,7 @@
     "luxpower_sna",
     "modbus",
     "mqtt",
+    "ocpp",
     "octopus_energy",
     "ohme",
     "recorder",
@@ -43,5 +44,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.40"
+  "version": "0.8.0-beta.41"
 }

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.40"
+VERSION = "0.8.0-beta.41"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -98,6 +98,7 @@ CONF_SUNSYNK_PROG2_TIME_ENTITY = "sunsynk_prog2_time_entity"
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
 EV_BACKEND_OHME = "ohme"
+EV_BACKEND_OCPP = "ocpp"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 

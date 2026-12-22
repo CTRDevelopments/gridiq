@@ -5408,7 +5408,7 @@ export function registerEnergyCard(shared) {
       } else if (isEnergy) {
         maxV = Math.max(100, ...rows.map((r) => Math.max(Number(r.solar_kwh || 0), Number(r.import_kwh || 0), Number(r.export_kwh || 0), Number(r.hp_kwh || 0)))) * 1.12;
       } else {
-        const allB = rows.flatMap((r) => [Number(r.no_sys_gbp || 0), Number(r.pv_only_gbp || 0), Number(r.dumb_gbp || 0), Number(r.gridiq_gbp || 0)]);
+        const allB = rows.flatMap((r) => [Number(r.no_sys_gbp || 0), Number(r.pv_only_gbp || 0), Number(r.basic_gbp || 0), Number(r.gridiq_gbp || 0)]);
         minV = Math.min(0, ...allB) * 1.12;
         maxV = Math.max(20, ...allB) * 1.12;
       }
@@ -5457,7 +5457,7 @@ export function registerEnergyCard(shared) {
           : [
               { k: 'no_sys_gbp', col: 'rgba(239, 83, 80, 0.72)', lbl: 'No System' },
               { k: 'pv_only_gbp', col: 'rgba(255, 213, 79, 0.76)', lbl: 'PV Only' },
-              { k: 'dumb_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Standard Timer' },
+              { k: 'basic_gbp', col: 'rgba(77, 208, 225, 0.76)', lbl: 'Basic Timer' },
               { k: 'gridiq_gbp', col: '#69f0ae', lbl: 'GridIQ' },
             ];
         const bw = Math.max(3, (slotW * 0.78) / series.length);
@@ -5772,7 +5772,7 @@ export function registerEnergyCard(shared) {
           <div class="stats-grid-4" style="margin-top:10px;">
             <div class="stat-tile" data-tip="Projected full-year net electricity bill with GridIQ (incl. standing charges). Negative = net annual export profit. Ideal vs Realistic band applies your Reality Haircut.">
               <div class="stat-label">ANNUAL NET (GRIDIQ)</div>
-              <div class="stat-val ${Number(ann.gridiq_gbp) <= Number(ann.dumb_gbp) ? 'green' : 'amber'}">${this._fmtGbp(ann.gridiq_gbp)}</div>
+              <div class="stat-val ${Number(ann.gridiq_gbp) <= Number(ann.basic_gbp) ? 'green' : 'amber'}">${this._fmtGbp(ann.gridiq_gbp)}</div>
               <div class="stat-sub">Realistic: <strong>${this._fmtGbp(rb.realistic_bill_gbp)}</strong> · SS ${Number(ann.self_sufficiency_pct || 0).toFixed(0)}%</div>
             </div>
             <div class="stat-tile" data-tip="Total annual savings compared to No PV / No Battery on the same tariff, heat pump, and EV load.">
@@ -5782,8 +5782,8 @@ export function registerEnergyCard(shared) {
             </div>
             <div class="stat-tile" data-tip="Extra annual savings earned by GridIQ's DP optimiser over a standard off-peak timer battery (zero arbitrage / zero solar void).">
               <div class="stat-label">GRIDIQ VS STANDARD TIMER</div>
-              <div class="stat-val green">+£${Math.round(Number(ann.gridiq_bonus_vs_dumb_gbp || 0)).toLocaleString()}/yr</div>
-              <div class="stat-sub">Standard bill: <strong>£${Math.round(Number(ann.dumb_gbp || 0)).toLocaleString()}</strong> · SC ${Number(ann.solar_self_consumption_pct || 0).toFixed(0)}%</div>
+              <div class="stat-val green">+£${Math.round(Number(ann.gridiq_bonus_vs_basic_gbp || 0)).toLocaleString()}/yr</div>
+              <div class="stat-sub">Basic timer bill: <strong>£${Math.round(Number(ann.basic_gbp || 0)).toLocaleString()}</strong> · SC ${Number(ann.solar_self_consumption_pct || 0).toFixed(0)}%</div>
             </div>
             <div class="stat-tile" data-tip="15-year degradation-adjusted payback (when System Cost &gt; £0) and estimated annual Equivalent Full Cycles.">
               <div class="stat-label">PAYBACK &amp; CYCLES</div>
@@ -5839,7 +5839,7 @@ export function registerEnergyCard(shared) {
                     <td>${Number(r.battery_cap_kwh || 0).toFixed(0)} kWh / ${Number(r.max_export_kw || 0).toFixed(1)} kW</td>
                     <td><strong>${this._fmtGbp(r.gridiq_gbp)}</strong></td>
                     <td style="color:#4dd0e1;">£${Math.round(Number(r.savings_vs_no_sys_gbp || 0)).toLocaleString()}</td>
-                    <td style="color:#69f0ae;">+£${Math.round(Number(r.gridiq_bonus_vs_dumb_gbp || 0)).toLocaleString()}</td>
+                    <td style="color:#69f0ae;">+£${Math.round(Number(r.gridiq_bonus_vs_basic_gbp || 0)).toLocaleString()}</td>
                     <td>${Number(r.cycles_yr || 0).toFixed(0)}/yr</td>
                     <td><button type="button" class="ann-del-btn" data-ann-del="${this._escHtml(r.id)}">✕</button></td>
                   </tr>
@@ -6892,7 +6892,7 @@ export function registerEnergyCard(shared) {
         avg_grade_30d: null,
         avg_regret_30d_gbp: 0,
         total_savings_vs_standard_tariff_30d_gbp: 0,
-        gridiq_gain_vs_dumb_timer_30d_gbp: 0,
+        gridiq_gain_vs_basic_timer_30d_gbp: 0,
         total_savings_vs_standard_tariff_all_gbp: 0,
         standard_tariff_benchmark: null,
         total_savings_vs_no_battery_30d_gbp: 0,
@@ -7002,7 +7002,7 @@ export function registerEnergyCard(shared) {
       if (!days.length) {
         return `
           <div class="diag-strip" style="margin-top:0;border-top:none;padding-top:0;">
-            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Regional Standard Variable Flat Tariff</strong> (No Solar/No Battery), <strong>Dumb Off-Peak Timer</strong> (same solar/battery/tariff), and the <strong>Perfect-Hindsight Oracle DP</strong>. Check back after your first midnight rollover!</span>
+            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Regional Standard Variable Flat Tariff</strong> (No Solar/No Battery), <strong>Basic Off-Peak Timer</strong> (same solar/battery/tariff), and the <strong>Perfect-Hindsight Oracle DP</strong>. Check back after your first midnight rollover!</span>
           </div>
           <div style="margin-top:8px;">
             <button type="button" class="wi-apply-btn" data-ledger-refresh>↻ Refresh Ledger</button>
@@ -7076,15 +7076,15 @@ export function registerEnergyCard(shared) {
           ? `Raw cash: ${this._fmtGbp(d.actual_net_gbp)} | SoC-adjusted: ${this._fmtGbp(d.actual_adj_net_gbp)} (${d.start_soc_pct ?? '?'}% → ${d.end_soc_pct ?? '?'}%, ${this._fmtSignedGbp(socAdj)})`
           : `Cash net bill: ${this._fmtGbp(d.actual_net_gbp)}`;
         const stdSavVal = Number(d.savings_vs_standard_tariff_gbp ?? d.savings_vs_no_battery_gbp ?? 0);
-        const timerGainVal = Number(d.gridiq_gain_vs_dumb_timer_gbp ?? d.gridiq_gain_vs_self_use_gbp ?? 0);
+        const timerGainVal = Number(d.gridiq_gain_vs_basic_timer_gbp ?? d.gridiq_gain_vs_self_use_gbp ?? 0);
         const stdRateTxt = d.standard_tariff_rate_p != null ? `${Number(d.standard_tariff_rate_p).toFixed(1)}p` : 'SVT';
         const stdTip = d.standard_tariff_net_gbp != null
           ? `vs ${d.standard_tariff_label || 'Standard Variable'} (${stdRateTxt}, No Solar/No Battery): ${this._fmtGbp(d.standard_tariff_net_gbp)}`
           : 'vs Standard Variable Flat Tariff (No Solar/No Battery)';
-        const isLegacyTimer = Boolean(!isPartial && d.dumb_timer_legacy_fallback);
-        const timerTip = d.dumb_timer_legacy_fallback
-          ? 'Pre-upgrade day (vs Solar Self-Use fallback; new rollovers compare vs Dumb Off-Peak Timer)'
-          : `vs Dumb Off-Peak Timer (${d.dumb_timer_net_gbp != null ? this._fmtGbp(d.dumb_timer_net_gbp) : '—'}) · vs Solar Self-Use: ${this._fmtSignedGbp(d.gridiq_gain_vs_self_use_gbp || 0)}`;
+        const isLegacyTimer = Boolean(!isPartial && d.basic_timer_legacy_fallback);
+        const timerTip = d.basic_timer_legacy_fallback
+          ? 'Pre-upgrade day (vs Solar Self-Use fallback; new rollovers compare vs Basic Off-Peak Timer)'
+          : `vs Basic Off-Peak Timer (${d.basic_timer_net_gbp != null ? this._fmtGbp(d.basic_timer_net_gbp) : '—'}) · vs Solar Self-Use: ${this._fmtSignedGbp(d.gridiq_gain_vs_self_use_gbp || 0)}`;
         const timerCellTxt = isPartial
           ? '—'
           : `${this._fmtSignedGbp(timerGainVal)}${isLegacyTimer ? '<span style="color:#fcd34d;font-weight:700;margin-left:1px;">*</span>' : ''}`;
@@ -7105,10 +7105,10 @@ export function registerEnergyCard(shared) {
       const stdBench = lg.standard_tariff_benchmark || {};
       const std30Val = Number(lg.total_savings_vs_standard_tariff_30d_gbp ?? lg.total_savings_vs_no_battery_30d_gbp ?? 0);
       const stdAllVal = Number(lg.total_savings_vs_standard_tariff_all_gbp ?? lg.total_savings_vs_no_battery_all_gbp ?? 0);
-      const timer30Val = Number(lg.gridiq_gain_vs_dumb_timer_30d_gbp ?? lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
+      const timer30Val = Number(lg.gridiq_gain_vs_basic_timer_30d_gbp ?? lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
       const selfUse30Val = Number(lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
-      const legacyTimerDays = Number(lg.dumb_timer_legacy_days_30d ?? days.filter((r) => r.operating_mode !== 'shadow' && r.operating_mode !== 'partial' && r.dumb_timer_legacy_fallback).length);
-      const anyLegacyTimerVisible = days.some((r) => r.operating_mode !== 'partial' && r.dumb_timer_legacy_fallback);
+      const legacyTimerDays = Number(lg.basic_timer_legacy_days_30d ?? days.filter((r) => r.operating_mode !== 'shadow' && r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback).length);
+      const anyLegacyTimerVisible = days.some((r) => r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback);
       const benchShort = stdBench.unit_rate_p != null
         ? `${stdBench.label || 'SVT'} ${Number(stdBench.unit_rate_p).toFixed(1)}p`
         : 'Regional SVT';
@@ -7120,8 +7120,8 @@ export function registerEnergyCard(shared) {
             <div class="stat-val">${yValHtml}</div>
             <div class="stat-sub">${this._escHtml(ySubTxt)}</div>
           </div>
-          <div class="stat-tile" data-tip="Verified 30-day extra savings added by GridIQ's 48h DP brain over a basic Dumb Off-Peak Timer on your same solar, battery & active tariff (SoC-normalized). vs Solar Self-Use: ${this._fmtSignedGbp(selfUse30Val)}.">
-            <div class="stat-label">30D GRIDIQ GAIN (VS DUMB TIMER)</div>
+          <div class="stat-tile" data-tip="Verified 30-day extra savings added by GridIQ's 48h DP brain over a basic Basic Off-Peak Timer on your same solar, battery & active tariff (SoC-normalized). vs Solar Self-Use: ${this._fmtSignedGbp(selfUse30Val)}.">
+            <div class="stat-label">30D GRIDIQ GAIN (VS BASIC TIMER)</div>
             <div class="stat-val ${timer30Val < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(timer30Val)}</div>
             <div class="stat-sub">${lg.live_days_30d || 0} live day${lg.live_days_30d === 1 ? '' : 's'} · ${avg30Txt}${legacyTimerDays > 0 ? ` · <span style="color:#fcd34d;" title="Pre-upgrade day(s) showing Solar Self-Use fallback">${legacyTimerDays} legacy*</span>` : ''}</div>
           </div>
@@ -7141,7 +7141,7 @@ export function registerEnergyCard(shared) {
         </div>
         ${view === 'chart'
           ? this._buildLedgerScoreChartSvg(days)
-          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${anyLegacyTimerVisible ? '<div style="margin-top:6px;font-size:10.5px;color:rgba(255,255,255,0.58);line-height:1.35;"><span style="color:#fcd34d;font-weight:700;">*</span> Pre-upgrade day(s) recorded before Dumb Timer replay was added — showing Solar Self-Use comparison until replaced by new 00:01 rollovers (or delete via ✕ to start fresh).</div>' : ''}`}
+          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${anyLegacyTimerVisible ? '<div style="margin-top:6px;font-size:10.5px;color:rgba(255,255,255,0.58);line-height:1.35;"><span style="color:#fcd34d;font-weight:700;">*</span> Pre-upgrade day(s) recorded before Basic Timer replay was added — showing Solar Self-Use comparison until replaced by new 00:01 rollovers (or delete via ✕ to start fresh).</div>' : ''}`}
         ${wdHtml}
       `;
     }
@@ -8315,20 +8315,20 @@ export function registerEnergyCard(shared) {
       const slDetail = slBreakevenP > 0 ? `Dump breakeven: ${slBreakevenP.toFixed(2)}p/kWh` : 'Per-phase shed & surplus dump';
       const slTagCls = slShedCount > 0 ? 'amber' : (slDumpCount > 0 ? 'green' : '');
 
-      // Savings — matches Rates tab "30D GRIDIQ GAIN (VS DUMB TIMER)" to the penny
+      // Savings — matches Rates tab "30D GRIDIQ GAIN (VS BASIC TIMER)" to the penny
       const ledger = this._getSavingsLedgerState();
       const shadowActive = Boolean(this._getShadowModeState().active);
-      const timerAttr = this._attr('verified_30d_savings', 'gridiq_gain_vs_dumb_timer_30d_gbp', null);
+      const timerAttr = this._attr('verified_30d_savings', 'gridiq_gain_vs_basic_timer_30d_gbp', null);
       const saved30d = timerAttr !== null
         ? Number(timerAttr)
         : (this._st('verified_30d_savings')
           ? this._num('verified_30d_savings', 0)
-          : Number(ledger.gridiq_gain_vs_dumb_timer_30d_gbp ?? ledger.gridiq_gain_vs_self_use_30d_gbp ?? 0));
+          : Number(ledger.gridiq_gain_vs_basic_timer_30d_gbp ?? ledger.gridiq_gain_vs_self_use_30d_gbp ?? 0));
       const stdAttr = this._attr('verified_30d_savings', 'total_savings_vs_standard_tariff_30d_gbp', null);
       const stdSaved30d = stdAttr !== null
         ? Number(stdAttr)
         : Number(ledger.total_savings_vs_standard_tariff_30d_gbp ?? 0);
-      const legacyTimer30d = Number(this._attr('verified_30d_savings', 'dumb_timer_legacy_days_30d', ledger.dumb_timer_legacy_days_30d ?? 0));
+      const legacyTimer30d = Number(this._attr('verified_30d_savings', 'basic_timer_legacy_days_30d', ledger.basic_timer_legacy_days_30d ?? 0));
       const shadowPot30d = Number(ledger.shadow_potential_30d_gbp || 0);
       const showShadowPot = shadowActive && Math.abs(saved30d) < 0.01 && shadowPot30d > 0.01;
       const savMain = showShadowPot
@@ -8342,7 +8342,7 @@ export function registerEnergyCard(shared) {
       const savSub = `Today: ${this._formatSignedGBP(netToday)} · Est. End: ${this._formatSignedGBP(predEndNet)}`;
       const savTip = showShadowPot
         ? `Shadow Mode 30d estimated potential: +£${shadowPot30d.toFixed(2)}`
-        : `30d GridIQ Gain vs Dumb Off-Peak Timer: ${savMain}${legacyTimer30d > 0 ? ` (${legacyTimer30d} pre-upgrade day* uses Self-Use)` : ''} · Total vs Standard Tariff (No Solar/No Battery): ${stdSaved30d >= 0 ? '+' : '-'}£${Math.abs(stdSaved30d).toFixed(2)}`;
+        : `30d GridIQ Gain vs Basic Off-Peak Timer: ${savMain}${legacyTimer30d > 0 ? ` (${legacyTimer30d} pre-upgrade day* uses Self-Use)` : ''} · Total vs Standard Tariff (No Solar/No Battery): ${stdSaved30d >= 0 ? '+' : '-'}£${Math.abs(stdSaved30d).toFixed(2)}`;
 
       // Brain summary
       const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');

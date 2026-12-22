@@ -40,6 +40,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 |---|:---:|:---:|:---:|:---:|
 | **Victron EV Charging Station** | ✅ Auto | ✅ Auto (`6A`) | ✅ Auto (`+2A` step) | ✅ Auto |
 | **Ohme (Home Pro / Home / Go / ePod)** | ✅ Auto *(Core `ohme`)* | ✅ (`Max charge` + confirm fallback) | ❌ Omitted *(fixed-rate wallbox)* | ✅ (`Paused` + confirm fallback) |
+| **Universal OCPP (`1.6J` / `2.0.1` / `2.1`)** | ✅ Auto *(`lbbrhzn/ocpp`)* | ✅ Auto *(`charge_control`)* | ✅ Auto *(`maximum_current`, 30s guard)* | ✅ Auto *(`charge_control`)* |
 | **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
 | **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |
 
@@ -154,7 +155,13 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 * **Disable Hardware AutoStart:** In VictronConnect or the EVCS web portal (**Charging settings**), set **EV Charger autostart** to **Disabled** so the wallbox waits for GridIQ's start command instead of immediately charging on plug-in.
 * **Touchscreen Lock (Modbus Reg 5050):** Optionally map your Modbus Hub + EVCS Slave ID to lock/unlock the physical touchscreen directly from `custom:gridiq-ev-card`.
 
-### 3.3 Zero-Touch EV Vehicles
+### 3.3 Universal OCPP EV Chargers (`ocpp` — `lbbrhzn/ocpp`, Local Only)
+* **Setup:** Install **Open Charge Point Protocol (OCPP)** from **Settings → Marketplace** (or HACS: `lbbrhzn/ocpp`), configure the Central System (default `ws://<HA-IP>:9000/`), and point your wallbox's OCPP backend URL to Home Assistant. Note: most wallboxes accept only **one** OCPP server at a time, so switching to local HA OCPP disconnects the vendor's cloud management portal.
+* **Supported Brands:** Any OCPP `1.6J`, `2.0.1`, or `2.1` charger exposing `status_connector`, `charge_control`, and `maximum_current` / `session_current_limit` (e.g., Wallbox, Easee, Zaptec, SyncEV, Alfen, ABB Terra, EVEC, CTEK, EN+ Caro / Cord, Project EV, Rolec, and OCPP-enabled Zappi units).
+* **Safe Control Priorities:** GridIQ strictly ignores the station-level `availability` switch and `reset` button, prefers persistent `number.*_maximum_current` over transaction-only `session_current_limit` (deferring current writes cleanly if a session hasn't started yet), and enforces a **30-second cooldown** between amp updates to prevent crashing sensitive charger firmware.
+* **Reconnect Tip:** If a wallbox stays `unavailable` after a Home Assistant restart, check that its OCPP URL matches your HA IP/port (some chargers require a trailing `/` or static IP) and run **Test EV Charger** after plugging in.
+
+### 3.4 Zero-Touch EV Vehicles
 * **Tesla (`tesla_custom` / Fleet / Tessie), Porsche (`porscheconnect`), MINI / BMW (`bmw_connected_drive` / CarData), Audi (`audiconnect`), Škoda (Official Core `skoda` & `myskoda`):** Auto-discovered for SoC, plug status, home geofence, and optional wake/refresh buttons. Note that some vehicles sleep overnight and only refresh SoC after plug-in or a wake pulse.
 * **Automatic 8-Second Plug-In Handshake (Supplier Smart-Managed EVs):** When a Supplier Smart-Managed vehicle (such as a Tesla linked to Intelligent Octopus Go) plugs into a GridIQ-controlled charger outside cheap hours while the charger is held OFF, GridIQ automatically performs a one-shot **8-second low-power handshake pulse** (`6A`), then immediately stops charging and restores the charger's full current limit (`veh_max_amps`) while remaining stopped. This closes the AC contactor briefly so the car registers "connected & ready" with your energy supplier's cloud (without waking your home battery), and is skipped on Ohme (which manages its own `Smart charge` handshake).
 

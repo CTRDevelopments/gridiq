@@ -37,12 +37,22 @@ from .const import (
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
     CONF_FLEX_NOTIFY_TARGETS,
+    CONF_GRID_EXPORT_POWER,
+    CONF_GRID_IMPORT_POWER,
     CONF_GRID_POWER,
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
     CONF_HEAT_PUMP_POWER,
     CONF_HOME_POWER,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+    CONF_PHASE_MODE,
     CONF_PV_POWER,
     CONF_TARIFF_POSTCODE,
     DOMAIN,
+    PHASE_THREE,
     VERSION,
 )
 
@@ -213,6 +223,112 @@ def _read_kw_from_state(hass: HomeAssistant, eid: str | None) -> float | None:
     return val
 
 
+_FALLBACK_UNRECORDED_ATTRS: frozenset[str] = frozenset(
+    {
+        "active_soc",
+        "active_power",
+        "active_cost_running",
+        "active_plan",
+        "active_plan_tomorrow",
+        "active_charge_sched",
+        "active_export_sched",
+        "t1_soc",
+        "t1_power",
+        "t1_cost_running",
+        "t1_plan",
+        "t1_plan_tomorrow",
+        "t2_soc",
+        "t2_power",
+        "t2_cost_running",
+        "t2_plan",
+        "t2_plan_tomorrow",
+        "t3_soc",
+        "t3_power",
+        "t3_cost_running",
+        "t3_plan",
+        "t3_plan_tomorrow",
+        "t2_charge_sched",
+        "t2_export_sched",
+        "t3_charge_sched",
+        "t3_export_sched",
+        "hourly_data",
+        "forecast",
+        "hourly_forecast",
+        "recent_runs",
+        "planned_dispatches",
+        "completed_dispatches",
+        "vehicles",
+    }
+)
+
+
+def _get_unrecorded_attributes() -> frozenset[str]:
+    """Return GridIQSensor._unrecorded_attributes so recorder hygiene matches HA's SQLite DB."""
+    try:
+        from .sensor import GridIQSensor
+
+        attrs = getattr(GridIQSensor, "_unrecorded_attributes", None)
+        if isinstance(attrs, (frozenset, set)):
+            return frozenset(attrs)
+    except Exception:  # noqa: BLE001
+        pass
+    return _FALLBACK_UNRECORDED_ATTRS
+
+
+def _get_commissioning_scorecards(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Read live commissioning scorecards using the same source of truth as the UI card."""
+    try:
+        from .engines.commissioning import get_commissioning_state
+
+        comm_state = get_commissioning_state(coordinator)
+        if isinstance(comm_state, dict) and isinstance(comm_state.get("scorecards"), dict):
+            return dict(comm_state["scorecards"])
+    except Exception:  # noqa: BLE001
+        pass
+
+    stor = (
+        coordinator.storage.data
+        if isinstance(getattr(coordinator, "storage", None), object)
+        and isinstance(getattr(coordinator.storage, "data", None), dict)
+        else {}
+    )
+    # storage.py persists under singular "commissioning_scorecard"
+    for key in ("commissioning_scorecard", "commissioning_scorecards"):
+        raw = stor.get(key)
+        if isinstance(raw, dict):
+            return dict(raw)
+    return {}
+
+
+def _get_active_rate_gbp(coordinator: GridIQCoordinator, kind: str) -> float | None:
+    """Read live import/export GBP rate from coordinator.data (with legacy fallback)."""
+    data = coordinator.data if isinstance(getattr(coordinator, "data", None), dict) else {}
+    val = data.get(f"active_{kind}_rate_gbp")
+    if val is None:
+        val = data.get(f"active_{kind}_rate")
+    if val is None:
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _is_three_phase_config(coordinator: GridIQCoordinator) -> bool:
+    """Return True when the coordinator is configured for 3-phase supply topology."""
+    cfg = coordinator.config if isinstance(getattr(coordinator, "config", None), dict) else {}
+    return bool(getattr(coordinator, "is_three_phase", False)) or (
+        str(cfg.get(CONF_PHASE_MODE) or "").strip().lower() == PHASE_THREE
+    )
+
+
+def _is_entity_live(hass: HomeAssistant, eid: str | None) -> bool:
+    if not eid:
+        return False
+    st = hass.states.get(eid)
+    return st is not None and str(st.state).strip().lower() not in _UNAVAILABLE_STATES
+
+
 def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
     """Run read-only Tier 2 automated self-diagnostics across sensors, polarity, dispatch, and recorder hygiene."""
     hass = coordinator.hass
@@ -250,20 +366,57 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "Check your inverter integration connection; GridIQ will resume automatically once SoC recovers.",
         )
     else:
+        is_three = _is_three_phase_config(coordinator)
+        active_checks: list[tuple[str, str]] = []
+        if is_three:
+            active_checks.extend(
+                [
+                    ("Grid Power L1", CONF_GRID_POWER_L1),
+                    ("Grid Power L2", CONF_GRID_POWER_L2),
+                    ("Grid Power L3", CONF_GRID_POWER_L3),
+                    ("Load Power L1", CONF_PHASE_L1),
+                    ("Load Power L2", CONF_PHASE_L2),
+                    ("Load Power L3", CONF_PHASE_L3),
+                ]
+            )
+        else:
+            has_split_grid = bool(
+                coordinator.get_entity_id(CONF_GRID_IMPORT_POWER)
+                or coordinator.get_entity_id(CONF_GRID_EXPORT_POWER)
+            )
+            if has_split_grid:
+                active_checks.extend(
+                    [
+                        ("Grid Import Power", CONF_GRID_IMPORT_POWER),
+                        ("Grid Export Power", CONF_GRID_EXPORT_POWER),
+                    ]
+                )
+            else:
+                active_checks.append(("Grid Power", CONF_GRID_POWER))
+            active_checks.append(("Home Power", CONF_HOME_POWER))
+
+        active_checks.extend(
+            [
+                ("Battery Power", CONF_BATTERY_POWER),
+                ("Solar PV", CONF_PV_POWER),
+                ("EV Power", CONF_EV_POWER),
+                ("Heat Pump", CONF_HEAT_PUMP_POWER),
+            ]
+        )
+
         missing_opt: list[str] = []
-        for lbl, key in (
-            ("Grid Power", CONF_GRID_POWER),
-            ("Home Power", CONF_HOME_POWER),
-            ("Solar PV", CONF_PV_POWER),
-            ("EV Power", CONF_EV_POWER),
-            ("Heat Pump", CONF_HEAT_PUMP_POWER),
-        ):
+        for lbl, key in active_checks:
             eid = coordinator.get_entity_id(key)
             if not eid:
                 continue
-            st = hass.states.get(eid)
-            if st is None or str(st.state).strip().lower() in _UNAVAILABLE_STATES:
+            if not _is_entity_live(hass, eid):
                 missing_opt.append(f"{lbl} ({eid})")
+
+        stale_note = ""
+        stale_grid_eid = coordinator.get_entity_id(CONF_GRID_POWER) if is_three else None
+        if stale_grid_eid and not _is_entity_live(hass, stale_grid_eid):
+            stale_note = f" (ignoring unused single-phase mapping {stale_grid_eid})"
+
         if missing_opt:
             _add(
                 "sensors_available",
@@ -273,27 +426,53 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
                 "Verify the source integration(s) are online in Home Assistant.",
             )
         else:
+            topo_lbl = "3-phase" if is_three else "single-phase"
             _add(
                 "sensors_available",
                 "Core Telemetry Sensors",
                 "ok",
-                f"Battery SoC ({soc_st.state}%) and all mapped power sensors are reporting cleanly.",
+                f"Battery SoC ({soc_st.state}%) and all active {topo_lbl} power sensors are reporting cleanly{stale_note}.",
             )
 
-    # 2. Live Power Balance & Polarity Sanity Check
+    # 2. Live Power Balance & Polarity Sanity Check (via active inverter adapter — supports 3-phase & split meters)
     # Standard signed physics: PV_kW + Grid_Import_kW - Batt_Charge_kW ≈ Home_kW
     # (GridIQ internal convention: battery_power >0 charging, <0 discharging; grid_power >0 import, <0 export)
-    pv_kw = _read_kw_from_state(hass, coordinator.get_entity_id(CONF_PV_POWER))
-    grid_kw = _read_kw_from_state(hass, coordinator.get_entity_id(CONF_GRID_POWER))
-    batt_kw = _read_kw_from_state(hass, coordinator.get_entity_id(CONF_BATTERY_POWER))
-    home_kw = _read_kw_from_state(hass, coordinator.get_entity_id(CONF_HOME_POWER))
-    if grid_kw is not None and batt_kw is not None and home_kw is not None:
-        # Apply configured invert flags if present on coordinator
-        if bool(coordinator.config.get("invert_grid_power", False)):
-            grid_kw = -grid_kw
-        if bool(coordinator.config.get("invert_battery_power", False)):
-            batt_kw = -batt_kw
-        pv_val = max(0.0, pv_kw or 0.0)
+    is_three = _is_three_phase_config(coordinator)
+    grid_ready = (
+        all(
+            _is_entity_live(hass, coordinator.get_entity_id(k))
+            for k in (CONF_GRID_POWER_L1, CONF_GRID_POWER_L2, CONF_GRID_POWER_L3)
+        )
+        if is_three
+        else (
+            _is_entity_live(hass, coordinator.get_entity_id(CONF_GRID_IMPORT_POWER))
+            or _is_entity_live(hass, coordinator.get_entity_id(CONF_GRID_EXPORT_POWER))
+            or _is_entity_live(hass, coordinator.get_entity_id(CONF_GRID_POWER))
+        )
+    )
+    batt_ready = _is_entity_live(hass, coordinator.get_entity_id(CONF_BATTERY_POWER))
+    home_ready = (
+        all(
+            _is_entity_live(hass, coordinator.get_entity_id(k))
+            for k in (CONF_PHASE_L1, CONF_PHASE_L2, CONF_PHASE_L3)
+        )
+        if is_three
+        else _is_entity_live(hass, coordinator.get_entity_id(CONF_HOME_POWER))
+    )
+    inv_tel = None
+    if grid_ready and batt_ready and home_ready:
+        try:
+            from .engines.inverter_adapter import read_inverter_telemetry
+
+            inv_tel = read_inverter_telemetry(coordinator)
+        except Exception:  # noqa: BLE001
+            inv_tel = None
+
+    if inv_tel is not None and not inv_tel.home_power_derived:
+        pv_val = max(0.0, float(inv_tel.pv_power_kw))
+        grid_kw = float(inv_tel.grid_power_kw)
+        batt_kw = float(inv_tel.battery_power_kw)
+        home_kw = float(inv_tel.home_power_kw)
         residual = abs((pv_val + grid_kw - batt_kw) - home_kw)
         max_flow = max(1.0, abs(pv_val), abs(grid_kw), abs(batt_kw), abs(home_kw))
         if residual > max(1.5, 0.35 * max_flow):
@@ -329,12 +508,19 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
                 "ok",
                 f"Live power balance agrees within {residual:.2f} kW (PV {pv_val:.2f}, Grid {grid_kw:+.2f}, Batt {batt_kw:+.2f}, Home {home_kw:.2f} kW).",
             )
+    elif inv_tel is not None and inv_tel.home_power_derived:
+        _add(
+            "power_balance",
+            "Power Balance & Sign Polarity",
+            "info",
+            "Skipped live power-balance check because Home Load is derived from PV + Grid − Battery (no dedicated AC load meter).",
+        )
     else:
         _add(
             "power_balance",
             "Power Balance & Sign Polarity",
             "info",
-            "Skipped live power-balance check because one or more power sensors are unmapped or unavailable.",
+            "Skipped live power-balance check because one or more active power sensors are unmapped or unavailable.",
         )
 
     # 3. Dispatch Readiness, Shadow Mode & Read-Only Guard
@@ -394,8 +580,8 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
         )
 
     # 5. Tariffs & Forecast Readiness
-    imp_rate = coordinator.data.get("active_import_rate")
-    exp_rate = coordinator.data.get("active_export_rate")
+    imp_rate = _get_active_rate_gbp(coordinator, "import")
+    exp_rate = _get_active_rate_gbp(coordinator, "export")
     if imp_rate is None and exp_rate is None:
         _add(
             "tariffs_and_forecasts",
@@ -415,7 +601,11 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
         )
 
     # 6. Polling, Clock Alignment & HA 16 KB Recorder Attribute Hygiene
+    # Exclude GridIQSensor._unrecorded_attributes so only attributes actually persisted to HA's SQLite recorder are measured.
+    unrecorded_attrs = _get_unrecorded_attributes()
     oversized: list[str] = []
+    sim_rec_sz = 0
+    sim_raw_sz = 0
     for attr_key, label in (
         ("simulator_attrs", "Tariff Simulator"),
         ("dispatcher_attrs", "Dispatcher"),
@@ -423,20 +613,28 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
     ):
         payload = coordinator.data.get(attr_key)
         if isinstance(payload, dict) and payload:
+            recorded_payload = {
+                k: v for k, v in payload.items() if k not in unrecorded_attrs
+            }
             try:
-                sz = len(json.dumps(payload, default=str).encode("utf-8"))
+                rec_sz = len(json.dumps(recorded_payload, default=str).encode("utf-8"))
+                raw_sz = len(json.dumps(payload, default=str).encode("utf-8"))
             except (TypeError, ValueError):
-                sz = 0
-            if sz >= HA_RECORDER_ATTR_WARN_BYTES:
-                oversized.append(f"{label} ({sz:,} B / {HA_RECORDER_ATTR_LIMIT_BYTES:,} B limit)")
+                rec_sz = 0
+                raw_sz = 0
+            if attr_key == "simulator_attrs":
+                sim_rec_sz = rec_sz
+                sim_raw_sz = raw_sz
+            if rec_sz >= HA_RECORDER_ATTR_WARN_BYTES:
+                oversized.append(f"{label} ({rec_sz:,} B recorded / {HA_RECORDER_ATTR_LIMIT_BYTES:,} B limit)")
 
     if oversized:
         _add(
             "recorder_hygiene",
             "Polling & HA 16 KB Attribute Hygiene",
             "warn",
-            f"Sensor attribute payload approaching Home Assistant's 16 KB recorder ceiling: {', '.join(oversized)}.",
-            "Download a Debug Bundle and attach it to a GitHub Issue so large attributes can be moved to WebSocket.",
+            f"Recorded sensor attributes approaching Home Assistant's 16 KB recorder ceiling: {', '.join(oversized)}.",
+            "Share a Diagnostics Bundle on GitHub so oversized recorded attributes can be moved to _unrecorded_attributes / WebSocket.",
         )
     elif not getattr(coordinator, "last_update_success", True):
         _add(
@@ -446,16 +644,23 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "Last coordinator refresh reported an error; check Home Assistant Logs for gridiq warnings.",
         )
     else:
+        excl_bytes = max(0, sim_raw_sz - sim_rec_sz)
+        size_note = (
+            f" (Tariff Simulator: {sim_rec_sz:,} B recorded; {excl_bytes:,} B unrecorded arrays excluded from DB)"
+            if sim_raw_sz > 0
+            else ""
+        )
         _add(
             "recorder_hygiene",
             "Polling & HA 16 KB Attribute Hygiene",
             "ok",
-            "Coordinator polling healthy and all sensor attributes well within Home Assistant's 16 KB recorder limit.",
+            f"Coordinator polling healthy and recorded sensor attributes well within Home Assistant's 16 KB recorder limit{size_note}.",
         )
 
-    # 7. Hardware Commissioning Status
-    comm_data = coordinator.storage.data.get("commissioning_scorecards", {}) if isinstance(coordinator.storage.data, dict) else {}
-    inv_sc = comm_data.get("inverter") if isinstance(comm_data, dict) else None
+    # 7. Hardware Commissioning Status (shared source of truth with Hardware Commissioning UI card)
+    comm_scorecards = _get_commissioning_scorecards(coordinator)
+    inv_sc = comm_scorecards.get("inverter") if isinstance(comm_scorecards, dict) else None
+    ev_sc = comm_scorecards.get("ev_charger") if isinstance(comm_scorecards, dict) else None
     if isinstance(inv_sc, dict) and inv_sc.get("drift_detected"):
         _add(
             "commissioning",
@@ -464,12 +669,31 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
             f"Hardware drift detected since last verification: {inv_sc.get('drift_note') or 'entity list changed'}.",
             "Re-run the 2-Minute Hardware Test in Controls → Hardware Commissioning & Scorecard.",
         )
+    elif isinstance(ev_sc, dict) and ev_sc.get("drift_detected"):
+        _add(
+            "commissioning",
+            "Hardware Commissioning Scorecard",
+            "warn",
+            f"EV Charger drift detected since last verification: {ev_sc.get('drift_note') or 'charger entity changed'}.",
+            "Re-run Test EV Charger in Controls → Hardware Commissioning & Scorecard.",
+        )
     elif isinstance(inv_sc, dict) and inv_sc.get("overall") == "verified":
+        parts = [str(inv_sc.get("badge") or "Inverter Verified")]
+        if isinstance(ev_sc, dict) and ev_sc.get("overall") == "verified":
+            parts.append(str(ev_sc.get("badge") or "EV Charger Verified"))
         _add(
             "commissioning",
             "Hardware Commissioning Scorecard",
             "ok",
-            f"Inverter verified ({inv_sc.get('badge') or 'all steps passed'}).",
+            f"{' · '.join(parts)}.",
+        )
+    elif isinstance(inv_sc, dict) and inv_sc.get("overall") == "failed":
+        _add(
+            "commissioning",
+            "Hardware Commissioning Scorecard",
+            "warn",
+            f"Last Inverter Hardware Commissioning Test did not pass ({inv_sc.get('badge') or 'failed'}).",
+            "Re-run Test Inverter (2 min) in Controls → Hardware Commissioning & Scorecard after checking wiring/polarity.",
         )
     else:
         _add(
@@ -591,8 +815,8 @@ def build_diagnostics_bundle(
             "hardware_applied": disp_attrs.get("hardware_applied"),
             "target_export_kw": coordinator.data.get("target_export_kw"),
             "overnight_target_soc": coordinator.data.get("overnight_target_soc"),
-            "active_import_rate": coordinator.data.get("active_import_rate"),
-            "active_export_rate": coordinator.data.get("active_export_rate"),
+            "active_import_rate_gbp": _get_active_rate_gbp(coordinator, "import"),
+            "active_export_rate_gbp": _get_active_rate_gbp(coordinator, "export"),
             "grid_switch_debug": coordinator.data.get("grid_switch_debug"),
             "phase_assist_status": coordinator.data.get("phase_assist_status"),
             "phase_assist_attrs": coordinator.data.get("phase_assist_attrs"),
@@ -608,7 +832,7 @@ def build_diagnostics_bundle(
         "plan_summary": _build_compact_plan_summary(coordinator),
         "decision_timeline_24h": timeline,
         "adapter_events_24h": ac_events[-50:] if isinstance(ac_events, list) else [],
-        "commissioning": stor.get("commissioning_scorecards", {}),
+        "commissioning": _get_commissioning_scorecards(coordinator),
         "storage_summary": {
             "shadow_mode_bypass": bool(stor.get("shadow_mode_bypass", False)),
             "active_plan_override": stor.get("active_plan_override"),

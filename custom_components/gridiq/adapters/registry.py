@@ -35,6 +35,7 @@ from ..const import (
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     EV_BACKEND_GENERIC,
+    EV_BACKEND_OCPP,
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     HEATPUMP_BACKEND_GENERIC,
@@ -62,6 +63,7 @@ from .base import (
     BaseVehicleAdapter,
 )
 from .chargers.generic_ha import AdvisoryChargerAdapter, GenericHAChargerAdapter
+from .chargers.ocpp import OCPPChargerAdapter
 from .chargers.ohme import OhmeChargerAdapter
 from .chargers.victron_evcs import VictronEVCSChargerAdapter
 from .discovery import get_entity_platform
@@ -118,6 +120,7 @@ _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
 _CHARGER_ADAPTERS: tuple[BaseChargerAdapter, ...] = (
     VictronEVCSChargerAdapter(),
     OhmeChargerAdapter(),
+    OCPPChargerAdapter(),
     GenericHAChargerAdapter(),
     AdvisoryChargerAdapter(),
 )

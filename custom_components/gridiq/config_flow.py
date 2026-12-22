@@ -291,6 +291,7 @@ from .const import (
     DEFAULT_TARIFF_REGION,
     DOMAIN,
     EV_BACKEND_ADVISORY,
+    EV_BACKEND_OCPP,
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     EV_CONTROL_GRIDIQ,
@@ -1823,7 +1824,7 @@ def _ev_schema(
             }
         )
 
-    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME):
+    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP):
         schema.update(
             {
                 vol.Optional(
@@ -2854,6 +2855,19 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             self._store_step(user_input, tuple(visible_optional))
 
+            # Drop orphaned opposite-topology grid/load mappings so diagnostics & telemetry never see stale sensors
+            if new_phase == PHASE_THREE:
+                for stale_key in (
+                    CONF_GRID_POWER,
+                    CONF_GRID_IMPORT_POWER,
+                    CONF_GRID_EXPORT_POWER,
+                    CONF_HOME_POWER,
+                ):
+                    self._updated[stale_key] = None
+            elif prev_phase == PHASE_THREE and new_phase != PHASE_THREE:
+                for stale_key in _REQUIRED_THREE_PHASE_KEYS:
+                    self._updated[stale_key] = None
+
             self._updated[CONF_GRID_IMPORT_DAILY] = None
             self._updated[CONF_GRID_EXPORT_DAILY] = None
 
@@ -3229,7 +3243,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(
                     (CONF_EV_MODBUS_HUB, CONF_EV_DISPLAY_CONTROL_SENSOR)
                 )
-            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME):
+            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP):
                 visible_optional.extend(
                     (
                         CONF_EV_CHARGER_CONNECTED_STATES,

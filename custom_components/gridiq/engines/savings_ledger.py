@@ -179,7 +179,7 @@ def simulate_standard_flat_day(
     }
 
 
-def simulate_dumb_timer_day(
+def simulate_basic_timer_day(
     *,
     load_48: list[float],
     solar_48: list[float],
@@ -196,7 +196,7 @@ def simulate_dumb_timer_day(
     battery_dc_rte: float,
     refill_rate_gbp_per_kwh: float,
 ) -> dict[str, float]:
-    """Counterfactual 2B: Same Solar + Battery + Active Tariff on a basic Dumb Off-Peak Inverter Timer.
+    """Counterfactual 2B: Same Solar + Battery + Active Tariff on a basic Basic Off-Peak Inverter Timer.
 
     Charges the battery from the grid up to max_grid_charge_kwh during off-peak slots (detected from
     a >=2p spread in import_p) and runs pure Self-Use outside off-peak (zero dynamic target sizing,
@@ -547,7 +547,7 @@ def compute_daily_hindsight_entry(
         flat_unit_rate_p=std_rate_p,
         standing_charge_p=std_standing_p,
     )
-    dumb_timer = simulate_dumb_timer_day(
+    basic_timer = simulate_basic_timer_day(
         load_48=load_48,
         solar_48=solar_48,
         import_p=import_p,
@@ -567,13 +567,13 @@ def compute_daily_hindsight_entry(
     no_batt_net = float(no_batt["net_gbp"])
     std_flat_net = float(std_flat["net_gbp"])
     naive_adj_net = float(naive["adj_net_gbp"])
-    dumb_timer_adj_net = float(dumb_timer["adj_net_gbp"])
+    basic_timer_adj_net = float(basic_timer["adj_net_gbp"])
     oracle_adj_net = float(oracle["adj_net_gbp"])
 
     savings_vs_no_batt = round(no_batt_net - actual_net_adj, 2)
     savings_vs_standard = round(std_flat_net - actual_net_adj, 2)
     gain_vs_self_use = round(naive_adj_net - actual_net_adj, 2)
-    gain_vs_dumb_timer = round(dumb_timer_adj_net - actual_net_adj, 2)
+    gain_vs_basic_timer = round(basic_timer_adj_net - actual_net_adj, 2)
     oracle_gain = max(0.0, naive_adj_net - oracle_adj_net)
     regret_gbp = round(max(0.0, actual_net_adj - oracle_adj_net), 2)
 
@@ -676,14 +676,14 @@ def compute_daily_hindsight_entry(
         "standard_tariff_standing_p": round(std_standing_p, 2),
         "standard_tariff_label": str(standard_tariff_label or "Standard Variable (SVT)"),
         "naive_battery_net_gbp": round(naive_adj_net, 2),
-        "dumb_timer_net_gbp": round(dumb_timer_adj_net, 2),
+        "basic_timer_net_gbp": round(basic_timer_adj_net, 2),
         "oracle_raw_net_gbp": round(float(oracle["raw_net_gbp"]), 2),
         "oracle_net_gbp": round(oracle_adj_net, 2),
         "refill_rate_p_kwh": round(refill_rate_gbp * 100.0, 2),
         "savings_vs_no_battery_gbp": savings_vs_no_batt,
         "savings_vs_standard_tariff_gbp": savings_vs_standard,
         "gridiq_gain_vs_self_use_gbp": gain_vs_self_use,
-        "gridiq_gain_vs_dumb_timer_gbp": gain_vs_dumb_timer,
+        "gridiq_gain_vs_basic_timer_gbp": gain_vs_basic_timer,
         "regret_gbp": regret_gbp,
         "score_pct": score_pct,
         "grade": grade,
@@ -869,7 +869,7 @@ def _enrich_ledger_row_baselines(
     row: dict[str, Any],
     coordinator: GridIQCoordinator,
 ) -> dict[str, Any]:
-    """Return a shallow copy of a ledger row with honest Standard Tariff & Dumb Timer fields populated.
+    """Return a shallow copy of a ledger row with honest Standard Tariff & Basic Timer fields populated.
 
     Ensures pre-upgrade historical days immediately display timing-invariant Standard Tariff savings
     (computed from their stored load_kwh and actual_adj_net_gbp) without losing history.
@@ -895,11 +895,11 @@ def _enrich_ledger_row_baselines(
             )
             out.setdefault("standard_tariff_rate_p", bench["unit_rate_p"])
             out.setdefault("standard_tariff_label", bench["label"])
-    if out.get("gridiq_gain_vs_dumb_timer_gbp") is None:
-        out["gridiq_gain_vs_dumb_timer_gbp"] = round(
+    if out.get("gridiq_gain_vs_basic_timer_gbp") is None:
+        out["gridiq_gain_vs_basic_timer_gbp"] = round(
             float(out.get("gridiq_gain_vs_self_use_gbp", 0.0)), 2
         )
-        out["dumb_timer_legacy_fallback"] = True
+        out["basic_timer_legacy_fallback"] = True
     return out
 
 
@@ -988,15 +988,15 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
         "avg_score_7d": avg_score_7d,
         "avg_regret_30d_gbp": avg_regret_30d,
         "total_savings_vs_standard_tariff_30d_gbp": _sum_key(live_30, "savings_vs_standard_tariff_gbp"),
-        "gridiq_gain_vs_dumb_timer_30d_gbp": _sum_key(live_30, "gridiq_gain_vs_dumb_timer_gbp"),
-        "dumb_timer_legacy_days_30d": sum(1 for r in live_30 if r.get("dumb_timer_legacy_fallback")),
+        "gridiq_gain_vs_basic_timer_30d_gbp": _sum_key(live_30, "gridiq_gain_vs_basic_timer_gbp"),
+        "basic_timer_legacy_days_30d": sum(1 for r in live_30 if r.get("basic_timer_legacy_fallback")),
         "total_savings_vs_standard_tariff_all_gbp": _sum_key(
             [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
             "savings_vs_standard_tariff_gbp",
         ),
-        "gridiq_gain_vs_dumb_timer_all_gbp": _sum_key(
+        "gridiq_gain_vs_basic_timer_all_gbp": _sum_key(
             [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
-            "gridiq_gain_vs_dumb_timer_gbp",
+            "gridiq_gain_vs_basic_timer_gbp",
         ),
         "standard_tariff_benchmark": std_bench,
         "total_savings_vs_no_battery_30d_gbp": _sum_key(live_30, "savings_vs_no_battery_gbp"),
@@ -1045,12 +1045,12 @@ def publish_ledger_sensor_state(coordinator: GridIQCoordinator) -> dict[str, Any
             "standard_tariff_net_gbp": yday.get("standard_tariff_net_gbp"),
             "standard_tariff_rate_p": yday.get("standard_tariff_rate_p"),
             "standard_tariff_label": yday.get("standard_tariff_label"),
-            "dumb_timer_net_gbp": yday.get("dumb_timer_net_gbp"),
+            "basic_timer_net_gbp": yday.get("basic_timer_net_gbp"),
             "no_battery_net_gbp": yday.get("no_battery_net_gbp"),
             "naive_battery_net_gbp": yday.get("naive_battery_net_gbp"),
             "oracle_net_gbp": yday.get("oracle_net_gbp"),
             "savings_vs_standard_tariff_gbp": yday.get("savings_vs_standard_tariff_gbp"),
-            "gridiq_gain_vs_dumb_timer_gbp": yday.get("gridiq_gain_vs_dumb_timer_gbp"),
+            "gridiq_gain_vs_basic_timer_gbp": yday.get("gridiq_gain_vs_basic_timer_gbp"),
             "savings_vs_no_battery_gbp": yday.get("savings_vs_no_battery_gbp"),
             "gridiq_gain_vs_self_use_gbp": yday.get("gridiq_gain_vs_self_use_gbp"),
             "shadow_potential_gbp": yday.get("shadow_potential_gbp"),
@@ -1065,7 +1065,7 @@ def publish_ledger_sensor_state(coordinator: GridIQCoordinator) -> dict[str, Any
 
     wd = payload.get("tariff_watchdog") or {}
     std_b = payload.get("standard_tariff_benchmark") or {}
-    coordinator.data["verified_30d_savings_gbp"] = payload["gridiq_gain_vs_dumb_timer_30d_gbp"]
+    coordinator.data["verified_30d_savings_gbp"] = payload["gridiq_gain_vs_basic_timer_30d_gbp"]
     coordinator.data["verified_30d_savings_attrs"] = {
         "live_days_30d": payload["live_days_30d"],
         "shadow_days_30d": payload["shadow_days_30d"],
@@ -1073,8 +1073,8 @@ def publish_ledger_sensor_state(coordinator: GridIQCoordinator) -> dict[str, Any
         "avg_grade_30d": payload["avg_grade_30d"],
         "avg_regret_30d_gbp": payload["avg_regret_30d_gbp"],
         "total_savings_vs_standard_tariff_30d_gbp": payload["total_savings_vs_standard_tariff_30d_gbp"],
-        "gridiq_gain_vs_dumb_timer_30d_gbp": payload["gridiq_gain_vs_dumb_timer_30d_gbp"],
-        "dumb_timer_legacy_days_30d": payload["dumb_timer_legacy_days_30d"],
+        "gridiq_gain_vs_basic_timer_30d_gbp": payload["gridiq_gain_vs_basic_timer_30d_gbp"],
+        "basic_timer_legacy_days_30d": payload["basic_timer_legacy_days_30d"],
         "standard_tariff_rate_p": std_b.get("unit_rate_p"),
         "standard_tariff_standing_p": std_b.get("standing_charge_p"),
         "standard_tariff_label": std_b.get("label"),
