@@ -2376,19 +2376,48 @@ export function registerEnergyCard(shared) {
           flex-wrap: wrap;
           gap: 6px;
           min-width: 0;
-          flex: 1 1 200px;
+          max-width: 100%;
+          flex: 1 1 auto;
+          overflow: hidden;
+        }
+        .cal-strip-flex .var-pill,
+        .cal-strip-flex .badge {
+          max-width: 100%;
+          box-sizing: border-box;
+          white-space: normal;
+          overflow-wrap: break-word;
+          line-height: 1.25;
         }
         .cal-strip-actions {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 6px;
           flex-shrink: 0;
+          max-width: 100%;
+        }
+        .cal-strip-actions .flex-join-btn,
+        .cal-strip-actions .flex-ghost-btn {
+          white-space: nowrap;
+        }
+        .cal-strip-detail {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 6px;
+          width: 100%;
+          min-width: 0;
         }
         .cal-strip-sub {
           font-size: 11px;
           line-height: 1.32;
           color: rgba(255, 255, 255, 0.72);
           width: 100%;
+          min-width: 0;
+        }
+        .cal-strip-detail .cal-strip-sub {
+          width: auto;
+          flex: 1 1 200px;
         }
         .flex-ev-row.ev-joined {
           border-color: rgba(0, 230, 118, 0.45);
@@ -4169,29 +4198,33 @@ export function registerEnergyCard(shared) {
               <div class="cal-strip-title">
                 ${isActive ? '<span class="cal-live-dot"></span>' : ''}
                 <span class="badge ${badgeCls}">${icon}<span>${this._escHtml(primaryEv.label || 'Grid Flexibility')}</span></span>
-                <span class="var-pill var-cyan">${this._escHtml(primaryEv.day_label)} ${this._escHtml(primaryEv.start_hm)}–${this._escHtml(primaryEv.end_hm)}${this._escHtml(rewardTxt)}</span>
               </div>
               <div class="cal-strip-actions">
                 ${primaryEv.can_join ? `<button type="button" class="flex-join-btn" data-flex-join="${this._escHtml(primaryEv.event_id)}">Join</button>` : ''}
                 <button type="button" class="flex-ghost-btn" data-open-flex-panel>${this._kioskMode ? 'Manage' : 'Flexibility →'}</button>
               </div>
             </div>
-            <div class="cal-strip-sub">${this._escHtml(statusTxt)}</div>
+            <div class="cal-strip-detail">
+              <span class="var-pill var-cyan">${this._escHtml(primaryEv.day_label)} ${this._escHtml(primaryEv.start_hm)}–${this._escHtml(primaryEv.end_hm)}${this._escHtml(rewardTxt)}</span>
+              <span class="cal-strip-sub">${this._escHtml(statusTxt)}</span>
+            </div>
           </div>
         `;
       } else if (joinedUpcoming.length && !optInPowerUps.length) {
         const j0 = joinedUpcoming[0];
         const jExtra = joinedUpcoming.length > 1 ? ` · +${joinedUpcoming.length - 1} more` : '';
         primaryHtml = `
-          <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="border-color:rgba(0,230,118,0.45);background:rgba(0,230,118,0.07);">
+          <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="border-color:rgba(0,230,118,0.45);background:rgba(0,230,118,0.07);gap:4px;">
             <div class="cal-strip-head">
               <div class="cal-strip-title">
                 <span class="var-pill var-ahead">✓ ${joinedUpcoming.length} Joined</span>
-                <span class="var-pill var-cyan">${this._escHtml(j0.label || 'Session')} · ${this._escHtml(j0.day_label)} ${this._escHtml(j0.start_hm)}–${this._escHtml(j0.end_hm)}${this._escHtml(jExtra)}</span>
               </div>
               <div class="cal-strip-actions">
                 <button type="button" class="flex-ghost-btn" data-open-flex-panel>Manage / Opt Out</button>
               </div>
+            </div>
+            <div class="cal-strip-detail">
+              <span class="var-pill var-cyan">${this._escHtml(j0.label || 'Session')} · ${this._escHtml(j0.day_label)} ${this._escHtml(j0.start_hm)}–${this._escHtml(j0.end_hm)}${this._escHtml(jExtra)}</span>
             </div>
           </div>
         `;
@@ -4210,17 +4243,18 @@ export function registerEnergyCard(shared) {
           : '';
         const ctaTxt = this._kioskMode ? 'Choose Sessions' : 'Choose in Flexibility →';
 
+        const optInTip = `${first.label || 'Free Session'} · ${first.day_label} ${first.start_hm}–${first.end_hm}${extraTxt}`;
         if (isShrunk) {
+          const shrunkCtaTxt = this._kioskMode ? 'Choose' : 'Choose →';
           optInHtml = `
-            <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="${primaryHtml ? 'margin-top:6px;' : ''}">
+            <div class="cal-strip cal-strip-flex cal-strip-shrunk cal-strip-today" style="${primaryHtml ? 'margin-top:6px;' : ''}" title="${this._escHtml(optInTip)}">
               <div class="cal-strip-head">
                 <div class="cal-strip-title">
                   <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
                   ${joinedPill}
-                  <span class="var-pill var-cyan">${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
                 </div>
                 <div class="cal-strip-actions">
-                  <button type="button" class="flex-join-btn" data-open-flex-panel>${ctaTxt}</button>
+                  <button type="button" class="flex-join-btn" data-open-flex-panel>${shrunkCtaTxt}</button>
                   <button type="button" class="flex-ghost-btn" data-flex-expand title="Expand banner">Show</button>
                 </div>
               </div>
@@ -4233,14 +4267,16 @@ export function registerEnergyCard(shared) {
                 <div class="cal-strip-title">
                   <span class="badge badge-cyan">${WINDOW_BADGE_SVGS.power_up}<span>${this._escHtml(badgeTxt)}</span></span>
                   ${joinedPill}
-                  <span class="var-pill var-cyan">${this._escHtml(first.label || 'Free Session')} · ${this._escHtml(first.day_label)} ${this._escHtml(first.start_hm)}–${this._escHtml(first.end_hm)}${this._escHtml(extraTxt)}</span>
                 </div>
                 <div class="cal-strip-actions">
                   <button type="button" class="flex-join-btn" data-open-flex-panel>${ctaTxt}</button>
                   <button type="button" class="flex-ghost-btn" data-flex-shrink="${this._escHtml(optInSig)}" title="Shrink to a single line until new sessions appear">Hide</button>
                 </div>
               </div>
-              <div class="cal-strip-sub">Manual opt-in — tokens aren&#39;t spent automatically.</div>
+              <div class="cal-strip-detail">
+                <span class="var-pill var-cyan">${this._escHtml(optInTip)}</span>
+                <span class="cal-strip-sub">Manual opt-in — tokens aren&#39;t spent automatically.</span>
+              </div>
             </div>
           `;
         }
