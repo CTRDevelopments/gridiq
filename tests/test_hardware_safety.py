@@ -13289,3 +13289,92 @@ async def test_beta44_flexibility_joined_visibility_7d_persistence_opt_out_cutof
     ):
         assert token in ge_txt, f"Missing UI token: {token}"
     assert "0.0p Happy Hour (" not in ge_txt
+
+
+def test_beta44_flex_power_up_summary_dedupe_and_signed_zero_format(
+    fake_hass: Any,
+) -> None:
+    """Verify Power Up summary drops duplicate 'Uncapped Power Up' text and formats near-zero baselines as '0.0 kWh' (never '-0.0 kWh')."""
+    from custom_components.gridiq.engines.flexibility import (
+        FlexibilityEvent,
+        _format_signed_kwh,
+        enrich_event_profitability,
+    )
+
+    assert _format_signed_kwh(-0.0) == "0.0 kWh"
+    assert _format_signed_kwh(-0.04) == "0.0 kWh"
+    assert _format_signed_kwh(0.04) == "0.0 kWh"
+    assert _format_signed_kwh(-0.06) == "-0.1 kWh"
+    assert _format_signed_kwh(1.25) == "+1.2 kWh"
+    assert _format_signed_kwh(1.26) == "+1.3 kWh"
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["battery_capacity"] = 25.0
+    coord.controls["min_target_soc"] = 10.0
+    coord.controls["max_grid_charge_soc"] = 90.0
+    coord.controls["max_charge_rate"] = 20.0
+
+    # 1. Power Up WITH near-zero negative baseline (-0.01 kWh)
+    orig_compute = coord.storage.compute_octopus_baseline
+    coord.storage.compute_octopus_baseline = lambda d, slots: {
+        "has_baseline": True,
+        "days_sampled": 4,
+        "target_days": 10,
+        "day_type": "weekday",
+        "baseline_net_kwh": -0.01,
+        "baseline_export_kwh": 0.01,
+    }
+    try:
+        ev_pu = FlexibilityEvent(
+            event_id="octopus:power_up:test1",
+            provider="octopus",
+            direction="power_up",
+            start=datetime.datetime(2026, 12, 25, 11, 0),
+            end=datetime.datetime(2026, 12, 25, 12, 0),
+            label="Octopus Power Up",
+            session_subtype="power_up",
+            import_cap_applies=False,
+        )
+        enrich_event_profitability(coord, ev_pu)
+        assert "Uncapped Power Up" not in ev_pu.profitability_summary
+        assert "-0.0 kWh" not in ev_pu.profitability_summary
+        assert "Baseline 0.0 kWh (4/10 weekdays)" in ev_pu.profitability_summary
+        assert "Est. +20.0 kWh above baseline" in ev_pu.profitability_summary
+
+        # Power Down with near-zero negative baseline also renders '0.0 kWh'
+        ev_pd = FlexibilityEvent(
+            event_id="octopus:power_down:test1",
+            provider="octopus",
+            direction="power_down",
+            start=datetime.datetime(2026, 12, 23, 17, 0),
+            end=datetime.datetime(2026, 12, 23, 18, 0),
+            label="Octopus Power Down",
+            reward_p_per_kwh=150.0,
+        )
+        enrich_event_profitability(coord, ev_pd)
+        assert "-0.0 kWh" not in ev_pd.profitability_summary
+        assert "Baseline 0.0 kWh (4/10 weekdays)" in ev_pd.profitability_summary
+
+        # 2. Power Up WITHOUT baseline yet omits duplicate prefix & '@ 0.0p'
+        coord.storage.compute_octopus_baseline = lambda d, slots: {
+            "has_baseline": False,
+            "days_sampled": 0,
+            "target_days": 10,
+            "day_type": "weekday",
+            "baseline_net_kwh": 0.0,
+            "baseline_export_kwh": 0.0,
+        }
+        ev_pu_nb = FlexibilityEvent(
+            event_id="octopus:power_up:test2",
+            provider="octopus",
+            direction="power_up",
+            start=datetime.datetime(2026, 12, 25, 15, 0),
+            end=datetime.datetime(2026, 12, 25, 16, 0),
+            label="Octopus Power Up",
+            session_subtype="power_up",
+            import_cap_applies=False,
+        )
+        enrich_event_profitability(coord, ev_pu_nb)
+        assert ev_pu_nb.profitability_summary == "Est. charge ~20.0 kWh"
+    finally:
+        coord.storage.compute_octopus_baseline = orig_compute

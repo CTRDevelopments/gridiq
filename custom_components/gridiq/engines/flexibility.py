@@ -274,6 +274,14 @@ def _safe_float(val: Any) -> float | None:
         return None
 
 
+def _format_signed_kwh(val: float) -> str:
+    """Format a signed kWh delta without displaying '-0.0 kWh' or '+0.0 kWh'."""
+    rounded = round(float(val), 1)
+    if rounded == 0.0:
+        return "0.0 kWh"
+    return f"{rounded:+.1f} kWh"
+
+
 def _coerce_list(raw: Any) -> list[Any]:
     if isinstance(raw, str):
         try:
@@ -879,7 +887,7 @@ def enrich_event_profitability(
                 else 0.0
             )
             ev.happy_hour_token_eligible = shift_kwh >= 0.1
-            base_lbl = f"{base_net:+.1f} kWh"
+            base_lbl = _format_signed_kwh(base_net)
             tok_txt = " · +1 Happy Hour token" if (ev.happy_hour_token_eligible and ev.baseline_day_type == "weekday") else ""
             if shift_kwh <= 0.05:
                 ev.profitability_summary = (
@@ -922,12 +930,12 @@ def enrich_event_profitability(
             shift_kwh = round(max(0.0, planned_imp - base_net), 2)
             ev.incremental_shift_kwh = shift_kwh
             ev.profitability_summary = (
-                f"Uncapped Power Up · Baseline {base_net:+.1f} kWh "
+                f"Baseline {_format_signed_kwh(base_net)} "
                 f"({ev.baseline_days_sampled}/{ev.baseline_target_days} {ev.baseline_day_type}s) → "
                 f"Est. +{shift_kwh:.1f} kWh above baseline"
             )
         elif ev.session_subtype == "power_up":
-            ev.profitability_summary = f"Uncapped Power Up · Est. charge ~{planned_imp:.1f} kWh @ 0.0p"
+            ev.profitability_summary = f"Est. charge ~{planned_imp:.1f} kWh"
         else:
             cap_note = f" (cap {eff_cap:.1f} kWh)" if eff_cap > 0.0 else ""
             ev.profitability_summary = f"Est. charge ~{planned_imp:.1f} kWh @ 0.0p import{cap_note}"
@@ -1041,13 +1049,13 @@ def collect_all_flexibility_events(
                     if oc_gbp > ax_gbp + 0.10:
                         ev.overlap_note = (
                             f"Overlaps Axle (est. £{ax_gbp:.2f}) — Octopus est. £{oc_gbp:.2f} "
-                            f"({shift_val:.1f} kWh above your {ev.baseline_net_kwh:+.1f} kWh {ev.baseline_day_type} baseline). "
+                            f"({shift_val:.1f} kWh above your {_format_signed_kwh(float(ev.baseline_net_kwh))} {ev.baseline_day_type} baseline). "
                             "Opt out of Axle first to take Octopus without double-enrolling."
                         )
                     else:
                         ev.overlap_note = (
                             f"Auto-join skipped — Axle est. £{ax_gbp:.2f} beats Octopus est. £{oc_gbp:.2f} "
-                            f"(only {shift_val:.1f} kWh above your {ev.baseline_net_kwh:+.1f} kWh {ev.baseline_day_type} baseline)."
+                            f"(only {shift_val:.1f} kWh above your {_format_signed_kwh(float(ev.baseline_net_kwh))} {ev.baseline_day_type} baseline)."
                         )
                 elif ev.reward_p_per_kwh > clash.reward_p_per_kwh + 0.5:
                     ev.overlap_note = (
