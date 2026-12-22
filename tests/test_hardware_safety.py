@@ -13505,3 +13505,57 @@ async def test_beta44_joined_weekday_happy_hour_keeps_free_energy_cap_while_turn
     assert by_s1["11:00"]["session_subtype"] == "happy_hour" and by_s1["11:00"]["planned_energy_kwh"] == 12.0
     assert by_s1["15:00"]["session_subtype"] == "happy_hour" and by_s1["15:00"]["planned_energy_kwh"] == 12.0
     assert by_s1["13:00"]["session_subtype"] == "power_up" and by_s1["13:00"]["planned_energy_kwh"] == 20.0
+
+
+def test_beta44_storage_dt_util_default_now_monetary_state_class_and_dispatcher_import(
+    fake_hass: Any,
+) -> None:
+    """Guard against NameError when now_dt=None in storage.py, HA MONETARY+MEASUREMENT warning on verified_30d_savings, and missing CONF_FREE_ENERGY_CALENDAR in dispatcher.py."""
+    from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+    from custom_components.gridiq.const import CONF_FREE_ENERGY_CALENDAR
+    from custom_components.gridiq.engines import dispatcher as disp_mod
+    from custom_components.gridiq.engines.flexibility import persist_happy_hour_hints_from_payload
+    from custom_components.gridiq.sensor import SENSORS
+
+    coord = _make_coordinator(fake_hass, {})
+
+    # 1. Calling storage helpers with default now_dt=None MUST succeed without NameError
+    coord.storage.mark_flex_event_notified("octopus:power_up:test", "announced")
+    coord.storage.save_flex_manual_state(
+        joined_codes={"HH-TEST-1"},
+        joined_spans={"octopus|power_up|202612251100-202612251200": "2026-12-25T12:00:00"},
+        opted_out_codes=set(),
+        opted_out_spans={},
+        happy_hour_codes={"HH-TEST-1"},
+        happy_hour_spans={"octopus|power_up|202612251100-202612251200": "2026-12-25T12:00:00"},
+    )
+    dirty = persist_happy_hour_hints_from_payload(
+        coord,
+        {
+            "events": [
+                {
+                    "provider": "octopus",
+                    "direction": "power_up",
+                    "session_subtype": "happy_hour",
+                    "event_code": "HH-TEST-2",
+                    "start": "2026-12-25T15:00:00",
+                    "end": "2026-12-25T16:00:00",
+                }
+            ]
+        },
+    )
+    assert dirty is True
+    assert "HH-TEST-2" in coord.storage.get_flex_manual_state()["happy_hour_codes"]
+
+    # 2. Every MONETARY sensor uses state_class=TOTAL or None (never MEASUREMENT)
+    monetary = [d for d in SENSORS if d.device_class == SensorDeviceClass.MONETARY]
+    assert monetary
+    for desc in monetary:
+        assert desc.state_class in (None, SensorStateClass.TOTAL), (
+            f"{desc.key} uses illegal MONETARY state_class={desc.state_class!r}"
+        )
+    v30 = next(d for d in SENSORS if d.key == "verified_30d_savings")
+    assert v30.state_class is None
+
+    # 3. dispatcher.py binds CONF_FREE_ENERGY_CALENDAR (used in Tier 1.5 smart_loads check)
+    assert getattr(disp_mod, "CONF_FREE_ENERGY_CALENDAR", None) == CONF_FREE_ENERGY_CALENDAR
