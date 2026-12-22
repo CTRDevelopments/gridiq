@@ -1,0 +1,171 @@
+name: GridIQ Diagnostics Auto-Triage & Replay
+
+on:
+  discussion:
+    types: [created]
+  discussion_comment:
+    types: [created]
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  discussions: write
+  issues: write
+
+jobs:
+  triage-and-replay:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate Trigger & Target Branch
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          ev_name = os.environ["EVENT_NAME"]
+          default_branch = os.environ.get("DEFAULT_BRANCH") or "main"
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+              ev = json.load(f)
+
+          should_run = False
+          target_branch = default_branch
+          allowed_maintainers = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+          if ev_name in ("discussion", "issues"):
+              body = str((ev.get("discussion") or ev.get("issue") or {}).get("body") or "")
+              has_bundle = (
+                  "gridiq-bundle" in body.lower()
+                  or '"schema_version"' in body
+                  or (".json" in body.lower() and "user-attachments/files/" in body.lower())
+              )
+              should_run = has_bundle
+          elif ev_name in ("discussion_comment", "issue_comment"):
+              comment = ev.get("comment") or {}
+              body = str(comment.get("body") or "").strip()
+              assoc = str(comment.get("author_association") or "").upper()
+              m = re.match(r"^/replay(?:\s+([A-Za-z0-9._/-]{1,64}))?(?:\s|$)", body)
+              if m and assoc in allowed_maintainers:
+                  should_run = True
+                  if m.group(1):
+                      target_branch = m.group(1)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"should_run={'true' if should_run else 'false'}\n")
+              out.write(f"branch={target_branch}\n")
+          PY
+
+      - name: Checkout Target Branch
+        if: steps.meta.outputs.should_run == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.branch }}
+
+      - name: Fallback to dev if replay_bundle.py Not Yet on Default Branch
+        if: steps.meta.outputs.should_run == 'true'
+        id: resolve
+        run: |
+          if [ -f tests/replay_bundle.py ]; then
+            echo "effective_branch=${{ steps.meta.outputs.branch }}" >> "$GITHUB_OUTPUT"
+            echo "needs_dev_fallback=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "effective_branch=dev" >> "$GITHUB_OUTPUT"
+            echo "needs_dev_fallback=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout dev Branch (Pre-Release Fallback)
+        if: steps.meta.outputs.should_run == 'true' && steps.resolve.outputs.needs_dev_fallback == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: dev
+
+      - name: Set up Python
+        if: steps.meta.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Deterministic Offline Replay
+        if: steps.meta.outputs.should_run == 'true'
+        id: replay
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EFFECTIVE_BRANCH: ${{ steps.resolve.outputs.effective_branch }}
+        run: |
+          set +e
+          python -m tests.replay_bundle \
+            --event-file "$GITHUB_EVENT_PATH" \
+            --markdown \
+            --branch "$EFFECTIVE_BRANCH" \
+            --output /tmp/gridiq_replay_reply.md
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ] && [ -s /tmp/gridiq_replay_reply.md ]; then
+            echo "has_reply=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -eq 3 ]; then
+            echo "No GridIQ diagnostics bundle found in event — skipping reply."
+            echo "has_reply=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+
+      - name: Post Automated Triage Reply
+        if: steps.meta.outputs.should_run == 'true' && steps.replay.outputs.has_reply == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from urllib.request import Request, urlopen
+
+          token = os.environ["GITHUB_TOKEN"]
+          ev_name = os.environ["EVENT_NAME"]
+          repo = os.environ["REPO"]
+          with open(os.environ["GITHUB_EVENT_PATH"], "r", encoding="utf-8") as f:
+              ev = json.load(f)
+          with open("/tmp/gridiq_replay_reply.md", "r", encoding="utf-8") as f:
+              reply_body = f.read().strip()
+
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "Content-Type": "application/json",
+              "User-Agent": "GridIQ-Replay-Action/1.0",
+          }
+
+          if ev_name in ("discussion", "discussion_comment"):
+              disc_id = ev["discussion"]["node_id"]
+              mutation = """
+              mutation($discussionId: ID!, $body: String!) {
+                addDiscussionComment(input: {discussionId: $discussionId, body: $body}) {
+                  comment { id url }
+                }
+              }
+              """
+              payload = json.dumps({
+                  "query": mutation,
+                  "variables": {"discussionId": disc_id, "body": reply_body},
+              }).encode("utf-8")
+              req = Request("https://api.github.com/graphql", data=payload, headers=headers, method="POST")
+              with urlopen(req, timeout=20) as resp:
+                  res = json.loads(resp.read().decode("utf-8"))
+              if res.get("errors"):
+                  raise RuntimeError(f"GraphQL addDiscussionComment failed: {res['errors']}")
+              print("Posted Discussion triage reply:", res["data"]["addDiscussionComment"]["comment"]["url"])
+          elif ev_name in ("issues", "issue_comment"):
+              issue_num = ev["issue"]["number"]
+              url = f"https://api.github.com/repos/{repo}/issues/{issue_num}/comments"
+              payload = json.dumps({"body": reply_body}).encode("utf-8")
+              req = Request(url, data=payload, headers=headers, method="POST")
+              with urlopen(req, timeout=20) as resp:
+                  res = json.loads(resp.read().decode("utf-8"))
+              print("Posted Issue triage reply:", res.get("html_url"))
+          PY
