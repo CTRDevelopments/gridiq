@@ -26,7 +26,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ (EMS W / Eco %) | ❌ Omitted |
 | **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ (PV/ESS-First) | ❌ Omitted |
 | **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ (Max Export) | ❌ Omitted |
-| **GivEnergy (`GivTCP` v2/v3 & `givenergy_local`)** | ✅ Local | ✅ Auto *(inverted GivTCP / split)* | ✅ *(4–98% clamp)* | ✅ *(Slot 1 `select`/`time`)* | ✅ *(`Eco (Paused)` / `PauseDischarge` + `0 W`)* | ✅ (`Timed Export`) | ❌ | **Full** |
+| **GivEnergy (`GivTCP` v2/v3 & `givenergy_local`)** | ✅ Local | ✅ Auto *(inverted GivTCP / split)* | ✅ *(4–98% clamp)* | ✅ *(Slot 1 `select`/`time`)* | ✅ *(`Eco (Paused)` / `PauseDischarge` + `0 W`)* | ✅ (`Timed Export`) | ❌ Omitted |
+| **FoxESS (`foxess_modbus`)** | ✅ Local *(RS485 / LAN)* | ✅ Auto *(inverted `invbatpower` / split / 3P)* | ✅ *(10–98% clamp)* | ✅ *(`Force Charge` + opt. Charge Period)* | ✅ *(`Back-up` + `0` dis. limit)* | ✅ *(`Force Discharge` / `Feed-in First`)* | ❌ Omitted |
 | **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
 | **Sunsynk (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
 | **Deye (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
@@ -137,7 +138,15 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 * **PV-Safe Battery Hold:** Turns both Charge and Discharge schedules OFF, selects `Eco (Paused)` / `PauseDischarge` when exposed, and zeroes `Battery Discharge Rate` to `0 W` so solar PV continues charging the battery freely while battery discharge is paused.
 * **All-in-One & Multi-Inverter Tip:** Set **GivEnergy Rated Inverter Power** to `6.0 kW` (or your combined Gateway rating) if your integration exposes charge/discharge limits in `%`, and verify live watt direction with the **2-Minute Hardware Test** before leaving Shadow Mode.
 
-### 2.9 Generic Home Assistant Inverter
+### 2.9 FoxESS (`foxess_modbus` — Local RS485 & Direct LAN TCP, No Cloud)
+* **Unified Zero-Touch Entry:** Covers **FoxESS H1** (incl. AC1, AIO-H1, G2), **P1**, **H3** (incl. AC3, AIO-H3), **H3 PRO**, **H3 Smart**, **KH7–KH10.5**, and **EVO** models via **`nathanmarlor/foxess_modbus`** (HACS RS485/ESP32 bridge or built-in Direct LAN Modbus TCP on port `502`, slave ID `247`) with zero cloud dependency.
+* **Disable FoxESS Mode Scheduler First:** Turn off / delete schedules inside the FoxESS Cloud app's **Mode Scheduler** so the inverter does not fight GridIQ's local Modbus `work_mode` writes.
+* **Automatic Sign Polarity Alignment:** `foxess_modbus` exposes `invbatpower` as `+discharging / -charging` and signed `grid_ct` / `meter_power` sensors as `+export / -import`. GridIQ automatically enables **Invert Battery Power Polarity** (and **Invert Grid Power Polarity** when signed CT sensors are mapped), while preferring unsigned split `grid_consumption` / `feed_in` sensors and 3-phase `R/S/T` families when available.
+* **High-Voltage Amp Scaling:** FoxESS EP/ECS/EQ battery stacks run at high voltage (`~100–400 V`, not `51.2 V`). GridIQ prefers `force_charge_power` / `force_discharge_power` (W/kW) over amp sliders, and uses live `invbatvolt` (falling back to `200 V` nominal) whenever converting kW to `max_charge_current` / `max_discharge_current`.
+* **PV-Safe Battery Hold (`Back-up` Mode):** Selects `Back-up` (and zeroes discharge limit when writable) so solar PV continues charging the battery freely while battery discharge stops.
+* **Firmware & Charge Period Notes:** `min_soc_on_grid` is clamped to **`10–98%`** and `max_soc` to **`10–100%`**. Legacy Charge Periods (`foxess_modbus.update_charge_period`) cannot straddle midnight and are **optional** — leave **FoxESS Charge Period Inverter ID** blank on **H3 Pro**, **PQ1**, or remote-control-only firmware (note that on KH/H3-Smart firmware, selecting `Force Charge` uses `Back-up` + remote control registers `44000–44002` internally). Verify live watt direction with the **2-Minute Hardware Test** before leaving Shadow Mode.
+
+### 2.10 Generic Home Assistant Inverter
 * Works immediately in **Shadow Mode** or **Advisory** mode with any inverter brand already in Home Assistant (GivEnergy, FoxESS, Sunsynk, Huawei, Fronius, etc.) using your 5 core telemetry sensors (or split Grid Import/Export sensors).
 * Optional writable controls (`work_mode` select, `min_soc` number, charge/discharge limit numbers, force charge/discharge switches) let GridIQ control almost any inverter while you wait for a dedicated zero-touch adapter.
 

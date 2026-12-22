@@ -96,7 +96,10 @@
           "giv_charge_end1": "GivEnergy Charge Slot 1 End (select or time)",
           "giv_discharge_start1": "GivEnergy Discharge Slot 1 Start (select or time)",
           "giv_discharge_end1": "GivEnergy Discharge Slot 1 End (select or time)",
-          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)"
+          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)",
+          "fox_max_soc_entity": "FoxESS Max SoC (number, % — Optional)",
+          "fox_charge_period_inverter_id": "FoxESS Charge Period Inverter ID (Optional)",
+          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -165,7 +168,10 @@
           "giv_charge_end1": "Charge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
           "giv_discharge_start1": "Discharge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). Used for Timed Export windows.",
           "giv_discharge_end1": "Discharge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
-          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %."
+          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %.",
+          "fox_max_soc_entity": "Upper charge target SoC (%) used during Force Charge (e.g. number.*_max_soc). Restored to 100% on Safe Park.",
+          "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
+          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %."
         }
       },
       "tariffs": {
@@ -469,7 +475,10 @@
           "giv_charge_end1": "GivEnergy Charge Slot 1 End (select or time)",
           "giv_discharge_start1": "GivEnergy Discharge Slot 1 Start (select or time)",
           "giv_discharge_end1": "GivEnergy Discharge Slot 1 End (select or time)",
-          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)"
+          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)",
+          "fox_max_soc_entity": "FoxESS Max SoC (number, % — Optional)",
+          "fox_charge_period_inverter_id": "FoxESS Charge Period Inverter ID (Optional)",
+          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -506,7 +515,10 @@
           "giv_charge_end1": "Charge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
           "giv_discharge_start1": "Discharge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). Used for Timed Export windows.",
           "giv_discharge_end1": "Discharge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
-          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %."
+          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %.",
+          "fox_max_soc_entity": "Upper charge target SoC (%) used during Force Charge (e.g. number.*_max_soc). Restored to 100% on Safe Park.",
+          "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
+          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %."
         }
       },
       "tariffs": {

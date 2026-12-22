@@ -18,6 +18,8 @@ from ..const import (
     CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INVERTER_BACKEND,
+    CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+    CONF_FOX_MAX_SOC_ENTITY,
     CONF_GIV_CHARGE_START1,
     CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
     CONF_GIV_PAUSE_MODE_ENTITY,
@@ -43,6 +45,7 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_DEYE,
+    INVERTER_BACKEND_FOXESS,
     INVERTER_BACKEND_GIVENERGY,
     INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_GROWATT,
@@ -70,6 +73,7 @@ from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
 from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.foxess import FoxESSInverterAdapter
 from .inverters.givenergy import GivEnergyInverterAdapter
 from .inverters.goodwe import GoodWeInverterAdapter
 from .inverters.luxpower import LuxPowerInverterAdapter
@@ -103,6 +107,7 @@ from .vehicles.tesla import TeslaVehicleAdapter
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
     GivEnergyInverterAdapter(),
+    FoxESSInverterAdapter(),
     SolaxModbusInverterAdapter(),
     SolisModbusInverterAdapter(),
     GrowattModbusInverterAdapter(),
@@ -250,6 +255,15 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_GIVENERGY]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_FOX_MAX_SOC_ENTITY,
+            CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_FOXESS]
 
     if any(
         config.get(k)

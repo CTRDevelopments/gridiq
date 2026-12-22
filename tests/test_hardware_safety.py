@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.42"
+    assert manifest["version"] == VERSION == "0.8.0-beta.43"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.42"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.43"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.42"
+    assert report.bundle_version == "0.8.0-beta.43"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.42"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.43"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.42"
+    assert wrapped_report.bundle_version == "0.8.0-beta.43"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.42"
+    assert sample_report.bundle_version == "0.8.0-beta.43"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -12810,3 +12810,232 @@ async def test_beta42_llm_tools_read_only_privacy_compression_and_response_servi
     assert "GridIQ (Read-Only)" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     coord.entry.options = {CONF_ENABLE_LLM_API: False}
     sync_llm_api_registration(fake_hass)
+
+
+# =============================================================================
+# BETA.43: FOXESS LOCAL MODBUS ADAPTER (`nathanmarlor/foxess_modbus`)
+# =============================================================================
+
+
+def test_beta43_foxess_discovery_auto_polarity_and_split_vs_power_limits(
+    fake_hass: Any,
+) -> None:
+    """Verify FoxESS auto-detects strictly on `foxess_modbus`, inverts `invbatpower`, prefers split grid sensors & W/kW force limits over A sliders."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.inverters.foxess import FoxESSInverterAdapter
+    from custom_components.gridiq.adapters.registry import detect_default_inverter_adapter_id
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_BATTERY_TEMP,
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FOX_MAX_SOC_ENTITY,
+        CONF_GRID_EXPORT_POWER,
+        CONF_GRID_IMPORT_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_DAILY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_FOXESS,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    fox_entities = [
+        ("sensor.foxess_modbus_battery_soc", "64", {"unit_of_measurement": "%", "device_class": "battery"}),
+        ("sensor.foxess_modbus_invbatpower", "2400", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.foxess_modbus_invbatvolt", "240.0", {"unit_of_measurement": "V", "device_class": "voltage"}),
+        ("sensor.foxess_modbus_battery_temp", "19.5", {"unit_of_measurement": "°C", "device_class": "temperature"}),
+        ("sensor.foxess_modbus_pv_power_now", "3.1", {"unit_of_measurement": "kW", "device_class": "power"}),
+        ("sensor.foxess_modbus_solar_energy_today", "8.4", {"unit_of_measurement": "kWh", "device_class": "energy"}),
+        ("sensor.foxess_modbus_grid_consumption", "0.5", {"unit_of_measurement": "kW", "device_class": "power"}),
+        ("sensor.foxess_modbus_feed_in", "0.0", {"unit_of_measurement": "kW", "device_class": "power"}),
+        ("sensor.foxess_modbus_load_power", "6.0", {"unit_of_measurement": "kW", "device_class": "power"}),
+        ("select.foxess_modbus_work_mode", "Self Use", {"options": ["Self Use", "Feed-in First", "Back-up", "Force Charge", "Force Discharge"]}),
+        ("number.foxess_modbus_min_soc_on_grid", "10", {"unit_of_measurement": "%", "min": 10, "max": 100}),
+        ("number.foxess_modbus_max_soc", "100", {"unit_of_measurement": "%", "min": 10, "max": 100}),
+        ("number.foxess_modbus_max_charge_current", "35", {"unit_of_measurement": "A", "min": 0, "max": 50}),
+        ("number.foxess_modbus_force_charge_power", "5000", {"unit_of_measurement": "W", "min": 0, "max": 6000}),
+        ("number.foxess_modbus_max_discharge_current", "35", {"unit_of_measurement": "A", "min": 0, "max": 50}),
+        ("number.foxess_modbus_force_discharge_power", "5000", {"unit_of_measurement": "W", "min": 0, "max": 6000}),
+    ]
+    for eid, st, attrs in fox_entities:
+        fake_hass.states.set(eid, st, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, platform="foxess_modbus", device_id="fox_1", device_class=attrs.get("device_class")
+        )
+
+    adapter = FoxESSInverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_FOXESS
+
+    found = adapter.discover(fake_hass)
+    assert found[CONF_BATTERY_SOC] == "sensor.foxess_modbus_battery_soc"
+    assert found[CONF_BATTERY_POWER] == "sensor.foxess_modbus_invbatpower"
+    assert found[CONF_INVERT_BATTERY_POWER] is True
+    assert found[CONF_BATTERY_VOLTAGE_ENTITY] == "sensor.foxess_modbus_invbatvolt"
+    assert found[CONF_BATTERY_TEMP] == "sensor.foxess_modbus_battery_temp"
+    assert found[CONF_PV_POWER] == "sensor.foxess_modbus_pv_power_now"
+    assert found[CONF_PV_DAILY] == "sensor.foxess_modbus_solar_energy_today"
+    assert found[CONF_GRID_IMPORT_POWER] == "sensor.foxess_modbus_grid_consumption"
+    assert found[CONF_GRID_EXPORT_POWER] == "sensor.foxess_modbus_feed_in"
+    assert found[CONF_HOME_POWER] == "sensor.foxess_modbus_load_power"
+    assert found[CONF_WORK_MODE_ENTITY] == "select.foxess_modbus_work_mode"
+    assert found[CONF_MIN_SOC_ENTITY] == "number.foxess_modbus_min_soc_on_grid"
+    assert found[CONF_FOX_MAX_SOC_ENTITY] == "number.foxess_modbus_max_soc"
+    assert found[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.foxess_modbus_force_charge_power"
+    assert found[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.foxess_modbus_force_discharge_power"
+
+    tel = adapter.read_telemetry(fake_hass, found)
+    assert tel.battery_soc_pct == pytest.approx(64.0, abs=0.1)
+    assert tel.battery_power_kw == pytest.approx(-2.4, abs=0.01)
+    assert tel.grid_power_kw == pytest.approx(0.5, abs=0.01)
+    assert tel.pv_power_kw == pytest.approx(3.1, abs=0.01)
+    assert tel.home_power_kw == pytest.approx(6.0, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_beta43_foxess_charge_export_98pct_clamp_backup_hold_charge_period_and_safe_park(
+    fake_hass: Any,
+) -> None:
+    """Verify FoxESS FORCE_CHARGE (+ optional charge_period), FORCE_EXPORT (98% clamp + Feed-in fallback), Back-up HOLD, SELF_USE recovery & SAFE_PARK."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.foxess import FoxESSInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+        CONF_FOX_MAX_SOC_ENTITY,
+        CONF_MIN_SOC_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    cp_calls: list[dict[str, Any]] = []
+
+    def _apply_all(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "foxess_modbus" and service == "update_charge_period":
+            cp_calls.append(dict(data))
+            return
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        st = fake_hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if domain == "select" and service == "select_option":
+            fake_hass.states.set(eid, str(data["option"]), attrs)
+        elif domain == "number" and service == "set_value":
+            fake_hass.states.set(eid, str(data["value"]), attrs)
+
+    fake_hass.services.set_available("foxess_modbus", "update_charge_period", True)
+    fake_hass.services.on_call = _apply_all
+
+    fake_hass.states.set("select.fox_mode", "Self Use", {"options": ["Self Use", "Feed-in First", "Back-up", "Force Charge", "Force Discharge"]})
+    fake_hass.states.set("number.fox_min_soc", "10", {"unit_of_measurement": "%", "min": 10, "max": 100})
+    fake_hass.states.set("number.fox_max_soc", "100", {"unit_of_measurement": "%", "min": 10, "max": 100})
+    fake_hass.states.set("number.fox_chg_pwr", "5000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+    fake_hass.states.set("number.fox_dis_pwr", "5000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+
+    cfg = {
+        CONF_WORK_MODE_ENTITY: "select.fox_mode",
+        CONF_MIN_SOC_ENTITY: "number.fox_min_soc",
+        CONF_FOX_MAX_SOC_ENTITY: "number.fox_max_soc",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.fox_chg_pwr",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.fox_dis_pwr",
+        CONF_FOX_CHARGE_PERIOD_INVERTER_ID: "fox_dev_1234",
+    }
+    adapter = FoxESSInverterAdapter()
+
+    # 1. FORCE_CHARGE at 3.0 kW to 85%
+    out_chg = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, target_soc_pct=85.0)
+    )
+    assert out_chg.applied is True
+    assert fake_hass.states.get("select.fox_mode").state == "Force Charge"
+    assert float(fake_hass.states.get("number.fox_max_soc").state) == 85.0
+    assert float(fake_hass.states.get("number.fox_chg_pwr").state) == 3000.0
+    assert cp_calls[-1]["enable_force_charge"] is True and cp_calls[-1]["end"] == "23:59"
+
+    # 2. FORCE_EXPORT at 4.0 kW with 100% reserve request -> clamps min_soc to 98%
+    out_exp = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=4.0, target_soc_pct=100.0)
+    )
+    assert out_exp.applied is True
+    assert cp_calls[-1]["enable_force_charge"] is False
+    assert fake_hass.states.get("select.fox_mode").state == "Force Discharge"
+    assert float(fake_hass.states.get("number.fox_min_soc").state) == 98.0
+    assert float(fake_hass.states.get("number.fox_dis_pwr").state) == 4000.0
+
+    # 3. PV-Safe HOLD_BATTERY -> Back-up + 0 W discharge limit
+    out_hold = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.HOLD_BATTERY)
+    )
+    assert out_hold.applied is True
+    assert fake_hass.states.get("select.fox_mode").state == "Back-up"
+    assert float(fake_hass.states.get("number.fox_dis_pwr").state) == 0.0
+
+    # 4. SELF_USE recovers discharge limit automatically (max=6000 W) and returns to Self Use
+    out_su = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SELF_USE, target_soc_pct=15.0)
+    )
+    assert out_su.applied is True
+    assert fake_hass.states.get("select.fox_mode").state == "Self Use"
+    assert float(fake_hass.states.get("number.fox_dis_pwr").state) == 6000.0
+    assert float(fake_hass.states.get("number.fox_min_soc").state) == 15.0
+
+    # 5. SAFE_PARK restores max_soc=100% and clears charge_period cleanly
+    out_park = await adapter.async_execute_intent(
+        fake_hass, cfg, InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=10.0)
+    )
+    assert out_park.applied is True
+    assert float(fake_hass.states.get("number.fox_max_soc").state) == 100.0
+    assert cp_calls[-1]["enable_force_charge"] is False
+
+
+def test_beta43_foxess_hv_voltage_scaling_config_flow_conflict_monitor_and_docs_wiring(
+    fake_hass: Any,
+) -> None:
+    """Verify FoxESS uses live HV invbatvolt (200 V fallback, never 51.2 V) for amp scaling, exposes Config Flow fields, conflict monitor & docs."""
+    import json as _json
+    from custom_components.gridiq.adapters.inverters.foxess import FoxESSInverterAdapter
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_VOLTAGE_ENTITY,
+        CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+        CONF_FOX_MAX_SOC_ENTITY,
+        CONF_FOX_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        INVERTER_BACKEND_FOXESS,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    adapter = FoxESSInverterAdapter()
+
+    # HV amp scaling: 3.0 kW @ 250 V = 12.0 A; fallback @ 200 V = 15.0 A (NOT ~59 A @ 51.2 V!)
+    fake_hass.states.set("number.fox_a", "35", {"unit_of_measurement": "A", "max": 50})
+    fake_hass.states.set("number.fox_kw", "5.0", {"unit_of_measurement": "kW", "max": 10.0})
+    fake_hass.states.set("number.fox_pct", "100", {"unit_of_measurement": "%", "max": 100})
+    fake_hass.states.set("sensor.fox_v", "250.0", {"unit_of_measurement": "V"})
+    assert adapter.convert_kw_to_entity_units(fake_hass, {CONF_BATTERY_VOLTAGE_ENTITY: "sensor.fox_v"}, "number.fox_a", 3.0) == (12.0, 1.0)
+    assert adapter.convert_kw_to_entity_units(fake_hass, {}, "number.fox_a", 3.0) == (15.0, 1.0)
+    assert adapter.convert_kw_to_entity_units(fake_hass, {}, "number.fox_kw", 3.0) == (3.0, 0.075)
+    assert adapter.convert_kw_to_entity_units(fake_hass, {CONF_FOX_RATED_POWER_KW: 10.0}, "number.fox_pct", 3.0) == (30.0, 2.0)
+
+    schema = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_FOXESS}, is_options=True)
+    keys = {getattr(k, "schema", k) for k in schema.schema}
+    for req_k in (CONF_FOX_MAX_SOC_ENTITY, CONF_FOX_CHARGE_PERIOD_INVERTER_ID, CONF_FOX_RATED_POWER_KW):
+        assert req_k in keys, f"Missing {req_k} in FoxESS schema"
+    assert CONF_FOX_MAX_SOC_ENTITY in {spec[0] for spec in _WATCH_SPECS}
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert "foxess_modbus" in manifest["after_dependencies"]
+    en_data = _json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "fox_max_soc_entity" in en_data["config"]["step"]["inverter"]["data"]
+    assert "fox_max_soc_entity" in en_data["options"]["step"]["inverter"]["data"]
+    assert "FoxESS" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "FoxESS" in (root_dir / "README.md").read_text(encoding="utf-8")

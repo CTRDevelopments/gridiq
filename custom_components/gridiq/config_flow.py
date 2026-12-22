@@ -125,6 +125,9 @@ from .const import (
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
+    CONF_FOX_MAX_SOC_ENTITY,
+    CONF_FOX_RATED_POWER_KW,
     CONF_GIV_CHARGE_END1,
     CONF_GIV_CHARGE_START1,
     CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
@@ -279,6 +282,7 @@ from .const import (
     DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_ENABLE_LLM_API,
     DEFAULT_GOODWE_RATED_POWER_KW,
+    DEFAULT_FOX_RATED_POWER_KW,
     DEFAULT_GIV_RATED_POWER_KW,
     DEFAULT_LUX_RATED_POWER_KW,
     DEFAULT_EV_MODBUS_HUB,
@@ -308,6 +312,7 @@ from .const import (
     GOODWE_CTRL_EMS,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_FOXESS,
     INVERTER_BACKEND_GIVENERGY,
     INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_MODBUS,
@@ -445,6 +450,15 @@ _SOFAR_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_MIN_SOC_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
+
+_FOXESS_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_FOX_MAX_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
 )
 
 _GIVENERGY_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
@@ -698,7 +712,7 @@ def _validate_inverter_required_fields(
         has_split_grid = bool(
             config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
         )
-        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY):
+        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
@@ -776,8 +790,9 @@ def _unified_inverter_schema(
     is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
     is_luxpower = backend == INVERTER_BACKEND_LUXPOWER
     is_givenergy = backend == INVERTER_BACKEND_GIVENERGY
+    is_foxess = backend == INVERTER_BACKEND_FOXESS
     is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_sunsynk_deye
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_foxess or is_sunsynk_deye
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -877,7 +892,7 @@ def _unified_inverter_schema(
             }
         )
     else:
-        if is_generic or is_luxpower or is_givenergy:
+        if is_generic or is_luxpower or is_givenergy or is_foxess:
             schema.update(
                 {
                     _opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
@@ -1053,6 +1068,25 @@ def _unified_inverter_schema(
                 _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_FOXESS:
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_FOX_MAX_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_FOX_CHARGE_PERIOD_INVERTER_ID): selector.TextSelector(),
+                vol.Optional(
+                    CONF_FOX_RATED_POWER_KW,
+                    default=float(defaults.get(CONF_FOX_RATED_POWER_KW) or DEFAULT_FOX_RATED_POWER_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
             }
         )
     elif backend == INVERTER_BACKEND_GIVENERGY:
@@ -2196,6 +2230,20 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return False
         return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
 
+    def _has_all_required_foxess_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_FOXESS, phase_mode
+        ):
+            return False
+        has_grid = bool(
+            self._data.get(CONF_GRID_POWER)
+            or self._data.get(CONF_GRID_IMPORT_POWER)
+            or self._data.get(CONF_GRID_EXPORT_POWER)
+            or self._data.get(CONF_GRID_POWER_L1)
+        )
+        return bool(self._data.get(CONF_BATTERY_SOC) and has_grid)
+
     def _has_all_required_givenergy_entities(self) -> bool:
         phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
         if _validate_inverter_required_fields(
@@ -2276,6 +2324,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or (
                     selected_backend == INVERTER_BACKEND_GIVENERGY
                     and self._has_all_required_givenergy_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_FOXESS
+                    and self._has_all_required_foxess_entities()
                 )
                 or (
                     selected_backend == INVERTER_BACKEND_LUXPOWER
@@ -2837,6 +2889,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_SOLAREDGE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GIVENERGY:
                 visible_optional.extend(_GIVENERGY_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_FOXESS:
+                visible_optional.extend(_FOXESS_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_LUXPOWER:
                 visible_optional.extend(_LUXPOWER_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:

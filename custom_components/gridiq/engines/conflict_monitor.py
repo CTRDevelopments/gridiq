@@ -22,6 +22,7 @@ from ..const import (
     CONF_EV_MODE_ENTITY,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_FOX_MAX_SOC_ENTITY,
     CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
     CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
     CONF_GIV_ECO_SWITCH_ENTITY,
@@ -125,6 +126,8 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_SE_AC_CHARGE_POLICY_ENTITY, "inverter", "SolarEdge AC Charge Policy", "text", 0.0, 35.0, ""),
     (CONF_SE_COMMAND_MODE_ENTITY, "inverter", "SolarEdge Storage Command Mode", "text", 0.0, 35.0, ""),
     (CONF_SE_DEFAULT_MODE_ENTITY, "inverter", "SolarEdge Storage Default Mode", "text", 0.0, 35.0, ""),
+    # Inverter / ESS — FoxESS Local Modbus (`foxess_modbus`; mode/min_soc/limits watched in shared section)
+    (CONF_FOX_MAX_SOC_ENTITY, "inverter", "FoxESS Max SoC", "number", 2.0, 35.0, "%"),
     # Inverter / ESS — GivEnergy Local (GivTCP / givenergy_local; mode/switches/limits watched in shared section)
     (CONF_GIV_PAUSE_MODE_ENTITY, "inverter", "GivEnergy Battery Pause Mode", "text", 0.0, 35.0, ""),
     (CONF_GIV_CHARGE_TARGET_SOC_ENTITY, "inverter", "GivEnergy Charge Target SoC", "number", 2.0, 35.0, "%"),

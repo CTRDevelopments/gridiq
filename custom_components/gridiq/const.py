@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.42"
+VERSION = "0.8.0-beta.43"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -24,6 +24,7 @@ INVERTER_BACKEND_SIGENERGY = "sigenergy"
 INVERTER_BACKEND_SOLAREDGE = "solaredge"
 INVERTER_BACKEND_LUXPOWER = "luxpower"
 INVERTER_BACKEND_GIVENERGY = "givenergy"
+INVERTER_BACKEND_FOXESS = "foxess"
 INVERTER_BACKEND_SUNSYNK = "sunsynk"
 INVERTER_BACKEND_DEYE = "deye"
 INVERTER_BACKEND_GENERIC = "generic_manual"
@@ -85,6 +86,12 @@ CONF_GIV_DISCHARGE_START1 = "giv_discharge_start1"
 CONF_GIV_DISCHARGE_END1 = "giv_discharge_end1"
 CONF_GIV_RATED_POWER_KW = "giv_rated_power_kw"
 DEFAULT_GIV_RATED_POWER_KW = 3.6
+
+# FoxESS Local Modbus (`nathanmarlor/foxess_modbus` — H1/AC1/AIO-H1/H1-G2/P1/H3/AC3/AIO-H3/H3-Pro/KH/EVO)
+CONF_FOX_MAX_SOC_ENTITY = "fox_max_soc_entity"
+CONF_FOX_CHARGE_PERIOD_INVERTER_ID = "fox_charge_period_inverter_id"
+CONF_FOX_RATED_POWER_KW = "fox_rated_power_kw"
+DEFAULT_FOX_RATED_POWER_KW = 5.0
 
 # Sunsynk / Deye Local Modbus & MQTT (Solarman V5, kellerza/sunsynk RS485, Solar Assistant, ESPHome)
 CONF_SUNSYNK_USE_TIMER_ENTITY = "sunsynk_use_timer_entity"
