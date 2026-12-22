@@ -436,6 +436,20 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
 )
 
 
+def active_sensor_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQSensorDescription, ...]:
+    """Return active sensor descriptions for the coordinator's current module configuration."""
+    return tuple(
+        desc
+        for desc in SENSORS
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_solcast or coordinator.solcast_enabled)
+        and (not desc.requires_smart_loads or coordinator.smart_loads_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -445,11 +459,7 @@ async def async_setup_entry(
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [
         GridIQSensor(coordinator, desc)
-        for desc in SENSORS
-        if (not desc.requires_hp or coordinator.heat_pump_enabled)
-        and (not desc.requires_solcast or coordinator.solcast_enabled)
-        and (not desc.requires_smart_loads or coordinator.smart_loads_enabled)
-        and (not desc.requires_ev or coordinator.ev_enabled)
+        for desc in active_sensor_descriptions(coordinator)
     ]
     async_add_entities(entities)
 

@@ -12140,3 +12140,86 @@ def test_beta40_givenergy_unit_scaling_config_flow_conflict_monitor_and_docs_wir
     assert "giv_pause_mode_entity" in en_data["options"]["step"]["inverter"]["data"]
     assert "GivEnergy" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
     assert "GivEnergy" in (root_dir / "README.md").read_text(encoding="utf-8")
+
+
+def test_beta40_stale_entity_pruning_duplicate_migration_and_gentle_switch_removal(
+    fake_hass: Any,
+) -> None:
+    """Verify startup prunes orphaned/retired GridIQ entities, cleans duplicate legacy migrations, and removes redundant gentle_offpeak_charging switch."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq import (
+        _migrate_legacy_entity_unique_ids,
+        _prune_stale_entities,
+    )
+    from custom_components.gridiq.const import DOMAIN
+    from custom_components.gridiq.switch import SWITCHES
+
+    # 1. Redundant switch.gridiq_gentle_off_peak_charging is retired (replaced by select.gridiq_off_peak_charge_mode)
+    assert all(desc.key != "gentle_offpeak_charging" for desc in SWITCHES)
+
+    coord = _make_coordinator(fake_hass, {})
+    entry = coord.entry
+    eid_prefix = f"{entry.entry_id}_"
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+
+    def _add(entity_id: str, suffix: str, *, platform: str = DOMAIN, cfg_id: str | None = None) -> None:
+        reg.entities[entity_id] = er.RegistryEntry(
+            entity_id=entity_id,
+            platform=platform,
+            unique_id=f"{eid_prefix}{suffix}",
+            config_entry_id=entry.entry_id if cfg_id is None else cfg_id,
+        )
+
+    # Active core entities that MUST survive pruning
+    _add("sensor.gridiq_total_home_power", "total_home_power")
+    _add("select.gridiq_off_peak_charge_mode", "offpeak_charge_mode")
+    _add("switch.gridiq_dispatcher_enable", "dispatcher")
+    _add("button.gridiq_dispatch_now", "dispatch_now")
+    _add("number.gridiq_battery_capacity", "battery_size")
+
+    # Superseded duplicate legacy entity alongside its migrated replacement
+    _add("select.gridiq_eddi_boost_heater_element", "eddi_boost_target")
+    _add("select.gridiq_solar_diverter_boost_target", "diverter_boost_target")
+
+    # Retired ghost entities from earlier betas + retired gentle switch + disabled-module HP button
+    _add("switch.gridiq_solar_spread_optimizer", "solar_spread_optimizer")
+    _add("button.gridiq_find_best_solar_kernel", "find_best_solar_kernel")
+    _add("switch.gridiq_gentle_off_peak_charging", "gentle_offpeak_charging")
+    _add("button.gridiq_predict_heat_pump_load", "predict_hp")  # HP module disabled on this coord
+
+    # Foreign entity on a different integration / config entry MUST NEVER be touched
+    reg.entities["sensor.other_integration_power"] = er.RegistryEntry(
+        entity_id="sensor.other_integration_power",
+        platform="other_domain",
+        unique_id="other_1",
+        config_entry_id="other_entry",
+    )
+
+    # 2. Duplicate-aware migration removes the stranded eddi_boost_target duplicate
+    _migrate_legacy_entity_unique_ids(fake_hass, entry)
+    assert "select.gridiq_eddi_boost_heater_element" not in reg.entities
+    assert "select.gridiq_solar_diverter_boost_target" in reg.entities
+
+    # 3. Post-setup pruner removes every retired/ghost/disabled-module entity while keeping all active entities
+    pruned = _prune_stale_entities(fake_hass, entry, coord)
+    for ghost in (
+        "switch.gridiq_solar_spread_optimizer",
+        "button.gridiq_find_best_solar_kernel",
+        "switch.gridiq_gentle_off_peak_charging",
+        "button.gridiq_predict_heat_pump_load",
+        "select.gridiq_solar_diverter_boost_target",  # HP/diverter disabled on this minimal coord
+    ):
+        assert ghost in pruned
+        assert ghost not in reg.entities
+
+    for active in (
+        "sensor.gridiq_total_home_power",
+        "select.gridiq_off_peak_charge_mode",
+        "switch.gridiq_dispatcher_enable",
+        "button.gridiq_dispatch_now",
+        "number.gridiq_battery_capacity",
+        "sensor.other_integration_power",
+    ):
+        assert active in reg.entities

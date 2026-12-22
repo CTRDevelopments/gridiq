@@ -266,7 +266,6 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "shadow_mode": "shadow_mode",
     "off_grid_idle": "off_grid_idle_enable",
     "peak_arbitrage_topup": "peak_arbitrage_topup",
-    "gentle_offpeak_charging": "gentle_offpeak_charging",
     "weekly_balance_enabled": "weekly_balance_enabled",
     "manual_rate_override": "manual_rate_override",
     "apply_learned_battery": "apply_learned_battery",
@@ -1638,6 +1637,18 @@ def _migrate_legacy_entity_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -
         if not old_eid:
             continue
         if ent_reg.async_get_entity_id(domain, DOMAIN, new_uid):
+            # Target entity already exists — remove the stranded legacy duplicate cleanly
+            if hasattr(ent_reg, "async_remove"):
+                try:
+                    ent_reg.async_remove(old_eid)
+                    _LOGGER.info(
+                        "GridIQ removed superseded legacy duplicate entity %s (%s -> %s)",
+                        old_eid,
+                        old_suffix,
+                        new_suffix,
+                    )
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.debug("Skipping duplicate cleanup for %s: %s", old_eid, err)
             continue
         try:
             ent_reg.async_update_entity(old_eid, new_unique_id=new_uid)
@@ -1650,6 +1661,63 @@ def _migrate_legacy_entity_unique_ids(hass: HomeAssistant, entry: ConfigEntry) -
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("Skipping unique_id migration for %s: %s", old_eid, err)
 
+
+
+def _prune_stale_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: GridIQCoordinator,
+) -> list[str]:
+    """Remove retired or disabled-module GridIQ entities left orphaned in the Entity Registry."""
+    ent_reg = er.async_get(hass)
+    if not hasattr(ent_reg, "async_remove") or not hasattr(er, "async_entries_for_config_entry"):
+        return []
+
+    from .button import active_button_descriptions
+    from .number import active_number_descriptions
+    from .select import active_select_descriptions
+    from .sensor import active_sensor_descriptions
+    from .switch import active_switch_descriptions
+
+    prefix = f"{entry.entry_id}_"
+    expected: set[tuple[str, str]] = set()
+    for domain_name, descs in (
+        ("sensor", active_sensor_descriptions(coordinator)),
+        ("number", active_number_descriptions(coordinator)),
+        ("switch", active_switch_descriptions(coordinator)),
+        ("select", active_select_descriptions(coordinator)),
+        ("button", active_button_descriptions(coordinator)),
+    ):
+        for desc in descs:
+            expected.add((domain_name, f"{prefix}{desc.key}"))
+
+    # Defensive guard: never prune if expected set failed to populate
+    if not expected:
+        return []
+
+    pruned: list[str] = []
+    for reg_entry in list(er.async_entries_for_config_entry(ent_reg, entry.entry_id)):
+        if getattr(reg_entry, "platform", None) not in (DOMAIN, None, ""):
+            continue
+        uid = str(getattr(reg_entry, "unique_id", "") or "")
+        dom = str(getattr(reg_entry, "domain", "") or "")
+        if not dom and "." in reg_entry.entity_id:
+            dom = reg_entry.entity_id.split(".", 1)[0]
+        if (dom, uid) in expected:
+            continue
+        try:
+            ent_reg.async_remove(reg_entry.entity_id)
+            pruned.append(reg_entry.entity_id)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Skipping stale entity prune for %s: %s", reg_entry.entity_id, err)
+
+    if pruned:
+        _LOGGER.info(
+            "GridIQ pruned %d stale/retired entity(s) from entity registry: %s",
+            len(pruned),
+            ", ".join(pruned),
+        )
+    return pruned
 
 
 _CONFIG_ENTRY_KEY_MIGRATIONS_V2: dict[str, str] = {
@@ -1764,6 +1832,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN]["_ws_registered"] = True
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    _prune_stale_entities(hass, entry, coordinator)
     if getattr(coordinator, "_controls_migration_dirty", False):
         coordinator._controls_migration_dirty = False
         await storage.async_save()

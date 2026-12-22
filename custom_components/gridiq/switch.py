@@ -25,8 +25,6 @@ from .const import (
     DEFAULT_SMART_LOAD_FORECASTER,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
-    OFFPEAK_MODE_FULL,
-    OFFPEAK_MODE_GENTLE,
 )
 from .coordinator import GridIQCoordinator
 from .engines.inverter_adapter import (
@@ -88,15 +86,6 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:battery-charging-high",
         control_key="peak_arbitrage_topup",
         default_on=False,
-        trigger_simulation=True,
-        trigger_dispatch=True,
-    ),
-    GridIQSwitchDescription(
-        key="gentle_offpeak_charging",
-        name="Gentle Off-Peak Charging",
-        icon="mdi:battery-charging-low",
-        control_key="gentle_offpeak_charging",
-        default_on=True,
         trigger_simulation=True,
         trigger_dispatch=True,
     ),
@@ -265,15 +254,12 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant,
-    entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
-) -> None:
-    """Set up GridIQ switches."""
-    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
-    entities = [
-        GridIQSwitch(coordinator, desc)
+def active_switch_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQSwitchDescription, ...]:
+    """Return active switch descriptions for the coordinator's current module configuration."""
+    return tuple(
+        desc
         for desc in SWITCHES
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
@@ -283,6 +269,19 @@ async def async_setup_entry(
         and (not desc.requires_octopus or coordinator.is_octopus_tariff)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
+    )
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up GridIQ switches."""
+    coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
+    entities = [
+        GridIQSwitch(coordinator, desc)
+        for desc in active_switch_descriptions(coordinator)
     ]
     async_add_entities(entities)
 
@@ -412,9 +411,6 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             monitor = getattr(self.coordinator, "conflict_monitor", None)
             if monitor is not None:
                 monitor.clear_adapter_expectations("inverter")
-        elif self.entity_description.key == "gentle_offpeak_charging":
-            self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_GENTLE
-            self.coordinator.storage.set_persisted_control("offpeak_charge_mode", OFFPEAK_MODE_GENTLE)
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
@@ -454,9 +450,6 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 ess_mode="Stop",
             )
             await self.coordinator.storage.async_save()
-        elif self.entity_description.key == "gentle_offpeak_charging":
-            self.coordinator.controls["offpeak_charge_mode"] = OFFPEAK_MODE_FULL
-            self.coordinator.storage.set_persisted_control("offpeak_charge_mode", OFFPEAK_MODE_FULL)
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock

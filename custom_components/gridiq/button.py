@@ -95,6 +95,17 @@ BUTTONS: tuple[GridIQButtonDescription, ...] = (
 )
 
 
+def active_button_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQButtonDescription, ...]:
+    """Return active button descriptions for the coordinator's current module configuration."""
+    return tuple(
+        desc
+        for desc in BUTTONS
+        if not desc.requires_hp or coordinator.heat_pump_enabled
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -104,8 +115,7 @@ async def async_setup_entry(
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [
         GridIQButton(coordinator, desc)
-        for desc in BUTTONS
-        if not desc.requires_hp or coordinator.heat_pump_enabled
+        for desc in active_button_descriptions(coordinator)
     ]
     async_add_entities(entities)
 

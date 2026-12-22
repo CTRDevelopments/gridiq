@@ -652,6 +652,21 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
 )
 
 
+def active_number_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQNumberDescription, ...]:
+    """Return active number descriptions for the coordinator's current module configuration."""
+    return tuple(
+        desc
+        for desc in NUMBERS
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_flexibility or coordinator.flexibility_enabled)
+        and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -661,12 +676,7 @@ async def async_setup_entry(
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [
         GridIQNumber(coordinator, desc)
-        for desc in NUMBERS
-        if (not desc.requires_hp or coordinator.heat_pump_enabled)
-        and (not desc.requires_ev or coordinator.ev_enabled)
-        and (not desc.requires_flexibility or coordinator.flexibility_enabled)
-        and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
-        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        for desc in active_number_descriptions(coordinator)
     ]
     async_add_entities(entities)
 

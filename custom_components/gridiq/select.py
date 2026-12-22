@@ -239,6 +239,25 @@ def _build_ev_vehicle_options(coordinator: GridIQCoordinator) -> list[str]:
     return opts
 
 
+def active_select_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQSelectDescription, ...]:
+    """Return active select descriptions for the coordinator's current module configuration."""
+    inv_caps = resolve_inverter_adapter(coordinator.config).capabilities
+    hp_caps = resolve_heatpump_adapter(coordinator.config).effective_capabilities(
+        coordinator.config
+    )
+    return tuple(
+        desc
+        for desc in SELECTS
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        and (not desc.requires_min_soc_write or inv_caps.supports_min_soc_write)
+        and (not desc.requires_diverter or hp_caps.supports_diverter_boost)
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -246,19 +265,9 @@ async def async_setup_entry(
 ) -> None:
     """Set up GridIQ select entities."""
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
-    inv_caps = resolve_inverter_adapter(coordinator.config).capabilities
-    hp_caps = resolve_heatpump_adapter(coordinator.config).effective_capabilities(
-        coordinator.config
-    )
-
     entities = [
         GridIQSelect(coordinator, desc)
-        for desc in SELECTS
-        if (not desc.requires_hp or coordinator.heat_pump_enabled)
-        and (not desc.requires_ev or coordinator.ev_enabled)
-        and (not desc.requires_island_mode or coordinator.supports_island_mode)
-        and (not desc.requires_min_soc_write or inv_caps.supports_min_soc_write)
-        and (not desc.requires_diverter or hp_caps.supports_diverter_boost)
+        for desc in active_select_descriptions(coordinator)
     ]
     async_add_entities(entities)
 
@@ -391,6 +400,16 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
                 if self.entity_description.key not in non_persisted_selects:
                     storage.set_persisted_control(ctrl_key, self._fallback_option)
                     self.coordinator._controls_migration_dirty = True
+            elif (
+                self.entity_description.key == "offpeak_charge_mode"
+                and storage.has_persisted_control("gentle_offpeak_charging")
+                and not bool(storage.get_persisted_control("gentle_offpeak_charging", True))
+                and OFFPEAK_MODE_FULL in opts
+            ):
+                # Preserve legacy pre-select Gentle=OFF user preference seamlessly
+                self._fallback_option = OFFPEAK_MODE_FULL
+                storage.set_persisted_control(ctrl_key, OFFPEAK_MODE_FULL)
+                self.coordinator._controls_migration_dirty = True
             elif self._fallback_option not in opts and opts:
                 self._fallback_option = opts[0]
 

@@ -312,6 +312,10 @@ def _install_ha_stubs_if_needed() -> None:
     sw_mod.SwitchEntity = _BaseEntity
     sw_mod.SwitchEntityDescription = _BaseEntityDescription
 
+    btn_mod = types.ModuleType("homeassistant.components.button")
+    btn_mod.ButtonEntity = _BaseEntity
+    btn_mod.ButtonEntityDescription = _BaseEntityDescription
+
     sel_mod = types.ModuleType("homeassistant.components.select")
     sel_mod.SelectEntity = _BaseEntity
     sel_mod.SelectEntityDescription = _BaseEntityDescription
@@ -355,6 +359,7 @@ def _install_ha_stubs_if_needed() -> None:
     sys.modules["homeassistant.components.http"] = http_mod
     sys.modules["homeassistant.components.number"] = num_mod
     sys.modules["homeassistant.components.switch"] = sw_mod
+    sys.modules["homeassistant.components.button"] = btn_mod
     sys.modules["homeassistant.components.select"] = sel_mod
     diag_mod = types.ModuleType("homeassistant.components.diagnostics")
     diag_mod.REDACTED = "**REDACTED**"
@@ -411,6 +416,7 @@ def _install_ha_stubs_if_needed() -> None:
         unit_of_measurement: str | None = None
         name: str | None = None
         original_name: str | None = None
+        config_entry_id: str | None = None
 
         def __post_init__(self) -> None:
             if not self.domain and "." in self.entity_id:
@@ -423,11 +429,32 @@ def _install_ha_stubs_if_needed() -> None:
         def async_get(self, entity_id: str) -> RegistryEntry | None:
             return self.entities.get(entity_id)
 
+        def async_get_entity_id(
+            self, domain: str, platform: str, unique_id: str
+        ) -> str | None:
+            for eid, item in self.entities.items():
+                if item.domain == domain and item.platform == platform and item.unique_id == unique_id:
+                    return eid
+            return None
+
+        def async_update_entity(self, entity_id: str, **kwargs: Any) -> RegistryEntry | None:
+            item = self.entities.get(entity_id)
+            if item is None:
+                return None
+            if "new_unique_id" in kwargs and kwargs["new_unique_id"] is not None:
+                item.unique_id = str(kwargs["new_unique_id"])
+            return item
+
+        def async_remove(self, entity_id: str) -> None:
+            self.entities.pop(entity_id, None)
+
     _DEFAULT_ER = EntityRegistry()
     er_mod.EntityRegistry = EntityRegistry
     er_mod.RegistryEntry = RegistryEntry
     er_mod.async_get = lambda hass: getattr(hass, "_entity_registry", _DEFAULT_ER)
-    er_mod.async_entries_for_config_entry = lambda reg, eid: []
+    er_mod.async_entries_for_config_entry = lambda reg, eid: [
+        e for e in reg.entities.values() if e.config_entry_id == eid
+    ]
     sys.modules["homeassistant.helpers.entity_registry"] = er_mod
 
     dr_mod = types.ModuleType("homeassistant.helpers.device_registry")
