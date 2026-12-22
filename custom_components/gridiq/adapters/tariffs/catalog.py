@@ -102,6 +102,18 @@ TARIFF_PRODUCTS: tuple[TariffProductSpec, ...] = (
             TariffWindowBand("16:00", "19:00", 36.5, is_offpeak=False, label="Flux Peak"),
         ),
     ),
+    TariffProductSpec(
+        product_id="octopus_flexible_import",
+        supplier="Octopus Energy",
+        name="Flexible Octopus (SVT Benchmark)",
+        short_name="Flexible Octopus",
+        direction=TariffDirection.IMPORT,
+        tariff_type=TariffType.FLAT,
+        kraken_base_url=OCTOPUS_KRAKEN_URL,
+        product_code_prefixes=("VAR-",),
+        default_rate_p=26.32,
+        default_standing_p=54.83,
+    ),
     # --- OCTOPUS ENERGY (EXPORT) ---
     TariffProductSpec(
         product_id="octopus_outgoing_fixed",

@@ -11360,3 +11360,147 @@ def test_beta39_tight_yellow_box_crop_readable_svg_badges_and_controls_diag_ui()
     for rel in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md"):
         doc_txt = (root_dir / rel).read_text(encoding="utf-8")
         assert "Download Debug Bundle" in doc_txt or "Debug Bundle" in doc_txt, f"Missing Debug Bundle in {rel}"
+
+
+def test_beta39_standard_variable_flat_benchmark_and_dumb_timer_ledger(
+    fake_hass: Any,
+) -> None:
+    """Verify Kraken DIRECT_DEBIT filtering, timing-invariant SVT flat baseline, Dumb Off-Peak Timer gain, and legacy row backfill."""
+    from custom_components.gridiq.adapters.tariffs.kraken_fetcher import (
+        _filter_direct_debit_results,
+        resolve_standard_flat_benchmark,
+    )
+    from custom_components.gridiq.const import CONF_ACTIVE_TARIFF_PAIRING, CONF_TARIFF_REGION
+    from custom_components.gridiq.engines.savings_ledger import (
+        compute_daily_hindsight_entry,
+        get_savings_ledger_payload,
+        publish_ledger_sensor_state,
+        simulate_standard_flat_day,
+    )
+
+    # 1. Kraken DIRECT_DEBIT filter strips overlapping NON_DIRECT_DEBIT rows (Flexible Octopus VAR-22-11-01 quirk)
+    raw_var = [
+        {"valid_from": "2026-12-01T00:00:00Z", "valid_to": "2027-01-01T00:00:00Z", "value_inc_vat": 27.90, "payment_method": "NON_DIRECT_DEBIT"},
+        {"valid_from": "2026-12-01T00:00:00Z", "valid_to": "2027-01-01T00:00:00Z", "value_inc_vat": 25.36, "payment_method": "DIRECT_DEBIT"},
+    ]
+    dd_only = _filter_direct_debit_results(raw_var)
+    assert len(dd_only) == 1
+    assert dd_only[0]["value_inc_vat"] == 25.36
+
+    # 2. Standard Variable benchmark resolver: Kraken cache -> Ofgem Q4 2026 / Jan 2027 cap -> Custom flat fallback
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ACTIVE_TARIFF_PAIRING: "octopus_iog__agile_outgoing",
+            CONF_TARIFF_REGION: "B",
+        },
+    )
+    fb_dec = resolve_standard_flat_benchmark(coord, "2026-12-21")
+    assert fb_dec["source"] == "ofgem_cap_fallback"
+    assert fb_dec["unit_rate_p"] == pytest.approx(26.32, abs=0.01)
+    fb_jan = resolve_standard_flat_benchmark(coord, "2027-01-15")
+    assert fb_jan["source"] == "ofgem_cap_fallback"
+    assert fb_jan["unit_rate_p"] == pytest.approx(32.69, abs=0.01)
+
+    coord.storage.data.setdefault("tariff_rate_cache", {})["octopus_flexible_import__B"] = {
+        "product_id": "octopus_flexible_import",
+        "product_code": "VAR-22-11-01",
+        "region": "B",
+        "standing_charge_p": 50.20,
+        "rates": [
+            {"valid_from": "2026-10-01T00:00:00Z", "valid_to": "2027-01-01T00:00:00Z", "value_inc_vat": 25.36},
+            {"valid_from": "2027-01-01T00:00:00Z", "valid_to": "2027-04-01T00:00:00Z", "value_inc_vat": 31.65},
+        ],
+    }
+    live_dec = resolve_standard_flat_benchmark(coord, "2026-12-21")
+    assert live_dec["source"] == "kraken_flexible"
+    assert live_dec["unit_rate_p"] == pytest.approx(25.36, abs=0.01)
+    assert live_dec["standing_charge_p"] == pytest.approx(50.20, abs=0.01)
+    assert "Flexible Octopus (B)" in live_dec["label"]
+
+    live_jan = resolve_standard_flat_benchmark(coord, "2027-01-15")
+    assert live_jan["unit_rate_p"] == pytest.approx(31.65, abs=0.01)
+
+    custom_coord = _make_coordinator(fake_hass, {CONF_ACTIVE_TARIFF_PAIRING: "custom_manual"})
+    custom_coord.controls["peak_buy_price"] = 0.29
+    custom_coord.controls["standing_charge"] = 0.55
+    cust_bench = resolve_standard_flat_benchmark(custom_coord, "2026-12-21")
+    assert cust_bench["source"] == "custom_flat_fallback"
+    assert cust_bench["unit_rate_p"] == pytest.approx(29.0, abs=0.01)
+
+    # 3. Timing-invariance: shifting 30 kWh of Heat Pump load across Peak vs Cosy/IOG Off-Peak gives identical Standard Flat bill
+    load_all_day = [0.625] * 48
+    load_cosy_bursts = [3.0 if i in range(8, 13) or i in range(26, 31) else 0.0 for i in range(48)]
+    std_a = simulate_standard_flat_day(load_48=load_all_day, flat_unit_rate_p=25.36, standing_charge_p=50.20)
+    std_b = simulate_standard_flat_day(load_48=load_cosy_bursts, flat_unit_rate_p=25.36, standing_charge_p=50.20)
+    assert std_a["net_gbp"] == pytest.approx(std_b["net_gbp"], abs=1e-4)
+    assert std_a["net_gbp"] == pytest.approx((50.20 + 30.0 * 25.36) / 100.0, abs=1e-3)
+    assert std_a["export_kwh"] == 0.0
+
+    # 4. Realistic daytime-weighted winter IOG + Agile Outgoing day (~87% daytime Heat Pump & household load = 45.6 kWh):
+    #    Standard Variable flat baseline avoids IOG's punitive 34.3p daytime rate, and Dumb Off-Peak Timer captures
+    #    simple overnight charging so GridIQ Brain Gain isolates true DP/arbitrage value!
+    import_p = [6.6 if (i < 11 or i == 47) else 34.3 for i in range(48)]
+    export_p = [23.6 if 32 <= i < 38 else 13.5 for i in range(48)]
+    load_48 = [0.40 if (i < 11 or i == 47) else 1.133 for i in range(48)]  # ~45.6 kWh total (~89% daytime)
+    solar_48 = [0.2 if 20 <= i < 30 else 0.0 for i in range(48)]  # 2.0 kWh winter sun
+
+    entry = compute_daily_hindsight_entry(
+        date_str="2026-12-21",
+        actual_spend_gbp=5.50,
+        actual_rebate_gbp=4.43,
+        import_kwh=65.0,
+        export_kwh=22.0,
+        standing_charge_gbp=0.50,
+        load_48=load_48,
+        solar_48=solar_48,
+        import_p=import_p,
+        export_p=export_p,
+        start_soc_pct=30.0,
+        end_soc_pct=30.0,
+        battery_cap_kwh=77.0,
+        floor_soc_pct=20.0,
+        max_grid_charge_soc_pct=95.0,
+        max_charge_kw=15.0,
+        max_export_kw=10.0,
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        wear_cost_p=2.0,
+        standard_unit_rate_p=25.36,
+        standard_standing_charge_p=50.20,
+        standard_tariff_label="Flexible Octopus (B)",
+    )
+    assert entry["standard_tariff_net_gbp"] < entry["no_battery_net_gbp"] - 1.5
+    assert entry["savings_vs_standard_tariff_gbp"] < entry["savings_vs_no_battery_gbp"] - 1.5
+    assert entry["dumb_timer_net_gbp"] < entry["naive_battery_net_gbp"] - 5.0
+    assert entry["gridiq_gain_vs_dumb_timer_gbp"] < entry["gridiq_gain_vs_self_use_gbp"] - 5.0
+    assert entry["gridiq_gain_vs_dumb_timer_gbp"] > 0.5  # GridIQ still beats dumb timer via Agile export arbitrage!
+
+    # 5. Backwards compatibility: legacy pre-upgrade ledger row auto-computes honest Standard Tariff savings on-the-fly
+    coord.storage.upsert_savings_ledger_entry(
+        {
+            "date": "2026-12-20",
+            "operating_mode": "live",
+            "actual_net_gbp": 0.58,
+            "actual_adj_net_gbp": 0.58,
+            "load_kwh": 44.0,
+            "savings_vs_no_battery_gbp": 14.67,
+            "gridiq_gain_vs_self_use_gbp": 14.67,
+            "score_pct": 95.0,
+            "grade": "A+",
+            "regret_gbp": 0.81,
+        }
+    )
+    payload = get_savings_ledger_payload(coord)
+    expected_std_sav = round(((50.20 + 44.0 * 25.36) / 100.0) - 0.58, 2)
+    assert payload["total_savings_vs_standard_tariff_30d_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
+    assert payload["total_savings_vs_standard_tariff_30d_gbp"] < payload["total_savings_vs_no_battery_30d_gbp"] - 2.0
+    publish_ledger_sensor_state(coord)
+    assert coord.data["verified_30d_savings_gbp"] == pytest.approx(expected_std_sav, abs=0.02)
+
+    # 6. Frontend UI exposes the new honest baseline titles & columns
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "30D TOTAL (VS STANDARD TARIFF)" in ge_txt
+    assert "30D GRIDIQ GAIN (VS DUMB TIMER)" in ge_txt
+    assert "<th>vs Standard</th><th>vs Timer</th>" in ge_txt

@@ -15,13 +15,16 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from ...const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
     CONF_SMART_SLOT_SENSOR,
+    CONF_TARIFF_REGION,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_OFFPEAK_BUY_GBP,
     DEFAULT_PEAK_BUY_GBP,
     DEFAULT_STANDING_CHARGE_GBP,
+    DEFAULT_TARIFF_REGION,
 )
 from ...engines.helpers import (
     extract_rates_lookup,
@@ -37,6 +40,7 @@ from .base_tariff import (
     TariffType,
 )
 from .catalog import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
     OCTOPUS_KRAKEN_URL,
     get_pairing,
     get_product,
@@ -250,6 +254,23 @@ def _match_kraken_product_code(
     return None
 
 
+def _filter_direct_debit_results(raw_results: list[Any]) -> list[dict[str, Any]]:
+    """Filter Kraken rate rows to prefer DIRECT_DEBIT when overlapping payment_method rows exist."""
+    dicts = [item for item in raw_results if isinstance(item, dict)]
+    has_dd = any(
+        str(item.get("payment_method") or "").strip().upper() == "DIRECT_DEBIT"
+        for item in dicts
+    )
+    if not has_dd:
+        return dicts
+    return [
+        item
+        for item in dicts
+        if not item.get("payment_method")
+        or str(item.get("payment_method") or "").strip().upper() == "DIRECT_DEBIT"
+    ]
+
+
 async def _async_fetch_product_rates(
     session: aiohttp.ClientSession,
     spec: TariffProductSpec,
@@ -354,8 +375,12 @@ async def _async_fetch_product_rates(
         if isinstance(fb_payload, dict) and isinstance(fb_payload.get("results"), list):
             raw_results = fb_payload["results"]
 
+    # Kraken variable/SVT products (e.g. Flexible Octopus VAR-22-11-01) return overlapping
+    # DIRECT_DEBIT and NON_DIRECT_DEBIT rows for identical windows; always prefer DIRECT_DEBIT.
+    filtered_results = _filter_direct_debit_results(raw_results)
+
     compact_rates: list[dict[str, Any]] = []
-    for item in raw_results:
+    for item in filtered_results:
         if not isinstance(item, dict):
             continue
         val = item.get("value_inc_vat")
@@ -474,6 +499,14 @@ async def async_refresh_tariff_cache(
         unique_products[exp_spec.product_id] = exp_spec
         if imp_spec.product_id == "octopus_agile_import":
             needs_agile_forecast = True
+
+    # Always keep regional Flexible Octopus (SVT) fresh as the timing-invariant savings benchmark
+    if unique_products:
+        try:
+            svt_spec = get_product("octopus_flexible_import")
+            unique_products.setdefault(svt_spec.product_id, svt_spec)
+        except KeyError:
+            pass
 
     session = async_get_clientsession(hass)
     tasks = [
@@ -880,3 +913,87 @@ def resolve_pairing_rates(
         forecast_slots_count=forecast_slots_count,
         fetched_at=imp_fetched_at or exp_fetched_at,
     )
+# Ofgem GB Direct Debit electricity price cap averages (0% VAT on electricity Oct 2026 – Jun 2027)
+_OFGEM_CAP_Q4_2026_RATE_P = 26.32
+_OFGEM_CAP_Q4_2026_STANDING_P = 54.83
+_OFGEM_CAP_Q1_2027_RATE_P = 32.69
+_OFGEM_CAP_Q1_2027_STANDING_P = 54.77
+
+
+def resolve_standard_flat_benchmark(
+    coordinator: GridIQCoordinator,
+    date_str: str | None = None,
+) -> dict[str, Any]:
+    """Resolve the timing-invariant Standard Variable flat-rate benchmark for Verified Savings.
+
+    Priority:
+      1. Live regional Flexible Octopus (VAR-22-11-01, DIRECT_DEBIT) from Kraken cache.
+      2. Date-aware Ofgem GB Direct Debit price cap fallback for UK Kraken pairings.
+      3. User's configured peak/flat unit rate & standing charge for Custom / non-UK setups.
+    """
+    cfg = coordinator.config if isinstance(coordinator.config, dict) else {}
+    controls = coordinator.controls if isinstance(coordinator.controls, dict) else {}
+    active_pid = str(cfg.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+    pairing = get_pairing(active_pid)
+    region = _normalize_region(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
+
+    target_date = str(date_str or "").strip()
+    if not target_date:
+        target_date = dt_util.now().strftime("%Y-%m-%d")
+
+    try:
+        midday_dt = datetime.datetime.strptime(target_date, "%Y-%m-%d").replace(hour=12, minute=0)
+    except ValueError:
+        midday_dt = dt_util.now().replace(hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
+
+    rate_cache = (coordinator.storage.data or {}).get("tariff_rate_cache") or {}
+    svt_rec = rate_cache.get(f"octopus_flexible_import__{region}")
+    if isinstance(svt_rec, dict) and svt_rec.get("rates"):
+        slots, sc_p, _fetched = _evaluate_cached_kraken_slots(svt_rec, midday_dt, num_slots=1)
+        rate_p = slots[0]
+        if rate_p is None:
+            dd_rows = _filter_direct_debit_results(svt_rec.get("rates") or [])
+            for row in dd_rows:
+                if row.get("value_inc_vat") is not None:
+                    rate_p = float(row["value_inc_vat"])
+                    break
+        if rate_p is not None and rate_p > 0:
+            standing_p = float(sc_p) if sc_p is not None else (
+                _OFGEM_CAP_Q1_2027_STANDING_P if target_date >= "2027-01-01" else _OFGEM_CAP_Q4_2026_STANDING_P
+            )
+            return {
+                "unit_rate_p": round(float(rate_p), 2),
+                "standing_charge_p": round(standing_p, 2),
+                "label": f"Flexible Octopus ({region})",
+                "source": "kraken_flexible",
+                "region": region,
+            }
+
+    if not pairing.is_custom:
+        if target_date >= "2027-01-01":
+            return {
+                "unit_rate_p": _OFGEM_CAP_Q1_2027_RATE_P,
+                "standing_charge_p": _OFGEM_CAP_Q1_2027_STANDING_P,
+                "label": "Ofgem SVT Cap (Jan 2027)",
+                "source": "ofgem_cap_fallback",
+                "region": region,
+            }
+        return {
+            "unit_rate_p": _OFGEM_CAP_Q4_2026_RATE_P,
+            "standing_charge_p": _OFGEM_CAP_Q4_2026_STANDING_P,
+            "label": "Ofgem SVT Cap (Q4 2026)",
+            "source": "ofgem_cap_fallback",
+            "region": region,
+        }
+
+    peak_raw = float(controls.get("peak_buy_price", DEFAULT_PEAK_BUY_GBP))
+    sc_raw = float(controls.get("standing_charge", DEFAULT_STANDING_CHARGE_GBP))
+    unit_p = peak_raw * 100.0 if peak_raw < 2.0 else peak_raw
+    sc_p = sc_raw * 100.0 if sc_raw < 5.0 else sc_raw
+    return {
+        "unit_rate_p": round(unit_p, 2),
+        "standing_charge_p": round(sc_p, 2),
+        "label": "Standard Flat Rate",
+        "source": "custom_flat_fallback",
+        "region": region,
+    }
