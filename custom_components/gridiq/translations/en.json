@@ -383,7 +383,8 @@
           "thermal": "Heat Pump & Thermal Modeling",
           "ev": "EV Charging & Vehicles",
           "save_and_close": "Save all changes & close",
-          "smart_loads": "PhaseAssist Smart Loads (Shed & Dump)"
+          "smart_loads": "PhaseAssist Smart Loads (Shed & Dump)",
+          "ai_assist": "AI Assistant / Assist & MCP (Read-Only)"
         }
       },
       "section_saved": {
@@ -739,6 +740,16 @@
           "smart_load1_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed.",
           "smart_load2_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed.",
           "smart_load3_switch": "GridIQ tracks strict ownership: only turns OFF dump loads it turned ON, and only restores loads it shed."
+        }
+      },
+      "ai_assist": {
+        "title": "AI Assistant — Local Assist & MCP (Read-Only)",
+        "description": "Exposes five strictly read-only GridIQ explanation tools to Home Assistant's LLM API ('GridIQ (Read-Only)') so Assist (Ollama, Gemini, Claude, etc.) or Home Assistant's built-in Model Context Protocol server can answer questions like 'Why did GridIQ export at 16:30?' with zero API keys inside GridIQ. No hardware writes or overrides are exposed.",
+        "data": {
+          "enable_llm_api": "Enable Read-Only AI Tools (GridIQ Read-Only LLM API)"
+        },
+        "data_description": {
+          "enable_llm_api": "Off by default. After enabling and saving, go to Settings → Voice assistants (for Assist) or Settings → System → AI → Model Context Protocol (for Claude / ChatGPT) and explicitly tick 'GridIQ (Read-Only)' to grant access."
         }
       }
     }

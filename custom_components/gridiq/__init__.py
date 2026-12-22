@@ -372,6 +372,11 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "seed_models",
     "seed_load_profile",
     "seed_calibration_history",
+    "get_system_status",
+    "get_decision_timeline",
+    "get_plan",
+    "get_savings_summary",
+    "get_health_check",
 )
 
 _SAFE_DATE_RE = re.compile(r"^[0-9A-Za-z_.: T+-]{1,32}$")
@@ -1846,6 +1851,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator.async_setup_listeners()
 
     _async_register_services(hass)
+    from .llm_api import sync_llm_api_registration
+
+    sync_llm_api_registration(hass)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
@@ -2097,6 +2105,112 @@ def _async_register_services(hass: HomeAssistant) -> None:
             hass, DOMAIN, srv_name, handler, schema=schema
         )
 
+    # Companion read-only response services (SupportsResponse.ONLY) for automations & pre-2026.10 HA
+    from .llm_api import (
+        build_decision_timeline_summary,
+        build_health_check_summary,
+        build_plan_summary,
+        build_savings_summary,
+        build_system_status_payload,
+    )
+
+    def _single_coord(entry_id: str | None) -> GridIQCoordinator:
+        return _resolve_target_coordinators(hass, entry_id)[0]
+
+    async def handle_get_system_status(call: ServiceCall) -> dict[str, Any]:
+        return build_system_status_payload(_single_coord(call.data.get("entry_id")))
+
+    async def handle_get_decision_timeline(call: ServiceCall) -> dict[str, Any]:
+        return build_decision_timeline_summary(
+            _single_coord(call.data.get("entry_id")),
+            category=call.data.get("category"),
+            around_time=call.data.get("around_time"),
+            window_minutes=int(call.data.get("window_minutes", 90)),
+            limit=int(call.data.get("limit", 12)),
+        )
+
+    async def handle_get_plan(call: ServiceCall) -> dict[str, Any]:
+        return build_plan_summary(
+            _single_coord(call.data.get("entry_id")),
+            day=str(call.data.get("day", "today")),
+        )
+
+    async def handle_get_savings_summary(call: ServiceCall) -> dict[str, Any]:
+        return build_savings_summary(
+            _single_coord(call.data.get("entry_id")),
+            days_limit=int(call.data.get("days_limit", 7)),
+        )
+
+    async def handle_get_health_check(call: ServiceCall) -> dict[str, Any]:
+        return build_health_check_summary(_single_coord(call.data.get("entry_id")))
+
+    response_services: dict[str, tuple[Any, vol.Schema]] = {
+        "get_system_status": (
+            handle_get_system_status,
+            vol.Schema({vol.Optional("entry_id"): str}),
+        ),
+        "get_decision_timeline": (
+            handle_get_decision_timeline,
+            vol.Schema(
+                {
+                    vol.Optional("entry_id"): str,
+                    vol.Optional("around_time"): str,
+                    vol.Optional("window_minutes", default=90): vol.All(
+                        vol.Coerce(int), vol.Range(min=15, max=720)
+                    ),
+                    vol.Optional("category", default="all"): str,
+                    vol.Optional("limit", default=12): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=50)
+                    ),
+                }
+            ),
+        ),
+        "get_plan": (
+            handle_get_plan,
+            vol.Schema(
+                {
+                    vol.Optional("entry_id"): str,
+                    vol.Optional("day", default="today"): vol.In(("today", "tomorrow", "48h")),
+                }
+            ),
+        ),
+        "get_savings_summary": (
+            handle_get_savings_summary,
+            vol.Schema(
+                {
+                    vol.Optional("entry_id"): str,
+                    vol.Optional("days_limit", default=7): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=30)
+                    ),
+                }
+            ),
+        ),
+        "get_health_check": (
+            handle_get_health_check,
+            vol.Schema({vol.Optional("entry_id"): str}),
+        ),
+    }
+
+    supports_resp_only = None
+    try:
+        from homeassistant.core import SupportsResponse as _SR
+
+        supports_resp_only = _SR.ONLY
+    except ImportError:
+        supports_resp_only = None
+
+    for srv_name, (handler, schema) in response_services.items():
+        if supports_resp_only is not None:
+            hass.services.async_register(
+                DOMAIN,
+                srv_name,
+                handler,
+                schema=schema,
+                supports_response=supports_resp_only,
+            )
+        else:
+            hass.services.async_register(DOMAIN, srv_name, handler, schema=schema)
+
     hass.data[DOMAIN]["_services_registered"] = True
 
 
@@ -2116,6 +2230,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        from .llm_api import sync_llm_api_registration
+
+        sync_llm_api_registration(hass)
         if not _get_active_coordinators(hass) and hass.data[DOMAIN].get("_services_registered"):
             for srv_name in _SERVICE_NAMES:
                 hass.services.async_remove(DOMAIN, srv_name)

@@ -195,7 +195,13 @@ def _install_ha_stubs_if_needed() -> None:
     core_mod.Context = Context
     core_mod.Event = Event
     core_mod.HomeAssistant = HomeAssistant
+    class SupportsResponse:
+        NONE = "none"
+        OPTIONAL = "optional"
+        ONLY = "only"
+
     core_mod.ServiceCall = ServiceCall
+    core_mod.SupportsResponse = SupportsResponse
     core_mod.callback = lambda fn: fn
     sys.modules["homeassistant.core"] = core_mod
 
@@ -235,7 +241,35 @@ def _install_ha_stubs_if_needed() -> None:
             pass
 
     class OptionsFlow:
-        pass
+        def async_show_form(
+            self,
+            *,
+            step_id: str,
+            data_schema: Any = None,
+            errors: dict[str, str] | None = None,
+            description_placeholders: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "type": "form",
+                "step_id": step_id,
+                "data_schema": data_schema,
+                "errors": errors or {},
+                "description_placeholders": description_placeholders or {},
+            }
+
+        def async_show_menu(
+            self,
+            *,
+            step_id: str,
+            menu_options: list[str] | dict[str, str],
+            description_placeholders: dict[str, str] | None = None,
+        ) -> dict[str, Any]:
+            return {
+                "type": "menu",
+                "step_id": step_id,
+                "menu_options": menu_options,
+                "description_placeholders": description_placeholders or {},
+            }
 
     ce_mod.ConfigEntry = ConfigEntry
     ce_mod.ConfigFlow = ConfigFlow
@@ -470,6 +504,84 @@ def _install_ha_stubs_if_needed() -> None:
     dr_mod.async_get = lambda hass: DeviceRegistry()
     sys.modules["homeassistant.helpers.device_registry"] = dr_mod
 
+    llm_mod = types.ModuleType("homeassistant.helpers.llm")
+
+    @dataclass
+    class LLMContext:
+        platform: str = "conversation"
+        context: Any = None
+        language: str = "en"
+        assistant: str = "conversation"
+        device_id: str | None = None
+
+    @dataclass
+    class ToolInput:
+        tool_name: str
+        tool_args: dict[str, Any] = field(default_factory=dict)
+        id: str = "call_1"
+        external: bool = False
+
+    @dataclass
+    class ToolResult:
+        data: dict[str, Any] = field(default_factory=dict)
+        error: bool = False
+
+    @dataclass
+    class ToolAnnotations:
+        read_only: bool = False
+        destructive: bool = True
+        idempotent: bool = False
+        open_world: bool = True
+
+    class Tool:
+        name: str = ""
+        title: str | None = None
+        description: str = ""
+        integration: str = ""
+        annotations: Any = None
+        parameters: Any = None
+
+        async def async_call(self, hass: Any, tool_input: Any, llm_context: Any) -> Any:
+            raise NotImplementedError
+
+    @dataclass
+    class APIInstance:
+        api: Any
+        api_prompt: str
+        llm_context: Any
+        tools: list[Any]
+
+    class API:
+        def __init__(self, hass: Any, id: str, name: str) -> None:
+            self.hass = hass
+            self.id = id
+            self.name = name
+
+        async def async_get_api_instance(self, llm_context: Any) -> APIInstance:
+            raise NotImplementedError
+
+    def _async_register_api(hass: Any, api: API) -> Any:
+        reg = getattr(hass, "_llm_apis", None)
+        if reg is None:
+            reg = {}
+            hass._llm_apis = reg
+        reg[api.id] = api
+
+        def _unregister() -> None:
+            reg.pop(api.id, None)
+
+        return _unregister
+
+    llm_mod.LLMContext = LLMContext
+    llm_mod.ToolInput = ToolInput
+    llm_mod.ToolResult = ToolResult
+    llm_mod.ToolAnnotations = ToolAnnotations
+    llm_mod.Tool = Tool
+    llm_mod.APIInstance = APIInstance
+    llm_mod.API = API
+    llm_mod.async_register_api = _async_register_api
+    sys.modules["homeassistant.helpers.llm"] = llm_mod
+
     event_mod = types.ModuleType("homeassistant.helpers.event")
     event_mod.async_call_later = lambda hass, delay, cb: (lambda: None)
     event_mod.async_track_state_change_event = lambda hass, eids, cb: (lambda: None)
@@ -618,9 +730,16 @@ class FakeServices:
         self.on_call: Any = None
         self._handlers: dict[tuple[str, str], Any] = {}
 
-    def async_register(self, domain: str, service: str, handler: Any, schema: Any = None) -> None:
+    def async_register(
+        self,
+        domain: str,
+        service: str,
+        handler: Any,
+        schema: Any = None,
+        supports_response: Any = None,
+    ) -> None:
         self._available.add((domain, service))
-        self._handlers[(domain, service)] = handler
+        self._handlers[(domain, service)] = (handler, supports_response is not None)
 
     def set_available(self, domain: str, service: str, available: bool) -> None:
         if available:
@@ -651,12 +770,22 @@ class FakeServices:
         if target and "entity_id" in target and "entity_id" not in payload:
             payload["entity_id"] = target["entity_id"]
         self.calls.append((domain, service, payload))
-        handler = self._handlers.get((domain, service))
-        if callable(handler):
-            res = handler(payload)
-            if inspect.isawaitable(res):
-                return await res
-            return res
+        entry = self._handlers.get((domain, service))
+        if entry is not None:
+            if isinstance(entry, tuple):
+                handler, wrap_call = entry
+            else:
+                handler, wrap_call = entry, False
+            if callable(handler):
+                arg = payload
+                if wrap_call:
+                    from homeassistant.core import ServiceCall
+
+                    arg = ServiceCall(payload)
+                res = handler(arg)
+                if inspect.isawaitable(res):
+                    return await res
+                return res
         if callable(self.on_call):
             return self.on_call(domain, service, payload)
         return None

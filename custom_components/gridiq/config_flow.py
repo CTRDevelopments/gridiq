@@ -69,6 +69,7 @@ from .const import (
     CONF_EBUSD_ROOM_SETPOINT_ENTITY,
     CONF_DIVERTER_POWER,
     CONF_ENABLE_AGILE_FORECAST,
+    CONF_ENABLE_LLM_API,
     CONF_ENABLE_EV,
     CONF_ENABLE_HEAT_PUMP,
     CONF_ENABLE_OFF_GRID_IDLE,
@@ -276,6 +277,7 @@ from .const import (
     CONF_WEATHER_ENTITY,
     CONF_WORK_MODE_ENTITY,
     DEFAULT_ENABLE_AGILE_FORECAST,
+    DEFAULT_ENABLE_LLM_API,
     DEFAULT_GOODWE_RATED_POWER_KW,
     DEFAULT_GIV_RATED_POWER_KW,
     DEFAULT_LUX_RATED_POWER_KW,
@@ -2752,7 +2754,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         menu_options = ["inverter", "tariffs"]
         if get_pairing(active_pid).is_custom:
             menu_options.append("offpeak_periods")
-        menu_options.extend(["thermal", "ev", "smart_loads"])
+        menu_options.extend(["thermal", "ev", "smart_loads", "ai_assist"])
         if self._updated:
             menu_options.append("save_and_close")
 
@@ -3318,3 +3320,23 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="smart_loads",
             data_schema=_smart_loads_schema(current),
         )
+
+    async def async_step_ai_assist(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Opt-in Read-Only Home Assistant Assist & MCP AI Assistant exposure."""
+        current = self._current_config()
+        if user_input is not None:
+            self._updated[CONF_ENABLE_LLM_API] = bool(
+                user_input.get(CONF_ENABLE_LLM_API, False)
+            )
+            return await self.async_step_section_saved()
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    CONF_ENABLE_LLM_API,
+                    default=bool(current.get(CONF_ENABLE_LLM_API, DEFAULT_ENABLE_LLM_API)),
+                ): selector.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="ai_assist", data_schema=schema)

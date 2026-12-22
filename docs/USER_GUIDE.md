@@ -450,6 +450,21 @@ Restricted to Home Assistant administrators with strict input validation:
 
 ---
 
+### 12b. Read-Only Home Assistant Assist & MCP AI Assistant Integration (`llm_api.py`)
+GridIQ can expose **five strictly read-only explanation tools** to Home Assistant's built-in LLM API — working with local Assist agents (e.g., Ollama), Gemini/Claude/OpenAI conversation agents, and Home Assistant's built-in **Model Context Protocol (`mcp_server`)** integration with **no API keys inside GridIQ** and **no hardware write capability**.
+
+1. **Enable the Opt-In Toggle (OFF by default):** Open **Settings → Devices & Services → GridIQ → Configure → AI Assistant / Assist & MCP (Read-Only)**, turn on **Enable Read-Only AI Tools**, submit, and choose **Save all changes & close**.
+2. **Grant Access in Home Assistant:**
+   * **For Assist / Voice:** Open **Settings → Voice assistants**, edit your LLM-backed conversation agent, and tick **`GridIQ (Read-Only)`** *(no need to grant admin-wide `Home Assistant` control)*.
+   * **For Claude, ChatGPT, or Desktop MCP Clients:** Open **Settings → System → AI**, enable **Model Context Protocol**, and select **`GridIQ (Read-Only)`** *(cloud-hosted AI apps require remote HTTPS access to your Home Assistant instance via Home Assistant Cloud / Nabu Casa or a reverse proxy)*.
+3. **Available Read-Only Tools** (strict field allowlist — postcodes, API tokens, config dicts, and raw storage are excluded):
+   * `gridiq_get_system_status` — live battery SoC, PV, grid, home load, rates, mode, EV/heat pump status, and active override summary.
+   * `gridiq_explain_decisions` — 24h causal **Decision Timeline** filtered by optional `around_time` (e.g. `"16:30"`), `window_minutes`, and `category` (*"Why did GridIQ export at 16:30?"*).
+   * `gridiq_get_plan` — compressed contiguous charge/export blocks for `today`, `tomorrow`, or `48h`, plus break-even export rate, carryover kWh, and top 3 tariff comparisons.
+   * `gridiq_get_savings_summary` — rolling 30-day **GridIQ Gain vs Basic Timer** & **vs Standard Tariff**, yesterday's Oracle score/grade, and **Tariff Watchdog** switching status.
+   * `gridiq_get_health_check` — Tier 2 Health Check traffic lights plus active 24h adapter conflict summary.
+4. **Companion Automation Services (`SupportsResponse.ONLY`):** The same five read-only queries are also available as native Home Assistant response services (`gridiq.get_system_status`, `gridiq.get_decision_timeline`, `gridiq.get_plan`, `gridiq.get_savings_summary`, `gridiq.get_health_check`) for morning briefings, dashboards, and older Home Assistant releases.
+
 ## 13. Troubleshooting
 
 - **EV briefly pulls full power when plugged in outside off-peak (Victron EVCS):** Disable **EV Charger autostart** in **VictronConnect** or the **Victron EVCS web UI → Charging settings**. GridIQ also immediately cuts off unexpected power starts, and keeping hardware `AutoStart` disabled eliminates even a 1–2 second surge.

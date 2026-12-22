@@ -1148,7 +1148,7 @@ def test_seed_services_registered_as_admin_with_validation_schemas(
     registered_admin: dict[str, Any] = {}
 
     fake_hass.services.async_register = (
-        lambda domain, name, handler, schema=None: registered_std.setdefault(name, schema)
+        lambda domain, name, handler, schema=None, supports_response=None: registered_std.setdefault(name, schema)
     )
     orig_admin_reg = gridiq_init.ha_service.async_register_admin_service
     try:
@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.41"
+    assert manifest["version"] == VERSION == "0.8.0-beta.42"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.41"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.42"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.41"
+    assert report.bundle_version == "0.8.0-beta.42"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.41"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.42"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.41"
+    assert wrapped_report.bundle_version == "0.8.0-beta.42"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.41"
+    assert sample_report.bundle_version == "0.8.0-beta.42"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -12602,3 +12602,211 @@ async def test_beta41_ocpp_zero_touch_discovery_safety_exclusions_and_control(
     assert "ocpp" in manifest["after_dependencies"]
     assert "Universal OCPP" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
     assert "Universal OCPP" in (root_dir / "README.md").read_text(encoding="utf-8")
+
+
+# =============================================================================
+# BETA.42: OPT-IN READ-ONLY HOME ASSISTANT ASSIST & MCP LLM API
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta42_llm_api_toggle_gating_live_disable_and_unload_cleanup(
+    fake_hass: Any,
+) -> None:
+    """Verify GridIQ (Read-Only) stays unregistered when enable_llm_api is OFF, declares HA 2026.10+ read-only ToolAnnotations, enforces live disabling on cached instances (HA 2026.11), and unregisters on unload."""
+    from homeassistant.helpers import llm as ha_llm
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_LLM_API,
+        DEFAULT_ENABLE_LLM_API,
+        DOMAIN,
+        LLM_API_ID,
+        LLM_API_NAME,
+    )
+    from custom_components.gridiq.llm_api import sync_llm_api_registration
+
+    assert DEFAULT_ENABLE_LLM_API is False
+
+    # 1. Default OFF: nothing registered
+    coord_off = _make_coordinator(fake_hass, {})
+    fake_hass.data.setdefault(DOMAIN, {})[coord_off.entry.entry_id] = coord_off
+    assert sync_llm_api_registration(fake_hass) is False
+    assert getattr(fake_hass, "_llm_apis", {}) == {}
+
+    # 2. Opt-in ON: registers GridIQ (Read-Only) with 5 strictly read-only tools
+    coord_on = _make_coordinator(fake_hass, {CONF_ENABLE_LLM_API: True})
+    fake_hass.data[DOMAIN][coord_on.entry.entry_id] = coord_on
+    assert sync_llm_api_registration(fake_hass) is True
+    api = fake_hass._llm_apis[LLM_API_ID]
+    assert api.name == LLM_API_NAME
+
+    ctx = ha_llm.LLMContext(platform="mcp_server")
+    instance = await api.async_get_api_instance(ctx)
+    tool_map = {t.name: t for t in instance.tools}
+    assert set(tool_map.keys()) == {
+        "gridiq_get_system_status",
+        "gridiq_explain_decisions",
+        "gridiq_get_plan",
+        "gridiq_get_savings_summary",
+        "gridiq_get_health_check",
+    }
+    for t in instance.tools:
+        assert t.integration == DOMAIN
+        assert bool(t.title)
+        assert t.annotations is not None
+        assert t.annotations.read_only is True
+        assert t.annotations.destructive is False
+        assert t.annotations.idempotent is True
+        assert t.annotations.open_world is False
+
+    # 3. Live disable guard: flipping enable_llm_api -> False blocks even the already-cached APIInstance immediately!
+    coord_on.entry.options = {CONF_ENABLE_LLM_API: False}
+    res_blocked = await tool_map["gridiq_get_system_status"].async_call(
+        fake_hass, ha_llm.ToolInput(tool_name="gridiq_get_system_status", tool_args={}), ctx
+    )
+    assert isinstance(res_blocked, ha_llm.ToolResult)
+    assert "disabled" in res_blocked.data["error"].lower()
+
+    # 4. Sync after disable / unload unregisters the API cleanly
+    assert sync_llm_api_registration(fake_hass) is False
+    assert LLM_API_ID not in fake_hass._llm_apis
+
+
+@pytest.mark.asyncio
+async def test_beta42_llm_tools_read_only_privacy_compression_and_response_services(
+    fake_hass: Any,
+) -> None:
+    """Verify all 5 read-only tools return ToolResult, filter around_time, compress DP rows, leak zero secrets, and register in Options Flow + services.yaml."""
+    import json as _json
+    from homeassistant.helpers import llm as ha_llm
+    from custom_components.gridiq import _async_register_services
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import (
+        CONF_AXLE_API_TOKEN,
+        CONF_BATTERY_SOC,
+        CONF_ENABLE_LLM_API,
+        CONF_FLEX_NOTIFY_TARGETS,
+        CONF_TARIFF_POSTCODE,
+        DOMAIN,
+        LLM_API_ID,
+    )
+    from custom_components.gridiq.engines.decision_timeline import record_decision_event
+    from custom_components.gridiq.llm_api import sync_llm_api_registration
+
+    fake_hass.states.set("sensor.test_soc", "78.0", {"unit_of_measurement": "%"})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_LLM_API: True,
+            CONF_BATTERY_SOC: "sensor.test_soc",
+            CONF_AXLE_API_TOKEN: "sk_live_secret_token_abc123",
+            CONF_TARIFF_POSTCODE: "DE65 6AA",
+            CONF_FLEX_NOTIFY_TARGETS: ["mobile_app_phone"],
+        },
+    )
+    coord.data["active_import_rate_gbp"] = 0.066
+    coord.data["active_export_rate_gbp"] = 0.236
+    coord.data["daily_net_electricity_cost_gbp"] = 1.45
+    coord.data["dispatcher_attrs"] = {
+        "debug_status": "Exporting",
+        "decision_summary": "Agile peak export 7.5 kW @ 23.6p",
+        "decision_reason_code": "force_export",
+        "hardware_applied": True,
+        "runway_hours_remaining": 10.8,
+    }
+    coord.data["simulator_attrs"] = {
+        "active_pairing_id": "iog_agile",
+        "active_pairing_label": "IOG + Agile Outgoing",
+        "break_even_export_p": 14.2,
+        "peak_charge_trigger_p": 18.0,
+        "end_of_day_soc_pct": 22.0,
+        "comparison_summaries": [
+            {"pairing_id": "iog_agile", "label": "IOG + Agile Outgoing", "today_net_gbp": 2.65, "total_48h_net_gbp": 5.10, "is_active": True, "is_best_48h": True, "carryover_kwh": 3.5, "carryover_note": "Holding for tomorrow"},
+        ],
+        "active_plan": [
+            {"time": "Tue 16:00", "state": "─", "window_type": "peak", "kw": 0.0, "import_p": 28.0, "export_p": 12.0, "soc": 80.0, "reason": "Holding"},
+            {"time": "Tue 16:30", "state": "📤", "window_type": "peak", "kw": 7.5, "import_p": 28.0, "export_p": 23.6, "soc": 80.0, "reason": "Optimal 48h DP export"},
+            {"time": "Tue 17:00", "state": "📤", "window_type": "peak", "kw": 7.5, "import_p": 28.0, "export_p": 23.6, "soc": 65.0, "reason": "Optimal 48h DP export"},
+            {"time": "Tue 17:30", "state": "─", "window_type": "peak", "kw": 0.0, "import_p": 28.0, "export_p": 14.0, "soc": 50.0, "reason": "Holding"},
+        ],
+    }
+    coord.storage.upsert_savings_ledger_entry(
+        {
+            "date": "2026-12-21",
+            "operating_mode": "live",
+            "actual_net_gbp": 1.07,
+            "actual_adj_net_gbp": 1.07,
+            "load_kwh": 55.0,
+            "savings_vs_standard_tariff_gbp": 13.95,
+            "gridiq_gain_vs_basic_timer_gbp": 4.25,
+            "oracle_net_gbp": -0.56,
+            "score_pct": 90.0,
+            "grade": "A",
+            "regret_gbp": 1.58,
+            "reason_label": "Spot On",
+        }
+    )
+    record_decision_event(coord, category="inverter", title="Timed Export Started", detail="Exporting 7.5 kW at 23.6p", now_iso="2026-12-22T16:30:00+00:00", now_ts=1797957000.0)
+    record_decision_event(coord, category="ev", title="EV Unplugged", detail="Session ended", now_iso="2026-12-22T07:15:00+00:00", now_ts=1797923700.0)
+
+    fake_hass.data.setdefault(DOMAIN, {})[coord.entry.entry_id] = coord
+    assert sync_llm_api_registration(fake_hass) is True
+
+    # Call all 5 tools directly via APIInstance and verify zero secrets/tokens/postcodes leak
+    ctx = ha_llm.LLMContext(platform="conversation")
+    inst = await fake_hass._llm_apis[LLM_API_ID].async_get_api_instance(ctx)
+    tools = {t.name: t for t in inst.tools}
+
+    st_res = (await tools["gridiq_get_system_status"].async_call(fake_hass, ha_llm.ToolInput("gridiq_get_system_status", {}), ctx)).data
+    ev_res = (await tools["gridiq_explain_decisions"].async_call(fake_hass, ha_llm.ToolInput("gridiq_explain_decisions", {"around_time": "16:30", "window_minutes": 60}), ctx)).data
+    pl_res = (await tools["gridiq_get_plan"].async_call(fake_hass, ha_llm.ToolInput("gridiq_get_plan", {"day": "today"}), ctx)).data
+    sv_res = (await tools["gridiq_get_savings_summary"].async_call(fake_hass, ha_llm.ToolInput("gridiq_get_savings_summary", {"days_limit": 7}), ctx)).data
+    hc_res = (await tools["gridiq_get_health_check"].async_call(fake_hass, ha_llm.ToolInput("gridiq_get_health_check", {}), ctx)).data
+
+    assert st_res["telemetry"]["battery_soc_pct"] == 78.0
+    assert st_res["rates"]["export_rate_p_kwh"] == pytest.approx(23.6, abs=0.1)
+    assert len(ev_res["events"]) == 1 and "Export" in ev_res["events"][0]["title"]
+    assert len(pl_res["today_blocks"]) == 3
+    exp_blk = pl_res["today_blocks"][1]
+    assert exp_blk["action"] == "export" and exp_blk["start"] == "16:30" and exp_blk["end"] == "17:30" and exp_blk["slots"] == 2
+    assert sv_res["gridiq_gain_vs_basic_timer_30d_gbp"] == pytest.approx(4.25, abs=0.01)
+    assert hc_res["total"] >= 6
+
+    combined_dump = _json.dumps([st_res, ev_res, pl_res, sv_res, hc_res])
+    for secret in ("sk_live_secret_token_abc123", "DE65 6AA", "mobile_app_phone", "axle_api_token", "tariff_postcode"):
+        assert secret not in combined_dump, f"Secret leaked in LLM payload: {secret}"
+
+    # Companion read-only response services register & respond cleanly via ServiceCall
+    _async_register_services(fake_hass)
+    for srv in ("get_system_status", "get_decision_timeline", "get_plan", "get_savings_summary", "get_health_check"):
+        assert fake_hass.services.has_service(DOMAIN, srv), f"Missing service {srv}"
+    svc_status = await fake_hass.services.async_call(DOMAIN, "get_system_status", {}, return_response=True)
+    svc_ev = await fake_hass.services.async_call(DOMAIN, "get_decision_timeline", {"around_time": "16:30", "window_minutes": 60}, return_response=True)
+    svc_plan = await fake_hass.services.async_call(DOMAIN, "get_plan", {"day": "today"}, return_response=True)
+    svc_sav = await fake_hass.services.async_call(DOMAIN, "get_savings_summary", {"days_limit": 7}, return_response=True)
+    svc_hc = await fake_hass.services.async_call(DOMAIN, "get_health_check", {}, return_response=True)
+    assert svc_status["telemetry"]["battery_soc_pct"] == 78.0
+    assert len(svc_ev["events"]) == 1
+    assert isinstance(svc_plan, dict) and len(svc_plan["today_blocks"]) == 3
+    assert svc_sav["gridiq_gain_vs_basic_timer_30d_gbp"] == pytest.approx(4.25, abs=0.01)
+    assert svc_hc["total"] >= 6
+
+    # Verify Options Flow exposes ai_assist step & translations cleanly
+    flow = GridIQOptionsFlowHandler()
+    flow.hass = fake_hass
+    flow.config_entry = coord.entry
+    init_res = await flow.async_step_init()
+    assert "ai_assist" in init_res["menu_options"]
+    ai_form = await flow.async_step_ai_assist()
+    assert CONF_ENABLE_LLM_API in {getattr(k, "schema", k) for k in ai_form["data_schema"].schema}
+    saved = await flow.async_step_ai_assist({CONF_ENABLE_LLM_API: True})
+    assert flow._updated[CONF_ENABLE_LLM_API] is True
+    assert saved["step_id"] == "section_saved"
+
+    root_dir = Path(__file__).resolve().parents[1]
+    en_data = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "ai_assist" in en_data["options"]["step"]["init"]["menu_options"]
+    assert "enable_llm_api" in en_data["options"]["step"]["ai_assist"]["data"]
+    assert "get_decision_timeline:" in (root_dir / "custom_components" / "gridiq" / "services.yaml").read_text(encoding="utf-8")
+    assert "GridIQ (Read-Only)" in (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    coord.entry.options = {CONF_ENABLE_LLM_API: False}
+    sync_llm_api_registration(fake_hass)

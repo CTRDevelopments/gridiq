@@ -377,3 +377,131 @@ clear_plan_override:
       selector:
         config_entry:
           integration: gridiq
+
+get_system_status:
+  name: Get System Status (Read-Only)
+  description: >-
+    Return a compact read-only snapshot of live battery, solar PV, grid, active tariff rates,
+    operating mode, EV, heat pump, and active override status (no API keys or postcodes).
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry.
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+
+get_decision_timeline:
+  name: Explain Recent Decisions (Read-Only)
+  description: >-
+    Return recent events from GridIQ's 24-hour causal Decision Timeline, optionally filtered
+    by category and HH:MM around_time (e.g. '16:30').
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    around_time:
+      name: Around Time (HH:MM)
+      description: Optional 24-hour local time (e.g. 16:30) to centre the search on.
+      required: false
+      example: "16:30"
+      selector:
+        text: {}
+    window_minutes:
+      name: Time Window (Minutes)
+      default: 90
+      required: false
+      selector:
+        number:
+          min: 15
+          max: 720
+          step: 15
+          unit_of_measurement: min
+          mode: box
+    category:
+      name: Category
+      default: all
+      required: false
+      selector:
+        select:
+          options:
+            - all
+            - inverter
+            - ev
+            - phase_assist
+            - thermal
+            - loads
+    limit:
+      name: Max Events
+      default: 12
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 50
+          step: 1
+          mode: box
+
+get_plan:
+  name: Get 48h Optimization Plan (Read-Only)
+  description: >-
+    Return compressed charge/export schedule blocks for today, tomorrow, or 48h plus break-even
+    export rate, carryover kWh, and top tariff comparisons.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    day:
+      name: Horizon
+      default: today
+      required: false
+      selector:
+        select:
+          options:
+            - today
+            - tomorrow
+            - 48h
+
+get_savings_summary:
+  name: Get Verified Savings Summary (Read-Only)
+  description: >-
+    Return verified 30-day savings vs Basic Off-Peak Timer and Regional Standard Tariff,
+    yesterday's Oracle hindsight score, and Tariff Watchdog recommendations.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    days_limit:
+      name: Recent Days Count
+      default: 7
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 30
+          step: 1
+          unit_of_measurement: days
+          mode: box
+
+get_health_check:
+  name: Run Read-Only Health Check
+  description: >-
+    Return GridIQ's Tier 2 Health Check results plus compact active 24-hour adapter conflict
+    warnings (strictly read-only).
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq

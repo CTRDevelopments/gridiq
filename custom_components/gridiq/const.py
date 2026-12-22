@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.41"
+VERSION = "0.8.0-beta.42"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -161,6 +161,12 @@ CONF_PV_COUPLING = "pv_coupling"
 PV_COUPLING_AC = "ac_coupled"
 PV_COUPLING_DC = "dc_coupled"
 DEFAULT_PV_COUPLING = PV_COUPLING_AC
+
+# Opt-in Read-Only Home Assistant Assist / MCP LLM API exposure
+CONF_ENABLE_LLM_API = "enable_llm_api"
+DEFAULT_ENABLE_LLM_API = False
+LLM_API_ID = "gridiq_read_only"
+LLM_API_NAME = "GridIQ (Read-Only)"
 CONF_GRID_POWER = "grid_power"
 CONF_GRID_IMPORT_POWER = "grid_import_power"
 CONF_GRID_EXPORT_POWER = "grid_export_power"
