@@ -89,6 +89,10 @@ from ..const import (
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+    CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+    CONF_GIV_ECO_SWITCH_ENTITY,
+    CONF_GIV_PAUSE_MODE_ENTITY,
     CONF_GOODWE_ECO_POWER_ENTITY,
     CONF_GOODWE_ECO_SOC_ENTITY,
     CONF_GOODWE_EMS_MODE_ENTITY,
@@ -127,6 +131,7 @@ from ..const import (
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     GOODWE_CTRL_EMS,
+    INVERTER_BACKEND_GIVENERGY,
     INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_SIGENERGY,
@@ -573,6 +578,87 @@ def _pre_record_sunsynk_deye_intent(
             )
 
 
+def _pre_record_givenergy_intent(
+    coordinator: GridIQCoordinator,
+    adapter: BaseInverterAdapter,
+    intent: InverterIntent,
+    intent_key: str,
+    target_kw: float | None,
+    min_soc_val: float | None,
+) -> None:
+    """Pre-record expected GivEnergy (GivTCP / givenergy_local) writes for the conflict monitor."""
+    hass = coordinator.hass
+    cfg = coordinator.config
+
+    if intent_key in ("force_charge", "charge"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, True, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_PAUSE_MODE_ENTITY, "Disabled", adapter="inverter")
+        if cfg.get(CONF_WORK_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Eco", adapter="inverter")
+        elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if cfg.get(CONF_GIV_CHARGE_TARGET_SOC_ENTITY) and intent.target_soc_pct is not None:
+            t_soc = float(max(4.0, min(100.0, float(intent.target_soc_pct))))
+            _record_expected_write(coordinator, CONF_GIV_CHARGE_TARGET_SOC_ENTITY, t_soc, adapter="inverter")
+            if cfg.get(CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY):
+                _record_expected_write(
+                    coordinator, CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY, t_soc < 99.5, adapter="inverter"
+                )
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_PAUSE_MODE_ENTITY, "Disabled", adapter="inverter")
+        if cfg.get(CONF_WORK_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Timed Export", adapter="inverter")
+        elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
+            if hasattr(adapter, "convert_kw_to_entity_units"):
+                val, _ = adapter.convert_kw_to_entity_units(
+                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+                )
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_MIN_SOC_ENTITY,
+                float(max(4.0, min(98.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+    elif intent_key in ("hold_battery", "hold"):
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_PAUSE_MODE_ENTITY, "PauseDischarge", adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
+    else:
+        _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_PAUSE_MODE_ENTITY, "Disabled", adapter="inverter")
+        if cfg.get(CONF_WORK_MODE_ENTITY):
+            _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Eco", adapter="inverter")
+        elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
+            _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, True, adapter="inverter")
+        if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
+            _record_expected_write(
+                coordinator,
+                CONF_MIN_SOC_ENTITY,
+                float(max(4.0, min(98.0, float(min_soc_val)))),
+                adapter="inverter",
+            )
+
+
 def _pre_record_luxpower_intent(
     coordinator: GridIQCoordinator,
     adapter: BaseInverterAdapter,
@@ -903,6 +989,12 @@ def _pre_record_inverter_intent(
 
     if adapter_id == INVERTER_BACKEND_LUXPOWER:
         _pre_record_luxpower_intent(
+            coordinator, adapter, intent, intent_key, target_kw, min_soc_val
+        )
+        return
+
+    if adapter_id == INVERTER_BACKEND_GIVENERGY:
+        _pre_record_givenergy_intent(
             coordinator, adapter, intent, intent_key, target_kw, min_soc_val
         )
         return

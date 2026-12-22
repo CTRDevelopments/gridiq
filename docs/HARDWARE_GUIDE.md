@@ -26,6 +26,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **GoodWe (Built-In & EMS)** | ✅ Local | ✅ Auto | ✅ (DoD auto-inverted) | ✅ (EMS W / Eco %) | ✅ | ✅ (EMS W / Eco %) | ❌ Omitted |
 | **Sigenergy SigenStor (`sigen`)** | ✅ Local | ✅ Auto | ✅ (`≤ 95%` safe clamp) | ✅ (PV/Grid-First) | ✅ (`0 kW` dis. limit) | ✅ (PV/ESS-First) | ❌ Omitted |
 | **SolarEdge Local Modbus** | ✅ Local | ✅ Auto *(DC-PV comp.)* | ✅ (`backup_reserved`) | ✅ (3600s keepalive) | ✅ *(PV-Only Hold)* | ✅ (Max Export) | ❌ Omitted |
+| **GivEnergy (`GivTCP` v2/v3 & `givenergy_local`)** | ✅ Local | ✅ Auto *(inverted GivTCP / split)* | ✅ *(4–98% clamp)* | ✅ *(Slot 1 `select`/`time`)* | ✅ *(`Eco (Paused)` / `PauseDischarge` + `0 W`)* | ✅ (`Timed Export`) | ❌ | **Full** |
 | **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
 | **Sunsynk (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
 | **Deye (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
@@ -127,7 +128,15 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 
 ---
 
-### 2.8 Generic Home Assistant Inverter
+### 2.8 GivEnergy (`GivTCP` v2/v3 MQTT & `givenergy_local` — Local Only, No Cloud)
+* **Unified Zero-Touch Entry:** Covers **GivTCP v2/v3** (MQTT auto-discovery add-on), **`cdpuk/givenergy-local`**, and **`dewet22/givenergy-hass`** (`givenergy_local`) across Gen 1–3 Hybrids, AC 3.0, and All-in-One / Gateway systems with zero cloud API or paid portal dependency.
+* **Automatic Sign Polarity Alignment:** GivTCP publishes `Grid_Power` as `+export / -import` and `Battery_Power` as `+discharge / -charge`. GridIQ automatically enables **Invert Grid Power Polarity** and **Invert Battery Power Polarity** during discovery when GivTCP signed sensors are mapped (and also supports unsigned `Import_Power` / `Export_Power` sensors).
+* **Firmware-Safe Reserve Clamp (`4–98%`):** GridIQ clamps `Battery Power Reserve` / `Battery SOC Reserve` writes to `[4%, 98%]` so Gen 2/3 & All-in-One firmware never rejects a `100%` reserve write.
+* **Slot 1 Auto-Open (`select.*` & `time.*`):** Supports both GivTCP `select.` timeslots and `givenergy_local` `time.` entities — opening Slot 1 to `00:00–23:59` only when needed (EEPROM-friendly) and restoring your original Slot 1 schedule cleanly on **Stop / Safe Park**. Disable unused Charge/Discharge Slot 2+ in the GivEnergy app/GivTCP so external schedules never fight GridIQ.
+* **PV-Safe Battery Hold:** Turns both Charge and Discharge schedules OFF, selects `Eco (Paused)` / `PauseDischarge` when exposed, and zeroes `Battery Discharge Rate` to `0 W` so solar PV continues charging the battery freely while battery discharge is paused.
+* **All-in-One & Multi-Inverter Tip:** Set **GivEnergy Rated Inverter Power** to `6.0 kW` (or your combined Gateway rating) if your integration exposes charge/discharge limits in `%`, and verify live watt direction with the **2-Minute Hardware Test** before leaving Shadow Mode.
+
+### 2.9 Generic Home Assistant Inverter
 * Works immediately in **Shadow Mode** or **Advisory** mode with any inverter brand already in Home Assistant (GivEnergy, FoxESS, Sunsynk, Huawei, Fronius, etc.) using your 5 core telemetry sensors (or split Grid Import/Export sensors).
 * Optional writable controls (`work_mode` select, `min_soc` number, charge/discharge limit numbers, force charge/discharge switches) let GridIQ control almost any inverter while you wait for a dedicated zero-touch adapter.
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.39"
+VERSION = "0.8.0-beta.40"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -23,6 +23,7 @@ INVERTER_BACKEND_GOODWE = "goodwe"
 INVERTER_BACKEND_SIGENERGY = "sigenergy"
 INVERTER_BACKEND_SOLAREDGE = "solaredge"
 INVERTER_BACKEND_LUXPOWER = "luxpower"
+INVERTER_BACKEND_GIVENERGY = "givenergy"
 INVERTER_BACKEND_SUNSYNK = "sunsynk"
 INVERTER_BACKEND_DEYE = "deye"
 INVERTER_BACKEND_GENERIC = "generic_manual"
@@ -72,6 +73,18 @@ CONF_LUX_DISCHARGE_START1 = "lux_discharge_start1"
 CONF_LUX_DISCHARGE_END1 = "lux_discharge_end1"
 CONF_LUX_RATED_POWER_KW = "lux_rated_power_kw"
 DEFAULT_LUX_RATED_POWER_KW = 5.0
+
+# GivEnergy Local (GivTCP v2/v3 MQTT & givenergy_local Modbus) keys
+CONF_GIV_PAUSE_MODE_ENTITY = "giv_pause_mode_entity"
+CONF_GIV_CHARGE_TARGET_SOC_ENTITY = "giv_charge_target_soc_entity"
+CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY = "giv_charge_target_switch_entity"
+CONF_GIV_ECO_SWITCH_ENTITY = "giv_eco_switch_entity"
+CONF_GIV_CHARGE_START1 = "giv_charge_start1"
+CONF_GIV_CHARGE_END1 = "giv_charge_end1"
+CONF_GIV_DISCHARGE_START1 = "giv_discharge_start1"
+CONF_GIV_DISCHARGE_END1 = "giv_discharge_end1"
+CONF_GIV_RATED_POWER_KW = "giv_rated_power_kw"
+DEFAULT_GIV_RATED_POWER_KW = 3.6
 
 # Sunsynk / Deye Local Modbus & MQTT (Solarman V5, kellerza/sunsynk RS485, Solar Assistant, ESPHome)
 CONF_SUNSYNK_USE_TIMER_ENTITY = "sunsynk_use_timer_entity"

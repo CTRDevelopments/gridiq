@@ -87,7 +87,16 @@
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
-          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)"
+          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)",
+          "giv_pause_mode_entity": "GivEnergy Battery Pause Mode (select — Optional)",
+          "giv_eco_switch_entity": "GivEnergy Eco Mode Switch (switch — givenergy_local Optional)",
+          "giv_charge_target_soc_entity": "GivEnergy Charge Target SoC (number, %)",
+          "giv_charge_target_switch_entity": "GivEnergy Enable Charge Target Switch (switch — Optional)",
+          "giv_charge_start1": "GivEnergy Charge Slot 1 Start (select or time)",
+          "giv_charge_end1": "GivEnergy Charge Slot 1 End (select or time)",
+          "giv_discharge_start1": "GivEnergy Discharge Slot 1 Start (select or time)",
+          "giv_discharge_end1": "GivEnergy Discharge Slot 1 End (select or time)",
+          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -147,7 +156,16 @@
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
-          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage."
+          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage.",
+          "giv_pause_mode_entity": "Optional GivTCP v3 / givenergy_local Battery Pause Mode select (Disabled / PauseDischarge) used alongside 0 W discharge limit for PV-safe battery hold.",
+          "giv_eco_switch_entity": "Optional Eco Mode switch (cdpuk/givenergy-local) when a Mode select entity is not exposed.",
+          "giv_charge_target_soc_entity": "Target SoC (%) to stop grid charging at during off-peak / Force Charge (e.g. Target SOC or Battery AC Charge Limit).",
+          "giv_charge_target_switch_entity": "Enable Charge Target / AC Charge Upper Limit switch. GridIQ turns this ON when charging below 100% and OFF for full 100% charges.",
+          "giv_charge_start1": "Charge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). GridIQ opens Slot 1 to 00:00–23:59 when needed and restores your original times on Stop / Safe Park.",
+          "giv_charge_end1": "Charge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
+          "giv_discharge_start1": "Discharge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). Used for Timed Export windows.",
+          "giv_discharge_end1": "Discharge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
+          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %."
         }
       },
       "tariffs": {
@@ -441,7 +459,16 @@
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
           "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
-          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)"
+          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)",
+          "giv_pause_mode_entity": "GivEnergy Battery Pause Mode (select — Optional)",
+          "giv_eco_switch_entity": "GivEnergy Eco Mode Switch (switch — givenergy_local Optional)",
+          "giv_charge_target_soc_entity": "GivEnergy Charge Target SoC (number, %)",
+          "giv_charge_target_switch_entity": "GivEnergy Enable Charge Target Switch (switch — Optional)",
+          "giv_charge_start1": "GivEnergy Charge Slot 1 Start (select or time)",
+          "giv_charge_end1": "GivEnergy Charge Slot 1 End (select or time)",
+          "giv_discharge_start1": "GivEnergy Discharge Slot 1 Start (select or time)",
+          "giv_discharge_end1": "GivEnergy Discharge Slot 1 End (select or time)",
+          "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -469,7 +496,16 @@
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
           "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
-          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage."
+          "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage.",
+          "giv_pause_mode_entity": "Optional GivTCP v3 / givenergy_local Battery Pause Mode select (Disabled / PauseDischarge) used alongside 0 W discharge limit for PV-safe battery hold.",
+          "giv_eco_switch_entity": "Optional Eco Mode switch (cdpuk/givenergy-local) when a Mode select entity is not exposed.",
+          "giv_charge_target_soc_entity": "Target SoC (%) to stop grid charging at during off-peak / Force Charge (e.g. Target SOC or Battery AC Charge Limit).",
+          "giv_charge_target_switch_entity": "Enable Charge Target / AC Charge Upper Limit switch. GridIQ turns this ON when charging below 100% and OFF for full 100% charges.",
+          "giv_charge_start1": "Charge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). GridIQ opens Slot 1 to 00:00–23:59 when needed and restores your original times on Stop / Safe Park.",
+          "giv_charge_end1": "Charge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
+          "giv_discharge_start1": "Discharge Slot 1 start time (supports both GivTCP select.* and givenergy_local time.*). Used for Timed Export windows.",
+          "giv_discharge_end1": "Discharge Slot 1 end time (supports both GivTCP select.* and givenergy_local time.*).",
+          "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %."
         }
       },
       "tariffs": {

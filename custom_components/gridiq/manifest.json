@@ -6,6 +6,7 @@
     "edfenergy_uk",
     "eg4_web_monitor",
     "esphome",
+    "givenergy_local",
     "goodwe",
     "logbook",
     "luxpower",
@@ -42,5 +43,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.39"
+  "version": "0.8.0-beta.40"
 }

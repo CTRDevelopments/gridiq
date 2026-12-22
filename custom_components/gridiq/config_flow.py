@@ -124,6 +124,15 @@ from .const import (
     CONF_FLEX_NOTIFY_TARGETS,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_FREE_ENERGY_CALENDAR,
+    CONF_GIV_CHARGE_END1,
+    CONF_GIV_CHARGE_START1,
+    CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+    CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+    CONF_GIV_DISCHARGE_END1,
+    CONF_GIV_DISCHARGE_START1,
+    CONF_GIV_ECO_SWITCH_ENTITY,
+    CONF_GIV_PAUSE_MODE_ENTITY,
+    CONF_GIV_RATED_POWER_KW,
     CONF_GOODWE_CONTROL_METHOD,
     CONF_GOODWE_ECO_POWER_ENTITY,
     CONF_GOODWE_ECO_SOC_ENTITY,
@@ -268,6 +277,7 @@ from .const import (
     CONF_WORK_MODE_ENTITY,
     DEFAULT_ENABLE_AGILE_FORECAST,
     DEFAULT_GOODWE_RATED_POWER_KW,
+    DEFAULT_GIV_RATED_POWER_KW,
     DEFAULT_LUX_RATED_POWER_KW,
     DEFAULT_EV_MODBUS_HUB,
     DEFAULT_EV_MODBUS_SLAVE,
@@ -295,6 +305,7 @@ from .const import (
     GOODWE_CTRL_EMS,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_GOODWE,
+    INVERTER_BACKEND_GIVENERGY,
     INVERTER_BACKEND_LUXPOWER,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
@@ -431,6 +442,23 @@ _SOFAR_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_MIN_SOC_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+)
+
+_GIVENERGY_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_GIV_PAUSE_MODE_ENTITY,
+    CONF_GIV_ECO_SWITCH_ENTITY,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+    CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_GIV_CHARGE_START1,
+    CONF_GIV_CHARGE_END1,
+    CONF_GIV_DISCHARGE_START1,
+    CONF_GIV_DISCHARGE_END1,
 )
 
 _LUXPOWER_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
@@ -667,7 +695,7 @@ def _validate_inverter_required_fields(
         has_split_grid = bool(
             config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
         )
-        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER):
+        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
@@ -744,8 +772,9 @@ def _unified_inverter_schema(
     is_sigen = backend == INVERTER_BACKEND_SIGENERGY
     is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
     is_luxpower = backend == INVERTER_BACKEND_LUXPOWER
+    is_givenergy = backend == INVERTER_BACKEND_GIVENERGY
     is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_sunsynk_deye
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_sunsynk_deye
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -845,7 +874,7 @@ def _unified_inverter_schema(
             }
         )
     else:
-        if is_generic or is_luxpower:
+        if is_generic or is_luxpower or is_givenergy:
             schema.update(
                 {
                     _opt(CONF_GRID_POWER): _entity_sel("sensor", "power"),
@@ -1021,6 +1050,33 @@ def _unified_inverter_schema(
                 _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            }
+        )
+    elif backend == INVERTER_BACKEND_GIVENERGY:
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GIV_PAUSE_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_GIV_ECO_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_FORCE_DISCHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_GIV_CHARGE_TARGET_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_GIV_CHARGE_START1): _entity_sel(["select", "time"]),
+                _opt(CONF_GIV_CHARGE_END1): _entity_sel(["select", "time"]),
+                _opt(CONF_GIV_DISCHARGE_START1): _entity_sel(["select", "time"]),
+                _opt(CONF_GIV_DISCHARGE_END1): _entity_sel(["select", "time"]),
+                vol.Optional(
+                    CONF_GIV_RATED_POWER_KW,
+                    default=float(defaults.get(CONF_GIV_RATED_POWER_KW) or DEFAULT_GIV_RATED_POWER_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
             }
         )
     elif backend == INVERTER_BACKEND_LUXPOWER:
@@ -2137,6 +2193,19 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return False
         return bool(self._data.get(CONF_BATTERY_SOC) and self._data.get(CONF_GRID_POWER))
 
+    def _has_all_required_givenergy_entities(self) -> bool:
+        phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
+        if _validate_inverter_required_fields(
+            self._data, INVERTER_BACKEND_GIVENERGY, phase_mode
+        ):
+            return False
+        has_grid = bool(
+            self._data.get(CONF_GRID_POWER)
+            or self._data.get(CONF_GRID_IMPORT_POWER)
+            or self._data.get(CONF_GRID_EXPORT_POWER)
+        )
+        return bool(self._data.get(CONF_BATTERY_SOC) and has_grid)
+
     def _has_all_required_luxpower_entities(self) -> bool:
         phase_mode = str(self._data.get(CONF_PHASE_MODE) or PHASE_SINGLE)
         if _validate_inverter_required_fields(
@@ -2200,6 +2269,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or (
                     selected_backend == INVERTER_BACKEND_SOLAREDGE
                     and self._has_all_required_solaredge_entities()
+                )
+                or (
+                    selected_backend == INVERTER_BACKEND_GIVENERGY
+                    and self._has_all_required_givenergy_entities()
                 )
                 or (
                     selected_backend == INVERTER_BACKEND_LUXPOWER
@@ -2759,6 +2832,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SOLAREDGE:
                 visible_optional.extend(_SOLAREDGE_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_GIVENERGY:
+                visible_optional.extend(_GIVENERGY_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_LUXPOWER:
                 visible_optional.extend(_LUXPOWER_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GENERIC:

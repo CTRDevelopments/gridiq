@@ -18,6 +18,9 @@ from ..const import (
     CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INVERTER_BACKEND,
+    CONF_GIV_CHARGE_START1,
+    CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+    CONF_GIV_PAUSE_MODE_ENTITY,
     CONF_GOODWE_ECO_POWER_ENTITY,
     CONF_GOODWE_EMS_MODE_ENTITY,
     CONF_LUX_AC_CHARGE_SOC_ENTITY,
@@ -39,6 +42,7 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_DEYE,
+    INVERTER_BACKEND_GIVENERGY,
     INVERTER_BACKEND_GOODWE,
     INVERTER_BACKEND_GROWATT,
     INVERTER_BACKEND_LUXPOWER,
@@ -64,6 +68,7 @@ from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
 from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
 from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.givenergy import GivEnergyInverterAdapter
 from .inverters.goodwe import GoodWeInverterAdapter
 from .inverters.luxpower import LuxPowerInverterAdapter
 from .inverters.sigenergy import SigenergyInverterAdapter
@@ -95,6 +100,7 @@ from .vehicles.tesla import TeslaVehicleAdapter
 # Zero-touch integrations appear first; generic / advisory fallbacks always appear last.
 _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     VictronGXInverterAdapter(),
+    GivEnergyInverterAdapter(),
     SolaxModbusInverterAdapter(),
     SolisModbusInverterAdapter(),
     GrowattModbusInverterAdapter(),
@@ -231,6 +237,16 @@ def resolve_inverter_adapter(config: dict[str, Any]) -> BaseInverterAdapter:
         )
     ):
         return _INVERTER_MAP[INVERTER_BACKEND_LUXPOWER]
+
+    if any(
+        config.get(k)
+        for k in (
+            CONF_GIV_PAUSE_MODE_ENTITY,
+            CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+            CONF_GIV_CHARGE_START1,
+        )
+    ):
+        return _INVERTER_MAP[INVERTER_BACKEND_GIVENERGY]
 
     if any(
         config.get(k)

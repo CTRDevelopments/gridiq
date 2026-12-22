@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.39"
+    assert manifest["version"] == VERSION == "0.8.0-beta.40"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.39"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.40"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.39"
+    assert report.bundle_version == "0.8.0-beta.40"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.39"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.40"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.39"
+    assert wrapped_report.bundle_version == "0.8.0-beta.40"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.39"
+    assert sample_report.bundle_version == "0.8.0-beta.40"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -11829,3 +11829,314 @@ def test_beta39_github_diagnostics_share_markdown_replay_and_workflow(tmp_path: 
     assert "discussions/new?category=diagnostics" in ge_txt
     assert "<!-- gridiq-bundle -->" in ge_txt
     assert "data-diag-share" in ge_txt
+
+
+# =============================================================================
+# GIVENERGY LOCAL ADAPTER (GivTCP v2/v3 MQTT & givenergy_local Modbus) — beta.40
+# =============================================================================
+
+
+def test_beta40_givenergy_givtcp_discovery_auto_polarity_and_mqtt_false_positive_guard(
+    fake_hass: Any,
+) -> None:
+    """Verify GivEnergy ignores unrelated MQTT brokers, auto-discovers GivTCP v3 entities, and auto-inverts signed power polarity."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.inverters.givenergy import GivEnergyInverterAdapter
+    from custom_components.gridiq.adapters.registry import detect_default_inverter_adapter_id
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+        CONF_GIV_CHARGE_END1,
+        CONF_GIV_CHARGE_START1,
+        CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+        CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+        CONF_GIV_DISCHARGE_END1,
+        CONF_GIV_DISCHARGE_START1,
+        CONF_GIV_PAUSE_MODE_ENTITY,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_INVERT_GRID_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_GENERIC,
+        INVERTER_BACKEND_GIVENERGY,
+    )
+
+    adapter = GivEnergyInverterAdapter()
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+
+    # 1. Generic non-GivEnergy MQTT sensor must NOT falsely detect GivEnergy
+    fake_hass.states.set("sensor.zigbee2mqtt_living_room_temp", "21.5", {"unit_of_measurement": "°C"})
+    reg.entities["sensor.zigbee2mqtt_living_room_temp"] = er.RegistryEntry(
+        entity_id="sensor.zigbee2mqtt_living_room_temp", platform="mqtt", device_id="z2m_1"
+    )
+    assert adapter.is_available(fake_hass) is False
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_GENERIC
+
+    # 2. Populate realistic GivTCP v3 MQTT entities
+    giv_entities = [
+        ("sensor.givtcp_ce2214g030_soc", "58", {"unit_of_measurement": "%", "device_class": "battery"}),
+        ("sensor.givtcp_ce2214g030_battery_power", "1500", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.givtcp_ce2214g030_grid_power", "-800", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.givtcp_ce2214g030_pv_power", "2100", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("sensor.givtcp_ce2214g030_load_power", "4400", {"unit_of_measurement": "W", "device_class": "power"}),
+        ("select.givtcp_ce2214g030_mode", "Eco", {"options": ["Eco", "Eco (Paused)", "Timed Demand", "Timed Export"]}),
+        ("select.givtcp_ce2214g030_battery_pause_mode", "Disabled", {"options": ["Disabled", "PauseCharge", "PauseDischarge", "PauseBoth"]}),
+        ("switch.givtcp_ce2214g030_enable_charge_schedule", "off", {}),
+        ("switch.givtcp_ce2214g030_enable_discharge_schedule", "off", {}),
+        ("switch.givtcp_ce2214g030_enable_discharge", "on", {}),
+        ("switch.givtcp_ce2214g030_enable_charge_target", "on", {}),
+        ("number.givtcp_ce2214g030_target_soc", "95", {"unit_of_measurement": "%", "min": 4, "max": 100}),
+        ("number.givtcp_ce2214g030_battery_power_reserve", "10", {"unit_of_measurement": "%", "min": 4, "max": 100}),
+        ("number.givtcp_ce2214g030_battery_charge_rate", "3600", {"unit_of_measurement": "W", "min": 0, "max": 3600}),
+        ("number.givtcp_ce2214g030_battery_discharge_rate", "3600", {"unit_of_measurement": "W", "min": 0, "max": 3600}),
+        ("select.givtcp_ce2214g030_charge_start_time_slot_1", "00:30:00", {"options": ["00:00:00", "00:30:00", "23:59:00"]}),
+        ("select.givtcp_ce2214g030_charge_end_time_slot_1", "04:30:00", {"options": ["00:00:00", "04:30:00", "23:59:00"]}),
+        ("select.givtcp_ce2214g030_discharge_start_time_slot_1", "16:00:00", {"options": ["00:00:00", "16:00:00", "23:59:00"]}),
+        ("select.givtcp_ce2214g030_discharge_end_time_slot_1", "19:00:00", {"options": ["00:00:00", "19:00:00", "23:59:00"]}),
+    ]
+    for eid, state, attrs in giv_entities:
+        fake_hass.states.set(eid, state, attrs)
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, platform="mqtt", device_id="givtcp_1", device_class=attrs.get("device_class")
+        )
+
+    assert adapter.is_available(fake_hass) is True
+    assert detect_default_inverter_adapter_id(fake_hass) == INVERTER_BACKEND_GIVENERGY
+
+    found = adapter.discover(fake_hass)
+    assert found[CONF_BATTERY_SOC] == "sensor.givtcp_ce2214g030_soc"
+    assert found[CONF_BATTERY_POWER] == "sensor.givtcp_ce2214g030_battery_power"
+    assert found[CONF_GRID_POWER] == "sensor.givtcp_ce2214g030_grid_power"
+    assert found[CONF_PV_POWER] == "sensor.givtcp_ce2214g030_pv_power"
+    assert found[CONF_HOME_POWER] == "sensor.givtcp_ce2214g030_load_power"
+    assert found[CONF_INVERT_BATTERY_POWER] is True
+    assert found[CONF_INVERT_GRID_POWER] is True
+    assert found[CONF_WORK_MODE_ENTITY] == "select.givtcp_ce2214g030_mode"
+    assert found[CONF_GIV_PAUSE_MODE_ENTITY] == "select.givtcp_ce2214g030_battery_pause_mode"
+    assert found[CONF_FORCE_CHARGE_SWITCH_ENTITY] == "switch.givtcp_ce2214g030_enable_charge_schedule"
+    assert found[CONF_FORCE_DISCHARGE_SWITCH_ENTITY] == "switch.givtcp_ce2214g030_enable_discharge_schedule"
+    assert found[CONF_GIV_CHARGE_TARGET_SOC_ENTITY] == "number.givtcp_ce2214g030_target_soc"
+    assert found[CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY] == "switch.givtcp_ce2214g030_enable_charge_target"
+    assert found[CONF_MIN_SOC_ENTITY] == "number.givtcp_ce2214g030_battery_power_reserve"
+    assert found[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.givtcp_ce2214g030_battery_charge_rate"
+    assert found[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.givtcp_ce2214g030_battery_discharge_rate"
+    assert found[CONF_GIV_CHARGE_START1] == "select.givtcp_ce2214g030_charge_start_time_slot_1"
+    assert found[CONF_GIV_CHARGE_END1] == "select.givtcp_ce2214g030_charge_end_time_slot_1"
+    assert found[CONF_GIV_DISCHARGE_START1] == "select.givtcp_ce2214g030_discharge_start_time_slot_1"
+    assert found[CONF_GIV_DISCHARGE_END1] == "select.givtcp_ce2214g030_discharge_end_time_slot_1"
+
+    # Verify read_telemetry flips signs into GridIQ convention: Battery -1.5 kW (discharging), Grid +0.8 kW (importing)
+    tel = adapter.read_telemetry(fake_hass, found)
+    assert tel.battery_soc_pct == pytest.approx(58.0, abs=0.1)
+    assert tel.battery_power_kw == pytest.approx(-1.5, abs=0.01)
+    assert tel.grid_power_kw == pytest.approx(0.8, abs=0.01)
+    assert tel.pv_power_kw == pytest.approx(2.1, abs=0.01)
+    assert tel.home_power_kw == pytest.approx(4.4, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_beta40_givenergy_charge_export_98pct_clamp_hold_and_safe_park_slot1_restore(
+    fake_hass: Any,
+) -> None:
+    """Verify GivEnergy FORCE_CHARGE, FORCE_EXPORT (98% reserve clamp), PV-safe HOLD, SELF_USE recovery, and SAFE_PARK Slot 1 restore."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.givenergy import GivEnergyInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+        CONF_GIV_CHARGE_END1,
+        CONF_GIV_CHARGE_START1,
+        CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+        CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+        CONF_GIV_DISCHARGE_END1,
+        CONF_GIV_DISCHARGE_START1,
+        CONF_GIV_PAUSE_MODE_ENTITY,
+        CONF_MIN_SOC_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    def _apply_all(domain: str, service: str, data: dict[str, Any]) -> None:
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        st = fake_hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if domain == "switch":
+            fake_hass.states.set(eid, "on" if service == "turn_on" else "off", attrs)
+        elif domain == "select" and service == "select_option":
+            fake_hass.states.set(eid, str(data["option"]), attrs)
+        elif domain == "number" and service == "set_value":
+            fake_hass.states.set(eid, str(data["value"]), attrs)
+        elif domain == "time" and service == "set_value":
+            fake_hass.states.set(eid, str(data["time"]), attrs)
+
+    fake_hass.services.on_call = _apply_all
+
+    fake_hass.states.set("select.giv_mode", "Eco", {"options": ["Eco", "Eco (Paused)", "Timed Demand", "Timed Export"]})
+    fake_hass.states.set("select.giv_pause", "Disabled", {"options": ["Disabled", "PauseCharge", "PauseDischarge", "PauseBoth"]})
+    fake_hass.states.set("switch.giv_chg", "off")
+    fake_hass.states.set("switch.giv_dis", "off")
+    fake_hass.states.set("switch.giv_chg_tgt_sw", "off")
+    fake_hass.states.set("number.giv_chg_soc", "100", {"unit_of_measurement": "%", "min": 4, "max": 100})
+    fake_hass.states.set("number.giv_reserve", "10", {"unit_of_measurement": "%", "min": 4, "max": 100})
+    fake_hass.states.set("number.giv_chg_rate", "3600", {"unit_of_measurement": "W", "min": 0, "max": 3600})
+    fake_hass.states.set("number.giv_dis_rate", "3600", {"unit_of_measurement": "W", "min": 0, "max": 3600})
+    fake_hass.states.set("select.giv_c_s1", "00:30:00", {"options": ["00:00:00", "00:30:00", "23:59:00"]})
+    fake_hass.states.set("select.giv_c_e1", "04:30:00", {"options": ["00:00:00", "04:30:00", "23:59:00"]})
+    fake_hass.states.set("time.giv_d_s1", "16:00:00")
+    fake_hass.states.set("time.giv_d_e1", "19:00:00")
+
+    cfg = {
+        CONF_WORK_MODE_ENTITY: "select.giv_mode",
+        CONF_GIV_PAUSE_MODE_ENTITY: "select.giv_pause",
+        CONF_FORCE_CHARGE_SWITCH_ENTITY: "switch.giv_chg",
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY: "switch.giv_dis",
+        CONF_GIV_CHARGE_TARGET_SOC_ENTITY: "number.giv_chg_soc",
+        CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY: "switch.giv_chg_tgt_sw",
+        CONF_MIN_SOC_ENTITY: "number.giv_reserve",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.giv_chg_rate",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.giv_dis_rate",
+        CONF_GIV_CHARGE_START1: "select.giv_c_s1",
+        CONF_GIV_CHARGE_END1: "select.giv_c_e1",
+        CONF_GIV_DISCHARGE_START1: "time.giv_d_s1",
+        CONF_GIV_DISCHARGE_END1: "time.giv_d_e1",
+    }
+    adapter = GivEnergyInverterAdapter()
+
+    # 1. FORCE_CHARGE at 2.5 kW to 85%
+    out_chg = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=2.5, target_soc_pct=85.0),
+    )
+    assert out_chg.applied is True
+    assert fake_hass.states.get("switch.giv_chg").state == "on"
+    assert fake_hass.states.get("switch.giv_dis").state == "off"
+    assert fake_hass.states.get("switch.giv_chg_tgt_sw").state == "on"
+    assert float(fake_hass.states.get("number.giv_chg_soc").state) == 85.0
+    assert float(fake_hass.states.get("number.giv_chg_rate").state) == 2500.0
+    assert fake_hass.states.get("select.giv_c_s1").state == "00:00:00"
+    assert fake_hass.states.get("select.giv_c_e1").state == "23:59:00"
+
+    # 2. FORCE_EXPORT at 3.0 kW with 100% reserve -> clamps to 98%, opens time.* Discharge Slot 1, Timed Export
+    out_exp = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=3.0, target_soc_pct=100.0),
+    )
+    assert out_exp.applied is True
+    assert fake_hass.states.get("switch.giv_chg").state == "off"
+    assert fake_hass.states.get("switch.giv_dis").state == "on"
+    assert fake_hass.states.get("select.giv_mode").state == "Timed Export"
+    assert float(fake_hass.states.get("number.giv_reserve").state) == 98.0
+    assert float(fake_hass.states.get("number.giv_dis_rate").state) == 3000.0
+    assert fake_hass.states.get("time.giv_d_s1").state == "00:00:00"
+    assert fake_hass.states.get("time.giv_d_e1").state == "23:59:00"
+
+    # 3. PV-Safe HOLD_BATTERY -> schedules OFF, Eco (Paused) + PauseDischarge + 0 W discharge limit
+    out_hold = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.HOLD_BATTERY),
+    )
+    assert out_hold.applied is True
+    assert fake_hass.states.get("switch.giv_chg").state == "off"
+    assert fake_hass.states.get("switch.giv_dis").state == "off"
+    assert fake_hass.states.get("select.giv_mode").state == "Eco (Paused)"
+    assert fake_hass.states.get("select.giv_pause").state == "PauseDischarge"
+    assert float(fake_hass.states.get("number.giv_dis_rate").state) == 0.0
+
+    # 4. SELF_USE recovers from 0 W hold -> clears pause, Eco, restores max discharge rate (3600 W)
+    out_su = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.SELF_USE, target_soc_pct=20.0),
+    )
+    assert out_su.applied is True
+    assert fake_hass.states.get("select.giv_mode").state == "Eco"
+    assert fake_hass.states.get("select.giv_pause").state == "Disabled"
+    assert float(fake_hass.states.get("number.giv_dis_rate").state) == 3600.0
+    assert float(fake_hass.states.get("number.giv_reserve").state) == 20.0
+
+    # 5. SAFE_PARK restores user's original Slot 1 windows (00:30/04:30 & 16:00/19:00) cleanly
+    out_park = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.SAFE_PARK, target_soc_pct=10.0),
+    )
+    assert out_park.applied is True
+    assert fake_hass.states.get("select.giv_c_s1").state == "00:30:00"
+    assert fake_hass.states.get("select.giv_c_e1").state == "04:30:00"
+    assert fake_hass.states.get("time.giv_d_s1").state == "16:00:00"
+    assert fake_hass.states.get("time.giv_d_e1").state == "19:00:00"
+
+
+def test_beta40_givenergy_unit_scaling_config_flow_conflict_monitor_and_docs_wiring(
+    fake_hass: Any,
+) -> None:
+    """Verify GivEnergy W/kW/% unit scaling, givenergy_local platform detection, Config Flow schema, conflict monitor & docs."""
+    import json as _json
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.inverters.givenergy import GivEnergyInverterAdapter
+    from custom_components.gridiq.config_flow import _unified_inverter_schema
+    from custom_components.gridiq.const import (
+        CONF_GIV_CHARGE_START1,
+        CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+        CONF_GIV_PAUSE_MODE_ENTITY,
+        CONF_GIV_RATED_POWER_KW,
+        CONF_INVERTER_BACKEND,
+        INVERTER_BACKEND_GIVENERGY,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import _WATCH_SPECS
+
+    adapter = GivEnergyInverterAdapter()
+
+    # 0. givenergy_local platform auto-detection (even without 'givtcp' in entity_id)
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    fake_hass.states.set("sensor.battery_soc", "62", {"unit_of_measurement": "%", "device_class": "battery"})
+    reg.entities["sensor.battery_soc"] = er.RegistryEntry(
+        entity_id="sensor.battery_soc", platform="givenergy_local", device_id="giv_loc_1", device_class="battery"
+    )
+    assert adapter.is_available(fake_hass) is True
+
+    # 1. Unit scaling (W, kW, % of 6.0 kW All-in-One)
+    fake_hass.states.set("number.giv_w", "3600", {"unit_of_measurement": "W", "max": 6000})
+    fake_hass.states.set("number.giv_kw", "3.6", {"unit_of_measurement": "kW", "max": 6.0})
+    fake_hass.states.set("number.giv_pct", "100", {"unit_of_measurement": "%", "max": 100})
+    cfg_aio = {CONF_GIV_RATED_POWER_KW: 6.0}
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg_aio, "number.giv_w", 3.0) == (3000.0, 75.0)
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg_aio, "number.giv_kw", 3.0) == (3.0, 0.075)
+    assert adapter.convert_kw_to_entity_units(fake_hass, cfg_aio, "number.giv_pct", 3.0) == (50.0, 2.0)
+
+    # 2. Config Flow schema exposes GivEnergy fields cleanly
+    schema = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_GIVENERGY}, is_options=True)
+    keys = {getattr(k, "schema", k) for k in schema.schema}
+    for req_k in (CONF_GIV_PAUSE_MODE_ENTITY, CONF_GIV_CHARGE_TARGET_SOC_ENTITY, CONF_GIV_CHARGE_START1, CONF_GIV_RATED_POWER_KW):
+        assert req_k in keys, f"Missing {req_k} in GivEnergy schema"
+
+    # 3. Conflict Monitor watches GivEnergy entities
+    watched_keys = {spec[0] for spec in _WATCH_SPECS}
+    assert CONF_GIV_PAUSE_MODE_ENTITY in watched_keys
+    assert CONF_GIV_CHARGE_TARGET_SOC_ENTITY in watched_keys
+
+    # 4. Translations, manifest & docs wired
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+    manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert "givenergy_local" in manifest["after_dependencies"]
+    en_data = _json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "giv_pause_mode_entity" in en_data["config"]["step"]["inverter"]["data"]
+    assert "giv_pause_mode_entity" in en_data["options"]["step"]["inverter"]["data"]
+    assert "GivEnergy" in (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "GivEnergy" in (root_dir / "README.md").read_text(encoding="utf-8")
