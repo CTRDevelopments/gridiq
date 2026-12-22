@@ -71,3 +71,23 @@ GridIQ Deterministic Replay (bundle v0.8.0-beta.39 · path/to/gridiq-diagnostics
 3. **Inspect the JSON directly:** Check `decision_timeline_24h` (what changed leading up to the incident), `live_entities` (raw states & units), `controls` (active switches/sliders), and `plan_summary` (the 48h DP schedule).
 4. **Fix and re-run:** Edit the relevant engine or adapter under `custom_components/gridiq/` and re-run `python -m tests.replay_bundle <file.json>` until `Replayed` and `Writes` are correct.
 5. **Lock out regressions permanently:** Add a focused test in `tests/test_hardware_safety.py` calling `await async_replay_dispatch(bundle_dict)` (from `replay_bundle`), run `python -m pytest -v`, and delete the downloaded `.json` file before committing.
+---
+
+## 3. Running in GitHub Codespaces (Browser-Only — No Local Python Needed)
+
+If you normally work on GitHub.com in your browser and don't run a local terminal:
+
+1. Open your `gridiq` repository on GitHub.com and switch the branch dropdown (top-left) to **`dev`**.
+2. Click the green **`Code`** button → **`Codespaces`** tab → **`Create codespace on dev`**.
+3. Wait for the browser VS Code workspace to load. The bottom **`TERMINAL`** pane opens directly in the **repository root** (`/workspaces/gridiq $`). *(If hidden, click `≡` → **Terminal → New Terminal**.)*
+4. Run the smoke-test or replay a bundle:
+   ```bash
+   python -m tests.replay_bundle --sample
+   ```
+   To run the pytest suite in Codespaces:
+   ```bash
+   pip install pytest pytest-asyncio
+   python -m pytest tests/test_hardware_safety.py -k "beta39" -v
+   ```
+5. **To replay a real bundle:** Drag and drop your downloaded `gridiq-diagnostics-*.json` file into the left Explorer sidebar, run `python -m tests.replay_bundle <filename>.json`, and **Delete Permanently** the `.json` file afterward so user data is never committed.
+6. **Clean up when done:** Close the tab, return to GitHub.com → **`Code` → `Codespaces`** → click **`...`** next to your codespace → **Delete** so it doesn't count against your monthly free storage quota.
