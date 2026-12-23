@@ -15,6 +15,10 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util import dt as dt_util
 
 from ...const import (
+    MARKET_REGION_EU,
+    DEFAULT_MARKET_REGION,
+    CONF_REFERENCE_FLAT_RATE,
+    CONF_MARKET_REGION,
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
@@ -674,11 +678,35 @@ def resolve_pairing_rates(
     manual_exp_p = exp_raw * 100.0 if exp_raw < 2.0 else exp_raw
     manual_sc_p = sc_raw * 100.0 if sc_raw < 5.0 else sc_raw
 
-    # 1. Custom / Manual / HA-Sensor pairing
+    # 1. Custom / Manual / European Spot HA-Sensor pairing
     if pairing.is_custom:
+        from .eu_spot_adapter import extract_eu_spot_lookup
+
         offpeak_windows = get_offpeak_windows(coordinator)
-        ha_imp = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
-        ha_exp = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
+        is_eu_spot = bool(
+            pairing.is_international
+            or str(coordinator.config.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower() == MARKET_REGION_EU
+        )
+        native_slot_min = 30
+        spot_src_tag = "ha_sensor"
+        if is_eu_spot:
+            ha_imp, native_slot_min, spot_fmt = extract_eu_spot_lookup(
+                coordinator, CONF_IMPORT_RATE_SENSOR, direction="import", base_date=start_sim_dt.date()
+            )
+            ha_exp, _, _ = extract_eu_spot_lookup(
+                coordinator, CONF_EXPORT_RATE_SENSOR, direction="export", base_date=start_sim_dt.date()
+            )
+            if not ha_exp and ha_imp and not coordinator.get_entity_id(CONF_EXPORT_RATE_SENSOR):
+                from ...const import CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE
+                if float(coordinator.config.get(CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE) or 0.0) != 0.0:
+                    ha_exp, _, _ = extract_eu_spot_lookup(
+                        coordinator, CONF_IMPORT_RATE_SENSOR, direction="export", base_date=start_sim_dt.date()
+                    )
+            if spot_fmt != "none":
+                spot_src_tag = f"eu_spot_{spot_fmt}"
+        else:
+            ha_imp = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
+            ha_exp = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
         ha_sc = read_standing_charge_p(coordinator)
 
         imp_out: list[float] = []
@@ -696,7 +724,7 @@ def resolve_pairing_rates(
                 conf_imp.append(True)
             elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_imp:
                 imp_out.append(float(ha_imp[slot_dt - datetime.timedelta(days=1)]))
-                conf_imp.append(True)
+                conf_imp.append(False if is_eu_spot else True)
             else:
                 imp_out.append(manual_op_p if is_op else manual_peak_p)
                 conf_imp.append(not bool(ha_imp))
@@ -706,27 +734,31 @@ def resolve_pairing_rates(
                 conf_exp.append(True)
             elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_exp:
                 exp_out.append(float(ha_exp[slot_dt - datetime.timedelta(days=1)]))
-                conf_exp.append(True)
+                conf_exp.append(False if is_eu_spot else True)
             else:
                 exp_out.append(manual_exp_p)
                 conf_exp.append(not bool(ha_exp))
+
+        if is_eu_spot and ha_imp and not any(op_mask):
+            op_mask = _infer_offpeak_mask_from_rates(imp_out)
 
         return ResolvedTariffRates(
             pairing_id=pairing.pairing_id,
             label=pairing.label,
             short_label=pairing.short_label,
             supplier=pairing.supplier,
-            region=norm_region,
+            region="EU" if is_eu_spot else norm_region,
             import_p=imp_out,
             export_p=exp_out,
             standing_charge_p=round(ha_sc if ha_sc is not None else manual_sc_p, 2),
             offpeak_mask=op_mask,
             confirmed_import_mask=conf_imp,
             confirmed_export_mask=conf_exp,
-            import_source="ha_sensor" if ha_imp else "manual",
-            export_source="ha_sensor" if ha_exp else "manual",
-            import_is_dynamic=bool(ha_imp),
+            import_source=spot_src_tag if ha_imp else "manual",
+            export_source=spot_src_tag if ha_exp else "manual",
+            import_is_dynamic=bool(ha_imp or is_eu_spot),
             export_is_dynamic=bool(ha_exp),
+            native_slot_minutes=native_slot_min,
             supports_smart_slots=bool(coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)),
             fetched_at=dt_util.now().strftime("%H:%M"),
         )
@@ -945,6 +977,25 @@ def resolve_standard_flat_benchmark(
         midday_dt = datetime.datetime.strptime(target_date, "%Y-%m-%d").replace(hour=12, minute=0)
     except ValueError:
         midday_dt = dt_util.now().replace(hour=12, minute=0, second=0, microsecond=0, tzinfo=None)
+
+    market_region = str(cfg.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+    if market_region == MARKET_REGION_EU or pairing.is_international:
+        ref_raw = cfg.get(CONF_REFERENCE_FLAT_RATE)
+        if ref_raw not in (None, "", 0, 0.0):
+            ref_val = float(ref_raw)
+            unit_p = ref_val * 100.0 if ref_val < 5.0 else ref_val
+        else:
+            peak_raw = float(controls.get("peak_buy_price", DEFAULT_PEAK_BUY_GBP))
+            unit_p = peak_raw * 100.0 if peak_raw < 5.0 else peak_raw
+        sc_raw = float(controls.get("standing_charge", DEFAULT_STANDING_CHARGE_GBP))
+        sc_p = sc_raw * 100.0 if sc_raw < 5.0 else sc_raw
+        return {
+            "unit_rate_p": round(unit_p, 2),
+            "standing_charge_p": round(sc_p, 2),
+            "label": "Reference Flat Rate",
+            "source": "eu_reference_flat",
+            "region": "EU",
+        }
 
     rate_cache = (coordinator.storage.data or {}).get("tariff_rate_cache") or {}
     svt_rec = rate_cache.get(f"octopus_flexible_import__{region}")

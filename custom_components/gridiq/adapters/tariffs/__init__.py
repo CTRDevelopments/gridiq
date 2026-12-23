@@ -11,6 +11,7 @@ from .base_tariff import (
 )
 from .catalog import (
     DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_EU_TARIFF_PAIRING,
     DEFAULT_COMPARE_TARIFF_PAIRINGS,
     TARIFF_PAIRING_MAP,
     TARIFF_PAIRINGS,
@@ -23,6 +24,7 @@ from .catalog import (
 
 __all__ = [
     "DEFAULT_ACTIVE_TARIFF_PAIRING",
+    "DEFAULT_EU_TARIFF_PAIRING",
     "DEFAULT_COMPARE_TARIFF_PAIRINGS",
     "ResolvedTariffRates",
     "TARIFF_PAIRINGS",

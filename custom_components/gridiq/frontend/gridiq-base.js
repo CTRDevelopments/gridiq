@@ -310,6 +310,51 @@ export class GridIQBaseElement extends HTMLElement {
     });
   }
 
+  _getCurrency() {
+    const raw = (this._wsMeta && this._wsMeta.currency) || null;
+    if (raw && typeof raw === 'object' && raw.symbol) {
+      return {
+        code: String(raw.code || 'GBP'),
+        symbol: String(raw.symbol || '£'),
+        minor_unit: String(raw.minor_unit || 'p'),
+        minor_per_major: Number(raw.minor_per_major || 100),
+        symbol_after: Boolean(raw.symbol_after),
+      };
+    }
+    return { code: 'GBP', symbol: '£', minor_unit: 'p', minor_per_major: 100, symbol_after: false };
+  }
+
+  _curSym() {
+    return this._getCurrency().symbol;
+  }
+
+  _curMinor() {
+    return this._getCurrency().minor_unit;
+  }
+
+  _formatMoney(v, decimals = 2) {
+    const c = this._getCurrency();
+    const num = Number(v || 0);
+    const sign = num < 0 ? '-' : '';
+    const mag = Math.abs(num).toFixed(decimals);
+    return c.symbol_after ? `${sign}${mag} ${c.symbol}` : `${sign}${c.symbol}${mag}`;
+  }
+
+  _formatSignedMoney(v, decimals = 2, showPlus = false) {
+    const c = this._getCurrency();
+    const num = Number(v || 0);
+    const sign = num < 0 ? '-' : (showPlus && num >= 0 ? '+' : '');
+    const mag = Math.abs(num).toFixed(decimals);
+    return c.symbol_after ? `${sign}${mag} ${c.symbol}` : `${sign}${c.symbol}${mag}`;
+  }
+
+  _formatRateMinor(v, decimals = 1, perKwh = false) {
+    const c = this._getCurrency();
+    const num = Number(v || 0);
+    const sep = c.minor_unit.length > 1 ? ' ' : '';
+    return `${num.toFixed(decimals)}${sep}${c.minor_unit}${perKwh ? '/kWh' : ''}`;
+  }
+
   _escHtml(raw) {
     return String(raw == null ? '' : raw)
       .replace(/&/g, '&amp;')

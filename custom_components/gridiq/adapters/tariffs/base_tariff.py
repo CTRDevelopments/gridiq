@@ -92,6 +92,7 @@ class TariffPairing:
     export_product_id: str
     supports_smart_slots: bool = False
     is_custom: bool = False
+    is_international: bool = False
     notes: str = ""
 
     def to_meta_dict(self) -> dict[str, Any]:
@@ -105,6 +106,7 @@ class TariffPairing:
             "export_product_id": self.export_product_id,
             "supports_smart_slots": self.supports_smart_slots,
             "is_custom": self.is_custom,
+            "is_international": self.is_international,
             "notes": self.notes,
         }
 
@@ -131,6 +133,7 @@ class ResolvedTariffRates:
     supports_smart_slots: bool = False
     forecast_slots_count: int = 0
     fetched_at: str = ""
+    native_slot_minutes: int = 30
 
     @property
     def confirmed_import_slots(self) -> int:

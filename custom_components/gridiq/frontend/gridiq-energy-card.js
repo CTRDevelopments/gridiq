@@ -1069,7 +1069,7 @@ export function registerEnergyCard(shared) {
     }
 
     _formatSignedGBP(v) {
-      return v < 0 ? `-£${Math.abs(v).toFixed(2)}` : `£${v.toFixed(2)}`;
+      return this._formatSignedMoney(v, 2, false);
     }
 
     _getStandingChargeGbp() {
@@ -2969,6 +2969,28 @@ export function registerEnergyCard(shared) {
         .gvis-tag.purple { background: rgba(168, 85, 247, 0.22); color: #d8b4fe; }
         .gvis-tag.orange { background: rgba(251, 146, 60, 0.18); color: #fdba74; }
         .gvis-tag.red { background: rgba(239, 68, 68, 0.2); color: #fca5a5; }
+        .gvis-box-home-row {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+          margin-top: 5px;
+          padding-top: 5px;
+          border-top: 1px solid rgba(148, 163, 184, 0.14);
+          font-size: 11px;
+          color: rgba(226, 232, 240, 0.92);
+          flex-wrap: wrap;
+        }
+        .gvis-box-home-val {
+          font-weight: 700;
+          color: #f8fafc;
+          white-space: nowrap;
+        }
+        .gvis-box-home-pace {
+          font-size: 10.5px;
+          color: rgba(148, 163, 184, 0.92);
+          white-space: nowrap;
+        }
         .gvis-box-val-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
         .gvis-box-val { font-size: 17.5px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; color: #f8fafc; font-variant-numeric: tabular-nums; }
         .gvis-box-val.sm { font-size: 13px; font-weight: 650; line-height: 1.3; }
@@ -8809,8 +8831,8 @@ export function registerEnergyCard(shared) {
       const shadowPot30d = Number(ledger.shadow_potential_30d_gbp || 0);
       const showShadowPot = shadowActive && Math.abs(saved30d) < 0.01 && shadowPot30d > 0.01;
       const savMain = showShadowPot
-        ? `+£${shadowPot30d.toFixed(2)}`
-        : `${saved30d >= 0 ? '+' : '-'}£${Math.abs(saved30d).toFixed(2)}`;
+        ? this._formatSignedMoney(shadowPot30d, 2, true)
+        : this._formatSignedMoney(saved30d, 2, true);
       const savLbl = showShadowPot
         ? 'SHADOW POT.'
         : (legacyTimer30d > 0 ? 'VS TIMER* · 30D' : 'VS TIMER · 30D');
@@ -8818,8 +8840,8 @@ export function registerEnergyCard(shared) {
       const predEndNet = this._getActiveEstimatedTodayNetGbp();
       const savSub = `Today: ${this._formatSignedGBP(netToday)} · Est. End: ${this._formatSignedGBP(predEndNet)}`;
       const savTip = showShadowPot
-        ? `Shadow Mode 30d estimated potential: +£${shadowPot30d.toFixed(2)}`
-        : `30d GridIQ Gain vs Basic Off-Peak Timer: ${savMain}${legacyTimer30d > 0 ? ` (${legacyTimer30d} pre-upgrade day* uses Self-Use)` : ''} · Total vs Standard Tariff (No Solar/No Battery): ${stdSaved30d >= 0 ? '+' : '-'}£${Math.abs(stdSaved30d).toFixed(2)}`;
+        ? `Shadow Mode 30d estimated potential: ${this._formatSignedMoney(shadowPot30d, 2, true)}`
+        : `30d GridIQ Gain vs Basic Off-Peak Timer: ${savMain}${legacyTimer30d > 0 ? ` (${legacyTimer30d} pre-upgrade day* uses Self-Use)` : ''} · Total vs Standard Tariff (No Solar/No Battery): ${this._formatSignedMoney(stdSaved30d, 2, true)}`;
 
       // Brain summary
       const debugStatus = this._attr('dispatcher_sensor', 'debug_status', 'Standing By');
@@ -8889,11 +8911,11 @@ export function registerEnergyCard(shared) {
       const gridColor = t.isExporting ? '#22c55e' : '#38bdf8';
       const gridFilter = t.isExporting ? 'url(#gvisGlowGreen)' : 'url(#gvisGlowCyan)';
       const gridBoxCls = t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan');
-      const gridTagTxt = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `IMPORT ${t.impRateP.toFixed(1)}p` : 'GRID'));
+      const gridTagTxt = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `IMPORT ${this._formatRateMinor(t.impRateP, 1)}` : 'GRID'));
       const gridTagCls = t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '');
       const gridValTxt = t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text;
       const gridShortVal = t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`);
-      const gridShortSub = t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `Import · ${t.impRateP.toFixed(1)}p` : 'On-Grid'));
+      const gridShortSub = t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `Import · ${this._formatRateMinor(t.impRateP, 1)}` : 'On-Grid'));
       const nGridCls = t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan');
       const nGridDotCol = t.isOffGrid ? '#a855f7' : gridColor;
 
@@ -8949,7 +8971,7 @@ export function registerEnergyCard(shared) {
           ${this._renderLiveFlexibilityBanner()}
 
           <div class="gvis-bento">
-            <!-- LEFT BOXED COLUMN -->
+            <!-- LEFT BOXED COLUMN (Order 1..4: Brain -> Battery -> Home & Grid + Home Load -> Solar PV) -->
             <div class="gvis-side-col">
               <div class="gvis-box ac-cyan" data-gvis="box-brain" data-nav="agenda">
                 <div class="gvis-box-top">
@@ -8959,6 +8981,37 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-val sm" data-gvis="brain-h">${this._escHtml(t.brain.headline)}</div>
                 <div class="gvis-box-sub" data-gvis="brain-s">${this._escHtml(t.brain.subline)}</div>
                 <div style="margin-top:6px;"><span class="gvis-pace-chip ${t.battPaceCls}" data-gvis="box-pace-chip" style="${t.battPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.battPaceTxt ? `${t.battPaceTxt} vs 48h DP` : '')}</span></div>
+              </div>
+
+              <div class="gvis-box ac-battery" data-gvis="box-battery" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Home Battery</span>
+                  <span class="gvis-tag ${t.battTagCls}" data-gvis="batt-tag">${this._escHtml(t.battTag)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="batt-val">${this._escHtml(t.battValTxt)}</div>
+                <div class="gvis-box-sub" data-gvis="batt-sub">${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%</div>
+                <div class="gvis-soc-wrap">
+                  <div class="gvis-soc-fill" data-gvis="batt-fill" style="width:${socFillW}%"></div>
+                  <div class="gvis-soc-floor-tick" data-gvis="batt-floor-tick" style="left:${Math.min(98, Math.max(2, t.floorPct))}%"></div>
+                  <div class="gvis-soc-plan-tick" data-gvis="batt-plan-tick" style="${t.hasPlan ? `left:${Math.min(98, Math.max(2, t.planSoc))}%` : 'display:none;'}"></div>
+                </div>
+                <div class="gvis-soc-row">
+                  <span data-gvis="batt-plan-lbl">${t.hasPlan ? `Plan now: ${t.planSoc.toFixed(0)}%` : `Floor: ${t.floorPct.toFixed(0)}%`}</span>
+                  <span data-gvis="batt-plan-delta" style="font-weight:700;color:${t.battPaceCls === 'ahead' ? '#4ade80' : (t.battPaceCls === 'behind' ? '#fbbf24' : '#7dd3fc')}">${this._escHtml(t.battPaceTxt)}</span>
+                </div>
+              </div>
+
+              <div class="gvis-box ${gridBoxCls}" data-gvis="box-grid" data-nav="rates">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Home &amp; Grid</span>
+                  <span class="gvis-tag ${gridTagCls}" data-gvis="grid-tag">${this._escHtml(gridTagTxt)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
+                <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(t.phaseSub)}</div>
+                <div class="gvis-box-home-row">
+                  <span class="gvis-box-home-val" data-gvis="grid-home-val">Home Load: ${t.demand.totalKw.toFixed(1)} kW</span>
+                  <span class="gvis-box-home-pace" data-gvis="grid-home-pace">${this._escHtml(`${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim())}</span>
+                </div>
               </div>
 
               <div class="gvis-box ac-solar ${t.hasSolar ? '' : 'gvis-hidden'}" data-gvis="box-solar" data-nav="${solarNav}">
@@ -8971,24 +9024,6 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-pace-chip ${t.solPaceCls}" data-gvis="solar-pace" style="${t.solPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.solPaceTxt)}</span>
                 </div>
                 <div class="gvis-box-sub" data-gvis="solar-sub">${this._escHtml(t.solDetail)}</div>
-              </div>
-
-              <div class="gvis-box ac-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="box-ev" data-nav="controls">
-                <div class="gvis-box-top">
-                  <span class="gvis-box-title">EV Wallbox</span>
-                  <span class="gvis-tag ${t.evTagCls}" data-gvis="ev-tag">${this._escHtml(t.evTag)}</span>
-                </div>
-                <div class="gvis-box-val" data-gvis="ev-val">${t.evKw.toFixed(1)} kW</div>
-                <div class="gvis-box-sub" data-gvis="ev-sub">${this._escHtml(t.evLongSub)}</div>
-              </div>
-
-              <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
-                <div class="gvis-box-top">
-                  <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
-                  <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
-                </div>
-                <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
-                <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
               </div>
             </div>
 
@@ -9181,44 +9216,8 @@ export function registerEnergyCard(shared) {
               </div>
             </div>
 
-            <!-- RIGHT BOXED COLUMN -->
+            <!-- RIGHT BOXED COLUMN (Order 5..8: Heat Pump -> EV Wallbox -> Tier 1.5 Smart Loads -> Verified Savings) -->
             <div class="gvis-side-col">
-              <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="rates" title="${this._escHtml(t.savTip)}">
-                <div class="gvis-box-top">
-                  <span class="gvis-box-title">Verified Savings</span>
-                  <span class="gvis-tag green" data-gvis="sav-lbl">${this._escHtml(t.savLbl)}</span>
-                </div>
-                <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(t.savMain)}</div>
-                <div class="gvis-box-sub" data-gvis="sav-sub">${this._escHtml(t.savSub)}</div>
-              </div>
-
-              <div class="gvis-box ac-battery" data-gvis="box-battery" data-nav="controls">
-                <div class="gvis-box-top">
-                  <span class="gvis-box-title">Home Battery</span>
-                  <span class="gvis-tag ${t.battTagCls}" data-gvis="batt-tag">${this._escHtml(t.battTag)}</span>
-                </div>
-                <div class="gvis-box-val" data-gvis="batt-val">${this._escHtml(t.battValTxt)}</div>
-                <div class="gvis-box-sub" data-gvis="batt-sub">${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%</div>
-                <div class="gvis-soc-wrap">
-                  <div class="gvis-soc-fill" data-gvis="batt-fill" style="width:${socFillW}%"></div>
-                  <div class="gvis-soc-floor-tick" data-gvis="batt-floor-tick" style="left:${Math.min(98, Math.max(2, t.floorPct))}%"></div>
-                  <div class="gvis-soc-plan-tick" data-gvis="batt-plan-tick" style="${t.hasPlan ? `left:${Math.min(98, Math.max(2, t.planSoc))}%` : 'display:none;'}"></div>
-                </div>
-                <div class="gvis-soc-row">
-                  <span data-gvis="batt-plan-lbl">${t.hasPlan ? `Plan now: ${t.planSoc.toFixed(0)}%` : `Floor: ${t.floorPct.toFixed(0)}%`}</span>
-                  <span data-gvis="batt-plan-delta" style="font-weight:700;color:${t.battPaceCls === 'ahead' ? '#4ade80' : (t.battPaceCls === 'behind' ? '#fbbf24' : '#7dd3fc')}">${this._escHtml(t.battPaceTxt)}</span>
-                </div>
-              </div>
-
-              <div class="gvis-box ${gridBoxCls}" data-gvis="box-grid" data-nav="rates">
-                <div class="gvis-box-top">
-                  <span class="gvis-box-title">Home &amp; Grid</span>
-                  <span class="gvis-tag ${gridTagCls}" data-gvis="grid-tag">${this._escHtml(gridTagTxt)}</span>
-                </div>
-                <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
-                <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(t.phaseSub)}</div>
-              </div>
-
               <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Heat Pump (ASHP)</span>
@@ -9226,6 +9225,33 @@ export function registerEnergyCard(shared) {
                 </div>
                 <div class="gvis-box-val sm" data-gvis="hp-val">${t.hpKw.toFixed(2)} kW · ${this._escHtml(t.hpShortSub)}</div>
                 <div class="gvis-box-sub" data-gvis="hp-sub">${this._escHtml(t.hpDetail)}</div>
+              </div>
+
+              <div class="gvis-box ac-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="box-ev" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">EV Wallbox</span>
+                  <span class="gvis-tag ${t.evTagCls}" data-gvis="ev-tag">${this._escHtml(t.evTag)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="ev-val">${t.evKw.toFixed(1)} kW</div>
+                <div class="gvis-box-sub" data-gvis="ev-sub">${this._escHtml(t.evLongSub)}</div>
+              </div>
+
+              <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
+                  <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
+                </div>
+                <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
+                <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
+              </div>
+
+              <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="rates" title="${this._escHtml(t.savTip)}">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Verified Savings</span>
+                  <span class="gvis-tag green" data-gvis="sav-lbl">${this._escHtml(t.savLbl)}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(t.savMain)}</div>
+                <div class="gvis-box-sub" data-gvis="sav-sub">${this._escHtml(t.savSub)}</div>
               </div>
             </div>
           </div>
@@ -9386,13 +9412,15 @@ export function registerEnergyCard(shared) {
       const fgb = g('flow-grid-base'); if (fgb) fgb.setAttribute('stroke', gridColor);
       const gd = g('grid-dot'); if (gd) gd.setAttribute('stroke', gridColor);
       const boxGrid = g('box-grid'); if (boxGrid) { boxGrid.classList.remove('ac-island', 'ac-battery', 'ac-cyan'); boxGrid.classList.add(t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan')); }
-      const gt = g('grid-tag'); if (gt) { gt.textContent = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `IMPORT ${t.impRateP.toFixed(1)}p` : 'GRID')); gt.className = `gvis-tag ${t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '')}`; }
+      const gt = g('grid-tag'); if (gt) { gt.textContent = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `IMPORT ${this._formatRateMinor(t.impRateP, 1)}` : 'GRID')); gt.className = `gvis-tag ${t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '')}`; }
       setTxt('grid-val', t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text);
       setTxt('grid-sub', t.phaseSub);
+      setTxt('grid-home-val', `Home Load: ${t.demand.totalKw.toFixed(1)} kW`);
+      setTxt('grid-home-pace', `${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim());
       const ng = g('node-grid'); if (ng) { ng.classList.remove('c-island', 'c-battery', 'c-cyan'); ng.classList.add(t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan')); }
       const ngd = g('n-grid-dot'); if (ngd) ngd.style.background = t.isOffGrid ? '#a855f7' : gridColor;
       setTxt('n-grid-val', t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`));
-      setTxt('n-grid-sub', t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${t.expRateP.toFixed(1)}p` : (t.impRateP !== null ? `Import · ${t.impRateP.toFixed(1)}p` : 'On-Grid')));
+      setTxt('n-grid-sub', t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `Import · ${this._formatRateMinor(t.impRateP, 1)}` : 'On-Grid')));
       setTxt('n-grid-det', t.phaseSub);
 
       // Battery & Home nodes

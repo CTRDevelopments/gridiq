@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.45"
+VERSION = "0.8.0-beta.46"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -199,6 +199,24 @@ CONF_GRID_POWER_L3 = "grid_power_l3"
 
 # Multi-Supplier Tariff Engine & Region Auto-Fetch
 CONF_TARIFF_POSTCODE = "tariff_postcode"
+CONF_MARKET_REGION = "market_region"
+MARKET_REGION_UK = "uk"
+MARKET_REGION_EU = "eu"
+DEFAULT_MARKET_REGION = MARKET_REGION_UK
+CONF_CURRENCY_CODE = "currency_code"
+CONF_EU_SPOT_IS_ALL_IN = "eu_spot_is_all_in"
+CONF_EU_VAT_PCT = "eu_vat_pct"
+CONF_EU_IMPORT_SURCHARGE = "eu_import_surcharge"
+CONF_EU_EXPORT_SURCHARGE = "eu_export_surcharge"
+CONF_EU_EXPORT_VAT_APPLIES = "eu_export_vat_applies"
+CONF_EU_DSO_HOURLY_FEES = "eu_dso_hourly_fees"
+CONF_REFERENCE_FLAT_RATE = "reference_flat_rate"
+DEFAULT_EU_SPOT_IS_ALL_IN = True
+DEFAULT_EU_VAT_PCT = 0.0
+DEFAULT_EU_IMPORT_SURCHARGE = 0.0
+DEFAULT_EU_EXPORT_SURCHARGE = 0.0
+DEFAULT_EU_EXPORT_VAT_APPLIES = False
+DEFAULT_EU_DSO_HOURLY_FEES = ""
 CONF_TARIFF_REGION = "tariff_region"
 CONF_ACTIVE_TARIFF_PAIRING = "active_tariff_pairing"
 CONF_COMPARE_TARIFF_PAIRINGS = "compare_tariff_pairings"

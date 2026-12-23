@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.45"
+    assert manifest["version"] == VERSION == "0.8.0-beta.46"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.45"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.46"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.45"
+    assert report.bundle_version == "0.8.0-beta.46"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.45"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.46"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.45"
+    assert wrapped_report.bundle_version == "0.8.0-beta.46"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.45"
+    assert sample_report.bundle_version == "0.8.0-beta.46"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -14309,3 +14309,211 @@ async def test_beta45_zero_export_pv_curtailment_victron_modbus_ha_entity_eeprom
     await async_restore_inverter_baseline(coord_ha, reason="Stop Test", clear_baseline=True, only_modified=True)
     assert num_writes == [0.0, 6000.0]
     assert float(fake_hass.states.get(lim_eid).state) == 6000.0
+
+
+# =============================================================================
+# BETA.46: PHASE 1 EU SPOT / CURRENCY FOUNDATION & LIVE BOXED CARD ORDER
+# =============================================================================
+
+
+def test_beta46_currency_abstraction_and_dynamic_monetary_sensor_units(
+    fake_hass: Any,
+) -> None:
+    """Verify CurrencySpec resolves GBP/EUR/SEK/NOK/DKK cleanly from hass.config.currency or explicit override and updates MONETARY sensors dynamically."""
+    from homeassistant.components.sensor import SensorDeviceClass
+    from custom_components.gridiq.const import CONF_CURRENCY_CODE, CONF_MARKET_REGION, MARKET_REGION_EU
+    from custom_components.gridiq.currency import resolve_currency_spec
+    from custom_components.gridiq.sensor import SENSORS, GridIQSensor
+
+    coord_uk = _make_coordinator(fake_hass, {})
+    assert coord_uk.currency_code == "GBP"
+    assert coord_uk.currency.format_major(12.34, signed=True) == "+£12.34"
+    assert coord_uk.currency.format_minor_rate(15.2, per_kwh=True) == "15.2p/kWh"
+
+    from types import SimpleNamespace
+    fake_hass.config = SimpleNamespace(currency="EUR")
+    coord_eu = _make_coordinator(fake_hass, {CONF_MARKET_REGION: MARKET_REGION_EU})
+    assert coord_eu.currency_code == "EUR"
+    assert coord_eu.currency.format_major(-3.5) == "-€3.50"
+    assert coord_eu.currency.format_minor_rate(24.5, per_kwh=True) == "24.5 ct/kWh"
+
+    spend_desc = next(d for d in SENSORS if d.key == "daily_electricity_spend")
+    assert spend_desc.device_class == SensorDeviceClass.MONETARY
+    sen_eu = GridIQSensor(coord_eu, spend_desc)
+    assert sen_eu._attr_native_unit_of_measurement == "EUR"
+
+    spec_sek = resolve_currency_spec(fake_hass, {CONF_MARKET_REGION: MARKET_REGION_EU, CONF_CURRENCY_CODE: "SEK"})
+    assert spec_sek.code == "SEK"
+    assert spec_sek.format_major(42.5) == "42.50 kr"
+    assert spec_sek.format_minor_rate(85.0, per_kwh=True) == "85.0 öre/kWh"
+
+
+def test_beta46_eu_spot_adapter_15min_nordpool_epex_entsoe_tibber_and_dso_vat_overlay(
+    fake_hass: Any,
+) -> None:
+    """Verify EU Spot Adapter auto-discovers & parses 15-min Nord Pool, EPEX Spot, ENTSO-e, and Tibber feeds and applies VAT + surcharge + 24h DSO transport fees cleanly."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.tariffs.eu_spot_adapter import (
+        apply_eu_retail_overlay,
+        discover_eu_spot_entities,
+        extract_spot_rates_from_state,
+        parse_dso_hourly_fees_minor,
+    )
+    from custom_components.gridiq.adapters.tariffs.kraken_fetcher import (
+        resolve_pairing_rates,
+        resolve_standard_flat_benchmark,
+    )
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_EU_DSO_HOURLY_FEES,
+        CONF_EU_EXPORT_SURCHARGE,
+        CONF_EU_IMPORT_SURCHARGE,
+        CONF_EU_SPOT_IS_ALL_IN,
+        CONF_EU_VAT_PCT,
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_MARKET_REGION,
+        CONF_REFERENCE_FLAT_RATE,
+        MARKET_REGION_EU,
+    )
+
+    base_d = datetime.date(2026, 12, 23)
+    start_dt = datetime.datetime(2026, 12, 23, 0, 0, 0)
+
+    qh_today = [0.10, 0.14, 0.20, 0.24] + [-0.05 if 44 <= i < 56 else 0.18 for i in range(4, 96)]
+    fake_hass.states.set(
+        "sensor.nordpool_kwh_nl_eur_3_10_0",
+        "0.12",
+        {"unit_of_measurement": "EUR/kWh", "today": qh_today, "tomorrow": []},
+    )
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    reg.entities["sensor.nordpool_kwh_nl_eur_3_10_0"] = er.RegistryEntry(
+        entity_id="sensor.nordpool_kwh_nl_eur_3_10_0", platform="nordpool", device_id="np_1"
+    )
+    found = discover_eu_spot_entities(fake_hass)
+    assert found[CONF_IMPORT_RATE_SENSOR] == "sensor.nordpool_kwh_nl_eur_3_10_0"
+
+    parsed_np = extract_spot_rates_from_state(fake_hass.states.get("sensor.nordpool_kwh_nl_eur_3_10_0"), base_date=base_d)
+    assert parsed_np["native_slot_minutes"] == 15
+    assert len(parsed_np["quarter_hour_minor"]) == 96
+    assert parsed_np["half_hour_minor"][datetime.datetime(2026, 12, 23, 0, 0)] == pytest.approx(12.0, abs=0.01)
+    assert parsed_np["half_hour_minor"][datetime.datetime(2026, 12, 23, 0, 30)] == pytest.approx(22.0, abs=0.01)
+    assert parsed_np["half_hour_minor"][datetime.datetime(2026, 12, 23, 12, 0)] == pytest.approx(-5.0, abs=0.01)
+
+    fake_hass.states.set(
+        "sensor.epex_spot_data_market_price",
+        "0.08",
+        {
+            "unit_of_measurement": "EUR/kWh",
+            "data": [
+                {"start_time": "2026-12-23T10:00:00+01:00", "end_time": "2026-12-23T10:15:00+01:00", "price_per_kwh": 0.06},
+                {"start_time": "2026-12-23T10:15:00+01:00", "end_time": "2026-12-23T10:30:00+01:00", "price_per_kwh": 0.10},
+            ],
+        },
+    )
+    p_epex = extract_spot_rates_from_state(fake_hass.states.get("sensor.epex_spot_data_market_price"), base_date=base_d)
+    assert p_epex["native_slot_minutes"] == 15 and p_epex["source_format"] == "epex_spot"
+    assert p_epex["half_hour_minor"][datetime.datetime(2026, 12, 23, 10, 0)] == pytest.approx(8.0, abs=0.01)
+
+    fake_hass.states.set(
+        "sensor.entsoe_average_electricity_price",
+        "0.15",
+        {
+            "unit_of_measurement": "EUR/kWh",
+            "prices_today": [
+                {"time": "2026-12-23 14:00:00+01:00", "price": 0.15},
+                {"time": "2026-12-23 15:00:00+01:00", "price": 0.25},
+            ],
+        },
+    )
+    p_ent = extract_spot_rates_from_state(fake_hass.states.get("sensor.entsoe_average_electricity_price"), base_date=base_d)
+    assert p_ent["native_slot_minutes"] == 60 and p_ent["source_format"] == "entsoe"
+    assert p_ent["half_hour_minor"][datetime.datetime(2026, 12, 23, 14, 30)] == pytest.approx(15.0, abs=0.01)
+
+    dso_24 = ",".join(["0.08" if h in (17, 18, 19) else "0.02" for h in range(24)])
+    dso_arr = parse_dso_hourly_fees_minor(dso_24)
+    assert dso_arr[0] == pytest.approx(2.0) and dso_arr[18] == pytest.approx(8.0)
+
+    cfg_eu = {
+        CONF_MARKET_REGION: MARKET_REGION_EU,
+        CONF_ACTIVE_TARIFF_PAIRING: "eu_spot_dynamic",
+        CONF_IMPORT_RATE_SENSOR: "sensor.nordpool_kwh_nl_eur_3_10_0",
+        CONF_EU_SPOT_IS_ALL_IN: False,
+        CONF_EU_VAT_PCT: 21.0,
+        CONF_EU_IMPORT_SURCHARGE: 0.10,
+        CONF_EU_EXPORT_SURCHARGE: -0.02,
+        CONF_EU_DSO_HOURLY_FEES: dso_24,
+        CONF_REFERENCE_FLAT_RATE: 0.32,
+    }
+    assert apply_eu_retail_overlay(12.0, hour=0, direction="import", config=cfg_eu) == pytest.approx(29.04, abs=0.02)
+    assert apply_eu_retail_overlay(-5.0, hour=12, direction="export", config=cfg_eu) == pytest.approx(-7.0, abs=0.02)
+
+    coord_eu = _make_coordinator(fake_hass, cfg_eu)
+    resolved = resolve_pairing_rates(coord_eu, "eu_spot_dynamic", start_dt, is_active_pairing=True)
+    assert resolved.region == "EU"
+    assert resolved.native_slot_minutes == 15
+    assert resolved.import_p[0] == pytest.approx(29.04, abs=0.02)
+    assert resolved.export_p[24] == pytest.approx(-7.0, abs=0.02)
+    assert any(resolved.offpeak_mask)
+
+    bench = resolve_standard_flat_benchmark(coord_eu, "2026-12-23")
+    assert bench["source"] == "eu_reference_flat" and bench["unit_rate_p"] == pytest.approx(32.0)
+
+
+@pytest.mark.asyncio
+async def test_beta46_market_region_gating_config_flow_and_boxed_card_order_with_home_load(
+    fake_hass: Any,
+) -> None:
+    """Verify UK vs EU Config Flow gating skips UK DNO/Octopus fields on EU installs, and Live Tab Boxed cards follow the exact 8-tile order with Home Load inside Home & Grid."""
+    import json as _json
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_EU_DSO_HOURLY_FEES,
+        CONF_EU_VAT_PCT,
+        CONF_MARKET_REGION,
+        CONF_TARIFF_POSTCODE,
+        CONF_TARIFF_REGION,
+        MARKET_REGION_EU,
+        MARKET_REGION_UK,
+    )
+
+    uk_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_MARKET_REGION: MARKET_REGION_UK}).schema}
+    eu_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_MARKET_REGION: MARKET_REGION_EU}).schema}
+    assert CONF_TARIFF_POSTCODE in uk_keys and CONF_TARIFF_REGION in uk_keys
+    assert CONF_EU_VAT_PCT not in uk_keys
+    assert CONF_TARIFF_POSTCODE not in eu_keys and CONF_TARIFF_REGION not in eu_keys
+    assert CONF_EU_VAT_PCT in eu_keys and CONF_EU_DSO_HOURLY_FEES in eu_keys
+
+    coord_eu = _make_coordinator(
+        fake_hass,
+        {CONF_MARKET_REGION: MARKET_REGION_EU, CONF_ACTIVE_TARIFF_PAIRING: "eu_spot_dynamic"},
+    )
+    assert coord_eu.is_international is True
+    assert coord_eu.is_octopus_tariff is False
+    await coord_eu.async_refresh_tariffs(force=True)
+
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    bento_seg = ge_txt.split('<div class="gvis-bento">', 1)[1].split("_renderLiveLatestDecisionPeek()", 1)[0]
+    expected_order = [
+        'data-gvis="box-brain"',
+        'data-gvis="box-battery"',
+        'data-gvis="box-grid"',
+        'data-gvis="box-solar"',
+        'data-gvis="box-hp"',
+        'data-gvis="box-ev"',
+        'data-gvis="box-load"',
+        'data-gvis="box-savings"',
+    ]
+    positions = [bento_seg.index(tok) for tok in expected_order]
+    assert positions == sorted(positions), f"Boxed card DOM order mismatch: {positions}"
+
+    assert 'data-gvis="grid-home-val"' in bento_seg
+    assert 'data-gvis="grid-home-pace"' in bento_seg
+    assert "setTxt('grid-home-val'" in ge_txt
+    assert "setTxt('grid-home-pace'" in ge_txt
+
+    manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
+    for dep in ("nordpool", "tibber", "epex_spot", "entsoe"):
+        assert dep in manifest["after_dependencies"]

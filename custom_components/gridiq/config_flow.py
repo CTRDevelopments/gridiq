@@ -30,12 +30,15 @@ from .adapters.registry import (
 )
 from .adapters.tariffs import (
     DEFAULT_ACTIVE_TARIFF_PAIRING,
+    DEFAULT_EU_TARIFF_PAIRING,
     DEFAULT_COMPARE_TARIFF_PAIRINGS,
     get_dno_region_select_options,
     get_pairing,
     get_pairing_select_options,
 )
+from .adapters.tariffs.eu_spot_adapter import discover_eu_spot_entities
 from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
+from .currency import get_currency_select_options
 from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_ADAPTER,
     CONF_VEHICLE_CONTROL,
@@ -48,6 +51,24 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    MARKET_REGION_UK,
+    MARKET_REGION_EU,
+    DEFAULT_MARKET_REGION,
+    DEFAULT_EU_VAT_PCT,
+    DEFAULT_EU_SPOT_IS_ALL_IN,
+    DEFAULT_EU_IMPORT_SURCHARGE,
+    DEFAULT_EU_EXPORT_VAT_APPLIES,
+    DEFAULT_EU_EXPORT_SURCHARGE,
+    DEFAULT_EU_DSO_HOURLY_FEES,
+    CONF_REFERENCE_FLAT_RATE,
+    CONF_MARKET_REGION,
+    CONF_EU_VAT_PCT,
+    CONF_EU_SPOT_IS_ALL_IN,
+    CONF_EU_IMPORT_SURCHARGE,
+    CONF_EU_EXPORT_VAT_APPLIES,
+    CONF_EU_EXPORT_SURCHARGE,
+    CONF_EU_DSO_HOURLY_FEES,
+    CONF_CURRENCY_CODE,
     DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
     DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
@@ -1288,68 +1309,159 @@ def _tariffs_schema(
     is_options: bool = False,
     hass: HomeAssistant | None = None,
 ) -> vol.Schema:
-    """Multi-supplier tariff catalog, UK postcode/DNO region, active account rate sensors & forecasts."""
-    pairing_opts = get_pairing_select_options()
-    active_pid = str(
-        defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING
-    )
+    """Multi-supplier tariff catalog (UK or Europe/International Spot), rate sensors & forecasts."""
+    market_region = str(
+        defaults.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION
+    ).strip().lower()
+    is_eu = market_region == MARKET_REGION_EU
+    pairing_opts = get_pairing_select_options(market_region=market_region if is_eu else None)
+    default_pid = DEFAULT_EU_TARIFF_PAIRING if is_eu else DEFAULT_ACTIVE_TARIFF_PAIRING
+    active_pid = str(defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or default_pid)
+    valid_pids = {o["value"] for o in pairing_opts}
+    if active_pid not in valid_pids:
+        active_pid = default_pid
     active_pairing = get_pairing(active_pid)
     is_custom_tariff = active_pairing.is_custom
-    is_octopus_tariff = active_pairing.supplier == "Octopus Energy"
-    is_supplier_api_tariff = active_pairing.supplier in ("Octopus Energy", "EDF Energy")
+    is_octopus_tariff = (not is_eu) and active_pairing.supplier == "Octopus Energy"
+    is_supplier_api_tariff = is_eu or active_pairing.supplier in ("Octopus Energy", "EDF Energy")
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
-        default_compare = list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
+        default_compare = [] if is_eu else list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
 
-    schema: dict[Any, Any] = {}
+    schema: dict[Any, Any] = {
+        vol.Required(
+            CONF_MARKET_REGION,
+            default=MARKET_REGION_EU if is_eu else MARKET_REGION_UK,
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[
+                    {"value": MARKET_REGION_UK, "label": "United Kingdom (GBP · Kraken / Octoplus / EDF / E.ON / Custom)"},
+                    {"value": MARKET_REGION_EU, "label": "Europe / International (Nord Pool / EPEX Spot / ENTSO-e / Tibber)"},
+                ],
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
     if is_options and is_supplier_api_tariff:
         schema[vol.Optional("rediscover_supplier", default=False)] = (
             selector.BooleanSelector()
         )
 
-    schema.update(
-        {
-            # Multi-Supplier Tariff Engine & Region Auto-Fetch
-            vol.Optional(
-                CONF_TARIFF_POSTCODE,
-                description=_opt_suggested(defaults, CONF_TARIFF_POSTCODE),
-            ): selector.TextSelector(),
-            vol.Required(
-                CONF_TARIFF_REGION,
-                default=str(defaults.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION),
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=get_dno_region_select_options(),
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Required(
-                CONF_ACTIVE_TARIFF_PAIRING,
-                default=active_pid,
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=pairing_opts,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Optional(
-                CONF_COMPARE_TARIFF_PAIRINGS,
-                default=list(default_compare),
-            ): selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=pairing_opts,
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
-            ),
-            vol.Optional(
-                CONF_ENABLE_AGILE_FORECAST,
-                default=bool(
-                    defaults.get(
-                        CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST
+    if is_eu:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_CURRENCY_CODE,
+                    default=str(defaults.get(CONF_CURRENCY_CODE) or ""),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=get_currency_select_options(),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
-            ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_ACTIVE_TARIFF_PAIRING,
+                    default=active_pid,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=pairing_opts,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_EU_SPOT_IS_ALL_IN,
+                    default=bool(defaults.get(CONF_EU_SPOT_IS_ALL_IN, DEFAULT_EU_SPOT_IS_ALL_IN)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_EU_VAT_PCT,
+                    default=float(defaults.get(CONF_EU_VAT_PCT, DEFAULT_EU_VAT_PCT) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=35.0, step=0.5, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_EU_IMPORT_SURCHARGE,
+                    default=float(defaults.get(CONF_EU_IMPORT_SURCHARGE, DEFAULT_EU_IMPORT_SURCHARGE) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=-1.0, max=5.0, step=0.005, unit_of_measurement="/kWh", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_EU_EXPORT_SURCHARGE,
+                    default=float(defaults.get(CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=-1.0, max=2.0, step=0.005, unit_of_measurement="/kWh", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_EU_EXPORT_VAT_APPLIES,
+                    default=bool(defaults.get(CONF_EU_EXPORT_VAT_APPLIES, DEFAULT_EU_EXPORT_VAT_APPLIES)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_EU_DSO_HOURLY_FEES,
+                    description=_opt_suggested(defaults, CONF_EU_DSO_HOURLY_FEES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_REFERENCE_FLAT_RATE,
+                    description=_opt_suggested(defaults, CONF_REFERENCE_FLAT_RATE),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=10.0, step=0.01, unit_of_measurement="/kWh", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        )
+    else:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_TARIFF_POSTCODE,
+                    description=_opt_suggested(defaults, CONF_TARIFF_POSTCODE),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_TARIFF_REGION,
+                    default=str(defaults.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=get_dno_region_select_options(),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_ACTIVE_TARIFF_PAIRING,
+                    default=active_pid,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=pairing_opts,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_COMPARE_TARIFF_PAIRINGS,
+                    default=list(default_compare),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=pairing_opts,
+                        multiple=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_ENABLE_AGILE_FORECAST,
+                    default=bool(
+                        defaults.get(
+                            CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+            }
+        )
+
+    schema.update(
+        {
             # Solar Forecasts & Polling
             vol.Optional(
                 CONF_SOLCAST_TODAY,
@@ -2453,6 +2565,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
+            prev_market = str(self._data.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
             prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
             prev_notify = bool(
                 self._data.get(
@@ -2475,10 +2588,31 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     clean[CONF_TARIFF_REGION] = resolved
             self._data.update(clean)
 
+            new_market = str(self._data.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+            if new_market != prev_market:
+                if new_market == MARKET_REGION_EU:
+                    self._data[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_EU_TARIFF_PAIRING
+                    self._data[CONF_COMPARE_TARIFF_PAIRINGS] = []
+                    for k, v in discover_eu_spot_entities(self.hass).items():
+                        if not self._data.get(k):
+                            self._data[k] = v
+                else:
+                    self._data[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_ACTIVE_TARIFF_PAIRING
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
+                    description_placeholders={
+                        "octopus_hint": (
+                            "Switched to Europe / International Spot mode — map your Nord Pool, EPEX Spot, ENTSO-e, or Tibber sensor and optional VAT/DSO overlay below."
+                            if new_market == MARKET_REGION_EU
+                            else "Switched to United Kingdom mode — choose your DNO region and UK tariff pairing below."
+                        )
+                    },
+                )
             new_pairing = get_pairing(
                 str(
                     self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
-                    or DEFAULT_ACTIVE_TARIFF_PAIRING
+                    or (DEFAULT_EU_TARIFF_PAIRING if new_market == MARKET_REGION_EU else DEFAULT_ACTIVE_TARIFF_PAIRING)
                 )
             )
             new_is_custom = new_pairing.is_custom
@@ -3031,6 +3165,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         current = self._current_config()
         if user_input is not None:
             rediscover_octo = bool(user_input.get("rediscover_supplier", False))
+            prev_market = str(current.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+            new_market = str(user_input.get(CONF_MARKET_REGION) or prev_market).strip().lower()
             prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
             prev_axle = bool(current.get(CONF_ENABLE_AXLE_VPP, False))
@@ -3080,6 +3216,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
             if prev_is_octopus:
                 visible_optional.extend((CONF_POWER_DOWN_CALENDAR, CONF_OCTOPLUS_POINTS_ENTITY))
+            if prev_market == MARKET_REGION_EU:
+                visible_optional.extend((CONF_EU_DSO_HOURLY_FEES, CONF_REFERENCE_FLAT_RATE))
             if prev_axle:
                 visible_optional.extend((CONF_AXLE_API_TOKEN, CONF_AXLE_EVENT_ENTITY))
 
@@ -3105,6 +3243,32 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 )
                 if resolved_dno:
                     self._updated[CONF_TARIFF_REGION] = resolved_dno
+
+            if new_market != prev_market:
+                if new_market == MARKET_REGION_EU:
+                    self._updated[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_EU_TARIFF_PAIRING
+                    self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = []
+                    for k, v in discover_eu_spot_entities(self.hass).items():
+                        if not self._current_config().get(k):
+                            self._updated[k] = v
+                else:
+                    self._updated[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_ACTIVE_TARIFF_PAIRING
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
+
+            if rediscover_octo and new_market == MARKET_REGION_EU:
+                eu_ents = discover_eu_spot_entities(self.hass)
+                self._updated.update(eu_ents)
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
 
             if rediscover_octo:
                 pref_sup = (

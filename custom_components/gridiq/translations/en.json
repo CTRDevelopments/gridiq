@@ -213,7 +213,16 @@
           "flex_notify_lead_min": "Pre-Event Reminder Lead Time (Minutes)",
           "axle_api_token": "Axle Home Assistant API Token (Optional)",
           "axle_dispatch_mode": "Axle VPP Control Mode",
-          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
+          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)",
+          "market_region": "Market Region (UK vs Europe / International)",
+          "currency_code": "Display Currency (Auto from Home Assistant or Override)",
+          "eu_spot_is_all_in": "Spot Price Sensor Already Includes VAT & Grid Fees (All-In)",
+          "eu_vat_pct": "VAT Rate (%) — Applied When Spot Sensor Is Wholesale",
+          "eu_import_surcharge": "Fixed Import Surcharge + Energy Tax (major/kWh)",
+          "eu_export_surcharge": "Export Adjustment / Feed-In Fee (major/kWh, e.g. -0.02)",
+          "eu_export_vat_applies": "Apply VAT to Export Rate",
+          "eu_dso_hourly_fees": "Hourly DSO Transport Fees (Optional: 24 comma-separated major/kWh values)",
+          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -238,7 +247,13 @@
           "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
-          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."
+          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing.",
+          "market_region": "Choose United Kingdom (default) for UK Kraken/Octopus/EDF/E.ON tariffs, or Europe / International for Nord Pool, EPEX Spot, ENTSO-e, and Tibber spot feeds (skips UK Kraken API calls).",
+          "currency_code": "Leave on Auto to follow Home Assistant's system currency (GBP, EUR, SEK, NOK, DKK, PLN, CHF, AUD, USD).",
+          "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
+          "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
+          "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
+          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK."
         }
       },
       "offpeak_periods": {
@@ -570,7 +585,16 @@
           "flex_notify_lead_min": "Pre-Event Reminder Lead Time (Minutes)",
           "axle_api_token": "Axle Home Assistant API Token (Optional)",
           "axle_dispatch_mode": "Axle VPP Control Mode",
-          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)"
+          "axle_event_entity": "Axle Event Sensor / Calendar (Optional Override)",
+          "market_region": "Market Region (UK vs Europe / International)",
+          "currency_code": "Display Currency (Auto from Home Assistant or Override)",
+          "eu_spot_is_all_in": "Spot Price Sensor Already Includes VAT & Grid Fees (All-In)",
+          "eu_vat_pct": "VAT Rate (%) — Applied When Spot Sensor Is Wholesale",
+          "eu_import_surcharge": "Fixed Import Surcharge + Energy Tax (major/kWh)",
+          "eu_export_surcharge": "Export Adjustment / Feed-In Fee (major/kWh, e.g. -0.02)",
+          "eu_export_vat_applies": "Apply VAT to Export Rate",
+          "eu_dso_hourly_fees": "Hourly DSO Transport Fees (Optional: 24 comma-separated major/kWh values)",
+          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -595,7 +619,13 @@
           "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
-          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing."
+          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing.",
+          "market_region": "Choose United Kingdom (default) for UK Kraken/Octopus/EDF/E.ON tariffs, or Europe / International for Nord Pool, EPEX Spot, ENTSO-e, and Tibber spot feeds (skips UK Kraken API calls).",
+          "currency_code": "Leave on Auto to follow Home Assistant's system currency (GBP, EUR, SEK, NOK, DKK, PLN, CHF, AUD, USD).",
+          "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
+          "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
+          "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
+          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK."
         }
       },
       "offpeak_periods": {

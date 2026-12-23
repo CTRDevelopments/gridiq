@@ -33,6 +33,9 @@ from .adapters.tariffs import (
 )
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
+    MARKET_REGION_EU,
+    DEFAULT_MARKET_REGION,
+    CONF_MARKET_REGION,
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
@@ -172,6 +175,7 @@ from .engines.inverter_adapter import (
     read_charger_telemetry,
     read_inverter_telemetry,
 )
+from .currency import CurrencySpec, resolve_currency_spec
 from .storage import GridIQStorage
 
 _LOGGER = logging.getLogger(__name__)
@@ -736,8 +740,31 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self._commissioning_active)
 
     @property
+    def market_region(self) -> str:
+        """Return active market region ('uk' default or 'eu' for Europe/International)."""
+        raw = str(self.config.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+        return MARKET_REGION_EU if raw == MARKET_REGION_EU else DEFAULT_MARKET_REGION
+
+    @property
+    def is_international(self) -> bool:
+        """Return True for European / International installs."""
+        pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
+        return self.market_region == MARKET_REGION_EU or get_pairing(pid).is_international
+
+    @property
+    def currency(self) -> CurrencySpec:
+        """Return active CurrencySpec (auto-detected from HA currency or config override)."""
+        return resolve_currency_spec(self.hass, self.config)
+
+    @property
+    def currency_code(self) -> str:
+        return self.currency.code
+
+    @property
     def is_octopus_tariff(self) -> bool:
-        """Return True if the active tariff pairing is supplied by Octopus Energy."""
+        """Return True if the active tariff pairing is supplied by Octopus Energy (UK only)."""
+        if self.market_region == MARKET_REGION_EU:
+            return False
         pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
         return get_pairing(pid).supplier == "Octopus Energy"
 
@@ -2374,6 +2401,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch live regional Kraken tariffs & optional Agile Days 2–3 forecast into cache."""
         async with self._tariff_lock:
             cfg = self.config
+            if self.market_region == MARKET_REGION_EU:
+                self._billing_rates_cache = None
+                try:
+                    from .engines.savings_ledger import publish_ledger_sensor_state
+
+                    publish_ledger_sensor_state(self)
+                except Exception as ledger_err:  # noqa: BLE001
+                    _LOGGER.debug("GridIQ EU ledger sensor refresh skipped: %s", ledger_err)
+                return
             region = str(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
             enable_fc = bool(
                 cfg.get(CONF_ENABLE_AGILE_FORECAST, DEFAULT_ENABLE_AGILE_FORECAST)

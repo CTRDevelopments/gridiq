@@ -452,6 +452,18 @@ TARIFF_PAIRINGS: tuple[TariffPairing, ...] = (
         export_product_id="eon_next_export_fixed",
         notes="00:00–06:00 off-peak fixed rate paired with E.ON Next Export Fixed.",
     ),
+    # European / International Dynamic Spot Markets (Nord Pool / EPEX Spot / ENTSO-e / Tibber)
+    TariffPairing(
+        pairing_id="eu_spot_dynamic",
+        label="European / International Spot Market (Nord Pool / EPEX / ENTSO-e / Tibber)",
+        short_label="EU Spot Dynamic",
+        supplier="International Spot",
+        import_product_id="custom_import",
+        export_product_id="custom_export",
+        is_custom=True,
+        is_international=True,
+        notes="Reads live 15-min / 30-min / 60-min spot prices from Nord Pool, EPEX Spot, ENTSO-e, or Tibber with optional VAT, surcharge & hourly DSO transport fee overlay.",
+    ),
     # Custom / Manual / HA Sensors
     TariffPairing(
         pairing_id="custom_manual",
@@ -470,6 +482,7 @@ TARIFF_PAIRING_MAP: dict[str, TariffPairing] = {
 }
 
 DEFAULT_ACTIVE_TARIFF_PAIRING = "octopus_iog__agile_out"
+DEFAULT_EU_TARIFF_PAIRING = "eu_spot_dynamic"
 DEFAULT_COMPARE_TARIFF_PAIRINGS: tuple[str, ...] = (
     "octopus_iog__outgoing_fixed",
     "octopus_agile__agile_out",
@@ -495,8 +508,14 @@ def get_product(product_id: str) -> TariffProductSpec:
     return TARIFF_PRODUCT_MAP[product_id]
 
 
-def get_pairing_select_options() -> list[dict[str, str]]:
-    """Return Home Assistant SelectSelector options for Tariff Pairing dropdowns."""
+def get_pairing_select_options(*, market_region: str | None = None) -> list[dict[str, str]]:
+    """Return Home Assistant SelectSelector options filtered cleanly by market region."""
+    if str(market_region or "").strip().lower() == "eu":
+        return [
+            {"value": p.pairing_id, "label": p.label}
+            for p in TARIFF_PAIRINGS
+            if p.is_international or p.pairing_id == "custom_manual"
+        ]
     return [
         {"value": p.pairing_id, "label": p.label}
         for p in TARIFF_PAIRINGS

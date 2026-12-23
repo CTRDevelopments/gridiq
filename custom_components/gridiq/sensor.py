@@ -516,6 +516,8 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
+        if description.device_class == SensorDeviceClass.MONETARY:
+            self._attr_native_unit_of_measurement = coordinator.currency_code
 
     @property
     def native_value(self) -> Any:

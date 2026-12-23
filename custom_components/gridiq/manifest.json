@@ -5,6 +5,8 @@
     "audiconnect",
     "edfenergy_uk",
     "eg4_web_monitor",
+    "entsoe",
+    "epex_spot",
     "esphome",
     "foxess_modbus",
     "givenergy_local",
@@ -17,6 +19,7 @@
     "modbus",
     "mqtt",
     "myenergi",
+    "nordpool",
     "ocpp",
     "octopus_energy",
     "ohme",
@@ -28,7 +31,8 @@
     "solarman",
     "solax_modbus",
     "solcast_solar",
-    "solis_modbus"
+    "solis_modbus",
+    "tibber"
   ],
   "categories": [
     "energy",
@@ -47,5 +51,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/CTRDevelopments/gridiq/issues",
   "requirements": [],
-  "version": "0.8.0-beta.45"
+  "version": "0.8.0-beta.46"
 }
