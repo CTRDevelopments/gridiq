@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.47"
+    assert manifest["version"] == VERSION == "0.8.0-beta.48"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.47"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.48"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.47"
+    assert report.bundle_version == "0.8.0-beta.48"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.47"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.48"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.47"
+    assert wrapped_report.bundle_version == "0.8.0-beta.48"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.47"
+    assert sample_report.bundle_version == "0.8.0-beta.48"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -14829,3 +14829,227 @@ def test_beta47_frontend_15min_rates_and_agenda_chart_wiring() -> None:
     assert "All ${slotsPerDay}" in ge_txt
     assert "${slotMinutes === 15 ? '15-min' : 'half-hour'} slots" in ge_txt
     assert "15m EU" in ge_txt
+
+
+# =============================================================================
+# BETA.48: PHASE 3 MONTHLY CAPACITY-TARIFF PEAK SHAVING + SVG LABEL FIX
+# =============================================================================
+
+
+def test_beta48_capacity_tariff_tracker_flanders_15m_sweden_60m_top3_night_weight_and_rollover(
+    fake_hass: Any,
+) -> None:
+    """Verify rolling 15m (Flanders Capaciteitstarief 2.5 kW floor, solar export excluded), 60m Top-3 distinct days + 50% night weight (Sweden Ellevio), and automatic month rollover."""
+    from custom_components.gridiq.const import (
+        CONF_CAPACITY_FLOOR_KW,
+        CONF_CAPACITY_NIGHT_WEIGHT,
+        CONF_CAPACITY_RATE_PER_KW_MONTH,
+        CONF_CAPACITY_TARGET_KW,
+        CONF_CAPACITY_TOP_N_PEAKS,
+        CONF_CAPACITY_WINDOW_MIN,
+        CONF_ENABLE_CAPACITY_TARIFF,
+    )
+    from custom_components.gridiq.engines.capacity_tariff import update_capacity_peak_tracker
+
+    coord_be = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_CAPACITY_TARIFF: True,
+            CONF_CAPACITY_WINDOW_MIN: 15,
+            CONF_CAPACITY_TOP_N_PEAKS: 1,
+            CONF_CAPACITY_FLOOR_KW: 2.5,
+            CONF_CAPACITY_TARGET_KW: 3.0,
+            CONF_CAPACITY_RATE_PER_KW_MONTH: 4.8,
+            CONF_CAPACITY_NIGHT_WEIGHT: 1.0,
+        },
+    )
+    t0 = datetime.datetime(2026, 12, 10, 18, 0, 0)
+    s0 = update_capacity_peak_tracker(coord_be, total_grid_import_kw=0.0, now=t0)
+    assert s0["billed_peak_kw"] == 2.5 and s0["active_ceiling_kw"] == 3.0
+
+    s1 = update_capacity_peak_tracker(coord_be, total_grid_import_kw=3.0, now=t0 + datetime.timedelta(minutes=3))
+    assert s1["realtime_power_limit_kw"] >= 2.8
+
+    update_capacity_peak_tracker(coord_be, total_grid_import_kw=4.0, now=t0 + datetime.timedelta(minutes=14))
+    s_next = update_capacity_peak_tracker(coord_be, total_grid_import_kw=0.5, now=t0 + datetime.timedelta(minutes=16))
+    assert s_next["billed_peak_kw"] == pytest.approx(3.13, abs=0.05)
+    assert s_next["active_ceiling_kw"] == s_next["billed_peak_kw"]
+
+    s_jan = update_capacity_peak_tracker(coord_be, total_grid_import_kw=-5.0, now=datetime.datetime(2027, 1, 1, 0, 5, 0))
+    assert s_jan["month_key"] == "2027-01"
+    assert s_jan["billed_peak_kw"] == 2.5 and s_jan["top_peaks_kw"] == []
+
+    coord_se = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_CAPACITY_TARIFF: True,
+            CONF_CAPACITY_WINDOW_MIN: 60,
+            CONF_CAPACITY_TOP_N_PEAKS: 3,
+            CONF_CAPACITY_FLOOR_KW: 2.0,
+            CONF_CAPACITY_TARGET_KW: 4.0,
+            CONF_CAPACITY_RATE_PER_KW_MONTH: 81.25,
+            CONF_CAPACITY_NIGHT_WEIGHT: 0.5,
+        },
+    )
+    st_se = coord_se.storage.get_capacity_tariff_state()
+    st_se["month_key"] = "2026-12"
+    st_se["daily_peaks_kw"] = {"2026-12-01": 6.0, "2026-12-02": 5.0, "2026-12-03": 4.5}
+
+    s_night = update_capacity_peak_tracker(
+        coord_se, total_grid_import_kw=0.0, now=datetime.datetime(2026, 12, 10, 2, 0, 0)
+    )
+    assert s_night["billed_peak_kw"] == pytest.approx(5.17, abs=0.02)
+    assert s_night["active_ceiling_kw"] == pytest.approx(4.5, abs=0.01)
+    assert s_night["active_weight"] == 0.5
+    assert s_night["realtime_power_limit_kw"] >= 8.5
+
+
+def test_beta48_dp_capacity_peak_breach_penalty_stretches_overnight_charging(
+    fake_hass: Any,
+) -> None:
+    """Verify DP peak-breach penalty automatically stretches overnight charging at lower kW instead of slamming full inverter rate and breaching capacity_ceiling_kw."""
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    start_dt = datetime.datetime(2026, 12, 23, 0, 0, 0)
+    imp_96 = [5.0 if (i % 48) < 12 else 30.0 for i in range(96)]
+    exp_96 = [8.0] * 96
+    op_96 = [(i % 48) < 12 for i in range(96)]
+    spec = {
+        "pairing_id": "eu_spot_dynamic",
+        "label": "EU Spot Dynamic",
+        "short_label": "EU Spot",
+        "supplier": "International Spot",
+        "region": "EU",
+        "import_source": "eu_spot_nordpool",
+        "export_source": "manual",
+        "forecast_slots_count": 0,
+        "import_p": imp_96,
+        "export_p": exp_96,
+        "offpeak_mask": op_96,
+        "import_is_dynamic": True,
+        "export_is_dynamic": False,
+        "standing_charge_p": 40.0,
+        "supports_smart_slots": False,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+    }
+    common = dict(
+        start_sim_dt=start_dt,
+        midnight_start_kwh=3.0,
+        live_start_kwh=3.0,
+        battery_capacity_kwh=15.0,
+        floor_kwh=3.0,
+        max_grid_charge_kwh=14.25,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=5.0,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.35] * 96,
+        solar_horizon=[0.0] * 96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+    )
+
+    res_uncapped = _solve_single_pairing_dp(spec, **common)
+    res_capped = _solve_single_pairing_dp(
+        spec,
+        capacity_ceiling_kw=3.5,
+        capacity_rate_minor_per_kw=500.0,
+        capacity_night_weight=1.0,
+        capacity_top_n=1,
+        **common,
+    )
+    peak_uncapped = max(float(pt[1]) for pt in res_uncapped["charge_sched"][:12])
+    peak_capped = max(float(pt[1]) for pt in res_capped["charge_sched"][:12])
+    assert peak_uncapped >= 5.0
+    assert peak_capped < peak_uncapped
+    assert peak_capped <= 3.5
+
+
+@pytest.mark.asyncio
+async def test_beta48_phaseassist_capacity_peak_guard_tiers_1_to_3_and_svg_label_fix(
+    fake_hass: Any,
+) -> None:
+    """Verify PhaseAssist Capacity Peak Guard throttles Tier 1 battery, sheds Tier 1.5 Smart Loads, clamps Tier 2 EV amps, and activates Tier 3 Self-Use shaving — plus verify EU-only Config Flow gating and Rates SVG overlap fix."""
+    from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_CAPACITY_TARIFF,
+        CONF_MARKET_REGION,
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        MARKET_REGION_EU,
+        MARKET_REGION_UK,
+        SMART_LOAD_ROLE_SHED,
+    )
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    uk_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_MARKET_REGION: MARKET_REGION_UK}).schema}
+    eu_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_MARKET_REGION: MARKET_REGION_EU}).schema}
+    assert CONF_ENABLE_CAPACITY_TARIFF not in uk_keys
+    assert CONF_ENABLE_CAPACITY_TARIFF in eu_keys
+
+    sw_eid = "switch.boiler_immersion"
+    fake_hass.states.set(sw_eid, "on")
+    fake_hass.services.on_call = lambda d, s, data: (
+        fake_hass.states.set(data["entity_id"], "on" if s == "turn_on" else "off")
+        if d == "switch" and s in ("turn_on", "turn_off")
+        else None
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Boiler Immersion",
+            CONF_SMART_LOAD1_SWITCH: sw_eid,
+            CONF_SMART_LOAD1_POWER_KW: 2.0,
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_SHED,
+            CONF_SMART_LOAD1_PHASE: "L1",
+        },
+    )
+    caps = InverterCapabilities(supports_direct_charge_kw=True)
+    cap_snap = {"enabled": True, "realtime_power_limit_kw": 3.5, "billed_peak_kw": 3.5}
+
+    inv_t1 = InverterTelemetry(battery_soc_pct=50.0, battery_power_kw=2.85, pv_power_kw=0.0, grid_power_kw=5.0, home_power_kw=2.0)
+    pa_t1 = evaluate_phase_assist(
+        coord, inv_t1, caps=caps, current_soc_pct=50.0, max_charge_rate_kw=5.0, capacity_snapshot=cap_snap, mono_now=100.0
+    )
+    assert pa_t1.enabled is True and pa_t1.capacity_guard_enabled is True
+    assert pa_t1.tier1_battery_throttled is True
+    assert pa_t1.max_allowed_batt_charge_kw == pytest.approx(1.5, abs=0.25)
+
+    inv_t3 = InverterTelemetry(battery_soc_pct=65.0, battery_power_kw=0.0, pv_power_kw=0.0, grid_power_kw=4.5, home_power_kw=4.5)
+    pa_t3 = evaluate_phase_assist(
+        coord, inv_t3, caps=caps, current_soc_pct=65.0, ev_power_kw=2.3, max_charge_rate_kw=5.0, capacity_snapshot=cap_snap, mono_now=200.0
+    )
+    assert pa_t3.over_capacity_limit is True
+    assert pa_t3.tier1_battery_pause is True
+    assert pa_t3.tier3_peak_shave_active is True
+    assert pa_t3.tier2_ev_max_amps is not None and pa_t3.tier2_ev_max_amps <= 6
+
+    sl_res = await async_evaluate_smart_loads(
+        coord, inv_t3, pa_t3, current_soc_pct=65.0, import_rate_p=20.0, export_rate_p=8.0, mono_now=200.0
+    )
+    assert sl_res["shed_count"] == 1
+    assert fake_hass.states.get(sw_eid).state == "off"
+
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "const nearRight = bxNum > (W - padR - 72);" in ge_txt
+    assert "Peak Top-Up ≥ ${this._formatRateMinor(triggerP, 1)}" in ge_txt

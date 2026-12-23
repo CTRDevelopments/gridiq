@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.47"
+VERSION = "0.8.0-beta.48"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -211,6 +211,22 @@ CONF_EU_EXPORT_SURCHARGE = "eu_export_surcharge"
 CONF_EU_EXPORT_VAT_APPLIES = "eu_export_vat_applies"
 CONF_EU_DSO_HOURLY_FEES = "eu_dso_hourly_fees"
 CONF_REFERENCE_FLAT_RATE = "reference_flat_rate"
+
+# Phase 3: European Monthly Capacity-Tariff Peak Shaving (Belgium / Sweden / Norway)
+CONF_ENABLE_CAPACITY_TARIFF = "enable_capacity_tariff"
+CONF_CAPACITY_WINDOW_MIN = "capacity_window_min"
+CONF_CAPACITY_TOP_N_PEAKS = "capacity_top_n_peaks"
+CONF_CAPACITY_FLOOR_KW = "capacity_floor_kw"
+CONF_CAPACITY_TARGET_KW = "capacity_target_kw"
+CONF_CAPACITY_RATE_PER_KW_MONTH = "capacity_rate_per_kw_month"
+CONF_CAPACITY_NIGHT_WEIGHT = "capacity_night_weight"
+DEFAULT_ENABLE_CAPACITY_TARIFF = False
+DEFAULT_CAPACITY_WINDOW_MIN = 15
+DEFAULT_CAPACITY_TOP_N_PEAKS = 1
+DEFAULT_CAPACITY_FLOOR_KW = 2.5
+DEFAULT_CAPACITY_TARGET_KW = 0.0
+DEFAULT_CAPACITY_RATE_PER_KW_MONTH = 4.8
+DEFAULT_CAPACITY_NIGHT_WEIGHT = 1.0
 DEFAULT_EU_SPOT_IS_ALL_IN = True
 DEFAULT_EU_VAT_PCT = 0.0
 DEFAULT_EU_IMPORT_SURCHARGE = 0.0

@@ -112,6 +112,11 @@ class PhaseAssistState:
     islanded_ev_interlock_active: bool = False
     over_fuse_soft_limit: bool = False
     over_passthrough_soft_limit: bool = False
+    capacity_guard_enabled: bool = False
+    capacity_limit_kw: float | None = None
+    capacity_headroom_kw: float | None = None
+    capacity_billed_peak_kw: float = 0.0
+    over_capacity_limit: bool = False
 
     def to_attrs(self) -> dict[str, Any]:
         """Serialize PhaseAssist snapshot for Home Assistant sensor attributes."""
@@ -127,6 +132,9 @@ class PhaseAssistState:
             "fuse_headroom_phase_kw",
             "passthrough_headroom_phase_kw",
             "max_allowed_batt_charge_kw",
+            "capacity_limit_kw",
+            "capacity_headroom_kw",
+            "capacity_billed_peak_kw",
         ):
             if d.get(k) is not None:
                 d[k] = round(float(d[k]), 2)
@@ -295,6 +303,7 @@ def evaluate_phase_assist(
     ev_power_kw: float = 0.0,
     ev_phase_map: dict[str, float] | None = None,
     max_charge_rate_kw: float | None = None,
+    capacity_snapshot: dict[str, Any] | None = None,
     mono_now: float | None = None,
 ) -> PhaseAssistState:
     """Evaluate brand-agnostic 4-tier Whole-Home PhaseAssist & Off-Grid inverter ceiling."""
@@ -332,8 +341,20 @@ def evaluate_phase_assist(
             non_batt_grid_phases[ph] = max(0.0, g_kw)
     max_non_batt_phase_kw = max(non_batt_grid_phases.values(), default=0.0)
 
+    cap_enabled = bool(capacity_snapshot and capacity_snapshot.get("enabled"))
+    cap_limit_kw: float | None = (
+        float(capacity_snapshot["realtime_power_limit_kw"])
+        if cap_enabled and capacity_snapshot.get("realtime_power_limit_kw") is not None
+        else None
+    )
+    non_batt_total_kw = sum(non_batt_grid_phases.values())
+    pa_enabled = bool(settings["enabled"] or (cap_enabled and cap_limit_kw is not None))
+
     state = PhaseAssistState(
-        enabled=bool(settings["enabled"]),
+        enabled=pa_enabled,
+        capacity_guard_enabled=cap_enabled,
+        capacity_limit_kw=cap_limit_kw,
+        capacity_billed_peak_kw=float((capacity_snapshot or {}).get("billed_peak_kw") or 0.0),
         fuse_amps=float(settings["fuse_amps"]),
         margin_pct=float(settings["margin_pct"]),
         fuse_soft_phase_kw=fuse_soft_kw,
@@ -351,23 +372,30 @@ def evaluate_phase_assist(
         tier4_alert_active=bool(rt.get("tier4_alert_active", False)),
     )
 
-    if not settings["enabled"]:
+    if not pa_enabled:
         state.status = "Standby (Off)"
-        state.reason = "Main Fuse PhaseAssist is off — set Main Fuse Amps > 0 to enable peak shaving."
+        state.reason = "Main Fuse PhaseAssist is off — set Main Fuse Amps > 0 or enable Capacity Tariff Peak Shaving."
         return state
 
-    # 1. Per-phase headroom against Main Fuse & optional Pass-Through limits
+    # 1. Per-phase Main Fuse / Pass-Through headroom + Whole-Home Capacity Tariff headroom
     if fuse_soft_kw is not None:
         state.fuse_headroom_phase_kw = max(0.0, fuse_soft_kw - max_non_batt_phase_kw)
         state.over_fuse_soft_limit = max_grid_phase_kw > fuse_soft_kw
     if pt_soft_kw is not None:
         state.passthrough_headroom_phase_kw = max(0.0, pt_soft_kw - max_load_phase_kw)
         state.over_passthrough_soft_limit = max_load_phase_kw > pt_soft_kw
+    if cap_limit_kw is not None:
+        state.capacity_headroom_kw = max(0.0, cap_limit_kw - non_batt_total_kw)
+        state.over_capacity_limit = total_grid_import_kw > cap_limit_kw
 
-    # 2. Tier 1 — Dynamic Battery AC Charge Ceiling (scaled by N_inv, with < 0.4 kW zero-fallback protection
-    #    and asymmetric Flash/EEPROM-safe ramp-up cooldown)
-    if fuse_soft_kw is not None:
-        raw_batt_cap_kw = float(inv_phases) * float(state.fuse_headroom_phase_kw or 0.0)
+    # 2. Tier 1 — Dynamic Battery AC Charge Ceiling (tightest of Main Fuse & Capacity Tariff limit)
+    if fuse_soft_kw is not None or cap_limit_kw is not None:
+        cap_candidates: list[float] = []
+        if fuse_soft_kw is not None:
+            cap_candidates.append(float(inv_phases) * float(state.fuse_headroom_phase_kw or 0.0))
+        if cap_limit_kw is not None:
+            cap_candidates.append(float(state.capacity_headroom_kw or 0.0))
+        raw_batt_cap_kw = min(cap_candidates)
         prev_cap = rt.get("last_batt_cap_kw")
         if prev_cap is not None:
             if raw_batt_cap_kw < prev_cap - 0.05:
@@ -435,6 +463,16 @@ def evaluate_phase_assist(
                 ev_h if tightest_ev_headroom_kw is None else min(tightest_ev_headroom_kw, ev_h)
             )
 
+    if cap_limit_kw is not None:
+        ev_total_kw = max(0.0, float(ev_power_kw))
+        non_ev_non_batt_total_kw = max(0.0, non_batt_total_kw - ev_total_kw)
+        cap_ev_total_h = max(0.0, cap_limit_kw - non_ev_non_batt_total_kw)
+        ev_phase_div = 3.0 if (coordinator.is_three_phase and len(ev_map) >= 3) else 1.0
+        cap_ev_per_ph = cap_ev_total_h / ev_phase_div
+        tightest_ev_headroom_kw = (
+            cap_ev_per_ph if tightest_ev_headroom_kw is None else min(tightest_ev_headroom_kw, cap_ev_per_ph)
+        )
+
     if tightest_ev_headroom_kw is not None:
         state.tier2_ev_max_amps = max(0, int((tightest_ev_headroom_kw * 1000.0) / PHASE_ASSIST_NOMINAL_VOLTAGE_V))
 
@@ -450,6 +488,11 @@ def evaluate_phase_assist(
         if max_load_phase_kw > pt_soft_kw:
             over_now = True
         if max_load_phase_kw >= pt_soft_kw * PHASE_ASSIST_CLEAR_RATIO:
+            below_clear = False
+    if cap_limit_kw is not None:
+        if non_batt_total_kw > cap_limit_kw:
+            over_now = True
+        if non_batt_total_kw >= cap_limit_kw * PHASE_ASSIST_CLEAR_RATIO:
             below_clear = False
 
     has_battery_energy = current_soc_pct is None or float(current_soc_pct) > (float(hw_min_soc_pct) + 0.5)
@@ -469,31 +512,54 @@ def evaluate_phase_assist(
         )
     elif state.tier3_peak_shave_active:
         state.active_tier = 3
-        state.status = "Tier 3 — Peak Shaving (Self-Use)"
-        lim = fuse_soft_kw if (fuse_soft_kw is not None and max_non_batt_phase_kw > fuse_soft_kw) else (pt_soft_kw or 0.0)
-        state.reason = (
-            f"Non-battery load {max_non_batt_phase_kw:.1f} kW/ph exceeds {lim:.1f} kW soft ceiling "
-            f"— releasing battery to Self-Use discharge assist."
-        )
+        cap_triggered = bool(cap_limit_kw is not None and non_batt_total_kw > cap_limit_kw and not state.over_fuse_soft_limit)
+        state.status = "Tier 3 — Capacity Peak Shaving" if cap_triggered else "Tier 3 — Peak Shaving (Self-Use)"
+        if cap_triggered:
+            state.reason = (
+                f"Whole-home import {non_batt_total_kw:.1f} kW exceeds {cap_limit_kw:.1f} kW capacity peak budget "
+                f"— releasing battery to Self-Use discharge assist."
+            )
+        else:
+            lim = fuse_soft_kw if (fuse_soft_kw is not None and max_non_batt_phase_kw > fuse_soft_kw) else (pt_soft_kw or 0.0)
+            state.reason = (
+                f"Non-battery load {max_non_batt_phase_kw:.1f} kW/ph exceeds {lim:.1f} kW soft ceiling "
+                f"— releasing battery to Self-Use discharge assist."
+            )
     elif state.tier1_battery_pause:
         state.active_tier = 1
-        state.status = "Tier 1 — Battery Charge Paused"
+        cap_tight = bool(cap_limit_kw is not None and (fuse_soft_kw is None or (state.capacity_headroom_kw or 0.0) <= float(inv_phases) * float(state.fuse_headroom_phase_kw or 0.0)))
+        state.status = "Tier 1 — Capacity Peak Pause" if cap_tight else "Tier 1 — Battery Charge Paused"
         state.reason = (
-            f"No battery charge headroom ({max_non_batt_phase_kw:.1f} kW/ph vs "
-            f"{(fuse_soft_kw or 0.0):.1f} kW fuse limit) — holding battery cleanly."
+            f"No battery charge headroom within {cap_limit_kw:.1f} kW monthly capacity peak budget "
+            f"(whole-home {non_batt_total_kw:.1f} kW) — holding battery cleanly."
+            if cap_tight and cap_limit_kw is not None
+            else (
+                f"No battery charge headroom ({max_non_batt_phase_kw:.1f} kW/ph vs "
+                f"{(fuse_soft_kw or 0.0):.1f} kW fuse limit) — holding battery cleanly."
+            )
         )
     elif state.tier1_battery_throttled:
         state.active_tier = 1
+        cap_tight = bool(cap_limit_kw is not None and (fuse_soft_kw is None or (state.capacity_headroom_kw or 0.0) <= float(inv_phases) * float(state.fuse_headroom_phase_kw or 0.0)))
         state.status = f"Tier 1 — Battery Throttled ({state.max_allowed_batt_charge_kw:.1f} kW)"
         state.reason = (
             f"Capping battery charge to {state.max_allowed_batt_charge_kw:.1f} kW "
-            f"to keep tightest phase within {(fuse_soft_kw or 0.0):.1f} kW soft fuse ceiling."
+            f"to protect {cap_limit_kw:.1f} kW monthly capacity peak budget."
+            if cap_tight and cap_limit_kw is not None
+            else (
+                f"Capping battery charge to {state.max_allowed_batt_charge_kw:.1f} kW "
+                f"to keep tightest phase within {(fuse_soft_kw or 0.0):.1f} kW soft fuse ceiling."
+            )
         )
     else:
         state.active_tier = 0
-        lim_lbl = f"{fuse_soft_kw:.1f} kW/ph" if fuse_soft_kw is not None else f"{(pt_soft_kw or 0.0):.1f} kW/ph"
-        state.status = f"OK ({max_grid_phase_kw:.1f} / {lim_lbl})"
-        state.reason = f"Tightest phase {max_grid_phase_kw:.1f} kW within {lim_lbl} soft ceiling."
+        if fuse_soft_kw is None and pt_soft_kw is None and cap_limit_kw is not None:
+            state.status = f"OK ({total_grid_import_kw:.1f} / {cap_limit_kw:.1f} kW peak)"
+            state.reason = f"Whole-home import {total_grid_import_kw:.1f} kW within {cap_limit_kw:.1f} kW capacity peak budget."
+        else:
+            lim_lbl = f"{fuse_soft_kw:.1f} kW/ph" if fuse_soft_kw is not None else f"{(pt_soft_kw or 0.0):.1f} kW/ph"
+            state.status = f"OK ({max_grid_phase_kw:.1f} / {lim_lbl})"
+            state.reason = f"Tightest phase {max_grid_phase_kw:.1f} kW within {lim_lbl} soft ceiling."
 
     return state
 

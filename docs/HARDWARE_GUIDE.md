@@ -231,6 +231,12 @@ GridIQ separates three physically distinct electrical limits in a 100% brand-agn
 
 ---
 
+### 5.0b Opt-In Monthly Capacity-Tariff Peak Shaving (Belgium / Sweden / Norway)
+For European grids with power-demand charges (**Flanders `Capaciteitstarief`** 15-min peak / `2.5 kW` floor, **Sweden `Effektavgift`** 60-min top-3 distinct days + optional `50%` night weight `22:00–06:00`, **Norway `Effektledd`** 60-min top-3 tiers), enable **Monthly Capacity-Tariff Peak Shaving** under **Configure → Tariffs, Region & Forecasts** (`Europe / International` market):
+* **Rolling Interval Peak Tracker (`engines/capacity_tariff.py`):** Trapezoidally integrates positive whole-home grid import (solar export never counts) across each 15-min or 60-min billing window, persists distinct-day monthly peaks in `storage.py`, and computes a real-time remaining power budget so brief 2–3 minute kettle spikes don't trigger panic shedding.
+* **48h DP Peak-Breach Penalty (`engines/simulator.py`):** Automatically stretches overnight grid charging over more hours at lower kW instead of slamming the battery at full rate and inflating your monthly peak.
+* **Real-Time PhaseAssist Guard (`engines/phase_assist.py` & `smart_loads.py`):** Enforces the whole-home capacity peak budget seamlessly across **Tier 1** (battery charge throttle), **Tier 1.5** (shed Eddi/Smart Loads), **Tier 2** (EV amp clamp), and **Tier 3** (Self-Use active battery peak shaving).
+
 ### 5.1 Opt-In Zero-Export PV Curtailment & Negative Export Handling
 When export prices drop below your configured **PV Curtailment Threshold** (default **`0.0 p/kWh`**, strictly negative export only), GridIQ runs a 3-stage protection cascade and logs every transition in the **24h Decision Timeline**:
 1. **Overnight Solar Headroom & Chronological Dynamic Reserve Floor:** `overnight_planner.py` leaves midday battery headroom (`max(strat_a, strat_b)`) while `dispatcher.py`'s chronological backward runway walk protects pre-solar morning demand without over-crediting spilled afternoon solar.

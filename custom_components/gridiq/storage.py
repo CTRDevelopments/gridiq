@@ -160,6 +160,15 @@ def _default_data() -> dict[str, Any]:
             "last_overnight_checked_date": "",
             "last_pv_checked_slot": "",
         },
+        # Monthly Capacity-Tariff rolling interval & daily peaks tracker (Phase 3)
+        "capacity_tariff_state": {
+            "month_key": "",
+            "interval_key": "",
+            "interval_import_kwh": 0.0,
+            "last_sample_iso": None,
+            "last_import_kw": 0.0,
+            "daily_peaks_kw": {},
+        },
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
         "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -267,6 +276,15 @@ class GridIQStorage:
                 "active_episodes": {},
                 "last_overnight_checked_date": "",
                 "last_pv_checked_slot": "",
+            }
+        if not isinstance(defaults.get("capacity_tariff_state"), dict):
+            defaults["capacity_tariff_state"] = {
+                "month_key": "",
+                "interval_key": "",
+                "interval_import_kwh": 0.0,
+                "last_sample_iso": None,
+                "last_import_kw": 0.0,
+                "daily_peaks_kw": {},
             }
         if not isinstance(defaults.get("commissioning_scorecard"), dict):
             defaults["commissioning_scorecard"] = {}
@@ -1191,6 +1209,21 @@ class GridIQStorage:
         raw.setdefault("offline_since_iso", None)
         raw.setdefault("last_overnight_checked_date", "")
         raw.setdefault("last_pv_checked_slot", "")
+        return raw
+
+    def get_capacity_tariff_state(self) -> dict[str, Any]:
+        """Return persisted Monthly Capacity-Tariff rolling interval & peaks state."""
+        raw = self.data.get("capacity_tariff_state")
+        if not isinstance(raw, dict):
+            raw = {}
+            self.data["capacity_tariff_state"] = raw
+        if not isinstance(raw.get("daily_peaks_kw"), dict):
+            raw["daily_peaks_kw"] = {}
+        raw.setdefault("month_key", "")
+        raw.setdefault("interval_key", "")
+        raw.setdefault("interval_import_kwh", 0.0)
+        raw.setdefault("last_sample_iso", None)
+        raw.setdefault("last_import_kw", 0.0)
         return raw
 
     def get_commissioning_scorecards(self) -> dict[str, dict[str, Any]]:

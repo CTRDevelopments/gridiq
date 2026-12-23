@@ -51,6 +51,20 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    DEFAULT_ENABLE_CAPACITY_TARIFF,
+    DEFAULT_CAPACITY_WINDOW_MIN,
+    DEFAULT_CAPACITY_TOP_N_PEAKS,
+    DEFAULT_CAPACITY_TARGET_KW,
+    DEFAULT_CAPACITY_RATE_PER_KW_MONTH,
+    DEFAULT_CAPACITY_NIGHT_WEIGHT,
+    DEFAULT_CAPACITY_FLOOR_KW,
+    CONF_ENABLE_CAPACITY_TARIFF,
+    CONF_CAPACITY_WINDOW_MIN,
+    CONF_CAPACITY_TOP_N_PEAKS,
+    CONF_CAPACITY_TARGET_KW,
+    CONF_CAPACITY_RATE_PER_KW_MONTH,
+    CONF_CAPACITY_NIGHT_WEIGHT,
+    CONF_CAPACITY_FLOOR_KW,
     MARKET_REGION_UK,
     MARKET_REGION_EU,
     DEFAULT_MARKET_REGION,
@@ -1410,6 +1424,62 @@ def _tariffs_schema(
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(
                         min=0.0, max=10.0, step=0.01, unit_of_measurement="/kWh", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_ENABLE_CAPACITY_TARIFF,
+                    default=bool(defaults.get(CONF_ENABLE_CAPACITY_TARIFF, DEFAULT_ENABLE_CAPACITY_TARIFF)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_CAPACITY_WINDOW_MIN,
+                    default=str(int(defaults.get(CONF_CAPACITY_WINDOW_MIN, DEFAULT_CAPACITY_WINDOW_MIN) or DEFAULT_CAPACITY_WINDOW_MIN)),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": "15", "label": "15-Minute Peak (Belgium Flanders Capaciteitstarief)"},
+                            {"value": "60", "label": "60-Minute Hourly Peak (Sweden Effektavgift / Norway Effektledd)"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_CAPACITY_TOP_N_PEAKS,
+                    default=int(defaults.get(CONF_CAPACITY_TOP_N_PEAKS, DEFAULT_CAPACITY_TOP_N_PEAKS) or DEFAULT_CAPACITY_TOP_N_PEAKS),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=5, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_CAPACITY_FLOOR_KW,
+                    default=float(defaults.get(CONF_CAPACITY_FLOOR_KW, DEFAULT_CAPACITY_FLOOR_KW) or DEFAULT_CAPACITY_FLOOR_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.5, max=25.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_CAPACITY_TARGET_KW,
+                    default=float(defaults.get(CONF_CAPACITY_TARGET_KW, DEFAULT_CAPACITY_TARGET_KW) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=50.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_CAPACITY_RATE_PER_KW_MONTH,
+                    default=float(defaults.get(CONF_CAPACITY_RATE_PER_KW_MONTH, DEFAULT_CAPACITY_RATE_PER_KW_MONTH) or DEFAULT_CAPACITY_RATE_PER_KW_MONTH),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=200.0, step=0.1, unit_of_measurement="/kW·mo", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_CAPACITY_NIGHT_WEIGHT,
+                    default=float(defaults.get(CONF_CAPACITY_NIGHT_WEIGHT, DEFAULT_CAPACITY_NIGHT_WEIGHT) or DEFAULT_CAPACITY_NIGHT_WEIGHT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.25, max=1.0, step=0.05, mode=selector.NumberSelectorMode.BOX
                     )
                 ),
             }

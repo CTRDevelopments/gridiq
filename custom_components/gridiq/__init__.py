@@ -752,6 +752,7 @@ def _ws_get_config(
             "savings_ledger": get_savings_ledger_payload(coordinator),
             "battery_preheat": coordinator.data.get("battery_preheat"),
             "phase_assist": coordinator.data.get("phase_assist_attrs"),
+            "capacity_tariff": coordinator.data.get("capacity_tariff"),
             "smart_loads": coordinator.data.get("smart_loads_attrs"),
             "latest_decision_event": coordinator.data.get("latest_decision_event"),
             "commissioning": get_commissioning_state(coordinator),

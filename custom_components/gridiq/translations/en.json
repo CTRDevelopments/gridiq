@@ -221,7 +221,14 @@
           "eu_export_surcharge": "Export Adjustment / Feed-In Fee (major/kWh, e.g. -0.02)",
           "eu_export_vat_applies": "Apply VAT to Export Rate",
           "eu_dso_hourly_fees": "Hourly DSO Transport Fees (Optional: 24 comma-separated major/kWh values)",
-          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)"
+          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)",
+          "enable_capacity_tariff": "Enable Monthly Capacity-Tariff Peak Shaving (BE / SE / NO)",
+          "capacity_window_min": "Capacity Peak Measurement Window",
+          "capacity_top_n_peaks": "Monthly Peaks Averaged (1 = Flanders, 3 = Sweden / Norway)",
+          "capacity_floor_kw": "Minimum Billed Peak Floor (kW, e.g. 2.5 kW in Flanders)",
+          "capacity_target_kw": "Soft Peak Shaving Target (kW, 0 = Auto-Track Monthly Peak)",
+          "capacity_rate_per_kw_month": "Capacity Tariff Fee (major currency / kW / month)",
+          "capacity_night_weight": "Nighttime Peak Weight (22:00–06:00 — 1.0 = Full, 0.5 = 50% Ellevio)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -252,7 +259,11 @@
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
           "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
           "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
-          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK."
+          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK.",
+          "enable_capacity_tariff": "OFF by default. Tracks rolling 15-min or 60-min total grid import peaks, stretches DP overnight charging to avoid peak spikes, and arms PhaseAssist Tiers 1–3 to guard your monthly capacity peak in real time.",
+          "capacity_top_n_peaks": "Number of highest distinct-day peaks averaged for your monthly bill (1 for Belgium Flanders Capaciteitstarief; 3 for Sweden Effektavgift & Norway Effektledd).",
+          "capacity_target_kw": "Leave at 0 to guard against exceeding your floor or locked-in monthly peak, or set a tier ceiling (e.g. 5.0 kW for Norway Tier 2).",
+          "capacity_night_weight": "Use 1.0 for Belgium/Norway (equal weight day & night) or 0.5 for Swedish DSOs like Ellevio where 22:00–06:00 peaks count at half weight."
         }
       },
       "offpeak_periods": {
@@ -594,7 +605,14 @@
           "eu_export_surcharge": "Export Adjustment / Feed-In Fee (major/kWh, e.g. -0.02)",
           "eu_export_vat_applies": "Apply VAT to Export Rate",
           "eu_dso_hourly_fees": "Hourly DSO Transport Fees (Optional: 24 comma-separated major/kWh values)",
-          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)"
+          "reference_flat_rate": "Reference Flat Rate for Verified Savings (Optional, major/kWh)",
+          "enable_capacity_tariff": "Enable Monthly Capacity-Tariff Peak Shaving (BE / SE / NO)",
+          "capacity_window_min": "Capacity Peak Measurement Window",
+          "capacity_top_n_peaks": "Monthly Peaks Averaged (1 = Flanders, 3 = Sweden / Norway)",
+          "capacity_floor_kw": "Minimum Billed Peak Floor (kW, e.g. 2.5 kW in Flanders)",
+          "capacity_target_kw": "Soft Peak Shaving Target (kW, 0 = Auto-Track Monthly Peak)",
+          "capacity_rate_per_kw_month": "Capacity Tariff Fee (major currency / kW / month)",
+          "capacity_night_weight": "Nighttime Peak Weight (22:00–06:00 — 1.0 = Full, 0.5 = 50% Ellevio)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -625,7 +643,11 @@
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
           "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
           "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
-          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK."
+          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK.",
+          "enable_capacity_tariff": "OFF by default. Tracks rolling 15-min or 60-min total grid import peaks, stretches DP overnight charging to avoid peak spikes, and arms PhaseAssist Tiers 1–3 to guard your monthly capacity peak in real time.",
+          "capacity_top_n_peaks": "Number of highest distinct-day peaks averaged for your monthly bill (1 for Belgium Flanders Capaciteitstarief; 3 for Sweden Effektavgift & Norway Effektledd).",
+          "capacity_target_kw": "Leave at 0 to guard against exceeding your floor or locked-in monthly peak, or set a tier ceiling (e.g. 5.0 kW for Norway Tier 2).",
+          "capacity_night_weight": "Use 1.0 for Belgium/Norway (equal weight day & night) or 0.5 for Swedish DSOs like Ellevio where 22:00–06:00 peaks count at half weight."
         }
       },
       "offpeak_periods": {

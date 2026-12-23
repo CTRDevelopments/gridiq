@@ -402,6 +402,13 @@ async def async_evaluate_smart_loads(
                     overloaded_phases.add(ph)
                 if l_kw >= pt_lim * SMART_LOAD_SHED_CLEAR_RATIO:
                     unsafe_restore_phases.add(ph)
+        cap_lim = getattr(pa_state, "capacity_limit_kw", None)
+        if cap_lim is not None:
+            tot_imp = sum(pa_state.grid_phases_kw.values())
+            if tot_imp > cap_lim:
+                overloaded_phases.update(pa_state.grid_phases_kw.keys() or ("L1",))
+            if tot_imp >= cap_lim * SMART_LOAD_SHED_CLEAR_RATIO:
+                unsafe_restore_phases.update(pa_state.grid_phases_kw.keys() or ("L1",))
 
     # 2. Evaluate opportunistic dump opportunity using live PV, battery charge taper & RTE/wear economics
     max_export_kw = max(0.0, float(coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)))

@@ -5381,10 +5381,18 @@ export function registerEnergyCard(shared) {
         return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="1.4" fill="${bar}" opacity="${opacity}"${isNow ? ' stroke="#FFE082" stroke-width="1.4"' : dashAttr}><title>${s.time} — ${this._formatRateMinor(s.rateP, 2, true)}${s.confirmed ? ' (Confirmed)' : ' (Forecast / Fallback)'}</title></rect>`;
       }).join('');
 
+      const showThresh = mode === 'export' && triggerP > yMin && triggerP <= yMax;
+      const tyNum = showThresh ? yFor(triggerP) : 999;
+
       let boundarySvg = '';
       if (firstUnconfirmedIdx > 0 && firstUnconfirmedIdx < n) {
-        const bx = (padL + firstUnconfirmedIdx * slotW).toFixed(1);
-        boundarySvg = `<line x1="${bx}" y1="${padT}" x2="${bx}" y2="${padT + plotH}" stroke="rgba(255, 224, 130, 0.65)" stroke-width="1.1" stroke-dasharray="3 2" /><text x="${Number(bx) + 3}" y="${padT + 9}" fill="#FFE082" font-size="8.5" font-weight="600">Forecast →</text>`;
+        const bxNum = padL + firstUnconfirmedIdx * slotW;
+        const bx = bxNum.toFixed(1);
+        const nearRight = bxNum > (W - padR - 72);
+        const lblX = nearRight ? (bxNum - 4).toFixed(1) : (bxNum + 3).toFixed(1);
+        const lblAnchor = nearRight ? 'end' : 'start';
+        const lblY = (showThresh && Math.abs(tyNum - (padT + 9)) < 14) ? (tyNum + 11).toFixed(1) : (padT + 9).toFixed(1);
+        boundarySvg = `<line x1="${bx}" y1="${padT}" x2="${bx}" y2="${padT + plotH}" stroke="rgba(255, 224, 130, 0.65)" stroke-width="1.1" stroke-dasharray="3 2" /><text x="${lblX}" y="${lblY}" fill="#FFE082" font-size="8.5" font-weight="600" text-anchor="${lblAnchor}">Forecast →</text>`;
       }
 
       const midSvg = is48h
@@ -5392,9 +5400,9 @@ export function registerEnergyCard(shared) {
         : '';
 
       let threshSvg = '';
-      if (mode === 'export' && triggerP > yMin && triggerP <= yMax) {
-        const ty = yFor(triggerP).toFixed(1);
-        threshSvg = `<line x1="${padL}" y1="${ty}" x2="${W - padR}" y2="${ty}" stroke="#FFB300" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.85" /><text x="${W - padR - 3}" y="${(Number(ty) - 3.5).toFixed(1)}" fill="#FFE082" font-size="9" font-weight="700" text-anchor="end">Peak Top-Up ≥ ${triggerP.toFixed(1)}p</text>`;
+      if (showThresh) {
+        const ty = tyNum.toFixed(1);
+        threshSvg = `<line x1="${padL}" y1="${ty}" x2="${W - padR}" y2="${ty}" stroke="#FFB300" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.85" /><text x="${W - padR - 3}" y="${(tyNum - 3.5).toFixed(1)}" fill="#FFE082" font-size="9" font-weight="700" text-anchor="end">Peak Top-Up ≥ ${this._formatRateMinor(triggerP, 1)}</text>`;
       }
 
       const xTicks = is48h

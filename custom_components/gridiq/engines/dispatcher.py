@@ -1653,6 +1653,18 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     handshake_active_now = is_ev_handshake_active(coordinator)
     ev_grid_funded_ac_out = bool(coordinator.data.get("ev_grid_funded_ac_out", False))
 
+    from .capacity_tariff import update_capacity_peak_tracker
+
+    total_grid_imp_now_kw = (
+        sum(max(0.0, float(v)) for v in inv_tel.grid_phases_kw.values())
+        if inv_tel.grid_phases_kw
+        else max(0.0, float(inv_tel.grid_power_kw))
+    )
+    cap_snap = update_capacity_peak_tracker(
+        coordinator, total_grid_import_kw=total_grid_imp_now_kw, now=now
+    )
+    coordinator.data["capacity_tariff"] = cap_snap
+
     max_phase_kw, phase_loads = coordinator.get_max_phase_kw()
     pa_state = evaluate_phase_assist(
         coordinator,
@@ -1663,6 +1675,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         ev_power_kw=ev_power_kw,
         ev_phase_map=charger_tel.phase_powers_kw,
         max_charge_rate_kw=eff_max_chg_kw_now,
+        capacity_snapshot=cap_snap,
     )
     if not shadow_info["active"]:
         await async_evaluate_tier4_alert(coordinator, pa_state, now=now)

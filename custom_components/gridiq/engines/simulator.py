@@ -768,6 +768,10 @@ def _solve_single_pairing_dp(
     neg_export_curtail_enabled: bool = False,
     neg_export_curtail_threshold_p: float = 0.0,
     slot_minutes: int | None = None,
+    capacity_ceiling_kw: float = 0.0,
+    capacity_rate_minor_per_kw: float = 0.0,
+    capacity_night_weight: float = 1.0,
+    capacity_top_n: int = 1,
 ) -> dict[str, Any]:
     """Run unified 48h backwards-induction DP (96x30m for UK or 192x15m for EU 15-min markets)."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -1149,6 +1153,17 @@ def _solve_single_pairing_dp(
             current_actions = cand
 
         jit_nudge_p = (0.15 if eff_op_mode == "jit" else 0.05) * (num_slots - t) / float(num_slots)
+        slot_hour_t = (start_sim_dt + datetime.timedelta(minutes=sm * t)).hour
+        cap_weight_t = (
+            float(capacity_night_weight)
+            if (slot_hour_t >= 22 or slot_hour_t < 6)
+            else 1.0
+        )
+        cap_pen_rate_p = (
+            (float(capacity_rate_minor_per_kw) / float(max(1, int(capacity_top_n))))
+            if (capacity_ceiling_kw > 0.0 and capacity_rate_minor_per_kw > 0.0)
+            else 0.0
+        )
         bal_end_here = t == balance_target_slot
         dwell_active_t = (dwell_rate_p > 0.0) and (not is_bal) and (not is_free)
         peak_eff_p = (
@@ -1254,6 +1269,12 @@ def _solve_single_pairing_dp(
                     paid_grid_exp = min(grid_exp, eff_clip_cap_kw * slot_hrs)
                 else:
                     paid_grid_exp = grid_exp
+                if cap_pen_rate_p > 0.0 and grid_imp > 0.0:
+                    slot_imp_eff_kw = (grid_imp * inv_slot_hrs) * cap_weight_t
+                    cap_breach_pen = max(0.0, slot_imp_eff_kw - capacity_ceiling_kw) * cap_pen_rate_p
+                else:
+                    cap_breach_pen = 0.0
+
                 if voluntary_chg_grid_kwh > 0.0 and not (
                     is_op or is_intel or is_plunge or is_bal or import_is_dynamic
                 ):
@@ -1269,6 +1290,7 @@ def _solve_single_pairing_dp(
                         + bal_pen
                         + dwell_pen
                         + curtail_tie_pen
+                        + cap_breach_pen
                     )
                 else:
                     dp_cost = (
@@ -1282,6 +1304,7 @@ def _solve_single_pairing_dp(
                         + bal_pen
                         + dwell_pen
                         + curtail_tie_pen
+                        + cap_breach_pen
                     )
 
                 s_norm = new_soc * inv_step
@@ -1987,6 +2010,10 @@ def _execute_multi_tariff_worker(
     neg_export_curtail_enabled: bool = False,
     neg_export_curtail_threshold_p: float = 0.0,
     slot_minutes: int = 30,
+    capacity_ceiling_kw: float = 0.0,
+    capacity_rate_minor_per_kw: float = 0.0,
+    capacity_night_weight: float = 1.0,
+    capacity_top_n: int = 1,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -2053,6 +2080,10 @@ def _execute_multi_tariff_worker(
             neg_export_curtail_enabled=neg_export_curtail_enabled,
             neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
             slot_minutes=sm,
+            capacity_ceiling_kw=capacity_ceiling_kw,
+            capacity_rate_minor_per_kw=capacity_rate_minor_per_kw,
+            capacity_night_weight=capacity_night_weight,
+            capacity_top_n=capacity_top_n,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2129,6 +2160,10 @@ def _execute_multi_tariff_worker(
                     neg_export_curtail_enabled=neg_export_curtail_enabled,
                     neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
                     slot_minutes=sm,
+                    capacity_ceiling_kw=capacity_ceiling_kw,
+                    capacity_rate_minor_per_kw=capacity_rate_minor_per_kw,
+                    capacity_night_weight=capacity_night_weight,
+                    capacity_top_n=capacity_top_n,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -2547,6 +2582,14 @@ async def async_run_simulation(
         for r in resolved_map.values()
     ]
 
+    from .capacity_tariff import get_capacity_tariff_snapshot
+
+    cap_snap = get_capacity_tariff_snapshot(coordinator)
+    cap_dp_ceiling_kw = float(cap_snap["active_ceiling_kw"]) if cap_snap.get("enabled") else 0.0
+    cap_dp_rate_minor = float(cap_snap.get("rate_minor_per_kw_month") or 0.0) if cap_snap.get("enabled") else 0.0
+    cap_dp_night_weight = float(cap_snap.get("night_weight") or 1.0)
+    cap_dp_top_n = int(cap_snap.get("top_n") or 1)
+
     sim = await coordinator.hass.async_add_executor_job(
         _execute_multi_tariff_worker,
         start_sim_dt.timestamp(),
@@ -2597,6 +2640,10 @@ async def async_run_simulation(
         neg_export_curtail_enabled,
         neg_export_curtail_threshold_p,
         active_slot_min,
+        cap_dp_ceiling_kw,
+        cap_dp_rate_minor,
+        cap_dp_night_weight,
+        cap_dp_top_n,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2634,6 +2681,8 @@ async def async_run_simulation(
         "last_recalculated": now.strftime("%H:%M"),
         "slot_minutes": active_slot_min,
         "slots_per_day": slots_per_day,
+        "capacity_tariff_enabled": bool(cap_snap.get("enabled", False)),
+        "capacity_peak_ceiling_kw": round(cap_dp_ceiling_kw, 2),
         "charge_only_mode": charge_only_mode,
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,
