@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.48"
+VERSION = "0.8.0-beta.49"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -239,6 +239,16 @@ CONF_COMPARE_TARIFF_PAIRINGS = "compare_tariff_pairings"
 CONF_ENABLE_AGILE_FORECAST = "enable_agile_forecast"
 
 # Tariffs, Forecasts & Supplier Smart-Slot Interface
+CONF_SOLAR_FORECAST_BACKEND = "solar_forecast_backend"
+SOLAR_BACKEND_SOLCAST = "solcast"
+SOLAR_BACKEND_OPEN_METEO = "open_meteo"
+SOLAR_BACKEND_FORECAST_SOLAR = "forecast_solar"
+SOLAR_BACKEND_GENERIC = "generic"
+DEFAULT_SOLAR_FORECAST_BACKEND = SOLAR_BACKEND_SOLCAST
+CONF_SOLAR_FORECAST_ENTITIES = "solar_forecast_entities"
+CONF_FORECAST_SOLAR_ENTRY_IDS = "forecast_solar_entry_ids"
+CONF_FORECAST_SOLAR_SHIFT_BACK_1H = "forecast_solar_shift_back_1h"
+DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H = False
 CONF_SOLCAST_TODAY = "solcast_today"
 CONF_SOLCAST_TOMORROW = "solcast_tomorrow"
 CONF_SOLCAST_POLL_INTERVAL = "solcast_poll_interval"

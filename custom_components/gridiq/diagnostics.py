@@ -804,6 +804,12 @@ def build_diagnostics_bundle(
             "heat_pump_enabled": bool(getattr(coordinator, "heat_pump_enabled", False)),
             "ev_enabled": bool(getattr(coordinator, "ev_enabled", False)),
             "solcast_enabled": bool(getattr(coordinator, "solcast_enabled", False)),
+            "solar_forecast_backend": getattr(getattr(coordinator, "solar_adapter", None), "adapter_id", "solcast"),
+            "solar_capabilities": (
+                coordinator.solar_forecast_capabilities.to_dict()
+                if hasattr(getattr(coordinator, "solar_forecast_capabilities", None), "to_dict")
+                else {}
+            ),
             "pv_coupling": str((coordinator.config or {}).get("pv_coupling", "ac_coupled")),
             "smart_loads_enabled": bool(getattr(coordinator, "smart_loads_enabled", False)),
         },

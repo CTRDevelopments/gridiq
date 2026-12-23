@@ -809,9 +809,26 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
 
     @property
+    def solar_adapter(self) -> Any:
+        """Return the active solar forecast adapter (Solcast, Open-Meteo, Forecast.Solar, or Generic)."""
+        from .adapters.solar import resolve_solar_adapter
+
+        return resolve_solar_adapter(self.config)
+
+    @property
+    def solar_forecast_capabilities(self) -> Any:
+        """Return capabilities for the active solar forecast provider."""
+        return self.solar_adapter.effective_capabilities(self.config)
+
+    @property
+    def solar_forecast_enabled(self) -> bool:
+        """Return True when any supported solar forecast provider is configured."""
+        return bool(self.solar_adapter.is_configured(self.config))
+
+    @property
     def solcast_enabled(self) -> bool:
-        """Return True when a Solcast Today forecast sensor is configured."""
-        return bool(self.get_entity_id(CONF_SOLCAST_TODAY))
+        """Backwards-compatible alias: True when any solar forecast provider is configured."""
+        return self.solar_forecast_enabled
 
     @property
     def solcast_poll_interval(self) -> str:
@@ -1563,7 +1580,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
-        if self.solcast_enabled:
+        if self.solar_forecast_enabled and self.solar_forecast_capabilities.supports_manual_poll:
             poll_mode = self.solcast_poll_interval
             if poll_mode == SOLCAST_POLL_30M:
                 self._unsubs.append(
@@ -2230,6 +2247,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.async_set_updated_data(self.data)
 
     async def _async_five_min_cycle(self) -> None:
+        if self.solar_forecast_enabled and self.solar_forecast_capabilities.fetch_mode == "service_action":
+            if not self.data.get("solar_forecast_cache"):
+                await self.async_refresh_solar_forecasts()
         await self.async_record_hourly_usage()
         await self.async_update_billing()
         await self.async_run_dispatcher()
@@ -2250,7 +2270,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.conflict_monitor._publish_summary()
         await self.async_refresh_tariffs(force=True)
         await self.async_update_billing()
-        if self.solcast_enabled:
+        if self.solar_forecast_enabled:
+            await self.async_refresh_solar_forecasts(force=True)
             await self.async_update_solar_damping()
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
@@ -2505,9 +2526,25 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except ImportError:
             _LOGGER.debug("GridIQ EV engine module not yet installed")
 
+    async def async_refresh_solar_forecasts(self, force: bool = False) -> bool:
+        """Refresh async service-backed solar forecast cache (e.g. HA 2026.9+ forecast_solar.get_forecast)."""
+        if not self.solar_forecast_enabled:
+            return False
+        adapter = self.solar_adapter
+        if adapter.effective_capabilities(self.config).fetch_mode != "service_action":
+            return False
+        try:
+            return await adapter.async_refresh_cache(self, force=force)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ solar forecast cache refresh failed (%s): %s", adapter.adapter_id, err)
+            return False
+
     async def async_poll_solcast_forecasts(self, force: bool = False) -> None:
         """Poll fresh forecasts from the Solcast integration when scheduled."""
-        if not self.solcast_enabled:
+        if not self.solar_forecast_enabled:
+            return
+        if not self.solar_forecast_capabilities.supports_manual_poll:
+            await self.async_refresh_solar_forecasts(force=force)
             return
 
         poll_mode = self.solcast_poll_interval

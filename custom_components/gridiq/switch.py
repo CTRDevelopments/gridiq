@@ -49,6 +49,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_flexibility: bool = False
     requires_flex_notifications: bool = False
     requires_health_alerts: bool = False
+    requires_solar_dampening_write: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -162,6 +163,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:cloud-upload",
         control_key="damping_write_enable",
         default_on=False,
+        requires_solar_dampening_write=True,
     ),
     GridIQSwitchDescription(
         key="flex_auto_join_octoplus",
@@ -280,6 +282,7 @@ def active_switch_descriptions(
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
         and (not desc.requires_health_alerts or coordinator.health_alerts_configured)
+        and (not desc.requires_solar_dampening_write or coordinator.solar_forecast_capabilities.supports_external_dampening_write)
     )
 
 

@@ -287,65 +287,46 @@ def _check_clear_day_pv_drop(
         return None
     actual_2h = max(0.0, float(c_after) - float(c_before))
 
+    from ..adapters.solar import resolve_solar_adapter
+
+    solar_adapter = resolve_solar_adapter(coordinator.config)
+    solar_caps = solar_adapter.effective_capabilities(coordinator.config)
+    provider_label = solar_adapter.short_label or "Solar Forecast"
+
     damped_hourly = extract_solcast_hourly(
         coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True
     )
     expected_2h = float(damped_hourly[h_start]) + float(damped_hourly[h_end])
-    if expected_2h < _PV_CHECK_MIN_EXPECTED_KWH:
+    conf_ratio = solar_adapter.get_confidence_ratio(coordinator, h_start, h_end)
+    has_bands = bool(solar_caps.supports_confidence_bands or conf_ratio is not None)
+
+    min_expected_kwh = _PV_CHECK_MIN_EXPECTED_KWH if has_bands else max(_PV_CHECK_MIN_EXPECTED_KWH, 2.0)
+    if expected_2h < min_expected_kwh:
         return None
 
-    # Clear-sky confidence guard supporting BOTH 24-slot detailedHourly AND detailedForecast
-    sol_eid = coordinator.get_entity_id(CONF_SOLCAST_TODAY)
-    st_sol = coordinator.hass.states.get(sol_eid) if sol_eid else None
-    attrs_sol = (st_sol.attributes or {}) if st_sol else {}
-    p50_sum = 0.0
-    p10_sum = 0.0
-
-    detailed_h = attrs_sol.get("detailedHourly")
-    if isinstance(detailed_h, list) and len(detailed_h) > h_end:
-        for h_idx in (h_start, h_end):
-            slot = detailed_h[h_idx]
-            if isinstance(slot, dict):
-                p50_val = float(slot.get("pv_estimate") or 0.0)
-                p10_raw = slot.get("pv_estimate10")
-                p50_sum += p50_val
-                p10_sum += float(p10_raw) if p10_raw is not None else p50_val
-    else:
-        detailed_f = attrs_sol.get("detailedForecast")
-        if isinstance(detailed_f, list) and detailed_f:
-            for slot in detailed_f:
-                if not isinstance(slot, dict):
-                    continue
-                p_start = parse_local_naive(slot.get("period_start"))
-                if p_start is None or p_start.strftime("%Y-%m-%d") != date_str:
-                    continue
-                if p_start.hour in (h_start, h_end):
-                    p50_val = float(slot.get("pv_estimate") or 0.0) / 2.0
-                    p10_raw = slot.get("pv_estimate10")
-                    p50_sum += p50_val
-                    p10_sum += (float(p10_raw) / 2.0) if p10_raw is not None else p50_val
-
-    if p50_sum > 0.2 and (p10_sum / p50_sum) < _PV_CLEAR_CONFIDENCE_RATIO:
+    if conf_ratio is not None and conf_ratio < _PV_CLEAR_CONFIDENCE_RATIO:
         return None
 
     drop_pct = ((expected_2h - actual_2h) / expected_2h) * 100.0
-    drop_thresh = max(
+    cfg_drop_pct = max(
         15.0,
         min(
             80.0,
             float(coordinator.config.get(CONF_HEALTH_PV_DROP_PCT, DEFAULT_HEALTH_PV_DROP_PCT)),
         ),
     )
+    drop_thresh = cfg_drop_pct if has_bands else max(cfg_drop_pct, 55.0)
     if drop_pct <= drop_thresh:
         return None
 
+    title_lbl = "Clear-Day Solar Output Drop" if has_bands else "Large Solar Output Drop"
     return {
         "episode_id": f"pv_drop:{date_str}",
         "fingerprint": f"pv_drop:{date_str}",
         "critical": False,
-        "title": "Clear-Day Solar Output Drop",
+        "title": title_lbl,
         "detail": (
-            f"PV generated {actual_2h:.2f} kWh vs {expected_2h:.2f} kWh damped Solcast "
+            f"PV generated {actual_2h:.2f} kWh vs {expected_2h:.2f} kWh damped {provider_label} "
             f"({drop_pct:.0f}% low across {h_start:02d}:00–{h_end + 1:02d}:00) — check inverter/strings."
         ),
     }

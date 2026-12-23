@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.48"
+    assert manifest["version"] == VERSION == "0.8.0-beta.49"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.48"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.49"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.48"
+    assert report.bundle_version == "0.8.0-beta.49"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.48"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.49"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.48"
+    assert wrapped_report.bundle_version == "0.8.0-beta.49"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.48"
+    assert sample_report.bundle_version == "0.8.0-beta.49"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -15053,3 +15053,258 @@ async def test_beta48_phaseassist_capacity_peak_guard_tiers_1_to_3_and_svg_label
     ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "const nearRight = bxNum > (W - padR - 72);" in ge_txt
     assert "Peak Top-Up ≥ ${this._formatRateMinor(triggerP, 1)}" in ge_txt
+
+
+# =============================================================================
+# BETA.49: PLUGGABLE SOLAR FORECAST ADAPTERS, UI GATING & README TAGLINE
+# =============================================================================
+
+
+def test_beta49_open_meteo_multi_plane_15min_and_generic_solar_adapters(
+    fake_hass: Any,
+) -> None:
+    """Verify Open-Meteo sums multiple roof planes at 15-min resolution, Generic reads Solcast-shaped attrs, and local damping applies without API write."""
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.adapters.solar import build_solar_forecast_snapshot
+    from custom_components.gridiq.const import (
+        CONF_SOLAR_FORECAST_BACKEND,
+        CONF_SOLAR_FORECAST_ENTITIES,
+        CONF_SOLCAST_TODAY,
+        SOLAR_BACKEND_GENERIC,
+        SOLAR_BACKEND_OPEN_METEO,
+    )
+    from custom_components.gridiq.engines.helpers import extract_solcast_hourly
+
+    today_d = dt_util.now().date()
+    d_str = today_d.isoformat()
+    tmrw_str = (today_d + datetime.timedelta(days=1)).isoformat()
+
+    # Open-Meteo East + West roof strings (15-min wh_period entries at 12:00..12:45)
+    east_wh = {
+        f"{d_str}T12:00:00": 250,
+        f"{d_str}T12:15:00": 250,
+        f"{d_str}T12:30:00": 250,
+        f"{d_str}T12:45:00": 250,
+        f"{tmrw_str}T12:00:00": 500,
+    }
+    west_wh = {
+        f"{d_str}T12:00:00": 500,
+        f"{d_str}T12:15:00": 500,
+        f"{d_str}T12:30:00": 500,
+        f"{d_str}T12:45:00": 500,
+        f"{tmrw_str}T12:00:00": 500,
+    }
+    fake_hass.states.set("sensor.open_meteo_east", "1.0", {"wh_period": east_wh})
+    fake_hass.states.set("sensor.open_meteo_west", "2.0", {"wh_period": west_wh})
+
+    coord_om = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_OPEN_METEO,
+            CONF_SOLAR_FORECAST_ENTITIES: ["sensor.open_meteo_east", "sensor.open_meteo_west"],
+        },
+    )
+    assert coord_om.solar_forecast_enabled is True
+    assert coord_om.solcast_enabled is True  # Backwards-compat alias
+    assert coord_om.solar_forecast_capabilities.supports_confidence_bands is False
+    assert coord_om.solar_forecast_capabilities.supports_external_dampening_write is False
+    assert coord_om.solar_forecast_capabilities.supports_manual_poll is False
+
+    # Summed raw forecast at 12:00 = 1.0 kWh (east) + 2.0 kWh (west) = 3.0 kWh
+    h_raw = extract_solcast_hourly(coord_om, CONF_SOLCAST_TODAY, apply_local_damping=False)
+    assert h_raw[12] == pytest.approx(3.0, abs=0.01)
+
+    # Local damping applies even if damping_write_enable=True because Open-Meteo doesn't support API write!
+    coord_om.controls["damping_write_enable"] = True
+    coord_om.storage.data["solar_damping_factors"] = [0.8 if h == 12 else 1.0 for h in range(24)]
+    h_damped = extract_solcast_hourly(coord_om, CONF_SOLCAST_TODAY, apply_local_damping=True, estimate_mode="P10 (Conservative)")
+    assert h_damped[12] == pytest.approx(2.4, abs=0.01)
+
+    snap = build_solar_forecast_snapshot(coord_om)
+    assert snap["backend"] == "open_meteo"
+    assert snap["short_label"] == "Open-Meteo"
+    assert snap["today_kwh"] == pytest.approx(3.0, abs=0.01)
+    assert snap["tomorrow_kwh"] == pytest.approx(1.0, abs=0.01)
+    assert len(snap["outlook_days"]) == 2
+
+    # Generic custom sensor with detailedHourly P10/P50 bands
+    fake_hass.states.set(
+        "sensor.custom_solar_fc",
+        "4.0",
+        {
+            "detailedHourly": [
+                {"period_start": f"{d_str}T12:00:00", "pv_estimate": 4.0, "pv_estimate10": 3.2}
+            ]
+        },
+    )
+    coord_gen = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_GENERIC,
+            CONF_SOLAR_FORECAST_ENTITIES: ["sensor.custom_solar_fc"],
+        },
+    )
+    assert extract_solcast_hourly(coord_gen, CONF_SOLCAST_TODAY, apply_local_damping=False, estimate_mode="P10 (Conservative)")[12] == pytest.approx(3.2, abs=0.01)
+    assert coord_gen.solar_adapter.get_confidence_ratio(coord_gen, 12, 12) == pytest.approx(0.8, abs=0.01)
+
+
+@pytest.mark.asyncio
+async def test_beta49_forecast_solar_get_forecast_config_entry_cache_and_shift_1h(
+    fake_hass: Any,
+) -> None:
+    """Verify HA 2026.9+ forecast_solar.get_forecast uses `config_entry` (not config_entry_id), caches normalized arrays, and applies optional -1h period-end shift."""
+    from types import SimpleNamespace
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_FORECAST_SOLAR_ENTRY_IDS,
+        CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
+        CONF_SOLAR_FORECAST_BACKEND,
+        SOLAR_BACKEND_FORECAST_SOLAR,
+    )
+
+    today_str = dt_util.now().date().isoformat()
+    seen_calls: list[dict[str, Any]] = []
+
+    async def _fake_call(domain: str, service: str, data: dict[str, Any], blocking: bool = False, return_response: bool = False) -> dict[str, Any]:
+        seen_calls.append({"domain": domain, "service": service, "data": dict(data), "return_response": return_response})
+        return {
+            "watts": {f"{today_str}T13:00:00": 2500},
+            "wh_period": {f"{today_str}T13:00:00": 2400, f"{today_str}T14:00:00": 1600},
+        }
+
+    fake_hass.services.set_available("forecast_solar", "get_forecast", True)
+    fake_hass.services.async_call = _fake_call
+    fake_hass.config_entries = SimpleNamespace(
+        async_entries=lambda dom: [SimpleNamespace(entry_id="fs_entry_1", title="South Roof", disabled_by=None)] if dom == "forecast_solar" else []
+    )
+
+    coord_fs = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_FORECAST_SOLAR,
+            CONF_FORECAST_SOLAR_ENTRY_IDS: ["fs_entry_1"],
+            CONF_FORECAST_SOLAR_SHIFT_BACK_1H: True,
+        },
+    )
+    ok = await coord_fs.async_refresh_solar_forecasts(force=True)
+    assert ok is True
+    assert len(seen_calls) == 1
+    assert seen_calls[0]["domain"] == "forecast_solar"
+    assert seen_calls[0]["service"] == "get_forecast"
+    assert seen_calls[0]["data"]["config_entry"] == "fs_entry_1"
+    assert "config_entry_id" not in seen_calls[0]["data"]
+    assert seen_calls[0]["return_response"] is True
+
+    # Shifted -1h: 13:00 -> 12:00 (2.4 kWh), 14:00 -> 13:00 (1.6 kWh)
+    day0 = coord_fs.solar_adapter.get_day_forecast(coord_fs, day_offset=0)
+    assert day0.hourly_p50_kwh[12] == pytest.approx(2.4, abs=0.01)
+    assert day0.hourly_p50_kwh[13] == pytest.approx(1.6, abs=0.01)
+    assert day0.total_kwh == pytest.approx(4.0, abs=0.01)
+
+
+def test_beta49_non_solcast_stricter_pv_drop_alert_threshold_and_switch_gating(
+    fake_hass: Any,
+) -> None:
+    """Verify non-Solcast PV Drop alerts require >=55% drop (vs 35% default on Solcast) and 2.0 kWh expected floor, and `solcast_api_write` switch is hidden on non-Solcast providers."""
+    from homeassistant.util import dt as dt_util
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEALTH_ALERTS,
+        CONF_HEALTH_PV_DROP_PCT,
+        CONF_SOLAR_FORECAST_BACKEND,
+        CONF_SOLAR_FORECAST_ENTITIES,
+        CONF_SOLCAST_TODAY,
+        SOLAR_BACKEND_OPEN_METEO,
+        SOLAR_BACKEND_SOLCAST,
+    )
+    from custom_components.gridiq.engines.health_alerts import _check_clear_day_pv_drop
+    from custom_components.gridiq.switch import active_switch_descriptions
+
+    now_dt = dt_util.now().replace(hour=13, minute=10, second=0, microsecond=0, tzinfo=None)
+    date_str = now_dt.strftime("%Y-%m-%d")
+    today_d = now_dt.date().isoformat()
+
+    # Expected 2h (11:00-13:00) = 4.0 kWh (2.0 + 2.0)
+    fake_hass.states.set(
+        "sensor.open_meteo_south",
+        "4.0",
+        {"wh_period": {f"{today_d}T11:00:00": 2000, f"{today_d}T12:00:00": 2000}},
+    )
+    coord_om = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_OPEN_METEO,
+            CONF_SOLAR_FORECAST_ENTITIES: ["sensor.open_meteo_south"],
+            CONF_ENABLE_HEALTH_ALERTS: True,
+            CONF_HEALTH_PV_DROP_PCT: 35,
+        },
+    )
+    # 45% drop (2.2 kWh vs 4.0 kWh) -> suppressed on Open-Meteo because stricter >=55% threshold applies!
+    pv_hist_45 = [None] * 24
+    pv_hist_45[10] = 1.0
+    pv_hist_45[12] = 3.2  # actual_2h = 2.2 kWh (45% drop)
+    coord_om.storage.data["pv_daily_history"] = {date_str: pv_hist_45}
+    assert _check_clear_day_pv_drop(coord_om, now_dt, inverter_offline=False) is None
+
+    # 65% drop (1.4 kWh vs 4.0 kWh) -> triggers "Large Solar Output Drop" naming Open-Meteo!
+    pv_hist_65 = [None] * 24
+    pv_hist_65[10] = 1.0
+    pv_hist_65[12] = 2.4  # actual_2h = 1.4 kWh (65% drop)
+    coord_om.storage.data["pv_daily_history"] = {date_str: pv_hist_65}
+    res_drop = _check_clear_day_pv_drop(coord_om, now_dt, inverter_offline=False)
+    assert res_drop is not None
+    assert res_drop["title"] == "Large Solar Output Drop"
+    assert "Open-Meteo" in res_drop["detail"]
+
+    # Switch entity gating: solcast_api_write hidden on Open-Meteo, present on Solcast
+    om_sw_keys = {d.key for d in active_switch_descriptions(coord_om)}
+    assert "solcast_api_write" not in om_sw_keys
+
+    coord_sc = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_SOLCAST,
+            CONF_SOLCAST_TODAY: "sensor.solcast_pv_forecast_forecast_today",
+        },
+    )
+    sc_sw_keys = {d.key for d in active_switch_descriptions(coord_sc)}
+    assert "solcast_api_write" in sc_sw_keys
+
+
+def test_beta49_config_flow_solar_gating_frontend_ui_hiding_and_readme_tagline() -> None:
+    """Verify Config Flow swaps Solcast vs Open-Meteo/Forecast.Solar fields, frontend hides Solcast API Write & P10/P90 when unsupported, and README carries the chosen tagline."""
+    import json as _json
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
+        CONF_SOLAR_FORECAST_BACKEND,
+        CONF_SOLAR_FORECAST_ENTITIES,
+        CONF_SOLCAST_POLL_INTERVAL,
+        CONF_SOLCAST_TODAY,
+        SOLAR_BACKEND_FORECAST_SOLAR,
+        SOLAR_BACKEND_OPEN_METEO,
+        SOLAR_BACKEND_SOLCAST,
+    )
+
+    sc_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_SOLCAST}).schema}
+    om_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_OPEN_METEO}).schema}
+    fs_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_SOLAR_FORECAST_BACKEND: SOLAR_BACKEND_FORECAST_SOLAR}).schema}
+
+    assert CONF_SOLCAST_TODAY in sc_keys and CONF_SOLCAST_POLL_INTERVAL in sc_keys
+    assert CONF_SOLCAST_TODAY not in om_keys and CONF_SOLCAST_POLL_INTERVAL not in om_keys
+    assert CONF_SOLAR_FORECAST_ENTITIES in om_keys
+    assert CONF_FORECAST_SOLAR_SHIFT_BACK_1H in fs_keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "_getSolarForecastMeta()" in ge_txt
+    assert "const apiWriteToggleHtml = sfMeta.supportsDampWrite" in ge_txt
+    assert "const estimateControlHtml = sfMeta.supportsBands" in ge_txt
+    assert "const footerLeft = sfMeta.supportsManualPoll" in ge_txt
+    assert "Tune Solar Damping" in ge_txt
+
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant." in rm_txt
+
+    manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
+    assert "forecast_solar" in manifest["after_dependencies"]
+    assert "open_meteo_solar_forecast" in manifest["after_dependencies"]

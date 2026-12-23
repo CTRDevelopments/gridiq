@@ -132,6 +132,7 @@ from .engines.commissioning import (
     get_commissioning_state,
 )
 from .engines.savings_ledger import get_savings_ledger_payload, publish_ledger_sensor_state
+from .adapters.solar import build_solar_forecast_snapshot
 from .engines.solar_damping import get_solar_damping_payload
 from .engines.annual_simulator import (
     async_delete_annual_run,
@@ -733,7 +734,11 @@ def _ws_get_config(
                 ),
                 "supports_island_mode": coordinator.supports_island_mode,
                 "supports_display_lock": coordinator.supports_display_lock,
-                "solcast": coordinator.solcast_enabled,
+                "solcast": coordinator.solar_forecast_enabled,
+                "solar_forecast": coordinator.solar_forecast_enabled,
+                "solar_confidence_bands": bool(coordinator.solar_forecast_capabilities.supports_confidence_bands),
+                "solar_dampening_write": bool(coordinator.solar_forecast_capabilities.supports_external_dampening_write),
+                "solar_manual_poll": bool(coordinator.solar_forecast_capabilities.supports_manual_poll),
                 "is_octopus_tariff": coordinator.is_octopus_tariff,
                 "market_region": coordinator.market_region,
                 "is_international": coordinator.is_international,
@@ -744,6 +749,7 @@ def _ws_get_config(
             "market_region": coordinator.market_region,
             "flexibility": get_flexibility_payload(coordinator),
             "load_learning": get_load_learning_payload(coordinator),
+            "solar_forecast": build_solar_forecast_snapshot(coordinator),
             "solar_damping": get_solar_damping_payload(coordinator),
             "what_if_defaults": get_what_if_defaults(coordinator),
             "annual_state": get_annual_state(coordinator),

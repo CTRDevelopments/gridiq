@@ -169,6 +169,8 @@ def _default_data() -> dict[str, Any]:
             "last_import_kw": 0.0,
             "daily_peaks_kw": {},
         },
+        # Cached async solar forecast data (e.g. HA Core forecast_solar.get_forecast)
+        "solar_forecast_cache": {},
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
         "commissioning_scorecard": {},
         # Passive battery usable capacity & round-trip efficiency learner state
@@ -286,6 +288,8 @@ class GridIQStorage:
                 "last_import_kw": 0.0,
                 "daily_peaks_kw": {},
             }
+        if not isinstance(defaults.get("solar_forecast_cache"), dict):
+            defaults["solar_forecast_cache"] = {}
         if not isinstance(defaults.get("commissioning_scorecard"), dict):
             defaults["commissioning_scorecard"] = {}
 

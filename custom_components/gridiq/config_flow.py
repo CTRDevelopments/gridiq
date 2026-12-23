@@ -36,6 +36,7 @@ from .adapters.tariffs import (
     get_pairing,
     get_pairing_select_options,
 )
+from .adapters.solar import discover_solar_entities, get_solar_select_options
 from .adapters.tariffs.eu_spot_adapter import discover_eu_spot_entities
 from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
 from .currency import get_currency_select_options
@@ -51,6 +52,16 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    SOLAR_BACKEND_SOLCAST,
+    SOLAR_BACKEND_OPEN_METEO,
+    SOLAR_BACKEND_GENERIC,
+    SOLAR_BACKEND_FORECAST_SOLAR,
+    DEFAULT_SOLAR_FORECAST_BACKEND,
+    DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H,
+    CONF_SOLAR_FORECAST_ENTITIES,
+    CONF_SOLAR_FORECAST_BACKEND,
+    CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
+    CONF_FORECAST_SOLAR_ENTRY_IDS,
     DEFAULT_ENABLE_CAPACITY_TARIFF,
     DEFAULT_CAPACITY_WINDOW_MIN,
     DEFAULT_CAPACITY_TOP_N_PEAKS,
@@ -1530,51 +1541,113 @@ def _tariffs_schema(
             }
         )
 
-    schema.update(
-        {
-            # Solar Forecasts & Polling
-            vol.Optional(
-                CONF_SOLCAST_TODAY,
-                description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
-            ): _entity_sel("sensor"),
-            vol.Optional(
-                CONF_SOLCAST_TOMORROW,
-                description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
-            ): _entity_sel("sensor"),
-            vol.Optional(
-                CONF_SOLCAST_POLL_INTERVAL,
-                default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
-            ): selector.SelectSelector(
+    solar_backend = str(
+        defaults.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND
+    ).strip().lower()
+    schema[
+        vol.Optional(
+            CONF_SOLAR_FORECAST_BACKEND,
+            default=solar_backend,
+        )
+    ] = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=get_solar_select_options(),
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+    if solar_backend == SOLAR_BACKEND_SOLCAST:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_SOLCAST_TODAY,
+                    description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
+                ): _entity_sel("sensor"),
+                vol.Optional(
+                    CONF_SOLCAST_TOMORROW,
+                    description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
+                ): _entity_sel("sensor"),
+                vol.Optional(
+                    CONF_SOLCAST_POLL_INTERVAL,
+                    default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {
+                                "value": SOLCAST_POLL_DISABLED,
+                                "label": "Disabled (Use Solcast Auto-Update)",
+                            },
+                            {
+                                "value": SOLCAST_POLL_30M,
+                                "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
+                            },
+                            {
+                                "value": SOLCAST_POLL_HOURLY_30,
+                                "label": "Hourly at :30 (24 calls/day)",
+                            },
+                            {
+                                "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
+                                "label": "Hourly at :30 (Daylight Only)",
+                            },
+                            {
+                                "value": SOLCAST_POLL_2H_DAYLIGHT,
+                                "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
+                            },
+                            {
+                                "value": SOLCAST_POLL_4H_DAYLIGHT,
+                                "label": "Every 4 Hours at :30 (Daylight Only)",
+                            },
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+    elif solar_backend == SOLAR_BACKEND_FORECAST_SOLAR:
+        fs_opts: list[dict[str, str]] = []
+        if hass is not None and hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_entries"):
+            try:
+                for ent in hass.config_entries.async_entries("forecast_solar"):
+                    if getattr(ent, "disabled_by", None):
+                        continue
+                    fs_opts.append({"value": str(ent.entry_id), "label": str(getattr(ent, "title", None) or ent.entry_id)})
+            except Exception:  # noqa: BLE001
+                pass
+        if fs_opts:
+            schema[
+                vol.Optional(
+                    CONF_FORECAST_SOLAR_ENTRY_IDS,
+                    default=list(defaults.get(CONF_FORECAST_SOLAR_ENTRY_IDS) or []),
+                )
+            ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
-                    options=[
-                        {
-                            "value": SOLCAST_POLL_DISABLED,
-                            "label": "Disabled (Use Solcast Auto-Update)",
-                        },
-                        {
-                            "value": SOLCAST_POLL_30M,
-                            "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
-                        },
-                        {
-                            "value": SOLCAST_POLL_HOURLY_30,
-                            "label": "Hourly at :30 (24 calls/day)",
-                        },
-                        {
-                            "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
-                            "label": "Hourly at :30 (Daylight Only)",
-                        },
-                        {
-                            "value": SOLCAST_POLL_2H_DAYLIGHT,
-                            "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
-                        },
-                        {
-                            "value": SOLCAST_POLL_4H_DAYLIGHT,
-                            "label": "Every 4 Hours at :30 (Daylight Only)",
-                        },
-                    ],
+                    options=fs_opts,
+                    multiple=True,
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
-            ),
+            )
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_SOLAR_FORECAST_ENTITIES,
+                    default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
+                ): _entity_sel("sensor", multiple=True),
+                vol.Optional(
+                    CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
+                    default=bool(defaults.get(CONF_FORECAST_SOLAR_SHIFT_BACK_1H, DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H)),
+                ): selector.BooleanSelector(),
+            }
+        )
+    else:
+        schema[
+            vol.Optional(
+                CONF_SOLAR_FORECAST_ENTITIES,
+                default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
+            )
+        ] = _entity_sel("sensor", multiple=True)
+
+    schema.update(
+        {
             # Optional Active-Account Rate Sensors (e.g. BottlecapDave for Loyal/Fixed rates)
             vol.Optional(
                 CONF_IMPORT_RATE_SENSOR,
@@ -2639,6 +2712,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """Step 3: UK tariff region/catalog, active account rate sensors, solar & smart slots."""
         if user_input is not None:
             prev_market = str(self._data.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+            prev_solar = str(self._data.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND).strip().lower()
             prev_axle = bool(self._data.get(CONF_ENABLE_AXLE_VPP, False))
             prev_notify = bool(
                 self._data.get(
@@ -2661,6 +2735,22 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     clean[CONF_TARIFF_REGION] = resolved
             self._data.update(clean)
 
+            new_solar = str(self._data.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND).strip().lower()
+            if new_solar != prev_solar:
+                for k, v in discover_solar_entities(self.hass, new_solar).items():
+                    if not self._data.get(k):
+                        self._data[k] = v
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
+                    description_placeholders={
+                        "octopus_hint": (
+                            "Switched solar forecast provider to Solcast (recommended — full P10/P50/P90 bands & 2-way shading sync)."
+                            if new_solar == SOLAR_BACKEND_SOLCAST
+                            else f"Switched solar forecast provider ({new_solar}). Note: P10/P90 confidence bands & API dampening write are unavailable on non-Solcast feeds; local 24h shading damping stays active and Clear-Day PV Drop alerts use a stricter ≥55% threshold."
+                        )
+                    },
+                )
             new_market = str(self._data.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
             if new_market != prev_market:
                 if new_market == MARKET_REGION_EU:
@@ -3239,6 +3329,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             rediscover_octo = bool(user_input.get("rediscover_supplier", False))
             prev_market = str(current.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+            prev_solar = str(current.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND).strip().lower()
+            new_solar = str(user_input.get(CONF_SOLAR_FORECAST_BACKEND) or prev_solar).strip().lower()
             new_market = str(user_input.get(CONF_MARKET_REGION) or prev_market).strip().lower()
             prev_postcode = str(current.get(CONF_TARIFF_POSTCODE) or "").strip()
             new_postcode = str(user_input.get(CONF_TARIFF_POSTCODE) or "").strip()
@@ -3301,6 +3393,14 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 self._updated[CONF_FLEX_NOTIFY_TARGETS] = list(
                     user_input.get(CONF_FLEX_NOTIFY_TARGETS) or []
                 )
+            if CONF_SOLAR_FORECAST_ENTITIES in user_input:
+                self._updated[CONF_SOLAR_FORECAST_ENTITIES] = list(
+                    user_input.get(CONF_SOLAR_FORECAST_ENTITIES) or []
+                )
+            if CONF_FORECAST_SOLAR_ENTRY_IDS in user_input:
+                self._updated[CONF_FORECAST_SOLAR_ENTRY_IDS] = list(
+                    user_input.get(CONF_FORECAST_SOLAR_ENTRY_IDS) or []
+                )
 
             if not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
@@ -3315,6 +3415,17 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 )
                 if resolved_dno:
                     self._updated[CONF_TARIFF_REGION] = resolved_dno
+
+            if new_solar != prev_solar:
+                for k, v in discover_solar_entities(self.hass, new_solar).items():
+                    if not self._current_config().get(k):
+                        self._updated[k] = v
+                return self.async_show_form(
+                    step_id="tariffs",
+                    data_schema=_tariffs_schema(
+                        self._current_config(), is_options=True, hass=self.hass
+                    ),
+                )
 
             if new_market != prev_market:
                 if new_market == MARKET_REGION_EU:

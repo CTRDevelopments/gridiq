@@ -752,11 +752,42 @@ export function registerEnergyCard(shared) {
       return { columns: 12, min_columns: 6 };
     }
 
+    _getSolarForecastMeta() {
+      const sf = (this._wsMeta && this._wsMeta.solar_forecast) || null;
+      const feat = (this._wsMeta && this._wsMeta.features) || {};
+      const backend = String((sf && sf.backend) || 'solcast').toLowerCase();
+      const shortLabel = String((sf && sf.short_label) || (backend === 'solcast' ? 'Solcast' : (backend === 'open_meteo' ? 'Open-Meteo' : (backend === 'forecast_solar' ? 'Forecast.Solar' : 'Solar Forecast'))));
+      const caps = (sf && sf.capabilities) || {};
+      const isSolcast = backend === 'solcast';
+      return {
+        backend,
+        shortLabel,
+        displayName: String((sf && sf.display_name) || shortLabel),
+        caveat: String((sf && sf.caveat) || ''),
+        enabled: sf && sf.enabled !== undefined
+          ? Boolean(sf.enabled)
+          : Boolean(feat.solar_forecast !== undefined ? feat.solar_forecast : (feat.solcast !== undefined ? feat.solcast : (this._st('solcast_today') || this._st('solar_damping_status')))),
+        isSolcast,
+        supportsBands: caps.supports_confidence_bands !== undefined
+          ? Boolean(caps.supports_confidence_bands)
+          : Boolean(feat.solar_confidence_bands !== undefined ? feat.solar_confidence_bands : isSolcast),
+        supportsDampWrite: caps.supports_external_dampening_write !== undefined
+          ? Boolean(caps.supports_external_dampening_write)
+          : Boolean(feat.solar_dampening_write !== undefined ? feat.solar_dampening_write : isSolcast),
+        supportsManualPoll: caps.supports_manual_poll !== undefined
+          ? Boolean(caps.supports_manual_poll)
+          : Boolean(feat.solar_manual_poll !== undefined ? feat.solar_manual_poll : isSolcast),
+        todayKwh: sf && sf.today_kwh !== undefined ? Number(sf.today_kwh) : null,
+        tomorrowKwh: sf && sf.tomorrow_kwh !== undefined && sf.tomorrow_kwh !== null ? Number(sf.tomorrow_kwh) : null,
+        remainingTodayKwh: sf && sf.remaining_today_kwh !== undefined ? Number(sf.remaining_today_kwh) : null,
+        expectedToNowKwh: sf && sf.expected_to_now_kwh !== undefined ? Number(sf.expected_to_now_kwh) : null,
+        hourlyRawKwh: sf && Array.isArray(sf.hourly_raw_kwh) ? sf.hourly_raw_kwh : null,
+        outlookDays: sf && Array.isArray(sf.outlook_days) ? sf.outlook_days : [],
+      };
+    }
+
     _isSolcastEnabled() {
-      if (this._wsMeta && this._wsMeta.features && this._wsMeta.features.solcast !== undefined) {
-        return Boolean(this._wsMeta.features.solcast);
-      }
-      return Boolean(this._st('solcast_today') || this._st('solar_damping_status'));
+      return this._getSolarForecastMeta().enabled;
     }
 
     _parseHourlySeries(raw, fallbackVal = 0) {
@@ -3389,13 +3420,23 @@ export function registerEnergyCard(shared) {
 
     _getSolarBreakdown() {
       const pvDaily = this._getPvDailyKwh();
-      const solcastEnabled = this._isSolcastEnabled() && Boolean(this._st('solcast_today'));
-      const forecastToday = solcastEnabled ? Math.max(0, this._num('solcast_today', 0)) : null;
-      const remainingToday = solcastEnabled ? this._getSolarRemainingTodayKwh(pvDaily, forecastToday) : null;
-      const expectedToNow = solcastEnabled ? this._getExpectedSolarToNowKwh(forecastToday, remainingToday) : null;
+      const sfMeta = this._getSolarForecastMeta();
+      const hasSolcastSt = Boolean(this._st('solcast_today'));
+      const useAdapter = !sfMeta.isSolcast && sfMeta.enabled && sfMeta.todayKwh !== null;
+      const solcastEnabled = (sfMeta.isSolcast && sfMeta.enabled && hasSolcastSt) || useAdapter;
+      const forecastToday = useAdapter
+        ? Math.max(0, sfMeta.todayKwh)
+        : (solcastEnabled ? Math.max(0, this._num('solcast_today', 0)) : null);
+      const remainingToday = useAdapter
+        ? Math.max(0, sfMeta.remainingTodayKwh !== null ? sfMeta.remainingTodayKwh : Math.max(0, forecastToday - pvDaily))
+        : (solcastEnabled ? this._getSolarRemainingTodayKwh(pvDaily, forecastToday) : null);
+      const expectedToNow = useAdapter
+        ? Math.max(0, sfMeta.expectedToNowKwh !== null ? sfMeta.expectedToNowKwh : Math.max(0, forecastToday - remainingToday))
+        : (solcastEnabled ? this._getExpectedSolarToNowKwh(forecastToday, remainingToday) : null);
       const varianceKwh = expectedToNow !== null ? pvDaily - expectedToNow : null;
-      const hasTomorrow = solcastEnabled && Boolean(this._st('solcast_tomorrow'));
-      const forecastTomorrow = hasTomorrow ? Math.max(0, this._num('solcast_tomorrow', 0)) : null;
+      const forecastTomorrow = useAdapter
+        ? sfMeta.tomorrowKwh
+        : ((solcastEnabled && Boolean(this._st('solcast_tomorrow'))) ? Math.max(0, this._num('solcast_tomorrow', 0)) : null);
       const peakHourKwh = Math.max(0, ...(this._solarHourlyArr || [0]));
 
       return {
@@ -3407,6 +3448,7 @@ export function registerEnergyCard(shared) {
         varianceKwh,
         forecastTomorrow,
         peakHourKwh,
+        providerLabel: sfMeta.shortLabel,
       };
     }
 
@@ -4689,6 +4731,25 @@ export function registerEnergyCard(shared) {
     // -------------------------------------------------------------------------
     _getSolcastWeekOutlook() {
       if (!this._hass) return null;
+      const sfMeta = this._getSolarForecastMeta();
+      if (!sfMeta.isSolcast) {
+        if (!Array.isArray(sfMeta.outlookDays) || sfMeta.outlookDays.length < 2) return null;
+        const days = sfMeta.outlookDays.map((d) => ({
+          offset: Number(d.offset || 0),
+          label: String(d.label || ''),
+          dateShort: String(d.date_short || ''),
+          kwh: Math.max(0, Number(d.kwh || 0)),
+          p10: d.p10 != null ? Number(d.p10) : null,
+          p90: d.p90 != null ? Number(d.p90) : null,
+        }));
+        const totalWeekKwh = days.reduce((acc, d) => acc + d.kwh, 0);
+        return {
+          days,
+          totalWeekKwh,
+          remainingTodayKwh: sfMeta.remainingTodayKwh,
+          providerLabel: sfMeta.shortLabel,
+        };
+      }
       const baseEid = this._config.entities.solcast_today || 'sensor.solcast_pv_forecast_forecast_today';
       const prefix = baseEid.endsWith('_today')
         ? baseEid.slice(0, -6)
@@ -4820,7 +4881,7 @@ export function registerEnergyCard(shared) {
         <div class="chart-card" style="margin-bottom:14px;">
           <div class="chart-header">
             <div class="chart-title-wrap">
-              <span class="chart-title">7-Day Solcast Generation Outlook (kWh)</span>
+              <span class="chart-title">${this._escHtml(outlook.days.length >= 5 ? '7-Day' : `${outlook.days.length}-Day`)} ${this._escHtml(outlook.providerLabel || this._getSolarForecastMeta().shortLabel)} Generation Outlook (kWh)</span>
               <span class="var-pill var-amber">7-Day: ${totalWeekKwh.toFixed(1)} kWh</span>
               ${remainingTodayKwh !== null ? `<span class="var-pill var-cyan">Remaining Today: ${remainingTodayKwh.toFixed(1)} kWh</span>` : ''}
             </div>
@@ -6578,9 +6639,11 @@ export function registerEnergyCard(shared) {
             <div class="ctrl-box no-mb"><label class="ctrl-label">Off-Peak Charge Mode</label><select class="ctrl-select" data-wi-field="offpeak_charge_mode">
               ${['Gentle (Spread)', 'Just-In-Time (Late Start)', 'Full Rate (Immediate)'].map((o) => `<option value="${o}" ${ov.offpeak_charge_mode === o ? 'selected' : ''}>${o}</option>`).join('')}
             </select></div>
-            <div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><select class="ctrl-select" data-wi-field="solar_forecast_estimate">
-              ${['Auto (Risk-Blended)', 'P10 (Conservative)', 'P50 (Expected)', 'P90 (Optimistic)'].map((o) => `<option value="${o}" ${ov.solar_forecast_estimate === o ? 'selected' : ''}>${o}</option>`).join('')}
-            </select></div>
+            ${this._getSolarForecastMeta().supportsBands
+              ? `<div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><select class="ctrl-select" data-wi-field="solar_forecast_estimate">
+                  ${['Auto (Risk-Blended)', 'P10 (Conservative)', 'P50 (Expected)', 'P90 (Optimistic)'].map((o) => `<option value="${o}" ${ov.solar_forecast_estimate === o ? 'selected' : ''}>${o}</option>`).join('')}
+                </select></div>`
+              : `<div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><div class="ctrl-sub" style="padding:6px 0;">Single expected curve (${this._escHtml(this._getSolarForecastMeta().shortLabel)} — no P10/P90 bands)</div></div>`}
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red">${Number(ov.min_target_soc).toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan">${Number(ov.max_grid_charge_soc).toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${ov.max_grid_charge_soc}" data-wi-field="max_grid_charge_soc" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">High-SoC Dwell Penalty</span><span class="slider-val amber">${Number(ov.high_soc_dwell_penalty) > 0 ? `${Number(ov.high_soc_dwell_penalty).toFixed(2)}p` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${ov.high_soc_dwell_penalty}" data-wi-field="high_soc_dwell_penalty" data-wi-type="float" /></div>
@@ -7010,7 +7073,7 @@ export function registerEnergyCard(shared) {
           const col = this._shadingBarColor(val);
           const gid = `sdBar${h}`;
           barsSvg.push(`<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${col.top}" /><stop offset="100%" stop-color="${col.bot}" stop-opacity="0.82" /></linearGradient></defs>`);
-          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#${gid})"><title>${String(h).padStart(2, '0')}:00 — Transmittance: ${Math.round(val * 100)}% (${val.toFixed(3)}) · Solcast: ${Number(solRaw[h] || 0).toFixed(2)} kW</title></rect>`);
+          barsSvg.push(`<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="3.5" fill="url(#${gid})"><title>${String(h).padStart(2, '0')}:00 — Transmittance: ${Math.round(val * 100)}% (${val.toFixed(3)}) · ${this._escHtml(this._getSolarForecastMeta().shortLabel)}: ${Number(solRaw[h] || 0).toFixed(2)} kW</title></rect>`);
           if (val < 0.995) {
             barsSvg.push(`<text x="${cx.toFixed(1)}" y="${Math.max(padT + 9, y - 4).toFixed(1)}" fill="${col.txt}" font-size="8.5" font-weight="700" text-anchor="middle">${Math.round(val * 100)}%</text>`);
           }
@@ -7037,7 +7100,7 @@ export function registerEnergyCard(shared) {
           </svg>
           <div class="surf-caption">
             <span><span style="color:#26e0c7">■</span> Clear (≥95%) · <span style="color:#ffd54f">■</span> Partial (60–94%) · <span style="color:#ff7043">■</span> Shaded (&lt;60%)</span>
-            <span><span style="color:rgba(255,193,7,0.85)">╌</span> Today Solcast Curve</span>
+            <span><span style="color:rgba(255,193,7,0.85)">╌</span> Today ${this._escHtml(this._getSolarForecastMeta().shortLabel)} Curve</span>
           </div>
         </div>
       `;
@@ -7182,7 +7245,7 @@ export function registerEnergyCard(shared) {
       return `
         <div class="sky-intro">
           <div class="sky-intro-title">3D Horizon &amp; Shading Map (Sun Azimuth × Elevation)</div>
-          <div class="sky-intro-sub">Shows how much of Solcast's forecast reaches your panels at each sun compass angle and height. Dips mark real obstructions (trees, roofs, chimneys) that your array clears as the sun climbs higher in spring and summer.</div>
+          <div class="sky-intro-sub">Shows how much of ${this._escHtml(this._getSolarForecastMeta().shortLabel)}'s forecast reaches your panels at each sun compass angle and height. Dips mark real obstructions (trees, roofs, chimneys) that your array clears as the sun climbs higher in spring and summer.</div>
         </div>
         <div class="surf-wrap" data-sky-surf-drag>
           <svg viewBox="0 0 ${W} ${H}" class="surf-svg sky-surf-svg" aria-label="3D Sky Obstruction Map">
@@ -7322,19 +7385,52 @@ export function registerEnergyCard(shared) {
 
     _renderSolarTab() {
       const { factors, deltas } = this._getDampingTelemetry();
+      const sfMeta = this._getSolarForecastMeta();
+      const provLbl = sfMeta.shortLabel;
       const dampingStatus = this._str('solar_damping_status', 'Ready');
       const completedDays = this._attr('solar_damping_status', 'completed_days', null);
       const lastUpdated = this._attr('solar_damping_status', 'last_updated', null);
-      const dampingWriteOn = this._isOn('damping_write_enable');
+      const dampingWriteOn = sfMeta.supportsDampWrite && this._isOn('damping_write_enable');
       const dampHist = this._num('damping_history', 10);
       const dampScale = this._num('damping_delta_scale', 0.33);
       const solarEst = this._getSolarEstimateSelectMeta();
       const pollKey = (this._wsMeta && this._wsMeta.solcast_poll_interval) || 'disabled';
       const pollLabel = SOLCAST_POLL_LABELS[pollKey] || pollKey;
       const pvDaily = this._getPvDailyKwh();
-      const solcastToday = this._num('solcast_today', 0);
+      const forecastToday = sfMeta.isSolcast
+        ? this._num('solcast_today', 0)
+        : Number(sfMeta.todayKwh || 0);
       const minFactor = Math.min(...factors);
       const minFactorHr = factors.indexOf(minFactor);
+      const tuneBtnLabel = sfMeta.isSolcast ? 'Tune Solcast' : 'Tune Solar Damping';
+
+      const pillHtml = sfMeta.supportsDampWrite
+        ? `<div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'API Write ON' : 'Local Only'}</div>`
+        : `<div class="status-pill pill-cyan"><span class="pill-pulse"></span>Local Damping</div>`;
+
+      const footerLeft = sfMeta.supportsManualPoll
+        ? `<span>Forecast Poll: <strong>${this._escHtml(pollLabel)}</strong></span>`
+        : `<span>Provider: <strong>${this._escHtml(provLbl)} (Auto)</strong></span>`;
+
+      const estimateControlHtml = sfMeta.supportsBands
+        ? `
+              <div class="ctrl-box no-mb" data-tip="Selects which ${this._escHtml(provLbl)} confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
+                <label class="ctrl-label">Solar Forecast Estimate</label>
+                <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
+              </div>`
+        : `
+              <div class="ctrl-box no-mb" style="opacity:0.92;">
+                <div class="ctrl-title" style="font-size:12px;">Single Expected Forecast (P50)</div>
+                <div class="ctrl-sub" style="margin-top:3px;line-height:1.4;">${this._escHtml(provLbl)} does not provide P10/P90 uncertainty bands. Local 24h shading damping stays active, and Clear-Day PV Drop alerts use a stricter ≥55% threshold.</div>
+              </div>`;
+
+      const apiWriteToggleHtml = sfMeta.supportsDampWrite
+        ? `
+              <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
+                <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
+                <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
+              </div>`
+        : '';
 
       return `
         ${this._buildSolcastOutlookSvg()}
@@ -7342,30 +7438,24 @@ export function registerEnergyCard(shared) {
           <div class="live-left">
             <div class="hero-card">
               <div class="hero-top">
-                <div><div class="hero-eyebrow">SOLCAST ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${this._escHtml(dampingStatus)}</div></div>
-                <div class="hero-pills"><div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'API Write ON' : 'Local Only'}</div></div>
+                <div><div class="hero-eyebrow">${this._escHtml(provLbl.toUpperCase())} ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${this._escHtml(dampingStatus)}</div></div>
+                <div class="hero-pills">${pillHtml}</div>
               </div>
-              <div class="hero-footer" style="margin-top:12px;"><span>Forecast Poll: <strong>${this._escHtml(pollLabel)}</strong></span>${completedDays !== null ? `<span>History: <strong>${this._escHtml(completedDays)}d</strong></span>` : ''}</div>
+              <div class="hero-footer" style="margin-top:12px;">${footerLeft}${completedDays !== null ? `<span>History: <strong>${this._escHtml(completedDays)}d</strong></span>` : ''}</div>
             </div>
 
             <div class="stats-grid">
-              <div class="stat-tile"><div class="stat-label">TODAY SOLAR VS FORECAST</div><div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div><div class="stat-sub">Solcast Today: <strong>${solcastToday.toFixed(1)} kWh</strong></div></div>
+              <div class="stat-tile"><div class="stat-label">TODAY SOLAR VS FORECAST</div><div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div><div class="stat-sub">${this._escHtml(provLbl)} Today: <strong>${forecastToday.toFixed(1)} kWh</strong></div></div>
               <div class="stat-tile"><div class="stat-label">PEAK SHADING FACTOR</div><div class="stat-val cyan">${minFactor.toFixed(3)}</div><div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'}</div></div>
             </div>
 
-            <div class="sec-head">Solcast Forecast & Damping Controls</div>
+            <div class="sec-head">${this._escHtml(provLbl)} Forecast &amp; Damping Controls</div>
             <div class="solar-controls-stack">
-              <div class="ctrl-box no-mb" data-tip="Selects which Solcast confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
-                <label class="ctrl-label">Solar Forecast Estimate</label>
-                <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
-              </div>
-              <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
-                <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
-                <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
-              </div>
-              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="Tune Solcast" data-tip="Recalculates 24-hour Solcast damping factors and backfills 3D Sky Map cells from completed PV history immediately.">
+              ${estimateControlHtml}
+              ${apiWriteToggleHtml}
+              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="${this._escHtml(tuneBtnLabel)}" data-tip="Recalculates 24-hour local shading damping factors and backfills 3D Sky Map cells from completed PV history immediately.">
                 <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
-                <span class="act-lbl">Tune Solcast</span>
+                <span class="act-lbl">${this._escHtml(tuneBtnLabel)}</span>
               </button>
               <div class="ctrl-acc ${this._solarAdvOpen ? 'open' : ''}" style="margin-top:2px;">
                 <button type="button" class="ctrl-acc-head" data-sd-adv-toggle aria-expanded="${this._solarAdvOpen ? 'true' : 'false'}">
@@ -7378,8 +7468,8 @@ export function registerEnergyCard(shared) {
                 ${this._solarAdvOpen ? `
                   <div class="ctrl-acc-body">
                     <div class="solar-controls-stack">
-                      <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly Solcast API weights (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
-                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly Solcast API weights each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
+                      <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly shading damping factors (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
+                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly shading damping factors each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
                     </div>
                   </div>
                 ` : ''}
@@ -8739,7 +8829,7 @@ export function registerEnergyCard(shared) {
       const solDeltaShort = solDeltaPct !== null ? `${solDeltaPct >= 0 ? '▲ +' : '▼ '}${solDeltaPct.toFixed(0)}%` : '';
       const solDeltaCls = solDeltaPct === null ? '' : (solDeltaPct >= -5 ? 'good' : 'warn');
       const solPaceCls = solDeltaPct === null ? 'ontrack' : (solDeltaPct >= 5 ? 'ahead' : (solDeltaPct <= -10 ? 'behind' : 'ontrack'));
-      const solPaceTxt = solDeltaPct !== null ? `${solDeltaPct >= 0 ? '▲ +' : '▼ '}${solDeltaPct.toFixed(0)}% vs Solcast` : '';
+      const solPaceTxt = solDeltaPct !== null ? `${solDeltaPct >= 0 ? '▲ +' : '▼ '}${solDeltaPct.toFixed(0)}% vs ${solar.providerLabel || 'Forecast'}` : '';
       const activeFactors = (Array.isArray(solDamp.factors) ? solDamp.factors : []).filter((v) => Number.isFinite(v) && v > 0 && v < 1.5);
       const dampAvg = activeFactors.length ? (activeFactors.reduce((a, b) => a + b, 0) / activeFactors.length) : 1.0;
       const solDetail = solar.forecastTomorrow !== null

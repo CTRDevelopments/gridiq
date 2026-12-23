@@ -384,32 +384,37 @@ def extract_solcast_hourly(
     apply_local_damping: bool = True,
     estimate_mode: str | None = None,
 ) -> list[float]:
-    """Extract 24 hourly PV kWh estimates from Solcast using the selected P10/P50/P90 band."""
+    """Extract 24 hourly PV kWh estimates from the active solar forecast adapter (Solcast / Open-Meteo / Forecast.Solar / Generic)."""
+    from ..adapters.solar import resolve_solar_adapter, select_estimate_band
+
+    adapter = resolve_solar_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
     mode = (
         estimate_mode
         if estimate_mode is not None
         else coordinator.controls.get("solar_forecast_estimate", "P50 (Expected)")
     )
-    est_key = resolve_solcast_estimate_key(mode)
+    day_offset = 1 if conf_key == CONF_SOLCAST_TOMORROW else 0
+    day = adapter.get_day_forecast(coordinator, day_offset=day_offset)
 
-    hourly = [0.0] * 24
-    raw_hourly = coordinator.get_attr(conf_key, "detailedHourly", None)
-    if isinstance(raw_hourly, list) and raw_hourly:
-        for h in range(min(24, len(raw_hourly))):
-            slot = raw_hourly[h]
-            if isinstance(slot, dict):
-                hourly[h] = _read_solcast_slot_value(slot, est_key)
-    else:
-        raw_half = coordinator.get_attr(conf_key, "detailedForecast", None)
-        if isinstance(raw_half, list) and raw_half:
-            for slot in raw_half:
-                if not isinstance(slot, dict):
-                    continue
-                dt_obj = parse_local_naive(slot.get("period_start"))
-                if dt_obj is not None and 0 <= dt_obj.hour < 24:
-                    hourly[dt_obj.hour] += _read_solcast_slot_value(slot, est_key) / 2.0
+    hourly = [
+        round(
+            select_estimate_band(
+                day.hourly_p50_kwh[h],
+                day.hourly_p10_kwh[h] if day.hourly_p10_kwh else None,
+                day.hourly_p90_kwh[h] if day.hourly_p90_kwh else None,
+                mode,
+            ),
+            4,
+        )
+        for h in range(24)
+    ]
 
-    if apply_local_damping and not coordinator.controls.get("damping_write_enable", False):
+    api_write_active = bool(
+        caps.supports_external_dampening_write
+        and coordinator.controls.get("damping_write_enable", False)
+    )
+    if apply_local_damping and not api_write_active:
         factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
         if isinstance(factors, list) and len(factors) == 24:
             hourly = [round(hourly[h] * float(factors[h]), 4) for h in range(24)]
@@ -421,47 +426,40 @@ def extract_solcast_matrix(
     coordinator: GridIQCoordinator,
     estimate_mode: str | None = None,
 ) -> dict[str, float]:
-    """Build an ISO-hour keyed map of PV generation (kW) across Today and Tomorrow."""
+    """Build an ISO-hour keyed map of PV generation (kW) across Today and Tomorrow from the active solar adapter."""
+    from ..adapters.solar import resolve_solar_adapter, select_estimate_band
+
+    adapter = resolve_solar_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
     mode = (
         estimate_mode
         if estimate_mode is not None
         else coordinator.controls.get("solar_forecast_estimate", "P50 (Expected)")
     )
-    est_key = resolve_solcast_estimate_key(mode)
-
     matrix: dict[str, float] = {}
     factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
-    apply_local = not coordinator.controls.get("damping_write_enable", False)
+    apply_local = not (
+        caps.supports_external_dampening_write
+        and coordinator.controls.get("damping_write_enable", False)
+    )
 
-    for conf_key in (CONF_SOLCAST_TODAY, CONF_SOLCAST_TOMORROW):
-        detailed = coordinator.get_attr(conf_key, "detailedForecast", None)
-        if isinstance(detailed, list) and detailed:
-            for slot in detailed:
-                if not isinstance(slot, dict):
-                    continue
-                dt_obj = parse_local_naive(slot.get("period_start"))
-                if dt_obj is None:
-                    continue
-                hr_key = dt_obj.replace(minute=0, second=0, microsecond=0).isoformat()
-                val = _read_solcast_slot_value(slot, est_key) / 2.0
-                if apply_local and len(factors) == 24:
-                    val *= float(factors[dt_obj.hour])
-                matrix[hr_key] = matrix.get(hr_key, 0.0) + val
+    for day_offset in (0, 1):
+        day = adapter.get_day_forecast(coordinator, day_offset=day_offset)
+        try:
+            d_obj = datetime.date.fromisoformat(day.date_str)
+        except ValueError:
             continue
-
-        raw_hourly = coordinator.get_attr(conf_key, "detailedHourly", None)
-        if isinstance(raw_hourly, list) and raw_hourly:
-            for slot in raw_hourly:
-                if not isinstance(slot, dict):
-                    continue
-                dt_obj = parse_local_naive(slot.get("period_start"))
-                if dt_obj is None:
-                    continue
-                hr_key = dt_obj.replace(minute=0, second=0, microsecond=0).isoformat()
-                val = _read_solcast_slot_value(slot, est_key)
-                if apply_local and len(factors) == 24:
-                    val *= float(factors[dt_obj.hour])
-                matrix[hr_key] = val
+        for h in range(24):
+            val = select_estimate_band(
+                day.hourly_p50_kwh[h],
+                day.hourly_p10_kwh[h] if day.hourly_p10_kwh else None,
+                day.hourly_p90_kwh[h] if day.hourly_p90_kwh else None,
+                mode,
+            )
+            if apply_local and len(factors) == 24:
+                val *= float(factors[h])
+            hr_key = datetime.datetime.combine(d_obj, datetime.time(h, 0)).isoformat()
+            matrix[hr_key] = round(val, 4)
 
     return matrix
 

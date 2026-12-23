@@ -338,6 +338,7 @@ def get_solar_damping_payload(
         "factors": factors,
         "deltas": deltas,
         "solcast_raw": [round(float(v), 2) for v in solcast_raw],
+        "provider_id": str(getattr(coordinator, "solar_adapter", None).adapter_id if getattr(coordinator, "solar_adapter", None) else "solcast"),
         "solcast_damped": [round(float(v), 2) for v in solcast_damped],
         "daylight_start": daylight_start,
         "daylight_end": daylight_end,
@@ -572,8 +573,13 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
     coordinator.storage.data["solar_damping_factors"] = new_factors
 
     status = "Updated" if changed else "Insufficient History"
+    from ..adapters.solar import resolve_solar_adapter
+
+    _sol_adapter = resolve_solar_adapter(coordinator.config)
+    _sol_caps = _sol_adapter.effective_capabilities(coordinator.config)
     if (
         changed
+        and _sol_caps.supports_external_dampening_write
         and controls.get("damping_write_enable", False)
         and coordinator.hass.services.has_service("solcast_solar", "set_dampening")
     ):
