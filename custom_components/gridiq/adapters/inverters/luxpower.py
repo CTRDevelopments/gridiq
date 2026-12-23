@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -221,6 +222,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
             requires_keepalive_refresh=False,
             min_soc_step_pct=1,
             max_writable_reserve_soc=95,
+            supports_pv_curtailment=bool(config.get(CONF_EXPORT_LIMIT_ENTITY)),
             supports_battery_temp=bool(config.get(CONF_BATTERY_TEMP)),
             supports_bms_power_limits=bool(
                 config.get(CONF_BMS_CHARGE_LIMIT_ENTITY)

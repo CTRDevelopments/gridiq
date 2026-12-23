@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -527,6 +528,23 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         )
         if setpoint_eid:
             discovered[CONF_GX_GRID_SETPOINT_ENTITY] = setpoint_eid
+
+        feed_in_eid = match_best_entity(
+            candidates,
+            domain=("number", "switch"),
+            include_any=(
+                "max_feed_in",
+                "maximum_system_grid_feed_in",
+                "grid_feed_in_limit",
+                "excess_solar_feed_in",
+                "feed_in_excess",
+                "dc_coupled_pv_feed_in",
+            ),
+            prefer=("max_feed_in", "maximum_system_grid_feed_in", "excess_solar_feed_in"),
+            exclude=("setpoint", "battery", "soc", *_EV_EXCLUDE),
+        )
+        if feed_in_eid:
+            discovered[CONF_EXPORT_LIMIT_ENTITY] = feed_in_eid
 
         min_soc_eid = match_best_entity(
             candidates,

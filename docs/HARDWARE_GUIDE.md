@@ -231,6 +231,17 @@ GridIQ separates three physically distinct electrical limits in a 100% brand-agn
 
 ---
 
+### 5.1 Opt-In Zero-Export PV Curtailment & Negative Export Handling
+When export prices drop below your configured **PV Curtailment Threshold** (default **`0.0 p/kWh`**, strictly negative export only), GridIQ runs a 3-stage protection cascade and logs every transition in the **24h Decision Timeline**:
+1. **Overnight Solar Headroom & Chronological Dynamic Reserve Floor:** `overnight_planner.py` leaves midday battery headroom (`max(strat_a, strat_b)`) while `dispatcher.py`'s chronological backward runway walk protects pre-solar morning demand without over-crediting spilled afternoon solar.
+2. **Taper-Aware Tier 1.5 Smart Loads Soak-Up (`smart_loads.py`):** Uses live BMS Charge Current Limit (`bms_max_charge_kw`) + GridIQ's learned 7×6 `(SoC × Temp)` charge-taper curve to switch dump loads (e.g. Eddi / immersion / hot tub) ON as soon as solar surplus exceeds real-time battery absorption, live grid spill occurs, or forecast overflow exceeds empty pack capacity — with a closed-loop anti-oscillation guard during active curtailment.
+3. **Transition-Only Zero-Export PV Curtailment (Opt-In, `OFF` by default):**
+   * **Victron Modbus TCP:** Writes ESS Reg `2706 = 0` (0 W feed-in limit), `2707 = 0` (block excess DC-coupled PV), and `2708 = 1` (block excess AC-coupled PV, inverted polarity) on entry, restoring `2706 = -1 (65535)`, `2707 = 1`, `2708 = 0` on exit or `SAFE_PARK`.
+   * **Sunsynk / Deye:** Toggles `solar_sell` OFF on entry and restores your saved baseline on exit.
+   * **Victron GX, GoodWe, SolarEdge, FoxESS, Sigenergy, GivEnergy, LuxPower, SolaX & Generic HA:** Uses optional **`Export Limit / Zero-Export Entity`** (`number` → `0`, `switch`, or `select`), restoring your saved baseline automatically. Writes happen **strictly on state transitions** (at most twice per negative-export block) to protect EEPROM on SolaX/Solis inverters.
+
+---
+
 ## 6. Going Live Checklist (From Read-Only / Shadow Mode)
 
 1. **Check Telemetry & Polarity First:** Verify live Solar, Grid, Battery, and Home watts on the **Live** tab match your inverter app.

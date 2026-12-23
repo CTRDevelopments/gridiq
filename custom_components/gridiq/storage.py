@@ -35,6 +35,8 @@ def _default_inverter_baseline() -> dict[str, Any]:
         "original_charge_limit": None,
         "original_discharge_limit": None,
         "original_work_mode": None,
+        "original_export_limit": None,
+        "pv_curtailment_active": False,
         "modified_fields": [],
         "user_min_soc_explicit": False,
         "active_control": False,

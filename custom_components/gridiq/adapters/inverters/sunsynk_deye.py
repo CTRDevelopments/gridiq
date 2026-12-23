@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -273,6 +274,7 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
             min_soc_step_pct=1,
             max_writable_reserve_soc=95,
             supports_battery_temp=bool(config.get(CONF_BATTERY_TEMP)),
+            supports_pv_curtailment=bool(config.get(CONF_SUNSYNK_SOLAR_SELL_ENTITY) or config.get(CONF_EXPORT_LIMIT_ENTITY)),
             supports_bms_power_limits=bool(
                 config.get(CONF_BMS_CHARGE_LIMIT_ENTITY)
                 or config.get(CONF_BMS_DISCHARGE_LIMIT_ENTITY)
@@ -946,6 +948,49 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
             applied=False,
             reason_code="unknown_intent",
             decision_summary=f"Unhandled Sunsynk/Deye intent: {intent.intent}",
+        )
+
+
+    def read_export_limit_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> Any:
+        if config.get(CONF_EXPORT_LIMIT_ENTITY):
+            return super().read_export_limit_baseline(hass, config)
+        sell_eid = str(config.get(CONF_SUNSYNK_SOLAR_SELL_ENTITY) or "").strip()
+        if not sell_eid:
+            return None
+        st = hass.states.get(sell_eid)
+        if st is None or str(st.state).strip().lower() in ("unknown", "unavailable", "none", ""):
+            return None
+        return str(st.state).strip().lower() == "on" if sell_eid.startswith("switch.") else str(st.state).strip()
+
+    async def async_set_pv_curtailment(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        enable: bool,
+        *,
+        restore_value: Any = None,
+        reason: str = "",
+    ) -> DispatchOutcome:
+        if config.get(CONF_EXPORT_LIMIT_ENTITY):
+            return await super().async_set_pv_curtailment(
+                hass, config, enable, restore_value=restore_value, reason=reason
+            )
+        sell_eid = str(config.get(CONF_SUNSYNK_SOLAR_SELL_ENTITY) or "").strip()
+        if not sell_eid:
+            return DispatchOutcome(
+                applied=False,
+                reason_code="pv_curtailment_not_configured",
+                decision_summary="Sunsynk/Deye Solar Sell entity not configured.",
+            )
+        tmp_cfg = {**config, CONF_EXPORT_LIMIT_ENTITY: sell_eid}
+        return await super().async_set_pv_curtailment(
+            hass,
+            tmp_cfg,
+            enable,
+            restore_value=(True if restore_value is None else restore_value),
+            reason=reason,
         )
 
 

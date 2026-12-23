@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -282,6 +283,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
             supports_three_phase=True,
             supports_split_grid_sensors=True,
             requires_keepalive_refresh=False,
+            supports_pv_curtailment=bool(config.get(CONF_EXPORT_LIMIT_ENTITY)),
             min_soc_step_pct=1,
             max_writable_reserve_soc=98,
         )

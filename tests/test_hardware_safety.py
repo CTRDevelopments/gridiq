@@ -13968,3 +13968,344 @@ async def test_beta45_hypervolt_discovery_activation_mode_amps_and_octopus_iog_l
     assert "myenergi" in manifest["after_dependencies"]
     assert "hypervolt_charger" in manifest["after_dependencies"]
     assert "data-diag-test-alert" in (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_beta45_chronological_dynamic_floor_timing_and_negative_export_dp_headroom(
+    fake_hass: Any,
+) -> None:
+    """Verify chronological backward runway floor respects solar arrival timing & pack capacity, and DP curtails negative-export overflow at 0p while preferring battery storage."""
+    from custom_components.gridiq.engines.dispatcher import _compute_chronological_dynamic_floor_kwh
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    segs_morning = [(0.0, 3.6), (25.0, 3.0), (0.0, 9.0)]
+    req_06 = _compute_chronological_dynamic_floor_kwh(
+        segs_morning, terminal_floor_kwh=4.0, battery_size_kwh=20.0, discharge_eff=0.90, charge_1way_eff=0.95
+    )
+    assert req_06 == pytest.approx(8.0, abs=0.05)
+
+    segs_solar_start = [(25.0, 3.0), (0.0, 9.0)]
+    req_09 = _compute_chronological_dynamic_floor_kwh(
+        segs_solar_start, terminal_floor_kwh=4.0, battery_size_kwh=20.0, discharge_eff=0.90, charge_1way_eff=0.95
+    )
+    assert req_09 == pytest.approx(4.0, abs=0.05)
+
+    req_small = _compute_chronological_dynamic_floor_kwh(
+        [(0.0, 1.8), (2.0, 0.0), (0.0, 12.0)],
+        terminal_floor_kwh=2.0,
+        battery_size_kwh=10.0,
+        discharge_eff=0.90,
+        charge_1way_eff=0.95,
+    )
+    assert req_small == pytest.approx(10.0, abs=0.05)
+
+    start_dt = datetime.datetime(2026, 6, 15, 0, 0, 0)
+    imp_96 = [7.0 if (i % 48) < 11 else 28.0 for i in range(96)]
+    exp_96 = [-10.0 if 20 <= (i % 48) < 30 else 15.0 for i in range(96)]
+    op_96 = [(i % 48) < 11 for i in range(96)]
+    solar_96 = [4.0 if 20 <= (i % 48) < 30 else 0.0 for i in range(96)]
+    load_96 = [0.25] * 96
+    spec = {
+        "pairing_id": "test_neg_export",
+        "label": "Test Negative Export",
+        "short_label": "NegExp",
+        "supplier": "Test",
+        "region": "H",
+        "import_source": "test",
+        "export_source": "test",
+        "forecast_slots_count": 0,
+        "import_p": imp_96,
+        "export_p": exp_96,
+        "offpeak_mask": op_96,
+        "import_is_dynamic": False,
+        "export_is_dynamic": True,
+        "standing_charge_p": 50.0,
+        "supports_smart_slots": False,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+    }
+    common_kw = dict(
+        start_sim_dt=start_dt,
+        midnight_start_kwh=5.0,
+        live_start_kwh=5.0,
+        battery_capacity_kwh=10.0,
+        floor_kwh=2.0,
+        max_grid_charge_kwh=9.5,
+        max_charge_rate_kw=5.0,
+        max_export_rate_kw=5.0,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=load_96,
+        solar_horizon=solar_96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+    )
+    res_no_curtail = _solve_single_pairing_dp(spec, neg_export_curtail_enabled=False, **common_kw)
+    res_curtail = _solve_single_pairing_dp(spec, neg_export_curtail_enabled=True, neg_export_curtail_threshold_p=0.0, **common_kw)
+    assert res_curtail["curtailed_solar_48h_kwh"] > 10.0
+    assert res_curtail["curtailed_slots_48h"] == 20
+    assert res_curtail["total_48h_net_gbp"] < res_no_curtail["total_48h_net_gbp"]
+
+
+@pytest.mark.asyncio
+async def test_beta45_taper_aware_negative_export_smart_loads_soakup_and_decision_timeline(
+    fake_hass: Any,
+) -> None:
+    """Verify Tier 1.5 Smart Loads use BMS CCL + learned 7x6 taper curve to soak up negative-export solar BEFORE 98% SoC, honor cloud-cover anti-oscillation backoff during curtailment, and log causal LOADS events in Decision Timeline."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        SMART_LOAD_ROLE_DUMP,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    sw_eid = "switch.immersion_heater"
+    fake_hass.states.set(sw_eid, "off")
+    fake_hass.services.on_call = lambda d, s, data: (
+        fake_hass.states.set(data["entity_id"], "on" if s == "turn_on" else "off")
+        if d == "switch" and s in ("turn_on", "turn_off")
+        else None
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Immersion Heater",
+            CONF_SMART_LOAD1_SWITCH: sw_eid,
+            CONF_SMART_LOAD1_POWER_KW: 3.0,
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_DUMP,
+            CONF_SMART_LOAD1_PHASE: "all",
+        },
+    )
+    pa_ok = PhaseAssistState(enabled=False)
+
+    inv_taper = InverterTelemetry(
+        battery_soc_pct=88.0,
+        bms_max_charge_kw=1.5,
+        pv_power_kw=6.0,
+        home_power_kw=0.5,
+        grid_power_kw=-0.1,
+    )
+    res_on = await async_evaluate_smart_loads(
+        coord,
+        inv_taper,
+        pa_ok,
+        current_soc_pct=88.0,
+        import_rate_p=20.0,
+        export_rate_p=-4.0,
+        curtail_threshold_p=0.0,
+        pv_curtailment_active=False,
+        mono_now=1000.0,
+    )
+    assert res_on["dump_count"] == 1
+    assert res_on["battery_max_absorb_kw"] <= 1.5
+    assert fake_hass.states.get(sw_eid).state == "on"
+    tl = coord.storage.data.get("decision_timeline") or []
+    assert any(
+        e.get("category") == "loads"
+        and "Dump Load ON: Immersion Heater" in str(e.get("title"))
+        and "taper" in str(e.get("detail")).lower()
+        for e in tl
+    )
+
+    inv_curtailed_sunny = InverterTelemetry(
+        battery_soc_pct=92.0,
+        bms_max_charge_kw=1.2,
+        pv_power_kw=3.5,
+        home_power_kw=3.5,
+        grid_power_kw=0.05,
+    )
+    res_hold = await async_evaluate_smart_loads(
+        coord,
+        inv_curtailed_sunny,
+        pa_ok,
+        current_soc_pct=92.0,
+        import_rate_p=20.0,
+        export_rate_p=-4.0,
+        curtail_threshold_p=0.0,
+        pv_curtailment_active=True,
+        expected_solar_surplus_kw=5.5,
+        mono_now=1400.0,
+    )
+    assert res_hold["dump_count"] == 1
+    assert fake_hass.states.get(sw_eid).state == "on"
+
+    inv_cloud = InverterTelemetry(
+        battery_soc_pct=92.0,
+        bms_max_charge_kw=1.2,
+        pv_power_kw=1.7,
+        home_power_kw=3.5,
+        grid_power_kw=1.8,
+    )
+    res_off = await async_evaluate_smart_loads(
+        coord,
+        inv_cloud,
+        pa_ok,
+        current_soc_pct=92.0,
+        import_rate_p=20.0,
+        export_rate_p=-4.0,
+        curtail_threshold_p=0.0,
+        pv_curtailment_active=True,
+        expected_solar_surplus_kw=5.5,
+        mono_now=1800.0,
+    )
+    assert res_off["dump_count"] == 0
+    assert fake_hass.states.get(sw_eid).state == "off"
+    tl2 = coord.storage.data.get("decision_timeline") or []
+    assert any(
+        e.get("category") == "loads"
+        and "Dump Load OFF: Immersion Heater" in str(e.get("title"))
+        and "cloud" in str(e.get("detail")).lower()
+        for e in tl2
+    )
+
+
+@pytest.mark.asyncio
+async def test_beta45_zero_export_pv_curtailment_victron_modbus_ha_entity_eeprom_transition_and_timeline(
+    fake_hass: Any,
+) -> None:
+    """Verify transition-only Zero-Export PV Curtailment (Victron Regs 2706/2707/2708 + HA export_limit_entity baseline restore), zero Shadow writes, EEPROM single-write hygiene, and Decision Timeline INVERTER entries."""
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
+        CONF_EXPORT_LIMIT_ENTITY,
+        CONF_GX_SLAVE_ID,
+        CONF_INVERTER_BACKEND,
+        CONF_MODBUS_HUB,
+        CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+        INVERTER_BACKEND_GENERIC,
+        INVERTER_BACKEND_MODBUS,
+        REG_VICTRON_FEED_DC_PV,
+        REG_VICTRON_MAX_FEED_IN,
+        REG_VICTRON_NO_FEED_AC_PV,
+    )
+    from custom_components.gridiq.engines.dispatcher import (
+        async_manage_pv_curtailment,
+        async_restore_inverter_baseline,
+    )
+
+    modbus_writes: list[tuple[int, int]] = []
+    fake_hass.services.on_call = lambda d, s, data: (
+        modbus_writes.append((int(data["address"]), int(data["value"])))
+        if d == "modbus" and s == "write_register"
+        else None
+    )
+    coord_vm = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_MODBUS,
+            CONF_MODBUS_HUB: "victron",
+            CONF_GX_SLAVE_ID: 100,
+            CONF_ENABLE_NEG_EXPORT_CURTAILMENT: True,
+            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P: 0.0,
+        },
+    )
+
+    r_sh = await async_manage_pv_curtailment(
+        coord_vm,
+        export_rate_p=-5.0,
+        curtail_threshold_p=0.0,
+        supports_pv_curtailment=True,
+        shadow_active=True,
+        dispatcher_enabled=True,
+        ess_mode="Auto",
+    )
+    assert r_sh["active"] is False and len(modbus_writes) == 0
+
+    r_en = await async_manage_pv_curtailment(
+        coord_vm,
+        export_rate_p=-5.0,
+        curtail_threshold_p=0.0,
+        supports_pv_curtailment=True,
+        shadow_active=False,
+        dispatcher_enabled=True,
+        ess_mode="Auto",
+    )
+    assert r_en["active"] is True
+    assert (REG_VICTRON_MAX_FEED_IN, 0) in modbus_writes
+    assert (REG_VICTRON_FEED_DC_PV, 0) in modbus_writes
+    assert (REG_VICTRON_NO_FEED_AC_PV, 1) in modbus_writes
+    writes_after_enter = len(modbus_writes)
+
+    r_hold = await async_manage_pv_curtailment(
+        coord_vm,
+        export_rate_p=-4.5,
+        curtail_threshold_p=0.0,
+        supports_pv_curtailment=True,
+        shadow_active=False,
+        dispatcher_enabled=True,
+        ess_mode="Auto",
+    )
+    assert r_hold["active"] is True and len(modbus_writes) == writes_after_enter
+
+    r_clr = await async_manage_pv_curtailment(
+        coord_vm,
+        export_rate_p=12.0,
+        curtail_threshold_p=0.0,
+        supports_pv_curtailment=True,
+        shadow_active=False,
+        dispatcher_enabled=True,
+        ess_mode="Auto",
+    )
+    assert r_clr["active"] is False
+    assert (REG_VICTRON_MAX_FEED_IN, 65535) in modbus_writes
+    assert (REG_VICTRON_FEED_DC_PV, 1) in modbus_writes
+    assert (REG_VICTRON_NO_FEED_AC_PV, 0) in modbus_writes
+
+    tl_vm = coord_vm.storage.data.get("decision_timeline") or []
+    titles_vm = [str(e.get("title") or "") for e in tl_vm if e.get("category") == "inverter"]
+    assert "Zero-Export PV Curtailment Active" in titles_vm
+    assert "Zero-Export PV Curtailment Cleared" in titles_vm
+
+    lim_eid = "number.solax_export_control_user_limit"
+    fake_hass.states.set(lim_eid, "6000", {"min": 0, "max": 10000, "unit_of_measurement": "W"})
+    num_writes: list[float] = []
+    fake_hass.services.on_call = lambda d, s, data: (
+        (
+            num_writes.append(float(data["value"])),
+            fake_hass.states.set(data["entity_id"], str(data["value"]), {"min": 0, "max": 10000, "unit_of_measurement": "W"}),
+        )
+        if d == "number" and s == "set_value"
+        else None
+    )
+    coord_ha = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_EXPORT_LIMIT_ENTITY: lim_eid,
+            CONF_ENABLE_NEG_EXPORT_CURTAILMENT: True,
+            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P: 0.0,
+        },
+    )
+    r_ha_on = await async_manage_pv_curtailment(
+        coord_ha,
+        export_rate_p=-2.0,
+        curtail_threshold_p=0.0,
+        supports_pv_curtailment=True,
+        shadow_active=False,
+        dispatcher_enabled=True,
+        ess_mode="Auto",
+    )
+    assert r_ha_on["active"] is True and num_writes == [0.0]
+    assert coord_ha.storage.get_inverter_baseline()["original_export_limit"] == 6000.0
+
+    await async_restore_inverter_baseline(coord_ha, reason="Stop Test", clear_baseline=True, only_modified=True)
+    assert num_writes == [0.0, 6000.0]
+    assert float(fake_hass.states.get(lim_eid).state) == 6000.0

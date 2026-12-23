@@ -103,6 +103,7 @@ class InverterCapabilities:
     supports_battery_temp: bool = False
     supports_bms_power_limits: bool = False
     supports_battery_preheat: bool = False
+    supports_pv_curtailment: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize capabilities for WebSocket / frontend exposure."""
@@ -401,6 +402,28 @@ class BaseInverterAdapter(ABC):
             applied=False,
             reason_code="battery_preheat_unsupported",
             decision_summary=reason or "Battery preheating is not supported by this inverter adapter.",
+        )
+
+    def read_export_limit_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> Any:
+        """Read current export limit / solar-sell baseline before GridIQ curtails PV export."""
+        return None
+
+    async def async_set_pv_curtailment(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        enable: bool,
+        *,
+        restore_value: Any = None,
+        reason: str = "",
+    ) -> DispatchOutcome:
+        """Enable or disable Zero-Export PV Curtailment (transition-only, EEPROM-safe)."""
+        return DispatchOutcome(
+            applied=False,
+            reason_code="pv_curtailment_unsupported",
+            decision_summary=reason or "Zero-export PV curtailment is not supported by this inverter adapter.",
         )
 
     async def async_restore_battery_preheat(

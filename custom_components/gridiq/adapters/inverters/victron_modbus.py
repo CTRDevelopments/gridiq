@@ -8,6 +8,9 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    REG_VICTRON_NO_FEED_AC_PV,
+    REG_VICTRON_MAX_FEED_IN,
+    REG_VICTRON_FEED_DC_PV,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -69,6 +72,7 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
         grid_setpoint_includes_house_load=True,
         supports_idle_anti_import_buffer=True,
         min_soc_step_pct=5,
+        supports_pv_curtailment=True,
     )
 
     def format_dispatch_display(
@@ -357,4 +361,37 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             applied=False,
             reason_code="unknown_intent",
             decision_summary=f"Unhandled Victron Modbus intent: {intent.intent}",
+        )
+
+    async def async_set_pv_curtailment(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        enable: bool,
+        *,
+        restore_value: Any = None,
+        reason: str = "",
+    ) -> DispatchOutcome:
+        """Toggle Victron ESS Zero-Export via Modbus Regs 2706 (max feed-in), 2707 (DC PV) & 2708 (AC PV, inverted)."""
+        gx_slave = int(config.get(CONF_GX_SLAVE_ID, 100))
+        if enable:
+            ok_lim = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_MAX_FEED_IN, 0)
+            ok_dc = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_FEED_DC_PV, 0)
+            ok_ac = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_NO_FEED_AC_PV, 1)
+            ok = ok_lim or ok_dc or ok_ac
+            return DispatchOutcome(
+                applied=ok,
+                reason_code="pv_curtailment_active" if ok else "pv_curtailment_write_failed",
+                decision_summary=reason or "Victron ESS Zero-Export active (Regs 2706=0, 2707=0, 2708=1).",
+                details={"reg_2706": 0, "reg_2707": 0, "reg_2708": 1},
+            )
+        ok_lim = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_MAX_FEED_IN, 65535)
+        ok_dc = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_FEED_DC_PV, 1)
+        ok_ac = await self._async_write_register(hass, config, gx_slave, REG_VICTRON_NO_FEED_AC_PV, 0)
+        ok = ok_lim or ok_dc or ok_ac
+        return DispatchOutcome(
+            applied=ok,
+            reason_code="pv_curtailment_cleared" if ok else "pv_curtailment_write_failed",
+            decision_summary=reason or "Victron ESS Grid Feed-In restored (Regs 2706=-1, 2707=1, 2708=0).",
+            details={"reg_2706": -1, "reg_2707": 1, "reg_2708": 0},
         )

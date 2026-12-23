@@ -20,6 +20,10 @@ from ..adapters.tariffs.catalog import (
 )
 from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
+    DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
     CONF_BATTERY_SOC,
@@ -752,6 +756,8 @@ def _solve_single_pairing_dp(
     offpeak_charge_mode: str | None = None,
     dc_coupled_solar_clipping: bool = False,
     ac_export_cap_kw: float | None = None,
+    neg_export_curtail_enabled: bool = False,
+    neg_export_curtail_threshold_p: float = 0.0,
 ) -> dict[str, Any]:
     """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -1226,13 +1232,15 @@ def _solve_single_pairing_dp(
                 else:
                     dwell_pen = 0.0
 
-                # DC-Coupled Solar Clipping: excess PV overflowing a full battery cannot cross
-                # the AC inverter / DNO export cap — curtailed kWh above the cap earn 0p/kWh.
-                paid_grid_exp = (
-                    min(grid_exp, eff_clip_cap_kw * slot_hrs)
-                    if clip_solar_enabled
-                    else grid_exp
-                )
+                curtail_here = bool(neg_export_curtail_enabled and p_exp < neg_export_curtail_threshold_p)
+                curtail_tie_pen = 0.0
+                if curtail_here and grid_exp > 0.0:
+                    paid_grid_exp = 0.0
+                    curtail_tie_pen = grid_exp * 0.05
+                elif clip_solar_enabled:
+                    paid_grid_exp = min(grid_exp, eff_clip_cap_kw * slot_hrs)
+                else:
+                    paid_grid_exp = grid_exp
                 if voluntary_chg_grid_kwh > 0.0 and not (
                     is_op or is_intel or is_plunge or is_bal or import_is_dynamic
                 ):
@@ -1247,6 +1255,7 @@ def _solve_single_pairing_dp(
                         + floor_pen
                         + bal_pen
                         + dwell_pen
+                        + curtail_tie_pen
                     )
                 else:
                     dp_cost = (
@@ -1259,6 +1268,7 @@ def _solve_single_pairing_dp(
                         + floor_pen
                         + bal_pen
                         + dwell_pen
+                        + curtail_tie_pen
                     )
 
                 s_norm = new_soc * inv_step
@@ -1425,6 +1435,8 @@ def _solve_single_pairing_dp(
 
     raw_costs_p = [0.0] * 96
     clipped_solar_48h_kwh = 0.0
+    curtailed_solar_48h_kwh = 0.0
+    curtailed_slots_48h = 0
     rows: list[dict[str, Any]] = []
     soc_series: list[list[Any]] = []
     power_series: list[list[Any]] = []
@@ -1652,7 +1664,12 @@ def _solve_single_pairing_dp(
                     grid_imp += (-net) - house_ac_from_batt
 
         paid_grid_exp_fwd = grid_exp
-        if clip_solar_enabled:
+        if neg_export_curtail_enabled and p_exp < neg_export_curtail_threshold_p:
+            curtailed_slots_48h += 1
+            if grid_exp > 0.0:
+                curtailed_solar_48h_kwh += grid_exp
+                paid_grid_exp_fwd = 0.0
+        elif clip_solar_enabled:
             cap_slot_exp = eff_clip_cap_kw * slot_hrs
             if grid_exp > cap_slot_exp:
                 clipped_solar_48h_kwh += grid_exp - cap_slot_exp
@@ -1900,6 +1917,9 @@ def _solve_single_pairing_dp(
         "export_sched": export_sched,
         "clipped_solar_48h_kwh": round(clipped_solar_48h_kwh, 2),
         "dc_coupled_solar_clipping": clip_solar_enabled,
+        "curtailed_solar_48h_kwh": round(curtailed_solar_48h_kwh, 2),
+        "curtailed_slots_48h": curtailed_slots_48h,
+        "neg_export_curtail_enabled": bool(neg_export_curtail_enabled),
     }
 
 
@@ -1949,6 +1969,8 @@ def _execute_multi_tariff_worker(
     offpeak_charge_mode: str | None = None,
     dc_coupled_solar_clipping: bool = False,
     ac_export_cap_kw: float | None = None,
+    neg_export_curtail_enabled: bool = False,
+    neg_export_curtail_threshold_p: float = 0.0,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -2009,6 +2031,8 @@ def _execute_multi_tariff_worker(
             offpeak_charge_mode=offpeak_charge_mode,
             dc_coupled_solar_clipping=dc_coupled_solar_clipping,
             ac_export_cap_kw=ac_export_cap_kw,
+            neg_export_curtail_enabled=neg_export_curtail_enabled,
+            neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2080,6 +2104,8 @@ def _execute_multi_tariff_worker(
                     offpeak_charge_mode=offpeak_charge_mode,
                     dc_coupled_solar_clipping=dc_coupled_solar_clipping,
                     ac_export_cap_kw=ac_export_cap_kw,
+                    neg_export_curtail_enabled=neg_export_curtail_enabled,
+                    neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -2211,6 +2237,18 @@ async def async_run_simulation(
     dc_coupled_solar_clipping = (
         str(coordinator.config.get(CONF_PV_COUPLING, DEFAULT_PV_COUPLING)).strip().lower()
         == PV_COUPLING_DC
+    )
+    neg_export_curtail_enabled = bool(
+        coordinator.config.get(
+            CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
+            DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+        )
+    )
+    neg_export_curtail_threshold_p = float(
+        coordinator.config.get(
+            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+            DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+        )
     )
     batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
     charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
@@ -2519,6 +2557,8 @@ async def async_run_simulation(
         offpeak_charge_mode,
         dc_coupled_solar_clipping,
         physical_export_cap_kw,
+        neg_export_curtail_enabled,
+        neg_export_curtail_threshold_p,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]

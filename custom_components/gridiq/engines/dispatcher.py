@@ -18,6 +18,10 @@ from ..adapters.base import (
 )
 from ..adapters.tariffs.base_tariff import ResolvedTariffRates
 from ..const import (
+    DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_EXPORT_RATE_SENSOR,
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
@@ -59,7 +63,7 @@ from .flexibility import (
     get_active_vpp_yield_event,
     resolve_session_import_cap_kwh,
 )
-from .decision_timeline import record_dispatcher_transition
+from .decision_timeline import record_decision_event, record_dispatcher_transition
 from .ev_engine import is_ev_handshake_active
 from .phase_assist import (
     apply_phase_assist_to_charge_kw,
@@ -84,7 +88,9 @@ from .helpers import (
 from .inverter_adapter import (
     async_execute_inverter_intent,
     async_restore_battery_preheat,
+    async_restore_pv_curtailment,
     async_set_battery_preheat,
+    async_set_pv_curtailment,
     capture_inverter_baseline,
     get_active_inverter_adapter,
     read_charger_telemetry,
@@ -593,11 +599,12 @@ async def async_restore_inverter_baseline(
             "original_charge_limit",
             "original_discharge_limit",
             "original_work_mode",
+            "original_export_limit",
         )
-    )
+    ) or bool(baseline.get("pv_curtailment_active"))
     modified = coordinator.storage.get_modified_inverter_fields()
     if (not has_saved and not baseline.get("active_control")) or (
-        only_modified and not modified
+        only_modified and not modified and not baseline.get("pv_curtailment_active")
     ):
         baseline["active_control"] = False
         if clear_baseline:
@@ -646,6 +653,7 @@ async def async_restore_inverter_baseline(
         min_soc_pct=restore_soc,
     )
     await async_restore_battery_preheat(coordinator, reason=reason)
+    await async_restore_pv_curtailment(coordinator, reason=reason)
     if hasattr(coordinator, "_preheat_runtime"):
         coordinator._preheat_runtime["active"] = False
         coordinator._preheat_runtime["started_at"] = None
@@ -1166,6 +1174,175 @@ async def async_manage_battery_preheat(
     return info
 
 
+def _compute_chronological_dynamic_floor_kwh(
+    segments: list[tuple[float, float]],
+    *,
+    terminal_floor_kwh: float,
+    battery_size_kwh: float,
+    discharge_eff: float,
+    charge_1way_eff: float,
+) -> float:
+    """Walk chronological (pv_kwh, demand_kwh) segments backward so solar timing & pack size are respected."""
+    req_kwh = float(terminal_floor_kwh)
+    cap_kwh = max(req_kwh + 0.1, float(battery_size_kwh))
+    dis_eff = max(0.50, min(1.0, float(discharge_eff)))
+    chg_eff = max(0.50, min(1.0, float(charge_1way_eff)))
+    for seg_pv_kwh, seg_demand_kwh in reversed(segments):
+        net_kwh = float(seg_pv_kwh) - float(seg_demand_kwh)
+        if net_kwh < 0.0:
+            req_kwh = min(cap_kwh, req_kwh + ((-net_kwh) / dis_eff))
+        else:
+            req_kwh = max(terminal_floor_kwh, req_kwh - (net_kwh * chg_eff))
+    return req_kwh
+
+
+def _estimate_neg_export_window_overflow_kwh(
+    *,
+    now: datetime.datetime,
+    slot_idx_now: int,
+    active_rates: ResolvedTariffRates | None,
+    curtail_threshold_p: float,
+    pv_today: list[float],
+    pv_tomorrow: list[float],
+    load_model: dict[str, Any],
+    hass: Any,
+    day_type_cache: dict[datetime.date, str],
+    hp_hourly_load: dict[tuple[datetime.date, int], float],
+    enable_hp_quarantine: bool,
+    current_soc_pct: float,
+    battery_size_kwh: float,
+    charge_grid_6x7: list[list[float]],
+    batt_temp_c: float,
+    max_charge_rate_kw: float,
+    charge_1way_eff: float,
+) -> tuple[float, float]:
+    """Return (forecast_overflow_kwh, current_hour_expected_surplus_kw) across active negative-export block."""
+    today_date = now.date()
+    h_now = now.hour
+    hp_now = hp_hourly_load.get((today_date, h_now), 0.0) if enable_hp_quarantine else 0.0
+    ld_now = predict_hourly_load_kwh(load_model, hass, now, day_type_cache=day_type_cache) + hp_now
+    cur_surplus_kw = max(0.0, float(pv_today[h_now]) - ld_now)
+
+    if active_rates is None or not active_rates.export_p or slot_idx_now >= len(active_rates.export_p):
+        return 0.0, round(cur_surplus_kw, 2)
+    if float(active_rates.export_p[slot_idx_now]) >= curtail_threshold_p:
+        return 0.0, round(cur_surplus_kw, 2)
+
+    sim_soc_kwh = max(0.0, min(battery_size_kwh, (current_soc_pct / 100.0) * battery_size_kwh))
+    overflow_kwh = 0.0
+    base_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    eta_1way = max(0.50, min(1.0, float(charge_1way_eff)))
+
+    for idx in range(slot_idx_now, min(len(active_rates.export_p), slot_idx_now + 24)):
+        if float(active_rates.export_p[idx]) >= curtail_threshold_p:
+            break
+        slot_dt = base_midnight + datetime.timedelta(minutes=30 * idx)
+        h = slot_dt.hour
+        d_key = slot_dt.date()
+        pv_arr = pv_today if d_key == today_date else pv_tomorrow
+        hp_slot = (hp_hourly_load.get((d_key, h), 0.0) if enable_hp_quarantine else 0.0) / 2.0
+        ld_slot = (predict_hourly_load_kwh(load_model, hass, slot_dt, day_type_cache=day_type_cache) / 2.0) + hp_slot
+        pv_slot = float(pv_arr[h]) / 2.0
+        surplus = max(0.0, pv_slot - ld_slot)
+        if surplus <= 0.0:
+            continue
+        soc_pct_sim = (sim_soc_kwh / max(1.0, battery_size_kwh)) * 100.0
+        taper_kw = interpolate_grid_kw(charge_grid_6x7, soc_pct_sim, batt_temp_c, max_charge_rate_kw)
+        max_slot_absorb_dc = min(max(0.0, battery_size_kwh - sim_soc_kwh), taper_kw * 0.5)
+        absorbed_dc = min(surplus * eta_1way, max_slot_absorb_dc)
+        sim_soc_kwh += absorbed_dc
+        overflow_kwh += max(0.0, surplus - (absorbed_dc / eta_1way))
+
+    return round(overflow_kwh, 2), round(cur_surplus_kw, 2)
+
+
+async def async_manage_pv_curtailment(
+    coordinator: GridIQCoordinator,
+    *,
+    export_rate_p: float,
+    curtail_threshold_p: float,
+    supports_pv_curtailment: bool,
+    shadow_active: bool,
+    dispatcher_enabled: bool,
+    ess_mode: str,
+) -> dict[str, Any]:
+    """Transition-only Zero-Export PV Curtailment controller with Decision Timeline logging."""
+    opt_in = bool(
+        coordinator.config.get(
+            CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
+            DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+        )
+    )
+    baseline = coordinator.storage.get_inverter_baseline()
+    currently_active = bool(baseline.get("pv_curtailment_active", False))
+    want_curtail = bool(
+        opt_in
+        and supports_pv_curtailment
+        and (not shadow_active)
+        and dispatcher_enabled
+        and ess_mode == "Auto"
+        and float(export_rate_p) < float(curtail_threshold_p)
+    )
+
+    if want_curtail and not currently_active:
+        reason = (
+            f"Export rate {export_rate_p:.1f}p/kWh < {curtail_threshold_p:.1f}p threshold — "
+            "switched inverter to Zero-Export so solar still powers house, battery & smart loads without paid export."
+        )
+        out = await async_set_pv_curtailment(coordinator, True, reason=reason)
+        if out.applied:
+            await coordinator.storage.async_save()
+            record_decision_event(
+                coordinator,
+                category="inverter",
+                title="Zero-Export PV Curtailment Active",
+                detail=reason,
+                severity="warn",
+                dedupe_key="pv_curtailment",
+                signature="active",
+                telemetry={
+                    "export_rate_p": round(float(export_rate_p), 2),
+                    "threshold_p": round(float(curtail_threshold_p), 2),
+                },
+            )
+            return {"active": True, "enabled": opt_in, "status": "Active (Zero-Export)", "reason": reason}
+        return {"active": False, "enabled": opt_in, "status": f"Failed ({out.reason_code})", "reason": out.decision_summary}
+
+    if (not want_curtail) and currently_active:
+        reason = (
+            f"Export rate recovered to {export_rate_p:.1f}p/kWh (≥ {curtail_threshold_p:.1f}p) — "
+            "restored inverter baseline export limit."
+            if float(export_rate_p) >= float(curtail_threshold_p)
+            else "Zero-export PV curtailment disabled or mode changed — restored inverter baseline export limit."
+        )
+        out = await async_restore_pv_curtailment(coordinator, reason=reason)
+        if out.applied:
+            await coordinator.storage.async_save()
+            record_decision_event(
+                coordinator,
+                category="inverter",
+                title="Zero-Export PV Curtailment Cleared",
+                detail=reason,
+                severity="ok",
+                dedupe_key="pv_curtailment",
+                signature="cleared",
+                telemetry={"export_rate_p": round(float(export_rate_p), 2)},
+            )
+            return {"active": False, "enabled": opt_in, "status": "Standby", "reason": reason}
+        return {"active": currently_active, "enabled": opt_in, "status": "Restore Pending", "reason": out.decision_summary}
+
+    return {
+        "active": currently_active,
+        "enabled": opt_in,
+        "status": (
+            "Active (Zero-Export)"
+            if currently_active
+            else ("Standby" if (opt_in and supports_pv_curtailment) else ("Unsupported" if not supports_pv_curtailment else "Disabled"))
+        ),
+        "reason": "",
+    }
+
+
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     """Evaluate operating mode, unified DP schedule, battery state, EV draw, and phase loads."""
     if getattr(coordinator, "commissioning_active", False):
@@ -1447,28 +1624,85 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
     if not shadow_info["active"]:
         await async_evaluate_tier4_alert(coordinator, pa_state, now=now)
-    # PhaseAssist Tier 1.5 — Smart Sheddable & RTE/Wear-Aware Dump Loads
+    # Opt-In Transition-Only Zero-Export PV Curtailment (evaluated before Smart Loads & Spill Guard)
+    curtail_threshold_p = float(
+        coordinator.config.get(
+            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+            DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+        )
+    )
+    _live_imp_p = float(coordinator.data.get("active_import_rate_gbp") or 0.0) * 100.0
+    _live_exp_p = float(
+        coordinator.data.get("active_export_rate_gbp")
+        if coordinator.data.get("active_export_rate_gbp") is not None
+        else controls.get("flat_export_price", 0.12)
+    ) * 100.0
+    pv_curtail_info = await async_manage_pv_curtailment(
+        coordinator,
+        export_rate_p=_live_exp_p,
+        curtail_threshold_p=curtail_threshold_p,
+        supports_pv_curtailment=bool(caps.supports_pv_curtailment),
+        shadow_active=bool(shadow_info["active"]),
+        dispatcher_enabled=bool(controls.get("dispatcher_enable", True)),
+        ess_mode=ess_mode,
+    )
+
+    # PhaseAssist Tier 1.5 — Smart Sheddable & Taper/RTE-Aware Dump Loads
     if coordinator.smart_loads_enabled:
         from .smart_loads import async_evaluate_smart_loads
 
-        _imp_p = float(coordinator.data.get("active_import_rate_gbp") or 0.0) * 100.0
-        _exp_p = float(
-            coordinator.data.get("active_export_rate_gbp")
-            if coordinator.data.get("active_export_rate_gbp") is not None
-            else controls.get("flat_export_price", 0.12)
-        ) * 100.0
         _free_up = get_active_power_up_event(coordinator, now=now) is not None or (
             bool(coordinator.get_entity_id(CONF_FREE_ENERGY_CALENDAR))
             and coordinator.get_str(CONF_FREE_ENERGY_CALENDAR, "").lower() == "on"
         )
+        _neg_overflow_kwh = 0.0
+        _exp_surplus_kw = 0.0
+        if _live_exp_p < curtail_threshold_p or pv_curtail_info["active"]:
+            _lm_sl = compute_load_model(coordinator, now=now)
+            _dc_sl: dict[datetime.date, str] = {}
+            _pv_t_sl = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+            _pv_n_sl = extract_solcast_hourly(coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True)
+            if sum(_pv_n_sl) == 0.0:
+                _pv_n_sl = list(_pv_t_sl)
+            _hp_sl: dict[tuple[datetime.date, int], float] = {}
+            if enable_hp_quarantine:
+                for _r in coordinator.data.get("predicted_hp_attrs", {}).get("hourly_data", []):
+                    _dt_r = parse_local_naive(_r.get("datetime"))
+                    if _dt_r:
+                        _hp_sl[(_dt_r.date(), _dt_r.hour)] = float(_r.get("elec_demand_kwh", 0.0))
+            _rates_sl = coordinator.data.get("active_tariff_rates")
+            _slot_sl = (now.hour * 2) + (now.minute // 30)
+            _neg_overflow_kwh, _exp_surplus_kw = _estimate_neg_export_window_overflow_kwh(
+                now=now,
+                slot_idx_now=_slot_sl,
+                active_rates=_rates_sl,
+                curtail_threshold_p=curtail_threshold_p,
+                pv_today=_pv_t_sl,
+                pv_tomorrow=_pv_n_sl,
+                load_model=_lm_sl,
+                hass=coordinator.hass,
+                day_type_cache=_dc_sl,
+                hp_hourly_load=_hp_sl,
+                enable_hp_quarantine=enable_hp_quarantine,
+                current_soc_pct=current_soc_pct,
+                battery_size_kwh=battery_size_kwh,
+                charge_grid_6x7=charge_grid_6x7,
+                batt_temp_c=batt_temp_c,
+                max_charge_rate_kw=max_charge_rate_kw,
+                charge_1way_eff=math.sqrt(max(0.50, min(1.0, battery_dc_rte))),
+            )
         await async_evaluate_smart_loads(
             coordinator,
             inv_tel,
             pa_state,
             current_soc_pct=current_soc_pct,
-            import_rate_p=_imp_p,
-            export_rate_p=_exp_p,
+            import_rate_p=_live_imp_p,
+            export_rate_p=_live_exp_p,
             free_energy_active=_free_up,
+            curtail_threshold_p=curtail_threshold_p,
+            pv_curtailment_active=bool(pv_curtail_info["active"]),
+            neg_export_forecast_overflow_kwh=_neg_overflow_kwh,
+            expected_solar_surplus_kw=_exp_surplus_kw,
             shadow_active=bool(shadow_info["active"]),
             dispatcher_enabled=bool(controls.get("dispatcher_enable", True)),
         )
@@ -2807,6 +3041,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     total_remaining_demand_kwh = 0.0
     total_remaining_pv_kwh = 0.0
     total_remaining_hp_load = 0.0
+    runway_segments: list[tuple[float, float]] = []
     hours_to_recharge = max(0.1, (horizon_dt - now).total_seconds() / 3600.0)
 
     cursor_dt = now
@@ -2825,16 +3060,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             res_hr_kwh = predict_hourly_load_kwh(
                 load_model, coordinator.hass, cursor_dt, day_type_cache=load_day_cache
             )
-            total_remaining_demand_kwh += (res_hr_kwh + hp_kwh) * fraction
-            total_remaining_pv_kwh += pv_arr[h] * fraction
+            seg_dem = (res_hr_kwh + hp_kwh) * fraction
+            seg_pv = float(pv_arr[h]) * fraction
+            total_remaining_demand_kwh += seg_dem
+            total_remaining_pv_kwh += seg_pv
+            runway_segments.append((seg_pv, seg_dem))
         cursor_dt = seg_end
 
-    # Credited solar already reflects the selected Solcast P10/P50/P90 band and local shading damping
     credited_solar_kwh = total_remaining_pv_kwh
-    unserved_demand_kwh = max(0.0, total_remaining_demand_kwh - credited_solar_kwh)
-    battery_energy_required_kwh = unserved_demand_kwh / battery_efficiency
-
-    dynamic_floor_kwh = terminal_floor_kwh + battery_energy_required_kwh
+    eta_pv_1way = math.sqrt(max(0.50, min(1.0, battery_dc_rte)))
+    dynamic_floor_kwh = _compute_chronological_dynamic_floor_kwh(
+        runway_segments,
+        terminal_floor_kwh=terminal_floor_kwh,
+        battery_size_kwh=battery_size_kwh,
+        discharge_eff=battery_efficiency,
+        charge_1way_eff=eta_pv_1way,
+    )
     dynamic_floor_pct = min(
         95.0, max(terminal_floor_pct, (dynamic_floor_kwh / battery_size_kwh) * 100.0)
     )
@@ -2980,15 +3221,42 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     pv_now_kw = max(float(raw_pv_today[current_hour]), max(0.0, float(inv_tel.pv_power_kw)))
     load_now_kw = predict_hourly_load_kwh(load_model, coordinator.hass, now, day_type_cache=load_day_cache)
 
+    is_neg_export_now = current_slot_export_p < curtail_threshold_p
     if current_soc_pct >= 98.0 and pv_now_kw > load_now_kw and max_export_rate_kw > 0.0:
-        solar_excess_kw = min(pv_now_kw - load_now_kw, max_export_rate_kw)
-        if solar_excess_kw > idle_buffer_kw:
-            target_export_kw = min(max(target_export_kw, solar_excess_kw), max_export_rate_kw)
+        if is_neg_export_now:
+            target_export_kw = 0.0
             is_idle_anti_import_state = False
-            debug_status = "Spill Guard (Exporting PV Surplus)"
-            decision_summary = (
-                f"On-Grid, battery full ({current_soc_pct:.1f}%) — exporting {target_export_kw:.1f} kW PV surplus."
-            )
+            if pv_curtail_info["active"]:
+                debug_status = f"Zero-Export PV Curtailment ({current_slot_export_p:.1f}p)"
+                decision_summary = (
+                    f"On-Grid, Zero-Export PV Curtailment active ({current_slot_export_p:.1f}p/kWh < "
+                    f"{curtail_threshold_p:.1f}p) — solar supplying house & loads without paid export."
+                )
+            else:
+                debug_status = f"Negative Export — Spill Guard Suppressed ({current_slot_export_p:.1f}p)"
+                decision_summary = (
+                    f"On-Grid, battery full ({current_soc_pct:.1f}%) — suppressed Spill Guard during "
+                    f"negative export ({current_slot_export_p:.1f}p/kWh)."
+                )
+                record_decision_event(
+                    coordinator,
+                    category="inverter",
+                    title="Negative Export — Spill Guard Suppressed",
+                    detail=decision_summary,
+                    severity="warn",
+                    dedupe_key="neg_export_spill_guard",
+                    signature="suppressed",
+                    telemetry={"export_rate_p": round(current_slot_export_p, 2)},
+                )
+        else:
+            solar_excess_kw = min(pv_now_kw - load_now_kw, max_export_rate_kw)
+            if solar_excess_kw > idle_buffer_kw:
+                target_export_kw = min(max(target_export_kw, solar_excess_kw), max_export_rate_kw)
+                is_idle_anti_import_state = False
+                debug_status = "Spill Guard (Exporting PV Surplus)"
+                decision_summary = (
+                    f"On-Grid, battery full ({current_soc_pct:.1f}%) — exporting {target_export_kw:.1f} kW PV surplus."
+                )
 
     if current_soc_pct <= hw_min_soc_pct:
         target_export_kw = 0.0
@@ -3158,6 +3426,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         "battery_temp_measured": batt_temp_measured,
         "battery_preheat_active": bool(preheat_info.get("active", False)),
         "battery_preheat_status": str(preheat_info.get("status", "Unsupported")),
+        "pv_curtailment_active": bool(pv_curtail_info.get("active", False)),
+        "pv_curtailment_status": str(pv_curtail_info.get("status", "Disabled")),
+        "neg_export_curtail_threshold_p": round(curtail_threshold_p, 2),
         "phase_assist_enabled": pa_state.enabled,
         "phase_assist_tier": pa_state.active_tier,
         "phase_assist_status": pa_state.status,

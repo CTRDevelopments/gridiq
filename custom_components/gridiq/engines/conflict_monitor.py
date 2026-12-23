@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_call_later, async_track_state_chan
 from homeassistant.util import dt as dt_util
 
 from ..const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_EV_ACTIVATION_MODE_ENTITY,
@@ -149,6 +150,7 @@ _WATCH_SPECS: tuple[tuple[str, str, str, str, float, float, str], ...] = (
     (CONF_DISCHARGE_POWER_LIMIT_ENTITY, "inverter", "Discharge Power Limit", "number", 75.0, 35.0, ""),
     (CONF_FORCE_CHARGE_SWITCH_ENTITY, "inverter", "Force Charge Switch", "bool", 0.0, 30.0, ""),
     (CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "inverter", "Force Discharge Switch", "bool", 0.0, 30.0, ""),
+    (CONF_EXPORT_LIMIT_ENTITY, "inverter", "Export Limit / Zero-Export", "text", 0.0, 30.0, ""),
     # EV Charger
     (CONF_EV_CHARGE_SWITCH_ENTITY, "ev", "EV Charge Switch", "bool", 0.0, 25.0, ""),
     (CONF_EV_CURRENT_LIMIT_ENTITY, "ev", "EV Current Limit", "number", 0.6, 25.0, "A"),

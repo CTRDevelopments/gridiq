@@ -73,7 +73,11 @@ from ..const import (
     SMART_LOAD_SHED_CLEAR_RATIO,
     SMART_LOAD_SHED_RESTORE_COOLDOWN_S,
 )
-from .battery_learner import get_effective_battery_params
+from .battery_learner import (
+    get_battery_temp_c,
+    get_effective_battery_params,
+    get_effective_charge_kw,
+)
 from .decision_timeline import record_decision_event
 from .phase_assist import PhaseAssistState
 
@@ -350,6 +354,10 @@ async def async_evaluate_smart_loads(
     import_rate_p: float,
     export_rate_p: float,
     free_energy_active: bool = False,
+    curtail_threshold_p: float = 0.0,
+    pv_curtailment_active: bool = False,
+    neg_export_forecast_overflow_kwh: float = 0.0,
+    expected_solar_surplus_kw: float = 0.0,
     shadow_active: bool = False,
     dispatcher_enabled: bool = True,
     mono_now: float | None = None,
@@ -395,16 +403,48 @@ async def async_evaluate_smart_loads(
                 if l_kw >= pt_lim * SMART_LOAD_SHED_CLEAR_RATIO:
                     unsafe_restore_phases.add(ph)
 
-    # 2. Evaluate opportunistic dump opportunity using live PV & RTE/wear-aware economics
+    # 2. Evaluate opportunistic dump opportunity using live PV, battery charge taper & RTE/wear economics
     max_export_kw = max(0.0, float(coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)))
     pv_kw = max(0.0, float(inv_tel.pv_power_kw))
     home_kw = max(0.0, float(inv_tel.home_power_kw))
     net_pv_surplus_kw = max(0.0, pv_kw - home_kw)
+    live_export_kw = max(0.0, -float(inv_tel.grid_power_kw))
+    live_import_kw = max(0.0, float(inv_tel.grid_power_kw))
+
+    batt_temp_c, _ = get_battery_temp_c(coordinator)
+    curve_absorb_kw = max(0.0, float(get_effective_charge_kw(coordinator, current_soc_pct, batt_temp_c)))
+    if inv_tel.bms_max_charge_kw is not None and float(inv_tel.bms_max_charge_kw) >= 0.0:
+        max_absorb_kw = min(curve_absorb_kw, float(inv_tel.bms_max_charge_kw))
+    else:
+        max_absorb_kw = curve_absorb_kw
+
+    cloud_backoff = bool(pv_curtailment_active and live_import_kw > 0.25)
+    if cloud_backoff:
+        effective_surplus_kw = 0.0
+    elif pv_curtailment_active:
+        effective_surplus_kw = max(net_pv_surplus_kw, max(0.0, float(expected_solar_surplus_kw)))
+    else:
+        effective_surplus_kw = net_pv_surplus_kw
 
     is_plunge = float(import_rate_p) <= 0.0
+    is_neg_export = float(export_rate_p) < float(curtail_threshold_p)
+    is_neg_export_taper_spill = bool(
+        is_neg_export
+        and (not cloud_backoff)
+        and (effective_surplus_kw > (max_absorb_kw + SMART_LOAD_CLIPPED_MARGIN_KW))
+    )
+    is_neg_export_live_spill = bool(
+        is_neg_export and (not cloud_backoff) and (live_export_kw > SMART_LOAD_CLIPPED_MARGIN_KW)
+    )
+    is_neg_export_forecast_overflow = bool(
+        is_neg_export
+        and (not cloud_backoff)
+        and float(neg_export_forecast_overflow_kwh) > 0.5
+        and effective_surplus_kw > 0.25
+    )
     is_clipped_solar = bool(
         current_soc_pct >= 98.0
-        and net_pv_surplus_kw > (max_export_kw + SMART_LOAD_CLIPPED_MARGIN_KW)
+        and effective_surplus_kw > (max_export_kw + SMART_LOAD_CLIPPED_MARGIN_KW)
     )
     is_econ_solar = bool(
         current_soc_pct >= 98.0
@@ -416,9 +456,23 @@ async def async_evaluate_smart_loads(
         dump_trigger_reason = f"Negative/plunge import price ({import_rate_p:.1f}p/kWh)"
     elif free_energy_active:
         dump_trigger_reason = "Active Free Energy / Power Up session"
+    elif is_neg_export_taper_spill:
+        dump_trigger_reason = (
+            f"Negative export ({export_rate_p:.1f}p/kWh) & battery charge taper "
+            f"(max absorb {max_absorb_kw:.1f} kW vs {effective_surplus_kw:.1f} kW PV surplus)"
+        )
+    elif is_neg_export_live_spill:
+        dump_trigger_reason = (
+            f"Negative export ({export_rate_p:.1f}p/kWh) — soaking {live_export_kw:.1f} kW live grid spill"
+        )
+    elif is_neg_export_forecast_overflow:
+        dump_trigger_reason = (
+            f"Negative export ({export_rate_p:.1f}p/kWh) — pre-soaking "
+            f"+{float(neg_export_forecast_overflow_kwh):.1f} kWh forecast solar overflow"
+        )
     elif is_clipped_solar:
         dump_trigger_reason = (
-            f"Clipped solar ({net_pv_surplus_kw:.1f} kW surplus > {max_export_kw:.1f} kW export cap)"
+            f"Clipped solar ({effective_surplus_kw:.1f} kW surplus > {max_export_kw:.1f} kW export cap)"
         )
     elif is_econ_solar:
         dump_trigger_reason = (
@@ -426,12 +480,16 @@ async def async_evaluate_smart_loads(
             f"{econ['dump_breakeven_export_p']:.1f}p stored replacement cost)"
         )
 
-    # Track remaining solar surplus budget when dumping unclipped/clipped solar
-    avail_solar_dump_kw = (
-        max(0.0, net_pv_surplus_kw - max_export_kw)
-        if is_clipped_solar and not is_econ_solar
-        else net_pv_surplus_kw
-    )
+    if is_neg_export_taper_spill or is_neg_export_live_spill:
+        avail_solar_dump_kw = max(
+            live_export_kw,
+            max(0.0, effective_surplus_kw - max_absorb_kw),
+            effective_surplus_kw if current_soc_pct >= 98.0 else 0.0,
+        )
+    elif is_clipped_solar and not is_econ_solar:
+        avail_solar_dump_kw = max(0.0, effective_surplus_kw - max_export_kw)
+    else:
+        avail_solar_dump_kw = effective_surplus_kw
 
     shed_count = 0
     dump_count = 0
@@ -579,7 +637,16 @@ async def async_evaluate_smart_loads(
                                 rt["owned_dump"].pop(slot.slot_id, None)
                                 rt["last_toggle_mono"][slot.slot_id] = now_m
                                 state_label = "Idle"
-                                detail_note = f"Turned {slot.name} OFF — dump window ended."
+                                off_cause = (
+                                    f"cloud cover / grid import ({live_import_kw:.1f} kW) during PV curtailment"
+                                    if cloud_backoff
+                                    else (
+                                        f"export rate recovered ({export_rate_p:.1f}p/kWh) or surplus cleared"
+                                        if not is_neg_export
+                                        else "solar surplus fell below load threshold"
+                                    )
+                                )
+                                detail_note = f"Turned {slot.name} OFF — {off_cause}."
                                 record_decision_event(
                                     coordinator,
                                     category="loads",
@@ -635,6 +702,9 @@ async def async_evaluate_smart_loads(
         "dump_mode_reason": dump_trigger_reason,
         "overloaded_phases": sorted(overloaded_phases),
         "loads": load_rows,
+        "battery_max_absorb_kw": round(max_absorb_kw, 2),
+        "pv_curtailment_active": bool(pv_curtailment_active),
+        "neg_export_forecast_overflow_kwh": round(float(neg_export_forecast_overflow_kwh), 2),
         **econ,
     }
     coordinator.data["smart_loads_status"] = overall

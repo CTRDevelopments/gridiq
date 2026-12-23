@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -254,6 +255,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             supports_idle_anti_import_buffer=base.supports_idle_anti_import_buffer,
             min_soc_step_pct=base.min_soc_step_pct,
             max_writable_reserve_soc=base.max_writable_reserve_soc,
+            supports_pv_curtailment=bool(config.get(CONF_EXPORT_LIMIT_ENTITY)),
             supports_battery_temp=base.supports_battery_temp,
             supports_bms_power_limits=base.supports_bms_power_limits,
             supports_battery_preheat=has_heat,

@@ -60,6 +60,7 @@ from ..adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from ..const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
@@ -1779,6 +1780,60 @@ async def async_restore_battery_preheat(
     return await adapter.async_restore_battery_preheat(
         coordinator.hass, coordinator.config, reason=reason
     )
+
+
+async def async_set_pv_curtailment(
+    coordinator: GridIQCoordinator,
+    enable: bool,
+    *,
+    reason: str = "",
+) -> DispatchOutcome:
+    """Enable or disable Zero-Export PV Curtailment via active inverter adapter (transition-only)."""
+    adapter = get_active_inverter_adapter(coordinator)
+    if not adapter.effective_capabilities(coordinator.config).supports_pv_curtailment:
+        return DispatchOutcome(
+            applied=False,
+            reason_code="pv_curtailment_unsupported",
+            decision_summary="Active inverter does not support zero-export PV curtailment.",
+        )
+    baseline = coordinator.storage.get_inverter_baseline()
+    if enable and baseline.get("original_export_limit") is None:
+        orig_val = adapter.read_export_limit_baseline(coordinator.hass, coordinator.config)
+        if orig_val is not None:
+            baseline["original_export_limit"] = orig_val
+    restore_val = baseline.get("original_export_limit")
+    if coordinator.config.get(CONF_EXPORT_LIMIT_ENTITY):
+        monitor = getattr(coordinator, "conflict_monitor", None)
+        if monitor is not None:
+            monitor.clear_adapter_expectations("inverter")
+    outcome = await adapter.async_set_pv_curtailment(
+        coordinator.hass,
+        coordinator.config,
+        bool(enable),
+        restore_value=restore_val,
+        reason=reason,
+    )
+    if outcome.applied:
+        if enable:
+            coordinator.storage.mark_inverter_field_modified("export_limit")
+        baseline["pv_curtailment_active"] = bool(enable)
+    return outcome
+
+
+async def async_restore_pv_curtailment(
+    coordinator: GridIQCoordinator,
+    *,
+    reason: str = "",
+) -> DispatchOutcome:
+    """Restore original export limit if GridIQ previously activated zero-export PV curtailment."""
+    baseline = coordinator.storage.get_inverter_baseline()
+    if not baseline.get("pv_curtailment_active"):
+        return DispatchOutcome(
+            applied=False,
+            reason_code="pv_curtailment_not_active",
+            decision_summary="Zero-export PV curtailment was not active.",
+        )
+    return await async_set_pv_curtailment(coordinator, False, reason=reason)
 
 
 async def async_execute_charger_intent(

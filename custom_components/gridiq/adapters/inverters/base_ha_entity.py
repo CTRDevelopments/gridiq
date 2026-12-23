@@ -8,6 +8,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -55,6 +56,38 @@ CONF_MODE_OPT_HOLD = "mode_opt_hold"
 CONF_MODE_OPT_FORCE_CHARGE = "mode_opt_force_charge"
 CONF_MODE_OPT_FORCE_DISCHARGE = "mode_opt_force_discharge"
 
+_ZERO_EXPORT_INVERTED_TOKENS: tuple[str, ...] = (
+    "zero_export",
+    "zero-export",
+    "curtail",
+    "block_export",
+    "disable_export",
+    "prevent_export",
+    "no_export",
+    "no_feed",
+    "limit_export",
+)
+_ZERO_EXPORT_SELECT_OFF: tuple[str, ...] = (
+    "zero export",
+    "zero_export",
+    "zero export to ct",
+    "zero export to load",
+    "no export",
+    "disabled",
+    "disable",
+    "off",
+)
+_ZERO_EXPORT_SELECT_ON: tuple[str, ...] = (
+    "enabled",
+    "enable",
+    "normal",
+    "unlimited",
+    "feed in",
+    "export",
+    "on",
+)
+
+
 _INTENT_TO_OPT_KEY: dict[InverterIntentType, str] = {
     InverterIntentType.SELF_USE: CONF_MODE_OPT_SELF_USE,
     InverterIntentType.SAFE_PARK: CONF_MODE_OPT_SELF_USE,
@@ -81,6 +114,14 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
 
     # Subclasses (brand presets) can supply default select-option keywords per intent
     default_mode_options: dict[InverterIntentType, tuple[str, ...]] = {}
+
+    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
+        """Enable supports_pv_curtailment dynamically whenever CONF_EXPORT_LIMIT_ENTITY is mapped."""
+        base_caps = super().effective_capabilities(config)
+        if config.get(CONF_EXPORT_LIMIT_ENTITY) and not base_caps.supports_pv_curtailment:
+            from dataclasses import replace
+            return replace(base_caps, supports_pv_curtailment=True)
+        return base_caps
 
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return ordered shared Config Flow keys for an entity-driven inverter."""
@@ -725,4 +766,144 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             applied=False,
             reason_code="unknown_intent",
             decision_summary=f"Unhandled inverter intent: {intent.intent}",
+        )
+
+    def read_export_limit_baseline(
+        self, hass: HomeAssistant, config: dict[str, Any]
+    ) -> Any:
+        """Read current value of mapped export-limit / zero-export entity before curtailing."""
+        eid = str(config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
+        if not eid:
+            return None
+        st = hass.states.get(eid)
+        if st is None:
+            return None
+        raw = str(st.state).strip()
+        if raw.lower() in ("unknown", "unavailable", "none", ""):
+            return None
+        dom = eid.split(".", 1)[0]
+        if dom in ("number", "input_number"):
+            val = read_float(hass, eid)
+            return round(float(val), 2) if val is not None else None
+        if dom in ("switch", "input_boolean"):
+            return raw.lower() == "on"
+        return raw
+
+    async def async_set_pv_curtailment(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        enable: bool,
+        *,
+        restore_value: Any = None,
+        reason: str = "",
+    ) -> DispatchOutcome:
+        """Set or restore zero-export PV curtailment via mapped CONF_EXPORT_LIMIT_ENTITY."""
+        eid = str(config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
+        if not eid:
+            return DispatchOutcome(
+                applied=False,
+                reason_code="pv_curtailment_not_configured",
+                decision_summary="No export limit / zero-export entity configured.",
+            )
+        dom = eid.split(".", 1)[0]
+        low = eid.lower()
+        try:
+            if dom in ("number", "input_number"):
+                st = hass.states.get(eid)
+                attrs = (st.attributes or {}) if st else {}
+                min_v = float(attrs.get("min", 0.0) or 0.0)
+                max_v = float(attrs.get("max", 10000.0) or 10000.0)
+                if enable:
+                    target_val = max(min_v, 0.0)
+                else:
+                    if restore_value is not None:
+                        try:
+                            target_val = max(min_v, min(max_v, float(restore_value)))
+                        except (TypeError, ValueError):
+                            target_val = max_v
+                    else:
+                        target_val = max_v
+                cur = read_float(hass, eid)
+                if cur is not None and abs(cur - target_val) <= 0.5:
+                    return DispatchOutcome(
+                        applied=True,
+                        reason_code="pv_curtailment_active" if enable else "pv_curtailment_cleared",
+                        decision_summary=reason or f"Export limit already {target_val:g} on {eid}.",
+                        details={"changed": False, "entity_id": eid, "value": target_val},
+                    )
+                await hass.services.async_call(
+                    dom, "set_value", {"entity_id": eid, "value": target_val}, blocking=True
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="pv_curtailment_active" if enable else "pv_curtailment_cleared",
+                    decision_summary=reason or f"Set {eid} to {target_val:g}.",
+                    details={"changed": True, "entity_id": eid, "value": target_val},
+                )
+
+            if dom in ("switch", "input_boolean"):
+                inverted = any(tok in low for tok in _ZERO_EXPORT_INVERTED_TOKENS)
+                if enable:
+                    want_on = bool(inverted)
+                else:
+                    want_on = bool(restore_value) if isinstance(restore_value, bool) else (not inverted)
+                svc = "turn_on" if want_on else "turn_off"
+                await hass.services.async_call(dom, svc, {"entity_id": eid}, blocking=True)
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="pv_curtailment_active" if enable else "pv_curtailment_cleared",
+                    decision_summary=reason or f"Set {eid} {'ON' if want_on else 'OFF'}.",
+                    details={"changed": True, "entity_id": eid, "value": want_on},
+                )
+
+            if dom == "select":
+                st = hass.states.get(eid)
+                opts = [str(o) for o in ((st.attributes or {}).get("options") or [])] if st else []
+                chosen = None
+                if not enable and isinstance(restore_value, str) and restore_value.strip():
+                    chosen = next(
+                        (o for o in opts if o.strip().lower() == restore_value.strip().lower()),
+                        restore_value.strip(),
+                    )
+                if chosen is None:
+                    prefs = _ZERO_EXPORT_SELECT_OFF if enable else _ZERO_EXPORT_SELECT_ON
+                    for want in prefs:
+                        m_opt = next((o for o in opts if o.strip().lower() == want), None)
+                        if m_opt is not None:
+                            chosen = m_opt
+                            break
+                    if chosen is None:
+                        for want in prefs:
+                            m_opt = next((o for o in opts if want in o.strip().lower()), None)
+                            if m_opt is not None:
+                                chosen = m_opt
+                                break
+                if not chosen:
+                    return DispatchOutcome(
+                        applied=False,
+                        reason_code="pv_curtailment_option_missing",
+                        decision_summary=f"Could not resolve {'zero-export' if enable else 'restore'} option on {eid}.",
+                    )
+                await hass.services.async_call(
+                    "select", "select_option", {"entity_id": eid, "option": chosen}, blocking=True
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="pv_curtailment_active" if enable else "pv_curtailment_cleared",
+                    decision_summary=reason or f"Set {eid} to '{chosen}'.",
+                    details={"changed": True, "entity_id": eid, "value": chosen},
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ PV curtailment write failed on %s: %s", eid, err)
+            return DispatchOutcome(
+                applied=False,
+                reason_code="pv_curtailment_write_failed",
+                decision_summary=f"Failed to {'enable' if enable else 'clear'} PV curtailment on {eid}: {err}",
+            )
+
+        return DispatchOutcome(
+            applied=False,
+            reason_code="pv_curtailment_unsupported_domain",
+            decision_summary=f"Unsupported export limit entity domain: {eid}",
         )

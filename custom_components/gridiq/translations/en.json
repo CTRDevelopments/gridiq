@@ -99,7 +99,10 @@
           "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)",
           "fox_max_soc_entity": "FoxESS Max SoC (number, % — Optional)",
           "fox_charge_period_inverter_id": "FoxESS Charge Period Inverter ID (Optional)",
-          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)"
+          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)",
+          "enable_neg_export_curtailment": "Enable Zero-Export PV Curtailment on Negative Export Prices",
+          "neg_export_curtail_threshold_p": "PV Curtailment & Negative-Export Soak-Up Threshold (p/kWh)",
+          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional — number/switch/select)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -171,7 +174,10 @@
           "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %.",
           "fox_max_soc_entity": "Upper charge target SoC (%) used during Force Charge (e.g. number.*_max_soc). Restored to 100% on Safe Park.",
           "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
-          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %."
+          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
+          "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold — keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
+          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (strictly negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written strictly on transitions to protect EEPROM."
         }
       },
       "tariffs": {
@@ -481,7 +487,10 @@
           "giv_rated_power_kw": "GivEnergy Rated Inverter Power (kW — for % Power Scaling)",
           "fox_max_soc_entity": "FoxESS Max SoC (number, % — Optional)",
           "fox_charge_period_inverter_id": "FoxESS Charge Period Inverter ID (Optional)",
-          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)"
+          "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW — for % Power Scaling)",
+          "enable_neg_export_curtailment": "Enable Zero-Export PV Curtailment on Negative Export Prices",
+          "neg_export_curtail_threshold_p": "PV Curtailment & Negative-Export Soak-Up Threshold (p/kWh)",
+          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional — number/switch/select)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -521,7 +530,10 @@
           "giv_rated_power_kw": "Inverter rated AC power in kW (e.g. 3.6 kW for Gen 1–3 Hybrid / AC 3.0, or 6.0 kW for All-in-One) used only when charge/discharge power limits are exposed as %.",
           "fox_max_soc_entity": "Upper charge target SoC (%) used during Force Charge (e.g. number.*_max_soc). Restored to 100% on Safe Park.",
           "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
-          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %."
+          "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
+          "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold — keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
+          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (strictly negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written strictly on transitions to protect EEPROM."
         }
       },
       "tariffs": {

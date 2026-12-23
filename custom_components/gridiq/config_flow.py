@@ -48,6 +48,11 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    CONF_EXPORT_LIMIT_ENTITY,
+    CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
@@ -1229,6 +1234,37 @@ def _unified_inverter_schema(
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
+            }
+        )
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
+                    default=bool(
+                        defaults.get(
+                            CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
+                            DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
+                        )
+                    ),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+                    default=float(
+                        defaults.get(
+                            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+                            DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+                        )
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=-20.0,
+                        max=5.0,
+                        step=0.1,
+                        unit_of_measurement="p/kWh",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                _opt(CONF_EXPORT_LIMIT_ENTITY): _entity_sel(["number", "input_number", "switch", "input_boolean", "select"]),
             }
         )
         if caps.supports_island_mode:
@@ -2877,6 +2913,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_PV_POWER,
                 CONF_PV_DAILY,
                 CONF_GRID_SWITCH_POSITION,
+                CONF_EXPORT_LIMIT_ENTITY,
             ]
             if prev_phase == PHASE_THREE:
                 visible_optional.extend(_REQUIRED_THREE_PHASE_KEYS)

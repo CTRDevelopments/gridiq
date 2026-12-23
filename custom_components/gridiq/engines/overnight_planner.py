@@ -9,6 +9,8 @@ from homeassistant.util import dt as dt_util
 
 from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
+    DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
+    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
     CONF_BATTERY_SOC,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_SOLCAST_TODAY,
@@ -168,7 +170,11 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     total_mins = max(30, int((next_recharge_dt - charge_end_dt).total_seconds() // 60))
     num_slots = max(1, (total_mins + 29) // 30)
 
+    curtail_thresh_p = float(
+        cfg.get(CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P, DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P)
+    )
     has_profitable_exp = False
+    has_neg_export_solar = False
     current_acc = 0.0
     min_acc = 0.0
     max_acc = 0.0
@@ -200,6 +206,8 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
 
         if (not charge_only_mode) and (not is_op_slot) and float(exp_rate) >= break_even_export_p:
             has_profitable_exp = True
+        if (not is_op_slot) and float(exp_rate) < curtail_thresh_p and (pv_slot - ld_slot) > 0.05:
+            has_neg_export_solar = True
 
     # Minimum SoC required to cover demand without dipping below floor_kwh under chosen P10/P50/P90 PV
     strat_a = (
@@ -211,9 +219,15 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     ) * 100.0
     solar_void_target = min(max_grid_soc, strat_a)
 
+    neg_export_headroom_active = False
     if sunday_balance_active:
         active_arb = has_profitable_exp or is_flat_arb_profitable
         active_final = 100.0
+    elif has_neg_export_solar:
+        active_arb = has_profitable_exp if is_dynamic_export else is_flat_arb_profitable
+        headroom_target = min(max_grid_soc, max(strat_a, strat_b))
+        active_final = min(arb_target_soc, headroom_target) if active_arb else solar_void_target
+        neg_export_headroom_active = True
     elif is_dynamic_export:
         active_arb = has_profitable_exp
         active_final = max(solar_void_target, arb_target_soc) if active_arb else solar_void_target
@@ -224,6 +238,8 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     day_tag = "Tomorrow" if target_day > now.date() else "Today"
     if sunday_balance_active:
         strat_name = "Weekly Cell Balance (100%)"
+    elif neg_export_headroom_active:
+        strat_name = f"Negative-Export Solar Headroom ({round(active_final):.0f}%)"
     elif is_dynamic_export:
         strat_name = (
             f"Dynamic Arbitrage ({round(active_final):.0f}%)"
@@ -279,4 +295,5 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
         "strategy_a_lean_pct": round(strat_a, 1),
         "strategy_b_solar_void_cap_pct": round(strat_b, 1),
         "blended_soc_pct": round(solar_void_target, 1),
+        "negative_export_headroom_active": neg_export_headroom_active,
     }
