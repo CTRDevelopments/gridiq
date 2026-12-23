@@ -1,4 +1,4 @@
-"""Zero-touch Sigenergy SigenStor adapter (TypQxQ/Sigenergy-Local-Modbus, domain `sigen`)."""
+"""Auto-detected Sigenergy SigenStor adapter (TypQxQ/Sigenergy-Local-Modbus, domain `sigen`)."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ _EV_EXCLUDE: tuple[str, ...] = (
     "wallbox",
 )
 
-# Sigenergy Modbus Protocol V2.9 unset power-limit sentinel (0xFFFFFFFF / 1000 = 4,294,967.295 kW)
+# Sigenergy Modbus Protocol V2.9 placeholder 'not set' value (0xFFFFFFFF / 1000 = 4,294,967.295 kW)
 _SIGEN_UNSET_SENTINEL_KW = 100000.0
 _DAYLIGHT_PV_THRESHOLD_KW = 0.3
 
@@ -104,7 +104,7 @@ _SIGEN_EMS_OPTIONS: dict[str, tuple[str, ...]] = {
 
 
 def sanitize_sigen_limit_kw(raw_val: float | None) -> float | None:
-    """Filter Sigenergy's 0xFFFFFFFF (4,294,967.295 kW) 'unset' register sentinel."""
+    """Filter Sigenergy's 0xFFFFFFFF (4,294,967.295 kW) placeholder 'not set' value."""
     if raw_val is None:
         return None
     if raw_val < 0.0 or raw_val >= _SIGEN_UNSET_SENTINEL_KW:
@@ -113,17 +113,17 @@ def sanitize_sigen_limit_kw(raw_val: float | None) -> float | None:
 
 
 class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
-    """Zero-touch adapter for Sigenergy SigenStor via `TypQxQ/Sigenergy-Local-Modbus` (`sigen`).
+    """Auto-detected adapter for Sigenergy SigenStor via `TypQxQ/Sigenergy-Local-Modbus` (`sigen`).
 
-    Key hardware safety invariants:
-    - Handshakes `switch.sigen_plant_remote_ems_*` ON and waits for `select.*_remote_ems_control_mode`
-      to clear its transient `unavailable` window before issuing mode writes.
+    Key hardware safety rules:
+    - Turns `switch.sigen_plant_remote_ems_*` ON first and waits for `select.*_remote_ems_control_mode`
+      to clear its brief `unavailable` pause before issuing mode writes.
     - Never writes `discharge_cut_off_state_of_charge = 100%` for Hold (`HOLD_BATTERY`), because
       SigenStor firmware treats 100% discharge cutoff in Maximum Self Consumption as a forced
       full-rate grid-charge trigger; instead freezes discharge cleanly via `ess_max_discharging_limit = 0 kW`.
-    - Filters Sigenergy's `0xFFFFFFFF` (`4,294,967.295 kW`) unset limit sentinel on read & restore.
+    - Filters Sigenergy's `0xFFFFFFFF` (`4,294,967.295 kW`) placeholder 'not set' value on read & restore.
     - Selects PV-First modes during daylight (`PV >= 0.3 kW`) and Grid-First / ESS-First at night.
-    - Works seamlessly in Read-Only / Shadow Mode even before write access is enabled in `sigen`.
+    - Works in Read-Only / Shadow Mode even before write access is enabled in `sigen`.
     """
 
     adapter_id = INVERTER_BACKEND_SIGENERGY

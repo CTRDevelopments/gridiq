@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.49"
+    assert manifest["version"] == VERSION == "0.8.0-beta.50"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.49"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.50"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.49"
+    assert report.bundle_version == "0.8.0-beta.50"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.49"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.50"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.49"
+    assert wrapped_report.bundle_version == "0.8.0-beta.50"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.49"
+    assert sample_report.bundle_version == "0.8.0-beta.50"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -12745,8 +12745,16 @@ async def test_beta42_llm_tools_read_only_privacy_compression_and_response_servi
             "reason_label": "Spot On",
         }
     )
-    record_decision_event(coord, category="inverter", title="Timed Export Started", detail="Exporting 7.5 kW at 23.6p", now_iso="2026-12-22T16:30:00+00:00", now_ts=1797957000.0)
-    record_decision_event(coord, category="ev", title="EV Unplugged", detail="Session ended", now_iso="2026-12-22T07:15:00+00:00", now_ts=1797923700.0)
+    import time as _time
+    _now_utc = datetime.datetime.now(datetime.timezone.utc)
+    _exp_dt = _now_utc.replace(hour=16, minute=30, second=0, microsecond=0)
+    if _exp_dt > _now_utc:
+        _exp_dt -= datetime.timedelta(days=1)
+    _ev_dt = _now_utc.replace(hour=7, minute=15, second=0, microsecond=0)
+    if _ev_dt > _now_utc:
+        _ev_dt -= datetime.timedelta(days=1)
+    record_decision_event(coord, category="inverter", title="Timed Export Started", detail="Exporting 7.5 kW at 23.6p", now_iso=_exp_dt.isoformat(), now_ts=_exp_dt.timestamp())
+    record_decision_event(coord, category="ev", title="EV Unplugged", detail="Session ended", now_iso=_ev_dt.isoformat(), now_ts=_ev_dt.timestamp())
 
     fake_hass.data.setdefault(DOMAIN, {})[coord.entry.entry_id] = coord
     assert sync_llm_api_registration(fake_hass) is True
@@ -15308,3 +15316,74 @@ def test_beta49_config_flow_solar_gating_frontend_ui_hiding_and_readme_tagline()
     manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
     assert "forecast_solar" in manifest["after_dependencies"]
     assert "open_meteo_solar_forecast" in manifest["after_dependencies"]
+
+
+# =============================================================================
+# BETA.50: PLAIN-ENGLISH DOCUMENTATION TERMINOLOGY PASS
+# =============================================================================
+
+
+def test_beta50_plain_english_docs_no_high_priority_jargon() -> None:
+    """Ensure Tier 1 + Tier 2 developer jargon (sentinel, invariant, anti-chatter, etc.) is removed from docs, translations & sigenergy comments."""
+    import re as _re
+    import json as _json
+
+    root_dir = Path(__file__).resolve().parents[1]
+    banned_docs = (
+        r"\bsentinel\b",
+        r"\binvariants?\b",
+        r"\bbrand-agnostic\b",
+        r"\bmanufacturer-agnostic\b",
+        r"\bhardware-agnostic\b",
+        r"\banti-chatter\b",
+        r"\banti-oscillation\b",
+        r"\banti-churn\b",
+        r"\bphysics-based\b",
+        r"\bdeterministic\b",
+        r"\bzero-slider\b",
+        r"\bcoalesc(?:e|ed|es|ing)\b",
+        r"\bdeduplicat(?:e|ed|es|ing|ion)\b",
+        r"\bdebounc(?:e|ed|es|ing)\b",
+        r"\bdiscretization\b",
+        r"\bparameterized\b",
+        r"\bbackward-walk\b",
+        r"\bbilinear\b",
+        r"\bmonotonicity\b",
+        r"\bextrapolat(?:e|ed|es|ing|ion)\b",
+        r"\btrapezoid(?:al|ally)?\b",
+        r"\bone-shot\b",
+        r"\bcrash-proof\b",
+        r"\brestart-proof\b",
+        r"\bhygiene\b",
+        r"\bcadence\b",
+        r"\btransient\b",
+        r"\bcold-start\b",
+        r"\btransmittance\b",
+        r"\btiming-fair\b",
+        r"\bseamless(?:ly)?\b",
+        r"\bcausal\b",
+    )
+    for rel in (
+        "README.md",
+        "docs/QUICK_START.md",
+        "docs/USER_GUIDE.md",
+        "docs/HARDWARE_GUIDE.md",
+    ):
+        txt = (root_dir / rel).read_text(encoding="utf-8")
+        for pat in banned_docs:
+            hits = _re.findall(pat, txt, flags=_re.IGNORECASE)
+            assert not hits, f"Leftover jargon {pat} in {rel}: {hits}"
+
+    en_txt = (root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8")
+    _json.loads(en_txt)
+    for pat in (r"\bsentinel\b", r"\bzero-touch\b", r"\bcoalesc\w*\b", r"\bdeduplicat\w*\b", r"\bdebounc\w*\b", r"\btiming-fair\b", r"\btelemetry\b"):
+        hits = _re.findall(pat, en_txt, flags=_re.IGNORECASE)
+        assert not hits, f"Leftover jargon {pat} in translations/en.json: {hits}"
+
+    # sigenergy.py comments & docstrings must drop "sentinel" / "invariants" (keeping Python const _SIGEN_UNSET_SENTINEL_KW intact)
+    sig_txt = (root_dir / "custom_components" / "gridiq" / "adapters" / "inverters" / "sigenergy.py").read_text(encoding="utf-8")
+    assert "_SIGEN_UNSET_SENTINEL_KW" in sig_txt
+    assert "register sentinel" not in sig_txt.lower()
+    assert "power-limit sentinel" not in sig_txt.lower()
+    assert "limit sentinel" not in sig_txt.lower()
+    assert "safety invariants" not in sig_txt.lower()

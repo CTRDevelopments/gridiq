@@ -20,10 +20,10 @@
         "data_description": {
           "inverter_backend": "Choose your inverter / battery system. Supported brand integrations auto-discover matching entities; Generic Home Assistant Inverter works with any HA inverter entities or in advisory-only mode.",
           "phase_mode": "Choose Three-Phase if you have separate L1/L2/L3 grid and load sensors — GridIQ sums them automatically for Total Grid Power and Total Home Demand while enforcing per-phase 7.0 kW overload protection.",
-          "enable_heat_pump": "Unlocks heat pump demand forecasting, battery quarantine, DHW cost optimization, and optional weather-compensated MPC control.",
-          "enable_ev": "Unlocks EV charger control, multi-vehicle identification, profitable solar excess tracking, and 3-phase overload throttling.",
+          "enable_heat_pump": "Enables heat pump demand forecasting, reserving battery energy for the heat pump, DHW cost optimization, and optional weather-compensated MPC control.",
+          "enable_ev": "Enables EV charger control, multi-vehicle identification, profitable solar excess tracking, and 3-phase overload throttling.",
           "enable_off_grid_idle": "Allows supported inverters (such as Victron VE.Bus) to isolate from the grid (Inverter Only) during zero-export idle windows to eliminate trickle grid import.",
-          "override_discovered_entities": "Leave OFF for zero-touch Victron GX, SolaX Modbus, or GoodWe setup. Turn ON if you want to inspect or swap individual telemetry or control entities."
+          "override_discovered_entities": "Leave OFF for automatic Victron GX, SolaX Modbus, or GoodWe setup. Turn ON if you want to inspect or swap individual sensor or control entities."
         }
       },
       "inverter": {
@@ -176,8 +176,8 @@
           "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
           "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
           "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold — keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
-          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (strictly negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
-          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written strictly on transitions to protect EEPROM."
+          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM."
         }
       },
       "tariffs": {
@@ -263,7 +263,7 @@
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
           "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
           "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
-          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK.",
+          "reference_flat_rate": "Optional standard flat tariff used as the like-for-like benchmark on the Verified Savings ledger outside the UK.",
           "enable_capacity_tariff": "OFF by default. Tracks rolling 15-min or 60-min total grid import peaks, stretches DP overnight charging to avoid peak spikes, and arms PhaseAssist Tiers 1–3 to guard your monthly capacity peak in real time.",
           "capacity_top_n_peaks": "Number of highest distinct-day peaks averaged for your monthly bill (1 for Belgium Flanders Capaciteitstarief; 3 for Sweden Effektavgift & Norway Effektledd).",
           "capacity_target_kw": "Leave at 0 to guard against exceeding your floor or locked-in monthly peak, or set a tier ceiling (e.g. 5.0 kW for Norway Tier 2).",
@@ -341,7 +341,7 @@
           "hp_dhw_boost_entity": "Optional button, switch, select, or script entity to trigger an immediate domestic hot water boost.",
           "hp_cooling_enabled": "Enable if your heat pump installation supports active summer cooling. Leave OFF for heating-only systems to hide cooling controls.",
           "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand.",
-          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Automatically deduplicated if the same CT is also mapped in PhaseAssist Smart Loads."
+          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Counted only once if the same CT is also mapped in PhaseAssist Smart Loads."
         }
       },
       "ev": {
@@ -400,13 +400,13 @@
           "smart_charge_switch": "Optional supplier switch (such as Octopus switch.*_intelligent_smart_charge) allowing GridIQ to pause supplier smart charging during profitable summer solar-excess sessions and re-enable it afterward.",
           "ev1_plugged_entity": "Accepts both binary_sensor (e.g. binary_sensor.tesla_model_3_charger) and text sensor (e.g. sensor.taycan_charging_status).",
           "ev1_tracker_entity": "Used as a geofence veto: if the vehicle tracker is 'away' (not 'home'), GridIQ ignores stale 'Plugged In' states without waking the car.",
-          "ev1_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
+          "ev1_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in data yet.",
           "ev1_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev1_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in (e.g. 'cable_connected, awaiting_charge').",
           "ev1_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
           "ev2_plugged_entity": "Accepts both binary_sensor and text sensor (e.g. sensor.taycan_charging_status).",
           "ev2_tracker_entity": "Used as a geofence veto: if the vehicle tracker is 'away' (not 'home'), GridIQ ignores stale 'Plugged In' states without waking the car.",
-          "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
+          "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in data yet.",
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
           "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
@@ -447,7 +447,7 @@
       },
       "inverter": {
         "title": "Inverter, Battery & Grid",
-        "description": "Select your inverter / battery system, supply topology, telemetry, and control entities. Changing the inverter system refreshes the available fields automatically.",
+        "description": "Select your inverter / battery system, supply topology, sensors, and control entities. Changing the inverter system refreshes the available fields automatically.",
         "data": {
           "inverter_backend": "Inverter / Battery System",
           "rediscover_inverter": "Auto-populate matching entities for the selected inverter on submit",
@@ -567,8 +567,8 @@
           "fox_charge_period_inverter_id": "Optional Home Assistant device ID (or inverter name) for foxess_modbus.update_charge_period on models that support legacy Charge Periods (leave blank on H3 Pro, PQ1, or remote-control-only firmware).",
           "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
           "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold — keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
-          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (strictly negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
-          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written strictly on transitions to protect EEPROM."
+          "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM."
         }
       },
       "tariffs": {
@@ -655,7 +655,7 @@
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
           "eu_export_surcharge": "Negative value subtracts feed-in fees (e.g. -0.02 for Dutch terugleverkosten); positive adds an export bonus.",
           "eu_dso_hourly_fees": "Optional 24 hourly grid transport fees (00:00..23:00 in €/kWh, kr/kWh, etc., or a single flat number) added when Spot Sensor is wholesale.",
-          "reference_flat_rate": "Optional standard flat tariff used as the timing-fair benchmark on the Verified Savings ledger outside the UK.",
+          "reference_flat_rate": "Optional standard flat tariff used as the like-for-like benchmark on the Verified Savings ledger outside the UK.",
           "enable_capacity_tariff": "OFF by default. Tracks rolling 15-min or 60-min total grid import peaks, stretches DP overnight charging to avoid peak spikes, and arms PhaseAssist Tiers 1–3 to guard your monthly capacity peak in real time.",
           "capacity_top_n_peaks": "Number of highest distinct-day peaks averaged for your monthly bill (1 for Belgium Flanders Capaciteitstarief; 3 for Sweden Effektavgift & Norway Effektledd).",
           "capacity_target_kw": "Leave at 0 to guard against exceeding your floor or locked-in monthly peak, or set a tier ceiling (e.g. 5.0 kW for Norway Tier 2).",
@@ -691,7 +691,7 @@
       },
       "thermal": {
         "title": "Heat Pump & Thermal Modeling",
-        "description": "Select your heat pump control backend, performance profile, and whichever telemetry sensors you have. Every sensor you add progressively improves daily demand forecasting.",
+        "description": "Select your heat pump control backend, performance profile, and whichever sensors you have. Every sensor you add progressively improves daily demand forecasting.",
         "data": {
           "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
           "rediscover_heatpump": "Auto-populate heat pump & diverter entities on submit",
@@ -735,7 +735,7 @@
           "hp_dhw_boost_entity": "Optional button, switch, select, or script entity to trigger an immediate domestic hot water boost.",
           "hp_cooling_enabled": "Enable if your heat pump installation supports active summer cooling. Leave OFF for heating-only systems to hide cooling controls.",
           "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand.",
-          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Automatically deduplicated if the same CT is also mapped in PhaseAssist Smart Loads."
+          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Counted only once if the same CT is also mapped in PhaseAssist Smart Loads."
         }
       },
       "ev": {
@@ -796,13 +796,13 @@
           "smart_charge_switch": "Optional supplier switch (such as Octopus switch.*_intelligent_smart_charge) allowing GridIQ to pause supplier smart charging during profitable summer solar-excess sessions and re-enable it afterward.",
           "ev1_plugged_entity": "Accepts both binary_sensor (e.g. binary_sensor.tesla_model_3_charger) and text sensor (e.g. sensor.taycan_charging_status).",
           "ev1_tracker_entity": "Used as a geofence veto: if the vehicle tracker is 'away' (not 'home'), GridIQ ignores stale 'Plugged In' states without waking the car.",
-          "ev1_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
+          "ev1_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in data yet.",
           "ev1_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev1_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in (e.g. 'cable_connected, awaiting_charge').",
           "ev1_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
           "ev2_plugged_entity": "Accepts both binary_sensor and text sensor (e.g. sensor.taycan_charging_status).",
           "ev2_tracker_entity": "Used as a geofence veto: if the vehicle tracker is 'away' (not 'home'), GridIQ ignores stale 'Plugged In' states without waking the car.",
-          "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in telemetry yet.",
+          "ev2_wake_entity": "Optional button entity pressed once when a home vehicle plugs into the EV charger and has not reported fresh plug-in data yet.",
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
           "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
@@ -836,14 +836,14 @@
           "smart_load3_priority": "Load 3 — Priority"
         },
         "data_description": {
-          "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding.",
-          "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding.",
-          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ tracks strict ownership and cancels active Eddi boosts during Tier 1.5 shedding."
+          "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding.",
+          "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding.",
+          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding."
         }
       },
       "ai_assist": {
         "title": "AI Assistant — Local Assist & MCP (Read-Only)",
-        "description": "Exposes five strictly read-only GridIQ explanation tools to Home Assistant's LLM API ('GridIQ (Read-Only)') so Assist (Ollama, Gemini, Claude, etc.) or Home Assistant's built-in Model Context Protocol server can answer questions like 'Why did GridIQ export at 16:30?' with zero API keys inside GridIQ. No hardware writes or overrides are exposed.",
+        "description": "Exposes five read-only GridIQ explanation tools to Home Assistant's LLM API ('GridIQ (Read-Only)') so Assist (Ollama, Gemini, Claude, etc.) or Home Assistant's built-in Model Context Protocol server can answer questions like 'Why did GridIQ export at 16:30?' with zero API keys inside GridIQ. No hardware writes or overrides are exposed.",
         "data": {
           "enable_llm_api": "Enable Read-Only AI Tools (GridIQ Read-Only LLM API)"
         },
@@ -853,19 +853,19 @@
       },
       "health_alerts": {
         "title": "Proactive Health & Anomaly Push Alerts",
-        "description": "Opt-in local anomaly alerts extending GridIQ's Tier 2 Health Checks with a separate notification target list from Grid Flexibility reminders. Fires once per fault episode (coalescing simultaneous faults) and respects 22:30–07:00 quiet hours.",
+        "description": "Opt-in local anomaly alerts extending GridIQ's Tier 2 Health Checks with a separate notification target list from Grid Flexibility reminders. Alerts once per active issue (grouping simultaneous problems into one notification) and respects 22:30–07:00 quiet hours.",
         "data": {
           "enable_health_alerts": "Enable Proactive Health & Anomaly Push Alerts",
           "health_notify_targets": "Health Alert Target Device(s) (Separate from Flexibility Alerts)",
           "health_alerts_bypass_quiet_critical": "Bypass Quiet Hours for Inverter Offline Alerts",
-          "health_offline_min": "Inverter / Telemetry Offline Debounce (min)",
+          "health_offline_min": "Inverter / Sensor Offline Delay (min)",
           "health_overnight_miss_pct": "Overnight Charge Missed Target Threshold (%)",
           "health_pv_drop_pct": "Clear-Day PV Drop Threshold vs Damped Solcast (%)"
         },
         "data_description": {
           "enable_health_alerts": "OFF by default. Turn ON and click Submit to choose target phones, HA Notify entities, or the built-in Notifications Panel.",
           "health_notify_targets": "Pick only the device(s) that should receive system fault alerts (e.g. only your phone, separate from household Free Electricity reminders).",
-          "health_alerts_bypass_quiet_critical": "When OFF (default), all alerts hold until 07:00 during 22:30–07:00 quiet hours. Turn ON to wake immediately if inverter telemetry drops offline past debounce.",
+          "health_alerts_bypass_quiet_critical": "When OFF (default), all alerts hold until 07:00 during 22:30–07:00 quiet hours. Turn ON to alert immediately if inverter sensors stay offline past the delay.",
           "health_offline_min": "Continuous unavailable duration before alerting (default 30 min — ignores brief HA restarts & Modbus reconnects).",
           "health_overnight_miss_pct": "Alert once after off-peak ends if battery SoC finished more than this % short of target (suppressed in Shadow Mode, Stop, Override, or Offline).",
           "health_pv_drop_pct": "Alert if clear-day PV output across >=2 completed daylight hours drops more than this % below damped Solcast (suppressed on cloudy forecasts, clipping, or PV-Safe Hold)."

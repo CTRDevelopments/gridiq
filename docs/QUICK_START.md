@@ -13,18 +13,18 @@ Make sure you already have these working in Home Assistant:
 
 1. **Home Assistant `2024.12` or newer** (`2026.11+` includes the built-in **Home Assistant Marketplace**).
 2. **Your Inverter / Battery already in Home Assistant:**
-   * **Victron GX / Cerbo** (`victron_gx` / `victron_mqtt`) — *Zero-Touch*
-   * **SolaX**, **Solis** (`solis_modbus` / `solax_modbus`), **Growatt**, or **Sofar** (separate entries in setup) — *Zero-Touch*
-   * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Zero-Touch*
-   * **Sigenergy SigenStor** (`Sigenergy ESS` / `TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`) — *Zero-Touch* *(start with Read-Only Mode ON during your 7-day Shadow Mode trial!)*
-   * **SolarEdge** (`solaredge_modbus_multi` or `solaredge_modbus` over local Modbus TCP — *no cloud*) — *Zero-Touch*
-   * **LuxPower** (`ant0nkr/luxpower-ha-integration`, `LuxPython_DEV`, or local `eg4_web_monitor` over local Modbus TCP — *no cloud*) — *Zero-Touch*
-   * **Sunsynk** or **Deye** (`solarman` LAN, `kellerza/sunsynk` MQTT, Solar Assistant, or ESPHome — *no cloud*) — *Zero-Touch*
+   * **Victron GX / Cerbo** (`victron_gx` / `victron_mqtt`) — *Auto-Detected*
+   * **SolaX**, **Solis** (`solis_modbus` / `solax_modbus`), **Growatt**, or **Sofar** (separate entries in setup) — *Auto-Detected*
+   * **GoodWe** (Built-In HA GoodWe or `mletenay` GoodWe EMS) — *Auto-Detected*
+   * **Sigenergy SigenStor** (`Sigenergy ESS` / `TypQxQ/Sigenergy-Local-Modbus`, domain `sigen`) — *Auto-Detected* *(start with Read-Only Mode ON during your 7-day Shadow Mode trial!)*
+   * **SolarEdge** (`solaredge_modbus_multi` or `solaredge_modbus` over local Modbus TCP — *no cloud*) — *Auto-Detected*
+   * **LuxPower** (`ant0nkr/luxpower-ha-integration`, `LuxPython_DEV`, or local `eg4_web_monitor` over local Modbus TCP — *no cloud*) — *Auto-Detected*
+   * **Sunsynk** or **Deye** (`solarman` LAN, `kellerza/sunsynk` MQTT, Solar Assistant, or ESPHome — *no cloud*) — *Auto-Detected*
    * **Other brands (GivEnergy, FoxESS, Huawei, etc.):** Choose **Generic Home Assistant Inverter** — you can test full 48h planning, tariff comparison, and Shadow Potential immediately!
 3. **Optional (Recommended):**
    * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.
    * **Octopus Energy (`BottlecapDave`)** or **EDF Energy UK (`stevekirtley/HomeAssistant-EDFEnergy`)** — optional; GridIQ already fetches UK regional tariff rates automatically from your postcode with **no API key needed**, and auto-discovers your account sensors if either integration is installed.
-   * **EV & Charger (Optional):** Zero-touch charger support for **Victron EVCS** and **Ohme (Home Pro / Home / Go / ePod via Core HA Ohme)**, plus zero-touch vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
+   * **EV & Charger (Optional):** Auto-detected charger support for **Victron EVCS** and **Ohme (Home Pro / Home / Go / ePod via Core HA Ohme)**, plus auto-detected vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
 
 ---
 
@@ -53,11 +53,11 @@ Make sure you already have these working in Home Assistant:
 Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy Controller**.
 
 ### Page 1 — Choose Your Hardware
-* **Inverter / Battery Adapter:** Pick your inverter from the dropdown (if yours is listed as *Zero-Touch*, GridIQ will auto-fill your entities on the next screen!). If your brand isn't listed yet, pick **Generic Home Assistant Inverter (Manual / Advisory)**.
+* **Inverter / Battery Adapter:** Pick your inverter from the dropdown (if yours supports auto-detection, GridIQ will pre-fill your entities on the next screen!). If your brand isn't listed yet, pick **Generic Home Assistant Inverter (Manual / Advisory)**.
 * Tick **Heat Pump** and/or **EV Charging** only if you want GridIQ to track or coordinate them (you can always enable them later).
 
 ### Page 2 — Inverter, Battery & Grid Entities
-* If you picked a *Zero-Touch* adapter, check the pre-filled boxes and click **Submit**.
+* If you picked an auto-detected adapter, check the pre-filled boxes and click **Submit**.
 * If you picked **Generic Home Assistant Inverter**, map these 5 core read-only sensors:
   1. **Battery State of Charge (%)**
   2. **Battery Power** *(note: if your dashboard shows charging/discharging backwards later, tick **Invert Battery Power Sign** here)*
@@ -112,7 +112,7 @@ You should now see a purple **Shadow Mode Active** banner on your Live tab confi
 2. **Set Your Battery Size & Rates (Controls Tab):** Open **Controls → Hardware & Limits** and enter your usable battery capacity (`kWh`), max charge/export rate (`kW`), and minimum reserve floor (`%`).
 3. **Watch the Agenda Tab:** Explore GridIQ's 48-hour plan — click any row to see *why* GridIQ chose to charge, hold, or export in that half-hour slot.
 4. **Check Your Shadow Potential (Rates Tab):** After your first midnight rollover (`00:01`), open **Rates → Verified Savings & Daily Score Ledger** to see **Shadow Potential (+£X.XX)** — a realistic estimate of what GridIQ would have saved you if it had been live!
-5. **Run the 2-Minute Hardware Test & Go Live When Ready:** Before going live, tap **Run 2-Min Hardware Test** on the Shadow Mode banner (or open the **Hardware Commissioning & Scorecard** accordion under **Controls**) to confirm your sensors, charge pulse, hold, and export all tick green with measured live watts and automatic baseline restore. When ready, unlock **Go Live (Charge-Only)** (no forced battery exports — great while awaiting an export MPAN) or **Go Live (Full)**!
+5. **Run the 2-Minute Hardware Test & Go Live When Ready:** Before going live, tap **Run 2-Min Hardware Test** on the Shadow Mode banner (or open the **Hardware Commissioning & Scorecard** accordion under **Controls**) to confirm your sensors, charge pulse, hold, and export all tick green with measured live watts and automatic baseline restore. When ready, enable **Go Live (Charge-Only)** (no forced battery exports — great while awaiting an export MPAN) or **Go Live (Full)**!
 
 ![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
 
@@ -129,7 +129,7 @@ See the exact field-by-field mapping table in **[User Guide — Section 13b](USE
 ## Need Help or Want Native Support for Your Inverter / Charger?
 
 * 💬 **Setup Questions & Tariff Help:** [GitHub Discussions — Q&A](https://github.com/CTRDevelopments/gridiq/discussions/categories/q-a)
-* 🔌 **Request a New Zero-Touch Inverter, EV, or Charger:** [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support) *(just paste your HA entity names from Developer Tools → States!)*
+* 🔌 **Request Auto-Detection for Another Inverter, EV, or Charger:** [GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support) *(just paste your HA entity names from Developer Tools → States!)*
 * 🔧 **Inverter & Charger Quirks / Commissioning Test Matrix:** [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 * 📖 **Full Technical Manual:** [GridIQ User Guide](USER_GUIDE.md)
 * 🐛 **Report a Bug or Share Diagnostics:** Click **Share to GitHub** in **Controls → System Actions & Adapter Health** to post a redacted bundle straight to **[GitHub Diagnostics](https://github.com/CTRDevelopments/gridiq/discussions/categories/diagnostics)** for instant automated triage, or file a **[GitHub Issue](https://github.com/CTRDevelopments/gridiq/issues/new/choose)** with a downloaded **Debug Bundle**.
