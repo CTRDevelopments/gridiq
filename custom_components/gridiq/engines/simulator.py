@@ -498,7 +498,7 @@ async def _async_resolve_today_slot_actuals(
 
     imp_eid = _get_entity_id_safe(coordinator, CONF_GRID_IMPORT_DAILY)
     exp_eid = _get_entity_id_safe(coordinator, CONF_GRID_EXPORT_DAILY)
-    pwr_eid = _get_entity_id_safe(coordinator, CONF_GRID_POWER)
+    pwr_eid = None if getattr(coordinator, "is_three_phase", False) else _get_entity_id_safe(coordinator, CONF_GRID_POWER)
     soc_eid = _get_entity_id_safe(coordinator, CONF_BATTERY_SOC)
     intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
 

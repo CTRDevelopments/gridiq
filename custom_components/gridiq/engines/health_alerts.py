@@ -29,6 +29,10 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.util import dt as dt_util
 
 from ..const import (
+    PHASE_THREE,
+    CONF_PHASE_MODE,
+    CONF_GRID_POWER_L3,
+    CONF_GRID_POWER_L2,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_ENABLE_HEALTH_ALERTS,
@@ -115,10 +119,24 @@ def _check_inverter_offline(
     core_keys: list[str] = [CONF_BATTERY_SOC]
     if coordinator.get_entity_id(CONF_BATTERY_POWER):
         core_keys.append(CONF_BATTERY_POWER)
-    for gk in (CONF_GRID_POWER, CONF_GRID_POWER_L1, CONF_GRID_IMPORT_POWER, CONF_GRID_EXPORT_POWER):
-        if coordinator.get_entity_id(gk):
-            core_keys.append(gk)
-            break
+    is_three = bool(getattr(coordinator, "is_three_phase", False)) or (
+        str(coordinator.config.get(CONF_PHASE_MODE) or "").strip().lower() == PHASE_THREE
+    )
+    if is_three:
+        for gk in (CONF_GRID_POWER_L1, CONF_GRID_POWER_L2, CONF_GRID_POWER_L3):
+            if coordinator.get_entity_id(gk):
+                core_keys.append(gk)
+    else:
+        has_split = bool(
+            coordinator.get_entity_id(CONF_GRID_IMPORT_POWER)
+            or coordinator.get_entity_id(CONF_GRID_EXPORT_POWER)
+        )
+        if has_split:
+            for gk in (CONF_GRID_IMPORT_POWER, CONF_GRID_EXPORT_POWER):
+                if coordinator.get_entity_id(gk):
+                    core_keys.append(gk)
+        elif coordinator.get_entity_id(CONF_GRID_POWER):
+            core_keys.append(CONF_GRID_POWER)
 
     missing_eids: list[str] = []
     for k in core_keys:

@@ -34,6 +34,10 @@ from .adapters.tariffs import (
     get_pairing,
 )
 from .const import (
+    CONF_PHASE_MODE,
+    CONF_GRID_POWER_L3,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L1,
     CONF_ACTIVE_TARIFF_PAIRING,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
@@ -1842,9 +1846,76 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+_SINGLE_PHASE_ONLY_KEYS: tuple[str, ...] = (
+    CONF_GRID_POWER,
+    CONF_GRID_IMPORT_POWER,
+    CONF_GRID_EXPORT_POWER,
+    CONF_HOME_POWER,
+)
+_THREE_PHASE_ONLY_KEYS: tuple[str, ...] = (
+    CONF_GRID_POWER_L1,
+    CONF_GRID_POWER_L2,
+    CONF_GRID_POWER_L3,
+    CONF_PHASE_L1,
+    CONF_PHASE_L2,
+    CONF_PHASE_L3,
+)
+
+
+def _prune_orphaned_topology_config(hass: HomeAssistant, entry: ConfigEntry) -> list[str]:
+    """Permanently strip leftover opposite-topology grid/load keys from entry.data & entry.options."""
+    data = dict(entry.data or {})
+    options = dict(entry.options or {})
+    merged = {**data, **options}
+    is_three = str(merged.get(CONF_PHASE_MODE) or "").strip().lower() == PHASE_THREE
+
+    if is_three:
+        has_active_topo = any(bool(merged.get(k)) for k in _THREE_PHASE_ONLY_KEYS)
+        stale_keys = _SINGLE_PHASE_ONLY_KEYS if has_active_topo else ()
+    else:
+        has_active_topo = any(bool(merged.get(k)) for k in _SINGLE_PHASE_ONLY_KEYS)
+        stale_keys = _THREE_PHASE_ONLY_KEYS if has_active_topo else ()
+
+    removed: list[str] = []
+    data_changed = False
+    options_changed = False
+    for key in stale_keys:
+        if key in data and data[key] not in (None, ""):
+            removed.append(f"{key}={data[key]}")
+            data.pop(key, None)
+            data_changed = True
+        elif key in data:
+            data.pop(key, None)
+            data_changed = True
+        if key in options and options[key] not in (None, ""):
+            if not any(r.startswith(f"{key}=") for r in removed):
+                removed.append(f"{key}={options[key]}")
+            options.pop(key, None)
+            options_changed = True
+        elif key in options:
+            options.pop(key, None)
+            options_changed = True
+
+    if data_changed or options_changed:
+        if hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_update_entry"):
+            hass.config_entries.async_update_entry(entry, data=data, options=options)
+        else:
+            entry.data = data
+            entry.options = options
+        if removed:
+            _LOGGER.info(
+                "GridIQ pruned orphaned %s config mapping(s) from ConfigEntry %s: %s",
+                "single-phase" if is_three else "3-phase",
+                entry.entry_id,
+                ", ".join(removed),
+            )
+    return removed
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up GridIQ Energy Controller from a config entry."""
     hass.data.setdefault(DOMAIN, {})
+    _prune_orphaned_topology_config(hass, entry)
     _migrate_legacy_entity_unique_ids(hass, entry)
 
     await _async_register_frontend(hass)

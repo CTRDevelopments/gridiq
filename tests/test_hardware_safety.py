@@ -14517,3 +14517,108 @@ async def test_beta46_market_region_gating_config_flow_and_boxed_card_order_with
     manifest = _json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
     for dep in ("nordpool", "tibber", "epex_spot", "entsoe"):
         assert dep in manifest["after_dependencies"]
+
+
+@pytest.mark.asyncio
+async def test_beta46_startup_prunes_stale_1p_grid_power_and_health_alerts_respects_3phase(
+    fake_hass: Any,
+) -> None:
+    """Verify Proactive Health Alerts ignore stale 1P grid_power on 3-phase systems (e.g. sensor.grid_power_victron), alert on real L1-L3 dropouts, and startup permanently prunes orphaned opposite-topology keys from entry.data/options."""
+    from types import SimpleNamespace
+    from custom_components.gridiq import _prune_orphaned_topology_config
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_ENABLE_HEALTH_ALERTS,
+        CONF_GRID_POWER,
+        CONF_GRID_POWER_L1,
+        CONF_GRID_POWER_L2,
+        CONF_GRID_POWER_L3,
+        CONF_HEALTH_NOTIFY_TARGETS,
+        CONF_HOME_POWER,
+        CONF_PHASE_L1,
+        CONF_PHASE_L2,
+        CONF_PHASE_L3,
+        CONF_PHASE_MODE,
+        PHASE_SINGLE,
+        PHASE_THREE,
+    )
+    from custom_components.gridiq.engines.health_alerts import async_evaluate_health_alerts
+
+    sent: list[dict[str, Any]] = []
+    fake_hass.services.set_available("notify", "mobile_app_admin", True)
+    fake_hass.services.on_call = lambda d, s, p: sent.append(dict(p))
+
+    fake_hass.states.set("sensor.gx_soc", "82.0")
+    fake_hass.states.set("sensor.gx_batt_pwr", "-1500")
+    fake_hass.states.set("sensor.gx_grid_l1", "200")
+    fake_hass.states.set("sensor.gx_grid_l2", "150")
+    fake_hass.states.set("sensor.gx_grid_l3", "100")
+    fake_hass.states.set("sensor.grid_power_victron", "unavailable")  # legacy dead 1P sensor!
+
+    cfg_3p = {
+        CONF_PHASE_MODE: PHASE_THREE,
+        CONF_BATTERY_SOC: "sensor.gx_soc",
+        CONF_BATTERY_POWER: "sensor.gx_batt_pwr",
+        CONF_GRID_POWER: "sensor.grid_power_victron",  # orphaned leftover from old 1P setup
+        CONF_HOME_POWER: "sensor.old_1p_home",
+        CONF_GRID_POWER_L1: "sensor.gx_grid_l1",
+        CONF_GRID_POWER_L2: "sensor.gx_grid_l2",
+        CONF_GRID_POWER_L3: "sensor.gx_grid_l3",
+        CONF_PHASE_L1: "sensor.gx_load_l1",
+        CONF_PHASE_L2: "sensor.gx_load_l2",
+        CONF_PHASE_L3: "sensor.gx_load_l3",
+        CONF_ENABLE_HEALTH_ALERTS: True,
+        CONF_HEALTH_NOTIFY_TARGETS: ["notify.mobile_app_admin"],
+    }
+    coord = _make_coordinator(fake_hass, cfg_3p)
+
+    # 1. Even BEFORE config pruning, health_alerts MUST ignore stale 1P sensor.grid_power_victron on 3P!
+    t0 = datetime.datetime(2026, 12, 23, 10, 0, 0)
+    assert (await async_evaluate_health_alerts(coord, now=t0))["sent"] == 0
+    assert (await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=45)))["sent"] == 0
+    assert len(sent) == 0
+
+    # 2. If a real 3-phase sensor (L1) goes unavailable >30 min, health_alerts DOES fire!
+    fake_hass.states.set("sensor.gx_grid_l1", "unavailable")
+    assert (await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=50)))["sent"] == 0
+    r_real = await async_evaluate_health_alerts(coord, now=t0 + datetime.timedelta(minutes=90))
+    assert r_real["sent"] == 1
+    assert "sensor.gx_grid_l1" in sent[-1]["message"]
+    assert "sensor.grid_power_victron" not in sent[-1]["message"]
+
+    # 3. Startup cleanup permanently removes stale 1P keys from BOTH entry.data and entry.options!
+    updates: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    entry = SimpleNamespace(
+        entry_id="test_3p_cleanup",
+        data={
+            CONF_PHASE_MODE: PHASE_SINGLE,
+            CONF_GRID_POWER: "sensor.grid_power_victron",
+            CONF_HOME_POWER: "sensor.old_1p_home",
+            CONF_BATTERY_SOC: "sensor.gx_soc",
+        },
+        options={
+            CONF_PHASE_MODE: PHASE_THREE,
+            CONF_GRID_POWER_L1: "sensor.gx_grid_l1",
+            CONF_GRID_POWER_L2: "sensor.gx_grid_l2",
+            CONF_GRID_POWER_L3: "sensor.gx_grid_l3",
+        },
+    )
+
+    def _fake_update(ent: Any, *, data: Any = None, options: Any = None) -> None:
+        if data is not None:
+            ent.data = data
+        if options is not None:
+            ent.options = options
+        updates.append((dict(ent.data), dict(ent.options)))
+
+    fake_hass.config_entries = SimpleNamespace(async_update_entry=_fake_update)
+    removed = _prune_orphaned_topology_config(fake_hass, entry)
+    assert any("grid_power=sensor.grid_power_victron" in r for r in removed)
+    assert CONF_GRID_POWER not in entry.data and CONF_HOME_POWER not in entry.data
+    assert entry.options[CONF_GRID_POWER_L1] == "sensor.gx_grid_l1"
+    assert len(updates) == 1
+
+    # Second run is a clean no-op
+    assert _prune_orphaned_topology_config(fake_hass, entry) == []
+    assert len(updates) == 1
