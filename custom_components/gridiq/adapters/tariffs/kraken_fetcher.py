@@ -663,6 +663,7 @@ def resolve_pairing_rates(
     enable_agile_forecast: bool = False,
     is_active_pairing: bool = False,
     num_slots: int = 96,
+    slot_minutes: int | None = None,
 ) -> ResolvedTariffRates:
     """Resolve 48h half-hourly import/export rates with active-account sensor & Kraken priority."""
     pairing = get_pairing(pairing_id)
@@ -687,20 +688,36 @@ def resolve_pairing_rates(
             pairing.is_international
             or str(coordinator.config.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower() == MARKET_REGION_EU
         )
+        eff_slot_min = 15 if (slot_minutes == 15 or (slot_minutes is None and num_slots == 192)) else 30
+        slots_per_day = 1440 // eff_slot_min
+        eff_num_slots = (slots_per_day * 2) if (slot_minutes == 15 and num_slots == 96) else int(num_slots)
+
         native_slot_min = 30
         spot_src_tag = "ha_sensor"
         if is_eu_spot:
             ha_imp, native_slot_min, spot_fmt = extract_eu_spot_lookup(
-                coordinator, CONF_IMPORT_RATE_SENSOR, direction="import", base_date=start_sim_dt.date()
+                coordinator,
+                CONF_IMPORT_RATE_SENSOR,
+                direction="import",
+                base_date=start_sim_dt.date(),
+                slot_minutes=eff_slot_min,
             )
             ha_exp, _, _ = extract_eu_spot_lookup(
-                coordinator, CONF_EXPORT_RATE_SENSOR, direction="export", base_date=start_sim_dt.date()
+                coordinator,
+                CONF_EXPORT_RATE_SENSOR,
+                direction="export",
+                base_date=start_sim_dt.date(),
+                slot_minutes=eff_slot_min,
             )
             if not ha_exp and ha_imp and not coordinator.get_entity_id(CONF_EXPORT_RATE_SENSOR):
                 from ...const import CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE
                 if float(coordinator.config.get(CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE) or 0.0) != 0.0:
                     ha_exp, _, _ = extract_eu_spot_lookup(
-                        coordinator, CONF_IMPORT_RATE_SENSOR, direction="export", base_date=start_sim_dt.date()
+                        coordinator,
+                        CONF_IMPORT_RATE_SENSOR,
+                        direction="export",
+                        base_date=start_sim_dt.date(),
+                        slot_minutes=eff_slot_min,
                     )
             if spot_fmt != "none":
                 spot_src_tag = f"eu_spot_{spot_fmt}"
@@ -715,25 +732,43 @@ def resolve_pairing_rates(
         conf_imp: list[bool] = []
         conf_exp: list[bool] = []
 
-        for idx in range(num_slots):
-            slot_dt = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+        for idx in range(eff_num_slots):
+            slot_dt = start_sim_dt + datetime.timedelta(minutes=eff_slot_min * idx)
+            slot_lookup_dt = (
+                slot_dt
+                if eff_slot_min == 15
+                else slot_dt.replace(minute=(slot_dt.minute // 30) * 30)
+            )
+            fallback_30_dt = slot_dt.replace(minute=(slot_dt.minute // 30) * 30)
             is_op = is_dt_in_offpeak(slot_dt, offpeak_windows)
             op_mask.append(is_op)
-            if slot_dt in ha_imp:
-                imp_out.append(float(ha_imp[slot_dt]))
+            if slot_lookup_dt in ha_imp:
+                imp_out.append(float(ha_imp[slot_lookup_dt]))
                 conf_imp.append(True)
-            elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_imp:
-                imp_out.append(float(ha_imp[slot_dt - datetime.timedelta(days=1)]))
+            elif fallback_30_dt in ha_imp:
+                imp_out.append(float(ha_imp[fallback_30_dt]))
+                conf_imp.append(True)
+            elif idx >= slots_per_day and (slot_lookup_dt - datetime.timedelta(days=1)) in ha_imp:
+                imp_out.append(float(ha_imp[slot_lookup_dt - datetime.timedelta(days=1)]))
+                conf_imp.append(False if is_eu_spot else True)
+            elif idx >= slots_per_day and (fallback_30_dt - datetime.timedelta(days=1)) in ha_imp:
+                imp_out.append(float(ha_imp[fallback_30_dt - datetime.timedelta(days=1)]))
                 conf_imp.append(False if is_eu_spot else True)
             else:
                 imp_out.append(manual_op_p if is_op else manual_peak_p)
                 conf_imp.append(not bool(ha_imp))
 
-            if slot_dt in ha_exp:
-                exp_out.append(float(ha_exp[slot_dt]))
+            if slot_lookup_dt in ha_exp:
+                exp_out.append(float(ha_exp[slot_lookup_dt]))
                 conf_exp.append(True)
-            elif idx >= 48 and (slot_dt - datetime.timedelta(days=1)) in ha_exp:
-                exp_out.append(float(ha_exp[slot_dt - datetime.timedelta(days=1)]))
+            elif fallback_30_dt in ha_exp:
+                exp_out.append(float(ha_exp[fallback_30_dt]))
+                conf_exp.append(True)
+            elif idx >= slots_per_day and (slot_lookup_dt - datetime.timedelta(days=1)) in ha_exp:
+                exp_out.append(float(ha_exp[slot_lookup_dt - datetime.timedelta(days=1)]))
+                conf_exp.append(False if is_eu_spot else True)
+            elif idx >= slots_per_day and (fallback_30_dt - datetime.timedelta(days=1)) in ha_exp:
+                exp_out.append(float(ha_exp[fallback_30_dt - datetime.timedelta(days=1)]))
                 conf_exp.append(False if is_eu_spot else True)
             else:
                 exp_out.append(manual_exp_p)
@@ -759,6 +794,7 @@ def resolve_pairing_rates(
             import_is_dynamic=bool(ha_imp or is_eu_spot),
             export_is_dynamic=bool(ha_exp),
             native_slot_minutes=native_slot_min,
+            slot_minutes=eff_slot_min,
             supports_smart_slots=bool(coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)),
             fetched_at=dt_util.now().strftime("%H:%M"),
         )

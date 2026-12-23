@@ -4878,12 +4878,14 @@ export function registerEnergyCard(shared) {
         ...(Array.isArray(selectedPlan.plan_tomorrow) ? selectedPlan.plan_tomorrow : []),
       ];
 
+      const trajSlotMin = this._getPlanSlotMinutes(selectedPlan);
+      const trajSlotMs = trajSlotMin * 60000;
       let powPts = [];
       if (expSchedPts.length) {
         powPts = expSchedPts.map((p) => [p[0], p[1] < 0 ? Math.abs(Number(p[1])) : 0]);
       } else if (allRows.length) {
         powPts = allRows.map((row, idx) => {
-          const ts = row && row.start_ms !== undefined ? Number(row.start_ms) : midnightToday + idx * 1800000;
+          const ts = row && row.start_ms !== undefined ? Number(row.start_ms) : midnightToday + idx * trajSlotMs;
           const expKw = row && row.state === '📤' ? Math.max(0, Number(row.kw || 0)) : 0;
           return [ts, expKw];
         });
@@ -4946,7 +4948,7 @@ export function registerEnergyCard(shared) {
         const stepCoords = [];
         for (let i = 0; i < winPow.length; i++) {
           const st = winPow[i][0];
-          const et = i + 1 < winPow.length ? winPow[i + 1][0] : Math.min(endWindow, st + 1800000);
+          const et = i + 1 < winPow.length ? winPow[i + 1][0] : Math.min(endWindow, st + trajSlotMs);
           const expKw = winPow[i][1] > 0 ? Math.min(maxKwScale, winPow[i][1]) : 0;
           const y = yForKw(expKw).toFixed(1);
           stepCoords.push(`${xForTs(st).toFixed(1)},${y}`, `${xForTs(et).toFixed(1)},${y}`);
@@ -5261,11 +5263,23 @@ export function registerEnergyCard(shared) {
       return { cls: 'rate-danger', bar: '#EF5350' };
     }
 
+    _getPlanSlotMinutes(planObj) {
+      if (planObj && Number(planObj.slot_minutes) === 15) return 15;
+      if (planObj && Array.isArray(planObj.import_p) && planObj.import_p.length >= 144) return 15;
+      if (planObj && Array.isArray(planObj.plan) && planObj.plan.length >= 72) return 15;
+      if (this._tariffPlansData && Number(this._tariffPlansData.slot_minutes) === 15) return 15;
+      if (Number(this._attr('simulator_sensor', 'slot_minutes', 30)) === 15) return 15;
+      return 30;
+    }
+
     _getRatesSeriesForPairing(planObj, mode, horizon) {
+      const slotMinutes = this._getPlanSlotMinutes(planObj);
+      const slotsPerDay = Math.round(1440 / slotMinutes);
+      const slotsPerHr = Math.round(60 / slotMinutes);
       const isTomorrow = horizon === 'Tomorrow';
       const is48h = horizon === '48h';
-      const startIdx = isTomorrow ? 48 : 0;
-      const endIdx = is48h ? 96 : (startIdx + 48);
+      const startIdx = isTomorrow ? slotsPerDay : 0;
+      const endIdx = is48h ? (slotsPerDay * 2) : (startIdx + slotsPerDay);
 
       const allRows = [
         ...(Array.isArray(planObj.plan) ? planObj.plan : []),
@@ -5284,10 +5298,10 @@ export function registerEnergyCard(shared) {
 
       for (let rawIdx = startIdx; rawIdx < endIdx; rawIdx++) {
         const localIdx = rawIdx - startIdx;
-        const dayIdx = rawIdx >= 48 ? 1 : 0;
-        const slotOfDay = rawIdx % 48;
-        const hr = Math.floor(slotOfDay / 2);
-        const min = (slotOfDay % 2) * 30;
+        const dayIdx = rawIdx >= slotsPerDay ? 1 : 0;
+        const slotOfDay = rawIdx % slotsPerDay;
+        const hr = Math.floor(slotOfDay / slotsPerHr);
+        const min = (slotOfDay % slotsPerHr) * slotMinutes;
         const hhmm = `${String(hr).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
         const timeLabel = is48h ? `${dayIdx === 0 ? 'Tod' : 'Tom'} ${hhmm}` : hhmm;
 
@@ -5325,7 +5339,7 @@ export function registerEnergyCard(shared) {
         });
       }
 
-      return { slots, confirmedCount, forecastCount };
+      return { slots, confirmedCount, forecastCount, slotMinutes, slotsPerDay };
     }
 
     _buildRatesBarChartSvg(slots, mode, triggerP, currentSlotIdx, horizon) {
@@ -5342,13 +5356,13 @@ export function registerEnergyCard(shared) {
 
       const W = 500, H = 144, padL = 36, padR = 12, padT = 14, padB = 22;
       const plotW = W - padL - padR, plotH = H - padT - padB;
-      const slotW = plotW / n, barW = Math.max(is48h ? 2.2 : 3.5, slotW * 0.72);
+      const slotW = plotW / n, barW = Math.max(n >= 144 ? 1.4 : (is48h ? 2.2 : 3.5), slotW * 0.72);
       const yFor = (v) => padT + (1 - (v - yMin) / Math.max(1, yMax - yMin)) * plotH;
       const zeroY = yFor(0);
 
       const gridSvg = [yMin, yMin + (yMax - yMin) * 0.5, yMax].map((val) => {
         const y = yFor(val).toFixed(1);
-        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="${val === 0 ? '' : '3 3'}" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="end">${val.toFixed(0)}p</text>`;
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="${val === 0 ? '' : '3 3'}" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="end">${this._formatRateMinor(val, 0)}</text>`;
       }).join('');
 
       let firstUnconfirmedIdx = -1;
@@ -5364,7 +5378,7 @@ export function registerEnergyCard(shared) {
         const isNow = (isToday || is48h) && s.rawIdx === currentSlotIdx;
         const opacity = isPast ? '0.35' : (s.confirmed ? '0.92' : '0.46');
         const dashAttr = !s.confirmed && !isPast ? ' stroke="rgba(255,255,255,0.35)" stroke-width="0.6" stroke-dasharray="2 1"' : '';
-        return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="1.6" fill="${bar}" opacity="${opacity}"${isNow ? ' stroke="#FFE082" stroke-width="1.4"' : dashAttr}><title>${s.time} — ${s.rateP.toFixed(2)}p/kWh${s.confirmed ? ' (Confirmed)' : ' (Forecast / Fallback)'}</title></rect>`;
+        return `<rect x="${(cx - barW / 2).toFixed(1)}" y="${rectY.toFixed(1)}" width="${barW.toFixed(1)}" height="${rectH.toFixed(1)}" rx="1.4" fill="${bar}" opacity="${opacity}"${isNow ? ' stroke="#FFE082" stroke-width="1.4"' : dashAttr}><title>${s.time} — ${this._formatRateMinor(s.rateP, 2, true)}${s.confirmed ? ' (Confirmed)' : ' (Forecast / Fallback)'}</title></rect>`;
       }).join('');
 
       let boundarySvg = '';
@@ -5384,14 +5398,13 @@ export function registerEnergyCard(shared) {
       }
 
       const xTicks = is48h
-        ? [0, 24, 48, 72, 96].map((sIdx) => {
-            const x = (padL + (sIdx / 96) * plotW).toFixed(1);
-            const lbl = sIdx === 0 ? '00:00' : sIdx === 24 ? '12:00' : sIdx === 48 ? 'Midnight' : sIdx === 72 ? 'Tom 12h' : '48h';
-            return `<text x="${x}" y="${H - 5}" fill="${sIdx === 48 ? '#80DEEA' : 'rgba(255,255,255,0.52)'}" font-size="9.5" text-anchor="middle">${lbl}</text>`;
+        ? [0, 12, 24, 36, 48].map((hr) => {
+            const x = (padL + (hr / 48) * plotW).toFixed(1);
+            const lbl = hr === 0 ? '00:00' : hr === 12 ? '12:00' : hr === 24 ? 'Midnight' : hr === 36 ? 'Tom 12h' : '48h';
+            return `<text x="${x}" y="${H - 5}" fill="${hr === 24 ? '#80DEEA' : 'rgba(255,255,255,0.52)'}" font-size="9.5" text-anchor="middle">${lbl}</text>`;
           }).join('')
-        : [0, 8, 16, 24, 32, 40, 48].map((sIdx) => {
-            const x = (padL + (sIdx / 48) * plotW).toFixed(1);
-            const hr = Math.floor(sIdx / 2);
+        : [0, 4, 8, 12, 16, 20, 24].map((hr) => {
+            const x = (padL + (hr / 24) * plotW).toFixed(1);
             return `<text x="${x}" y="${H - 5}" fill="rgba(255,255,255,0.52)" font-size="9.5" text-anchor="middle">${hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`}</text>`;
           }).join('');
 
@@ -5422,6 +5435,7 @@ export function registerEnergyCard(shared) {
       }
       if (src === 'kraken_live') return 'Regional Tariff API (Live)';
       if (src === 'agile_forecast') return 'Regional API + Agile Forecast';
+      if (String(src || '').startsWith('eu_spot_')) return `Live EU Spot (${String(src).replace('eu_spot_', '').toUpperCase()})`;
       if (src === 'manual') return 'Manual Price Override';
       return 'Tariff Catalog Estimate';
     }
@@ -6685,10 +6699,11 @@ export function registerEnergyCard(shared) {
       const horizon = this._ratesHorizon;
       const isToday = horizon === 'Today';
       const now = new Date();
-      const currentSlotIdx = now.getHours() * 2 + (now.getMinutes() >= 30 ? 1 : 0);
-
       const summaries = this._getComparisonSummaries();
       const selectedPlan = this._getSelectedPairingPlan();
+      const slotMinutes = this._getPlanSlotMinutes(selectedPlan);
+      const slotsPerHr = Math.round(60 / slotMinutes);
+      const currentSlotIdx = now.getHours() * slotsPerHr + Math.floor(now.getMinutes() / slotMinutes);
       const testReplay = Boolean(this._attr('simulator_sensor', 'test_override_active', false));
       const regionCode =
         (this._tariffPlansData && this._tariffPlansData.region) ||
@@ -6699,7 +6714,7 @@ export function registerEnergyCard(shared) {
         (this._wsMeta && this._wsMeta.tariff_meta && this._wsMeta.tariff_meta.region_name) ||
         regionCode;
 
-      const { slots, confirmedCount, forecastCount } = this._getRatesSeriesForPairing(selectedPlan, mode, horizon);
+      const { slots, confirmedCount, forecastCount, slotsPerDay } = this._getRatesSeriesForPairing(selectedPlan, mode, horizon);
       const triggerP = this._getPeakChargeTriggerP(selectedPlan);
       const validSlots = slots.filter((s) => s.rateP !== null && Number.isFinite(s.rateP));
 
@@ -6726,7 +6741,7 @@ export function registerEnergyCard(shared) {
         const isNow = (isToday || horizon === '48h') && s.rawIdx === currentSlotIdx;
         const isPast = (isToday || horizon === '48h') && s.rawIdx < currentSlotIdx;
         const { cls } = this._classifyRatePill(s.rateP, mode, triggerP);
-        const rateTxt = s.rateP !== null ? `${s.rateP.toFixed(2)}p` : '—';
+        const rateTxt = s.rateP !== null ? this._formatRateMinor(s.rateP, 2) : '—';
 
         let actBadge = '';
         if (s.state === '📤' && mode === 'export') {
@@ -6779,13 +6794,13 @@ export function registerEnergyCard(shared) {
             <button class="seg-btn ${horizon === 'Tomorrow' ? 'active' : ''}" data-rates-horizon="Tomorrow">Tomorrow</button>
             <button class="seg-btn ${horizon === '48h' ? 'active' : ''}" data-rates-horizon="48h">48h</button>
           </div>
-          ${isToday ? `<div class="seg-group"><button class="seg-btn ${this._ratesFilter === 'all' ? 'active' : ''}" data-rates-filter="all">All 48</button><button class="seg-btn ${this._ratesFilter === 'upcoming' ? 'active' : ''}" data-rates-filter="upcoming">Upcoming</button></div>` : ''}
+          ${isToday ? `<div class="seg-group"><button class="seg-btn ${this._ratesFilter === 'all' ? 'active' : ''}" data-rates-filter="all">All ${slotsPerDay}</button><button class="seg-btn ${this._ratesFilter === 'upcoming' ? 'active' : ''}" data-rates-filter="upcoming">Upcoming</button></div>` : ''}
         </div>
 
         <div class="stats-grid-4">
-          <div class="stat-tile"><div class="stat-label">${isToday || horizon === '48h' ? 'CURRENT SLOT' : 'OPENING SLOT'}</div><div class="stat-val ${mode === 'export' ? 'green' : 'cyan'}">${currentSlot && currentSlot.rateP !== null ? `${currentSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${currentSlot ? `@ ${this._escHtml(currentSlot.shortTime)}` : 'Awaiting rates'}</div></div>
-          <div class="stat-tile"><div class="stat-label">${mode === 'export' ? 'PEAK EXPORT' : 'LOWEST IMPORT'}</div><div class="stat-val ${mode === 'export' ? 'purple' : 'green'}">${bestSlot ? `${bestSlot.rateP.toFixed(2)}p` : '—'}</div><div class="stat-sub">${bestSlot ? `Best at <strong>${this._escHtml(bestSlot.time)}</strong>` : '—'}</div></div>
-          <div class="stat-tile"><div class="stat-label">${horizon === '48h' ? '48H AVERAGE' : 'DAY AVERAGE'}</div><div class="stat-val blue">${validSlots.length ? `${avgRate.toFixed(2)}p` : '—'}</div><div class="stat-sub">Across ${validSlots.length} half-hour slots</div></div>
+          <div class="stat-tile"><div class="stat-label">${isToday || horizon === '48h' ? 'CURRENT SLOT' : 'OPENING SLOT'}</div><div class="stat-val ${mode === 'export' ? 'green' : 'cyan'}">${currentSlot && currentSlot.rateP !== null ? this._formatRateMinor(currentSlot.rateP, 2) : '—'}</div><div class="stat-sub">${currentSlot ? `@ ${this._escHtml(currentSlot.shortTime)}${slotMinutes === 15 ? ' · 15m' : ''}` : 'Awaiting rates'}</div></div>
+          <div class="stat-tile"><div class="stat-label">${mode === 'export' ? 'PEAK EXPORT' : 'LOWEST IMPORT'}</div><div class="stat-val ${mode === 'export' ? 'purple' : 'green'}">${bestSlot ? this._formatRateMinor(bestSlot.rateP, 2) : '—'}</div><div class="stat-sub">${bestSlot ? `Best at <strong>${this._escHtml(bestSlot.time)}</strong>` : '—'}</div></div>
+          <div class="stat-tile"><div class="stat-label">${horizon === '48h' ? '48H AVERAGE' : 'DAY AVERAGE'}</div><div class="stat-val blue">${validSlots.length ? this._formatRateMinor(avgRate, 2) : '—'}</div><div class="stat-sub">Across ${validSlots.length} ${slotMinutes === 15 ? '15-min' : 'half-hour'} slots</div></div>
           ${fourthTile}
         </div>
 
@@ -9802,7 +9817,7 @@ export function registerEnergyCard(shared) {
             const isUnconfirmed = (isCharge && r.confirmed_imp === false) || (!isCharge && r.confirmed_exp === false);
             const timeTags = `${isActual ? '<span class="act-tag">ACT</span>' : ''}${isHold ? '<span class="hold-tag">HOLD</span>' : ''}${isUnconfirmed ? '<span class="est-tag">EST</span>' : ''}`;
 
-            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(meta.label)}</span></span></td><td>${Number(r.import_p).toFixed(1)}p</td><td><strong>${Number(r.export_p).toFixed(1)}p</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
+            return `${prefixDivider}<tr class="${isActual ? 'row-actual' : ''}${isSelected ? ' row-selected' : ''}" data-agenda-row="${this._escHtml(rowKey)}"${actTitle}><td class="mono">${this._escHtml(timeStr)}${timeTags}</td><td><span class="badge ${meta.cls}">${meta.icon}<span>${this._escHtml(meta.label)}</span></span></td><td>${this._formatRateMinor(Number(r.import_p), 1)}</td><td><strong>${this._formatRateMinor(Number(r.export_p), 1)}</strong></td><td class="${actCls}"><strong>${this._escHtml(actLabel)}</strong></td><td>${Number(r.soc)}%</td><td class="${costVal < 0 ? 'green' : 'red'}">${this._formatSignedGBP(costVal)}</td><td><strong>${this._formatSignedGBP(Number(r.total || 0))}</strong></td></tr>${detailRow}`;
           }).join('')
         : `<tr><td colspan="8" class="empty-row">No active charge or export slots scheduled for ${horizon}.</td></tr>`;
 
@@ -9821,7 +9836,7 @@ export function registerEnergyCard(shared) {
             <button class="seg-btn ${horizon === 'Tomorrow' ? 'active' : ''}" data-horizon="Tomorrow">Tomorrow</button>
             <button class="seg-btn ${horizon === '48h' ? 'active' : ''}" data-horizon="48h">48h</button>
           </div>
-          <span class="agenda-freshness">DNO <strong>${this._escHtml(regionCode)}</strong> · Updated <strong>${this._escHtml(lastCalc)}</strong>${this._escHtml(meteredSuffix)}</span>
+          <span class="agenda-freshness">${this._getPlanSlotMinutes(selectedPlan) === 15 ? '<strong>15m EU</strong> · ' : `DNO <strong>${this._escHtml(regionCode)}</strong> · `}Updated <strong>${this._escHtml(lastCalc)}</strong>${this._escHtml(meteredSuffix)}</span>
         </div>
 
         ${this._buildTrajectorySvg(variance, horizon, selectedPlan)}

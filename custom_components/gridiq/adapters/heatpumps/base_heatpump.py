@@ -73,9 +73,37 @@ def read_entity_power_kw(hass: HomeAssistant, entity_id: str | None) -> float | 
     return val / 1000.0 if abs(val) > 50.0 else val
 
 
+def resolve_effective_diverter_power_entity(config: dict[str, Any]) -> str | None:
+    """Return CONF_DIVERTER_POWER or auto-inherit a matching PhaseAssist Smart Load power sensor."""
+    direct = str(config.get(CONF_DIVERTER_POWER) or "").strip()
+    if direct:
+        return direct
+    boost_eid = str(config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+    if not boost_eid:
+        return None
+    from ...const import (
+        CONF_SMART_LOAD1_POWER_ENTITY,
+        CONF_SMART_LOAD1_SWITCH,
+        CONF_SMART_LOAD2_POWER_ENTITY,
+        CONF_SMART_LOAD2_SWITCH,
+        CONF_SMART_LOAD3_POWER_ENTITY,
+        CONF_SMART_LOAD3_SWITCH,
+    )
+    for k_sw, k_pwr in (
+        (CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_ENTITY),
+        (CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_ENTITY),
+        (CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_ENTITY),
+    ):
+        if str(config.get(k_sw) or "").strip() == boost_eid:
+            pwr = str(config.get(k_pwr) or "").strip()
+            if pwr:
+                return pwr
+    return None
+
+
 def has_diverter_configured(config: dict[str, Any]) -> bool:
     """Return True if a solar immersion diverter (e.g. Eddi) is mapped."""
-    return bool(config.get(CONF_DIVERTER_BOOST_ENTITY) or config.get(CONF_DIVERTER_POWER))
+    return bool(config.get(CONF_DIVERTER_BOOST_ENTITY) or resolve_effective_diverter_power_entity(config))
 
 
 def has_live_cop_configured(config: dict[str, Any]) -> bool:

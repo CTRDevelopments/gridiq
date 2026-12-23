@@ -1455,6 +1455,8 @@ def _ws_get_tariff_plans(
             "region_name": UK_DNO_REGIONS.get(region_code, region_code),
             "agile_forecast_enabled": bool(sim_attrs.get("agile_forecast_enabled", False)),
             "last_recalculated": str(sim_attrs.get("last_recalculated") or ""),
+            "slot_minutes": int(sim_attrs.get("slot_minutes") or 30),
+            "slots_per_day": int(sim_attrs.get("slots_per_day") or 48),
             "active_pairing_id": str(
                 sim_attrs.get("active_pairing_id") or DEFAULT_ACTIVE_TARIFF_PAIRING
             ),

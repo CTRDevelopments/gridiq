@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.46"
+    assert manifest["version"] == VERSION == "0.8.0-beta.47"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.46"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.47"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.46"
+    assert report.bundle_version == "0.8.0-beta.47"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.46"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.47"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.46"
+    assert wrapped_report.bundle_version == "0.8.0-beta.47"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.46"
+    assert sample_report.bundle_version == "0.8.0-beta.47"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -14622,3 +14622,210 @@ async def test_beta46_startup_prunes_stale_1p_grid_power_and_health_alerts_respe
     # Second run is a clean no-op
     assert _prune_orphaned_topology_config(fake_hass, entry) == []
     assert len(updates) == 1
+
+
+# =============================================================================
+# BETA.47: PHASE 2 NATIVE 15-MINUTE EU DP / DISPATCH / BILLING + DIVERTER CLEANUP
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta47_native_15min_eu_dp_192_slots_billing_and_dispatcher(
+    fake_hass: Any,
+) -> None:
+    """Verify native 15-min EU spot feeds resolve to 192 slots (96/day), run the 48h DP cleanly without disturbing UK 30-min mode, bill on exact 15-min boundaries, and dispatch using 900s slot width."""
+    from custom_components.gridiq.adapters.tariffs.eu_spot_adapter import detect_active_slot_minutes
+    from custom_components.gridiq.adapters.tariffs.kraken_fetcher import resolve_pairing_rates
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_EU_SPOT_IS_ALL_IN,
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_MARKET_REGION,
+        MARKET_REGION_EU,
+    )
+    from custom_components.gridiq.engines.billing import _resolve_active_rates
+    from custom_components.gridiq.engines.dispatcher import (
+        _describe_active_export_horizon,
+        _infer_schedule_slot_ms,
+    )
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    base_d = datetime.date(2026, 12, 23)
+    start_dt = datetime.datetime(2026, 12, 23, 0, 0, 0)
+
+    # 96 distinct quarter-hour prices in EUR/kWh:
+    # 02:00-02:15 (idx 8) = 0.04 EUR (4 ct), 02:15-02:30 (idx 9) = 0.25 EUR (25 ct) — impossible to separate at 30-min!
+    # 18:00-18:15 (idx 72) = 0.45 EUR (45 ct spike!)
+    qh_prices = [0.20] * 96
+    qh_prices[8] = 0.04   # 02:00..02:15 cheap quarter-hour
+    qh_prices[9] = 0.25   # 02:15..02:30 expensive quarter-hour
+    qh_prices[72] = 0.45  # 18:00..18:15 evening spike
+    fake_hass.states.set(
+        "sensor.nordpool_15m_nl",
+        "0.20",
+        {"unit_of_measurement": "EUR/kWh", "today": qh_prices, "tomorrow": qh_prices},
+    )
+
+    cfg_eu = {
+        CONF_MARKET_REGION: MARKET_REGION_EU,
+        CONF_ACTIVE_TARIFF_PAIRING: "eu_spot_dynamic",
+        CONF_IMPORT_RATE_SENSOR: "sensor.nordpool_15m_nl",
+        CONF_EU_SPOT_IS_ALL_IN: True,
+    }
+    coord_eu = _make_coordinator(fake_hass, cfg_eu)
+    assert detect_active_slot_minutes(coord_eu, base_date=base_d) == 15
+
+    # UK coordinator MUST stay 30-minute!
+    coord_uk = _make_coordinator(fake_hass, {})
+    assert detect_active_slot_minutes(coord_uk, base_date=base_d) == 30
+
+    # Resolve 192 quarter-hourly slots
+    resolved = resolve_pairing_rates(
+        coord_eu, "eu_spot_dynamic", start_dt, is_active_pairing=True, num_slots=192, slot_minutes=15
+    )
+    assert resolved.slot_minutes == 15 and resolved.slots_per_day == 96
+    assert len(resolved.import_p) == 192
+    assert resolved.import_p[8] == pytest.approx(4.0, abs=0.01)
+    assert resolved.import_p[9] == pytest.approx(25.0, abs=0.01)
+    assert resolved.import_p[72] == pytest.approx(45.0, abs=0.01)
+
+    # Quarter-hourly billing distinguishes 02:05 (4.0 ct) vs 02:20 (25.0 ct)!
+    imp_0205, mode_0205, _, _, _, _ = _resolve_active_rates(coord_eu, datetime.datetime(2026, 12, 23, 2, 5, 0))
+    imp_0220, mode_0220, _, _, _, _ = _resolve_active_rates(coord_eu, datetime.datetime(2026, 12, 23, 2, 20, 0))
+    assert imp_0205 == pytest.approx(0.04, abs=0.001) and mode_0205 == "Spot Import"
+    assert imp_0220 == pytest.approx(0.25, abs=0.001) and mode_0220 == "Spot Import"
+
+    # Run 192-slot 48h DP solver natively at 15-min resolution
+    spec = {
+        "pairing_id": "eu_spot_dynamic",
+        "label": "EU Spot Dynamic",
+        "short_label": "EU Spot",
+        "supplier": "International Spot",
+        "region": "EU",
+        "import_source": "eu_spot_nordpool_array",
+        "export_source": "manual",
+        "forecast_slots_count": 0,
+        "import_p": resolved.import_p,
+        "export_p": [35.0 if (i % 96) == 72 else 8.0 for i in range(192)],
+        "offpeak_mask": resolved.offpeak_mask,
+        "import_is_dynamic": True,
+        "export_is_dynamic": True,
+        "standing_charge_p": 40.0,
+        "supports_smart_slots": False,
+        "confirmed_import_mask": [True] * 192,
+        "confirmed_export_mask": [True] * 192,
+        "slot_minutes": 15,
+    }
+    res15 = _solve_single_pairing_dp(
+        spec,
+        start_sim_dt=start_dt,
+        midnight_start_kwh=5.0,
+        live_start_kwh=5.0,
+        battery_capacity_kwh=10.0,
+        floor_kwh=2.0,
+        max_grid_charge_kwh=9.5,
+        max_charge_rate_kw=5.0,
+        max_export_rate_kw=5.0,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=[0.15] * 192,
+        solar_horizon=[0.0] * 192,
+        free_session_horizon=[False] * 192,
+        free_overlap_hrs_horizon=[0.0] * 192,
+        free_cap_import_kwh_horizon=[0.0] * 192,
+        intelligent_slot_horizon=[False] * 192,
+        t_now=0,
+        t_now_rem_hrs=0.25,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+        slot_minutes=15,
+    )
+    assert res15["slot_minutes"] == 15 and res15["slots_per_day"] == 96
+    assert len(res15["plan"]) == 96 and len(res15["plan_tomorrow"]) == 96
+    assert res15["plan"][8]["time"].endswith("02:00")
+    assert res15["plan"][9]["time"].endswith("02:15")
+    assert res15["plan"][8]["state"] == "📥"  # Charges on 02:00..02:15 cheap quarter-hour!
+    assert res15["plan"][9]["state"] != "📥"  # Skips 02:15..02:30 expensive quarter-hour!
+    assert res15["plan"][72]["state"] == "📤"  # Exports on 18:00..18:15 spike!
+
+    # Dispatcher schedule horizon helper infers 900,000 ms (15 min) from consecutive timestamps
+    assert _infer_schedule_slot_ms(res15["export_sched"]) == 900000
+    exp_horizon_txt = _describe_active_export_horizon(res15["export_sched"], 72, abs(res15["export_sched"][72][1]))
+    assert "18:15" in exp_horizon_txt
+
+
+@pytest.mark.asyncio
+async def test_beta47_diverter_power_moved_to_thermal_and_deduplicated_in_load_learning(
+    fake_hass: Any,
+) -> None:
+    """Verify CONF_DIVERTER_POWER moved from Tariffs -> Thermal, DHW auto-inherits matching PhaseAssist CT, and coordinator load learning deduplicates Eddi CT mapped in both Thermal and PhaseAssist."""
+    from custom_components.gridiq.adapters.heatpumps.base_heatpump import (
+        resolve_effective_diverter_power_entity,
+    )
+    from custom_components.gridiq.config_flow import _tariffs_schema, _thermal_schema
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_DIVERTER_POWER,
+        CONF_HOME_POWER,
+        CONF_SMART_LOAD1_POWER_ENTITY,
+        CONF_SMART_LOAD1_SWITCH,
+        CONF_SMART_LOAD2_POWER_ENTITY,
+        CONF_SMART_LOAD2_SWITCH,
+    )
+
+    # 1. Config Flow placement: removed from Tariffs, present in Thermal
+    tariff_keys = {getattr(k, "schema", k) for k in _tariffs_schema({}).schema}
+    thermal_keys = {getattr(k, "schema", k) for k in _thermal_schema({}).schema}
+    assert CONF_DIVERTER_POWER not in tariff_keys
+    assert CONF_DIVERTER_POWER in thermal_keys
+
+    # 2. Auto-inherit PhaseAssist power entity when CONF_DIVERTER_POWER is blank but boost entity matches
+    cfg_inherit = {
+        CONF_DIVERTER_BOOST_ENTITY: "select.eddi_mode",
+        CONF_SMART_LOAD1_SWITCH: "select.eddi_mode",
+        CONF_SMART_LOAD1_POWER_ENTITY: "sensor.eddi_ct_power",
+    }
+    assert resolve_effective_diverter_power_entity(cfg_inherit) == "sensor.eddi_ct_power"
+
+    # 3. Load learning subtracts deduplicated union (Eddi 3.0 kW mapped in BOTH Thermal & Load 1 + Load 2 1.0 kW -> 4.0 kW total, NOT 7.0 kW!)
+    fake_hass.states.set("sensor.home_total", "6000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.eddi_ct_power", "3000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.hottub_power", "1000", {"unit_of_measurement": "W"})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_HOME_POWER: "sensor.home_total",
+            CONF_DIVERTER_POWER: "sensor.eddi_ct_power",
+            CONF_SMART_LOAD1_SWITCH: "select.eddi_mode",
+            CONF_SMART_LOAD1_POWER_ENTITY: "sensor.eddi_ct_power",
+            CONF_SMART_LOAD2_SWITCH: "switch.hottub",
+            CONF_SMART_LOAD2_POWER_ENTITY: "sensor.hottub_power",
+        },
+    )
+    # Seed initial timestamp 30 minutes ago so integration adds 0.5h * (6.0 - 4.0) = 1.0 kWh!
+    from homeassistant.util import dt as dt_util
+
+    now_dt = dt_util.now().replace(tzinfo=None)
+    coord._last_usage_sample_ts = now_dt - datetime.timedelta(minutes=30)
+    coord._last_usage_hour = now_dt.hour
+    coord._usage_hour_accum_kwh = 0.0
+    await coord.async_record_hourly_usage()
+    assert coord._usage_hour_accum_kwh == pytest.approx(1.0, abs=0.05)
+
+
+def test_beta47_frontend_15min_rates_and_agenda_chart_wiring() -> None:
+    """Verify frontend gridiq-energy-card.js supports dynamic 15-min / 30-min Rates & Agenda rendering."""
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "_getPlanSlotMinutes(planObj)" in ge_txt
+    assert "const slotsPerDay = Math.round(1440 / slotMinutes);" in ge_txt
+    assert "All ${slotsPerDay}" in ge_txt
+    assert "${slotMinutes === 15 ? '15-min' : 'half-hour'} slots" in ge_txt
+    assert "15m EU" in ge_txt

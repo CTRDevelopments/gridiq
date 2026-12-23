@@ -276,6 +276,34 @@ def _get_active_tariff_rates(coordinator: GridIQCoordinator) -> ResolvedTariffRa
     return raw if isinstance(raw, ResolvedTariffRates) else None
 
 
+def _resolve_dispatch_slot_minutes(
+    coordinator: GridIQCoordinator,
+    active_rates: ResolvedTariffRates | None = None,
+    sim_attrs: dict[str, Any] | None = None,
+) -> int:
+    """Return active dispatch slot width in minutes (15 for 15-min EU spot schedules, 30 for UK)."""
+    if active_rates is not None:
+        sm = int(getattr(active_rates, "slot_minutes", 30) or 30)
+        if sm == 15:
+            return 15
+    sa = sim_attrs if isinstance(sim_attrs, dict) else (coordinator.data.get("simulator_attrs") or {})
+    if int(sa.get("slot_minutes") or 30) == 15:
+        return 15
+    return 30
+
+
+def _infer_schedule_slot_ms(schedule: list[Any], fallback_ms: int = 1800000) -> int:
+    """Infer slot duration in ms from consecutive DP schedule timestamps (900000 for 15m, 1800000 for 30m)."""
+    if isinstance(schedule, list) and len(schedule) >= 2:
+        try:
+            diff = int(schedule[1][0]) - int(schedule[0][0])
+            if diff in (900000, 1800000, 3600000):
+                return diff
+        except (TypeError, ValueError, IndexError):
+            pass
+    return fallback_ms
+
+
 def _get_tariff_offpeak_span(
     coordinator: GridIQCoordinator, now: datetime.datetime
 ) -> tuple[bool, tuple[datetime.datetime, datetime.datetime] | None, datetime.datetime | None]:
@@ -287,8 +315,11 @@ def _get_tariff_offpeak_span(
         and not rates.import_is_dynamic
         and len(rates.offpeak_mask) >= 96
     ):
+        sm = _resolve_dispatch_slot_minutes(coordinator, active_rates=rates)
+        spd = 1440 // sm
+        n_mask = len(rates.offpeak_mask)
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        slot_idx = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
+        slot_idx = min(spd - 1, max(0, (now.hour * (60 // sm)) + (now.minute // sm)))
         mask = rates.offpeak_mask
 
         if mask[slot_idx]:
@@ -296,21 +327,21 @@ def _get_tariff_offpeak_span(
             while s_i > 0 and mask[s_i - 1]:
                 s_i -= 1
             e_i = slot_idx + 1
-            while e_i < 96 and mask[e_i]:
+            while e_i < n_mask and mask[e_i]:
                 e_i += 1
-            span_start = midnight + datetime.timedelta(minutes=30 * s_i)
-            span_end = midnight + datetime.timedelta(minutes=30 * e_i)
+            span_start = midnight + datetime.timedelta(minutes=sm * s_i)
+            span_end = midnight + datetime.timedelta(minutes=sm * e_i)
             next_start = None
-            for k in range(e_i, 96):
+            for k in range(e_i, n_mask):
                 if mask[k]:
-                    next_start = midnight + datetime.timedelta(minutes=30 * k)
+                    next_start = midnight + datetime.timedelta(minutes=sm * k)
                     break
             return True, (span_start, span_end), next_start
 
         next_start = None
-        for k in range(slot_idx + 1, 96):
+        for k in range(slot_idx + 1, n_mask):
             if mask[k]:
-                next_start = midnight + datetime.timedelta(minutes=30 * k)
+                next_start = midnight + datetime.timedelta(minutes=sm * k)
                 break
         return False, None, next_start
 
@@ -333,37 +364,37 @@ def _get_upcoming_on_grid_reason(
         if now < st_dt <= next_slot_dt and next_slot_dt < et_dt:
             return "Pre-Connect: Free Energy Slot Starting"
 
-    # Only check half-hour slot transitions when approaching the next :00 or :30 boundary
-    current_slot_floor = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+    sm = _resolve_dispatch_slot_minutes(coordinator)
+    slot_ms = sm * 60000
+    current_slot_floor = now.replace(minute=(now.minute // sm) * sm, second=0, microsecond=0)
     next_slot_floor = next_slot_dt.replace(
-        minute=(next_slot_dt.minute // 30) * 30, second=0, microsecond=0
+        minute=(next_slot_dt.minute // sm) * sm, second=0, microsecond=0
     )
     if next_slot_floor <= current_slot_floor:
         return ""
 
-    # 2. Upcoming off-peak window (from active tariff pairing or configured windows)
     now_op, _, _ = _get_tariff_offpeak_span(coordinator, current_slot_floor)
     next_op, _, _ = _get_tariff_offpeak_span(coordinator, next_slot_floor)
     if (not now_op) and next_op:
         return f"Pre-Connect: Off-Peak Window Starting ({next_slot_floor.strftime('%H:%M')})"
 
-    # 3. Upcoming DP-scheduled export or charge slot (skip during replay tests)
     sim_attrs = coordinator.data.get("simulator_attrs", {})
     if sim_attrs.get("test_override_active", False):
         return ""
 
     exp_sched, chg_sched, _, _, _ = _get_active_sim_schedules(sim_attrs)
+    eff_slot_ms = _infer_schedule_slot_ms(exp_sched or chg_sched, slot_ms)
     next_slot_ms = int(next_slot_dt.timestamp() * 1000)
 
     for pt in exp_sched:
-        if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) <= -0.5:
+        if pt[0] <= next_slot_ms < pt[0] + eff_slot_ms and float(pt[1]) <= -0.5:
             return (
                 f"Pre-Connect: Scheduled {abs(float(pt[1])):.1f}kW Export "
                 f"at {next_slot_floor.strftime('%H:%M')}"
             )
 
     for pt in chg_sched:
-        if pt[0] <= next_slot_ms < pt[0] + 1800000 and float(pt[1]) >= 0.5:
+        if pt[0] <= next_slot_ms < pt[0] + eff_slot_ms and float(pt[1]) >= 0.5:
             return (
                 f"Pre-Connect: Scheduled {float(pt[1]):.1f}kW Charge "
                 f"at {next_slot_floor.strftime('%H:%M')}"
@@ -379,17 +410,18 @@ def _describe_active_export_horizon(
     if current_idx < 0 or current_idx >= len(export_schedule):
         return ""
 
+    slot_ms = _infer_schedule_slot_ms(export_schedule, 1800000)
     first_point = export_schedule[current_idx]
     prev_st_ms = int(first_point[0])
     change_lbl = ""
     change_kw = 0.0
-    stop_ms = prev_st_ms + 1800000
+    stop_ms = prev_st_ms + slot_ms
 
     for j in range(current_idx + 1, len(export_schedule)):
         pt = export_schedule[j]
         st_ms = int(pt[0])
-        if st_ms != prev_st_ms + 1800000:
-            stop_ms = prev_st_ms + 1800000
+        if st_ms != prev_st_ms + slot_ms:
+            stop_ms = prev_st_ms + slot_ms
             break
         raw_kw = float(pt[1])
         next_kw = abs(raw_kw) if raw_kw < 0.0 else 0.0
@@ -400,7 +432,7 @@ def _describe_active_export_horizon(
             change_lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
             change_kw = next_kw
         prev_st_ms = st_ms
-        stop_ms = st_ms + 1800000
+        stop_ms = st_ms + slot_ms
 
     stop_lbl = datetime.datetime.fromtimestamp(stop_ms / 1000.0).strftime("%H:%M")
     if change_lbl and change_lbl != stop_lbl:
@@ -415,17 +447,18 @@ def _describe_active_charge_horizon(
     if current_idx < 0 or current_idx >= len(charge_schedule):
         return ""
 
+    slot_ms = _infer_schedule_slot_ms(charge_schedule, 1800000)
     first_point = charge_schedule[current_idx]
     prev_st_ms = int(first_point[0])
     change_lbl = ""
     change_kw = 0.0
-    stop_ms = prev_st_ms + 1800000
+    stop_ms = prev_st_ms + slot_ms
 
     for j in range(current_idx + 1, len(charge_schedule)):
         pt = charge_schedule[j]
         st_ms = int(pt[0])
-        if st_ms != prev_st_ms + 1800000:
-            stop_ms = prev_st_ms + 1800000
+        if st_ms != prev_st_ms + slot_ms:
+            stop_ms = prev_st_ms + slot_ms
             break
         next_kw = max(0.0, float(pt[1]))
         if next_kw < 0.5:
@@ -435,7 +468,7 @@ def _describe_active_charge_horizon(
             change_lbl = datetime.datetime.fromtimestamp(st_ms / 1000.0).strftime("%H:%M")
             change_kw = next_kw
         prev_st_ms = st_ms
-        stop_ms = st_ms + 1800000
+        stop_ms = st_ms + slot_ms
 
     stop_lbl = datetime.datetime.fromtimestamp(stop_ms / 1000.0).strftime("%H:%M")
     if change_lbl and change_lbl != stop_lbl:
@@ -1233,22 +1266,27 @@ def _estimate_neg_export_window_overflow_kwh(
     base_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     eta_1way = max(0.50, min(1.0, float(charge_1way_eff)))
 
-    for idx in range(slot_idx_now, min(len(active_rates.export_p), slot_idx_now + 24)):
+    sm_ov = int(getattr(active_rates, "slot_minutes", 30) or 30)
+    sm_ov = 15 if sm_ov == 15 else 30
+    hrs_ov = sm_ov / 60.0
+    sph_ov = 60 // sm_ov
+    max_look_ov = 12 * sph_ov
+    for idx in range(slot_idx_now, min(len(active_rates.export_p), slot_idx_now + max_look_ov)):
         if float(active_rates.export_p[idx]) >= curtail_threshold_p:
             break
-        slot_dt = base_midnight + datetime.timedelta(minutes=30 * idx)
+        slot_dt = base_midnight + datetime.timedelta(minutes=sm_ov * idx)
         h = slot_dt.hour
         d_key = slot_dt.date()
         pv_arr = pv_today if d_key == today_date else pv_tomorrow
-        hp_slot = (hp_hourly_load.get((d_key, h), 0.0) if enable_hp_quarantine else 0.0) / 2.0
-        ld_slot = (predict_hourly_load_kwh(load_model, hass, slot_dt, day_type_cache=day_type_cache) / 2.0) + hp_slot
-        pv_slot = float(pv_arr[h]) / 2.0
+        hp_slot = (hp_hourly_load.get((d_key, h), 0.0) if enable_hp_quarantine else 0.0) / float(sph_ov)
+        ld_slot = (predict_hourly_load_kwh(load_model, hass, slot_dt, day_type_cache=day_type_cache) / float(sph_ov)) + hp_slot
+        pv_slot = float(pv_arr[h]) / float(sph_ov)
         surplus = max(0.0, pv_slot - ld_slot)
         if surplus <= 0.0:
             continue
         soc_pct_sim = (sim_soc_kwh / max(1.0, battery_size_kwh)) * 100.0
         taper_kw = interpolate_grid_kw(charge_grid_6x7, soc_pct_sim, batt_temp_c, max_charge_rate_kw)
-        max_slot_absorb_dc = min(max(0.0, battery_size_kwh - sim_soc_kwh), taper_kw * 0.5)
+        max_slot_absorb_dc = min(max(0.0, battery_size_kwh - sim_soc_kwh), taper_kw * hrs_ov)
         absorbed_dc = min(surplus * eta_1way, max_slot_absorb_dc)
         sim_soc_kwh += absorbed_dc
         overflow_kwh += max(0.0, surplus - (absorbed_dc / eta_1way))
@@ -1352,7 +1390,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour
     today_date = now.date()
-    slot_idx_now = min(47, max(0, (now.hour * 2) + (now.minute // 30)))
+    _disp_rates_pre = _get_active_tariff_rates(coordinator)
+    _disp_slot_min = _resolve_dispatch_slot_minutes(coordinator, active_rates=_disp_rates_pre)
+    _disp_spd = 1440 // _disp_slot_min
+    _disp_slot_ms = _disp_slot_min * 60000
+    slot_idx_now = min(_disp_spd - 1, max(0, (now.hour * (60 // _disp_slot_min)) + (now.minute // _disp_slot_min)))
 
     controls = coordinator.controls
     adapter = get_active_inverter_adapter(coordinator)
@@ -1671,7 +1713,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     if _dt_r:
                         _hp_sl[(_dt_r.date(), _dt_r.hour)] = float(_r.get("elec_demand_kwh", 0.0))
             _rates_sl = coordinator.data.get("active_tariff_rates")
-            _slot_sl = (now.hour * 2) + (now.minute // 30)
+            _slot_sl = slot_idx_now
             _neg_overflow_kwh, _exp_surplus_kw = _estimate_neg_export_window_overflow_kwh(
                 now=now,
                 slot_idx_now=_slot_sl,
@@ -2069,8 +2111,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
 
     if active_rates is not None and active_rates.import_p and active_rates.export_p:
-        buy_price_p = min(active_rates.import_p[:48])
-        sell_price_p = max(active_rates.export_p[:48])
+        buy_price_p = min(active_rates.import_p[:_disp_spd])
+        sell_price_p = max(active_rates.export_p[:_disp_spd])
     else:
         buy_price = float(controls.get("offpeak_buy_price", 0.066))
         sell_price = float(controls.get("flat_export_price", 0.12))
@@ -2095,7 +2137,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if has_dp_plan:
         for idx, pt in enumerate(charge_schedule):
             st_ms = pt[0]
-            if st_ms <= now_ms < st_ms + 1800000:
+            _c_slot_ms = _infer_schedule_slot_ms(charge_schedule, _disp_slot_ms)
+            if st_ms <= now_ms < st_ms + _c_slot_ms:
                 dp_chg_kw = max(0.0, float(pt[1]))
                 dp_chg_idx = idx
                 if idx < len(plan_today):
@@ -3103,11 +3146,12 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if has_dp_plan:
         planned_export_kw = 0.0
         current_export_idx: int | None = None
-        slot_end_ms = now_ms + 1800000
+        _e_slot_ms = _infer_schedule_slot_ms(export_schedule, _disp_slot_ms)
+        slot_end_ms = now_ms + _e_slot_ms
 
         for idx, point in enumerate(export_schedule):
             st_ms = point[0]
-            et_ms = st_ms + 1800000
+            et_ms = st_ms + _e_slot_ms
             if st_ms <= now_ms < et_ms:
                 raw_kw = float(point[1])
                 planned_export_kw = abs(raw_kw) if raw_kw < 0.0 else 0.0
@@ -3120,7 +3164,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                         if (idx + 1) < len(planned_soc_trajectory)
                         else s0
                     )
-                    prog = max(0.0, min(1.0, (now_ms - st_ms) / 1800000.0))
+                    prog = max(0.0, min(1.0, (now_ms - st_ms) / float(_e_slot_ms)))
                     planned_target_soc_pct = s0 + (prog * (s1 - s0))
                 break
 

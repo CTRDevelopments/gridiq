@@ -102,8 +102,10 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
             else fallback_temp
         )
 
+    from ..adapters.heatpumps.base_heatpump import resolve_effective_diverter_power_entity
+
     diverter_available = caps.supports_diverter_boost or bool(
-        coordinator.config.get(CONF_DIVERTER_POWER)
+        resolve_effective_diverter_power_entity(coordinator.config)
     )
     prev_attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
 

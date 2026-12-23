@@ -56,8 +56,9 @@ _MAX_RESET_FIRST_STEP_KWH = 1.0
 _MAX_TRAPEZOID_GAP_HRS = 0.5
 
 
-def empty_slot_actuals() -> list[dict[str, Any]]:
-    """Return a clean 48-slot (00:00..23:30) daily actuals ledger."""
+def empty_slot_actuals(slots_per_day: int = 48) -> list[dict[str, Any]]:
+    """Return a clean daily actuals ledger (48 half-hour slots for UK; 96 quarter-hour slots for 15m EU)."""
+    n = 96 if int(slots_per_day) == 96 else 48
     return [
         {
             "import_kwh": 0.0,
@@ -72,8 +73,17 @@ def empty_slot_actuals() -> list[dict[str, Any]]:
             "import_rate_p": None,
             "has_data": False,
         }
-        for _ in range(48)
+        for _ in range(n)
     ]
+
+
+def _resolve_billing_slot_minutes(
+    coordinator: GridIQCoordinator, now_naive: datetime.datetime
+) -> int:
+    """Return active billing slot width in minutes (15 for 15-min EU spot feeds, 30 for UK)."""
+    from ..adapters.tariffs.eu_spot_adapter import detect_active_slot_minutes
+
+    return detect_active_slot_minutes(coordinator, base_date=now_naive.date())
 
 
 def _mode_priority(mode: str | None) -> int:
@@ -123,7 +133,9 @@ def _get_cached_today_rates(
 ) -> ResolvedTariffRates:
     """Return today's resolved active-account rates with 5-min/override-aware memoization."""
     date_str = now_naive.strftime("%Y-%m-%d")
-    slot_bucket = (now_naive.hour * 2) + (now_naive.minute // 30)
+    slot_min = _resolve_billing_slot_minutes(coordinator, now_naive)
+    slots_per_hr = 60 // slot_min
+    slot_bucket = (now_naive.hour * slots_per_hr) + (now_naive.minute // slot_min)
     pairing_id = _resolve_active_pairing_id(coordinator)
     region = str(coordinator.config.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
     enable_fc = bool(
@@ -141,7 +153,7 @@ def _get_cached_today_rates(
         if manual_ovr
         else None
     )
-    cache_sig = (date_str, slot_bucket, pairing_id, region, enable_fc, manual_ovr, manual_sig)
+    cache_sig = (date_str, slot_min, slot_bucket, pairing_id, region, enable_fc, manual_ovr, manual_sig)
 
     cached = getattr(coordinator, "_billing_rates_cache", None)
     if (
@@ -160,7 +172,8 @@ def _get_cached_today_rates(
         region=region,
         enable_agile_forecast=enable_fc,
         is_active_pairing=True,
-        num_slots=96,
+        num_slots=(1440 // slot_min) * 2,
+        slot_minutes=slot_min,
     )
     coordinator._billing_rates_cache = (cache_sig, resolved)
     return resolved
@@ -175,10 +188,16 @@ def _seed_full_day_rate_arrays(
     """Build complete 48-slot import/export rate arrays for today (avoids flat Peak/Off-Peak poisoning)."""
     pairing_id = _resolve_active_pairing_id(coordinator)
     pairing = get_pairing(pairing_id)
-    if not pairing.is_custom:
+    if (not pairing.is_custom) or pairing.is_international or bool(getattr(coordinator, "is_international", False)):
         try:
             rates = _get_cached_today_rates(coordinator, now_naive)
-            if len(rates.import_p) >= 48 and len(rates.export_p) >= 48:
+            spd = rates.slots_per_day
+            if len(rates.import_p) >= spd and len(rates.export_p) >= spd:
+                if spd == 96:
+                    return (
+                        [round(0.5 * (float(rates.import_p[2 * i]) + float(rates.import_p[2 * i + 1])), 2) for i in range(48)],
+                        [round(0.5 * (float(rates.export_p[2 * i]) + float(rates.export_p[2 * i + 1])), 2) for i in range(48)],
+                    )
                 return (
                     [round(float(rates.import_p[i]), 2) for i in range(48)],
                     [round(float(rates.export_p[i]), 2) for i in range(48)],
@@ -279,9 +298,12 @@ def _resolve_active_rates(
             pairing.label,
         )
 
-    # Path 2: Custom / Manual / HA Sensor-Fed pairing
+    # Path 2: Custom / Manual / EU Spot / HA Sensor-Fed pairing
     active_strategy = str(controls.get("tariff_strategy", ""))
-    slot_dt_floor = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
+    slot_min = _resolve_billing_slot_minutes(coordinator, now_naive)
+    slot_dt_floor = now_naive.replace(
+        minute=(now_naive.minute // slot_min) * slot_min, second=0, microsecond=0
+    )
     ha_sc_p = read_standing_charge_p(coordinator)
     if ha_sc_p is not None:
         standing_gbp = ha_sc_p / 100.0
@@ -291,10 +313,29 @@ def _resolve_active_rates(
 
     flat_export_raw = float(controls.get("flat_export_price", 0.12))
     flat_export_gbp = _to_gbp_rate(flat_export_raw, pence_threshold=1.0)
-    exp_lookup = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
+    is_eu = bool(getattr(coordinator, "is_international", False)) or pairing.is_international
+    if is_eu:
+        from ..adapters.tariffs.eu_spot_adapter import extract_eu_spot_lookup
+
+        imp_lookup, _, _ = extract_eu_spot_lookup(
+            coordinator, CONF_IMPORT_RATE_SENSOR, direction="import", base_date=today_date, slot_minutes=slot_min
+        )
+        exp_lookup, _, _ = extract_eu_spot_lookup(
+            coordinator, CONF_EXPORT_RATE_SENSOR, direction="export", base_date=today_date, slot_minutes=slot_min
+        )
+        if not exp_lookup and imp_lookup and not coordinator.get_entity_id(CONF_EXPORT_RATE_SENSOR):
+            from ..const import CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE
+            if float(coordinator.config.get(CONF_EU_EXPORT_SURCHARGE, DEFAULT_EU_EXPORT_SURCHARGE) or 0.0) != 0.0:
+                exp_lookup, _, _ = extract_eu_spot_lookup(
+                    coordinator, CONF_IMPORT_RATE_SENSOR, direction="export", base_date=today_date, slot_minutes=slot_min
+                )
+    else:
+        exp_lookup = extract_rates_lookup(coordinator, CONF_EXPORT_RATE_SENSOR)
+        imp_lookup = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
+
     if slot_dt_floor in exp_lookup:
         export_rate_gbp = float(exp_lookup[slot_dt_floor]) / 100.0
-        export_mode = "Sensor Export"
+        export_mode = "Spot Export" if is_eu else "Sensor Export"
     else:
         export_rate_gbp = flat_export_gbp
         export_mode = "Flat Export"
@@ -308,15 +349,14 @@ def _resolve_active_rates(
     else:
         is_scheduled_offpeak = is_native_offpeak
 
-    imp_lookup = extract_rates_lookup(coordinator, CONF_IMPORT_RATE_SENSOR)
     if is_in_free_window:
         import_rate_gbp = 0.0
         import_mode = "Free Energy"
     elif slot_dt_floor in imp_lookup and (
-        "Agile Import" in active_strategy or "Pure Agile" in active_strategy or not is_scheduled_offpeak
+        is_eu or "Agile Import" in active_strategy or "Pure Agile" in active_strategy or not is_scheduled_offpeak
     ):
         import_rate_gbp = float(imp_lookup[slot_dt_floor]) / 100.0
-        import_mode = "Sensor Import"
+        import_mode = "Spot Import" if is_eu else "Sensor Import"
     elif is_scheduled_offpeak:
         import_rate_gbp = offpeak_gbp
         import_mode = "Scheduled Off-Peak"

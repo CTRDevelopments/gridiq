@@ -1611,10 +1611,6 @@ def _tariffs_schema(
                 CONF_NET_COST_TODAY,
                 description=_opt_suggested(defaults, CONF_NET_COST_TODAY),
             ): _entity_sel("sensor"),
-            vol.Optional(
-                CONF_DIVERTER_POWER,
-                description=_opt_suggested(defaults, CONF_DIVERTER_POWER),
-            ): _entity_sel("sensor", "power"),
         }
     )
     if bool(
@@ -1870,6 +1866,13 @@ def _thermal_schema(
             default=bool(defaults.get(CONF_HP_COOLING_ENABLED, default_cooling)),
         )
     ] = selector.BooleanSelector()
+
+    schema[
+        vol.Optional(
+            CONF_DIVERTER_POWER,
+            description=_opt_suggested(defaults, CONF_DIVERTER_POWER),
+        )
+    ] = _entity_sel("sensor", "power")
 
     if hp_backend != HEATPUMP_BACKEND_MONITOR:
         schema[
@@ -3210,7 +3213,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_ACTUAL_SPEND_TODAY,
                 CONF_ACTUAL_REBATE_TODAY,
                 CONF_NET_COST_TODAY,
-                CONF_DIVERTER_POWER,
             ]
             if prev_is_custom:
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
@@ -3406,6 +3408,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_HP_THERMAL_POWER,
                 CONF_HP_FLOW_TEMP,
                 CONF_DHW_CYLINDER_TEMP,
+                CONF_DIVERTER_POWER,
             ]
             if prev_backend == HEATPUMP_BACKEND_VAILLANT_EBUSD:
                 visible_optional.extend(

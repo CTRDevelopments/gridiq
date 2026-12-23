@@ -172,9 +172,13 @@ def _extract_intelligent_dispatch_horizon(
     coordinator: GridIQCoordinator,
     start_sim_dt: datetime.datetime,
     clock_slot: int,
+    *,
+    slot_minutes: int = 30,
 ) -> list[bool]:
-    """Identify 30-min slots overlapping supplier smart dispatch windows."""
-    horizon = [False] * 96
+    """Identify slots overlapping supplier smart dispatch windows (30-min UK or 15-min EU)."""
+    sm = 15 if int(slot_minutes) == 15 else 30
+    num_slots = (1440 // sm) * 2
+    horizon = [False] * num_slots
     intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
     if not intel_eid:
         return horizon
@@ -183,7 +187,7 @@ def _extract_intelligent_dispatch_horizon(
     if not st:
         return horizon
 
-    if str(st.state).strip().lower() == "on" and 0 <= clock_slot < 96:
+    if str(st.state).strip().lower() == "on" and 0 <= clock_slot < num_slots:
         horizon[clock_slot] = True
 
     attrs = st.attributes or {}
@@ -201,9 +205,9 @@ def _extract_intelligent_dispatch_horizon(
                 windows.append((s_dt, e_dt))
 
     if windows:
-        for idx in range(96):
-            slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
-            slot_end = slot_start + datetime.timedelta(minutes=30)
+        for idx in range(num_slots):
+            slot_start = start_sim_dt + datetime.timedelta(minutes=sm * idx)
+            slot_end = slot_start + datetime.timedelta(minutes=sm)
             for w_start, w_end in windows:
                 ov_start = max(slot_start, w_start)
                 ov_end = min(slot_end, w_end)
@@ -655,7 +659,10 @@ def _is_solar_balanced_recently(
 
 
 async def _async_build_outdoor_temp_horizon(
-    coordinator: GridIQCoordinator, start_sim_dt: datetime.datetime
+    coordinator: GridIQCoordinator,
+    start_sim_dt: datetime.datetime,
+    *,
+    slot_minutes: int = 30,
 ) -> list[float] | None:
     """Build 96 half-hour outdoor temperatures (°C) from weather forecast or live sensor."""
     live_out = coordinator.get_float_or_none(CONF_OUTDOOR_TEMP)
@@ -702,8 +709,10 @@ async def _async_build_outdoor_temp_horizon(
     )
     horizon: list[float] = []
     last_t = fallback_t
-    for slot in range(96):
-        slot_hr = (start_sim_dt + datetime.timedelta(minutes=30 * slot)).replace(
+    sm = 15 if int(slot_minutes) == 15 else 30
+    num_slots = (1440 // sm) * 2
+    for slot in range(num_slots):
+        slot_hr = (start_sim_dt + datetime.timedelta(minutes=sm * slot)).replace(
             minute=0, second=0, microsecond=0
         )
         if slot_hr in hourly_map:
@@ -758,36 +767,44 @@ def _solve_single_pairing_dp(
     ac_export_cap_kw: float | None = None,
     neg_export_curtail_enabled: bool = False,
     neg_export_curtail_threshold_p: float = 0.0,
+    slot_minutes: int | None = None,
 ) -> dict[str, Any]:
-    """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
+    """Run unified 48h backwards-induction DP (96x30m for UK or 192x15m for EU 15-min markets)."""
     import_p: list[float] = list(rates_spec["import_p"])
     base_export_p: list[float] = list(rates_spec["export_p"])
+    sm = int(slot_minutes if slot_minutes is not None else rates_spec.get("slot_minutes") or (15 if len(import_p) >= 144 else 30))
+    sm = 15 if sm <= 15 else 30
+    slots_per_day = 1440 // sm
+    num_slots = slots_per_day * 2
+    base_slot_hrs = sm / 60.0
+    slots_per_hr = 60 // sm
+
     flex_bonus_p: list[float] = (
-        [max(0.0, float(x)) for x in flex_export_bonus_p_horizon[:96]]
-        if isinstance(flex_export_bonus_p_horizon, list) and len(flex_export_bonus_p_horizon) >= 96
-        else [0.0] * 96
+        [max(0.0, float(x)) for x in flex_export_bonus_p_horizon[:num_slots]]
+        if isinstance(flex_export_bonus_p_horizon, list) and len(flex_export_bonus_p_horizon) >= num_slots
+        else [0.0] * num_slots
     )
     flex_up_mask: list[bool] = (
-        [bool(x) for x in flex_power_up_mask[:96]]
-        if isinstance(flex_power_up_mask, list) and len(flex_power_up_mask) >= 96
-        else [False] * 96
+        [bool(x) for x in flex_power_up_mask[:num_slots]]
+        if isinstance(flex_power_up_mask, list) and len(flex_power_up_mask) >= num_slots
+        else [False] * num_slots
     )
     flex_down_mask: list[bool] = (
-        [bool(x) for x in flex_power_down_mask[:96]]
-        if isinstance(flex_power_down_mask, list) and len(flex_power_down_mask) >= 96
-        else [False] * 96
+        [bool(x) for x in flex_power_down_mask[:num_slots]]
+        if isinstance(flex_power_down_mask, list) and len(flex_power_down_mask) >= num_slots
+        else [False] * num_slots
     )
     flex_yield_mask: list[bool] = (
-        [bool(x) for x in flex_vpp_yield_mask[:96]]
-        if isinstance(flex_vpp_yield_mask, list) and len(flex_vpp_yield_mask) >= 96
-        else [False] * 96
+        [bool(x) for x in flex_vpp_yield_mask[:num_slots]]
+        if isinstance(flex_vpp_yield_mask, list) and len(flex_vpp_yield_mask) >= num_slots
+        else [False] * num_slots
     )
     flex_labels: list[str] = (
-        [str(x or "") for x in flex_event_labels[:96]]
-        if isinstance(flex_event_labels, list) and len(flex_event_labels) >= 96
-        else [""] * 96
+        [str(x or "") for x in flex_event_labels[:num_slots]]
+        if isinstance(flex_event_labels, list) and len(flex_event_labels) >= num_slots
+        else [""] * num_slots
     )
-    export_p: list[float] = [base_export_p[i] + flex_bonus_p[i] for i in range(96)]
+    export_p: list[float] = [base_export_p[i] + flex_bonus_p[i] for i in range(num_slots)]
     offpeak_mask: list[bool] = list(rates_spec["offpeak_mask"])
     confirmed_imp: list[bool] = list(rates_spec["confirmed_import_mask"])
     confirmed_exp: list[bool] = list(rates_spec["confirmed_export_mask"])
@@ -797,23 +814,22 @@ def _solve_single_pairing_dp(
     export_is_dynamic = bool(rates_spec["export_is_dynamic"])
 
     snap_live = is_active_pairing and t_now > 0
+    actual_usable = len(actual_slots) == slots_per_day
     actual_slots_count = (
-        sum(1 for i in range(min(48, t_now)) if actual_slots[i].get("has_data"))
-        if snap_live
+        sum(1 for i in range(min(slots_per_day, t_now)) if actual_slots[i].get("has_data"))
+        if (snap_live and actual_usable)
         else 0
     )
-    has_complete_slot_actuals = snap_live and (actual_slots_count == min(48, t_now))
+    has_complete_slot_actuals = snap_live and actual_usable and (actual_slots_count == min(slots_per_day, t_now))
     has_actual_billing = (actual_spend_today_gbp > 0.0) or (actual_rebate_today_gbp > 0.0)
     actual_net_spend_pence = (actual_spend_today_gbp - actual_rebate_today_gbp) * 100.0
 
-    # Derive true cheap & peak reference prices for this pairing
-    sorted_imp = sorted(import_p[:48]) if len(import_p) >= 48 else sorted(import_p)
+    sorted_imp = sorted(import_p[:slots_per_day]) if len(import_p) >= slots_per_day else sorted(import_p)
     q25_imp_p = sorted_imp[max(0, int(len(sorted_imp) * 0.25) - 1)] if sorted_imp else 10.0
     min_imp_p = sorted_imp[0] if sorted_imp else 7.0
     max_imp_p = sorted_imp[-1] if sorted_imp else 28.0
 
-    # For fixed ToU tariffs (including short 3-5h windows like Flux/Go), use the true off-peak rate
-    op_imp_rates = [import_p[i] for i in range(48) if offpeak_mask[i]]
+    op_imp_rates = [import_p[i] for i in range(slots_per_day) if offpeak_mask[i]]
     if (not import_is_dynamic) and op_imp_rates:
         cheap_ref_imp_p = sum(op_imp_rates) / len(op_imp_rates)
     else:
@@ -827,15 +843,14 @@ def _solve_single_pairing_dp(
             and (not offpeak_mask[i])
             and (not free_session_horizon[i])
         )
-        for i in range(96)
+        for i in range(num_slots)
     ]
 
-    # Effective slot import price (0p in Free Energy; cheap off-peak rate in Smart Slots)
     eff_import_p: list[float] = [
         0.0
         if free_session_horizon[i]
         else (min_imp_p if intel_mask[i] else import_p[i])
-        for i in range(96)
+        for i in range(num_slots)
     ]
 
     eff_op_mode = (
@@ -845,20 +860,19 @@ def _solve_single_pairing_dp(
     )
     if eff_op_mode not in ("gentle", "jit", "full"):
         eff_op_mode = "gentle" if gentle_offpeak_enabled else "full"
-    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * 2.0)))
+    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * slots_per_hr)))
+    min_bal_block_slots = max(3, int(round(1.5 * slots_per_hr)))
+    min_hold_block_slots = max(6, int(round(3.0 * slots_per_hr)))
 
-    # Solar-aware Sunday 100% Balance Window selection:
-    # Target the end of Sunday's FIRST contiguous off-peak block (>=1.5h) so the battery
-    # finishes balancing by Sunday morning and stays free to export all day/evening Sunday.
-    balance_slots = [False] * 96
+    balance_slots = [False] * num_slots
     balance_target_slot = -1
     if weekly_balance_needed:
         for day_idx in (0, 1):
             day_dt = start_sim_dt + datetime.timedelta(days=day_idx)
-            if day_dt.weekday() != 6:  # 6 == Sunday
+            if day_dt.weekday() != 6:
                 continue
-            d_start = day_idx * 48
-            d_end = d_start + 48
+            d_start = day_idx * slots_per_day
+            d_end = d_start + slots_per_day
             min_allowed = t_now if (snap_live and day_idx == 0) else d_start
             if min_allowed >= d_end:
                 continue
@@ -875,41 +889,40 @@ def _solve_single_pairing_dp(
                 if cur_run:
                     runs.append(cur_run)
 
-                # Pick first contiguous off-peak block of at least 1.5h (3 slots)
-                chosen_run = next((r for r in runs if len(r) >= 3), None)
+                chosen_run = next((r for r in runs if len(r) >= min_bal_block_slots), None)
                 if chosen_run:
                     for s in chosen_run:
                         balance_slots[s] = True
-                    if hold_slots_cfg > 0 and len(chosen_run) >= 6:
+                    if hold_slots_cfg > 0 and len(chosen_run) >= min_hold_block_slots:
                         balance_target_slot = chosen_run[-1 - hold_slots_cfg]
                     else:
                         balance_target_slot = chosen_run[-1]
             else:
-                # Dynamic Agile: pick 6 cheapest slots before 18:00 so balance finishes before peak export
-                pre_peak_end = min(d_end, d_start + 36)
+                pre_peak_end = min(d_end, d_start + (18 * slots_per_hr))
                 if min_allowed < pre_peak_end:
                     cheap_ranked = sorted(
                         range(min_allowed, pre_peak_end), key=lambda s: eff_import_p[s]
-                    )[:6]
+                    )[: 3 * slots_per_hr]
                     if cheap_ranked:
                         for s in cheap_ranked:
                             balance_slots[s] = True
                         balance_target_slot = max(cheap_ranked)
             break
 
-    # Hardware-scaled DP discretization (2% SoC resolution, 51 states)
-    state_step = max(0.2, battery_capacity_kwh / 50.0)
+    if sm == 15:
+        state_step = max(0.10, min(0.25, battery_capacity_kwh / 80.0))
+    else:
+        state_step = max(0.2, battery_capacity_kwh / 50.0)
     num_states = int(round(battery_capacity_kwh / state_step)) + 1
     eff_temp_horizon = (
-        list(batt_temp_horizon)
-        if batt_temp_horizon and len(batt_temp_horizon) >= 96
-        else [20.0] * 96
+        list(batt_temp_horizon[:num_slots])
+        if batt_temp_horizon and len(batt_temp_horizon) >= num_slots
+        else [20.0] * num_slots
     )
     state_soc_pcts = [
         min(100.0, ((s_i * state_step) / max(0.1, battery_capacity_kwh)) * 100.0)
         for s_i in range(num_states)
     ]
-    # Precompute O(1) bilinear-interpolated charge/export caps per (slot, state)
     if charge_grid_6x7 is not None:
         slot_state_max_chg = [
             [
@@ -918,10 +931,10 @@ def _solve_single_pairing_dp(
                 )
                 for s_i in range(num_states)
             ]
-            for t_i in range(96)
+            for t_i in range(num_slots)
         ]
     else:
-        slot_state_max_chg = [[max_charge_rate_kw] * num_states for _ in range(96)]
+        slot_state_max_chg = [[max_charge_rate_kw] * num_states for _ in range(num_slots)]
     if discharge_grid_6x7 is not None:
         slot_state_max_exp = [
             [
@@ -930,10 +943,10 @@ def _solve_single_pairing_dp(
                 )
                 for s_i in range(num_states)
             ]
-            for t_i in range(96)
+            for t_i in range(num_slots)
         ]
     else:
-        slot_state_max_exp = [[max_export_rate_kw] * num_states for _ in range(96)]
+        slot_state_max_exp = [[max_export_rate_kw] * num_states for _ in range(num_slots)]
 
     chg_actions = sorted(
         {
@@ -1055,11 +1068,11 @@ def _solve_single_pairing_dp(
 
         return new_soc, grid_imp, grid_exp, actual_chg
 
-    future_max_exp = [0.0] * 96
-    future_has_flex_down = [False] * 96
+    future_max_exp = [0.0] * num_slots
+    future_has_flex_down = [False] * num_slots
     running_max = 0.0
     seen_flex_down = False
-    for t in range(95, -1, -1):
+    for t in range(num_slots - 1, -1, -1):
         future_max_exp[t] = running_max
         future_has_flex_down[t] = seen_flex_down
         if export_p[t] > running_max:
@@ -1077,7 +1090,7 @@ def _solve_single_pairing_dp(
         floor_pen = max(0.0, floor_kwh - soc_val) * 500.0
         v_curr[s] = floor_pen - (soc_val * terminal_kwh_value_p)
 
-    policy = [[0.0] * num_states for _ in range(96)]
+    policy = [[0.0] * num_states for _ in range(num_slots)]
 
     # Backwards induction across all 96 half-hour slots (continuous across midnight)
     inv_step = 1.0 / state_step
@@ -1091,7 +1104,7 @@ def _solve_single_pairing_dp(
     )
     dwell_thresh_pct = round((dwell_thresh_kwh / cap_kwh) * 100.0, 1)
 
-    for t in range(95, -1, -1):
+    for t in range(num_slots - 1, -1, -1):
         v_next = v_curr
         v_curr = [1e12] * num_states
 
@@ -1103,9 +1116,9 @@ def _solve_single_pairing_dp(
         p_exp = export_p[t]
         is_plunge = p_imp <= 0.0
 
-        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else 0.5
+        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else base_slot_hrs
         inv_slot_hrs = 1.0 / max(0.05, slot_hrs)
-        frac_rem = slot_hrs / 0.5
+        frac_rem = slot_hrs / base_slot_hrs
         pv = solar_horizon[t] * frac_rem
         ld = load_horizon[t] * frac_rem
 
@@ -1135,7 +1148,7 @@ def _solve_single_pairing_dp(
 
             current_actions = cand
 
-        jit_nudge_p = (0.15 if eff_op_mode == "jit" else 0.05) * (96 - t) / 96.0
+        jit_nudge_p = (0.15 if eff_op_mode == "jit" else 0.05) * (num_slots - t) / float(num_slots)
         bal_end_here = t == balance_target_slot
         dwell_active_t = (dwell_rate_p > 0.0) and (not is_bal) and (not is_free)
         peak_eff_p = (
@@ -1292,14 +1305,14 @@ def _solve_single_pairing_dp(
     # -------------------------------------------------------------------------
     # FORWARD PASS: EXTRACT OPTIMAL ACTION SCHEDULE FROM DP POLICY
     # -------------------------------------------------------------------------
-    plan_chg_kw = [0.0] * 96
-    plan_exp_kw = [0.0] * 96
-    plan_in_hold = [False] * 96
-    dp_end_soc_kwh = [midnight_start_kwh] * 96
+    plan_chg_kw = [0.0] * num_slots
+    plan_exp_kw = [0.0] * num_slots
+    plan_in_hold = [False] * num_slots
+    dp_end_soc_kwh = [midnight_start_kwh] * num_slots
 
     soc_sim = midnight_start_kwh
-    for t in range(96):
-        if snap_live and t < t_now and t < 48 and actual_slots[t].get("has_data"):
+    for t in range(num_slots):
+        if snap_live and actual_usable and t < t_now and t < slots_per_day and actual_slots[t].get("has_data"):
             if actual_slots[t].get("end_soc") is not None:
                 soc_sim = (float(actual_slots[t]["end_soc"]) / 100.0) * cap_kwh
             dp_end_soc_kwh[t] = soc_sim
@@ -1308,8 +1321,8 @@ def _solve_single_pairing_dp(
         if snap_live and t == t_now:
             soc_sim = live_start_kwh
 
-        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else 0.5
-        frac_rem = slot_hrs / 0.5
+        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else base_slot_hrs
+        frac_rem = slot_hrs / base_slot_hrs
         pv_t = solar_horizon[t] * frac_rem
         ld_t = load_horizon[t] * frac_rem
         is_free = free_session_horizon[t]
@@ -1376,14 +1389,14 @@ def _solve_single_pairing_dp(
     block_has_100_hold: set[int] = set()
     if eff_op_mode in ("gentle", "jit") and not import_is_dynamic:
         i = 0
-        while i < 96:
+        while i < num_slots:
             if not offpeak_mask[i] or free_session_horizon[i]:
                 i += 1
                 continue
             b_start = i
             base_rate = eff_import_p[i]
             while (
-                i < 96
+                i < num_slots
                 and offpeak_mask[i]
                 and (not free_session_horizon[i])
                 and abs(eff_import_p[i] - base_rate) <= 0.15
@@ -1392,7 +1405,7 @@ def _solve_single_pairing_dp(
             b_end = i
             total_slots = b_end - b_start
 
-            if total_slots < 6:
+            if total_slots < min_hold_block_slots:
                 continue
             if not any(plan_chg_kw[k] >= 0.5 for k in range(b_start, b_end)):
                 continue
@@ -1402,7 +1415,7 @@ def _solve_single_pairing_dp(
                 (block_target_kwh >= cap_kwh * 0.992)
                 or any(balance_slots[k] for k in range(b_start, b_end))
             )
-            eff_hold = hold_slots_cfg if (is_100_balance_block and total_slots >= 6) else 0
+            eff_hold = hold_slots_cfg if (is_100_balance_block and total_slots >= min_hold_block_slots) else 0
             bulk_end = max(b_start + 1, b_end - eff_hold)
 
             if eff_op_mode == "gentle":
@@ -1433,7 +1446,7 @@ def _solve_single_pairing_dp(
             ) * 100.0
         return 0.0
 
-    raw_costs_p = [0.0] * 96
+    raw_costs_p = [0.0] * num_slots
     clipped_solar_48h_kwh = 0.0
     curtailed_solar_48h_kwh = 0.0
     curtailed_slots_48h = 0
@@ -1447,8 +1460,8 @@ def _solve_single_pairing_dp(
     soc_end_today_kwh = midnight_start_kwh
     today_charge_target_soc = round((max_grid_charge_kwh / cap_kwh) * 100.0, 1)
 
-    for idx in range(96):
-        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+    for idx in range(num_slots):
+        slot_time = start_sim_dt + datetime.timedelta(minutes=sm * idx)
         epoch_ms = int(slot_time.timestamp() * 1000)
         is_free = free_session_horizon[idx]
         is_op = offpeak_mask[idx]
@@ -1458,7 +1471,7 @@ def _solve_single_pairing_dp(
         p_exp = export_p[idx]
         is_plunge = p_imp <= 0.0
 
-        if snap_live and idx < t_now and idx < 48 and actual_slots[idx].get("has_data"):
+        if snap_live and actual_usable and idx < t_now and idx < slots_per_day and actual_slots[idx].get("has_data"):
             rec = actual_slots[idx]
             act_imp_kwh = float(rec.get("import_kwh", 0.0))
             act_exp_kwh = float(rec.get("export_kwh", 0.0))
@@ -1476,8 +1489,8 @@ def _solve_single_pairing_dp(
                 if rec.get("end_soc") is not None
                 else soc_curr
             )
-            avg_exp_kw = round(act_exp_kwh * 2.0, 1)
-            avg_imp_kw = round(act_imp_kwh * 2.0, 1)
+            avg_exp_kw = round(act_exp_kwh * slots_per_hr, 1)
+            avg_imp_kw = round(act_imp_kwh * slots_per_hr, 1)
             if avg_exp_kw >= 0.5 and act_exp_kwh >= act_imp_kwh:
                 st_lbl, act_kw = "📤", avg_exp_kw
             elif avg_imp_kw >= 0.5:
@@ -1540,15 +1553,15 @@ def _solve_single_pairing_dp(
             power_series.append([epoch_ms, round(avg_exp_kw - avg_imp_kw, 2)])
             charge_sched.append([epoch_ms, avg_imp_kw if st_lbl == "📥" else 0.0])
             export_sched.append([epoch_ms, round(-avg_exp_kw, 1) if st_lbl == "📤" else 0.0])
-            if idx == 47:
+            if idx == slots_per_day - 1:
                 soc_end_today_kwh = soc_curr
             continue
 
         if snap_live and idx == t_now:
             soc_curr = live_start_kwh
 
-        slot_hrs = t_now_rem_hrs if (snap_live and idx == t_now) else 0.5
-        frac_rem = slot_hrs / 0.5
+        slot_hrs = t_now_rem_hrs if (snap_live and idx == t_now) else base_slot_hrs
+        frac_rem = slot_hrs / base_slot_hrs
         slot_start_pct = round((soc_curr / cap_kwh) * 100.0, 1)
         soc_series.append([epoch_ms, slot_start_pct])
 
@@ -1592,7 +1605,7 @@ def _solve_single_pairing_dp(
                 else:
                     rem_bulk = 1
                     k_scan = idx + 1
-                    while k_scan < 96 and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
+                    while k_scan < num_slots and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
                         rem_bulk += 1
                         k_scan += 1
                     finish_buf_hrs = (
@@ -1600,7 +1613,7 @@ def _solve_single_pairing_dp(
                         if idx in block_has_100_hold
                         else (DEFAULT_OFFPEAK_FINISH_BUFFER_MIN / 60.0)
                     )
-                    rem_hrs = max(0.0833, slot_hrs + 0.5 * max(0, rem_bulk - 1) - finish_buf_hrs)
+                    rem_hrs = max(0.0833, slot_hrs + base_slot_hrs * max(0, rem_bulk - 1) - finish_buf_hrs)
                     dc_need = max(0.0, tgt_kwh - soc_curr)
                     taper_min_hrs = estimate_tapered_charge_hours(
                         cur_soc_pct,
@@ -1692,7 +1705,7 @@ def _solve_single_pairing_dp(
         active_kw = exp_kw_act if exp_kw_act >= 0.5 else chg_kw_act
         end_soc_pct = round((soc_curr / cap_kwh) * 100.0, 1)
 
-        if idx < 48 and st_lbl == "📥" and (is_op or is_bal):
+        if idx < slots_per_day and st_lbl == "📥" and (is_op or is_bal):
             today_charge_target_soc = max(today_charge_target_soc, end_soc_pct)
 
         block_target_pct = (
@@ -1811,7 +1824,7 @@ def _solve_single_pairing_dp(
         power_series.append([epoch_ms, round((grid_exp - grid_imp) / slot_hrs, 2)])
         charge_sched.append([epoch_ms, chg_kw_act if chg_kw_act >= 0.5 else 0.0])
         export_sched.append([epoch_ms, round(-exp_kw_act, 1) if exp_kw_act >= 0.5 else 0.0])
-        if idx == 47:
+        if idx == slots_per_day - 1:
             soc_end_today_kwh = soc_curr
 
     adjusted = list(raw_costs_p)
@@ -1839,7 +1852,7 @@ def _solve_single_pairing_dp(
     cost_running: list[list[Any]] = []
     cum_today_gbp = 0.0
 
-    for i in range(48):
+    for i in range(slots_per_day):
         c_gbp = adjusted[i] / 100.0
         cum_today_gbp += c_gbp
         rows[i]["cost"] = round(c_gbp, 2)
@@ -1848,7 +1861,7 @@ def _solve_single_pairing_dp(
         cost_running.append([rows[i]["start_ms"], round(cum_today_gbp, 2)])
 
     cum_trow_gbp = 0.0
-    for i in range(48, 96):
+    for i in range(slots_per_day, num_slots):
         c_gbp = raw_costs_p[i] / 100.0
         cum_trow_gbp += c_gbp
         rows[i]["cost"] = round(c_gbp, 2)
@@ -1863,7 +1876,7 @@ def _solve_single_pairing_dp(
 
     end_of_day_soc_pct = round(max(0.0, min(100.0, (soc_end_today_kwh / cap_kwh) * 100.0)), 1)
     end_of_48h_soc_pct = round(max(0.0, min(100.0, (soc_curr / cap_kwh) * 100.0)), 1)
-    today_soc_vals = [float(pt[1]) for pt in soc_series[:48]] + [end_of_day_soc_pct]
+    today_soc_vals = [float(pt[1]) for pt in soc_series[:slots_per_day]] + [end_of_day_soc_pct]
     min_soc_today_pct = round(min(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
     max_soc_today_pct = round(max(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
 
@@ -1871,7 +1884,7 @@ def _solve_single_pairing_dp(
     carryover_note = ""
     if carryover_kwh >= 3.0 and (
         soc_end_today_kwh >= midnight_start_kwh + 2.5
-        or (sum(import_p[48:96]) / 48.0) > (sum(import_p[:48]) / 48.0) + 1.5
+        or (sum(import_p[slots_per_day:num_slots]) / float(slots_per_day)) > (sum(import_p[:slots_per_day]) / float(slots_per_day)) + 1.5
     ):
         carryover_note = f"Holding +{carryover_kwh:.1f} kWh for tomorrow"
 
@@ -1920,6 +1933,8 @@ def _solve_single_pairing_dp(
         "curtailed_solar_48h_kwh": round(curtailed_solar_48h_kwh, 2),
         "curtailed_slots_48h": curtailed_slots_48h,
         "neg_export_curtail_enabled": bool(neg_export_curtail_enabled),
+        "slot_minutes": sm,
+        "slots_per_day": slots_per_day,
     }
 
 
@@ -1971,12 +1986,16 @@ def _execute_multi_tariff_worker(
     ac_export_cap_kw: float | None = None,
     neg_export_curtail_enabled: bool = False,
     neg_export_curtail_threshold_p: float = 0.0,
+    slot_minutes: int = 30,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
+    sm = 15 if int(slot_minutes) == 15 else 30
+    num_slots = (1440 // sm) * 2
+    slot_hrs_base = sm / 60.0
     comparisons: dict[str, dict[str, Any]] = {}
     self_heating_pass_used = False
-    active_temp_horizon = list(batt_temp_horizon) if batt_temp_horizon else [20.0] * 96
+    active_temp_horizon = list(batt_temp_horizon) if batt_temp_horizon else [20.0] * num_slots
     tm = thermal_model if isinstance(thermal_model, dict) else {}
     can_self_heat = (
         batt_temp_measured
@@ -2033,6 +2052,7 @@ def _execute_multi_tariff_worker(
             ac_export_cap_kw=ac_export_cap_kw,
             neg_export_curtail_enabled=neg_export_curtail_enabled,
             neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
+            slot_minutes=sm,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2042,17 +2062,19 @@ def _execute_multi_tariff_worker(
                     abs(float(res["charge_sched"][i][1])) if i < len(res["charge_sched"]) else 0.0,
                     abs(float(res["export_sched"][i][1])) if i < len(res["export_sched"]) else 0.0,
                 )
-                for i in range(96)
+                for i in range(num_slots)
             ]
             warmed_horizon = project_battery_temp_horizon(
                 active_temp_horizon[0],
                 outdoor_temp_horizon,
                 tm,
                 power_kw_horizon=pwr_96,
+                slot_hours=slot_hrs_base,
+                num_slots=num_slots,
                 is_measured=True,
             )
             rate_shifted = False
-            for i in range(96):
+            for i in range(num_slots):
                 if pwr_96[i] < 0.5:
                     continue
                 r0 = interpolate_grid_kw(charge_grid_6x7, 65.0, active_temp_horizon[i], max_charge_rate_kw)
@@ -2106,6 +2128,7 @@ def _execute_multi_tariff_worker(
                     ac_export_cap_kw=ac_export_cap_kw,
                     neg_export_curtail_enabled=neg_export_curtail_enabled,
                     neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
+                    slot_minutes=sm,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -2185,6 +2208,14 @@ async def async_run_simulation(
     region = str(cfg.get("tariff_region") or "C")
     enable_agile_forecast = bool(cfg.get("enable_agile_forecast", False))
 
+    from ..adapters.tariffs.eu_spot_adapter import detect_active_slot_minutes
+
+    active_slot_min = detect_active_slot_minutes(coordinator, base_date=start_sim_dt.date())
+    slots_per_day = 1440 // active_slot_min
+    num_slots = slots_per_day * 2
+    base_slot_hrs = active_slot_min / 60.0
+    slots_per_hr = 60 // active_slot_min
+
     resolved_map: dict[str, ResolvedTariffRates] = {}
     for pid in pairing_ids:
         resolved_map[pid] = resolve_pairing_rates(
@@ -2194,7 +2225,8 @@ async def async_run_simulation(
             region=region,
             enable_agile_forecast=enable_agile_forecast,
             is_active_pairing=(pid == active_pairing_id),
-            num_slots=96,
+            num_slots=num_slots,
+            slot_minutes=active_slot_min,
         )
 
     if test_override_active:
@@ -2205,8 +2237,8 @@ async def async_run_simulation(
         for pid, r_obj in resolved_map.items():
             if pid != active_pairing_id and not r_obj.export_is_dynamic:
                 continue
-            for idx in range(48):
-                slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+            for idx in range(slots_per_day):
+                slot_time = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
                 if isinstance(override_export_rates, list) and idx < len(override_export_rates):
                     r_obj.export_p[idx] = float(override_export_rates[idx])
                 else:
@@ -2216,8 +2248,8 @@ async def async_run_simulation(
                     elif test_spike_preset:
                         r_obj.export_p[idx] = 20.0
                 r_obj.confirmed_export_mask[idx] = True
-            for idx in range(48, 96):
-                r_obj.export_p[idx] = r_obj.export_p[idx - 48]
+            for idx in range(slots_per_day, num_slots):
+                r_obj.export_p[idx] = r_obj.export_p[idx - slots_per_day]
                 r_obj.confirmed_export_mask[idx] = True
 
     active_rates = resolved_map[active_pairing_id]
@@ -2255,7 +2287,7 @@ async def async_run_simulation(
         coordinator
     )
     outdoor_temp_horizon = await _async_build_outdoor_temp_horizon(
-        coordinator, start_sim_dt
+        coordinator, start_sim_dt, slot_minutes=active_slot_min
     )
     bl_state = coordinator.storage.data.get("battery_learning", {})
     thermal_model = (
@@ -2267,6 +2299,8 @@ async def async_run_simulation(
         batt_temp_c,
         outdoor_temp_horizon,
         thermal_model,
+        slot_hours=base_slot_hrs,
+        num_slots=num_slots,
         is_measured=batt_temp_measured,
     )
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
@@ -2315,7 +2349,7 @@ async def async_run_simulation(
     live_start_pct = float(live_soc_raw) if live_soc_raw is not None else 50.0
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
 
-    clock_slot = min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
+    clock_slot = min(num_slots - 1, max(0, int((now.hour * 60 + now.minute) // active_slot_min)))
     midnight_start_pct = await _async_resolve_midnight_soc_pct(
         coordinator,
         start_sim_dt,
@@ -2339,18 +2373,18 @@ async def async_run_simulation(
     flex_payload = get_flexibility_payload(coordinator, now=now)
     coordinator.data["flexibility"] = flex_payload
     free_sessions = extract_free_energy_sessions(coordinator)
-    free_session_horizon = [False] * 96
-    free_overlap_hrs_horizon = [0.0] * 96
-    free_cap_import_kwh_horizon = [0.0] * 96
-    flex_export_bonus_p_horizon = [0.0] * 96
-    flex_power_up_mask = [False] * 96
-    flex_power_down_mask = [False] * 96
-    flex_vpp_yield_mask = [False] * 96
-    flex_event_labels = [""] * 96
+    free_session_horizon = [False] * num_slots
+    free_overlap_hrs_horizon = [0.0] * num_slots
+    free_cap_import_kwh_horizon = [0.0] * num_slots
+    flex_export_bonus_p_horizon = [0.0] * num_slots
+    flex_power_up_mask = [False] * num_slots
+    flex_power_down_mask = [False] * num_slots
+    flex_vpp_yield_mask = [False] * num_slots
+    flex_event_labels = [""] * num_slots
 
-    for idx in range(96):
-        slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
-        slot_end = slot_start + datetime.timedelta(minutes=30)
+    for idx in range(num_slots):
+        slot_start = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
+        slot_end = slot_start + datetime.timedelta(minutes=active_slot_min)
         covered_by_flex_up = False
 
         for ev in flex_events:
@@ -2368,7 +2402,7 @@ async def async_run_simulation(
                 flex_power_up_mask[idx] = True
                 free_session_horizon[idx] = True
                 free_overlap_hrs_horizon[idx] = min(
-                    0.5, max(free_overlap_hrs_horizon[idx], ov_hrs)
+                    base_slot_hrs, max(free_overlap_hrs_horizon[idx], ov_hrs)
                 )
                 eff_ev_cap = resolve_session_import_cap_kwh(ev, free_cap_kwh)
                 if eff_ev_cap > 0.0:
@@ -2403,7 +2437,7 @@ async def async_run_simulation(
                     ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
                     free_session_horizon[idx] = True
                     free_overlap_hrs_horizon[idx] = min(
-                        0.5, free_overlap_hrs_horizon[idx] + ov_hrs
+                        base_slot_hrs, free_overlap_hrs_horizon[idx] + ov_hrs
                     )
                     if free_cap_kwh > 0.0:
                         sess_hrs = max(0.0833, (s_end - s_start).total_seconds() / 3600.0)
@@ -2413,14 +2447,16 @@ async def async_run_simulation(
                         free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
 
     intelligent_slot_horizon = (
-        [False] * 96
+        [False] * num_slots
         if test_override_active
-        else _extract_intelligent_dispatch_horizon(coordinator, start_sim_dt, clock_slot)
+        else _extract_intelligent_dispatch_horizon(
+            coordinator, start_sim_dt, clock_slot, slot_minutes=active_slot_min
+        )
     )
 
     outdoor_hourly_48 = (
-        [outdoor_temp_horizon[min(95, h * 2)] for h in range(48)]
-        if outdoor_temp_horizon and len(outdoor_temp_horizon) >= 96
+        [outdoor_temp_horizon[min(num_slots - 1, h * slots_per_hr)] for h in range(48)]
+        if outdoor_temp_horizon and len(outdoor_temp_horizon) >= num_slots
         else None
     )
     house_load_hourly_48, load_model_meta = build_load_forecast_horizon(
@@ -2451,32 +2487,32 @@ async def async_run_simulation(
         pv_tomorrow = list(pv_today)
     solcast_hourly = pv_today + pv_tomorrow
 
-    load_horizon = [0.0] * 96
-    solar_horizon = [0.0] * 96
-    for idx in range(96):
-        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
-        hr = slot_time.hour
-        hr_idx = min(47, idx // 2)
-        base_slot = float(house_load_hourly_48[hr_idx]) / 2.0
+    load_horizon = [0.0] * num_slots
+    solar_horizon = [0.0] * num_slots
+    for idx in range(num_slots):
+        slot_time = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
+        hr_idx = min(47, idx // slots_per_hr)
+        base_slot = float(house_load_hourly_48[hr_idx]) / float(slots_per_hr)
         hp_slot = (
-            (hp_hourly_map.get(slot_time.strftime("%Y-%m-%d %H"), 0.0) / 2.0)
+            (hp_hourly_map.get(slot_time.strftime("%Y-%m-%d %H"), 0.0) / float(slots_per_hr))
             if enable_hp_quarantine
             else 0.0
         )
         load_horizon[idx] = base_slot + hp_slot
-        solar_horizon[idx] = solcast_hourly[hr_idx] / 2.0
+        solar_horizon[idx] = solcast_hourly[hr_idx] / float(slots_per_hr)
 
     t_now = 0 if test_override_active else clock_slot
-    elapsed_in_slot_sec = ((now.minute % 30) * 60) + now.second
+    slot_sec = float(active_slot_min * 60)
+    elapsed_in_slot_sec = ((now.minute % active_slot_min) * 60) + now.second
     t_now_rem_hrs = (
-        0.5
+        base_slot_hrs
         if t_now == 0
-        else max(0.05, min(0.5, (1800.0 - elapsed_in_slot_sec) / 3600.0))
+        else max(0.05, min(base_slot_hrs, (slot_sec - elapsed_in_slot_sec) / 3600.0))
     )
 
     actual_slots = (
-        empty_slot_actuals()
-        if test_override_active
+        empty_slot_actuals(slots_per_day)
+        if (test_override_active or active_slot_min == 15)
         else await _async_resolve_today_slot_actuals(
             coordinator,
             start_sim_dt,
@@ -2506,6 +2542,7 @@ async def async_run_simulation(
             "export_is_dynamic": r.export_is_dynamic,
             "supports_smart_slots": r.supports_smart_slots,
             "forecast_slots_count": r.forecast_slots_count,
+            "slot_minutes": r.slot_minutes,
         }
         for r in resolved_map.values()
     ]
@@ -2559,6 +2596,7 @@ async def async_run_simulation(
         physical_export_cap_kw,
         neg_export_curtail_enabled,
         neg_export_curtail_threshold_p,
+        active_slot_min,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -2594,6 +2632,8 @@ async def async_run_simulation(
     )
     coordinator.data["simulator_attrs"] = {
         "last_recalculated": now.strftime("%H:%M"),
+        "slot_minutes": active_slot_min,
+        "slots_per_day": slots_per_day,
         "charge_only_mode": charge_only_mode,
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,

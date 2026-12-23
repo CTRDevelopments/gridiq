@@ -204,7 +204,6 @@
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
-          "diverter_power": "Solar Diverter / Eddi Power (Optional)",
           "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
           "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
           "enable_axle_vpp": "Enable Axle Energy VPP Integration",
@@ -302,7 +301,8 @@
           "hp_dhw_boost_entity": "DHW Boost Button / Switch / Select (Optional)",
           "hp_cooling_enabled": "Heat Pump Supports Active Cooling",
           "diverter_boost_entity": "Solar Diverter / Immersion Boost Entity (Optional)",
-          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
+          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)",
+          "diverter_power": "Solar Diverter / Eddi Power Sensor (Optional)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
@@ -321,7 +321,8 @@
           "hp_water_heater_entity": "Optional water_heater entity for reading DHW cylinder temperature and writing DHW setpoint / boost mode.",
           "hp_dhw_boost_entity": "Optional button, switch, select, or script entity to trigger an immediate domestic hot water boost.",
           "hp_cooling_enabled": "Enable if your heat pump installation supports active summer cooling. Leave OFF for heating-only systems to hide cooling controls.",
-          "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand."
+          "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand.",
+          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Automatically deduplicated if the same CT is also mapped in PhaseAssist Smart Loads."
         }
       },
       "ev": {
@@ -576,7 +577,6 @@
           "actual_spend_today": "External Metered Spend Today Override (Optional)",
           "actual_rebate_today": "External Metered Rebate Today Override (Optional)",
           "net_cost_today": "External Net Cost Today Override (Optional)",
-          "diverter_power": "Solar Diverter / Eddi Power (Optional)",
           "power_down_calendar": "Power Down / Saving Sessions Calendar (Optional)",
           "octoplus_points_entity": "Octoplus Points Balance Sensor (Optional)",
           "enable_axle_vpp": "Enable Axle Energy VPP Integration",
@@ -676,7 +676,8 @@
           "hp_dhw_boost_entity": "DHW Boost Button / Switch / Select (Optional)",
           "hp_cooling_enabled": "Heat Pump Supports Active Cooling",
           "diverter_boost_entity": "Solar Diverter / Immersion Boost Entity (Optional)",
-          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)"
+          "room_temp_sensors": "Individual Room Temperature Sensors (Optional)",
+          "diverter_power": "Solar Diverter / Eddi Power Sensor (Optional)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
@@ -695,7 +696,8 @@
           "hp_water_heater_entity": "Optional water_heater entity for reading DHW cylinder temperature and writing DHW setpoint / boost mode.",
           "hp_dhw_boost_entity": "Optional button, switch, select, or script entity to trigger an immediate domestic hot water boost.",
           "hp_cooling_enabled": "Enable if your heat pump installation supports active summer cooling. Leave OFF for heating-only systems to hide cooling controls.",
-          "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand."
+          "diverter_boost_entity": "Optional myenergi Eddi or immersion boost entity decoupled from the heat pump brand.",
+          "diverter_power": "Optional CT clamp / power sensor for a solar immersion diverter (e.g. myenergi Eddi). Automatically deduplicated if the same CT is also mapped in PhaseAssist Smart Loads."
         }
       },
       "ev": {

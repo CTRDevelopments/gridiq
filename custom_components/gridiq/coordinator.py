@@ -2340,8 +2340,34 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.heat_pump_enabled
             else 0.0
         )
-        diverter_kw = max(0.0, self.get_power_kw(CONF_DIVERTER_POWER, 0.0))
-        home_kw = max(0.0, gross_home_kw - ev_kw - hp_kw - diverter_kw)
+        # Deduplicated union of Solar Diverter power + PhaseAssist Smart Load power entities
+        # so mapping Eddi's CT in both Thermal and PhaseAssist never double-subtracts from load learning!
+        sub_load_eids: list[str] = []
+        div_eid = self.get_entity_id(CONF_DIVERTER_POWER)
+        if div_eid:
+            sub_load_eids.append(div_eid)
+        from .engines.smart_loads import get_configured_smart_loads
+
+        for _sl in get_configured_smart_loads(self.config):
+            if _sl.power_entity and _sl.power_entity not in sub_load_eids:
+                sub_load_eids.append(_sl.power_entity)
+
+        dedup_sub_kw = 0.0
+        for _eid in sub_load_eids:
+            st_sub = self.hass.states.get(_eid)
+            if st_sub is None or str(st_sub.state).strip().lower() in ("unknown", "unavailable", "none", ""):
+                continue
+            try:
+                _val = abs(float(st_sub.state))
+                _unit = str((st_sub.attributes or {}).get("unit_of_measurement") or "").strip().lower()
+                if _unit == "w":
+                    _val /= 1000.0
+                elif _unit != "kw" and _val > 50.0:
+                    _val /= 1000.0
+                dedup_sub_kw += _val
+            except (TypeError, ValueError):
+                continue
+        home_kw = max(0.0, gross_home_kw - ev_kw - hp_kw - dedup_sub_kw)
 
         if self._last_usage_sample_ts is None:
             self._last_usage_sample_ts = now

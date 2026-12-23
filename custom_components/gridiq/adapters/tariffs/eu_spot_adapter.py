@@ -312,8 +312,9 @@ def extract_eu_spot_lookup(
     *,
     direction: str = "import",
     base_date: datetime.date | None = None,
+    slot_minutes: int = 30,
 ) -> tuple[dict[datetime.datetime, float], int, str]:
-    """Read & overlay an EU/International spot price entity into {half_hour_dt: minor_per_kwh}."""
+    """Read & overlay an EU/International spot price entity into {slot_dt: minor_per_kwh} (15m or 30m)."""
     eid = coordinator.get_entity_id(conf_key)
     if not eid:
         return {}, 30, "none"
@@ -323,8 +324,10 @@ def extract_eu_spot_lookup(
 
     b_date = base_date or datetime.date.today()
     parsed = extract_spot_rates_from_state(st, base_date=b_date)
-    hh_raw: dict[datetime.datetime, float] = parsed["half_hour_minor"]
-    if not hh_raw:
+    raw_map: dict[datetime.datetime, float] = (
+        parsed["quarter_hour_minor"] if int(slot_minutes) == 15 else parsed["half_hour_minor"]
+    )
+    if not raw_map:
         return {}, parsed["native_slot_minutes"], parsed["source_format"]
 
     cfg = coordinator.config if isinstance(coordinator.config, dict) else {}
@@ -337,9 +340,39 @@ def extract_eu_spot_lookup(
             config=cfg,
             dso_hourly_minor=dso_arr,
         )
-        for dt_k, val in hh_raw.items()
+        for dt_k, val in raw_map.items()
     }
     return out, int(parsed["native_slot_minutes"]), str(parsed["source_format"])
+
+
+def detect_active_slot_minutes(
+    coordinator: GridIQCoordinator,
+    *,
+    base_date: datetime.date | None = None,
+) -> int:
+    """Return 15 for European/International installs backed by a native 15-min spot feed, else 30."""
+    from ...const import CONF_MARKET_REGION, DEFAULT_MARKET_REGION, MARKET_REGION_EU
+
+    cfg = coordinator.config if isinstance(coordinator.config, dict) else {}
+    is_eu = (
+        str(cfg.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+        == MARKET_REGION_EU
+    ) or bool(getattr(coordinator, "is_international", False))
+    if not is_eu:
+        return 30
+
+    b_date = base_date or datetime.date.today()
+    for conf_key in (CONF_IMPORT_RATE_SENSOR, CONF_EXPORT_RATE_SENSOR):
+        eid = coordinator.get_entity_id(conf_key)
+        if not eid:
+            continue
+        st = coordinator.hass.states.get(eid)
+        if st is None:
+            continue
+        parsed = extract_spot_rates_from_state(st, base_date=b_date)
+        if int(parsed.get("native_slot_minutes") or 30) == 15 and parsed.get("quarter_hour_minor"):
+            return 15
+    return 30
 
 
 def discover_eu_spot_entities(hass: HomeAssistant) -> dict[str, str]:

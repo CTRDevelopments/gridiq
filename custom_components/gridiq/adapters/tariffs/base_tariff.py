@@ -134,6 +134,7 @@ class ResolvedTariffRates:
     forecast_slots_count: int = 0
     fetched_at: str = ""
     native_slot_minutes: int = 30
+    slot_minutes: int = 30
 
     @property
     def confirmed_import_slots(self) -> int:
@@ -144,9 +145,16 @@ class ResolvedTariffRates:
         return sum(1 for flag in self.confirmed_export_mask if flag)
 
     @property
+    def slots_per_day(self) -> int:
+        sm = int(self.slot_minutes or 30)
+        return max(24, 1440 // (15 if sm <= 15 else 30))
+
+    @property
     def has_tomorrow_import_confirmed(self) -> bool:
-        return any(self.confirmed_import_mask[48:96])
+        spd = self.slots_per_day
+        return any(self.confirmed_import_mask[spd : spd * 2])
 
     @property
     def has_tomorrow_export_confirmed(self) -> bool:
-        return any(self.confirmed_export_mask[48:96])
+        spd = self.slots_per_day
+        return any(self.confirmed_export_mask[spd : spd * 2])
