@@ -7,6 +7,26 @@ Welcome to **GridIQ**! This plain-English 10-minute guide takes you from zero to
 
 ---
 
+> **Docs Navigation:** [Overview](../README.md) · **Quick-Start Guide (this page)** · [Full User Guide](USER_GUIDE.md) · [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
+
+## Contents
+
+- [Before You Start (2-Minute Checklist)](#before-you-start-2-minute-checklist)
+- [Step 1: Install GridIQ in Home Assistant](#step-1-install-gridiq-in-home-assistant)
+  - [On Home Assistant `2026.11` or Newer (Built-In Marketplace — Easiest)](#on-home-assistant-202611-or-newer-built-in-marketplace--easiest)
+  - [On Home Assistant `2024.12 – 2026.10` (HACS)](#on-home-assistant-202412--202610-hacs)
+- [Step 2: Run the 5-Minute Setup Wizard](#step-2-run-the-5-minute-setup-wizard)
+  - [Page 1 — Choose Your Hardware](#page-1--choose-your-hardware)
+  - [Page 2 — Inverter, Battery & Grid Entities](#page-2--inverter-battery--grid-entities)
+  - [Page 3 — Tariffs, Region & Forecasts (or Off-Grid Solar + Generator)](#page-3--tariffs-region--forecasts-or-off-grid-solar--generator)
+  - [Page 4 (Optional) — EV / Heat Pump](#page-4-optional--ev--heat-pump)
+- [Step 3: Add the GridIQ Dashboard Card (2 Lines — No Entity IDs!)](#step-3-add-the-gridiq-dashboard-card-2-lines--no-entity-ids)
+- [Step 4: What to Do During Your First 7 Days (Shadow Mode)](#step-4-what-to-do-during-your-first-7-days-shadow-mode)
+- [Step 5 (Optional): Plug GridIQ Into Home Assistant's Built-In Energy Dashboard](#step-5-optional-plug-gridiq-into-home-assistants-built-in-energy-dashboard)
+- [Need Help or Want Native Support for Your Inverter / Charger?](#need-help-or-want-native-support-for-your-inverter--charger)
+
+---
+
 ## Before You Start (2-Minute Checklist)
 
 Make sure you already have these working in Home Assistant:
@@ -25,6 +45,8 @@ Make sure you already have these working in Home Assistant:
    * **Solcast Solar** (`solcast_solar`) — free hobbyist account gives GridIQ your hourly rooftop solar forecast.
    * **Octopus Energy (`BottlecapDave`)** or **EDF Energy UK (`stevekirtley/HomeAssistant-EDFEnergy`)** — optional; GridIQ already fetches UK regional tariff rates automatically from your postcode with **no API key needed**, and auto-discovers your account sensors if either integration is installed.
    * **EV & Charger (Optional):** Auto-detected charger support for **Victron EVCS** and **Ohme (Home Pro / Home / Go / ePod via Core HA Ohme)**, plus auto-detected vehicle support for **Tesla**, **Porsche**, **MINI / BMW (CarData)**, **Audi (Audi Connect)**, **Škoda (Official HA Škoda / MySkoda)**, or any **Generic EV**.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -45,6 +67,8 @@ Make sure you already have these working in Home Assistant:
 ### On Home Assistant `2024.12 – 2026.10` (HACS)
 1. Open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
 2. Add `https://github.com/CTRDevelopments/gridiq` as Category **Integration**, download **GridIQ Energy Controller**, and **Restart Home Assistant**.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -76,6 +100,8 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
 ### Page 4 (Optional) — EV / Heat Pump
 * If you enabled EV or Heat Pump, confirm the auto-discovered vehicle/charger sensors and click **Finish**.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Step 3: Add the GridIQ Dashboard Card (2 Lines — No Entity IDs!)
@@ -102,6 +128,8 @@ kiosk_mode: false           # true for wall tablets (hides header/tabs & locks t
 
 *(Tip: If the card doesn't appear right away, hard-refresh your browser with `Ctrl+Shift+R` / `Cmd+Shift+R`, or clear the frontend cache in the HA Companion App under **Settings → Companion App → Debugging → Reset frontend cache**.)*
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Step 4: What to Do During Your First 7 Days (Shadow Mode)
@@ -117,6 +145,8 @@ You should now see a purple **Shadow Mode Active** banner on your Live tab confi
 
 ![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Step 5 (Optional): Plug GridIQ Into Home Assistant's Built-In Energy Dashboard
@@ -124,6 +154,8 @@ You should now see a purple **Shadow Mode Active** banner on your Live tab confi
 GridIQ exposes ready-made `kWh` and live `kW` sensors for **Electricity Grid**, **Solar Panels**, **Home Battery Storage**, and **Home Consumption** (including automatic battery polarity normalization and live `£/kWh` import/export rates) — no manual Riemann sum YAML needed.
 
 See the exact field-by-field mapping table in **[User Guide — Section 13b](USER_GUIDE.md#13b-connecting-gridiq-to-home-assistants-built-in-energy-dashboard)**.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -134,3 +166,5 @@ See the exact field-by-field mapping table in **[User Guide — Section 13b](USE
 * 🔧 **Inverter & Charger Quirks / Commissioning Test Matrix:** [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 * 📖 **Full Technical Manual:** [GridIQ User Guide](USER_GUIDE.md)
 * 🐛 **Report a Bug or Share Diagnostics:** Click **Share to GitHub** in **Controls → System Actions & Adapter Health** to post a redacted bundle straight to **[GitHub Diagnostics](https://github.com/CTRDevelopments/gridiq/discussions/categories/diagnostics)** for instant automated triage, or file a **[GitHub Issue](https://github.com/CTRDevelopments/gridiq/issues/new/choose)** with a downloaded **Debug Bundle**.
+
+[↑ Back to contents](#contents)

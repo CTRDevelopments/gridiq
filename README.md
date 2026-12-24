@@ -13,6 +13,36 @@
 
 ---
 
+> **Docs Navigation:** **Overview (this page)** · [Quick-Start Guide](docs/QUICK_START.md) · [Full User Guide](docs/USER_GUIDE.md) · [Hardware Setup & Quirks Guide](docs/HARDWARE_GUIDE.md)
+
+## Contents
+
+- [Key Features](#key-features)
+  - [3D Isometric Home View (`Visual | Classic` Live Tab)](#3d-isometric-home-view-visual--classic-live-tab)
+  - [Off-Grid Solar + Generator Mode (Homes, Narrowboats & Campervans)](#off-grid-solar--generator-mode-homes-narrowboats--campervans)
+  - [24h Decision Timeline & PhaseAssist Smart Loads](#24h-decision-timeline--phaseassist-smart-loads)
+  - [48-Hour Multi-Tariff DP Optimizer & Real-Time Dispatcher](#48-hour-multi-tariff-dp-optimizer--real-time-dispatcher)
+  - [What-If Sandbox, Daily Strategy Auto-Optimizer & 12-Month Annual ROI](#what-if-sandbox-daily-strategy-auto-optimizer--12-month-annual-roi)
+  - [Timed Plan Overrides & Quick Presets](#timed-plan-overrides--quick-presets)
+  - [3-Tab Solar Damping & Option B 3D Sky Obstruction Map](#3-tab-solar-damping--option-b-3d-sky-obstruction-map)
+  - [Grid Flexibility, VPP Automation & Smart Event Alerts (Octopus Octoplus, EDF Power Perks & Axle Energy)](#grid-flexibility-vpp-automation--smart-event-alerts-octopus-octoplus-edf-power-perks--axle-energy)
+  - [Smart Household Load Learning & Interactive 3D Load Surface](#smart-household-load-learning--interactive-3d-load-surface)
+  - [7×6 SoC × Temperature Curves, Pack Thermal Learner & 3D Rate Surface](#76-soc--temperature-curves-pack-thermal-learner--3d-rate-surface)
+  - [Heat Pump Thermal Modeling, MPC & Calibration (`custom:gridiq-thermal-card`)](#heat-pump-thermal-modeling-mpc--calibration-customgridiq-thermal-card)
+  - [Multi-Vehicle EV Charging Controller (`custom:gridiq-ev-card`)](#multi-vehicle-ev-charging-controller-customgridiq-ev-card)
+  - [Verified Daily Savings Ledger, Hindsight Oracle Score & Native HA Energy Dashboard Sensors](#verified-daily-savings-ledger-hindsight-oracle-score--native-ha-energy-dashboard-sensors)
+  - [Hardware Safety, Collapsible Controls & Restart-Safe Settings](#hardware-safety-collapsible-controls--restart-safe-settings)
+- [Supported Hardware](#supported-hardware)
+- [Installation](#installation)
+  - [Requirements](#requirements)
+  - [Install via Home Assistant Marketplace (Recommended — Home Assistant `2026.11+`)](#install-via-home-assistant-marketplace-recommended--home-assistant-202611)
+  - [Manual Installation](#manual-installation)
+  - [Initial Setup](#initial-setup)
+- [Dashboard Gallery](#dashboard-gallery)
+- [Documentation, Community & Hardware Requests](#documentation-community--hardware-requests)
+
+---
+
 ## Key Features
 
 ### 3D Isometric Home View (`Visual | Classic` Live Tab)
@@ -135,6 +165,8 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 
 ![GridIQ 2-Minute Hardware Commissioning Scorecard](docs/images/commissioning-scorecard.png)
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Supported Hardware
@@ -148,6 +180,8 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 | **Solar, Tariffs & Flexibility** | **Solcast Solar**, UK regional **Kraken API**, **Octopus Energy (BottlecapDave `v19.x`)**, **EDF Energy UK ([stevekirtley/HomeAssistant-EDFEnergy](https://github.com/stevekirtley/HomeAssistant-EDFEnergy))**, **Axle Energy VPP**, **Open-Meteo Archive**, Custom ToU periods | Adaptive Solcast hourly damping + Option B 3D Sky Obstruction Map, `Auto (Risk-Blended)` P50→P10 forecast, optional Agile Days 2–3 forecast, 12-Month historical weather/Agile ROI simulator, Octoplus Power Up/Down & Happy Hour auto-cap, and optional HA **Workday** holiday detection. |
 
 See the **[Hardware Setup, Capabilities & Quirks Guide](docs/HARDWARE_GUIDE.md)** for per-brand inverter app settings, firmware quirks, and the exact 2-Minute Commissioning test matrix.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -177,6 +211,8 @@ See the **[Hardware Setup, Capabilities & Quirks Guide](docs/HARDWARE_GUIDE.md)*
    - `type: custom:gridiq-thermal-card` — Heat Pump & Thermal Controller
 
 New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs/QUICK_START.md)** — or dive into the full **[User Guide](docs/USER_GUIDE.md)** for advanced tuning, multi-year battery degradation assumptions, and troubleshooting.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -218,6 +254,8 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 | **Thermal Overview & Calibration** | ![Thermal Card](docs/images/thermal-card.png) |
 | **EV Live Charging & Fleet Control** | ![EV Card Live](docs/images/ev-card-live.png) |
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## Documentation, Community & Hardware Requests
@@ -229,3 +267,5 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 - **[Request New Inverter / EV / Charger / Heat Pump Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** — Share your hardware model and Home Assistant entity list to request a new auto-detected adapter.
 - **[Feature Ideas & Roadmap](https://github.com/CTRDevelopments/gridiq/discussions/categories/ideas)** — Suggest and upvote upcoming GridIQ features.
 - **[Bug Reports](https://github.com/CTRDevelopments/gridiq/issues/new/choose)** — Report bugs, unexpected commands, or UI errors using the structured bug report form.
+
+[↑ Back to contents](#contents)

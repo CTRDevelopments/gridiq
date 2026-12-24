@@ -9,6 +9,40 @@ This guide explains **what to expect for each brand**, any **required settings i
 
 ---
 
+> **Docs Navigation:** [Overview](../README.md) · [Quick-Start Guide](QUICK_START.md) · [Full User Guide](USER_GUIDE.md) · **Hardware Setup & Quirks Guide (this page)**
+
+## Contents
+
+- [1. Master Capability & 2-Minute Commissioning Test Matrix](#1-master-capability--2-minute-commissioning-test-matrix)
+  - [Inverters & Battery Systems](#inverters--battery-systems)
+  - [EV Chargers](#ev-chargers)
+- [2. Inverter Setup Prerequisites & Hardware Quirks](#2-inverter-setup-prerequisites--hardware-quirks)
+  - [2.1 Victron GX (`victron_gx` / `victron_mqtt`) & Direct Modbus TCP](#21-victron-gx-victron_gx--victron_mqtt--direct-modbus-tcp)
+  - [2.2 SolaX, Solis, Growatt & Sofar (Separate Auto-Detected Entries — Local Modbus)](#22-solax-solis-growatt--sofar-separate-auto-detected-entries--local-modbus)
+  - [2.3 GoodWe (`goodwe` — Built-In HA & Experimental EMS)](#23-goodwe-goodwe--built-in-ha--experimental-ems)
+  - [2.4 Sigenergy SigenStor (`sigen` — Local Modbus TCP)](#24-sigenergy-sigenstor-sigen--local-modbus-tcp)
+  - [2.5 SolarEdge (`solaredge_modbus_multi` & `solaredge_modbus` — Local Only, No Cloud)](#25-solaredge-solaredge_modbus_multi--solaredge_modbus--local-only-no-cloud)
+  - [2.6 LuxPower (`luxpower` / `luxpower_modbus` / `eg4_web_monitor` — Local Only, No Cloud)](#26-luxpower-luxpower--luxpower_modbus--eg4_web_monitor--local-only-no-cloud)
+  - [2.7 Sunsynk & Deye (Separate Auto-Detected Entries — Local Modbus / MQTT, No Cloud)](#27-sunsynk--deye-separate-auto-detected-entries--local-modbus--mqtt-no-cloud)
+  - [2.8 GivEnergy (`GivTCP` v2/v3 MQTT & `givenergy_local` — Local Only, No Cloud)](#28-givenergy-givtcp-v2v3-mqtt--givenergy_local--local-only-no-cloud)
+  - [2.9 FoxESS (`foxess_modbus` — Local RS485 & Direct LAN TCP, No Cloud)](#29-foxess-foxess_modbus--local-rs485--direct-lan-tcp-no-cloud)
+  - [2.10 Generic Home Assistant Inverter](#210-generic-home-assistant-inverter)
+- [3. EV Charger & Vehicle Quirks](#3-ev-charger--vehicle-quirks)
+  - [3.1 Ohme EV Chargers (`ohme` — Official Core HA Integration)](#31-ohme-ev-chargers-ohme--official-core-ha-integration)
+  - [3.2 Victron EV Charging Station (`victron_gx` / `victron_mqtt`)](#32-victron-ev-charging-station-victron_gx--victron_mqtt)
+  - [3.3 Universal OCPP EV Chargers (`ocpp` — `lbbrhzn/ocpp`, Local Only)](#33-universal-ocpp-ev-chargers-ocpp--lbbrhznocpp-local-only)
+  - [3.4 myenergi Zappi EV Charger & Eddi Solar Diverter (`myenergi` — `CJNE/ha-myenergi`, Cloud API)](#34-myenergi-zappi-ev-charger--eddi-solar-diverter-myenergi--cjneha-myenergi-cloud-api)
+  - [3.5 Hypervolt EV Charger (`hypervolt_charger` — `gndean/home-assistant-hypervolt-charger`, Cloud WebSocket)](#35-hypervolt-ev-charger-hypervolt_charger--gndeanhome-assistant-hypervolt-charger-cloud-websocket)
+  - [3.6 Auto-Detected EV Vehicles](#36-auto-detected-ev-vehicles)
+- [4. Heat Pump Control Integrations & EN 14511 COP Data Sources](#4-heat-pump-control-integrations--en-14511-cop-data-sources)
+- [4b. Off-Grid Solar + Generator Mode (Victron GX, Modbus Reg 3500 & Generic Relays)](#4b-off-grid-solar--generator-mode-victron-gx-modbus-reg-3500--generic-relays)
+- [5. Whole-Home Main Fuse "PhaseAssist" (Single-Phase & 3-Phase)](#5-whole-home-main-fuse-phaseassist-single-phase--3-phase)
+  - [5.0b Opt-In Monthly Capacity-Tariff Peak Shaving (Belgium / Sweden / Norway)](#50b-opt-in-monthly-capacity-tariff-peak-shaving-belgium--sweden--norway)
+  - [5.1 Opt-In Zero-Export PV Curtailment & Negative Export Handling](#51-opt-in-zero-export-pv-curtailment--negative-export-handling)
+- [6. Going Live Checklist (From Read-Only / Shadow Mode)](#6-going-live-checklist-from-read-only--shadow-mode)
+
+---
+
 ## 1. Master Capability & 2-Minute Commissioning Test Matrix
 
 If a step below is marked **Omitted**, GridIQ intentionally leaves it out of your 2-Minute Hardware Test because your hardware does not support that mode.
@@ -44,6 +78,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **Universal OCPP (`1.6J` / `2.0.1` / `2.1`)** | ✅ Auto *(`lbbrhzn/ocpp`)* | ✅ Auto *(`charge_control`)* | ✅ Auto *(`maximum_current`, 30s guard)* | ✅ Auto *(`charge_control`)* |
 | **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
 | **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -150,6 +186,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 * Works immediately in **Shadow Mode** or **Advisory** mode with any inverter brand already in Home Assistant (GivEnergy, FoxESS, Sunsynk, Huawei, Fronius, etc.) using your 5 core sensors (or split Grid Import/Export sensors).
 * Optional writable controls (`work_mode` select, `min_soc` number, charge/discharge limit numbers, force charge/discharge switches) let GridIQ control almost any inverter while you wait for a dedicated auto-detected adapter.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## 3. EV Charger & Vehicle Quirks
@@ -187,6 +225,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 * **Tesla (`tesla_custom` / Fleet / Tessie), Porsche (`porscheconnect`), MINI / BMW (`bmw_connected_drive` / CarData), Audi (`audiconnect`), Škoda (Official Core `skoda` & `myskoda`):** Auto-discovered for SoC, plug status, home geofence, and optional wake/refresh buttons. Note that some vehicles sleep overnight and only refresh SoC after plug-in or a wake pulse.
 * **Automatic 8-Second Plug-In Handshake (Supplier Smart-Managed EVs):** When a Supplier Smart-Managed vehicle (such as a Tesla linked to Intelligent Octopus Go) plugs into a GridIQ-controlled charger outside cheap hours while the charger is held OFF, GridIQ automatically performs a single **8-second low-power wake-up pulse** (`6A`), then immediately stops charging and restores the charger's full current limit (`veh_max_amps`) while remaining stopped. This closes the AC contactor briefly so the car registers "connected & ready" with your energy supplier's cloud (without waking your home battery), and is skipped on Ohme (which manages its own `Smart charge` plug-in detection).
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## 4. Heat Pump Control Integrations & EN 14511 COP Data Sources
@@ -212,6 +252,8 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 | **Grant Aerona³ 10 kW** | `HPID10R32` | R32 | `A7/W35 5.28` (`11.1/2.10 kW`) · `A7/W55 3.12` (`10.5/3.37 kW`) | Grant UK Aerona³ R32 Technical Datasheet (BS EN 14511) |
 | **Generic / Custom ASHP** | `Custom` | R32/R290 | `A7/W35 4.80` · `A-7/W35 2.60` (manual kW capacity slider enabled) | Modeled Mid-Range R32/R290 ASHP Baseline |
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## 4b. Off-Grid Solar + Generator Mode (Victron GX, Modbus Reg 3500 & Generic Relays)
@@ -222,6 +264,8 @@ When **Off-Grid (Solar + Generator)** is selected under **Configure → Tariffs,
 * **Victron Direct Modbus TCP (`victron_modbus`):** Writes `1` (Start) / `0` (Stop) to holding **Register `3500`** (`com.victronenergy.generator` `/ManualStart`, Unit ID `100`).
 * **Generic Switch (`generic_switch`):** Toggles any Home Assistant `switch.*` or `input_boolean.*` (e.g. Deye/Sunsynk `GEN` port, Shelly, or ESPHome dry contact).
 * **Safety Guardrails:** GridIQ only turns off runs it started (never interrupting manual or Cerbo GX runs), enforces a **3-minute failed-start watchdog** (`< 0.3 kW` → stop + 60-minute lockout + push alert), applies **PhaseAssist** against your generator's rated kW while running, and shows a front-page **Short-Cycle Advisory** whenever pack bulk fill time is shorter than your minimum run time.
+
+[↑ Back to contents](#contents)
 
 ---
 
@@ -257,6 +301,8 @@ When export prices drop below your configured **PV Curtailment Threshold** (defa
    * **Sunsynk / Deye:** Toggles `solar_sell` OFF on entry and restores your saved baseline on exit.
    * **Victron GX, GoodWe, SolarEdge, FoxESS, Sigenergy, GivEnergy, LuxPower, SolaX & Generic HA:** Uses optional **`Export Limit / Zero-Export Entity`** (`number` → `0`, `switch`, or `select`), restoring your saved baseline automatically. Writes happen **only when switching on or off** (at most twice per negative-export block) to protect EEPROM on SolaX/Solis inverters.
 
+[↑ Back to contents](#contents)
+
 ---
 
 ## 6. Going Live Checklist (From Read-Only / Shadow Mode)
@@ -269,3 +315,5 @@ When export prices drop below your configured **PV Curtailment Threshold** (defa
 ---
 
 Don't see your inverter, charger, or car listed? Share your Home Assistant entity list from **Developer Tools → States** in **[GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** to request an auto-detected adapter!
+
+[↑ Back to contents](#contents)
