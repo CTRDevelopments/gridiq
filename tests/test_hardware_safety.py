@@ -15774,7 +15774,7 @@ def test_beta52_offgrid_phaseassist_generator_limit_and_config_flow_assets_ui(
 
     root_dir = Path(__file__).resolve().parents[1]
     assets_dir = root_dir / "custom_components" / "gridiq" / "frontend" / "assets"
-    for asset_fn in ("home-gen.webp", "boat-base.webp", "campervan-base.webp"):
+    for asset_fn in ("home-gen.webp", "boat-base.webp", "boat-hp.webp", "campervan-base.webp", "campervan-hp.webp"):
         fp = assets_dir / asset_fn
         assert fp.exists() and fp.stat().st_size > 2000, f"Missing or empty WebP asset: {asset_fn}"
 
@@ -15782,6 +15782,9 @@ def test_beta52_offgrid_phaseassist_generator_limit_and_config_flow_assets_ui(
     assert "home-gen.webp" in ge_txt
     assert "boat-base.webp" in ge_txt
     assert "campervan-base.webp" in ge_txt
+    assert "boat-hp.webp" in ge_txt
+    assert "campervan-hp.webp" in ge_txt
+    assert "batt-poly-boat" in ge_txt and "batt-poly-van" in ge_txt
     assert "_getOffGridMeta()" in ge_txt
     assert "Generator Short-Cycle Advisory" in ge_txt
     assert "Off-Grid Generator Control &amp; Guardrails" in ge_txt
