@@ -1389,6 +1389,42 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if getattr(coordinator, "commissioning_active", False):
         _LOGGER.debug("GridIQ dispatcher paused while 2-minute hardware commissioning test is active")
         return
+    if getattr(coordinator, "is_offgrid_mode", False):
+        from .offgrid_generator import async_execute_offgrid_dispatch, get_generator_rated_kw
+
+        og_payload = await async_execute_offgrid_dispatch(coordinator)
+        _og_adapter = get_active_inverter_adapter(coordinator)
+        _og_caps = _og_adapter.effective_capabilities(coordinator.config)
+        _og_tel = _og_adapter.read_telemetry(coordinator.hass, coordinator.config)
+        _og_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
+        _og_floor = float(coordinator.controls.get("min_target_soc", 20.0))
+        _og_gen_lim = get_generator_rated_kw(coordinator) if og_payload.get("running") else None
+        _og_pa = evaluate_phase_assist(
+            coordinator,
+            _og_tel,
+            caps=_og_caps,
+            current_soc_pct=_og_soc,
+            hw_min_soc_pct=_og_floor,
+            ev_power_kw=max(0.0, coordinator.get_power_kw(CONF_EV_POWER, 0.0)) if coordinator.ev_enabled else 0.0,
+            max_charge_rate_kw=float(coordinator.controls.get("max_charge_rate", 20.0)),
+            generator_limit_kw=_og_gen_lim,
+        )
+        coordinator.data["phase_assist_status"] = _og_pa.status
+        coordinator.data["phase_assist_attrs"] = _og_pa.to_attrs()
+        if getattr(coordinator, "smart_loads_enabled", False):
+            from .smart_loads import async_evaluate_smart_loads
+
+            await async_evaluate_smart_loads(
+                coordinator,
+                _og_tel,
+                _og_pa,
+                current_soc_pct=_og_soc,
+                import_rate_p=0.0,
+                export_rate_p=0.0,
+                free_session_active=False,
+                shadow_active=bool(get_shadow_mode_status(coordinator).get("active", False)),
+            )
+        return
     now = dt_util.now().replace(tzinfo=None, microsecond=0)
     now_ms = int(now.timestamp() * 1000)
     current_hour = now.hour

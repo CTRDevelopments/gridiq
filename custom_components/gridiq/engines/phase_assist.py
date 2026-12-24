@@ -304,6 +304,7 @@ def evaluate_phase_assist(
     ev_phase_map: dict[str, float] | None = None,
     max_charge_rate_kw: float | None = None,
     capacity_snapshot: dict[str, Any] | None = None,
+    generator_limit_kw: float | None = None,
     mono_now: float | None = None,
 ) -> PhaseAssistState:
     """Evaluate brand-agnostic 4-tier Whole-Home PhaseAssist & Off-Grid inverter ceiling."""
@@ -347,6 +348,12 @@ def evaluate_phase_assist(
         if cap_enabled and capacity_snapshot.get("realtime_power_limit_kw") is not None
         else None
     )
+    if generator_limit_kw is not None and float(generator_limit_kw) > 0.0:
+        gen_soft_kw = round(float(generator_limit_kw) * (float(settings["margin_pct"]) / 100.0), 2)
+        gen_phase_kw = round(gen_soft_kw / float(inv_phases), 2)
+        fuse_soft_kw = gen_phase_kw if fuse_soft_kw is None else min(fuse_soft_kw, gen_phase_kw)
+        cap_enabled = True
+        cap_limit_kw = gen_soft_kw if cap_limit_kw is None else min(cap_limit_kw, gen_soft_kw)
     non_batt_total_kw = sum(non_batt_grid_phases.values())
     pa_enabled = bool(settings["enabled"] or (cap_enabled and cap_limit_kw is not None))
 

@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.51"
+    assert manifest["version"] == VERSION == "0.8.0-beta.52"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.51"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.52"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.51"
+    assert report.bundle_version == "0.8.0-beta.52"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.51"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.52"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.51"
+    assert wrapped_report.bundle_version == "0.8.0-beta.52"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.51"
+    assert sample_report.bundle_version == "0.8.0-beta.52"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -15528,3 +15528,261 @@ def test_beta51_min_soc_below_10_down_to_1_pct_end_to_end(fake_hass: Any) -> Non
     ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert 'min="1" max="50" step="1" value="${minSoc}" data-slider="min_target_soc"' in ge_txt
     assert 'min="1" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc"' in ge_txt
+
+
+# =============================================================================
+# BETA.52: OFF-GRID SOLAR + GENERATOR MODE (PHASE A) & 3D SCENES
+# =============================================================================
+
+
+def test_beta52_offgrid_favourable_hours_rate_spec_and_auto_bulk_cutoff(
+    fake_hass: Any,
+) -> None:
+    """Verify weekday/weekend favourable hours, synthetic zero-export rate schedule, automated taper + solar bulk cutoff, and small-pack short-cycle advisory."""
+    from custom_components.gridiq.const import (
+        CONF_GEN_BULK_CUTOFF_MODE,
+        CONF_GEN_BULK_MAX_SOC,
+        CONF_GEN_FAV_WEEKDAY_END,
+        CONF_GEN_FAV_WEEKDAY_START,
+        CONF_GEN_FAV_WEEKEND_END,
+        CONF_GEN_FAV_WEEKEND_START,
+        CONF_GEN_FUEL_COST_PER_KWH,
+        CONF_GEN_MIN_RUNTIME_MIN,
+        CONF_GEN_RATED_KW,
+        CONF_MARKET_REGION,
+        CONF_SOLCAST_TODAY,
+        CONF_SOLCAST_TOMORROW,
+        GEN_BULK_MODE_AUTO,
+        MARKET_REGION_OFFGRID,
+    )
+    from custom_components.gridiq.engines.offgrid_generator import (
+        build_offgrid_rate_spec,
+        compute_auto_bulk_cutoff_soc,
+        compute_short_cycle_advisory,
+        is_favourable_time,
+    )
+
+    cfg = {
+        CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+        CONF_GEN_FAV_WEEKDAY_START: "08:00",
+        CONF_GEN_FAV_WEEKDAY_END: "20:00",
+        CONF_GEN_FAV_WEEKEND_START: "10:00",
+        CONF_GEN_FAV_WEEKEND_END: "19:00",
+        CONF_GEN_RATED_KW: 5.0,
+        CONF_GEN_FUEL_COST_PER_KWH: 0.40,
+        CONF_GEN_BULK_CUTOFF_MODE: GEN_BULK_MODE_AUTO,
+        CONF_GEN_BULK_MAX_SOC: 90.0,
+        CONF_GEN_MIN_RUNTIME_MIN: 45,
+        CONF_SOLCAST_TODAY: "sensor.solcast_today",
+        CONF_SOLCAST_TOMORROW: "sensor.solcast_tomorrow",
+    }
+    assert is_favourable_time(datetime.datetime(2026, 12, 24, 8, 30), cfg) is True
+    assert is_favourable_time(datetime.datetime(2026, 12, 24, 22, 30), cfg) is False
+    assert is_favourable_time(datetime.datetime(2026, 12, 26, 9, 0), cfg) is False
+    assert is_favourable_time(datetime.datetime(2026, 12, 26, 11, 0), cfg) is True
+
+    fake_hass.states.set("sensor.solcast_today", "5.0", {"detailedHourly": [{"pv_estimate": 0.5}] * 24})
+    fake_hass.states.set("sensor.solcast_tomorrow", "25.0", {"detailedHourly": [{"pv_estimate": 2.5 if 9 <= h < 19 else 0.0} for h in range(24)]})
+    coord = _make_coordinator(fake_hass, cfg)
+    assert coord.is_offgrid_mode is True
+    assert coord.flexibility_enabled is False
+    assert coord.is_octopus_tariff is False
+    assert coord.controls["solar_forecast_estimate"] == "Auto (Risk-Blended)"
+
+    rates = build_offgrid_rate_spec(coord, datetime.datetime(2026, 12, 24, 0, 0), num_slots=96, slot_minutes=30)
+    assert all(e == 0.0 for e in rates.export_p)
+    assert rates.import_p[20] == pytest.approx(40.0, abs=0.1)
+    assert rates.import_p[4] >= 500.0
+
+    bulk = compute_auto_bulk_cutoff_soc(coord)
+    assert bulk["mode"] == "auto"
+    assert bulk["bulk_cutoff_soc"] < 85.0
+
+    coord_van = _make_coordinator(fake_hass, {**cfg, CONF_GEN_RATED_KW: 3.0, CONF_GEN_MIN_RUNTIME_MIN: 45})
+    coord_van.controls["battery_capacity"] = 2.5
+    coord_van.controls["min_target_soc"] = 20.0
+    coord_van.controls["max_charge_rate"] = 3.0
+    adv = compute_short_cycle_advisory(coord_van, bulk_cutoff_soc=85.0)
+    assert adv["short_cycle_risk"] is True
+    assert adv["est_bulk_fill_min"] < 45.0
+    assert adv["effective_min_runtime_min"] < 45
+    assert "minimum run time" in adv["warning"].lower()
+
+
+@pytest.mark.asyncio
+async def test_beta52_offgrid_dispatch_controls_generator_bypasses_ess_and_protects_manual_runs(
+    fake_hass: Any,
+) -> None:
+    """Verify Off-Grid dispatch controls GX Manual Start switch & Modbus Reg 3500 (slave 100) without touching ESS Reg 2700/2901, respects manual starts, and enforces 3-min start-fault watchdog."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_GEN_CONTROL_METHOD,
+        CONF_GEN_FAV_WEEKDAY_END,
+        CONF_GEN_FAV_WEEKDAY_START,
+        CONF_GEN_POWER_ENTITY,
+        CONF_GEN_RATED_KW,
+        CONF_GEN_START_SWITCH,
+        CONF_GX_SLAVE_ID,
+        CONF_MARKET_REGION,
+        GEN_CTRL_VICTRON_GX,
+        GEN_CTRL_VICTRON_MODBUS,
+        MARKET_REGION_OFFGRID,
+        REG_GRID_SETPOINT,
+        REG_MIN_SOC,
+        REG_VICTRON_GEN_MANUAL_START,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+    from custom_components.gridiq.engines.health_alerts import _check_generator_start_fault
+    from custom_components.gridiq.engines.offgrid_generator import (
+        async_execute_offgrid_dispatch,
+        get_offgrid_gen_state,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "18")
+    fake_hass.states.set("sensor.gen_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.victron_generator_manual_start", "off")
+    fake_hass.services.set_available("switch", "turn_on", True)
+    fake_hass.services.set_available("switch", "turn_off", True)
+    fake_hass.services.set_available("modbus", "write_register", True)
+
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+    async def _rec(domain: str, service: str, data: dict[str, Any], blocking: bool = False, **kw: Any) -> None:
+        calls.append((domain, service, dict(data)))
+        if domain == "switch" and data.get("entity_id") == "switch.victron_generator_manual_start":
+            fake_hass.states.set("switch.victron_generator_manual_start", "on" if service == "turn_on" else "off")
+    fake_hass.services.async_call = _rec
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_VICTRON_GX,
+            CONF_GEN_START_SWITCH: "switch.victron_generator_manual_start",
+            CONF_GEN_POWER_ENTITY: "sensor.gen_power",
+            CONF_GEN_RATED_KW: 5.0,
+            CONF_GEN_FAV_WEEKDAY_START: "08:00",
+            CONF_GEN_FAV_WEEKDAY_END: "20:00",
+        },
+    )
+    coord.controls["shadow_mode"] = False
+    coord.storage.data["shadow_mode_completed_days"] = 10
+    coord.controls["min_target_soc"] = 20.0
+
+    t0 = datetime.datetime(2026, 12, 24, 12, 0, 0)
+    res_start = await async_execute_offgrid_dispatch(coord, now=t0)
+    assert res_start["status"] == "Starting"
+    assert res_start["gridiq_started"] is True
+    assert any(c[0] == "switch" and c[1] == "turn_on" and c[2]["entity_id"] == "switch.victron_generator_manual_start" for c in calls)
+    assert not any(c[0] == "modbus" and c[2].get("address") in (REG_GRID_SETPOINT, REG_MIN_SOC) for c in calls)
+
+    calls.clear()
+    t_fault = t0 + datetime.timedelta(minutes=4)
+    res_fault = await async_execute_offgrid_dispatch(coord, now=t_fault)
+    assert res_fault["status"] == "Start Fault"
+    assert res_fault["fault_active"] is True
+    assert any(c[0] == "switch" and c[1] == "turn_off" for c in calls)
+    ha_fault = _check_generator_start_fault(coord, t_fault)
+    assert ha_fault is not None and ha_fault["critical"] is True and "Failed to Start" in ha_fault["title"]
+
+    calls.clear()
+    st = get_offgrid_gen_state(coord)
+    st["gridiq_started"] = False
+    st["fault_active"] = False
+    st["fault_lockout_until_iso"] = None
+    fake_hass.states.set("sensor.batt_soc", "95")
+    fake_hass.states.set("sensor.gen_power", "3500", {"unit_of_measurement": "W"})
+    res_ext = await async_execute_offgrid_dispatch(coord, now=t_fault + datetime.timedelta(minutes=5))
+    assert "Manual / External" in res_ext["status"]
+    assert len(calls) == 0
+
+    calls.clear()
+    fake_hass.states.set("sensor.batt_soc", "15")
+    fake_hass.states.set("sensor.gen_power", "0", {"unit_of_measurement": "W"})
+    coord_mb = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_VICTRON_MODBUS,
+            CONF_GX_SLAVE_ID: 100,
+            CONF_GEN_POWER_ENTITY: "sensor.gen_power",
+            CONF_GEN_RATED_KW: 5.0,
+            CONF_GEN_FAV_WEEKDAY_START: "00:00",
+            CONF_GEN_FAV_WEEKDAY_END: "23:59",
+        },
+    )
+    coord_mb.controls["shadow_mode"] = False
+    coord_mb.storage.data["shadow_mode_completed_days"] = 10
+    coord_mb.controls["min_target_soc"] = 20.0
+    await async_execute_dispatch(coord_mb)
+    mb_writes = [c for c in calls if c[0] == "modbus" and c[1] == "write_register"]
+    assert any(c[2]["address"] == REG_VICTRON_GEN_MANUAL_START and c[2]["value"] == 1 and c[2]["slave"] == 100 for c in mb_writes)
+    assert not any(c[2]["address"] in (REG_GRID_SETPOINT, REG_MIN_SOC) for c in mb_writes)
+
+
+def test_beta52_offgrid_phaseassist_generator_limit_and_config_flow_assets_ui(
+    fake_hass: Any,
+) -> None:
+    """Verify PhaseAssist caps load against generator_limit_kw, Off-Grid Config Flow hides utility fields & exposes Boat/Campervan scenes, WebP assets exist, and frontend renders all 3 scenes."""
+    from custom_components.gridiq.adapters.base import InverterCapabilities, InverterTelemetry
+    from custom_components.gridiq.config_flow import _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_GEN_FAV_WEEKDAY_START,
+        CONF_GEN_FAV_WEEKEND_START,
+        CONF_GEN_RATED_KW,
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_MARKET_REGION,
+        CONF_OFFGRID_VISUAL_SCENE,
+        CONF_TARIFF_POSTCODE,
+        MARKET_REGION_OFFGRID,
+        OFFGRID_SCENE_BOAT,
+    )
+    from custom_components.gridiq.engines.phase_assist import evaluate_phase_assist
+    from custom_components.gridiq.sensor import active_sensor_descriptions
+
+    coord_og = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_OFFGRID_VISUAL_SCENE: OFFGRID_SCENE_BOAT,
+            CONF_GEN_RATED_KW: 5.0,
+        },
+    )
+    assert coord_og.offgrid_visual_scene == OFFGRID_SCENE_BOAT
+    assert any(d.key == "generator_status" for d in active_sensor_descriptions(coord_og))
+
+    tel = InverterTelemetry(grid_power_kw=5.2, home_power_kw=5.2, battery_power_kw=0.0, pv_power_kw=0.0, battery_soc_pct=60.0)
+    pa = evaluate_phase_assist(
+        coord_og,
+        tel,
+        caps=InverterCapabilities(supports_direct_charge_kw=True),
+        current_soc_pct=60.0,
+        generator_limit_kw=5.0,
+    )
+    assert pa.enabled is True
+    assert pa.over_fuse_soft_limit is True
+    assert pa.capacity_limit_kw == pytest.approx(4.5, abs=0.05)
+
+    og_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_MARKET_REGION: MARKET_REGION_OFFGRID}).schema}
+    assert CONF_OFFGRID_VISUAL_SCENE in og_keys
+    assert CONF_GEN_RATED_KW in og_keys
+    assert CONF_GEN_FAV_WEEKDAY_START in og_keys
+    assert CONF_GEN_FAV_WEEKEND_START in og_keys
+    assert CONF_TARIFF_POSTCODE not in og_keys
+    assert CONF_IMPORT_RATE_SENSOR not in og_keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    assets_dir = root_dir / "custom_components" / "gridiq" / "frontend" / "assets"
+    for asset_fn in ("home-gen.webp", "boat-base.webp", "campervan-base.webp"):
+        fp = assets_dir / asset_fn
+        assert fp.exists() and fp.stat().st_size > 2000, f"Missing or empty WebP asset: {asset_fn}"
+
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "home-gen.webp" in ge_txt
+    assert "boat-base.webp" in ge_txt
+    assert "campervan-base.webp" in ge_txt
+    assert "_getOffGridMeta()" in ge_txt
+    assert "Generator Short-Cycle Advisory" in ge_txt
+    assert "Off-Grid Generator Control &amp; Guardrails" in ge_txt
+    assert "offGridEnabled ? '' : '<button class=\"tab-btn\" data-tab=\"rates\">Rates</button>'" in ge_txt

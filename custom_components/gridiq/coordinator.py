@@ -33,6 +33,14 @@ from .adapters.tariffs import (
 )
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
+    OFFGRID_SCENE_HOME,
+    OFFGRID_SCENE_CAMPERVAN,
+    OFFGRID_SCENE_BOAT,
+    MARKET_REGION_OFFGRID,
+    DEFAULT_OFFGRID_VISUAL_SCENE,
+    DEFAULT_GEN_RATED_KW,
+    CONF_OFFGRID_VISUAL_SCENE,
+    CONF_GEN_RATED_KW,
     MARKET_REGION_EU,
     DEFAULT_MARKET_REGION,
     CONF_MARKET_REGION,
@@ -428,7 +436,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Core Selects & Numbers
             "tariff_strategy": init_pairing.label,
             "active_tariff_pairing_override": None,
-            "solar_forecast_estimate": DEFAULT_SOLAR_FORECAST_ESTIMATE,
+            "solar_forecast_estimate": "Auto (Risk-Blended)" if (str({**entry.data, **entry.options}.get(CONF_MARKET_REGION) or "").strip().lower() == MARKET_REGION_OFFGRID) else DEFAULT_SOLAR_FORECAST_ESTIMATE,
             "inverter_grid_mode": "3 - On",
             "battery_min_soc": "10%",
             "heatpump_model": hp_profile.name,
@@ -741,13 +749,38 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     @property
     def market_region(self) -> str:
-        """Return active market region ('uk' default or 'eu' for Europe/International)."""
+        """Return active market region ('uk', 'eu', or 'offgrid')."""
         raw = str(self.config.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
+        if raw == MARKET_REGION_OFFGRID:
+            return MARKET_REGION_OFFGRID
         return MARKET_REGION_EU if raw == MARKET_REGION_EU else DEFAULT_MARKET_REGION
+
+    @property
+    def is_offgrid_mode(self) -> bool:
+        """Return True when Off-Grid Solar + Generator Mode is active."""
+        return self.market_region == MARKET_REGION_OFFGRID
+
+    @property
+    def offgrid_visual_scene(self) -> str:
+        """Return visual scene for Live card ('home', 'boat', or 'campervan'; grid-tied always 'home')."""
+        if not self.is_offgrid_mode:
+            return OFFGRID_SCENE_HOME
+        raw = str(self.config.get(CONF_OFFGRID_VISUAL_SCENE) or DEFAULT_OFFGRID_VISUAL_SCENE).strip().lower()
+        return raw if raw in (OFFGRID_SCENE_HOME, OFFGRID_SCENE_BOAT, OFFGRID_SCENE_CAMPERVAN) else OFFGRID_SCENE_HOME
+
+    @property
+    def gen_rated_kw(self) -> float:
+        """Return configured generator rated output (kW) in Off-Grid mode."""
+        try:
+            return max(0.5, min(100.0, float(self.config.get(CONF_GEN_RATED_KW, DEFAULT_GEN_RATED_KW) or DEFAULT_GEN_RATED_KW)))
+        except (TypeError, ValueError):
+            return DEFAULT_GEN_RATED_KW
 
     @property
     def is_international(self) -> bool:
         """Return True for European / International installs."""
+        if self.is_offgrid_mode:
+            return False
         pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
         return self.market_region == MARKET_REGION_EU or get_pairing(pid).is_international
 
@@ -763,7 +796,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def is_octopus_tariff(self) -> bool:
         """Return True if the active tariff pairing is supplied by Octopus Energy (UK only)."""
-        if self.market_region == MARKET_REGION_EU:
+        if self.market_region in (MARKET_REGION_EU, MARKET_REGION_OFFGRID):
             return False
         pid = str(self.config.get(CONF_ACTIVE_TARIFF_PAIRING) or DEFAULT_ACTIVE_TARIFF_PAIRING)
         return get_pairing(pid).supplier == "Octopus Energy"
@@ -782,6 +815,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @property
     def flexibility_enabled(self) -> bool:
         """Return True if Octopus flexibility, EDF Power Perks / Free calendar, or Axle VPP is enabled."""
+        if self.is_offgrid_mode:
+            return False
         return (
             self.is_octopus_tariff
             or self.axle_vpp_enabled
@@ -2448,6 +2483,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch live regional Kraken tariffs & optional Agile Days 2–3 forecast into cache."""
         async with self._tariff_lock:
             cfg = self.config
+            if self.is_offgrid_mode:
+                self._billing_rates_cache = None
+                return
             if self.market_region == MARKET_REGION_EU:
                 self._billing_rates_cache = None
                 try:

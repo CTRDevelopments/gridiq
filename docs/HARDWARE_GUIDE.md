@@ -214,6 +214,17 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 
 ---
 
+## 4b. Off-Grid Solar + Generator Mode (Victron GX, Modbus Reg 3500 & Generic Relays)
+
+When **Off-Grid (Solar + Generator)** is selected under **Configure → Tariffs, Region & Forecasts**, GridIQ bypasses grid-tied ESS registers (`Reg 2700` / `Reg 2901`) and controls the generator directly:
+
+* **Victron GX / MQTT (`victron_gx_switch`):** Auto-detects the Cerbo GX **Generator Manual Start** switch so the GX continues handling warm-up, cool-down, and its own hardware Low-SoC emergency auto-start independently.
+* **Victron Direct Modbus TCP (`victron_modbus`):** Writes `1` (Start) / `0` (Stop) to holding **Register `3500`** (`com.victronenergy.generator` `/ManualStart`, Unit ID `100`).
+* **Generic Switch (`generic_switch`):** Toggles any Home Assistant `switch.*` or `input_boolean.*` (e.g. Deye/Sunsynk `GEN` port, Shelly, or ESPHome dry contact).
+* **Safety Guardrails:** GridIQ only turns off runs it started (never interrupting manual or Cerbo GX runs), enforces a **3-minute failed-start watchdog** (`< 0.3 kW` → stop + 60-minute lockout + push alert), applies **PhaseAssist** against your generator's rated kW while running, and shows a front-page **Short-Cycle Advisory** whenever pack bulk fill time is shorter than your minimum run time.
+
+---
+
 ## 5. Whole-Home Main Fuse "PhaseAssist" (Single-Phase & 3-Phase)
 
 > **Software Coordination Only — Not Certified Electrical Protection:** GridIQ PhaseAssist is a soft peak-shaving layer (1–5 s polling interval) that coordinates battery charging, EV amps, and discharge assist. It **never** replaces certified hardware protection (DNO cut-out fuses, consumer-unit RCBOs, certified EV charger CT clamp curtailment, or inverter hardware AC input limits).

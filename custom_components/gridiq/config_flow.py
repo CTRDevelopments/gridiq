@@ -37,6 +37,7 @@ from .adapters.tariffs import (
     get_pairing_select_options,
 )
 from .adapters.solar import discover_solar_entities, get_solar_select_options
+from .engines.offgrid_generator import discover_victron_generator_entities
 from .adapters.tariffs.eu_spot_adapter import discover_eu_spot_entities
 from .adapters.tariffs.kraken_fetcher import async_resolve_postcode_to_dno
 from .currency import get_currency_select_options
@@ -52,6 +53,44 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    OFFGRID_SCENE_HOME,
+    OFFGRID_SCENE_CAMPERVAN,
+    OFFGRID_SCENE_BOAT,
+    MARKET_REGION_OFFGRID,
+    GEN_CTRL_VICTRON_MODBUS,
+    GEN_CTRL_VICTRON_GX,
+    GEN_CTRL_GENERIC_SWITCH,
+    GEN_CTRL_ADVISORY,
+    GEN_BULK_MODE_MANUAL,
+    GEN_BULK_MODE_AUTO,
+    DEFAULT_OFFGRID_VISUAL_SCENE,
+    DEFAULT_GEN_RATED_KW,
+    DEFAULT_GEN_QUIET_EMERGENCY_SOC,
+    DEFAULT_GEN_MIN_RUNTIME_MIN,
+    DEFAULT_GEN_MIN_COOLDOWN_MIN,
+    DEFAULT_GEN_FUEL_COST_PER_KWH,
+    DEFAULT_GEN_FAV_WEEKEND_START,
+    DEFAULT_GEN_FAV_WEEKEND_END,
+    DEFAULT_GEN_FAV_WEEKDAY_START,
+    DEFAULT_GEN_FAV_WEEKDAY_END,
+    DEFAULT_GEN_CONTROL_METHOD,
+    DEFAULT_GEN_BULK_MAX_SOC,
+    DEFAULT_GEN_BULK_CUTOFF_MODE,
+    CONF_OFFGRID_VISUAL_SCENE,
+    CONF_GEN_START_SWITCH,
+    CONF_GEN_RATED_KW,
+    CONF_GEN_QUIET_EMERGENCY_SOC,
+    CONF_GEN_POWER_ENTITY,
+    CONF_GEN_MIN_RUNTIME_MIN,
+    CONF_GEN_MIN_COOLDOWN_MIN,
+    CONF_GEN_FUEL_COST_PER_KWH,
+    CONF_GEN_FAV_WEEKEND_START,
+    CONF_GEN_FAV_WEEKEND_END,
+    CONF_GEN_FAV_WEEKDAY_START,
+    CONF_GEN_FAV_WEEKDAY_END,
+    CONF_GEN_CONTROL_METHOD,
+    CONF_GEN_BULK_MAX_SOC,
+    CONF_GEN_BULK_CUTOFF_MODE,
     SOLAR_BACKEND_SOLCAST,
     SOLAR_BACKEND_OPEN_METEO,
     SOLAR_BACKEND_GENERIC,
@@ -1339,6 +1378,7 @@ def _tariffs_schema(
         defaults.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION
     ).strip().lower()
     is_eu = market_region == MARKET_REGION_EU
+    is_offgrid = market_region == MARKET_REGION_OFFGRID
     pairing_opts = get_pairing_select_options(market_region=market_region if is_eu else None)
     default_pid = DEFAULT_EU_TARIFF_PAIRING if is_eu else DEFAULT_ACTIVE_TARIFF_PAIRING
     active_pid = str(defaults.get(CONF_ACTIVE_TARIFF_PAIRING) or default_pid)
@@ -1346,22 +1386,27 @@ def _tariffs_schema(
     if active_pid not in valid_pids:
         active_pid = default_pid
     active_pairing = get_pairing(active_pid)
-    is_custom_tariff = active_pairing.is_custom
-    is_octopus_tariff = (not is_eu) and active_pairing.supplier == "Octopus Energy"
-    is_supplier_api_tariff = is_eu or active_pairing.supplier in ("Octopus Energy", "EDF Energy")
+    is_custom_tariff = (not is_offgrid) and active_pairing.is_custom
+    is_octopus_tariff = (not is_eu) and (not is_offgrid) and active_pairing.supplier == "Octopus Energy"
+    is_supplier_api_tariff = (not is_offgrid) and (is_eu or active_pairing.supplier in ("Octopus Energy", "EDF Energy"))
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
-        default_compare = [] if is_eu else list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
+        default_compare = [] if (is_eu or is_offgrid) else list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
 
     schema: dict[Any, Any] = {
         vol.Required(
             CONF_MARKET_REGION,
-            default=MARKET_REGION_EU if is_eu else MARKET_REGION_UK,
+            default=(
+                MARKET_REGION_OFFGRID
+                if is_offgrid
+                else (MARKET_REGION_EU if is_eu else MARKET_REGION_UK)
+            ),
         ): selector.SelectSelector(
             selector.SelectSelectorConfig(
                 options=[
                     {"value": MARKET_REGION_UK, "label": "United Kingdom (GBP · Kraken / Octoplus / EDF / E.ON / Custom)"},
                     {"value": MARKET_REGION_EU, "label": "Europe / International (Nord Pool / EPEX Spot / ENTSO-e / Tibber)"},
+                    {"value": MARKET_REGION_OFFGRID, "label": "Off-Grid (Solar + Generator · No Utility Grid / Zero Export)"},
                 ],
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )
@@ -1372,7 +1417,124 @@ def _tariffs_schema(
             selector.BooleanSelector()
         )
 
-    if is_eu:
+    if is_offgrid:
+        gen_ctrl = str(defaults.get(CONF_GEN_CONTROL_METHOD) or DEFAULT_GEN_CONTROL_METHOD).strip().lower()
+        schema.update(
+            {
+                vol.Required(
+                    CONF_OFFGRID_VISUAL_SCENE,
+                    default=str(defaults.get(CONF_OFFGRID_VISUAL_SCENE) or DEFAULT_OFFGRID_VISUAL_SCENE),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": OFFGRID_SCENE_HOME, "label": "Off-Grid Home / Cabin (with Standby Generator)"},
+                            {"value": OFFGRID_SCENE_BOAT, "label": "Narrowboat / Marine (Solar + Stern Generator)"},
+                            {"value": OFFGRID_SCENE_CAMPERVAN, "label": "Campervan / Motorhome (Solar + Rear Generator)"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_GEN_CONTROL_METHOD,
+                    default=gen_ctrl,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": GEN_CTRL_VICTRON_GX, "label": "Victron GX / MQTT Manual Start Switch (Auto-Detected)"},
+                            {"value": GEN_CTRL_VICTRON_MODBUS, "label": "Victron Direct Modbus TCP (Register 3500 Manual Start)"},
+                            {"value": GEN_CTRL_GENERIC_SWITCH, "label": "Generic Home Assistant Switch (Deye/Sunsynk GEN / Shelly / Relay)"},
+                            {"value": GEN_CTRL_ADVISORY, "label": "Monitor Only (Plan & Advise — No Generator Writes)"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_START_SWITCH,
+                    description=_opt_suggested(defaults, CONF_GEN_START_SWITCH),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_GEN_POWER_ENTITY,
+                    description=_opt_suggested(defaults, CONF_GEN_POWER_ENTITY),
+                ): _entity_sel("sensor"),
+                vol.Required(
+                    CONF_GEN_RATED_KW,
+                    default=float(defaults.get(CONF_GEN_RATED_KW, DEFAULT_GEN_RATED_KW) or DEFAULT_GEN_RATED_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.5, max=100.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_FUEL_COST_PER_KWH,
+                    default=float(defaults.get(CONF_GEN_FUEL_COST_PER_KWH, DEFAULT_GEN_FUEL_COST_PER_KWH) or DEFAULT_GEN_FUEL_COST_PER_KWH),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.05, max=5.0, step=0.05, unit_of_measurement="/kWh", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Required(
+                    CONF_GEN_FAV_WEEKDAY_START,
+                    default=str(defaults.get(CONF_GEN_FAV_WEEKDAY_START) or DEFAULT_GEN_FAV_WEEKDAY_START),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_GEN_FAV_WEEKDAY_END,
+                    default=str(defaults.get(CONF_GEN_FAV_WEEKDAY_END) or DEFAULT_GEN_FAV_WEEKDAY_END),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_GEN_FAV_WEEKEND_START,
+                    default=str(defaults.get(CONF_GEN_FAV_WEEKEND_START) or DEFAULT_GEN_FAV_WEEKEND_START),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_GEN_FAV_WEEKEND_END,
+                    default=str(defaults.get(CONF_GEN_FAV_WEEKEND_END) or DEFAULT_GEN_FAV_WEEKEND_END),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_GEN_BULK_CUTOFF_MODE,
+                    default=str(defaults.get(CONF_GEN_BULK_CUTOFF_MODE) or DEFAULT_GEN_BULK_CUTOFF_MODE),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": GEN_BULK_MODE_AUTO, "label": "Auto (Charge Taper Curve + Tomorrow Solar Headroom)"},
+                            {"value": GEN_BULK_MODE_MANUAL, "label": "Manual Bulk Cutoff SoC Ceiling"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_BULK_MAX_SOC,
+                    default=float(defaults.get(CONF_GEN_BULK_MAX_SOC, DEFAULT_GEN_BULK_MAX_SOC) or DEFAULT_GEN_BULK_MAX_SOC),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=50.0, max=100.0, step=1.0, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_MIN_RUNTIME_MIN,
+                    default=int(defaults.get(CONF_GEN_MIN_RUNTIME_MIN, DEFAULT_GEN_MIN_RUNTIME_MIN) or DEFAULT_GEN_MIN_RUNTIME_MIN),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=10, max=180, step=5, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_MIN_COOLDOWN_MIN,
+                    default=int(defaults.get(CONF_GEN_MIN_COOLDOWN_MIN, DEFAULT_GEN_MIN_COOLDOWN_MIN) or DEFAULT_GEN_MIN_COOLDOWN_MIN),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=5, max=180, step=5, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_QUIET_EMERGENCY_SOC,
+                    default=float(defaults.get(CONF_GEN_QUIET_EMERGENCY_SOC, DEFAULT_GEN_QUIET_EMERGENCY_SOC) or 0.0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=30.0, step=1.0, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+            }
+        )
+    elif is_eu:
         schema.update(
             {
                 vol.Optional(
@@ -1645,6 +1807,9 @@ def _tariffs_schema(
                 default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
             )
         ] = _entity_sel("sensor", multiple=True)
+
+    if is_offgrid:
+        return vol.Schema(schema)
 
     schema.update(
         {
@@ -2753,7 +2918,12 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 )
             new_market = str(self._data.get(CONF_MARKET_REGION) or DEFAULT_MARKET_REGION).strip().lower()
             if new_market != prev_market:
-                if new_market == MARKET_REGION_EU:
+                if new_market == MARKET_REGION_OFFGRID:
+                    self._data[CONF_COMPARE_TARIFF_PAIRINGS] = []
+                    for k, v in discover_victron_generator_entities(self.hass).items():
+                        if not self._data.get(k):
+                            self._data[k] = v
+                elif new_market == MARKET_REGION_EU:
                     self._data[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_EU_TARIFF_PAIRING
                     self._data[CONF_COMPARE_TARIFF_PAIRINGS] = []
                     for k, v in discover_eu_spot_entities(self.hass).items():
@@ -2766,9 +2936,13 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data_schema=_tariffs_schema(self._data, is_options=False, hass=self.hass),
                     description_placeholders={
                         "octopus_hint": (
-                            "Switched to Europe / International Spot mode — map your Nord Pool, EPEX Spot, ENTSO-e, or Tibber sensor and optional VAT/DSO overlay below."
-                            if new_market == MARKET_REGION_EU
-                            else "Switched to United Kingdom mode — choose your DNO region and UK tariff pairing below."
+                            "Switched to Off-Grid (Solar + Generator) mode — choose your visual scene (Home, Boat, or Campervan), generator start control, rated kW, and weekday/weekend favourable hours below."
+                            if new_market == MARKET_REGION_OFFGRID
+                            else (
+                                "Switched to Europe / International Spot mode — map your Nord Pool, EPEX Spot, ENTSO-e, or Tibber sensor and optional VAT/DSO overlay below."
+                                if new_market == MARKET_REGION_EU
+                                else "Switched to United Kingdom mode — choose your DNO region and UK tariff pairing below."
+                            )
                         )
                     },
                 )
@@ -3380,6 +3554,13 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_CUSTOM_ONLY_TARIFF_KEYS)
             if prev_is_octopus:
                 visible_optional.extend((CONF_POWER_DOWN_CALENDAR, CONF_OCTOPLUS_POINTS_ENTITY))
+            if prev_market == MARKET_REGION_OFFGRID:
+                visible_optional = [
+                    CONF_GEN_START_SWITCH,
+                    CONF_GEN_POWER_ENTITY,
+                    CONF_SOLCAST_TODAY,
+                    CONF_SOLCAST_TOMORROW,
+                ]
             if prev_market == MARKET_REGION_EU:
                 visible_optional.extend((CONF_EU_DSO_HOURLY_FEES, CONF_REFERENCE_FLAT_RATE))
             if prev_axle:
@@ -3428,7 +3609,12 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 )
 
             if new_market != prev_market:
-                if new_market == MARKET_REGION_EU:
+                if new_market == MARKET_REGION_OFFGRID:
+                    self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = []
+                    for k, v in discover_victron_generator_entities(self.hass).items():
+                        if not self._current_config().get(k):
+                            self._updated[k] = v
+                elif new_market == MARKET_REGION_EU:
                     self._updated[CONF_ACTIVE_TARIFF_PAIRING] = DEFAULT_EU_TARIFF_PAIRING
                     self._updated[CONF_COMPARE_TARIFF_PAIRINGS] = []
                     for k, v in discover_eu_spot_entities(self.hass).items():

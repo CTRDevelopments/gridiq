@@ -16,6 +16,9 @@ export function registerEnergyCard(shared) {
     solar: `${_assetsBase}home-solar.webp${_assetsQs}`,
     ev: `${_assetsBase}home-ev.webp${_assetsQs}`,
     hp: `${_assetsBase}home-hp.webp${_assetsQs}`,
+    homeGen: `${_assetsBase}home-gen.webp${_assetsQs}`,
+    boatBase: `${_assetsBase}boat-base.webp${_assetsQs}`,
+    campervanBase: `${_assetsBase}campervan-base.webp${_assetsQs}`,
   };
   const {
     GridIQBaseElement,
@@ -788,6 +791,15 @@ export function registerEnergyCard(shared) {
 
     _isSolcastEnabled() {
       return this._getSolarForecastMeta().enabled;
+    }
+
+    _getOffGridMeta() {
+      const feat = (this._wsMeta && this._wsMeta.features) || {};
+      const gen = (this._wsMeta && this._wsMeta.offgrid_generator) || null;
+      const enabled = Boolean(feat.offgrid_mode || (gen && gen.enabled));
+      const rawScene = String((gen && gen.visual_scene) || feat.offgrid_scene || 'home').toLowerCase();
+      const scene = enabled && ['home', 'boat', 'campervan'].includes(rawScene) ? rawScene : 'home';
+      return { enabled, scene, gen: gen || {} };
     }
 
     _parseHourlySeries(raw, fallbackVal = 0) {
@@ -9000,7 +9012,15 @@ export function registerEnergyCard(shared) {
       } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
       }
-      if (isOffGrid) {
+      const ogMeta = this._getOffGridMeta();
+      if (ogMeta.enabled && ogMeta.gen) {
+        if (ogMeta.gen.fault_active) {
+          alerts.push(`<div class="alert alert-red" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Generator Start Fault — Retries Paused</div><div class="alert-sub">${this._escHtml(ogMeta.gen.fault_reason || 'Generator failed to produce power within 3 minutes of start command.')}</div></div></div>`);
+        }
+        if (ogMeta.gen.short_cycle_risk && ogMeta.gen.short_cycle_warning) {
+          alerts.push(`<div class="alert alert-amber" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Generator Short-Cycle Advisory</div><div class="alert-sub">${this._escHtml(ogMeta.gen.short_cycle_warning)}</div></div></div>`);
+        }
+      } else if (isOffGrid) {
         alerts.push(`<div class="alert alert-purple" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Off-Grid Idle Mode Active — Islanded (0 W)</div><div class="alert-sub">Grid breaker open to prevent peak bleed; auto-reconnects ahead of scheduled slots.</div></div></div>`);
       }
       return alerts.length ? `<div class="alerts-stack">${alerts.join('')}</div>` : '';
@@ -9008,6 +9028,16 @@ export function registerEnergyCard(shared) {
 
     _renderVisualLiveTab() {
       const t = this._getVisualHomeTelemetry();
+      const ogMeta = this._getOffGridMeta();
+      const ogOn = ogMeta.enabled;
+      const ogScene = ogMeta.scene;
+      const ogGen = ogMeta.gen || {};
+      const ogGenRunning = Boolean(ogGen.running);
+      const ogGenKw = Number(ogGen.power_kw || 0);
+      const ogGenStatus = String(ogGen.status || (ogGenRunning ? `Running (${ogGenKw.toFixed(1)} kW)` : 'Standby'));
+      const ogGenSub = ogGen.bulk_cutoff_reason
+        ? `${ogGen.bulk_cutoff_reason}${ogGen.next_run_time ? ` · Next ${ogGen.next_run_time}` : ''}`
+        : `Rated ${Number(ogGen.rated_kw || 5).toFixed(1)} kW · ${ogGen.in_favourable_hours === false ? 'Quiet Hours' : 'Favourable Hours'}`;
       const isOnHw = this._isVisualOnHwMode();
       const wmCls = `gvis-w-${this._cardWidthMode || 'wide'}`;
       const modeCls = isOnHw ? 'gvis-mode-onhw' : 'gvis-mode-boxed';
@@ -9023,14 +9053,14 @@ export function registerEnergyCard(shared) {
 
       const gridColor = t.isExporting ? '#22c55e' : '#38bdf8';
       const gridFilter = t.isExporting ? 'url(#gvisGlowGreen)' : 'url(#gvisGlowCyan)';
-      const gridBoxCls = t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan');
-      const gridTagTxt = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `IMPORT ${this._formatRateMinor(t.impRateP, 1)}` : 'GRID'));
-      const gridTagCls = t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '');
-      const gridValTxt = t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text;
-      const gridShortVal = t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`);
-      const gridShortSub = t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `Import · ${this._formatRateMinor(t.impRateP, 1)}` : 'On-Grid'));
-      const nGridCls = t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan');
-      const nGridDotCol = t.isOffGrid ? '#a855f7' : gridColor;
+      const gridBoxCls = ogOn ? (ogGen.fault_active ? 'ac-amber' : (ogGenRunning ? 'ac-solar' : 'ac-island')) : (t.isOffGrid ? 'ac-island' : (t.isExporting ? 'ac-battery' : 'ac-cyan'));
+      const gridTagTxt = ogOn ? (ogGen.fault_active ? 'START FAULT' : (ogGenRunning ? 'RUNNING' : (ogGen.in_favourable_hours === false ? 'QUIET HOURS' : 'STANDBY'))) : (t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `IMPORT ${this._formatRateMinor(t.impRateP, 1)}` : 'GRID')));
+      const gridTagCls = ogOn ? (ogGen.fault_active ? 'amber' : (ogGenRunning ? 'amber' : 'purple')) : (t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : ''));
+      const gridValTxt = ogOn ? (ogGenRunning ? `${ogGenKw.toFixed(1)} kW · Generating` : ogGenStatus) : (t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text);
+      const gridShortVal = ogOn ? (ogGenRunning ? `${ogGenKw.toFixed(1)} kW` : '0 W') : (t.isOffGrid ? '0 W' : (Math.abs(t.gridKw) >= 1 ? `${Math.abs(t.gridKw).toFixed(1)} kW` : `${Math.round(Math.abs(t.gridKw) * 1000)} W`));
+      const gridShortSub = ogOn ? ogGenStatus : (t.isOffGrid ? 'Islanded' : (t.isExporting ? `Export · ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `Import · ${this._formatRateMinor(t.impRateP, 1)}` : 'On-Grid')));
+      const nGridCls = ogOn ? (ogGenRunning ? 'c-solar' : 'c-island') : (t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan'));
+      const nGridDotCol = ogOn ? (ogGenRunning ? '#f59e0b' : '#a855f7') : (t.isOffGrid ? '#a855f7' : gridColor);
 
       const solFlowDur = t.pvKw > 4 ? '1.1s' : '2.0s';
       const evFlowDur = t.evKw > 7 ? '1.0s' : '1.6s';
@@ -9067,12 +9097,19 @@ export function registerEnergyCard(shared) {
               <span class="gvis-ds-dot" style="background:#f59e0b"></span>Solar: <strong data-gvis="ds-solar">${t.pvDaily.toFixed(1)} kWh</strong>
               <span class="gvis-ds-delta ${t.solDeltaCls}" data-gvis="ds-solar-delta">${this._escHtml(t.solDeltaShort)}</span>
             </div>
+            ${ogOn ? `
+            <div class="gvis-ds-item">
+              <span class="gvis-ds-dot" style="background:#f59e0b"></span>Gen Today: <strong data-gvis="ds-gen-rt">${Number(ogGen.today_runtime_min || 0).toFixed(0)} min</strong>
+            </div>
+            <div class="gvis-ds-item">
+              <span class="gvis-ds-dot" style="background:#a855f7"></span>Bulk Cutoff: <strong data-gvis="ds-gen-cut">${Number(ogGen.bulk_cutoff_soc || 85).toFixed(0)}%</strong>
+            </div>` : `
             <div class="gvis-ds-item">
               <span class="gvis-ds-dot" style="background:#38bdf8"></span>Import: <strong data-gvis="ds-imp">${t.importDaily !== null ? `${t.importDaily.toFixed(1)} kWh` : '—'}</strong>
             </div>
             <div class="gvis-ds-item">
               <span class="gvis-ds-dot" style="background:#22c55e"></span>Export: <strong data-gvis="ds-exp">${t.exportDaily.toFixed(1)} kWh</strong>
-            </div>
+            </div>`}
             <div class="gvis-ds-item">
               <span class="gvis-ds-dot" style="background:#a855f7"></span>Load Pace: <strong data-gvis="ds-load-pace">${this._escHtml(t.loadPaceTxt)}</strong>
               <span class="gvis-ds-delta ${t.loadDeltaCls}" data-gvis="ds-load-delta">${this._escHtml(t.loadDeltaTxt)}</span>
@@ -9114,13 +9151,13 @@ export function registerEnergyCard(shared) {
                 </div>
               </div>
 
-              <div class="gvis-box ${gridBoxCls}" data-gvis="box-grid" data-nav="rates">
+              <div class="gvis-box ${gridBoxCls}" data-gvis="box-grid" data-nav="${ogOn ? 'controls' : 'rates'}">
                 <div class="gvis-box-top">
-                  <span class="gvis-box-title">Home &amp; Grid</span>
+                  <span class="gvis-box-title">${ogOn ? 'Off-Grid Generator' : 'Home &amp; Grid'}</span>
                   <span class="gvis-tag ${gridTagCls}" data-gvis="grid-tag">${this._escHtml(gridTagTxt)}</span>
                 </div>
                 <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
-                <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(t.phaseSub)}</div>
+                <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(ogOn ? ogGenSub : t.phaseSub)}</div>
                 <div class="gvis-box-home-row">
                   <span class="gvis-box-home-val" data-gvis="grid-home-val">Home Load: ${t.demand.totalKw.toFixed(1)} kW</span>
                   <span class="gvis-box-home-pace" data-gvis="grid-home-pace">${this._escHtml(`${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim())}</span>
@@ -9143,10 +9180,15 @@ export function registerEnergyCard(shared) {
             <!-- CENTER 3D ISOMETRIC HOME STAGE (Inner 4:3 .gvis-canvas zooms layers + SVG together) -->
             <div class="gvis-stage" data-gvis="stage">
               <div class="gvis-canvas" data-gvis="canvas">
-              <img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.base)}" alt="GridIQ 3D Home" decoding="async" />
+              ${ogScene === 'boat'
+                ? `<img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.boatBase)}" alt="GridIQ 3D Narrowboat" decoding="async" />`
+                : (ogScene === 'campervan'
+                  ? `<img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.campervanBase)}" alt="GridIQ 3D Campervan" decoding="async" />`
+                  : `<img class="gvis-img-layer" src="${this._escHtml(VISUAL_ASSET_URLS.base)}" alt="GridIQ 3D Home" decoding="async" />
               <img class="gvis-img-layer ${t.hasSolar ? '' : 'off'}" data-gvis="img-solar" src="${this._escHtml(VISUAL_ASSET_URLS.solar)}" alt="" decoding="async" />
               <img class="gvis-img-layer ${t.hasEv ? '' : 'off'}" data-gvis="img-ev" src="${this._escHtml(VISUAL_ASSET_URLS.ev)}" alt="" decoding="async" />
               <img class="gvis-img-layer ${t.hasHp ? '' : 'off'}" data-gvis="img-hp" src="${this._escHtml(VISUAL_ASSET_URLS.hp)}" alt="" decoding="async" />
+              <img class="gvis-img-layer ${ogOn ? '' : 'off'}" data-gvis="img-gen" src="${this._escHtml(VISUAL_ASSET_URLS.homeGen)}" alt="" decoding="async" />`)}
               <div class="gvis-vignette"></div>
 
               <svg class="gvis-svg" viewBox="0 0 1152 864" preserveAspectRatio="xMidYMid meet">
@@ -9177,6 +9219,49 @@ export function registerEnergyCard(shared) {
                   </linearGradient>
                 </defs>
 
+                ${ogScene === 'boat' ? `
+                <!-- BOAT SCENE: Solar -> Inverter -> Cutaway Battery + Stern Generator -> Inverter -->
+                <g data-gvis="svg-solar" style="${t.hasSolar ? '' : 'display:none;'}">
+                  <path d="M 555 372 L 620 350 L 690 382" fill="none" stroke="#f59e0b" stroke-opacity="0.26" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-solar" class="gvis-flow" style="--gvis-dur:${solFlowDur};${t.pvKw > 0.05 ? '' : 'display:none;'}" d="M 555 372 L 620 350 L 690 382" fill="none" stroke="#fbbf24" stroke-width="4.2" stroke-linejoin="round" filter="url(#gvisGlowAmber)"/>
+                  <circle cx="555" cy="372" r="4" fill="#fbbf24" opacity="0.9"/>
+                </g>
+                <g>
+                  <path d="M 656 462 L 692 444 L 692 426" fill="none" stroke="#22c55e" stroke-opacity="0.28" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-batt" class="gvis-flow ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 656 462 L 692 444 L 692 426" fill="none" stroke="#4ade80" stroke-width="4.2" stroke-linejoin="round" filter="url(#gvisGlowGreen)"/>
+                  <polygon points="622,490 656,473 656,450 622,467" fill="rgba(15,23,42,0.58)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+                  <polygon data-gvis="batt-poly-alt" points="623,489 ${(623 + 32 * battF).toFixed(1)},${(489 - 16 * battF).toFixed(1)} ${(623 + 32 * battF).toFixed(1)},${(468 - 16 * battF).toFixed(1)} 623,468" fill="#22c55e" fill-opacity="0.90" filter="url(#gvisGlowGreen)"/>
+                  <g transform="translate(640, 522)">
+                    <rect x="-32" y="-13" width="64" height="26" rx="13" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.6"/>
+                    <text data-gvis="svg-batt-pct" x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="16" font-weight="800">${t.hasSoc ? `${t.soc.toFixed(0)}%` : '—'}</text>
+                  </g>
+                </g>
+                <g data-gvis="gen-feed">
+                  <path d="M 792 362 L 746 392 L 716 406" fill="none" stroke="#f59e0b" stroke-opacity="0.30" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-gen" class="gvis-flow" style="${ogGenRunning ? '' : 'display:none;'}" d="M 792 362 L 746 392 L 716 406" fill="none" stroke="#fb923c" stroke-width="4.4" stroke-linejoin="round" filter="url(#gvisGlowOrange)"/>
+                  <circle cx="792" cy="362" r="5" fill="rgba(15,23,42,0.9)" stroke="${ogGenRunning ? '#fb923c' : '#94a3b8'}" stroke-width="2"/>
+                </g>` : (ogScene === 'campervan' ? `
+                <!-- CAMPERVAN SCENE: Roof Solar -> Side Inverter -> Battery + Rear Generator -> Inverter -->
+                <g data-gvis="svg-solar" style="${t.hasSolar ? '' : 'display:none;'}">
+                  <path d="M 655 288 L 655 398" fill="none" stroke="#f59e0b" stroke-opacity="0.26" stroke-width="3.4" stroke-linecap="round"/>
+                  <path data-gvis="flow-solar" class="gvis-flow" style="--gvis-dur:${solFlowDur};${t.pvKw > 0.05 ? '' : 'display:none;'}" d="M 655 288 L 655 398" fill="none" stroke="#fbbf24" stroke-width="4.2" filter="url(#gvisGlowAmber)"/>
+                  <circle cx="655" cy="288" r="4" fill="#fbbf24" opacity="0.9"/>
+                </g>
+                <g>
+                  <path d="M 648 486 L 648 518" fill="none" stroke="#22c55e" stroke-opacity="0.28" stroke-width="3.4" stroke-linecap="round"/>
+                  <path data-gvis="flow-batt" class="gvis-flow ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 648 486 L 648 518" fill="none" stroke="#4ade80" stroke-width="4.2" filter="url(#gvisGlowGreen)"/>
+                  <polygon points="615,548 672,576 672,542 615,514" fill="rgba(15,23,42,0.52)" stroke="rgba(255,255,255,0.20)" stroke-width="1"/>
+                  <polygon data-gvis="batt-poly-alt" points="616,547 ${(616 + 55 * battF).toFixed(1)},${(547 + 27 * battF).toFixed(1)} ${(616 + 55 * battF).toFixed(1)},${(515 + 27 * battF).toFixed(1)} 616,515" fill="#22c55e" fill-opacity="0.88" filter="url(#gvisGlowGreen)"/>
+                  <g transform="translate(644, 608)">
+                    <rect x="-32" y="-13" width="64" height="26" rx="13" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.6"/>
+                    <text data-gvis="svg-batt-pct" x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="16" font-weight="800">${t.hasSoc ? `${t.soc.toFixed(0)}%` : '—'}</text>
+                  </g>
+                </g>
+                <g data-gvis="gen-feed">
+                  <path d="M 812 528 L 728 478 L 672 452" fill="none" stroke="#f59e0b" stroke-opacity="0.30" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-gen" class="gvis-flow" style="${ogGenRunning ? '' : 'display:none;'}" d="M 812 528 L 728 478 L 672 452" fill="none" stroke="#fb923c" stroke-width="4.4" stroke-linejoin="round" filter="url(#gvisGlowOrange)"/>
+                  <circle cx="812" cy="528" r="5" fill="rgba(15,23,42,0.9)" stroke="${ogGenRunning ? '#fb923c' : '#94a3b8'}" stroke-width="2"/>
+                </g>` : `
                 <!-- Hairline leader pins (On-Hardware Mode only) -->
                 <g data-gvis="pins" style="${isOnHw ? '' : 'display:none;'}" stroke="rgba(148,163,184,0.40)" stroke-width="1.4" stroke-dasharray="3 3">
                   <line data-gvis="pin-load"  style="${t.hasSmartLoads ? '' : 'display:none;'}" x1="215" y1="270" x2="555" y2="480" />
@@ -9252,14 +9337,20 @@ export function registerEnergyCard(shared) {
                   </g>
                 </g>
 
-                <!-- 5. Grid Feed (On-Grid vs Purple Off-Grid Islanded Breaker) -->
+                <!-- 5. Grid Feed (or Off-Grid Home Standby Generator Feed) -->
+                ${ogOn ? `
+                <g data-gvis="gen-feed">
+                  <path d="M 762 630 L 728 608 L 728 556" fill="none" stroke="#f59e0b" stroke-opacity="0.30" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path data-gvis="flow-gen" class="gvis-flow" style="${ogGenRunning ? '' : 'display:none;'}" d="M 762 630 L 728 608 L 728 556" fill="none" stroke="#fb923c" stroke-width="4.4" stroke-linejoin="round" filter="url(#gvisGlowOrange)"/>
+                  <circle cx="762" cy="630" r="5.5" fill="rgba(15,23,42,0.9)" stroke="${ogGenRunning ? '#fb923c' : '#94a3b8'}" stroke-width="2"/>
+                </g>` : `
                 <g data-gvis="grid-normal" style="${t.isOffGrid ? 'display:none;' : ''}">
                   <path data-gvis="flow-grid-base" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-opacity="0.26" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
                   <path data-gvis="flow-grid" class="gvis-flow ${t.isExporting ? '' : 'rev'}" style="${Math.abs(t.gridKw) >= 0.03 ? '' : 'display:none;'}" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-width="4.4" stroke-linejoin="round" filter="${gridFilter}"/>
                   <circle data-gvis="grid-dot" cx="878" cy="650" r="6" fill="rgba(15,23,42,0.9)" stroke="${gridColor}" stroke-width="2"/>
                   <text data-gvis="grid-lbl" style="${isOnHw ? 'display:none;' : ''}" x="876" y="678" text-anchor="middle" fill="#cbd5e1" font-size="15" font-weight="800">GRID</text>
-                </g>
-                <g data-gvis="grid-island" style="${t.isOffGrid ? '' : 'display:none;'}">
+                </g>`}
+                <g data-gvis="grid-island" style="${(!ogOn && t.isOffGrid) ? '' : 'display:none;'}">
                   <path d="M 728 556 L 728 574 L 782 601" fill="none" stroke="#a855f7" stroke-width="3.2" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
                   <path d="M 822 622 L 874 648" fill="none" stroke="#64748b" stroke-width="2.6" stroke-dasharray="5 5" stroke-linecap="round"/>
                   <line x1="782" y1="601" x2="814" y2="594" stroke="#c084fc" stroke-width="3.6" stroke-linecap="round" filter="url(#gvisGlowPurple)"/>
@@ -9278,7 +9369,7 @@ export function registerEnergyCard(shared) {
                     <rect x="-58" y="-12" width="116" height="24" rx="12" fill="rgba(41, 24, 6, 0.94)" stroke="#f59e0b" stroke-width="1.5"/>
                     <text data-gvis="pa-shield-txt" x="0" y="4.5" text-anchor="middle" fill="#fef08a" font-size="13" font-weight="800">PA TIER ${t.paTier} ACTIVE</text>
                   </g>
-                </g>
+                </g>`)}
               </svg>
 
               <!-- On-Hardware Floating Nodes (Power Flow Card Plus style — Tier 1.5 cleanly at top-left!) -->
@@ -9307,8 +9398,8 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-hn-sub" data-gvis="n-hp-sub">${this._escHtml(t.hpShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-hp-det">${this._escHtml(t.hpDetail)}</span>
                 </div>
-                <div class="gvis-node ${nGridCls}" data-gvis="node-grid" data-nav="rates" style="left:81%;top:81%;">
-                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-grid-dot" style="background:${nGridDotCol}"></span>GRID</span>
+                <div class="gvis-node ${nGridCls}" data-gvis="node-grid" data-nav="${ogOn ? 'controls' : 'rates'}" style="left:81%;top:81%;">
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-grid-dot" style="background:${nGridDotCol}"></span>${ogOn ? 'GENERATOR' : 'GRID'}</span>
                   <span class="gvis-hn-val" data-gvis="n-grid-val">${this._escHtml(gridShortVal)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-grid-sub">${this._escHtml(gridShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-grid-det">${this._escHtml(t.phaseSub)}</span>
@@ -9358,6 +9449,15 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-sub" data-gvis="load-sub">${this._escHtml(t.slDetail)}</div>
               </div>
 
+              ${ogOn ? `
+              <div class="gvis-box ac-solar" data-gvis="box-savings" data-nav="agenda">
+                <div class="gvis-box-top">
+                  <span class="gvis-box-title">Generator Schedule</span>
+                  <span class="gvis-tag ${ogGen.in_favourable_hours === false ? 'purple' : 'green'}" data-gvis="sav-lbl">${ogGen.in_favourable_hours === false ? 'QUIET' : 'FAVOURABLE'}</span>
+                </div>
+                <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(ogGen.next_run_time || 'Solar Covers')}</div>
+                <div class="gvis-box-sub" data-gvis="sav-sub">Today: ${Number(ogGen.today_runtime_min || 0).toFixed(0)}m (${Number(ogGen.today_starts || 0)} starts) · Bulk ${Number(ogGen.bulk_cutoff_soc || 85).toFixed(0)}%</div>
+              </div>` : `
               <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="rates" title="${this._escHtml(t.savTip)}">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Verified Savings</span>
@@ -9365,7 +9465,7 @@ export function registerEnergyCard(shared) {
                 </div>
                 <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(t.savMain)}</div>
                 <div class="gvis-box-sub" data-gvis="sav-sub">${this._escHtml(t.savSub)}</div>
-              </div>
+              </div>`}
             </div>
           </div>
 
@@ -11322,17 +11422,39 @@ export function registerEnergyCard(shared) {
             ${this._renderAdapterLogDrawer(null)}
           `;
 
+          const _ogCtrl = this._getOffGridMeta();
+          const _ogG = _ogCtrl.gen || {};
+          const offGridAccHtml = _ogCtrl.enabled
+            ? wrapAcc(
+                'offgrid_gen',
+                'Off-Grid Generator Control &amp; Guardrails',
+                `${_ogG.status || 'Standby'} · Bulk ${Number(_ogG.bulk_cutoff_soc || 85).toFixed(0)}%`,
+                Boolean(cs.offgrid_gen || _ogG.short_cycle_risk || _ogG.fault_active),
+                `
+                  ${_ogG.short_cycle_risk && _ogG.short_cycle_warning ? `<div class="alert alert-amber" style="margin-bottom:10px;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Short-Cycle Advisory</div><div class="alert-sub">${this._escHtml(_ogG.short_cycle_warning)}</div></div></div>` : ''}
+                  ${_ogG.fault_active ? `<div class="alert alert-red" style="margin-bottom:10px;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Generator Start Fault</div><div class="alert-sub">${this._escHtml(_ogG.fault_reason || 'Start watchdog triggered.')}</div></div></div>` : ''}
+                  <div class="stats-grid" style="margin-bottom:8px;">
+                    <div class="stat-tile"><div class="stat-label">GENERATOR STATUS</div><div class="stat-val ${_ogG.fault_active ? 'red' : (_ogG.running ? 'amber' : 'cyan')}">${this._escHtml(_ogG.status || 'Standby')}</div><div class="stat-sub">Rated: <strong>${Number(_ogG.rated_kw || 5).toFixed(1)} kW</strong> · Today: <strong>${Number(_ogG.today_runtime_min || 0).toFixed(0)} min</strong></div></div>
+                    <div class="stat-tile"><div class="stat-label">AUTO BULK CUTOFF</div><div class="stat-val green">${Number(_ogG.bulk_cutoff_soc || 85).toFixed(0)}%</div><div class="stat-sub">${this._escHtml(_ogG.bulk_cutoff_reason || 'Taper + Solar')}</div></div>
+                    <div class="stat-tile"><div class="stat-label">FAVOURABLE HOURS</div><div class="stat-val cyan" style="font-size:15px;">Wkday ${this._escHtml(_ogG.weekday_window || '08:00–20:00')}</div><div class="stat-sub">Wkend: <strong>${this._escHtml(_ogG.weekend_window || '09:00–20:00')}</strong></div></div>
+                    <div class="stat-tile"><div class="stat-label">ENGINE PROTECTION</div><div class="stat-val amber" style="font-size:15px;">Min ${Number(_ogG.effective_min_runtime_min || 45)}m · Cool ${Number(_ogG.min_cooldown_min || 30)}m</div><div class="stat-sub">Quiet override: <strong>${Number(_ogG.quiet_emergency_soc || 0) > 0 ? `${Number(_ogG.quiet_emergency_soc).toFixed(0)}%` : 'Off (GX Failsafe)'}</strong></div></div>
+                  </div>
+                `,
+                _ogG.fault_active ? 'warn' : (_ogG.running ? 'ok' : '')
+              )
+            : '';
           const _cmMeta = this._getCommissioningSummaryMeta();
           const commOpen = Boolean(cs.commissioning || _cmMeta.isLiveSess || this._commShadowUnlockAsk);
           return [
             wrapAcc('dispatch', 'Dispatch &amp; Strategy Controls', dispatchSummary, Boolean(cs.dispatch), dispatchBody, dispatchPillCls),
+            offGridAccHtml,
             wrapAcc('commissioning', 'Hardware Commissioning &amp; Scorecard', _cmMeta.pillTxt, commOpen, this._renderCommissioningBody(), _cmMeta.pillCls),
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
             wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
             wrapAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
             wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
             showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
-            wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
+            _ogCtrl.enabled ? '' : wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
             wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, (hasAcConflict || hasDiagWarn) ? 'warn' : 'ok'),
           ].join('');
         })()}
@@ -11342,9 +11464,11 @@ export function registerEnergyCard(shared) {
     _ensureShell(forceShell = false) {
       const title = this._config.title || 'GridIQ';
       const solcastEnabled = this._isSolcastEnabled();
+      const offGridEnabled = this._getOffGridMeta().enabled;
       if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
+      if (offGridEnabled && this._activeTab === 'rates') this._activeTab = 'live';
 
-      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}`;
+      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${offGridEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}`;
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
@@ -11356,7 +11480,7 @@ export function registerEnergyCard(shared) {
                 <div class="tabs">
                   <button class="tab-btn" data-tab="live">Live</button>
                   <button class="tab-btn" data-tab="agenda">Agenda</button>
-                  <button class="tab-btn" data-tab="rates">Rates</button>
+                  ${offGridEnabled ? '' : '<button class="tab-btn" data-tab="rates">Rates</button>'}
                   ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
                   <button class="tab-btn" data-tab="controls">Controls</button>
                 </div>

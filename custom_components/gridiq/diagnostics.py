@@ -812,6 +812,8 @@ def build_diagnostics_bundle(
             ),
             "pv_coupling": str((coordinator.config or {}).get("pv_coupling", "ac_coupled")),
             "smart_loads_enabled": bool(getattr(coordinator, "smart_loads_enabled", False)),
+            "offgrid_mode": bool(getattr(coordinator, "is_offgrid_mode", False)),
+            "offgrid_visual_scene": str(getattr(coordinator, "offgrid_visual_scene", "home")),
         },
         "live_entities": _snapshot_configured_entities(hass, coordinator),
         "coordinator_snapshot": {

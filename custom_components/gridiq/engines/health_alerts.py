@@ -170,6 +170,26 @@ def _check_inverter_offline(
     }
 
 
+def _check_generator_start_fault(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+) -> dict[str, Any] | None:
+    """Surface Off-Grid 3-minute generator failed-start watchdog fault as a push alert."""
+    if not getattr(coordinator, "is_offgrid_mode", False):
+        return None
+    og = coordinator.storage.data.get("offgrid_gen_state") or {}
+    if not og.get("fault_active"):
+        return None
+    detail = str(og.get("fault_reason") or "Generator failed to produce power after start command — check fuel or breaker.")
+    return {
+        "episode_id": f"gen_start_fault:{now.strftime('%Y-%m-%d')}",
+        "fingerprint": f"gen_start_fault:{now.strftime('%Y-%m-%d')}",
+        "critical": True,
+        "title": "Generator Failed to Start",
+        "detail": detail,
+    }
+
+
 def _check_overnight_miss(
     coordinator: GridIQCoordinator,
     state: dict[str, Any],
@@ -178,7 +198,7 @@ def _check_overnight_miss(
     inverter_offline: bool,
 ) -> dict[str, Any] | None:
     """Check after off-peak closes if battery missed overnight target by > threshold."""
-    if inverter_offline:
+    if inverter_offline or getattr(coordinator, "is_offgrid_mode", False):
         return None
     if get_shadow_mode_status(coordinator)["active"]:
         return None
@@ -413,6 +433,10 @@ async def async_evaluate_health_alerts(
     )
     if f_pv:
         current_faults[f_pv["episode_id"]] = f_pv
+
+    f_gen = _check_generator_start_fault(coordinator, now_local)
+    if f_gen:
+        current_faults[f_gen["episode_id"]] = f_gen
 
     for f_cf in _check_external_conflicts(coordinator, now_local):
         current_faults[f_cf["episode_id"]] = f_cf

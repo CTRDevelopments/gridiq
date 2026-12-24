@@ -2251,18 +2251,36 @@ async def async_run_simulation(
     base_slot_hrs = active_slot_min / 60.0
     slots_per_hr = 60 // active_slot_min
 
+    is_offgrid_mode = bool(getattr(coordinator, "is_offgrid_mode", False))
     resolved_map: dict[str, ResolvedTariffRates] = {}
-    for pid in pairing_ids:
-        resolved_map[pid] = resolve_pairing_rates(
+    if is_offgrid_mode:
+        from .offgrid_generator import (
+            build_offgrid_rate_spec,
+            compute_auto_bulk_cutoff_soc,
+            get_generator_rated_kw,
+        )
+
+        og_rates = build_offgrid_rate_spec(
             coordinator,
-            pid,
             start_sim_dt,
-            region=region,
-            enable_agile_forecast=enable_agile_forecast,
-            is_active_pairing=(pid == active_pairing_id),
             num_slots=num_slots,
             slot_minutes=active_slot_min,
         )
+        active_pairing_id = og_rates.pairing_id
+        pairing_ids = [og_rates.pairing_id]
+        resolved_map[active_pairing_id] = og_rates
+    else:
+        for pid in pairing_ids:
+            resolved_map[pid] = resolve_pairing_rates(
+                coordinator,
+                pid,
+                start_sim_dt,
+                region=region,
+                enable_agile_forecast=enable_agile_forecast,
+                is_active_pairing=(pid == active_pairing_id),
+                num_slots=num_slots,
+                slot_minutes=active_slot_min,
+            )
 
     if test_override_active:
         preset_map = dict(SPIKE_REPLAY_EXPORT_PRESET) if test_spike_preset else {}
@@ -2371,7 +2389,12 @@ async def async_run_simulation(
         min(100.0, raw_max_grid_soc),
     )
     charge_only_mode = bool(getattr(coordinator, "is_charge_only_mode", False))
-    if charge_only_mode or (plan_ov and plan_ov.get("block_export")):
+    if is_offgrid_mode:
+        max_export_kw = 0.0
+        _og_bulk = compute_auto_bulk_cutoff_soc(coordinator, now=now)
+        max_grid_soc = max(min(100.0, floor_pct + 5.0), min(max_grid_soc, float(_og_bulk["bulk_cutoff_soc"])))
+        max_charge_kw = min(max_charge_kw, get_generator_rated_kw(coordinator))
+    elif charge_only_mode or (plan_ov and plan_ov.get("block_export")):
         max_export_kw = 0.0
     max_grid_charge_kwh = (max_grid_soc / 100.0) * battery_cap_kwh
 

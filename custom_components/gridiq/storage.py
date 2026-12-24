@@ -169,6 +169,19 @@ def _default_data() -> dict[str, Any]:
             "last_import_kw": 0.0,
             "daily_peaks_kw": {},
         },
+        # Off-Grid Solar + Generator runtime, ownership & watchdog fault state (Phase A)
+        "offgrid_gen_state": {
+            "gridiq_started": False,
+            "started_at_iso": None,
+            "stopped_at_iso": None,
+            "fault_active": False,
+            "fault_reason": "",
+            "fault_lockout_until_iso": None,
+            "today_date": "",
+            "today_runtime_min": 0.0,
+            "today_starts": 0,
+            "last_sample_iso": None,
+        },
         # Cached async solar forecast data (e.g. HA Core forecast_solar.get_forecast)
         "solar_forecast_cache": {},
         # Persisted 2-Minute Hardware Commissioning Scorecards (inverter & ev_charger)
@@ -287,6 +300,19 @@ class GridIQStorage:
                 "last_sample_iso": None,
                 "last_import_kw": 0.0,
                 "daily_peaks_kw": {},
+            }
+        if not isinstance(defaults.get("offgrid_gen_state"), dict):
+            defaults["offgrid_gen_state"] = {
+                "gridiq_started": False,
+                "started_at_iso": None,
+                "stopped_at_iso": None,
+                "fault_active": False,
+                "fault_reason": "",
+                "fault_lockout_until_iso": None,
+                "today_date": "",
+                "today_runtime_min": 0.0,
+                "today_starts": 0,
+                "last_sample_iso": None,
             }
         if not isinstance(defaults.get("solar_forecast_cache"), dict):
             defaults["solar_forecast_cache"] = {}

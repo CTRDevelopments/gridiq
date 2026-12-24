@@ -232,7 +232,22 @@
           "solar_forecast_backend": "Solar Forecast Provider (Solcast Recommended)",
           "solar_forecast_entities": "Solar Forecast Entity(s) — Multi-Plane Sum (Open-Meteo / Generic / Legacy)",
           "forecast_solar_entry_ids": "Forecast.Solar Integration Entry(s) (HA 2026.9+)",
-          "forecast_solar_shift_back_1h": "Forecast.Solar Compatibility: Shift Timestamps Back 1 Hour"
+          "forecast_solar_shift_back_1h": "Forecast.Solar Compatibility: Shift Timestamps Back 1 Hour",
+          "offgrid_visual_scene": "Off-Grid Live View Scene",
+          "gen_control_method": "Generator Start / Stop Control",
+          "gen_start_switch": "Generator Manual Start Switch (Optional for Modbus / Monitor-Only)",
+          "gen_power_entity": "Generator AC Power Sensor (Optional — falls back to AC-In)",
+          "gen_rated_kw": "Generator Rated Output (kW)",
+          "gen_fuel_cost_per_kwh": "Estimated Generator Fuel Cost (per kWh)",
+          "gen_fav_weekday_start": "Weekday Favourable Hours — Start (HH:MM)",
+          "gen_fav_weekday_end": "Weekday Favourable Hours — End (HH:MM)",
+          "gen_fav_weekend_start": "Weekend Favourable Hours — Start (HH:MM)",
+          "gen_fav_weekend_end": "Weekend Favourable Hours — End (HH:MM)",
+          "gen_bulk_cutoff_mode": "Generator Bulk Cutoff Mode",
+          "gen_bulk_max_soc": "Max Generator Bulk SoC Ceiling (%)",
+          "gen_min_runtime_min": "Minimum Generator Run Time (min)",
+          "gen_min_cooldown_min": "Minimum Off Cooldown Between Starts (min)",
+          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -271,7 +286,15 @@
           "solar_forecast_backend": "Solcast is strongly recommended for P10/P50/P90 confidence bands, satellite cloud tracking, and 2-way shading sync. Open-Meteo (free, 15-min), Forecast.Solar (HA built-in), and Generic sensors omit P10/P90 bands & API write-back; GridIQ local 24h damping remains active and PV-drop alerts tighten to ≥55%.",
           "solar_forecast_entities": "Pick one or more forecast sensors (e.g. East + West roof strings) — GridIQ automatically sums them and infers 15m/30m/60m intervals from wh_period or watts attributes.",
           "forecast_solar_entry_ids": "Select your configured Forecast.Solar plane entries (used via the HA 2026.9+ forecast_solar.get_forecast action).",
-          "forecast_solar_shift_back_1h": "Enable only if your HA build's Forecast.Solar timestamps appear shifted +1 hour forward relative to solar noon (period-end vs period-start)."
+          "forecast_solar_shift_back_1h": "Enable only if your HA build's Forecast.Solar timestamps appear shifted +1 hour forward relative to solar noon (period-end vs period-start).",
+          "offgrid_visual_scene": "Choose the 3D scene shown on the Live tab: Off-Grid Home (with standby generator), Narrowboat, or Campervan.",
+          "gen_control_method": "Choose Victron GX Manual Start switch, Victron Modbus Register 3500, any generic HA switch, or Monitor Only. GridIQ never touches ESS grid setpoint registers in Off-Grid mode.",
+          "gen_start_switch": "Auto-detected for Victron GX / MQTT. GridIQ only turns off runs it started — manual or Cerbo GX runs are never interrupted.",
+          "gen_power_entity": "Used for live generator wattage and the 3-minute failed-start watchdog (locks out retries for 60 min if output stays below 0.3 kW).",
+          "gen_rated_kw": "Continuous rated generator power. Used to estimate charge duration, detect light-load taper, and enforce PhaseAssist overload protection while running.",
+          "gen_fuel_cost_per_kwh": "Estimated fuel cost per kWh generated (used by the 48h planner to avoid burning fuel when solar covers upcoming load).",
+          "gen_bulk_cutoff_mode": "Auto uses your learned battery charge-taper curve plus tomorrow's solar forecast to stop before slow absorption wastes fuel.",
+          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups."
         }
       },
       "offpeak_periods": {
@@ -624,7 +647,22 @@
           "solar_forecast_backend": "Solar Forecast Provider (Solcast Recommended)",
           "solar_forecast_entities": "Solar Forecast Entity(s) — Multi-Plane Sum (Open-Meteo / Generic / Legacy)",
           "forecast_solar_entry_ids": "Forecast.Solar Integration Entry(s) (HA 2026.9+)",
-          "forecast_solar_shift_back_1h": "Forecast.Solar Compatibility: Shift Timestamps Back 1 Hour"
+          "forecast_solar_shift_back_1h": "Forecast.Solar Compatibility: Shift Timestamps Back 1 Hour",
+          "offgrid_visual_scene": "Off-Grid Live View Scene",
+          "gen_control_method": "Generator Start / Stop Control",
+          "gen_start_switch": "Generator Manual Start Switch (Optional for Modbus / Monitor-Only)",
+          "gen_power_entity": "Generator AC Power Sensor (Optional — falls back to AC-In)",
+          "gen_rated_kw": "Generator Rated Output (kW)",
+          "gen_fuel_cost_per_kwh": "Estimated Generator Fuel Cost (per kWh)",
+          "gen_fav_weekday_start": "Weekday Favourable Hours — Start (HH:MM)",
+          "gen_fav_weekday_end": "Weekday Favourable Hours — End (HH:MM)",
+          "gen_fav_weekend_start": "Weekend Favourable Hours — Start (HH:MM)",
+          "gen_fav_weekend_end": "Weekend Favourable Hours — End (HH:MM)",
+          "gen_bulk_cutoff_mode": "Generator Bulk Cutoff Mode",
+          "gen_bulk_max_soc": "Max Generator Bulk SoC Ceiling (%)",
+          "gen_min_runtime_min": "Minimum Generator Run Time (min)",
+          "gen_min_cooldown_min": "Minimum Off Cooldown Between Starts (min)",
+          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -663,7 +701,15 @@
           "solar_forecast_backend": "Solcast is strongly recommended for P10/P50/P90 confidence bands, satellite cloud tracking, and 2-way shading sync. Open-Meteo (free, 15-min), Forecast.Solar (HA built-in), and Generic sensors omit P10/P90 bands & API write-back; GridIQ local 24h damping remains active and PV-drop alerts tighten to ≥55%.",
           "solar_forecast_entities": "Pick one or more forecast sensors (e.g. East + West roof strings) — GridIQ automatically sums them and infers 15m/30m/60m intervals from wh_period or watts attributes.",
           "forecast_solar_entry_ids": "Select your configured Forecast.Solar plane entries (used via the HA 2026.9+ forecast_solar.get_forecast action).",
-          "forecast_solar_shift_back_1h": "Enable only if your HA build's Forecast.Solar timestamps appear shifted +1 hour forward relative to solar noon (period-end vs period-start)."
+          "forecast_solar_shift_back_1h": "Enable only if your HA build's Forecast.Solar timestamps appear shifted +1 hour forward relative to solar noon (period-end vs period-start).",
+          "offgrid_visual_scene": "Choose the 3D scene shown on the Live tab: Off-Grid Home (with standby generator), Narrowboat, or Campervan.",
+          "gen_control_method": "Choose Victron GX Manual Start switch, Victron Modbus Register 3500, any generic HA switch, or Monitor Only. GridIQ never touches ESS grid setpoint registers in Off-Grid mode.",
+          "gen_start_switch": "Auto-detected for Victron GX / MQTT. GridIQ only turns off runs it started — manual or Cerbo GX runs are never interrupted.",
+          "gen_power_entity": "Used for live generator wattage and the 3-minute failed-start watchdog (locks out retries for 60 min if output stays below 0.3 kW).",
+          "gen_rated_kw": "Continuous rated generator power. Used to estimate charge duration, detect light-load taper, and enforce PhaseAssist overload protection while running.",
+          "gen_fuel_cost_per_kwh": "Estimated fuel cost per kWh generated (used by the 48h planner to avoid burning fuel when solar covers upcoming load).",
+          "gen_bulk_cutoff_mode": "Auto uses your learned battery charge-taper curve plus tomorrow's solar forecast to stop before slow absorption wastes fuel.",
+          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups."
         }
       },
       "offpeak_periods": {

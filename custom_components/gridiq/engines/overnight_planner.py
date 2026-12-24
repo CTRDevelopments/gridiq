@@ -80,6 +80,20 @@ async def async_calculate_target(coordinator: GridIQCoordinator) -> None:
     )
     solar_balanced_recently = _is_solar_balanced_recently(coordinator, now)
 
+    if getattr(coordinator, "is_offgrid_mode", False):
+        from .offgrid_generator import compute_auto_bulk_cutoff_soc
+
+        bulk = compute_auto_bulk_cutoff_soc(coordinator, now=now)
+        tgt_soc = round(float(bulk["bulk_cutoff_soc"]), 1)
+        coordinator.data["overnight_target_soc"] = tgt_soc
+        coordinator.data["overnight_target_attrs"] = {
+            "target_soc": tgt_soc,
+            "reason": bulk["reason"],
+            "offgrid_mode": True,
+            "taper_knee_soc": bulk["taper_knee_soc"],
+            "solar_headroom_soc": bulk["solar_headroom_soc"],
+        }
+        return
     active_pairing_id, _ = _resolve_active_and_compare_pairings(coordinator)
     region = str(cfg.get(CONF_TARIFF_REGION) or DEFAULT_TARIFF_REGION)
     enable_agile_forecast = bool(

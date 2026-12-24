@@ -37,6 +37,7 @@ class GridIQSensorDescription(SensorEntityDescription):
     requires_solcast: bool = False
     requires_smart_loads: bool = False
     requires_ev: bool = False
+    requires_offgrid: bool = False
 
 
 SENSORS: tuple[GridIQSensorDescription, ...] = (
@@ -224,6 +225,14 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         icon="mdi:shield-lightning-bolt",
         value_key="phase_assist_status",
         attrs_key="phase_assist_attrs",
+    ),
+    GridIQSensorDescription(
+        key="generator_status",
+        name="Off-Grid Generator Status",
+        icon="mdi:engine",
+        value_key="generator_status",
+        attrs_key="generator_attrs",
+        requires_offgrid=True,
     ),
     GridIQSensorDescription(
         key="smart_loads_status",
@@ -447,6 +456,7 @@ def active_sensor_descriptions(
         and (not desc.requires_solcast or coordinator.solcast_enabled)
         and (not desc.requires_smart_loads or coordinator.smart_loads_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_offgrid or coordinator.is_offgrid_mode)
     )
 
 
