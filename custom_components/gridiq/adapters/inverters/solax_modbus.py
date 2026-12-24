@@ -8,13 +8,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
-    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
-    CONF_BATTERY_TEMP,
-    CONF_BATTERY_VOLTAGE_ENTITY,
-    CONF_BMS_CHARGE_LIMIT_ENTITY,
-    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_GRID_POWER,
@@ -31,10 +26,7 @@ from ...const import (
     CONF_PHASE_MODE,
     CONF_PV_DAILY,
     CONF_PV_POWER,
-    CONF_SOLAX_BATTERY_HEATING_ENTITY,
     CONF_SOLAX_CONTROL_METHOD,
-    CONF_SOLAX_HEATING_END1_ENTITY,
-    CONF_SOLAX_HEATING_START1_ENTITY,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
     CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
@@ -46,10 +38,7 @@ from ...const import (
     CONF_WORK_MODE_ENTITY,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
-    INVERTER_BACKEND_GROWATT,
-    INVERTER_BACKEND_SOFAR,
     INVERTER_BACKEND_SOLAX_MODBUS,
-    INVERTER_BACKEND_SOLIS,
     PHASE_THREE,
     SOLAX_CTRL_AUTO,
     SOLAX_CTRL_MODE1,
@@ -185,8 +174,6 @@ def resolve_effective_export_kw(intent: InverterIntent) -> float:
     """Resolve positive export power (kW) for Mode 1 / Passive."""
     if intent.target_power_kw is not None and intent.target_power_kw > 0.0:
         return abs(float(intent.target_power_kw))
-    if intent.max_export_rate_kw is not None and intent.max_export_rate_kw > 0.0:
-        return abs(float(intent.max_export_rate_kw))
     return float(DEFAULT_MAX_EXPORT_RATE_KW)
 
 
@@ -194,7 +181,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for wills106/homeassistant-solax-modbus (SolaX, Solis, Growatt, Sofar)."""
 
     adapter_id = INVERTER_BACKEND_SOLAX_MODBUS
-    display_name = "SolaX — Local Modbus (Auto-Detected)"
+    display_name = "SolaX Modbus (SolaX, Solis, Growatt, Sofar)"
     platforms = _SOLAX_PLATFORMS
 
     capabilities = InverterCapabilities(
@@ -207,59 +194,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         supports_split_grid_sensors=False,
         requires_keepalive_refresh=True,
         min_soc_step_pct=1,
-        supports_battery_preheat=False,
     )
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._orig_heat_state: dict[str, str] = {}
-
-    @staticmethod
-    def _solax_family_brand_hint(hass: HomeAssistant, platforms: tuple[str, ...]) -> str:
-        """Inspect entity IDs on solax_modbus / solis_modbus to distinguish SolaX, Solis, Growatt & Sofar."""
-        cands = collect_platform_candidates(hass, platforms)
-        if not cands:
-            return ""
-        blob = " ".join(str(c.get("blob") or c.get("entity_id") or "").lower() for c in cands)
-        if any(c.get("platform") == "solis_modbus" for c in cands) or "solis" in blob:
-            return "solis"
-        if any(c.get("platform") in ("growatt_local", "growatt_modbus") for c in cands) or "growatt" in blob:
-            return "growatt"
-        if "sofar" in blob or "passive_desired_grid_power" in blob:
-            return "sofar"
-        return "solax"
-
-    def is_available(self, hass: HomeAssistant) -> bool:
-        """Return True for genuine SolaX (or unlabelled solax_modbus) installs; yield to Solis/Growatt/Sofar."""
-        if not super().is_available(hass):
-            return False
-        hint = self._solax_family_brand_hint(hass, self.platforms)
-        return hint in ("", "solax")
-
-    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
-        """Advertise native battery preheating ONLY when a SolaX battery_heating entity is mapped."""
-        base = super().effective_capabilities(config)
-        has_heat = bool(config.get(CONF_SOLAX_BATTERY_HEATING_ENTITY))
-        if has_heat == base.supports_battery_preheat:
-            return base
-        return InverterCapabilities(
-            supports_direct_export_kw=base.supports_direct_export_kw,
-            supports_direct_charge_kw=base.supports_direct_charge_kw,
-            supports_hold_mode=base.supports_hold_mode,
-            supports_min_soc_write=base.supports_min_soc_write,
-            supports_island_mode=base.supports_island_mode,
-            supports_three_phase=base.supports_three_phase,
-            supports_split_grid_sensors=base.supports_split_grid_sensors,
-            requires_keepalive_refresh=base.requires_keepalive_refresh,
-            grid_setpoint_includes_house_load=base.grid_setpoint_includes_house_load,
-            supports_idle_anti_import_buffer=base.supports_idle_anti_import_buffer,
-            min_soc_step_pct=base.min_soc_step_pct,
-            max_writable_reserve_soc=base.max_writable_reserve_soc,
-            supports_pv_curtailment=bool(config.get(CONF_EXPORT_LIMIT_ENTITY)),
-            supports_battery_temp=base.supports_battery_temp,
-            supports_bms_power_limits=base.supports_bms_power_limits,
-            supports_battery_preheat=has_heat,
-        )
 
     def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
         """Return SolaX Modbus telemetry and control configuration keys."""
@@ -268,10 +203,6 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
             CONF_INVERT_BATTERY_POWER,
-            CONF_BATTERY_TEMP,
-            CONF_BATTERY_VOLTAGE_ENTITY,
-            CONF_BMS_CHARGE_LIMIT_ENTITY,
-            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -305,9 +236,6 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 CONF_MIN_SOC_ENTITY,
                 CONF_CHARGE_POWER_LIMIT_ENTITY,
                 CONF_DISCHARGE_POWER_LIMIT_ENTITY,
-                CONF_SOLAX_BATTERY_HEATING_ENTITY,
-                CONF_SOLAX_HEATING_START1_ENTITY,
-                CONF_SOLAX_HEATING_END1_ENTITY,
             )
         )
         return tuple(keys)
@@ -341,7 +269,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
         """Auto-discover solax_modbus telemetry, Mode 1 RAM controls, Sofar Passive, and Work Mode."""
-        candidates = collect_platform_candidates(hass, self.platforms)
+        candidates = collect_platform_candidates(hass, _SOLAX_PLATFORMS)
         if not candidates:
             return {}
 
@@ -403,76 +331,6 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         if batt_pwr_eid:
             discovered[CONF_BATTERY_POWER] = batt_pwr_eid
             discovered[CONF_INVERT_BATTERY_POWER] = False
-
-        batt_temp_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "cell_temp_min",
-                "min_cell_temp",
-                "minimum_cell_temperature",
-                "battery_temperature",
-                "bms_temperature",
-                "battery_temp",
-            ),
-            prefer=("cell_temp_min", "min_cell", "battery_temperature", "bms_temperature"),
-            exclude=(
-                "max_cell",
-                "maximum",
-                "cell_id",
-                "inverter",
-                "radiator",
-                "ambient",
-                "inner",
-                *_EV_EXCLUDE,
-            ),
-            device_classes=("temperature",),
-        )
-        if batt_temp_eid:
-            discovered[CONF_BATTERY_TEMP] = batt_temp_eid
-
-        batt_volt_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=("battery_voltage", "bms_voltage"),
-            prefer=("battery_voltage", "bms_voltage"),
-            exclude=("cell", "max", "min", "limit", "charge", "discharge", "pv", *_EV_EXCLUDE),
-            device_classes=("voltage",),
-        )
-        if batt_volt_eid:
-            discovered[CONF_BATTERY_VOLTAGE_ENTITY] = batt_volt_eid
-
-        bms_ccl_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "bms_charge_max_current",
-                "bms_max_charge_current",
-                "battery_charge_max_current",
-                "max_charge_current",
-            ),
-            prefer=("bms_charge_max_current", "bms_max_charge_current"),
-            exclude=("discharge", "grid", *_EV_EXCLUDE),
-            device_classes=("current", "power"),
-        )
-        if bms_ccl_eid:
-            discovered[CONF_BMS_CHARGE_LIMIT_ENTITY] = bms_ccl_eid
-
-        bms_dcl_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "bms_discharge_max_current",
-                "bms_max_discharge_current",
-                "battery_discharge_max_current",
-                "max_discharge_current",
-            ),
-            prefer=("bms_discharge_max_current", "bms_max_discharge_current"),
-            exclude=("grid", *_EV_EXCLUDE),
-            device_classes=("current", "power"),
-        )
-        if bms_dcl_eid:
-            discovered[CONF_BMS_DISCHARGE_LIMIT_ENTITY] = bms_dcl_eid
 
         # 2. Solar PV Live Power (W) and Daily PV Energy (kWh)
         pv_pwr_eid = match_best_entity(
@@ -827,47 +685,6 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         if dis_lim_eid:
             discovered[CONF_DISCHARGE_POWER_LIMIT_ENTITY] = dis_lim_eid
 
-        # 5D. Native SolaX T-BAT / T30 Heated Pack Controls (optional — Gen4+ heated batteries only)
-        heat_eid = match_best_entity(
-            candidates,
-            domain=("select", "switch"),
-            include_any=("battery_heating",),
-            prefer=("battery_heating",),
-            exclude=("start", "end", "time", "period", "power", "status", "temp", *_EV_EXCLUDE),
-        )
-        if heat_eid:
-            discovered[CONF_SOLAX_BATTERY_HEATING_ENTITY] = heat_eid
-
-        heat_s1_eid = match_best_entity(
-            candidates,
-            domain=("time", "select"),
-            include_any=(
-                "battery_heating_start_time_1",
-                "battery_heating_period_1_start",
-                "battery_heating_start_1",
-                "battery_heating_start1",
-            ),
-            prefer=("battery_heating_start_time_1", "battery_heating_period_1_start"),
-            exclude=("end_time", "end_1", "end1", "time_2", "period_2", "start_2", "start2", *_EV_EXCLUDE),
-        )
-        if heat_s1_eid:
-            discovered[CONF_SOLAX_HEATING_START1_ENTITY] = heat_s1_eid
-
-        heat_e1_eid = match_best_entity(
-            candidates,
-            domain=("time", "select"),
-            include_any=(
-                "battery_heating_end_time_1",
-                "battery_heating_period_1_end",
-                "battery_heating_end_1",
-                "battery_heating_end1",
-            ),
-            prefer=("battery_heating_end_time_1", "battery_heating_period_1_end"),
-            exclude=("start_time", "start_1", "start1", "time_2", "period_2", "end_2", "end2", *_EV_EXCLUDE),
-        )
-        if heat_e1_eid:
-            discovered[CONF_SOLAX_HEATING_END1_ENTITY] = heat_e1_eid
-
         discovered[CONF_SOLAX_CONTROL_METHOD] = SOLAX_CTRL_AUTO
         return discovered
 
@@ -1209,169 +1026,6 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             details={"control_method": SOLAX_CTRL_WORK_MODE, "actions": actions},
         )
 
-
-    async def _async_set_heating_window_entity(
-        self, hass: HomeAssistant, entity_id: str, target_val: str
-    ) -> tuple[bool, bool]:
-        """Write a SolaX heating time window entity (supports both HA `time.*` and `select.*`)."""
-        dom = entity_id.split(".", 1)[0]
-        curr = read_str(hass, entity_id) or ""
-        if dom == "select":
-            st = hass.states.get(entity_id)
-            opts = list((st.attributes or {}).get("options") or []) if st else []
-            chosen = target_val
-            if opts and target_val not in opts:
-                if target_val.startswith("00:00"):
-                    chosen = str(opts[0])
-                elif target_val.startswith("23:"):
-                    chosen = str(opts[-1])
-            if curr.strip() == chosen.strip():
-                return True, False
-            return await self._async_set_select(hass, entity_id, chosen)
-
-        if dom == "time":
-            norm_curr = curr.strip()
-            if len(norm_curr) == 5:
-                norm_curr = f"{norm_curr}:00"
-            norm_tgt = target_val if len(target_val) == 8 else f"{target_val}:00"
-            if norm_curr == norm_tgt:
-                return True, False
-            if not hass.services.has_service("time", "set_value"):
-                return False, False
-            try:
-                await hass.services.async_call(
-                    "time",
-                    "set_value",
-                    {"entity_id": entity_id, "time": norm_tgt},
-                    blocking=True,
-                )
-                return True, True
-            except Exception as err:  # noqa: BLE001
-                _LOGGER.warning("SolaX time.set_value(%s -> %s) failed: %s", entity_id, norm_tgt, err)
-                return False, False
-        return False, False
-
-    async def _async_set_heating_enable_entity(
-        self, hass: HomeAssistant, entity_id: str, enable: bool
-    ) -> tuple[bool, bool]:
-        """Toggle SolaX `battery_heating` entity (supports both `select` Enabled/Disabled & `switch` on/off)."""
-        dom = entity_id.split(".", 1)[0]
-        if dom == "switch":
-            return await self._async_set_switch(hass, entity_id, enable)
-        if dom == "select":
-            cands = ("enabled", "enable", "on", "active") if enable else ("disabled", "disable", "off", "inactive")
-            opt = resolve_select_option(hass, entity_id, cands)
-            if not opt:
-                opt = "Enabled" if enable else "Disabled"
-            return await self._async_set_select(hass, entity_id, opt)
-        return False, False
-
-    async def async_set_battery_preheat(
-        self,
-        hass: HomeAssistant,
-        config: dict[str, Any],
-        enable: bool,
-        reason: str = "",
-    ) -> DispatchOutcome:
-        """Enable or disable SolaX native battery pack preheating, managing Period 1 window safely."""
-        heat_eid = str(config.get(CONF_SOLAX_BATTERY_HEATING_ENTITY) or "").strip()
-        if not heat_eid:
-            return DispatchOutcome(
-                applied=False,
-                reason_code="battery_preheat_unconfigured",
-                decision_summary="No SolaX battery_heating entity configured.",
-            )
-
-        s1_eid = str(config.get(CONF_SOLAX_HEATING_START1_ENTITY) or "").strip()
-        e1_eid = str(config.get(CONF_SOLAX_HEATING_END1_ENTITY) or "").strip()
-        actions: list[str] = []
-
-        if enable:
-            if heat_eid not in self._orig_heat_state:
-                orig_h = read_str(hass, heat_eid)
-                if orig_h and orig_h.lower() not in ("unknown", "unavailable"):
-                    self._orig_heat_state[heat_eid] = orig_h
-            for w_eid, open_val in ((s1_eid, "00:00:00"), (e1_eid, "23:59:00")):
-                if not w_eid:
-                    continue
-                if w_eid not in self._orig_heat_state:
-                    orig_w = read_str(hass, w_eid)
-                    if orig_w and orig_w.lower() not in ("unknown", "unavailable"):
-                        self._orig_heat_state[w_eid] = orig_w
-                ok_w, chg_w = await self._async_set_heating_window_entity(hass, w_eid, open_val)
-                if ok_w and chg_w:
-                    actions.append(f"{w_eid.split('.')[-1]}={open_val[:5]}")
-
-            ok_h, chg_h = await self._async_set_heating_enable_entity(hass, heat_eid, True)
-            if ok_h and chg_h:
-                actions.append("battery_heating=on")
-            return DispatchOutcome(
-                applied=ok_h,
-                reason_code="solax_preheat_on" if ok_h else "solax_preheat_failed",
-                decision_summary=reason or f"SolaX Battery Preheating ON ({', '.join(actions) or 'active'})",
-                details={"actions": actions},
-            )
-
-        ok_h, chg_h = await self._async_set_heating_enable_entity(hass, heat_eid, False)
-        if ok_h and chg_h:
-            actions.append("battery_heating=off")
-        for w_eid in (s1_eid, e1_eid):
-            if w_eid and w_eid in self._orig_heat_state:
-                orig_w = self._orig_heat_state.pop(w_eid)
-                ok_w, chg_w = await self._async_set_heating_window_entity(hass, w_eid, orig_w)
-                if ok_w and chg_w:
-                    actions.append(f"restored_{w_eid.split('.')[-1]}={orig_w[:5]}")
-        self._orig_heat_state.pop(heat_eid, None)
-        return DispatchOutcome(
-            applied=ok_h,
-            reason_code="solax_preheat_off" if ok_h else "solax_preheat_failed",
-            decision_summary=reason or f"SolaX Battery Preheating OFF ({', '.join(actions) or 'idle'})",
-            details={"actions": actions},
-        )
-
-    async def async_restore_battery_preheat(
-        self,
-        hass: HomeAssistant,
-        config: dict[str, Any],
-        reason: str = "",
-    ) -> DispatchOutcome:
-        """Restore original SolaX battery heating state & Period 1 window if GridIQ modified them."""
-        if not self._orig_heat_state:
-            return DispatchOutcome(
-                applied=False,
-                reason_code="solax_preheat_untouched",
-                decision_summary="SolaX battery heating was not modified by GridIQ.",
-            )
-        heat_eid = str(config.get(CONF_SOLAX_BATTERY_HEATING_ENTITY) or "").strip()
-        s1_eid = str(config.get(CONF_SOLAX_HEATING_START1_ENTITY) or "").strip()
-        e1_eid = str(config.get(CONF_SOLAX_HEATING_END1_ENTITY) or "").strip()
-        actions: list[str] = []
-        any_ok = False
-
-        if heat_eid and heat_eid in self._orig_heat_state:
-            orig_h = self._orig_heat_state.pop(heat_eid)
-            orig_is_on = orig_h.strip().lower() in ("on", "enabled", "enable", "true", "1", "active")
-            ok_h, chg_h = await self._async_set_heating_enable_entity(hass, heat_eid, orig_is_on)
-            any_ok = any_ok or ok_h
-            if ok_h and chg_h:
-                actions.append(f"restored_heating={orig_h}")
-
-        for w_eid in (s1_eid, e1_eid):
-            if w_eid and w_eid in self._orig_heat_state:
-                orig_w = self._orig_heat_state.pop(w_eid)
-                ok_w, chg_w = await self._async_set_heating_window_entity(hass, w_eid, orig_w)
-                any_ok = any_ok or ok_w
-                if ok_w and chg_w:
-                    actions.append(f"restored_{w_eid.split('.')[-1]}={orig_w[:5]}")
-
-        self._orig_heat_state.clear()
-        return DispatchOutcome(
-            applied=any_ok,
-            reason_code="solax_preheat_restored" if any_ok else "solax_preheat_restore_noop",
-            decision_summary=reason or f"Restored SolaX battery heating baseline ({', '.join(actions)})",
-            details={"actions": actions},
-        )
-
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -1379,222 +1033,9 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         intent: InverterIntent,
     ) -> DispatchOutcome:
         """Execute GridIQ InverterIntent via Mode 1 RAM, Sofar Passive, or Work Mode."""
-        if intent.intent == InverterIntentType.SAFE_PARK and self._orig_heat_state:
-            await self.async_restore_battery_preheat(hass, config, reason=intent.reason)
         method = self._effective_control_method(config)
         if method == SOLAX_CTRL_MODE1:
             return await self._async_execute_mode1(hass, config, intent)
         if method == SOLAX_CTRL_SOFAR_PASSIVE:
             return await self._async_execute_sofar_passive(hass, config, intent)
         return await self._async_execute_work_mode(hass, config, intent)
-
-
-class SolisModbusInverterAdapter(SolaxModbusInverterAdapter):
-    """Zero-touch local Modbus adapter for Solis hybrid inverters (`solis_modbus` & `solax_modbus`)."""
-
-    adapter_id = INVERTER_BACKEND_SOLIS
-    display_name = "Solis — Local Modbus (Auto-Detected)"
-    platforms: tuple[str, ...] = ("solis_modbus", "solax_modbus")
-
-    def is_available(self, hass: HomeAssistant) -> bool:
-        """Detect standalone `solis_modbus` or a Solis inverter configured via `solax_modbus`."""
-        return self._solax_family_brand_hint(hass, self.platforms) == "solis"
-
-    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
-        """Solis does not expose SolaX-native battery_heating preheat controls."""
-        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
-
-    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
-        """Expose clean Solis Work Mode, Min SoC & Rate Limit fields without SolaX/Sofar clutter."""
-        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
-        keys: list[str] = [
-            CONF_BATTERY_SOC,
-            CONF_BATTERY_POWER,
-            CONF_INVERT_BATTERY_POWER,
-            CONF_BATTERY_TEMP,
-            CONF_BATTERY_VOLTAGE_ENTITY,
-            CONF_BMS_CHARGE_LIMIT_ENTITY,
-            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
-            CONF_PV_POWER,
-            CONF_PV_DAILY,
-        ]
-        if is_three:
-            keys.extend(
-                (
-                    CONF_GRID_POWER_L1,
-                    CONF_GRID_POWER_L2,
-                    CONF_GRID_POWER_L3,
-                    CONF_INVERT_GRID_POWER,
-                    CONF_PHASE_L1,
-                    CONF_PHASE_L2,
-                    CONF_PHASE_L3,
-                )
-            )
-        else:
-            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
-        keys.extend(
-            (
-                CONF_WORK_MODE_ENTITY,
-                CONF_MIN_SOC_ENTITY,
-                CONF_CHARGE_POWER_LIMIT_ENTITY,
-                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
-            )
-        )
-        return tuple(keys)
-
-    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Auto-discover Solis local Modbus entities (prefers `solis_modbus`, supports `solax_modbus`)."""
-        found = super().discover(hass)
-        for k in (
-            CONF_SOLAX_BATTERY_HEATING_ENTITY,
-            CONF_SOLAX_HEATING_START1_ENTITY,
-            CONF_SOLAX_HEATING_END1_ENTITY,
-            CONF_SOLAX_PASSIVE_GRID_ENTITY,
-            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
-            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
-            CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
-        ):
-            found.pop(k, None)
-        return found
-
-
-class GrowattModbusInverterAdapter(SolaxModbusInverterAdapter):
-    """Zero-touch local Modbus adapter for Growatt hybrid inverters (`solax_modbus` / local Modbus)."""
-
-    adapter_id = INVERTER_BACKEND_GROWATT
-    display_name = "Growatt — Local Modbus (Auto-Detected)"
-    platforms: tuple[str, ...] = ("growatt_local", "growatt_modbus", "solax_modbus")
-
-    def is_available(self, hass: HomeAssistant) -> bool:
-        """Detect local Growatt Modbus integrations or a Growatt inverter configured via `solax_modbus`."""
-        return self._solax_family_brand_hint(hass, self.platforms) == "growatt"
-
-    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
-        """Growatt does not expose SolaX-native battery_heating preheat controls."""
-        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
-
-    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
-        """Expose clean Growatt Work Mode, Min SoC & Rate Limit fields without SolaX/Sofar clutter."""
-        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
-        keys: list[str] = [
-            CONF_BATTERY_SOC,
-            CONF_BATTERY_POWER,
-            CONF_INVERT_BATTERY_POWER,
-            CONF_BATTERY_TEMP,
-            CONF_BATTERY_VOLTAGE_ENTITY,
-            CONF_BMS_CHARGE_LIMIT_ENTITY,
-            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
-            CONF_PV_POWER,
-            CONF_PV_DAILY,
-        ]
-        if is_three:
-            keys.extend(
-                (
-                    CONF_GRID_POWER_L1,
-                    CONF_GRID_POWER_L2,
-                    CONF_GRID_POWER_L3,
-                    CONF_INVERT_GRID_POWER,
-                    CONF_PHASE_L1,
-                    CONF_PHASE_L2,
-                    CONF_PHASE_L3,
-                )
-            )
-        else:
-            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
-        keys.extend(
-            (
-                CONF_WORK_MODE_ENTITY,
-                CONF_MIN_SOC_ENTITY,
-                CONF_CHARGE_POWER_LIMIT_ENTITY,
-                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
-            )
-        )
-        return tuple(keys)
-
-    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Auto-discover Growatt local Modbus entities cleanly."""
-        found = super().discover(hass)
-        for k in (
-            CONF_SOLAX_BATTERY_HEATING_ENTITY,
-            CONF_SOLAX_HEATING_START1_ENTITY,
-            CONF_SOLAX_HEATING_END1_ENTITY,
-            CONF_SOLAX_PASSIVE_GRID_ENTITY,
-            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
-            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
-            CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
-        ):
-            found.pop(k, None)
-        return found
-
-
-class SofarModbusInverterAdapter(SolaxModbusInverterAdapter):
-    """Zero-touch local Modbus adapter for Sofar HYD inverters (Passive Mode & Work Mode)."""
-
-    adapter_id = INVERTER_BACKEND_SOFAR
-    display_name = "Sofar — Local Modbus (Auto-Detected)"
-    platforms: tuple[str, ...] = ("solax_modbus",)
-
-    def is_available(self, hass: HomeAssistant) -> bool:
-        """Detect a Sofar inverter configured via `solax_modbus`."""
-        return self._solax_family_brand_hint(hass, self.platforms) == "sofar"
-
-    def effective_capabilities(self, config: dict[str, Any]) -> InverterCapabilities:
-        """Sofar does not expose SolaX-native battery_heating preheat controls."""
-        return BaseHAEntityInverterAdapter.effective_capabilities(self, config)
-
-    def field_keys(self, config: dict[str, Any]) -> tuple[str, ...]:
-        """Expose Sofar Passive Mode & Work Mode fields without SolaX Mode 1 / Battery Heating clutter."""
-        is_three = config.get(CONF_PHASE_MODE) == PHASE_THREE
-        keys: list[str] = [
-            CONF_BATTERY_SOC,
-            CONF_BATTERY_POWER,
-            CONF_INVERT_BATTERY_POWER,
-            CONF_BATTERY_TEMP,
-            CONF_BATTERY_VOLTAGE_ENTITY,
-            CONF_BMS_CHARGE_LIMIT_ENTITY,
-            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
-            CONF_PV_POWER,
-            CONF_PV_DAILY,
-        ]
-        if is_three:
-            keys.extend(
-                (
-                    CONF_GRID_POWER_L1,
-                    CONF_GRID_POWER_L2,
-                    CONF_GRID_POWER_L3,
-                    CONF_INVERT_GRID_POWER,
-                    CONF_PHASE_L1,
-                    CONF_PHASE_L2,
-                    CONF_PHASE_L3,
-                )
-            )
-        else:
-            keys.extend((CONF_GRID_POWER, CONF_INVERT_GRID_POWER, CONF_HOME_POWER))
-        keys.extend(
-            (
-                CONF_SOLAX_PASSIVE_GRID_ENTITY,
-                CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
-                CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
-                CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
-                CONF_WORK_MODE_ENTITY,
-                CONF_MIN_SOC_ENTITY,
-                CONF_CHARGE_POWER_LIMIT_ENTITY,
-                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
-            )
-        )
-        return tuple(keys)
-
-    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Auto-discover Sofar HYD local Modbus entities."""
-        found = super().discover(hass)
-        for k in (
-            CONF_SOLAX_RC_MODE_ENTITY,
-            CONF_SOLAX_RC_POWER_ENTITY,
-            CONF_SOLAX_RC_DURATION_ENTITY,
-            CONF_SOLAX_RC_TRIGGER_ENTITY,
-            CONF_SOLAX_BATTERY_HEATING_ENTITY,
-            CONF_SOLAX_HEATING_START1_ENTITY,
-            CONF_SOLAX_HEATING_END1_ENTITY,
-        ):
-            found.pop(k, None)
-        return found

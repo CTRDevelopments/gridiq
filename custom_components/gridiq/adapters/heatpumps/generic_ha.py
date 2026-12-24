@@ -11,7 +11,7 @@ from homeassistant.helpers import entity_registry as er
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
-    CONF_DIVERTER_POWER,
+    CONF_EDDI_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HP_CLIMATE_ENTITY,
@@ -97,7 +97,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
     """Entity-driven adapter for any heat pump integrated into Home Assistant."""
 
     adapter_id = HEATPUMP_BACKEND_GENERIC
-    display_name = "Home Assistant Entities (myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic)"
+    display_name = "Generic Home Assistant Heat Pump"
     platforms = ()
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=False,
@@ -150,7 +150,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_WATER_HEATER_ENTITY,
             CONF_HP_DHW_BOOST_ENTITY,
             CONF_HP_COOLING_ENABLED,
-            CONF_DIVERTER_POWER,
+            CONF_EDDI_POWER,
             CONF_DIVERTER_BOOST_ENTITY,
             CONF_ROOM_TEMP_SENSORS,
         )
@@ -318,12 +318,12 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
             # Optional decoupled myenergi Eddi solar diverter detection
             if platform == "myenergi" or "eddi" in low:
                 if (
-                    CONF_DIVERTER_POWER not in suggestions
+                    CONF_EDDI_POWER not in suggestions
                     and eid.startswith("sensor.")
                     and "power" in low
                     and "eddi" in low
                 ):
-                    suggestions[CONF_DIVERTER_POWER] = eid
+                    suggestions[CONF_EDDI_POWER] = eid
                 elif (
                     CONF_DIVERTER_BOOST_ENTITY not in suggestions
                     and "eddi" in low
@@ -826,7 +826,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
     """Read-only adapter for autonomous heat pumps: forecasts demand & protects battery runway."""
 
     adapter_id = HEATPUMP_BACKEND_MONITOR
-    display_name = "Autonomous / Monitor-Only (No Control — Forecast & Battery Reserve)"
+    display_name = "Autonomous / Monitor-Only (No Control — Forecast & Battery Quarantine)"
     platforms = ()
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=False,
@@ -868,7 +868,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_FLOW_TEMP,
             CONF_DHW_CYLINDER_TEMP,
             CONF_HP_COOLING_ENABLED,
-            CONF_DIVERTER_POWER,
+            CONF_EDDI_POWER,
             CONF_ROOM_TEMP_SENSORS,
         )
 

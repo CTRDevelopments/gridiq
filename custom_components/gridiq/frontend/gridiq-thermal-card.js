@@ -84,7 +84,7 @@ export function registerThermalCard(shared) {
 
       const isMonitor = backend === 'monitor';
       const isVaillant = backend === 'vaillant_ebusd';
-      const hasDiverter = Boolean(this._st('diverter_boost_entity') || this._st('diverter_power'));
+      const hasDiverter = Boolean(this._st('diverter_boost_entity') || this._st('eddi_power'));
       const hasLiveCop = Boolean(this._hasValidEntity('heat_pump_power') && this._hasValidEntity('hp_thermal_power'));
 
       const caps = rawCaps && typeof rawCaps === 'object'
@@ -526,7 +526,7 @@ export function registerThermalCard(shared) {
       }
 
       const shortAdapter = adapterName
-        .replace(' (No Control — Forecast & Battery Reserve)', '')
+        .replace(' (No Control — Forecast & Battery Quarantine)', '')
         .replace(' (eBUSd / MQTT)', ' eBUSd')
         .replace(' Home Assistant Heat Pump', ' HA');
 
@@ -535,8 +535,8 @@ export function registerThermalCard(shared) {
         : (canControlMpc ? (mpcOn ? (caps.supports_flow_temp_control ? 'MPC Flow' : 'MPC Room') : 'Native Auto') : 'Read-Only');
       const ctrlStateCls = caps.is_advisory_only ? 'cyan' : (mpcOn ? 'purple' : 'green');
       const ctrlSub = caps.is_advisory_only
-        ? `HP Reserve: <strong>${quarantineOn ? 'Protected' : 'Off'}</strong> · ${this._escHtml(fidelity.level)} (${Number(fidelity.active_count)}/${Number(fidelity.total_count)} sensors)`
-        : `HP Reserve: <strong>${quarantineOn ? 'Protected' : 'Off'}</strong> · ${this._escHtml(shortAdapter)}`;
+        ? `Quarantine: <strong>${quarantineOn ? 'Protected' : 'Off'}</strong> · ${this._escHtml(fidelity.level)} (${Number(fidelity.active_count)}/${Number(fidelity.total_count)} sensors)`
+        : `Quarantine: <strong>${quarantineOn ? 'Protected' : 'Off'}</strong> · ${this._escHtml(shortAdapter)}`;
 
       const dhwQuickBoostHtml = caps.supports_dhw_boost && dhwScheduleMode !== 'None / Separate'
         ? `<button type="button" class="act-btn dhw-quick-btn" data-btn-key="btn_boost_dhw" data-svc="gridiq.boost_dhw" data-label="Boost" data-tip="Trigger an immediate DHW cylinder charge to ${dhwSet.toFixed(0)}°C."><span class="act-lbl">Boost</span></button>`
@@ -581,7 +581,7 @@ export function registerThermalCard(shared) {
             <div class="stat-tile" data-tip="Predicted electrical energy required by the heat pump today across off-peak and peak windows."><div class="stat-label">TODAY HP FORECAST</div><div class="stat-val amber">${predTotalKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div></div>
             <div class="stat-tile" data-tip="Daily domestic hot water cost and timing (autonomous schedule or GridIQ optimizer)."><div class="dhw-head-row"><span class="stat-label">HOT WATER (DHW)</span>${dhwQuickBoostHtml}</div><div class="stat-val blue">${dhwScheduleMode === 'None / Separate' ? 'Excluded' : this._escHtml(dhwCost)}</div><div class="stat-sub">${dhwSub}</div></div>
             <div class="stat-tile" data-tip="${live.liveCop !== null ? 'Live measured COP calculated from thermal heat output ÷ electrical power.' : 'Live heat pump power and efficiency telemetry. Adding Flow Temp or Thermal Output sensors in Options improves COP accuracy.'}"><div class="stat-label">${livePerfLabel}</div><div class="stat-val ${livePerfCls}">${livePerfVal}</div><div class="stat-sub">${livePerfSubParts.join(' · ')}</div></div>
-            <div class="stat-tile"${decisionSummary ? ` data-tip="${this._escHtml(decisionSummary)}"` : ''}><div class="stat-label">CONTROL & RESERVE</div><div class="stat-val ${ctrlStateCls}">${ctrlStateLabel}</div><div class="stat-sub">${ctrlSub}</div></div>
+            <div class="stat-tile"${decisionSummary ? ` data-tip="${this._escHtml(decisionSummary)}"` : ''}><div class="stat-label">CONTROL & QUARANTINE</div><div class="stat-val ${ctrlStateCls}">${ctrlStateLabel}</div><div class="stat-sub">${ctrlSub}</div></div>
           </div>
           ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
         </div>
@@ -618,9 +618,6 @@ export function registerThermalCard(shared) {
       const minElecW = Number(this._attr('predicted_hp', 'min_elec_w', wsProfile.min_elec_w ?? 350));
       const refrigerant = String(this._attr('predicted_hp', 'refrigerant', wsProfile.refrigerant || 'R290'));
       const copA7W35 = Number(this._attr('predicted_hp', 'cop_a7_w35', wsProfile.cop_a7_w35 ?? 4.8));
-      const copSource = String(this._attr('predicted_hp', 'cop_data_source', wsProfile.data_source || 'Manufacturer EN 14511 Datasheet'));
-      const copAnchors = String(this._attr('predicted_hp', 'cop_en14511_anchors', wsProfile.en14511_anchors || ''));
-      const copSpecTip = copAnchors ? `Source: ${copSource} — Anchors: ${copAnchors}. Switch to Generic / Custom ASHP to override capacity manually.` : `Source: ${copSource}. Switch to Generic / Custom ASHP to override capacity manually.`;
 
       const roomMod = this._str('hp_room_mod', 'Active'), modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
       const dhwSched = this._str('hp_dhw_schedule', 'Auto (Optimizer)');
@@ -659,12 +656,10 @@ export function registerThermalCard(shared) {
         });
       }
 
-      const shortAdapter = adapterName
-        .replace(' (No Control — Forecast & Battery Reserve)', '')
-        .replace(' (myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic)', '');
+      const shortAdapter = adapterName.replace(' (No Control — Forecast & Battery Quarantine)', '');
       const capacityCardHtml = isCustomProfile
         ? `<div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>`
-        : `<div class="stat-tile" data-tip="${this._escHtml(copSpecTip)}"><div class="stat-label">EN 14511 PROFILE SPECS</div><div class="stat-val amber" style="font-size:18px;">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(2)}</div><div class="stat-sub">Min Mod: <strong>${minElecW.toFixed(0)} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div><div class="stat-sub" style="margin-top:2px;font-size:10px;opacity:0.75;">Source: ${this._escHtml(copSource)}</div></div>`;
+        : `<div class="stat-tile" data-tip="Auto-loaded from the selected heat pump datasheet profile. Switch to Generic / Custom ASHP to override capacity manually."><div class="stat-label">DATASHEET PROFILE SPECS</div><div class="stat-val amber" style="font-size:18px;">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(1)}</div><div class="stat-sub">Min Mod: <strong>${minElecW.toFixed(0)} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div></div>`;
 
       return `
         <div class="thermal-charts-stack">
@@ -674,14 +669,14 @@ export function registerThermalCard(shared) {
         <div class="sec-head">Thermal & DHW Switches</div>
         <div class="ctrl-grid-3">
           ${canControlMpc ? `<div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">${caps.supports_flow_temp_control ? 'MPC AI Flow Control' : 'MPC Room Temp Control'}</div><div class="ctrl-sub">${mpcOn ? (caps.supports_flow_temp_control ? 'Active (Modulating Flow)' : 'Active (Target Setpoint)') : 'Disabled (Native Auto)'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div>` : ''}
-          <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine"><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>
+          <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine"><div><div class="ctrl-title">Battery HP Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>
           ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
         </div>
 
-        <div class="sec-head">Heat Pump COP Performance Profile (Forecasting Physics)</div>
+        <div class="sec-head">Heat Pump Profile</div>
         <div class="ctrl-grid-3">
-          <div class="ctrl-box no-mb" data-tip="Select your heat pump model's EN 14511 COP curve for daily electricity demand forecasting (works with any Control Integration, including Autonomous / Monitor-Only).">
-            <label class="ctrl-label">COP Performance Profile</label>
+          <div class="ctrl-box no-mb" data-tip="Select your heat pump model to load calibrated COP/EER curves and minimum compressor modulation specs.">
+            <label class="ctrl-label">Heat Pump Model & COP Curve</label>
             <select class="ctrl-select" data-select="heatpump_model">${modelOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === hpModel ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select>
           </div>
           ${capacityCardHtml}
@@ -735,7 +730,7 @@ export function registerThermalCard(shared) {
       const canEmitter = !caps.is_advisory_only && caps.supports_flow_temp_control;
 
       const shortAdapter = adapterName
-        .replace(' (No Control — Forecast & Battery Reserve)', '')
+        .replace(' (No Control — Forecast & Battery Quarantine)', '')
         .replace(' Home Assistant Heat Pump', ' HA');
 
       const sensorBadges = [

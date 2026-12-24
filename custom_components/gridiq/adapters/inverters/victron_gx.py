@@ -8,13 +8,8 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ...const import (
-    CONF_EXPORT_LIMIT_ENTITY,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
-    CONF_BATTERY_TEMP,
-    CONF_BATTERY_VOLTAGE_ENTITY,
-    CONF_BMS_CHARGE_LIMIT_ENTITY,
-    CONF_BMS_DISCHARGE_LIMIT_ENTITY,
     CONF_GRID_POWER,
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
@@ -120,7 +115,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for the native Home Assistant Victron GX / MQTT integration."""
 
     adapter_id = INVERTER_BACKEND_VICTRON_GX
-    display_name = "Victron GX / MQTT (Auto-Detected)"
+    display_name = "Victron GX Integration (Zero-Touch Auto-Detect)"
     platforms = _VICTRON_PLATFORMS
 
     capabilities = InverterCapabilities(
@@ -149,10 +144,6 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         keys: list[str] = [
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
-            CONF_BATTERY_TEMP,
-            CONF_BATTERY_VOLTAGE_ENTITY,
-            CONF_BMS_CHARGE_LIMIT_ENTITY,
-            CONF_BMS_DISCHARGE_LIMIT_ENTITY,
             CONF_PV_POWER,
             CONF_PV_DAILY,
         ]
@@ -239,98 +230,6 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         )
         if batt_pwr_eid:
             discovered[CONF_BATTERY_POWER] = batt_pwr_eid
-
-        batt_temp_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "minimum_cell_temperature",
-                "min_cell_temperature",
-                "minimum cell temperature",
-                "battery_temperature",
-                "battery_temp",
-            ),
-            prefer=(
-                "minimum_cell_temperature",
-                "min_cell",
-                "minimum",
-                "battery_temperature",
-                "battery",
-                "bms",
-            ),
-            exclude=(
-                "maximum",
-                "max_cell",
-                "cell_id",
-                "cell id",
-                "alarm",
-                "inverter",
-                "ambient",
-                "outdoor",
-                "indoor",
-                "room",
-                "heat_pump",
-                "mppt",
-                *_EV_EXCLUDE,
-            ),
-            device_classes=("temperature",),
-        )
-        if batt_temp_eid:
-            discovered[CONF_BATTERY_TEMP] = batt_temp_eid
-
-        batt_volt_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=("dc_bus_voltage", "dc_battery_voltage", "battery_voltage"),
-            prefer=("dc_bus_voltage", "dc_battery_voltage", "battery_voltage"),
-            exclude=(
-                "cell",
-                "minimum",
-                "maximum",
-                "limit",
-                "cvl",
-                "alarm",
-                "pv",
-                "solar",
-                "grid",
-                *_EV_EXCLUDE,
-            ),
-            device_classes=("voltage",),
-        )
-        if batt_volt_eid:
-            discovered[CONF_BATTERY_VOLTAGE_ENTITY] = batt_volt_eid
-
-        bms_ccl_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "charge_current_limit",
-                "charge current limit",
-                "bms_charge_current_limit",
-                "ccl",
-            ),
-            prefer=("charge_current_limit", "ccl", "battery", "bms"),
-            exclude=("discharge", "ac_input", "grid", "alarm", *_EV_EXCLUDE),
-            device_classes=("current", "power"),
-        )
-        if bms_ccl_eid:
-            discovered[CONF_BMS_CHARGE_LIMIT_ENTITY] = bms_ccl_eid
-
-        bms_dcl_eid = match_best_entity(
-            candidates,
-            domain="sensor",
-            include_any=(
-                "discharge_current_limit",
-                "discharge current limit",
-                "bms_discharge_current_limit",
-                "dcl",
-            ),
-            prefer=("discharge_current_limit", "dcl", "battery", "bms"),
-            exclude=("ac_input", "grid", "alarm", *_EV_EXCLUDE),
-            device_classes=("current", "power"),
-        )
-        if bms_dcl_eid:
-            discovered[CONF_BMS_DISCHARGE_LIMIT_ENTITY] = bms_dcl_eid
 
         # 2. Solar PV Live Power (W/kW) and Daily PV Yield (kWh)
         pv_pwr_eid = match_best_entity(
@@ -529,23 +428,6 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         if setpoint_eid:
             discovered[CONF_GX_GRID_SETPOINT_ENTITY] = setpoint_eid
 
-        feed_in_eid = match_best_entity(
-            candidates,
-            domain=("number", "switch"),
-            include_any=(
-                "max_feed_in",
-                "maximum_system_grid_feed_in",
-                "grid_feed_in_limit",
-                "excess_solar_feed_in",
-                "feed_in_excess",
-                "dc_coupled_pv_feed_in",
-            ),
-            prefer=("max_feed_in", "maximum_system_grid_feed_in", "excess_solar_feed_in"),
-            exclude=("setpoint", "battery", "soc", *_EV_EXCLUDE),
-        )
-        if feed_in_eid:
-            discovered[CONF_EXPORT_LIMIT_ENTITY] = feed_in_eid
-
         min_soc_eid = match_best_entity(
             candidates,
             domain="number",
@@ -631,7 +513,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         if not setpoint_eid:
             _LOGGER.warning("Victron GX Grid Setpoint entity not configured; skipping write")
             return False
-        clamped_w = float(max(-65000, min(65000, int(round(signed_grid_w)))))
+        clamped_w = float(max(-32000, min(32000, int(round(signed_grid_w)))))
         ok, _ = await self._async_set_number(
             hass, setpoint_eid, clamped_w, step_override=1.0, tolerance=5.0
         )
@@ -645,8 +527,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         if not min_soc_eid:
             _LOGGER.warning("Victron GX ESS Min SoC entity not configured; skipping write")
             return False
-        max_soc = float(max(10, min(100, self.capabilities.max_writable_reserve_soc)))
-        snapped = float(snap_victron_min_soc(min(max_soc, float(soc_pct))))
+        snapped = float(snap_victron_min_soc(soc_pct))
         ok, _ = await self._async_set_number(
             hass, min_soc_eid, snapped, step_override=5.0, tolerance=0.5
         )

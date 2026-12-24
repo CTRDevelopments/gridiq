@@ -8,22 +8,14 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import STATE_OFF, STATE_ON
+from homeassistant.const import STATE_ON
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
-    DEFAULT_FLEX_EVENT_NOTIFICATIONS,
-    DEFAULT_HEALTH_ALERTS_ENABLED,
     DEFAULT_MANUAL_RATE_OVERRIDE,
-    DEFAULT_PHASE_ASSIST_ALERTS,
-    DEFAULT_BATTERY_PREHEAT_ENABLED,
-    DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
-    DEFAULT_SHADOW_MODE,
-    DEFAULT_SMART_LOAD_FORECASTER,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
 )
@@ -43,13 +35,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_hp: bool = False
     requires_ev: bool = False
     requires_island_mode: bool = False
-    requires_battery_preheat: bool = False
     requires_display_lock: bool = False
-    requires_octopus: bool = False
-    requires_flexibility: bool = False
-    requires_flex_notifications: bool = False
-    requires_health_alerts: bool = False
-    requires_solar_dampening_write: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -67,14 +53,6 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
-        key="shadow_mode",
-        name="Shadow Mode (Read-Only Learning)",
-        icon="mdi:ghost-outline",
-        control_key="shadow_mode",
-        default_on=DEFAULT_SHADOW_MODE,
-        trigger_dispatch=True,
-    ),
-    GridIQSwitchDescription(
         key="off_grid_idle",
         name="Off-Grid Idle Mode",
         icon="mdi:transmission-tower-off",
@@ -85,7 +63,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="peak_arbitrage_topup",
-        name="Daytime Peak Top-Up",
+        name="Peak Arbitrage Top-Up",
         icon="mdi:battery-charging-high",
         control_key="peak_arbitrage_topup",
         default_on=False,
@@ -93,20 +71,12 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
-        key="battery_preheat_enable",
-        name="Battery Preheat Enable",
-        icon="mdi:radiator",
-        control_key="battery_preheat_enable",
-        default_on=DEFAULT_BATTERY_PREHEAT_ENABLED,
-        requires_battery_preheat=True,
-        trigger_dispatch=True,
-    ),
-    GridIQSwitchDescription(
-        key="phase_assist_alerts",
-        name="PhaseAssist Overload Alerts",
-        icon="mdi:bell-alert",
-        control_key="phase_assist_alerts",
-        default_on=DEFAULT_PHASE_ASSIST_ALERTS,
+        key="gentle_offpeak_charging",
+        name="Gentle Off-Peak Charging",
+        icon="mdi:battery-charging-low",
+        control_key="gentle_offpeak_charging",
+        default_on=True,
+        trigger_simulation=True,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
@@ -131,23 +101,6 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(
-        key="daily_auto_optimize_strategy",
-        name="Daily Auto-Optimize Strategy",
-        icon="mdi:auto-fix",
-        control_key="daily_auto_optimize_strategy",
-        default_on=DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
-    ),
-    GridIQSwitchDescription(
-        key="smart_load_forecaster",
-        name="Smart Load Forecaster",
-        icon="mdi:home-analytics",
-        control_key="smart_load_forecaster",
-        default_on=DEFAULT_SMART_LOAD_FORECASTER,
-        trigger_overnight=True,
-        trigger_simulation=True,
-        trigger_dispatch=True,
-    ),
-    GridIQSwitchDescription(
         key="apply_learned_battery",
         name="Apply Learned Battery Stats",
         icon="mdi:battery-sync",
@@ -159,38 +112,10 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="solcast_api_write",
-        name="Push Shading Factors to Solcast",
+        name="Solcast API Write Enable",
         icon="mdi:cloud-upload",
         control_key="damping_write_enable",
         default_on=False,
-        requires_solar_dampening_write=True,
-    ),
-    GridIQSwitchDescription(
-        key="flex_auto_join_octoplus",
-        name="Auto-Join Octoplus Power Down",
-        icon="mdi:lightning-bolt-circle",
-        control_key="flex_auto_join_octoplus",
-        default_on=DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
-        requires_octopus=True,
-        trigger_simulation=True,
-        trigger_dispatch=True,
-    ),
-    GridIQSwitchDescription(
-        key="flex_event_notifications",
-        name="Grid Flexibility Event Alerts",
-        icon="mdi:bell-ring-outline",
-        control_key="flex_event_notifications",
-        default_on=DEFAULT_FLEX_EVENT_NOTIFICATIONS,
-        requires_flexibility=True,
-        requires_flex_notifications=True,
-    ),
-    GridIQSwitchDescription(
-        key="health_alerts",
-        name="Proactive Health Alerts",
-        icon="mdi:heart-pulse",
-        control_key="health_alerts_enabled",
-        default_on=DEFAULT_HEALTH_ALERTS_ENABLED,
-        requires_health_alerts=True,
     ),
     # Conditional EV Charging Switches
     GridIQSwitchDescription(
@@ -224,7 +149,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     # Conditional Heat Pump & Thermal Switches
     GridIQSwitchDescription(
         key="hp_battery_quarantine",
-        name="HP Battery Reserve",
+        name="HP Battery Quarantine",
         icon="mdi:shield-home",
         control_key="hp_quarantine",
         default_on=True,
@@ -266,26 +191,6 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
 )
 
 
-def active_switch_descriptions(
-    coordinator: GridIQCoordinator,
-) -> tuple[GridIQSwitchDescription, ...]:
-    """Return active switch descriptions for the coordinator's current module configuration."""
-    return tuple(
-        desc
-        for desc in SWITCHES
-        if (not desc.requires_hp or coordinator.heat_pump_enabled)
-        and (not desc.requires_ev or coordinator.ev_enabled)
-        and (not desc.requires_island_mode or coordinator.supports_island_mode)
-        and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
-        and (not desc.requires_display_lock or coordinator.supports_display_lock)
-        and (not desc.requires_octopus or coordinator.is_octopus_tariff)
-        and (not desc.requires_flexibility or coordinator.flexibility_enabled)
-        and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
-        and (not desc.requires_health_alerts or coordinator.health_alerts_configured)
-        and (not desc.requires_solar_dampening_write or coordinator.solar_forecast_capabilities.supports_external_dampening_write)
-    )
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -295,7 +200,11 @@ async def async_setup_entry(
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [
         GridIQSwitch(coordinator, desc)
-        for desc in active_switch_descriptions(coordinator)
+        for desc in SWITCHES
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_island_mode or coordinator.supports_island_mode)
+        and (not desc.requires_display_lock or coordinator.supports_display_lock)
     ]
     async_add_entities(entities)
 
@@ -358,7 +267,7 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
                 return
             last_state = await self.async_get_last_state()
-            if last_state is not None and last_state.state in (STATE_ON, STATE_OFF):
+            if last_state is not None:
                 self._attr_is_on = last_state.state == STATE_ON
                 self.coordinator.controls["dispatcher_enable"] = self._attr_is_on
                 if not self._attr_is_on:
@@ -373,21 +282,10 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                     await self.coordinator.storage.async_save()
             return
 
-        ctrl_key = self.entity_description.control_key
-        storage = self.coordinator.storage
-        if (
-            self.entity_description.key != "thermal_calibration_active"
-            and storage.has_persisted_control(ctrl_key)
-        ):
-            self._attr_is_on = bool(storage.get_persisted_control(ctrl_key))
-        else:
-            last_state = await self.async_get_last_state()
-            if last_state is not None and last_state.state in (STATE_ON, STATE_OFF):
-                self._attr_is_on = last_state.state == STATE_ON
-                if self.entity_description.key not in ("thermal_calibration_active", "ev_display_control"):
-                    storage.set_persisted_control(ctrl_key, self._attr_is_on)
-                    self.coordinator._controls_migration_dirty = True
-        self.coordinator.controls[ctrl_key] = self._attr_is_on
+        last_state = await self.async_get_last_state()
+        if last_state is not None:
+            self._attr_is_on = last_state.state == STATE_ON
+        self.coordinator.controls[self.entity_description.control_key] = self._attr_is_on
 
     async def _async_apply_post_toggle(self) -> None:
         """Run downstream billing, planner, simulation, and dispatch hooks."""
@@ -421,10 +319,6 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
                 manual_override_note="",
             )
             await self.coordinator.storage.async_save()
-        elif self.entity_description.key == "shadow_mode":
-            monitor = getattr(self.coordinator, "conflict_monitor", None)
-            if monitor is not None:
-                monitor.clear_adapter_expectations("inverter")
         elif (
             self.entity_description.key == "ev_display_control"
             and self.coordinator.supports_display_lock
@@ -432,18 +326,11 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
 
-        if self.entity_description.key not in ("dispatcher", "thermal_calibration_active", "ev_display_control"):
-            self.coordinator.storage.set_persisted_control(self.entity_description.control_key, True)
-            await self.coordinator.storage.async_save()
-
         self.async_write_ha_state()
 
         if self.entity_description.key == "mpc_master_switch":
             await self.coordinator.async_run_mpc_loop()
             return
-
-        if self.entity_description.key == "flex_auto_join_octoplus":
-            await self.coordinator.async_refresh_flexibility(trigger_replan=False)
 
         await self._async_apply_post_toggle()
 
@@ -477,10 +364,6 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             self._display_hold_until = time.monotonic() + 10.0
             await write_evcs_display_control(self.coordinator, True)
             self.coordinator.controls["ev_display_control"] = True
-
-        if self.entity_description.key not in ("dispatcher", "thermal_calibration_active", "ev_display_control"):
-            self.coordinator.storage.set_persisted_control(self.entity_description.control_key, False)
-            await self.coordinator.storage.async_save()
 
         self.async_write_ha_state()
 
