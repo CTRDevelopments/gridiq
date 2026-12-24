@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import CONF_GRID_POWER, CONF_HOME_POWER, DOMAIN
+from .const import CONF_BATTERY_POWER, CONF_GRID_POWER, CONF_HOME_POWER, CONF_PV_POWER, DOMAIN
 from .coordinator import GridIQCoordinator
 
 
@@ -35,6 +35,7 @@ class GridIQSensorDescription(SensorEntityDescription):
     attrs_key: str | None = None
     requires_hp: bool = False
     requires_solcast: bool = False
+    requires_smart_loads: bool = False
     requires_ev: bool = False
 
 
@@ -78,6 +79,66 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         state_class=SensorStateClass.TOTAL_INCREASING,
         suggested_display_precision=2,
         value_key="daily_grid_export_kwh",
+    ),
+    GridIQSensorDescription(
+        key="battery_power",
+        name="Battery Power",
+        icon="mdi:battery-charging-medium",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="battery_power_ha_kw",
+    ),
+    GridIQSensorDescription(
+        key="solar_pv_power",
+        name="Solar PV Power",
+        icon="mdi:solar-power-variant",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_key="solar_pv_power_kw",
+    ),
+    GridIQSensorDescription(
+        key="daily_solar_pv",
+        name="Daily Solar PV Energy",
+        icon="mdi:solar-power",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_pv_today_kwh",
+    ),
+    GridIQSensorDescription(
+        key="daily_battery_charge",
+        name="Daily Battery Charge Energy",
+        icon="mdi:battery-arrow-up",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_battery_charge_kwh",
+    ),
+    GridIQSensorDescription(
+        key="daily_battery_discharge",
+        name="Daily Battery Discharge Energy",
+        icon="mdi:battery-arrow-down",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_battery_discharge_kwh",
+    ),
+    GridIQSensorDescription(
+        key="daily_home_consumption",
+        name="Daily Home Consumption Energy",
+        icon="mdi:home-lightning-bolt-outline",
+        device_class=SensorDeviceClass.ENERGY,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_key="daily_home_consumption_kwh",
     ),
     GridIQSensorDescription(
         key="target_export_kw",
@@ -158,6 +219,21 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         attrs_key="learned_battery_rte_attrs",
     ),
     GridIQSensorDescription(
+        key="phase_assist_status",
+        name="PhaseAssist Status",
+        icon="mdi:shield-lightning-bolt",
+        value_key="phase_assist_status",
+        attrs_key="phase_assist_attrs",
+    ),
+    GridIQSensorDescription(
+        key="smart_loads_status",
+        name="Smart Loads Status",
+        icon="mdi:power-socket-uk",
+        value_key="smart_loads_status",
+        attrs_key="smart_loads_attrs",
+        requires_smart_loads=True,
+    ),
+    GridIQSensorDescription(
         key="solar_damping_status",
         name="Solar Damping Status",
         icon="mdi:weather-sunny-alert",
@@ -219,6 +295,27 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         value_key="daily_net_electricity_cost_gbp",
         attrs_key="daily_net_electricity_cost_attrs",
     ),
+    GridIQSensorDescription(
+        key="yesterday_optimization_score",
+        name="Yesterday Optimization Score",
+        icon="mdi:trophy-outline",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_key="yesterday_score_pct",
+        attrs_key="yesterday_score_attrs",
+    ),
+    GridIQSensorDescription(
+        key="verified_30d_savings",
+        name="Verified 30-Day Savings",
+        icon="mdi:piggy-bank-outline",
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        state_class=None,
+        suggested_display_precision=2,
+        value_key="verified_30d_savings_gbp",
+        attrs_key="verified_30d_savings_attrs",
+    ),
     # Conditional EV Charging Sensors
     GridIQSensorDescription(
         key="ev_charging_status",
@@ -248,7 +345,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="ev_smart_slot_hours",
-        name="EV Smart Slot Hours Used",
+        name="EV Smart-Slot Hours Today",
         icon="mdi:clock-check-outline",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS,
@@ -298,7 +395,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="home_htc",
-        name="Envelope Heat Transfer Coefficient",
+        name="House Heat Loss Rate",
         icon="mdi:home-thermometer-outline",
         native_unit_of_measurement="W/K",
         value_key="home_htc",
@@ -306,7 +403,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="home_thermal_mass",
-        name="Envelope Thermal Mass",
+        name="House Thermal Mass",
         icon="mdi:weight-kilogram",
         native_unit_of_measurement="kWh/K",
         value_key="home_thermal_mass",
@@ -339,6 +436,20 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
 )
 
 
+def active_sensor_descriptions(
+    coordinator: GridIQCoordinator,
+) -> tuple[GridIQSensorDescription, ...]:
+    """Return active sensor descriptions for the coordinator's current module configuration."""
+    return tuple(
+        desc
+        for desc in SENSORS
+        if (not desc.requires_hp or coordinator.heat_pump_enabled)
+        and (not desc.requires_solcast or coordinator.solcast_enabled)
+        and (not desc.requires_smart_loads or coordinator.smart_loads_enabled)
+        and (not desc.requires_ev or coordinator.ev_enabled)
+    )
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -348,10 +459,7 @@ async def async_setup_entry(
     coordinator: GridIQCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities = [
         GridIQSensor(coordinator, desc)
-        for desc in SENSORS
-        if (not desc.requires_hp or coordinator.heat_pump_enabled)
-        and (not desc.requires_solcast or coordinator.solcast_enabled)
-        and (not desc.requires_ev or coordinator.ev_enabled)
+        for desc in active_sensor_descriptions(coordinator)
     ]
     async_add_entities(entities)
 
@@ -408,6 +516,8 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
+        if description.device_class == SensorDeviceClass.MONETARY:
+            self._attr_native_unit_of_measurement = coordinator.currency_code
 
     @property
     def native_value(self) -> Any:
@@ -415,6 +525,12 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
             return self.coordinator.get_power_kw(CONF_HOME_POWER, 0.0)
         if self.entity_description.value_key == "total_grid_power_kw":
             return self.coordinator.get_power_kw(CONF_GRID_POWER, 0.0)
+        if self.entity_description.value_key == "battery_power_ha_kw":
+            # HA Energy Dashboard Standard battery sign: +discharging / -charging
+            val = round(-self.coordinator.get_power_kw(CONF_BATTERY_POWER, 0.0), 3)
+            return 0.0 if val == 0.0 else val
+        if self.entity_description.value_key == "solar_pv_power_kw":
+            return round(max(0.0, self.coordinator.get_power_kw(CONF_PV_POWER, 0.0)), 3)
         return self.coordinator.data.get(self.entity_description.value_key)
 
     @property

@@ -12,7 +12,12 @@ from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_DHW_CYLINDER_TEMP,
-    CONF_EDDI_POWER,
+    CONF_DIVERTER_BOOST_ENTITY,
+    CONF_DIVERTER_BOOST_MINS,
+    CONF_DIVERTER_BOOST_TARGET,
+    CONF_DIVERTER_POWER,
+    DEFAULT_DIVERTER_BOOST_MINS,
+    DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_HEATPUMP_MODEL,
 )
 from .heatpump_profiles import get_heatpump_profile
@@ -70,6 +75,18 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL))
     )
 
+    from .plan_overrides import get_active_plan_override
+
+    _ov_dhw = get_active_plan_override(coordinator)
+    if _ov_dhw and _ov_dhw.get("pause_dhw"):
+        coordinator.data["dhw_result"] = "Paused (Away)"
+        coordinator.data["dhw_result_attrs"] = {
+            "recommended_method": "Paused (Holiday / Away Override)",
+            "recommended_start": None,
+            "plan_override": _ov_dhw.get("label"),
+        }
+        return
+
     schedule_mode = str(controls.get("hp_dhw_schedule", "Auto (Optimizer)"))
     vol_liters = float(controls.get("dhw_volume", 300.0))
     target_temp = float(controls.get("dhw_setpoint", 50.0))
@@ -85,8 +102,10 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
             else fallback_temp
         )
 
+    from ..adapters.heatpumps.base_heatpump import resolve_effective_diverter_power_entity
+
     diverter_available = caps.supports_diverter_boost or bool(
-        coordinator.config.get(CONF_EDDI_POWER)
+        resolve_effective_diverter_power_entity(coordinator.config)
     )
     prev_attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
 
@@ -232,9 +251,34 @@ async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
-    """Trigger optional solar diverter immersion boost via the active adapter."""
+    """Trigger optional solar diverter immersion boost via the active adapter (blocked if shed by PhaseAssist)."""
+    from .smart_loads import is_entity_shed_by_phase_assist
+
+    div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+    if div_eid and is_entity_shed_by_phase_assist(coordinator, div_eid):
+        attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+        attrs["last_diverter_applied"] = False
+        attrs["last_diverter_summary"] = (
+            "Blocked diverter boost — currently turned off by PhaseAssist overload protection."
+        )
+        coordinator.data["dhw_result_attrs"] = attrs
+        return
+
     adapter = resolve_heatpump_adapter(coordinator.config)
-    target = str(coordinator.controls.get("diverter_boost_target", "Heater 1"))
+    target = str(
+        coordinator.controls.get("diverter_boost_target")
+        or coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+        or DEFAULT_DIVERTER_BOOST_TARGET
+    )
+    mins = int(
+        round(
+            float(
+                coordinator.config.get(
+                    CONF_DIVERTER_BOOST_MINS, DEFAULT_DIVERTER_BOOST_MINS
+                )
+            )
+        )
+    )
 
     outcome = await adapter.async_execute_intent(
         coordinator.hass,
@@ -242,7 +286,8 @@ async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
         HeatPumpIntent(
             intent=HeatPumpIntentType.BOOST_DIVERTER,
             diverter_target=target,
-            reason=f"Triggered solar diverter boost ({target}).",
+            duration_mins=mins,
+            reason=f"Triggered solar diverter boost ({target}, {mins} min).",
         ),
     )
 
