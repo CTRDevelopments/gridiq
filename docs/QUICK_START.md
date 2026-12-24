@@ -66,11 +66,12 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
   5. **Home Load / Consumption Power**
 * Set **Electrical Supply Topology** to **Single-Phase** (most UK homes) or **Three-Phase**.
 
-### Page 3 — Tariffs, Postcode & Alerts
-* Enter your **UK Postcode** (e.g. `DE65 6BP`) — GridIQ resolves your regional electricity prices automatically.
-* Pick your **Active Tariff Pairing** (e.g. *Octopus Go + Agile Outgoing*, *Intelligent Octopus Go + Outgoing Fixed*, *EDF GoElectric + Export 12m*, etc.) and 2–3 **Comparison Tariffs** you'd like to benchmark against.
-* **Solcast Today / Tomorrow:** Pick your Solcast forecast sensors if installed.
-* **Event Reminder Alerts (Optional):** Leave **Enable Grid Flexibility Event Notifications** OFF if you don't want alerts. To get mobile reminders before Octopus Power Up/Down, EDF Power Perks, or Axle VPP events, toggle it **ON**, submit, and tick only the specific phone(s), tablet(s), or Home Assistant Notifications Panel you want alerted.
+### Page 3 — Tariffs, Region & Forecasts (or Off-Grid Solar + Generator)
+* **UK Grid-Tied Installs:** Enter your **UK Postcode** (e.g. `DE65 6BP`) to resolve regional electricity prices automatically, then pick your **Active Tariff Pairing** and 2–3 **Comparison Tariffs**.
+* **Europe / International Spot Installs:** Switch the top dropdown to **Europe / International**, pick your Nord Pool, EPEX Spot, ENTSO-e, or Tibber sensor, and enter any optional VAT or supplier fees.
+* **Off-Grid (Solar + Generator) Installs:** Switch the top dropdown to **Off-Grid (Solar + Generator)** — GridIQ hides all utility tariff and export settings automatically, lets you pick your 3D Live View scene (**Off-Grid Home**, **Narrowboat**, or **Campervan**), auto-detects a Victron GX **Generator Manual Start** switch (or lets you pick Modbus Register `3500` / any HA `switch.*`), and lets you set your **Generator Rated Output (`kW`)** and **Weekday / Weekend Favourable Hours**. See **[User Guide — Section 10c](USER_GUIDE.md#10c-off-grid-solar--generator-mode-homes-boats--campervans)** for full details.
+* **Solar Forecast (Recommended for Grid & Off-Grid):** Pick your **Solcast** (recommended), **Open-Meteo**, or **Forecast.Solar** sensors if installed.
+* **Event Reminder Alerts (Optional, Grid-Tied):** Leave **Enable Grid Flexibility Event Notifications** OFF if you don't want alerts. To get mobile reminders before Octopus Power Up/Down, EDF Power Perks, or Axle VPP events, toggle it **ON**, submit, and tick only the specific phone(s), tablet(s), or Home Assistant Notifications Panel you want alerted.
 
 ### Page 4 (Optional) — EV / Heat Pump
 * If you enabled EV or Heat Pump, confirm the auto-discovered vehicle/charger sensors and click **Finish**.
@@ -105,7 +106,7 @@ kiosk_mode: false           # true for wall tablets (hides header/tabs & locks t
 
 ## Step 4: What to Do During Your First 7 Days (Shadow Mode)
 
-You should now see a purple **Shadow Mode Active** banner on your Live tab confirming **zero hardware writes**. Here is how to get the most out of your trial week:
+You should now see a purple **Shadow Mode Active** banner on your Live tab confirming **zero hardware writes** (including zero generator start/stop commands if you chose Off-Grid mode). Here is how to get the most out of your trial week:
 
 1. **Check the Live Tab (2 minutes):** The default **Visual** 3D Home View shows only the hardware you enabled (Solar, EV + 3D Wallbox, Heat Pump, and optional Smart Loads). Tap any box or perimeter node to jump straight to its tab (**Solar**, **Agenda**, **Rates**, or **Controls**), tap the one-line **Latest Decision** bar to open the **24h Decision Timeline**, or tap **Classic** for the original gauge cockpit. If Grid or Battery arrows flow the wrong way, flip **Invert Sign** under **Settings → Devices & Services → GridIQ → Configure → Inverter, Battery & Grid**.
    - *(Optional)* To shed or dump surplus into immersion heaters, hot tubs, or workshop heaters, map 1–3 switches under **Configure → PhaseAssist Smart Loads (Shed & Dump)** — GridIQ only creates smart-load entities and UI tiles when switches are configured.

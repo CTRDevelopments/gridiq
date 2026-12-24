@@ -24,6 +24,10 @@
 
 ![GridIQ 3D Isometric Home View — On-Hardware Compact](docs/images/visual-home-onhw.png)
 
+### Off-Grid Solar + Generator Mode (Homes, Narrowboats & Campervans)
+- **Zero-Export Off-Grid Planning (`engines/offgrid_generator.py`):** Select **Off-Grid (Solar + Generator)** under **Configure → Tariffs, Region & Forecasts** to hide utility tariff and export settings and switch the Live tab to **Off-Grid Home** (standby generator), **Narrowboat**, or **Campervan** 3D views (with optional rooftop heat pump layers).
+- **Cerbo GX Friendly & Engine-Safe:** Bypasses grid-tied ESS registers (`2700`/`2901`) and controls generators via Victron GX Manual Start, Victron Modbus Register `3500` (Unit ID `100`), any Home Assistant `switch.*`, or Monitor Only — with separate Weekday/Weekend Favourable Hours, automated charge-taper + solar-headroom bulk cutoff, small-pack short-cycle warnings, start-ownership protection, a 3-minute failed-start watchdog (60-min lockout), and PhaseAssist overload protection against your generator's rated kW. Full walkthrough in **[User Guide — Section 10c](docs/USER_GUIDE.md#10c-off-grid-solar--generator-mode-homes-boats--campervans)**.
+
 ### 24h Decision Timeline & PhaseAssist Smart Loads
 - **"Why Did GridIQ Do That?" (`decision_timeline.py`):** Rolling 24-hour log (up to 250 changes, with plain-English reasons) across **Inverter**, **EV**, **PhaseAssist**, **Thermal**, and **Smart Loads**, suppressing idle startup `EV: Disconnected` noise and restart duplicates while detecting external EV stops (such as supplier smart-slot completion or vehicle charge limits). Accessible from the one-line **Latest Decision** peek on **Live** and the filterable drawer on **Agenda**.
 - **Unified PhaseAssist & Opt-In Smart Loads (`smart_loads.py`):** Retired the legacy `ev_phase_limit_kw` slider so **PhaseAssist** is the single per-phase overload controller. Optionally map 1–3 switches (immersion heater, hot tub, workshop heater) for per-phase shedding *before* EV throttling and automatic surplus dumping with no extra sliders to tune ($P_{\text{stored}} = P_{\text{offpeak}} / (\eta_{\text{inv}}^2 \cdot \eta_{\text{batt,DC}}) + W_{\text{wear}}$), backed by a 5-minute minimum run time to prevent rapid on/off switching and manual-switch ownership protection.
@@ -182,6 +186,10 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 |---|---|
 | **3D Isometric Home View (Boxed Desktop)** | ![3D Home View Boxed](docs/images/visual-home-boxed.png) |
 | **3D Isometric Home View (On-Hardware Compact)** | ![3D Home View On-Hardware](docs/images/visual-home-onhw.png) |
+| **Off-Grid Home + Standby Generator (3D Live View)** | ![Off-Grid Home 3D View](docs/images/visual-offgrid-home.png) |
+| **Off-Grid Narrowboat + Rooftop Heat Pump (3D Live View)** | ![Off-Grid Narrowboat 3D View](docs/images/visual-offgrid-boat.png) |
+| **Off-Grid Campervan + Rooftop Heat Pump (3D Live View)** | ![Off-Grid Campervan 3D View](docs/images/visual-offgrid-campervan.png) |
+| **Off-Grid Generator Controls & Guardrails** | ![Off-Grid Generator Controls](docs/images/offgrid-controls.png) |
 | **Classic Live Overview** | ![Classic Live Overview](docs/images/dashboard-overview.png) |
 | **24h Decision Timeline** | ![24h Decision Timeline](docs/images/decision-timeline.png) |
 | **Shadow Mode (Read-Only Learning)** | ![Shadow Mode](docs/images/shadow-mode.png) |

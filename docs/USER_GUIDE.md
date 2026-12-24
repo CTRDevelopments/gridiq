@@ -66,8 +66,9 @@ Every section can be revisited at any time via **Settings → Devices & Services
   - Leave `sigen` in **Read-Only Mode** during GridIQ's 7-day Shadow Mode trial. When ready to go live, disable Read-Only Mode in `sigen` options, enable the Remote EMS switch/select/limit entities in Home Assistant, and tick **Rediscover Inverter Entities** in GridIQ.
   - GridIQ handles the Remote EMS startup sequence & brief `unavailable` pause automatically, selects daylight PV-First vs. night Grid/ESS-First modes, ignores Sigenergy's `0xFFFFFFFF` (`4,294,967.295 kW`) placeholder 'not set' value, and freezes battery discharge via `ess_max_discharging_limit = 0 kW` (never setting `discharge_cut_off = 100%`, which triggers forced peak grid-charging on SigenStor firmware).
 
-### 2.2 Tariffs, Forecasts & Grid Flexibility
-- Enter your **UK Postcode** or select your **DNO Region** (`A–P`), pick your **Active Tariff Pairing**, and select any **Comparison Pairings** to evaluate side-by-side in the 48h DP simulator.
+### 2.2 Tariffs, Forecasts & Grid Flexibility (or Off-Grid Solar + Generator)
+- **Supply Mode:** Choose **United Kingdom**, **Europe / International**, or **Off-Grid (Solar + Generator)** at the top of the screen. Selecting **Off-Grid (Solar + Generator)** hides utility tariff, DNO, postcode, and export fields and opens the Off-Grid generator and 3D scene setup instead (see **Section 10c** below).
+- **UK Grid-Tied:** Enter your **UK Postcode** or select your **DNO Region** (`A–P`), pick your **Active Tariff Pairing**, and select any **Comparison Pairings** to evaluate side-by-side in the 48h DP simulator.
 - Optionally map **Account Import / Export Rate sensors**, **Standing Charge**, **Intelligent Dispatching**, and **Free Energy / Octoplus Power Up Calendar** entities for exact account pricing.
 - **Octopus Octoplus Auto-Discovery (Octopus Tariffs Only):**
   - GridIQ automatically discovers BottlecapDave `v19.x` `calendar.*octoplus_power_up`, `calendar.*octoplus_power_down`, their companion `event.*_events` entities, and `sensor.*octoplus_points`.
@@ -410,6 +411,49 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 - **Charge-Only Mode (`select.gridiq_control_scope`):** Switch between **`Full Control (Charge & Export)`** and **`Charge-Only (No Forced Export)`** anytime (or use the one-tap **Go Live in Charge-Only Mode** bridge on the scorecard). Charge-Only zeroes forced export inside the 48h DP optimizer, scales down overnight charging to household/heat-pump demand only, and enforces a hard safety rule that downgrades any `FORCE_EXPORT` command to `SELF_USE`.
 
 ![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
+
+---
+
+## 10c. Off-Grid Solar + Generator Mode (Homes, Boats & Campervans)
+
+GridIQ includes a dedicated **Off-Grid (Solar + Generator)** mode for remote homes and cabins, narrowboats, and campervans where there is no utility grid and no export. Instead of waiting for a fixed low-battery percentage and burning fuel right before sunrise, GridIQ uses your 48-hour solar forecast, learned daily usage, and battery charge-taper curve to decide *when* a generator run is needed and *how much* charge to put in.
+
+### Enabling Off-Grid Mode & Choosing Your 3D Scene
+1. Open **Settings → Devices & Services → GridIQ → Configure → Tariffs, Region & Forecasts**.
+2. Set the top **Market / Supply Mode** dropdown to **Off-Grid (Solar + Generator)** and submit to reload the form.
+3. All utility tariff, postcode, DNO, and export settings hide automatically, export is locked to `0 kW`, the **Rates** tab hides on the dashboard, and Solcast defaults to **Auto (Risk-Blended)** so overcast risk is factored in before quiet hours.
+4. Pick your **Off-Grid Live View Scene** — each renders animated energy flows, a live battery gauge, and optional rooftop/external heat pump layers when enabled:
+   - **Off-Grid Home / Cabin:** Your 3D house with a standby generator pad beside the inverter (`home-gen.webp`).
+   - **Narrowboat / Marine:** 3D narrowboat with rooftop solar, cutaway battery & inverter, optional dark matte-slate rooftop heat pump, and stern generator (`boat-base.webp` + `boat-hp.webp`).
+   - **Campervan / Motorhome:** 3D campervan with roof solar rack, side cutaway battery & inverter, optional rooftop heat pump, and rear generator (`campervan-base.webp` + `campervan-hp.webp`).
+
+![GridIQ Off-Grid Home 3D Live View](images/visual-offgrid-home.png)
+
+![GridIQ Off-Grid Narrowboat 3D Live View](images/visual-offgrid-boat.png)
+
+![GridIQ Off-Grid Campervan 3D Live View](images/visual-offgrid-campervan.png)
+
+### Generator Control Methods (No ESS Required)
+Off-grid setups do not run grid-tied ESS, so GridIQ completely skips ESS grid setpoint and reserve registers (`Reg 2700` / `Reg 2901`) and controls the generator directly:
+- **Victron GX / MQTT Manual Start Switch (Recommended):** Auto-detects the Cerbo GX **Generator Manual Start** switch. Your Cerbo GX keeps handling warm-up, cool-down, and its own hardware Low-SoC emergency auto-start as an independent backup.
+- **Victron Direct Modbus TCP:** Writes `1` (Start) or `0` (Stop) directly to holding **Register `3500`** (Unit ID `100`).
+- **Generic Home Assistant Switch:** Controls any `switch.*` or `input_boolean.*` entity (such as a Deye/Sunsynk `GEN` port, Shelly relay, or ESPHome dry contact) plus an optional **Generator AC Power** sensor (falling back to AC-In power if mapped).
+- **Monitor Only:** Runs the full 48-hour forecast and generator schedule in read-only mode with zero switching.
+
+### Weekday & Weekend Favourable Hours vs. Quiet Hours
+- Set separate **Weekday Favourable Hours** (default `08:00–20:00`) and **Weekend Favourable Hours** (default `09:00–20:00`).
+- Everything outside those windows is treated as **Quiet Hours**. If evening load looks tight, the 48-hour planner proactively schedules a top-up in the late afternoon *before* quiet hours start, charging only what is needed to last until tomorrow's solar ramps up.
+- **Quiet-Hours Emergency Low-SoC Override:** Defaults to **`0%` (Off)** so a Victron Cerbo GX's built-in hardware Low-SoC rule owns true night-time emergencies. On generic-relay setups without a hardware GX failsafe, you can set a floor such as `12–15%`.
+
+### Automated Bulk Cutoff, Short-Cycle Advisory & Engine Guardrails
+- **Automated Bulk Cutoff (`Auto` Default):** Combines GridIQ's learned 7×6 `(SoC × Temperature)` charge-taper curve with tomorrow's solar forecast to shut the generator down before slow top-end absorption wastes fuel (and leaves battery headroom when strong sun is forecast tomorrow). You can also switch to a **Manual Bulk Cutoff SoC** ceiling (`50–100%`).
+- **Start-Ownership Safety:** GridIQ only turns off runs *it* started. If you or the Cerbo GX started the generator manually, GridIQ displays **Running (Manual / External)** and never cuts the run short.
+- **Minimum Run Time & Cooldown:** Defaults to `45 min` minimum run and `30 min` off cooldown to prevent engine short-cycling.
+- **Short-Cycle Warning for Smaller Banks:** Common on campervans and smaller boat banks — if your battery fills from reserve to bulk cutoff faster than your minimum run time on your generator, GridIQ stops cleanly at bulk cutoff instead of idling the generator lightly loaded and displays an amber **Generator Short-Cycle Advisory** on the **Live** and **Controls** tabs.
+- **3-Minute Failed-Start Watchdog:** When a Generator Power (or AC-In) sensor is mapped and output stays below `0.3 kW` for **3 minutes** after a start command, GridIQ switches Start OFF, logs the fault in the **24h Decision Timeline**, fires a critical **Health Alert** (if enabled), and pauses automatic retries for **60 minutes** so an out-of-fuel or tripped generator never drains its starter battery.
+- **Generator Overload Protection:** Uses your **Generator Rated Output (`kW`)** with **PhaseAssist** while the generator is running to shed configured **Smart Loads** and reduce EV charging amps if heavy appliances turn on.
+
+![GridIQ Off-Grid Generator Controls & Guardrails](images/offgrid-controls.png)
 
 ---
 
