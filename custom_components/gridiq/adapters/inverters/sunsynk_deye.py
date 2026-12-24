@@ -823,7 +823,7 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                         except (ValueError, TypeError):
                             pass
             if intent.target_soc_pct is not None:
-                clamped = max(10.0, min(95.0, float(intent.target_soc_pct)))
+                clamped = max(1.0, min(95.0, float(intent.target_soc_pct)))
                 soc_target_eid = prog1_soc or min_soc_eid
                 if soc_target_eid:
                     ok, chg = await self._async_set_number(
@@ -932,7 +932,7 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"dis_lim={val_d:g}")
                     any_ok = True
             if prog1_soc:
-                floor_soc = max(10.0, min(95.0, float(intent.target_soc_pct if intent.target_soc_pct is not None else 15.0)))
+                floor_soc = max(1.0, min(95.0, float(intent.target_soc_pct if intent.target_soc_pct is not None else 15.0)))
                 ok, _ = await self._async_set_number(hass, prog1_soc, floor_soc, step_override=1.0, tolerance=0.5)
                 if ok:
                     actions.append(f"prog1_soc={int(round(floor_soc))}%")

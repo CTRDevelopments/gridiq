@@ -777,7 +777,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
                         except (ValueError, TypeError):
                             pass
             if min_soc_eid and intent.target_soc_pct is not None:
-                clamped = max(10.0, min(95.0, float(intent.target_soc_pct)))
+                clamped = max(1.0, min(95.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
                     hass, min_soc_eid, clamped, step_override=1.0, tolerance=0.5
                 )
@@ -876,7 +876,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
                 "dis",
             )
             if min_soc_eid and intent.target_soc_pct is not None:
-                clamped = max(10.0, min(95.0, float(intent.target_soc_pct)))
+                clamped = max(1.0, min(95.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
                     hass, min_soc_eid, clamped, step_override=1.0, tolerance=0.5
                 )

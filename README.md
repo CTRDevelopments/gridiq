@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-271%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-272%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 > **Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant.**
@@ -124,7 +124,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **European / International Spot Market & Multi-Currency Foundation (`currency.py`, `eu_spot_adapter.py`):** Market Region gating (`United Kingdom` default vs `Europe / International`) hides UK-only DNO/Kraken/Octoplus fields outside the UK, adapts monetary sensors & dashboards to Home Assistant's currency (`GBP`, `EUR`, `SEK`, `NOK`, `DKK`, `PLN`, `CHF`, `AUD`, `USD`), and auto-discovers **Nord Pool**, **EPEX Spot**, **ENTSO-e**, and **Tibber** (15-min / 30-min / 60-min) spot sensors with optional VAT, surcharge, export feed-in fee, and 24-hour DSO transport fee overlays.
 - **Chronological Dynamic Floor, Taper-Aware Negative-Export Soak-Up & Opt-In Zero-Export PV Curtailment:** Chronological hour-by-hour Dynamic Reserve Floor (working backwards from the next charge slot) respects solar timing and pack capacity; overnight planner reserves midday headroom on negative-export days; Smart Loads use GridIQ's learned 7×6 charge-taper curve + BMS CCL to pre-soak excess solar; and opt-in transition-only **Zero-Export PV Curtailment** (Victron Regs `2706–2708`, Sunsynk/Deye `solar_sell`, and universal `export_limit_entity` across all brands) throttles leftover PV surplus with full **24h Decision Timeline** logging.
 - **Opt-In DC-Coupled Solar Clipping Protection:** Hybrid inverters with oversized DC solar arrays on a G98/G99 AC export limit can opt into **DC-Coupled Hybrid** topology in **Configure → Inverter, Battery & Grid** so the 48h DP optimizer automatically reserves morning battery headroom whenever rescuing `0p` clipped midday DC solar beats overnight arbitrage.
-- **Automated Safety Regression Suite:** Backed by **271 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **272 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 

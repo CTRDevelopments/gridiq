@@ -273,7 +273,7 @@ def build_plan_override_record(
         force_action = act
         if act == "export":
             eff_reserve_soc = max(
-                10.0,
+                1.0,
                 min(90.0, float(reserve_soc_pct if reserve_soc_pct is not None else (target_soc_pct if target_soc_pct is not None else 20.0))),
             )
             eff_target_soc = None

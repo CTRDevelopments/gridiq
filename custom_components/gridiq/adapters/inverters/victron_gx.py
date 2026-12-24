@@ -69,9 +69,9 @@ VEBUS_OPTION_KEYWORDS: dict[int, tuple[str, ...]] = {
 
 
 def snap_victron_min_soc(soc_pct: float) -> int:
-    """Snap ESS Minimum SoC to Victron's 5% register increments (clamped 10..100%)."""
+    """Snap ESS Minimum SoC to Victron's 5% register increments (clamped 0..100%)."""
     snapped = int(round(float(soc_pct) / 5.0) * 5)
-    return max(10, min(100, snapped))
+    return max(0, min(100, snapped))
 
 
 def parse_vebus_mode_value(raw_state: str | None) -> int | None:

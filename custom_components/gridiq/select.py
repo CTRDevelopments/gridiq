@@ -43,7 +43,7 @@ from .coordinator import GridIQCoordinator
 from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_profile
 
 ESS_MODES: list[str] = ["Auto", "Force Charge", "Force Export", "Stop"]
-ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(10, 105, 5)]
+ESS_MIN_SOC_OPTIONS: list[str] = [f"{pct}%" for pct in range(0, 105, 5)]
 OFFPEAK_CHARGE_MODES: list[str] = [
     OFFPEAK_MODE_GENTLE,
     OFFPEAK_MODE_JIT,

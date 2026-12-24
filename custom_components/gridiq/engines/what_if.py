@@ -78,7 +78,7 @@ SAFE_STRATEGY_META: dict[str, dict[str, Any]] = {
         "kind": "select",
         "options": ("Auto (Risk-Blended)", "P10 (Conservative)", "P50 (Expected)", "P90 (Optimistic)"),
     },
-    "min_target_soc": {"label": "Min SoC", "kind": "float", "min": 10.0, "max": 50.0, "fmt": "{:.0f}%"},
+    "min_target_soc": {"label": "Min SoC", "kind": "float", "min": 1.0, "max": 50.0, "fmt": "{:.0f}%"},
     "max_grid_charge_soc": {"label": "Max Grid SoC", "kind": "float", "min": 80.0, "max": 100.0, "fmt": "{:.0f}%"},
     "high_soc_dwell_penalty": {"label": "Dwell Penalty", "kind": "float", "min": 0.0, "max": 1.0, "fmt": "{:.2f}p"},
     "battery_wear_cost": {"label": "Wear Cost", "kind": "float", "min": 0.0, "max": 0.25, "fmt": "pence"},

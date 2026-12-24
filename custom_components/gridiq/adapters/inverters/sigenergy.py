@@ -565,7 +565,7 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
         if is_hold:
             live_soc = read_float(hass, config.get(CONF_BATTERY_SOC))
             if live_soc is not None:
-                clamped = min(clamped, max(10.0, live_soc - 2.0))
+                clamped = min(clamped, max(1.0, live_soc - 2.0))
         ok, changed = await self._async_set_number(
             hass, min_eid, clamped, step_override=1.0, tolerance=0.5
         )

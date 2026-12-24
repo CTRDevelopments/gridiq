@@ -148,22 +148,25 @@ def _snap_soc_5pct(soc_pct: float) -> int:
 def _resolve_effective_hw_min_soc(
     coordinator: GridIQCoordinator, terminal_floor_pct: float
 ) -> tuple[float, float]:
-    """Return (hw_min_soc_pct, effective_terminal_floor_pct) respecting pre-existing user reserve."""
+    """Return (hw_min_soc_pct, effective_terminal_floor_pct) respecting pre-existing user reserve (1–100%)."""
     baseline = coordinator.storage.get_inverter_baseline()
     orig = baseline.get("original_min_soc_pct")
     user_explicit = bool(baseline.get("user_min_soc_explicit", False))
+    floor_clamped = max(1.0, min(100.0, float(terminal_floor_pct)))
 
     if orig is not None:
-        orig_f = max(DEFAULT_HARDWARE_MIN_SOC, min(100.0, float(orig)))
-        if user_explicit and terminal_floor_pct < orig_f:
-            hw_min = max(DEFAULT_HARDWARE_MIN_SOC, terminal_floor_pct)
-            eff_terminal = max(hw_min, terminal_floor_pct)
+        orig_f = max(1.0, min(100.0, float(orig)))
+        if user_explicit and floor_clamped < orig_f:
+            hw_min = floor_clamped
+            eff_terminal = floor_clamped
         else:
             hw_min = orig_f
-            eff_terminal = max(terminal_floor_pct, orig_f)
+            eff_terminal = max(floor_clamped, orig_f)
         return hw_min, eff_terminal
 
-    return DEFAULT_HARDWARE_MIN_SOC, max(DEFAULT_HARDWARE_MIN_SOC, terminal_floor_pct)
+    if user_explicit and floor_clamped < DEFAULT_HARDWARE_MIN_SOC:
+        return floor_clamped, floor_clamped
+    return DEFAULT_HARDWARE_MIN_SOC, max(DEFAULT_HARDWARE_MIN_SOC, floor_clamped)
 
 
 def _get_restore_kwargs(coordinator: GridIQCoordinator) -> dict[str, Any]:

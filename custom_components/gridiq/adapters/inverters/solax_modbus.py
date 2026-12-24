@@ -912,7 +912,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         min_soc_eid = config.get(CONF_MIN_SOC_ENTITY)
         if not min_soc_eid:
             return False
-        clamped = float(max(10, min(100, int(round(soc_pct)))))
+        clamped = float(max(1, min(100, int(round(soc_pct)))))
         ok, _ = await self._async_set_number(
             hass, str(min_soc_eid), clamped, step_override=1.0, tolerance=0.5
         )

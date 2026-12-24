@@ -930,7 +930,7 @@ def enrich_event_profitability(
     controls = coordinator.controls
     dur_hrs = max(0.0833, (ev.end - ev.start).total_seconds() / 3600.0)
     cap_kwh = max(5.0, float(controls.get("battery_capacity", 20.0)))
-    min_soc = max(5.0, min(90.0, float(controls.get("min_target_soc", 20.0))))
+    min_soc = max(1.0, min(90.0, float(controls.get("min_target_soc", 20.0))))
     max_soc = max(min_soc + 5.0, min(100.0, float(controls.get("max_grid_charge_soc", 95.0))))
     usable_kwh = max(1.0, ((max_soc - min_soc) / 100.0) * cap_kwh)
     max_exp_kw = max(0.0, float(controls.get("max_export_rate", 10.0)))

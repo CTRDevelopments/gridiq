@@ -15483,3 +15483,48 @@ def test_beta51_plain_english_ui_display_labels_and_preserved_keys() -> None:
     # 5. Zero leftover "Zero-Touch" in USER_GUIDE.md
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
     assert "zero-touch" not in ug_txt.lower()
+
+
+def test_beta51_min_soc_below_10_down_to_1_pct_end_to_end(fake_hass: Any) -> None:
+    """Verify End-of-Day Min SoC can be set down to 1% across number entity, What-If Sandbox, dispatcher, Victron 5% snapping, and frontend sliders while respecting unedited pre-existing reserve and inverter firmware limits."""
+    from custom_components.gridiq.adapters.inverters.victron_gx import snap_victron_min_soc
+    from custom_components.gridiq.engines.dispatcher import _resolve_effective_hw_min_soc
+    from custom_components.gridiq.engines.what_if import SAFE_STRATEGY_META
+    from custom_components.gridiq.number import NUMBERS
+    from custom_components.gridiq.select import ESS_MIN_SOC_OPTIONS
+
+    # 1. HA Number entity & Select options allow down to 1% (0%/5% in 5%-step dropdown)
+    num_map = {d.key: d for d in NUMBERS}
+    assert num_map["end_of_day_min_soc"].native_min_value == 1.0
+    assert num_map["end_of_day_min_soc"].native_max_value == 50.0
+    assert "0%" in ESS_MIN_SOC_OPTIONS and "5%" in ESS_MIN_SOC_OPTIONS
+    assert SAFE_STRATEGY_META["min_target_soc"]["min"] == 1.0
+
+    # 2. Victron 5% register snapper now allows 0% and 5% instead of clamping at 10%
+    assert snap_victron_min_soc(1.0) == 0
+    assert snap_victron_min_soc(5.0) == 5
+    assert snap_victron_min_soc(10.0) == 10
+
+    # 3. Dispatcher respects pre-existing 20% inverter reserve until user explicitly lowers slider,
+    #    then honors explicit 1% or 5% setting cleanly!
+    coord = _make_coordinator(fake_hass, {})
+    base = coord.storage.get_inverter_baseline()
+    base["original_min_soc_pct"] = 20.0
+    base["user_min_soc_explicit"] = False
+    assert _resolve_effective_hw_min_soc(coord, 5.0) == (20.0, 20.0)
+
+    base["user_min_soc_explicit"] = True
+    assert _resolve_effective_hw_min_soc(coord, 5.0) == (5.0, 5.0)
+    assert _resolve_effective_hw_min_soc(coord, 1.0) == (1.0, 1.0)
+
+    # Also works if no baseline is read yet and user explicitly set 1%
+    base["original_min_soc_pct"] = None
+    assert _resolve_effective_hw_min_soc(coord, 1.0) == (1.0, 1.0)
+    base["user_min_soc_explicit"] = False
+    assert _resolve_effective_hw_min_soc(coord, 1.0) == (10.0, 10.0)
+
+    # 4. Frontend sliders (Controls & What-If Sandbox) both allow min="1"
+    root_dir = Path(__file__).resolve().parents[1]
+    ge_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert 'min="1" max="50" step="1" value="${minSoc}" data-slider="min_target_soc"' in ge_txt
+    assert 'min="1" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc"' in ge_txt
