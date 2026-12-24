@@ -436,8 +436,8 @@ _DAY_OPTIONS = [
 ]
 
 _SMART_LOAD_ROLE_OPTIONS = [
-    {"value": SMART_LOAD_ROLE_BOTH, "label": "Shed & Dump (PhaseAssist Tier 1.5 + Surplus Dump)"},
-    {"value": SMART_LOAD_ROLE_SHED, "label": "Shed Only (PhaseAssist Tier 1.5 Overload Protection)"},
+    {"value": SMART_LOAD_ROLE_BOTH, "label": "Auto-Off & Surplus Dump (PhaseAssist)"},
+    {"value": SMART_LOAD_ROLE_SHED, "label": "Auto-Off Only (PhaseAssist Overload Protection)"},
     {"value": SMART_LOAD_ROLE_DUMP, "label": "Dump Only (Plunge / Free / Clipped / Cheap Solar)"},
 ]
 

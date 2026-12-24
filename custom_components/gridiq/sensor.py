@@ -345,7 +345,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="ev_smart_slot_hours",
-        name="EV Smart Slot Hours Used",
+        name="EV Smart-Slot Hours Today",
         icon="mdi:clock-check-outline",
         device_class=SensorDeviceClass.DURATION,
         native_unit_of_measurement=UnitOfTime.HOURS,
@@ -395,7 +395,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="home_htc",
-        name="Envelope Heat Transfer Coefficient",
+        name="House Heat Loss Rate",
         icon="mdi:home-thermometer-outline",
         native_unit_of_measurement="W/K",
         value_key="home_htc",
@@ -403,7 +403,7 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
     ),
     GridIQSensorDescription(
         key="home_thermal_mass",
-        name="Envelope Thermal Mass",
+        name="House Thermal Mass",
         icon="mdi:weight-kilogram",
         native_unit_of_measurement="kWh/K",
         value_key="home_thermal_mass",

@@ -66,7 +66,7 @@ class MyenergiZappiChargerAdapter(BaseHAChargerAdapter):
     """
 
     adapter_id = EV_BACKEND_MYENERGI_ZAPPI
-    display_name = "myenergi Zappi EV Charger — Fast / Eco+ / Stop (Zero-Touch)"
+    display_name = "myenergi Zappi EV Charger — Fast / Eco+ / Stop (Auto-Detected)"
     platforms = _MYENERGI_PLATFORMS
 
     capabilities = ChargerCapabilities(

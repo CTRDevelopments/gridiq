@@ -529,15 +529,15 @@ async def async_evaluate_smart_loads(
                             rt["owned_shed"][slot.slot_id] = now_m
                         shed_count += 1
                         shed_power_kw += live_kw
-                        state_label = "Shed (Tier 1.5)"
+                        state_label = "Shed (Smart Load)"
                         detail_note = (
-                            f"Shed {slot.name} ({live_kw:.1f} kW on {slot.phase}) under PhaseAssist Tier 1.5 "
+                            f"Turned off {slot.name} ({live_kw:.1f} kW on {slot.phase}) under PhaseAssist overload protection "
                             f"before EV throttling."
                         )
                         record_decision_event(
                             coordinator,
                             category="loads",
-                            title=f"Tier 1.5 Shed: {slot.name} OFF",
+                            title=f"Smart Load Shed: {slot.name} OFF",
                             detail=detail_note,
                             severity="warn",
                             dedupe_key=f"load_{slot.slot_id}",
@@ -550,7 +550,7 @@ async def async_evaluate_smart_loads(
             elif is_owned_shed:
                 shed_count += 1
                 shed_power_kw += slot.nominal_kw
-                state_label = "Shed (Tier 1.5)"
+                state_label = "Shed (Smart Load)"
 
         # --- PRIORITY B: Restore GridIQ-shed load once phase clears + 60s cooldown ---
         elif is_owned_shed:
@@ -565,7 +565,7 @@ async def async_evaluate_smart_loads(
                         record_decision_event(
                             coordinator,
                             category="loads",
-                            title=f"Tier 1.5 Restore: {slot.name} ON",
+                            title=f"Smart Load Restore: {slot.name} ON",
                             detail=detail_note,
                             severity="ok",
                             dedupe_key=f"load_{slot.slot_id}",
@@ -694,7 +694,7 @@ async def async_evaluate_smart_loads(
         )
 
     if shed_count > 0:
-        overall = f"Shedding Tier 1.5 ({shed_count} load{'s' if shed_count != 1 else ''})"
+        overall = f"Shedding ({shed_count} load{'s' if shed_count != 1 else ''})"
     elif dump_count > 0:
         overall = f"Dumping ({dump_count} load{'s' if dump_count != 1 else ''})"
     else:

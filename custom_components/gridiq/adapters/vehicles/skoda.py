@@ -45,7 +45,7 @@ class SkodaVehicleAdapter(BaseHAVehicleAdapter):
     """
 
     adapter_id = VEHICLE_ADAPTER_SKODA
-    display_name = "Škoda (Official Škoda / MySkoda — Zero-Touch)"
+    display_name = "Škoda (Official Škoda / MySkoda — Auto-Detected)"
     platforms = _SKODA_PLATFORMS
 
     capabilities = VehicleCapabilities(

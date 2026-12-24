@@ -11,8 +11,8 @@
         "description": "{detection_hint}",
         "data": {
           "inverter_backend": "Inverter / Battery System",
-          "phase_mode": "Electrical Supply Topology",
-          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
+          "phase_mode": "Single-Phase or 3-Phase Supply",
+          "enable_heat_pump": "Enable Heat Pump & Home Heat-Loss Modeling",
           "enable_ev": "Enable EV Charging & Smart Tariff Coordination",
           "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
           "override_discovered_entities": "Review or override auto-detected inverter entities"
@@ -32,13 +32,13 @@
         "data": {
           "battery_soc": "Battery State of Charge (%)",
           "battery_power": "Battery Charge/Discharge Power",
-          "invert_battery_power": "Invert Battery Power Polarity",
+          "invert_battery_power": "Flip Battery Power Sign (+ / -)",
           "pv_power": "Live Solar PV Power",
           "pv_daily": "Daily Solar PV Energy (kWh)",
           "grid_power": "Live Grid Power (Signed Import/Export)",
           "grid_import_power": "Live Grid Import Power (Split Sensor — Optional)",
           "grid_export_power": "Live Grid Export Power (Split Sensor — Optional)",
-          "invert_grid_power": "Invert Grid Power Polarity",
+          "invert_grid_power": "Flip Grid Power Sign (+ / -)",
           "home_power": "Total Home Demand Power (Optional — Derived if Blank)",
           "grid_power_l1": "Grid Power L1 (Import/Export)",
           "grid_power_l2": "Grid Power L2 (Import/Export)",
@@ -85,9 +85,9 @@
           "main_fuse_amps": "PhaseAssist — House Main Fuse Rating (Per Phase, 0 = Off)",
           "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
-          "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
+          "inverter_phase_count": "Inverter Phases (3-Phase Homes with 1-Phase Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
-          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)",
+          "pv_coupling": "Solar Panel Wiring (AC vs DC Coupled)",
           "giv_pause_mode_entity": "GivEnergy Battery Pause Mode (select — Optional)",
           "giv_eco_switch_entity": "GivEnergy Eco Mode Switch (switch — givenergy_local Optional)",
           "giv_charge_target_soc_entity": "GivEnergy Charge Target SoC (number, %)",
@@ -160,7 +160,7 @@
           "main_fuse_amps": "Optional software peak-shaving ceiling per phase (e.g. 60A, 80A, or 100A DNO cut-out fuse; 0 = disabled). Does not replace certified hardware fuse or EV CT clamp protection.",
           "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
-          "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
+          "inverter_phase_count": "Auto matches your supply type (1-phase or 3-phase). Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
           "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage.",
           "giv_pause_mode_entity": "Optional GivTCP v3 / givenergy_local Battery Pause Mode select (Disabled / PauseDischarge) used alongside 0 W discharge limit for PV-safe battery hold.",
@@ -432,7 +432,7 @@
           "thermal": "Heat Pump & Thermal Modeling",
           "ev": "EV Charging & Vehicles",
           "save_and_close": "Save all changes & close",
-          "smart_loads": "PhaseAssist Smart Loads (Shed & Dump)",
+          "smart_loads": "Smart Loads (Auto-Off & Surplus Dump)",
           "ai_assist": "AI Assistant / Assist & MCP (Read-Only)",
           "health_alerts": "Proactive Health & Anomaly Push Alerts"
         }
@@ -447,19 +447,19 @@
       },
       "inverter": {
         "title": "Inverter, Battery & Grid",
-        "description": "Select your inverter / battery system, supply topology, sensors, and control entities. Changing the inverter system refreshes the available fields automatically.",
+        "description": "Select your inverter / battery system, supply type (1-phase or 3-phase), sensors, and control entities. Changing the inverter system refreshes the available fields automatically.",
         "data": {
           "inverter_backend": "Inverter / Battery System",
           "rediscover_inverter": "Auto-populate matching entities for the selected inverter on submit",
           "battery_soc": "Battery State of Charge (%)",
           "battery_power": "Battery Charge/Discharge Power",
-          "invert_battery_power": "Invert Battery Power Polarity",
+          "invert_battery_power": "Flip Battery Power Sign (+ / -)",
           "pv_power": "Live Solar PV Power",
           "pv_daily": "Daily Solar PV Energy (kWh)",
           "grid_power": "Live Grid Power (Signed Import/Export)",
           "grid_import_power": "Live Grid Import Power (Split Sensor — Optional)",
           "grid_export_power": "Live Grid Export Power (Split Sensor — Optional)",
-          "invert_grid_power": "Invert Grid Power Polarity",
+          "invert_grid_power": "Flip Grid Power Sign (+ / -)",
           "home_power": "Total Home Demand Power (Optional — Derived if Blank)",
           "grid_power_l1": "Grid Power L1 (Import/Export)",
           "grid_power_l2": "Grid Power L2 (Import/Export)",
@@ -467,7 +467,7 @@
           "phase_l1": "Phase L1 Load Power",
           "phase_l2": "Phase L2 Load Power",
           "phase_l3": "Phase L3 Load Power",
-          "phase_mode": "Electrical Supply Topology",
+          "phase_mode": "Single-Phase or 3-Phase Supply",
           "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
           "gx_grid_setpoint_entity": "Victron GX ESS Grid Setpoint Entity (number)",
           "gx_ess_min_soc_entity": "Victron GX ESS Minimum SoC Entity (number)",
@@ -508,9 +508,9 @@
           "main_fuse_amps": "PhaseAssist — House Main Fuse Rating (Per Phase, 0 = Off)",
           "phase_assist_margin_pct": "PhaseAssist — Soft Shave Margin (%)",
           "inverter_passthrough_amps": "PhaseAssist — Inline Pass-Through Limit (Optional, 0 = Grid-Parallel)",
-          "inverter_phase_count": "Inverter Phase Topology (For 3-Phase Homes with 1P Inverters)",
+          "inverter_phase_count": "Inverter Phases (3-Phase Homes with 1-Phase Inverters)",
           "inverter_offgrid_limit_kw": "Off-Grid Continuous Inverter Limit (Per Phase)",
-          "pv_coupling": "Solar PV Coupling Topology (Clipping Protection)",
+          "pv_coupling": "Solar Panel Wiring (AC vs DC Coupled)",
           "giv_pause_mode_entity": "GivEnergy Battery Pause Mode (select — Optional)",
           "giv_eco_switch_entity": "GivEnergy Eco Mode Switch (switch — givenergy_local Optional)",
           "giv_charge_target_soc_entity": "GivEnergy Charge Target SoC (number, %)",
@@ -551,7 +551,7 @@
           "main_fuse_amps": "Optional software peak-shaving ceiling per phase (e.g. 60A, 80A, or 100A DNO cut-out fuse; 0 = disabled). Does not replace certified hardware fuse or EV CT clamp protection.",
           "phase_assist_margin_pct": "Target soft ceiling percentage of your main fuse rating (default 90%, e.g. 20.7 kW on 100A / 12.4 kW on 60A).",
           "inverter_passthrough_amps": "Leave at 0 for standard grid-parallel hybrids. Only set if whole-home loads pass inline through an inverter relay smaller than your street fuse (e.g. 35A or 50A).",
-          "inverter_phase_count": "Auto matches your supply topology. Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
+          "inverter_phase_count": "Auto matches your supply type (1-phase or 3-phase). Choose Single-Phase Inverter if you have a 3-phase supply with a 1-phase inverter on L1.",
           "inverter_offgrid_limit_kw": "Maximum continuous AC output per phase while islanded in Off-Grid Idle Mode (default 7.0 kW). Never throttles On-Grid charging.",
           "pv_coupling": "Choose DC-Coupled Hybrid if your solar panels connect directly to your hybrid inverter's MPPTs and peak midday PV can exceed your AC inverter or DNO G98/G99 export cap (Max Export Rate). GridIQ's 48h optimizer will then automatically leave morning battery headroom whenever rescuing 0p clipped DC solar beats overnight grid arbitrage.",
           "giv_pause_mode_entity": "Optional GivTCP v3 / givenergy_local Battery Pause Mode select (Disabled / PauseDischarge) used alongside 0 W discharge limit for PV-safe battery hold.",
@@ -693,7 +693,7 @@
         "title": "Heat Pump & Thermal Modeling",
         "description": "Select your heat pump control backend, performance profile, and whichever sensors you have. Every sensor you add progressively improves daily demand forecasting.",
         "data": {
-          "enable_heat_pump": "Enable Heat Pump & Thermal Envelope Modeling",
+          "enable_heat_pump": "Enable Heat Pump & Home Heat-Loss Modeling",
           "rediscover_heatpump": "Auto-populate heat pump & diverter entities on submit",
           "heatpump_backend": "Heat Pump Control Integration (How GridIQ Connects)",
           "heatpump_model": "Heat Pump COP Performance Profile (Forecasting Physics)",
@@ -810,8 +810,8 @@
         }
       },
       "smart_loads": {
-        "title": "PhaseAssist Tier 1.5 — Smart Sheddable & Dump Loads",
-        "description": "Map 1–3 optional controllable switches (immersion heater, hot tub, workshop heater, dehumidifier). Tier 1.5 sheds loads on overloaded phases before EV throttling. Dump mode automatically uses live/learned inverter & battery RTE + wear math to fire only on plunge prices, Free Energy, clipped solar, or full-battery surplus below your stored-energy replacement cost.",
+        "title": "Smart Loads (Auto-Off & Surplus Dump)",
+        "description": "Map 1–3 optional controllable switches (immersion heater, hot tub, workshop heater, dehumidifier). Smart Loads automatically turn off on overloaded phases before EV charging is reduced. Surplus dump mode uses live/learned inverter and battery efficiency plus wear cost to turn on only during negative/free prices, clipped solar, or full-battery surplus below your stored-energy replacement cost.",
         "data": {
           "smart_load1_name": "Load 1 — Friendly Name",
           "smart_load1_switch": "Load 1 — Switch or Diverter Select Entity (Leave Blank to Disable)",
@@ -836,9 +836,9 @@
           "smart_load3_priority": "Load 3 — Priority"
         },
         "data_description": {
-          "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding.",
-          "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding.",
-          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during Tier 1.5 shedding."
+          "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding.",
+          "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding.",
+          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding."
         }
       },
       "ai_assist": {

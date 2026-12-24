@@ -120,7 +120,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for the native Home Assistant Victron GX / MQTT integration."""
 
     adapter_id = INVERTER_BACKEND_VICTRON_GX
-    display_name = "Victron GX / MQTT (Zero-Touch Auto-Detect)"
+    display_name = "Victron GX / MQTT (Auto-Detected)"
     platforms = _VICTRON_PLATFORMS
 
     capabilities = InverterCapabilities(

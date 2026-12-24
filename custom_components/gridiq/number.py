@@ -385,7 +385,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
     ),
     GridIQNumberDescription(
         key="high_soc_dwell_penalty",
-        name="High-SoC Dwell Penalty",
+        name="Full-Charge Penalty",
         icon="mdi:battery-clock-outline",
         native_min_value=0.0,
         native_max_value=1.0,
@@ -413,7 +413,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
     ),
     GridIQNumberDescription(
         key="damping_history_days",
-        name="Damping History Window",
+        name="Damping History (Days)",
         icon="mdi:calendar-range",
         native_min_value=1.0,
         native_max_value=30.0,
@@ -425,7 +425,7 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
     ),
     GridIQNumberDescription(
         key="damping_delta_scale",
-        name="Damping Delta Scale",
+        name="Damping Step Speed",
         icon="mdi:tune-vertical",
         native_min_value=0.0,
         native_max_value=1.0,

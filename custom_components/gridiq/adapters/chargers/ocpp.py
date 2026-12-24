@@ -63,7 +63,7 @@ class OCPPChargerAdapter(BaseHAChargerAdapter):
     """
 
     adapter_id = EV_BACKEND_OCPP
-    display_name = "Universal OCPP Charger — 1.6J / 2.0.1 / 2.1 (Zero-Touch, Local)"
+    display_name = "Universal OCPP Charger — 1.6J / 2.0.1 / 2.1 (Auto-Detected, Local)"
     platforms = _OCPP_PLATFORMS
 
     capabilities = ChargerCapabilities(

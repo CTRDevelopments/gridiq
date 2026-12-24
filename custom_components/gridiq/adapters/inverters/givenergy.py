@@ -143,7 +143,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
     """
 
     adapter_id = INVERTER_BACKEND_GIVENERGY
-    display_name = "GivEnergy — Local GivTCP / GivEnergy Local (Zero-Touch, No Cloud)"
+    display_name = "GivEnergy — Local GivTCP / GivEnergy Local (Auto-Detected, No Cloud)"
     platforms = _GIVENERGY_PLATFORMS
 
     capabilities = InverterCapabilities(

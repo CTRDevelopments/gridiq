@@ -826,7 +826,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
     """Read-only adapter for autonomous heat pumps: forecasts demand & protects battery runway."""
 
     adapter_id = HEATPUMP_BACKEND_MONITOR
-    display_name = "Autonomous / Monitor-Only (No Control — Forecast & Battery Quarantine)"
+    display_name = "Autonomous / Monitor-Only (No Control — Forecast & Battery Reserve)"
     platforms = ()
     capabilities = HeatPumpCapabilities(
         supports_flow_temp_control=False,

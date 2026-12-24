@@ -998,7 +998,7 @@ class SunsynkInverterAdapter(BaseSunsynkDeyeInverterAdapter):
     """Zero-touch local Modbus / MQTT adapter for Sunsynk hybrid inverters."""
 
     adapter_id = INVERTER_BACKEND_SUNSYNK
-    display_name = "Sunsynk — Local Modbus / MQTT (Zero-Touch)"
+    display_name = "Sunsynk — Local Modbus / MQTT (Auto-Detected)"
 
     def is_available(self, hass: HomeAssistant) -> bool:
         """Detect a Sunsynk (or unlabelled Deye-family) inverter locally without matching Victron MQTT."""
@@ -1012,7 +1012,7 @@ class DeyeInverterAdapter(BaseSunsynkDeyeInverterAdapter):
     """Zero-touch local Modbus / MQTT adapter for Deye hybrid inverters."""
 
     adapter_id = INVERTER_BACKEND_DEYE
-    display_name = "Deye — Local Modbus / MQTT (Zero-Touch)"
+    display_name = "Deye — Local Modbus / MQTT (Auto-Detected)"
 
     def is_available(self, hass: HomeAssistant) -> bool:
         """Detect a Deye inverter locally over Solarman V5, kellerza/sunsynk MQTT, Solar Assistant, or ESPHome."""

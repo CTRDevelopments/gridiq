@@ -116,7 +116,7 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
     """
 
     adapter_id = INVERTER_BACKEND_LUXPOWER
-    display_name = "LuxPower — Local Modbus TCP (Zero-Touch, No Cloud)"
+    display_name = "LuxPower — Local Modbus TCP (Auto-Detected, No Cloud)"
     platforms = _LUXPOWER_LOCAL_PLATFORMS
 
     capabilities = InverterCapabilities(

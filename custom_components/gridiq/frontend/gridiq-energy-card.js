@@ -5796,7 +5796,7 @@ export function registerEnergyCard(shared) {
           <div class="stat-tile" data-tip="Estimated battery wear over ${this._escHtml(horizonTxt)}: Equivalent Full Cycles (1.0 cyc = 200% total SoC swing) and total hours spent sitting above 90% SoC.">
             <div class="stat-label">LONGEVITY (48H)</div>
             <div class="stat-val purple">${Number(candCycles || 0).toFixed(2)} cyc</div>
-            <div class="stat-sub">&gt;90% Dwell: <strong>${Number(candDwellHrs || 0).toFixed(1)}h</strong> (Live ${Number(liveDwellHrs || 0).toFixed(1)}h)${candPeakSoc ? ` · Peak ${Number(candPeakSoc).toFixed(0)}%` : ''}</div>
+            <div class="stat-sub">Time &gt;90%: <strong>${Number(candDwellHrs || 0).toFixed(1)}h</strong> (Live ${Number(liveDwellHrs || 0).toFixed(1)}h)${candPeakSoc ? ` · Peak ${Number(candPeakSoc).toFixed(0)}%` : ''}</div>
           </div>
         </div>
         ${(profileBadge || changes.length || skippedHyp.length || emptyChangesMsg) ? `
@@ -6646,17 +6646,17 @@ export function registerEnergyCard(shared) {
               : `<div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><div class="ctrl-sub" style="padding:6px 0;">Single expected curve (${this._escHtml(this._getSolarForecastMeta().shortLabel)} — no P10/P90 bands)</div></div>`}
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red">${Number(ov.min_target_soc).toFixed(0)}%</span></div><input type="range" min="10" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Grid Charge SoC</span><span class="slider-val cyan">${Number(ov.max_grid_charge_soc).toFixed(0)}%</span></div><input type="range" min="80" max="100" step="1" value="${ov.max_grid_charge_soc}" data-wi-field="max_grid_charge_soc" data-wi-type="float" /></div>
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">High-SoC Dwell Penalty</span><span class="slider-val amber">${Number(ov.high_soc_dwell_penalty) > 0 ? `${Number(ov.high_soc_dwell_penalty).toFixed(2)}p` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${ov.high_soc_dwell_penalty}" data-wi-field="high_soc_dwell_penalty" data-wi-type="float" /></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Full-Charge Penalty</span><span class="slider-val amber">${Number(ov.high_soc_dwell_penalty) > 0 ? `${Number(ov.high_soc_dwell_penalty).toFixed(2)}p` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${ov.high_soc_dwell_penalty}" data-wi-field="high_soc_dwell_penalty" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Battery Wear Cost</span><span class="slider-val amber">${(Number(ov.battery_wear_cost) * 100).toFixed(1)}p/kWh</span></div><input type="range" min="0" max="0.25" step="0.005" value="${ov.battery_wear_cost}" data-wi-field="battery_wear_cost" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Profit Margin</span><span class="slider-val purple">${Number(ov.arbitrage_margin).toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${ov.arbitrage_margin}" data-wi-field="arbitrage_margin" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Load Forecast Scaling</span><span class="slider-val cyan">${Number(ov.load_forecast_scaling).toFixed(0)}%</span></div><input type="range" min="80" max="130" step="5" value="${ov.load_forecast_scaling}" data-wi-field="load_forecast_scaling" data-wi-type="float" /></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Live Load Drift Cap</span><span class="slider-val amber">${Number(ov.load_drift_cap) > 0 ? `±${Number(ov.load_drift_cap).toFixed(0)}%` : 'Off'}</span></div><input type="range" min="0" max="40" step="5" value="${ov.load_drift_cap}" data-wi-field="load_drift_cap" data-wi-type="float" /></div>
           </div>
           <div class="ctrl-grid-3" style="margin-top:8px;">
-            <div class="toggle-card ${ov.peak_arbitrage_topup ? 'on-amber' : ''}" data-wi-bool="peak_arbitrage_topup"><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${ov.peak_arbitrage_topup ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.peak_arbitrage_topup ? 'checked' : ''}"></div></div>
+            <div class="toggle-card ${ov.peak_arbitrage_topup ? 'on-amber' : ''}" data-wi-bool="peak_arbitrage_topup"><div><div class="ctrl-title">Daytime Peak Top-Up</div><div class="ctrl-sub">${ov.peak_arbitrage_topup ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.peak_arbitrage_topup ? 'checked' : ''}"></div></div>
             <div class="toggle-card ${ov.weekly_balance_enabled ? 'on-green' : ''}" data-wi-bool="weekly_balance_enabled"><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${ov.weekly_balance_enabled ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.weekly_balance_enabled ? 'checked' : ''}"></div></div>
             <div class="toggle-card ${ov.smart_load_forecaster ? 'on-green' : ''}" data-wi-bool="smart_load_forecaster"><div><div class="ctrl-title">Smart Load Forecaster</div><div class="ctrl-sub">${ov.smart_load_forecaster ? 'Weekday/We + Thermal' : 'Legacy Flat'}</div></div><div class="switch ${ov.smart_load_forecaster ? 'checked' : ''}"></div></div>
-            ${hasHp ? `<div class="toggle-card ${ov.hp_quarantine ? 'on-green' : ''}" data-wi-bool="hp_quarantine"><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${ov.hp_quarantine ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.hp_quarantine ? 'checked' : ''}"></div></div>` : ''}
+            ${hasHp ? `<div class="toggle-card ${ov.hp_quarantine ? 'on-green' : ''}" data-wi-bool="hp_quarantine"><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${ov.hp_quarantine ? 'ON' : 'OFF'}</div></div><div class="switch ${ov.hp_quarantine ? 'checked' : ''}"></div></div>` : ''}
           </div>
         `;
       } else if (ptab === 'hardware') {
@@ -6819,7 +6819,7 @@ export function registerEnergyCard(shared) {
           actBadge = `<span class="rate-act-tag rate-act-exp" title="Scheduled ${s.kw.toFixed(1)}kW Export">${RATE_BADGE_SVGS.export}</span>`;
         } else if (s.state === '📥') {
           if (s.peakCharge) {
-            actBadge = `<span class="rate-act-tag rate-act-peak" title="Scheduled Peak Arbitrage Top-Up (${s.kw.toFixed(1)}kW)">${RATE_BADGE_SVGS.peak}</span>`;
+            actBadge = `<span class="rate-act-tag rate-act-peak" title="Scheduled Daytime Peak Top-Up (${s.kw.toFixed(1)}kW)">${RATE_BADGE_SVGS.peak}</span>`;
           } else if (mode === 'import') {
             actBadge = `<span class="rate-act-tag rate-act-chg" title="Scheduled Charge">${RATE_BADGE_SVGS.charge}</span>`;
           }
@@ -7116,7 +7116,7 @@ export function registerEnergyCard(shared) {
       const elMids = sky.el_mids || [4, 12, 20.5, 30, 40, 50, 60];
 
       if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
-        return '<div class="ac-log-empty">3D Sky Obstruction Map awaiting telemetry.</div>';
+        return '<div class="ac-log-empty">3D Sky Obstruction Map waiting for readings.</div>';
       }
 
       const nE = grid.length;
@@ -7173,7 +7173,7 @@ export function registerEnergyCard(shared) {
             avgDepth,
             avgT,
             isObs,
-            label: `Az ${azLabels[a] || ''} · El ${elLabels[e] || ''}: ${Math.round(avgT * 100)}% sky transmittance`,
+            label: `Az ${azLabels[a] || ''} · El ${elLabels[e] || ''}: ${Math.round(avgT * 100)}% forecast reaching panels`,
           });
         }
       }
@@ -7405,7 +7405,7 @@ export function registerEnergyCard(shared) {
       const tuneBtnLabel = sfMeta.isSolcast ? 'Tune Solcast' : 'Tune Solar Damping';
 
       const pillHtml = sfMeta.supportsDampWrite
-        ? `<div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'API Write ON' : 'Local Only'}</div>`
+        ? `<div class="status-pill ${dampingWriteOn ? 'pill-cyan' : 'pill-amber'}"><span class="pill-pulse"></span>${dampingWriteOn ? 'Solcast Sync ON' : 'Local Only'}</div>`
         : `<div class="status-pill pill-cyan"><span class="pill-pulse"></span>Local Damping</div>`;
 
       const footerLeft = sfMeta.supportsManualPoll
@@ -7427,7 +7427,7 @@ export function registerEnergyCard(shared) {
       const apiWriteToggleHtml = sfMeta.supportsDampWrite
         ? `
               <div class="toggle-card ${dampingWriteOn ? 'on-green' : ''}" data-toggle="damping_write_enable" data-tip="When enabled, GridIQ pushes the 24 hourly factors back into solcast_solar.set_dampening at 00:01.">
-                <div><div class="ctrl-title">Solcast API Write</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
+                <div><div class="ctrl-title">Push Shading Factors to Solcast</div><div class="ctrl-sub">${dampingWriteOn ? 'Pushing hourly weights to Solcast' : 'Read-only (local damping inside GridIQ)'}</div></div>
                 <div class="switch ${dampingWriteOn ? 'checked' : ''}"></div>
               </div>`
         : '';
@@ -7469,7 +7469,7 @@ export function registerEnergyCard(shared) {
                   <div class="ctrl-acc-body">
                     <div class="solar-controls-stack">
                       <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly shading damping factors (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
-                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly shading damping factors each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Delta Scale</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
+                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly shading damping factors each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Step Speed</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
                     </div>
                   </div>
                 ` : ''}
@@ -8000,7 +8000,7 @@ export function registerEnergyCard(shared) {
               ${s.diagnosis ? `<div class="cm-step-diag">💡 ${this._escHtml(s.diagnosis)}</div>` : ''}
             </div>
           `).join('')}</div>`
-        : '<div class="cm-step-ev" style="margin-top:6px;">Runs a non-destructive 2-minute check (telemetry polarity, Min SoC, 1.5 kW charge, hold, export &amp; optional off-grid) and automatically restores your inverter baseline.</div>';
+        : '<div class="cm-step-ev" style="margin-top:6px;">Runs a non-destructive 2-minute check (sensor direction, Min SoC, 1.5 kW charge, hold, export &amp; optional off-grid) and automatically restores your inverter baseline.</div>';
 
       let interactiveBtns = '';
       if (this._commShadowUnlockAsk) {
@@ -8490,7 +8490,7 @@ export function registerEnergyCard(shared) {
               </div>
             `;
           }).join('')
-        : `<div style="padding:12px 4px;font-size:12px;color:rgba(255,255,255,0.55);">${this._tlLoading ? 'Loading 24h causal decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
+        : `<div style="padding:12px 4px;font-size:12px;color:rgba(255,255,255,0.55);">${this._tlLoading ? 'Loading 24h decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
 
       return `
         <div class="ctrl-acc ${open ? 'open' : ''}" style="margin:12px 0;">
@@ -8911,7 +8911,7 @@ export function registerEnergyCard(shared) {
       if (Number.isFinite(dhwTemp)) hpLongParts.push(`DHW ${dhwTemp.toFixed(0)}°C`);
       const hpDetail = hpLongParts.join(' · ') || (hpRunning ? 'Active heating / DHW load' : 'Standby');
 
-      // Tier 1.5 Smart Loads
+      // Smart Loads
       const slShedCount = Number(slAttrs.shed_count || 0) || 0;
       const slDumpCount = Number(slAttrs.dump_count || 0) || 0;
       const slShedKw = Number(slAttrs.shed_power_kw || 0) || 0;
@@ -9284,7 +9284,7 @@ export function registerEnergyCard(shared) {
               <!-- On-Hardware Floating Nodes (Power Flow Card Plus style — Tier 1.5 cleanly at top-left!) -->
               <div class="gvis-nodes">
                 <div class="gvis-node ${t.slShedCount > 0 ? 'c-warn' : 'c-load'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="node-load" data-nav="controls" style="left:16%;top:24%;">
-                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-load-dot" style="background:${t.slDot}"></span>TIER 1.5 LOAD</span>
+                  <span class="gvis-hn-lbl"><span class="gvis-hn-dot" data-gvis="n-load-dot" style="background:${t.slDot}"></span>SMART LOAD</span>
                   <span class="gvis-hn-val" data-gvis="n-load-val">${this._escHtml(t.slShortVal)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-load-sub">${this._escHtml(t.slShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-load-det">${this._escHtml(t.slDetail)}</span>
@@ -9329,7 +9329,7 @@ export function registerEnergyCard(shared) {
               </div>
             </div>
 
-            <!-- RIGHT BOXED COLUMN (Order 5..8: Heat Pump -> EV Wallbox -> Tier 1.5 Smart Loads -> Verified Savings) -->
+            <!-- RIGHT BOXED COLUMN (Order 5..8: Heat Pump -> EV Wallbox -> Smart Loads -> Verified Savings) -->
             <div class="gvis-side-col">
               <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
                 <div class="gvis-box-top">
@@ -9351,7 +9351,7 @@ export function registerEnergyCard(shared) {
 
               <div class="gvis-box ${t.slShedCount > 0 ? 'ac-amber' : 'ac-battery'} ${t.hasSmartLoads ? '' : 'gvis-hidden'}" data-gvis="box-load" data-nav="controls">
                 <div class="gvis-box-top">
-                  <span class="gvis-box-title">Tier 1.5 Smart Loads</span>
+                  <span class="gvis-box-title">Smart Loads</span>
                   <span class="gvis-tag ${t.slTagCls}" data-gvis="load-tag">${this._escHtml(t.slShortVal.toUpperCase())}</span>
                 </div>
                 <div class="gvis-box-val sm" data-gvis="load-val">${this._escHtml(t.slStatus)}</div>
@@ -9498,7 +9498,7 @@ export function registerEnergyCard(shared) {
       setTxt('n-hp-sub', t.hpShortSub);
       setTxt('n-hp-det', t.hpDetail);
 
-      // Tier 1.5 Smart Loads
+      // Smart Loads
       const boxLoad = g('box-load'); if (boxLoad) { boxLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); boxLoad.classList.toggle('ac-amber', t.slShedCount > 0); boxLoad.classList.toggle('ac-battery', t.slShedCount === 0); }
       const nodeLoad = g('node-load'); if (nodeLoad) { nodeLoad.classList.toggle('gvis-hidden', !t.hasSmartLoads); nodeLoad.classList.toggle('c-warn', t.slShedCount > 0); nodeLoad.classList.toggle('c-load', t.slShedCount === 0); }
       setShow('pin-load', t.hasSmartLoads);
@@ -10123,7 +10123,7 @@ export function registerEnergyCard(shared) {
       const maxKw = Math.max(1.0, Number(surf.max_kw || 2.0));
 
       if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
-        return '<div class="ac-log-empty">Household load surface awaiting telemetry.</div>';
+        return '<div class="ac-log-empty">Household load surface waiting for readings.</div>';
       }
 
       const nT = grid.length;
@@ -10477,7 +10477,7 @@ export function registerEnergyCard(shared) {
       const maxKw = Math.max(1.0, Number(isCharge ? curves.max_charge_rate_kw : curves.max_export_rate_kw) || 10.0);
 
       if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
-        return '<div class="ac-log-empty">Rate curve surface awaiting telemetry.</div>';
+        return '<div class="ac-log-empty">Rate curve surface waiting for readings.</div>';
       }
 
       const nT = grid.length;
@@ -10631,7 +10631,7 @@ export function registerEnergyCard(shared) {
       const maxKw = Math.max(1.0, Number(isCharge ? curves.max_charge_rate_kw : curves.max_export_rate_kw) || 10.0);
 
       if (!Array.isArray(grid) || !grid.length) {
-        return '<div class="ac-log-empty">Rate curve matrix awaiting telemetry.</div>';
+        return '<div class="ac-log-empty">Rate curve matrix waiting for readings.</div>';
       }
 
       const headerCells = socLabels.map((lbl) => `<th>${this._escHtml(lbl)}%</th>`).join('');
@@ -10719,7 +10719,7 @@ export function registerEnergyCard(shared) {
                       const isHeat = r.kind === 'self_heating';
                       const badge = isHeat
                         ? '<span class="ac-tag-kind ac-kind-warn">Self-Heating</span>'
-                        : '<span class="ac-tag-adapter">Cooling Tau</span>';
+                        : '<span class="ac-tag-adapter">Cooling Time</span>';
                       const metric = isHeat
                         ? `k_heat: <strong>${Number(r.k_heat || 0).toFixed(4)}</strong> (EWMA ${Number(r.smoothed_k_heat || 0).toFixed(4)}) · ${Number(r.kw2_hrs || 0).toFixed(1)} kW²h`
                         : `Tau: <strong>${Number(r.tau_hrs || 0).toFixed(1)} h</strong> (EWMA ${Number(r.smoothed_tau_hrs || 0).toFixed(1)} h) · Out ${Number(r.outdoor_c ?? 0).toFixed(1)}°C`;
@@ -11068,13 +11068,13 @@ export function registerEnergyCard(shared) {
             <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
             <div class="switch ${offGridOn ? 'checked' : ''}"></div>
           </div>` : ''}
-          ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Peak Arbitrage Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasPeakTopup ? `<div class="toggle-card ${peakTopupOn ? 'on-amber' : ''}" data-toggle="peak_arbitrage_topup" data-tip="Allows just-in-time daytime charging at peak import rates before export spikes exceeding ${peakTriggerP.toFixed(1)}p/kWh."><div><div class="ctrl-title">Daytime Peak Top-Up</div><div class="ctrl-sub">${peakTopupOn ? `Armed (≥ ${peakTriggerP.toFixed(1)}p spike)` : `Off-Peak Only (≥ ${peakTriggerP.toFixed(1)}p)`}</div></div><div class="switch ${peakTopupOn ? 'checked' : ''}"></div></div>` : ''}
           ${offpeakMode.exists ? `<div class="ctrl-box no-mb" data-tip="Choose one off-peak charging strategy: Gentle (Spread) charges slowly across the full window to finish 5 mins before off-peak ends; Just-In-Time (Late Start) holds low SoC and starts late to minimise high-SoC dwell; Full Rate charges immediately. A 1h hold is automatically applied on 100% cell-balance nights only.">
             <label class="ctrl-label">Off-Peak Charge Mode</label>
             <select class="ctrl-select" data-select="offpeak_charge_mode">${offpeakMode.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === offpeakMode.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
           </div>` : (hasGentle ? `<div class="toggle-card ${gentleOn ? 'on-green' : ''}" data-toggle="gentle_offpeak_charging" data-tip="Spreads bulk charging across your off-peak window to finish 5 minutes before window end (with a 1h hold on 100% balance nights only)."><div><div class="ctrl-title">Gentle Off-Peak Charging</div><div class="ctrl-sub">${gentleOn ? 'Spread to 5m Before End' : 'Full Max Charge Rate'}</div></div><div class="switch ${gentleOn ? 'checked' : ''}"></div></div>` : '')}
           ${hasWeeklyBal ? `<div class="toggle-card ${weeklyBalOn ? 'on-green' : ''}" data-toggle="weekly_balance_enabled" data-tip="Targets 100% cell balancing on Sunday morning (cheapest window). Automatically skipped if solar PV already reached ≥99.5% within the past 6 days."><div><div class="ctrl-title">Weekly 100% Balance</div><div class="ctrl-sub">${weeklyBalOn ? (solarBalancedRecent ? 'Solar Balanced (Skip Armed)' : 'Sunday 100% Balance Armed') : 'Disabled (Respect Grid Cap)'}</div></div><div class="switch ${weeklyBalOn ? 'checked' : ''}"></div></div>` : ''}
-          ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Quarantine</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasHpQuarantine ? `<div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves predicted heat pump kWh in the battery runway floor so peak grid imports are avoided."><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${quarantineOn ? 'Reserving HP Runway' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>` : ''}
           <div class="ctrl-box no-mb">
             <label class="ctrl-label">Active Tariff Pairing</label>
             <select class="ctrl-select" data-select="tariff_strategy">${options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === currentStrat ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
@@ -11182,8 +11182,8 @@ export function registerEnergyCard(shared) {
                   <div class="stat-sub">${paFuseAmps > 0 ? `Soft ceiling: <strong>${((paFuseAmps * 0.23) * (paMarginPct / 100)).toFixed(1)} kW/ph</strong> (${paFuseAmps.toFixed(0)}A × ${paMarginPct.toFixed(0)}%)` : 'Set Main Fuse Rating &gt; 0 A to arm'}</div>
                 </div>
                 ${hasPaAlerts ? `<div class="toggle-card ${paAlertsOn ? 'on-amber' : ''}" data-toggle="phase_assist_alerts" data-tip="Tier 4 Safety Alerts: notifies your phone / HA panel (bypassing quiet hours, 15-min cooldown) if load stays above your soft ceiling for 30+ seconds after battery &amp; EV are throttled."><div><div class="ctrl-title">Tier 4 Overload Alerts</div><div class="ctrl-sub">${paAlertsOn ? 'Armed (30s Sustained · Quiet-Hours Bypass)' : 'Disabled'}</div></div><div class="switch ${paAlertsOn ? 'checked' : ''}"></div></div>` : ''}
-                ${hasSmartLoads ? `<div class="stat-tile" data-tip="PhaseAssist Tier 1.5 Smart Loads: sheds configured switches on overloaded phases before EV throttling, and opportunistically dumps plunge/free/clipped solar or full-battery surplus below your auto-calculated stored-energy replacement cost (${slBreakevenP.toFixed(1)}p/kWh).">
-                  <div class="stat-label">TIER 1.5 SMART LOADS</div>
+                ${hasSmartLoads ? `<div class="stat-tile" data-tip="PhaseAssist Smart Loads: turns off configured switches on overloaded phases before EV charging is reduced, and opportunistically dumps plunge/free/clipped solar or full-battery surplus below your auto-calculated stored-energy replacement cost (${slBreakevenP.toFixed(1)}p/kWh).">
+                  <div class="stat-label">SMART LOADS</div>
                   <div class="stat-val ${slStatusTxt.startsWith('Shedding') ? 'amber' : (slStatusTxt.startsWith('Dumping') ? 'green' : 'cyan')}" style="font-size:15px;">${this._escHtml(slStatusTxt)}</div>
                   <div class="stat-sub">${slRows.map((r) => `${this._escHtml(r.name)}: <strong>${this._escHtml(r.state)}</strong>`).join(' · ') || `Dump ≤ ${slBreakevenP.toFixed(1)}p/kWh`}</div>
                 </div>` : ''}
@@ -11259,7 +11259,7 @@ export function registerEnergyCard(shared) {
           const econBody = `
             <div class="sliders-grid-3">
               ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
-              ${hasDwellPen ? `<div class="ctrl-box" data-tip="Virtual hourly penalty (p/kWh/h) for holding energy above ${dwellThreshPct}% SoC (auto-linked to min(90%, Max Grid Charge SoC)). Pushes charging just-in-time and trims the top slice early when export spreads are flat. Bypassed during Weekly 100% Balance and Power Up windows. Guide: 0.00 Off · 0.05–0.10p LFP · 0.20–0.50p NMC."><div class="slider-top"><span class="ctrl-label">High-SoC Dwell Penalty (&gt;${dwellThreshPct}%)</span><span class="slider-val amber" data-fmt="dwell">${dwellPen > 0 ? `${dwellPen.toFixed(2)}p/kWh/h` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${dwellPen}" data-slider="high_soc_dwell_penalty" /></div>` : ''}
+              ${hasDwellPen ? `<div class="ctrl-box" data-tip="Virtual hourly penalty (p/kWh/h) for holding energy above ${dwellThreshPct}% SoC (auto-linked to min(90%, Max Grid Charge SoC)). Pushes charging just-in-time and trims the top slice early when export spreads are flat. Bypassed during Weekly 100% Balance and Power Up windows. Guide: 0.00 Off · 0.05–0.10p LFP · 0.20–0.50p NMC."><div class="slider-top"><span class="ctrl-label">Full-Charge Penalty (&gt;${dwellThreshPct}%)</span><span class="slider-val amber" data-fmt="dwell">${dwellPen > 0 ? `${dwellPen.toFixed(2)}p/kWh/h` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${dwellPen}" data-slider="high_soc_dwell_penalty" /></div>` : ''}
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
               ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
               <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>

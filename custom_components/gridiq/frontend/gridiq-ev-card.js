@@ -233,7 +233,7 @@ export function registerEvCard(shared) {
           <div class="alert alert-cyan">
             <span class="alert-dot"></span>
             <div class="alert-body">
-              <div class="alert-title">Refreshing Vehicle Telemetry…</div>
+              <div class="alert-title">Refreshing Vehicle Data…</div>
               <div class="alert-sub">Waking home vehicle(s) and polling fresh plug-in &amp; SoC state from vehicle integrations.</div>
             </div>
           </div>

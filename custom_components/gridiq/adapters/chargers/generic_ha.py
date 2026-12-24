@@ -57,7 +57,7 @@ class AdvisoryChargerAdapter(BaseHAChargerAdapter):
     """Read-only EV charger telemetry adapter that never writes to hardware."""
 
     adapter_id = EV_BACKEND_ADVISORY
-    display_name = "Monitor / Advisory Only (No Charger Writes)"
+    display_name = "Monitor Only (No Charger Writes)"
     platforms = ()
 
     capabilities = ChargerCapabilities(

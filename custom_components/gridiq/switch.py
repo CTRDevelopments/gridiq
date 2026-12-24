@@ -85,7 +85,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="peak_arbitrage_topup",
-        name="Peak Arbitrage Top-Up",
+        name="Daytime Peak Top-Up",
         icon="mdi:battery-charging-high",
         control_key="peak_arbitrage_topup",
         default_on=False,
@@ -159,7 +159,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="solcast_api_write",
-        name="Solcast API Write Enable",
+        name="Push Shading Factors to Solcast",
         icon="mdi:cloud-upload",
         control_key="damping_write_enable",
         default_on=False,
@@ -224,7 +224,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     # Conditional Heat Pump & Thermal Switches
     GridIQSwitchDescription(
         key="hp_battery_quarantine",
-        name="HP Battery Quarantine",
+        name="HP Battery Reserve",
         icon="mdi:shield-home",
         control_key="hp_quarantine",
         default_on=True,

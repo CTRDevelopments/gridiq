@@ -127,7 +127,7 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
     """
 
     adapter_id = INVERTER_BACKEND_SIGENERGY
-    display_name = "Sigenergy SigenStor — Local Modbus (Zero-Touch)"
+    display_name = "Sigenergy SigenStor — Local Modbus (Auto-Detected)"
     platforms = _SIGEN_PLATFORMS
 
     capabilities = InverterCapabilities(

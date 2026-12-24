@@ -3170,7 +3170,7 @@ def test_frontend_exposes_single_high_soc_dwell_penalty_slider_in_battery_econom
     assert "fmt === 'dwell'" in js_base
     assert 'data-slider="high_soc_dwell_penalty"' in js_en
     assert "Math.min(90, Math.round(maxGridSoc))" in js_en
-    assert "High-SoC Dwell Penalty" in js_en
+    assert "Full-Charge Penalty" in js_en
 
 
 # =============================================================================
@@ -8146,7 +8146,7 @@ def test_luxpower_zero_touch_discovery_excludes_quick_charge_and_prefers_bms_min
     lux_opts = [o for o in opts if o["value"] == INVERTER_BACKEND_LUXPOWER]
     assert len(lux_opts) == 1
     assert "LuxPower" in lux_opts[0]["label"]
-    assert "Zero-Touch" in lux_opts[0]["label"]
+    assert "Auto-Detected" in lux_opts[0]["label"]
 
     reg = er.EntityRegistry()
     fake_hass._entity_registry = reg
@@ -10510,7 +10510,7 @@ def test_decision_timeline_records_dedupes_prunes_24h_and_filters_by_category(
     e2 = record_decision_event(
         coord,
         category="loads",
-        title="Tier 1.5 Shed: Hot Tub OFF",
+        title="Smart Load Shed: Hot Tub OFF",
         detail="Shed on L1",
         severity="warn",
         now_ts=now_t,
@@ -10519,7 +10519,7 @@ def test_decision_timeline_records_dedupes_prunes_24h_and_filters_by_category(
 
     all_p = get_decision_timeline_payload(coord, now_ts=now_t)
     assert all_p["total_24h"] == 2
-    assert all_p["latest"]["title"] == "Tier 1.5 Shed: Hot Tub OFF"
+    assert all_p["latest"]["title"] == "Smart Load Shed: Hot Tub OFF"
     assert all_p["counts"]["inverter"] == 1
     assert all_p["counts"]["loads"] == 1
 
@@ -10852,7 +10852,7 @@ def test_smart_loads_sensor_config_flow_timeline_ws_and_frontend_wiring() -> Non
     ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "_renderDecisionTimelineDrawer" in ge_txt
     assert "_renderLiveLatestDecisionPeek" in ge_txt
-    assert "TIER 1.5 SMART LOADS" in ge_txt
+    assert "SMART LOADS" in ge_txt
 
 
 @pytest.mark.asyncio
@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.50"
+    assert manifest["version"] == VERSION == "0.8.0-beta.51"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11142,7 +11142,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     assert "data-vis-layout-cycle" in ge_txt
     # Ensure Classic Live & prior beta.36 assertions remain intact
     assert "Advanced Damping Tuning" in ge_txt
-    assert "TIER 1.5 SMART LOADS" in ge_txt
+    assert "SMART LOADS" in ge_txt
     assert "_renderDecisionTimelineDrawer" in ge_txt
 
 
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.50"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.51"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.50"
+    assert report.bundle_version == "0.8.0-beta.51"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.50"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.51"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.50"
+    assert wrapped_report.bundle_version == "0.8.0-beta.51"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.50"
+    assert sample_report.bundle_version == "0.8.0-beta.51"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -15387,3 +15387,99 @@ def test_beta50_plain_english_docs_no_high_priority_jargon() -> None:
     assert "power-limit sentinel" not in sig_txt.lower()
     assert "limit sentinel" not in sig_txt.lower()
     assert "safety invariants" not in sig_txt.lower()
+
+
+# =============================================================================
+# BETA.51: PLAIN-ENGLISH DISPLAY LABELS (UI, ADAPTERS, ENTITIES & TRANSLATIONS)
+# =============================================================================
+
+
+def test_beta51_plain_english_ui_display_labels_and_preserved_keys() -> None:
+    """Verify beta.51 display-label renames across adapters, entities, en.json & cards while preserving internal keys."""
+    import json as _json
+    from custom_components.gridiq.adapters.registry import (
+        get_charger_select_options,
+        get_heatpump_select_options,
+        get_inverter_select_options,
+        get_vehicle_select_options,
+    )
+    from custom_components.gridiq.button import BUTTONS
+    from custom_components.gridiq.number import NUMBERS
+    from custom_components.gridiq.sensor import SENSORS
+    from custom_components.gridiq.switch import SWITCHES
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+
+    # 1. No adapter display_name retains "Zero-Touch", "Advisory", or "Battery Quarantine"
+    for opts_fn in (
+        get_inverter_select_options,
+        get_charger_select_options,
+        get_vehicle_select_options,
+        get_heatpump_select_options,
+    ):
+        for opt in opts_fn():
+            dn = str(opt["label"])
+            assert "Zero-Touch" not in dn, f"Leftover 'Zero-Touch' in {opt['value']}: {dn}"
+            assert "Advisory" not in dn, f"Leftover 'Advisory' in {opt['value']}: {dn}"
+            assert "Battery Quarantine" not in dn, f"Leftover 'Battery Quarantine' in {opt['value']}: {dn}"
+
+    # 2. Entity display names updated while internal keys / control_keys stay identical
+    sw_map = {d.key: d for d in SWITCHES}
+    assert sw_map["peak_arbitrage_topup"].name == "Daytime Peak Top-Up"
+    assert sw_map["solcast_api_write"].name == "Push Shading Factors to Solcast"
+    assert sw_map["hp_battery_quarantine"].name == "HP Battery Reserve"
+    assert sw_map["hp_battery_quarantine"].control_key == "hp_quarantine"
+
+    num_map = {d.key: d for d in NUMBERS}
+    assert num_map["high_soc_dwell_penalty"].name == "Full-Charge Penalty"
+    assert num_map["damping_history_days"].name == "Damping History (Days)"
+    assert num_map["damping_delta_scale"].name == "Damping Step Speed"
+
+    sen_map = {d.key: d for d in SENSORS}
+    assert sen_map["ev_smart_slot_hours"].name == "EV Smart-Slot Hours Today"
+    assert sen_map["home_htc"].name == "House Heat Loss Rate"
+    assert sen_map["home_thermal_mass"].name == "House Thermal Mass"
+    assert any(b.key == "tune_solcast" for b in BUTTONS)
+
+    # 3. translations/en.json updated values & valid JSON (internal keys preserved)
+    en = _json.loads((cc_dir / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert en["options"]["step"]["inverter"]["data"]["invert_battery_power"] == "Flip Battery Power Sign (+ / -)"
+    assert en["options"]["step"]["inverter"]["data"]["invert_grid_power"] == "Flip Grid Power Sign (+ / -)"
+    assert en["options"]["step"]["inverter"]["data"]["phase_mode"] == "Single-Phase or 3-Phase Supply"
+    assert en["options"]["step"]["inverter"]["data"]["pv_coupling"] == "Solar Panel Wiring (AC vs DC Coupled)"
+    assert en["options"]["step"]["smart_loads"]["title"] == "Smart Loads (Auto-Off & Surplus Dump)"
+    assert en["options"]["step"]["init"]["menu_options"]["smart_loads"] == "Smart Loads (Auto-Off & Surplus Dump)"
+    assert "enable_heat_pump" in en["config"]["step"]["user"]["data"]
+
+    # 4. Lovelace cards reflect renamed visible labels & thermal card strips updated suffix
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    ev_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    th_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    for banned_ui in (
+        "Tier 1.5 Smart Loads",
+        "TIER 1.5 SMART LOADS",
+        "TIER 1.5 LOAD",
+        "Loading 24h causal decision log…",
+        "awaiting telemetry.",
+        "sky transmittance",
+        "High-SoC Dwell Penalty",
+        "Peak Arbitrage Top-Up",
+        "HP Battery Quarantine",
+        "Solcast API Write",
+        "Damping Delta Scale",
+        "Cooling Tau",
+    ):
+        assert banned_ui not in ge_txt, f"Leftover UI string {banned_ui!r} in gridiq-energy-card.js"
+    assert "Solcast Sync ON" in ge_txt
+    assert "Refreshing Vehicle Telemetry…" not in ev_txt
+    assert "Refreshing Vehicle Data…" in ev_txt
+    assert " (No Control — Forecast & Battery Quarantine)" not in th_txt
+    assert " (No Control — Forecast & Battery Reserve)" in th_txt
+    assert "CONTROL & RESERVE" in th_txt
+    assert "HP Battery Reserve" in th_txt
+
+    # 5. Zero leftover "Zero-Touch" in USER_GUIDE.md
+    ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "zero-touch" not in ug_txt.lower()

@@ -194,7 +194,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     """Inverter adapter for wills106/homeassistant-solax-modbus (SolaX, Solis, Growatt, Sofar)."""
 
     adapter_id = INVERTER_BACKEND_SOLAX_MODBUS
-    display_name = "SolaX — Local Modbus (Zero-Touch)"
+    display_name = "SolaX — Local Modbus (Auto-Detected)"
     platforms = _SOLAX_PLATFORMS
 
     capabilities = InverterCapabilities(
@@ -1393,7 +1393,7 @@ class SolisModbusInverterAdapter(SolaxModbusInverterAdapter):
     """Zero-touch local Modbus adapter for Solis hybrid inverters (`solis_modbus` & `solax_modbus`)."""
 
     adapter_id = INVERTER_BACKEND_SOLIS
-    display_name = "Solis — Local Modbus (Zero-Touch)"
+    display_name = "Solis — Local Modbus (Auto-Detected)"
     platforms: tuple[str, ...] = ("solis_modbus", "solax_modbus")
 
     def is_available(self, hass: HomeAssistant) -> bool:
@@ -1462,7 +1462,7 @@ class GrowattModbusInverterAdapter(SolaxModbusInverterAdapter):
     """Zero-touch local Modbus adapter for Growatt hybrid inverters (`solax_modbus` / local Modbus)."""
 
     adapter_id = INVERTER_BACKEND_GROWATT
-    display_name = "Growatt — Local Modbus (Zero-Touch)"
+    display_name = "Growatt — Local Modbus (Auto-Detected)"
     platforms: tuple[str, ...] = ("growatt_local", "growatt_modbus", "solax_modbus")
 
     def is_available(self, hass: HomeAssistant) -> bool:
@@ -1531,7 +1531,7 @@ class SofarModbusInverterAdapter(SolaxModbusInverterAdapter):
     """Zero-touch local Modbus adapter for Sofar HYD inverters (Passive Mode & Work Mode)."""
 
     adapter_id = INVERTER_BACKEND_SOFAR
-    display_name = "Sofar — Local Modbus (Zero-Touch)"
+    display_name = "Sofar — Local Modbus (Auto-Detected)"
     platforms: tuple[str, ...] = ("solax_modbus",)
 
     def is_available(self, hass: HomeAssistant) -> bool:

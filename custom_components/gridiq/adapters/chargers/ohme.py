@@ -57,7 +57,7 @@ class OhmeChargerAdapter(BaseHAChargerAdapter):
     """
 
     adapter_id = EV_BACKEND_OHME
-    display_name = "Ohme EV Charger — Home Pro / Go / ePod (Zero-Touch)"
+    display_name = "Ohme EV Charger — Home Pro / Go / ePod (Auto-Detected)"
     platforms = _OHME_PLATFORMS
 
     capabilities = ChargerCapabilities(

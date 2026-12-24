@@ -128,7 +128,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
     """
 
     adapter_id = INVERTER_BACKEND_SOLAREDGE
-    display_name = "SolarEdge — Local Modbus TCP (Zero-Touch, No Cloud)"
+    display_name = "SolarEdge — Local Modbus TCP (Auto-Detected, No Cloud)"
     platforms = _SOLAREDGE_LOCAL_PLATFORMS
 
     capabilities = InverterCapabilities(

@@ -65,7 +65,7 @@ class HypervoltChargerAdapter(BaseHAChargerAdapter):
     """
 
     adapter_id = EV_BACKEND_HYPERVOLT
-    display_name = "Hypervolt EV Charger — Home 2.0 / 3.0 / 3 Pro (Zero-Touch)"
+    display_name = "Hypervolt EV Charger — Home 2.0 / 3.0 / 3 Pro (Auto-Detected)"
     platforms = _HYPERVOLT_PLATFORMS
 
     capabilities = ChargerCapabilities(

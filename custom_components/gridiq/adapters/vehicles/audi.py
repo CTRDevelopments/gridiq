@@ -44,7 +44,7 @@ class AudiVehicleAdapter(BaseHAVehicleAdapter):
     """
 
     adapter_id = VEHICLE_ADAPTER_AUDI
-    display_name = "Audi (Audi Connect — Zero-Touch)"
+    display_name = "Audi (Audi Connect — Auto-Detected)"
     platforms = _AUDI_PLATFORMS
 
     capabilities = VehicleCapabilities(

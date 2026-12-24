@@ -259,7 +259,7 @@ async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
         attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
         attrs["last_diverter_applied"] = False
         attrs["last_diverter_summary"] = (
-            "Blocked diverter boost — currently shed by PhaseAssist Tier 1.5 overload protection."
+            "Blocked diverter boost — currently turned off by PhaseAssist overload protection."
         )
         coordinator.data["dhw_result_attrs"] = attrs
         return
