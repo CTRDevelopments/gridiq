@@ -170,6 +170,34 @@ def _check_inverter_offline(
     }
 
 
+def _check_generator_service_due(
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+) -> dict[str, Any] | None:
+    """Surface Off-Grid generator service / oil-change overdue reminder as a health alert."""
+    if not getattr(coordinator, "is_offgrid_mode", False):
+        return None
+    from ..const import CONF_GEN_SERVICE_INTERVAL_HRS, DEFAULT_GEN_SERVICE_INTERVAL_HRS
+
+    interval_h = float(coordinator.config.get(CONF_GEN_SERVICE_INTERVAL_HRS, DEFAULT_GEN_SERVICE_INTERVAL_HRS) or 0.0)
+    if interval_h <= 0.0:
+        return None
+    og = coordinator.storage.data.get("offgrid_gen_state") or {}
+    hrs = float(og.get("hours_since_service") or 0.0)
+    if hrs < interval_h:
+        return None
+    return {
+        "episode_id": f"gen_service_due:{now.strftime('%Y-%m')}",
+        "fingerprint": f"gen_service_due:{int(interval_h)}",
+        "critical": False,
+        "title": "Generator Service / Oil Change Due",
+        "detail": (
+            f"Generator has logged {hrs:.1f} h since its last service "
+            f"(interval: {interval_h:.0f} h). Complete maintenance and tap Mark Service Done in GridIQ Controls."
+        ),
+    }
+
+
 def _check_generator_start_fault(
     coordinator: GridIQCoordinator,
     now: datetime.datetime,
@@ -437,6 +465,9 @@ async def async_evaluate_health_alerts(
     f_gen = _check_generator_start_fault(coordinator, now_local)
     if f_gen:
         current_faults[f_gen["episode_id"]] = f_gen
+    f_svc = _check_generator_service_due(coordinator, now_local)
+    if f_svc:
+        current_faults[f_svc["episode_id"]] = f_svc
 
     for f_cf in _check_external_conflicts(coordinator, now_local):
         current_faults[f_cf["episode_id"]] = f_cf

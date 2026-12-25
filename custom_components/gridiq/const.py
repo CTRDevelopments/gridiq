@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.52"
+VERSION = "0.8.0-beta.53"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -249,6 +249,29 @@ DEFAULT_GEN_QUIET_EMERGENCY_SOC = 0.0
 GEN_START_WATCHDOG_SEC = 180
 GEN_FAULT_LOCKOUT_SEC = 3600
 GEN_MIN_ACTIVE_KW = 0.30
+
+# Off-Grid Phase B (v0.8.0-beta.53): Fuel & Runtime Ledger, Service Reminders, Summer Exercise & Co-Heating
+CONF_GEN_FUEL_L_PER_HR = "gen_fuel_l_per_hr"
+CONF_GEN_FUEL_PRICE_PER_L = "gen_fuel_price_per_l"
+CONF_GEN_SERVICE_INTERVAL_HRS = "gen_service_interval_hours"
+CONF_GEN_EXERCISE_INTERVAL_DAYS = "gen_exercise_interval_days"
+CONF_GEN_EXERCISE_DURATION_MIN = "gen_exercise_duration_min"
+CONF_GEN_COHEAT_ENABLED = "gen_coheat_enabled"
+
+DEFAULT_GEN_FUEL_L_PER_HR = 1.8
+DEFAULT_GEN_FUEL_PRICE_PER_L = 1.45
+DEFAULT_GEN_SERVICE_INTERVAL_HRS = 100.0
+DEFAULT_GEN_EXERCISE_INTERVAL_DAYS = 0
+DEFAULT_GEN_EXERCISE_DURATION_MIN = 25
+DEFAULT_GEN_COHEAT_ENABLED = False
+
+# Thermal 2.0 (v0.8.0-beta.53): Passive Learner, SPF Tracking, 5°C ΔT Gate & Tariff Pre-Heat/Coast
+CONF_HOME_FLOOR_AREA_M2 = "home_floor_area_m2"
+DEFAULT_THERMAL_PASSIVE_LEARNING = True
+DEFAULT_THERMAL_PREHEAT_ENABLED = True
+THERMAL_MIN_DELTA_T_C = 5.0
+THERMAL_COP_MIN_VALID = 0.8
+THERMAL_COP_MAX_VALID = 8.0
 CONF_CURRENCY_CODE = "currency_code"
 CONF_EU_SPOT_IS_ALL_IN = "eu_spot_is_all_in"
 CONF_EU_VAT_PCT = "eu_vat_pct"

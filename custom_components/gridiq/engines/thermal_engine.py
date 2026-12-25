@@ -32,6 +32,13 @@ from .heatpump_profiles import (
     get_profile_cop,
     get_profile_eer,
 )
+from .thermal_learner import (
+    get_thermal_learner_payload,
+    get_thermal_learning_state,
+    record_manual_calibration_anchor,
+    record_thermal_forecast_actual,
+    update_passive_thermal_learner,
+)
 from .helpers import (
     extract_solcast_matrix,
     get_offpeak_windows,
@@ -306,7 +313,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             "temp_out": None,
             "condition": "cloudy",
         }
-        for i in range(24)
+        for i in range(48)
     ]
 
     for fc in hourly_forecasts:
@@ -324,9 +331,13 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         rolling[0]["temp_out"] = telemetry.outdoor_temp_c
 
     last_temp = live_oat
-    for slot in rolling:
+    for idx_r, slot in enumerate(rolling):
         if slot["temp_out"] is None:
-            slot["temp_out"] = last_temp
+            if idx_r >= 24 and rolling[idx_r - 24]["temp_out"] is not None:
+                slot["temp_out"] = float(rolling[idx_r - 24]["temp_out"])
+                slot["condition"] = str(rolling[idx_r - 24]["condition"])
+            else:
+                slot["temp_out"] = last_temp
         else:
             last_temp = float(slot["temp_out"])
 
@@ -488,8 +499,21 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     coordinator.data["predicted_hp_kwh"] = round(tot_kwh, 1)
     coordinator.data["predicted_hp_offpeak_kwh"] = round(offpeak_kwh, 1)
     coordinator.data["predicted_hp_peak_kwh"] = round(peak_kwh, 1)
+    record_thermal_forecast_actual(
+        coordinator,
+        now=now,
+        pred_t_in=float(master_cache.get(current_hour_iso, {}).get("simulated_t_in", live_t_in)),
+        actual_t_in=telemetry.indoor_temp_c,
+        pred_kwh=current_hour_pred_kw,
+        actual_kwh=telemetry.elec_power_kw if telemetry.elec_power_kw is not None else None,
+        oat=live_oat,
+    )
+    tl_payload = get_thermal_learner_payload(coordinator, now=now)
+    coordinator.data["thermal_learner"] = tl_payload
     coordinator.data["predicted_hp_attrs"] = {
         "last_recalculated": now.isoformat(),
+        "horizon_hours": 48,
+        "thermal_learner": tl_payload,
         "heatpump_backend": adapter.adapter_id,
         "heatpump_adapter_name": adapter.display_name,
         "heatpump_capabilities": caps.to_dict(),
@@ -589,6 +613,75 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
     coordinator.data["active_target_attrs"] = target_attrs
 
 
+def evaluate_tariff_preheat_coast(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime,
+    is_offpeak: bool,
+    t_offpeak: float,
+    t_day: float,
+    t_in: float,
+) -> tuple[float, str, str]:
+    """Calculate tariff-aware Pre-Heat / Peak Coast room target using learned tau & deadtime."""
+    if is_offpeak:
+        return t_offpeak, "Off-Peak Boost", ""
+    if not bool(coordinator.controls.get("thermal_preheat_enabled", True)):
+        return t_day, "Standard Rate", ""
+
+    sim_attrs = coordinator.data.get("simulator_attrs") or {}
+    sched = sim_attrs.get("schedule_48h") or sim_attrs.get("schedule") or []
+    if not sched:
+        return t_day, "Standard Rate", ""
+
+    tl = get_thermal_learning_state(coordinator)
+    tau = max(10.0, float(coordinator.storage.data.get("home_tau", 94.0)))
+    deadtime_min = max(10.0, min(90.0, float(tl.get("emitter_deadtime_min", 30.0))))
+    preheat_lead_min = max(60.0, deadtime_min + 45.0)
+
+    cur_rate: float | None = None
+    upcoming_rates: list[tuple[float, float]] = []
+    for row in sched:
+        if not isinstance(row, dict):
+            continue
+        r_dt = parse_local_naive(row.get("time") or row.get("start"))
+        if r_dt is None:
+            continue
+        raw_p = row.get("import_p") if row.get("import_p") is not None else row.get("import_price_p")
+        if raw_p is None:
+            continue
+        rate_p = float(raw_p)
+        diff_min = (r_dt - now).total_seconds() / 60.0
+        if -30.0 <= diff_min <= 0.0:
+            cur_rate = rate_p
+        elif 0.0 < diff_min <= 720.0:
+            upcoming_rates.append((diff_min, rate_p))
+
+    if cur_rate is None or not upcoming_rates:
+        return t_day, "Standard Rate", ""
+
+    all_p = sorted([cur_rate] + [r for _, r in upcoming_rates])
+    med_p = all_p[len(all_p) // 2]
+    low_ref = min(med_p, all_p[max(0, len(all_p) // 4)])
+    if low_ref > 0.0 and cur_rate >= (low_ref * 1.35) and tau >= 25.0 and t_in >= (t_day - 0.5):
+        return (
+            round(t_day - 0.5, 1),
+            "Peak Coast",
+            f"Coasting through expensive peak ({cur_rate:.1f}p/kWh vs {low_ref:.1f}p baseline · tau {tau:.0f}h).",
+        )
+
+    peak_starts = [dm for dm, rp in upcoming_rates if cur_rate > 0.0 and rp >= (cur_rate * 1.35) and dm <= preheat_lead_min]
+    if peak_starts:
+        boost_c = 0.8 if tau >= 45.0 else 0.5
+        mins_to_pk = int(round(min(peak_starts)))
+        return (
+            round(t_day + boost_c, 1),
+            "Pre-Heat",
+            f"Pre-heating +{boost_c:.1f}°C ({mins_to_pk} min ahead of peak · {deadtime_min:.0f}m emitter lag).",
+        )
+
+    return t_day, "Standard Rate", ""
+
+
 async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     """15-minute hardware-agnostic MPC flow / room temperature controller."""
     controls = coordinator.controls
@@ -611,10 +704,41 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
     else:
         is_offpeak = is_native_offpeak
 
-    t_target = t_offpeak if is_offpeak else t_day
-    active_mode = "Off-Peak Boost" if is_offpeak else "Standard Rate"
+    live_t_in_pre = (
+        telemetry.indoor_temp_c
+        if telemetry.indoor_temp_c is not None
+        else coordinator.get_float(CONF_INDOOR_TEMP, t_day)
+    )
+    live_t_out_pre = (
+        telemetry.outdoor_temp_c
+        if telemetry.outdoor_temp_c is not None
+        else (
+            _read_weather_temp(coordinator, coordinator.get_entity_id(CONF_WEATHER_ENTITY))
+            or coordinator.get_float(CONF_OUTDOOR_TEMP, 10.0)
+        )
+    )
+    tl_snap = update_passive_thermal_learner(
+        coordinator,
+        telemetry,
+        get_heatpump_profile(str(controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL))),
+        outdoor_temp_c=live_t_out_pre,
+        indoor_temp_c=live_t_in_pre,
+        now=now,
+    )
+    coordinator.data["thermal_learner"] = tl_snap
+
+    t_target, active_mode, preheat_note = evaluate_tariff_preheat_coast(
+        coordinator,
+        now=now,
+        is_offpeak=is_offpeak,
+        t_offpeak=t_offpeak,
+        t_day=t_day,
+        t_in=live_t_in_pre,
+    )
 
     target_attrs: dict[str, Any] = {
+        "preheat_note": preheat_note,
+        "thermal_learner_status": tl_snap.get("status", ""),
         "active_mode": active_mode,
         "heatpump_backend": adapter.adapter_id,
         "heatpump_adapter_name": adapter.display_name,
@@ -710,7 +834,7 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         )
     )
     htc = _resolve_effective_htc(coordinator, caps)
-    k_emit = 800.0
+    k_emit = max(150.0, min(3000.0, float(get_thermal_learning_state(coordinator).get('k_emit_w_k', 800.0))))
 
     if caps.supports_flow_temp_control:
         heat_loss_w = htc * (t_target - t_out)
@@ -977,6 +1101,7 @@ async def async_complete_decay_test(coordinator: GridIQCoordinator) -> None:
     valid = [float(r["tau"]) for r in runs if 10.0 <= float(r.get("tau", 0)) <= 250.0]
     rolling_tau = (sum(valid) / len(valid)) if valid else raw_tau
     coordinator.storage.append_tau_run(runs[-1], rolling_tau)
+    record_manual_calibration_anchor(coordinator, tau=rolling_tau)
 
     await _async_restore_calibration_hvac(
         coordinator,

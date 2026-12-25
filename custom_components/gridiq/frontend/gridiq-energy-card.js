@@ -8557,12 +8557,13 @@ export function registerEnergyCard(shared) {
       const activeOv = this._getActivePlanOverride();
       const open = Boolean(this._ovDrawerOpen);
       const sel = this._ovPreset || 'storm_prep';
+      const ogMode = this._getOffGridMeta().enabled;
       const presets = [
         { k: 'storm_prep', ico: '⛈️', name: 'Storm Prep', hint: '100% chg · 80% res', defDur: '12' },
         { k: 'guests_high_load', ico: '🏠', name: 'High-Load Day', hint: '+25% load buffer', defDur: 'midnight' },
-        { k: 'holiday_away', ico: '✈️', name: 'Holiday Away', hint: '50% load · full arb', defDur: '72' },
-        { k: 'hold_no_export', ico: '🛡️', name: 'Hold Battery', hint: 'Pause export (0 kW)', defDur: '6' },
-        { k: 'timed_boost', ico: '⚡', name: 'Timed Boost', hint: '1-off chg / export', defDur: '2' },
+        { k: 'holiday_away', ico: '✈️', name: 'Holiday Away', hint: ogMode ? '50% load · save fuel' : '50% load · full arb', defDur: '72' },
+        ...(ogMode ? [] : [{ k: 'hold_no_export', ico: '🛡️', name: 'Hold Battery', hint: 'Pause export (0 kW)', defDur: '6' }]),
+        { k: 'timed_boost', ico: '⚡', name: 'Timed Boost', hint: ogMode ? '1-off gen / chg' : '1-off chg / export', defDur: '2' },
       ];
       const durPills = sel === 'holiday_away'
         ? [
@@ -9021,6 +9022,11 @@ export function registerEnergyCard(shared) {
         }
         if (ogMeta.gen.short_cycle_risk && ogMeta.gen.short_cycle_warning) {
           alerts.push(`<div class="alert alert-amber" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Generator Short-Cycle Advisory</div><div class="alert-sub">${this._escHtml(ogMeta.gen.short_cycle_warning)}</div></div></div>`);
+        }
+        if (ogMeta.gen.service_overdue || ogMeta.gen.service_due_soon) {
+          const svcTitle = ogMeta.gen.service_overdue ? 'Generator Service / Oil Change Overdue' : 'Generator Service Coming Due';
+          const svcSub = `${Number(ogMeta.gen.hours_since_service || 0).toFixed(1)} h / ${Number(ogMeta.gen.service_interval_hours || 100).toFixed(0)} h interval — tap to log completed maintenance.`;
+          alerts.push(`<div class="alert alert-amber" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${svcTitle}</div><div class="alert-sub">${svcSub}</div></div></div>`);
         }
       } else if (isOffGrid) {
         alerts.push(`<div class="alert alert-purple" data-nav="controls"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Off-Grid Idle Mode Active — Islanded (0 W)</div><div class="alert-sub">Grid breaker open to prevent peak bleed; auto-reconnects ahead of scheduled slots.</div></div></div>`);
@@ -9484,6 +9490,7 @@ export function registerEnergyCard(shared) {
           </div>
 
           ${this._renderLiveLatestDecisionPeek()}
+          ${this._kioskMode ? '' : this._renderPlanOverrideDrawer()}
         </div>
       `;
     }
@@ -11486,18 +11493,24 @@ export function registerEnergyCard(shared) {
                 'offgrid_gen',
                 'Off-Grid Generator Control &amp; Guardrails',
                 `${_ogG.status || 'Standby'} · Bulk ${Number(_ogG.bulk_cutoff_soc || 85).toFixed(0)}%`,
-                Boolean(cs.offgrid_gen || _ogG.short_cycle_risk || _ogG.fault_active),
+                Boolean(cs.offgrid_gen || _ogG.short_cycle_risk || _ogG.fault_active || _ogG.service_overdue),
                 `
                   ${_ogG.short_cycle_risk && _ogG.short_cycle_warning ? `<div class="alert alert-amber" style="margin-bottom:10px;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Short-Cycle Advisory</div><div class="alert-sub">${this._escHtml(_ogG.short_cycle_warning)}</div></div></div>` : ''}
                   ${_ogG.fault_active ? `<div class="alert alert-red" style="margin-bottom:10px;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Generator Start Fault</div><div class="alert-sub">${this._escHtml(_ogG.fault_reason || 'Start watchdog triggered.')}</div></div></div>` : ''}
+                  ${(_ogG.service_overdue || _ogG.service_due_soon) ? `<div class="alert alert-amber" style="margin-bottom:10px;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${_ogG.service_overdue ? 'Service / Oil Change Overdue' : 'Service Due Soon'}</div><div class="alert-sub">${Number(_ogG.hours_since_service || 0).toFixed(1)} h logged since last service (interval ${Number(_ogG.service_interval_hours || 100).toFixed(0)} h).</div></div></div>` : ''}
                   <div class="stats-grid" style="margin-bottom:8px;">
                     <div class="stat-tile"><div class="stat-label">GENERATOR STATUS</div><div class="stat-val ${_ogG.fault_active ? 'red' : (_ogG.running ? 'amber' : 'cyan')}">${this._escHtml(_ogG.status || 'Standby')}</div><div class="stat-sub">Rated: <strong>${Number(_ogG.rated_kw || 5).toFixed(1)} kW</strong> · Today: <strong>${Number(_ogG.today_runtime_min || 0).toFixed(0)} min</strong></div></div>
                     <div class="stat-tile"><div class="stat-label">AUTO BULK CUTOFF</div><div class="stat-val green">${Number(_ogG.bulk_cutoff_soc || 85).toFixed(0)}%</div><div class="stat-sub">${this._escHtml(_ogG.bulk_cutoff_reason || 'Taper + Solar')}</div></div>
                     <div class="stat-tile"><div class="stat-label">FAVOURABLE HOURS</div><div class="stat-val cyan" style="font-size:15px;">Wkday ${this._escHtml(_ogG.weekday_window || '08:00–20:00')}</div><div class="stat-sub">Wkend: <strong>${this._escHtml(_ogG.weekend_window || '09:00–20:00')}</strong></div></div>
                     <div class="stat-tile"><div class="stat-label">ENGINE PROTECTION</div><div class="stat-val amber" style="font-size:15px;">Min ${Number(_ogG.effective_min_runtime_min || 45)}m · Cool ${Number(_ogG.min_cooldown_min || 30)}m</div><div class="stat-sub">Quiet override: <strong>${Number(_ogG.quiet_emergency_soc || 0) > 0 ? `${Number(_ogG.quiet_emergency_soc).toFixed(0)}%` : 'Off (GX Failsafe)'}</strong></div></div>
+                    <div class="stat-tile"><div class="stat-label">FUEL &amp; RUNTIME LEDGER</div><div class="stat-val cyan" style="font-size:15px;">30d: ${Number((_ogG.stats_30d && _ogG.stats_30d.runtime_hours) || 0).toFixed(1)}h · ${Number((_ogG.stats_30d && _ogG.stats_30d.fuel_l) || 0).toFixed(1)} L</div><div class="stat-sub">Today: <strong>${Number(_ogG.today_fuel_l || 0).toFixed(2)} L</strong> · Total: <strong>${Number(_ogG.lifetime_runtime_hours || 0).toFixed(1)} h</strong> (${Number(_ogG.lifetime_starts || 0)} starts)</div></div>
+                    <div class="stat-tile"><div class="stat-label">SERVICE, EXERCISE &amp; CO-HEAT</div><div class="stat-val ${_ogG.service_overdue ? 'red' : (_ogG.service_due_soon ? 'amber' : 'green')}" style="font-size:15px;">${Number(_ogG.hours_since_service || 0).toFixed(1)} / ${Number(_ogG.service_interval_hours || 100).toFixed(0)} h</div><div class="stat-sub">Exercise: <strong>${Number(_ogG.exercise_interval_days || 0) > 0 ? `Every ${_ogG.exercise_interval_days}d` : 'Off'}</strong> · Co-Heat: <strong>${_ogG.coheat_active ? 'Active' : (_ogG.coheat_enabled ? 'Ready' : 'Off')}</strong></div></div>
+                  </div>
+                  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                    <button type="button" class="pill-btn" data-og-log-service>Mark Service Done (Reset Hours)</button>
                   </div>
                 `,
-                _ogG.fault_active ? 'warn' : (_ogG.running ? 'ok' : '')
+                (_ogG.fault_active || _ogG.service_overdue) ? 'warn' : (_ogG.running ? 'ok' : '')
               )
             : '';
           const _cmMeta = this._getCommissioningSummaryMeta();
@@ -12359,6 +12372,19 @@ export function registerEnergyCard(shared) {
       }));
 
       // Timed Plan Overrides & Quick Presets events (v0.8.0-beta.17)
+      bodyEl.querySelectorAll('[data-og-log-service]').forEach((btn) => btn.addEventListener('click', async () => {
+        if (!this._hass) return;
+        btn.disabled = true;
+        try {
+          await this._hass.callWS({ type: 'gridiq/log_gen_service' });
+          this._wsLoaded = false;
+          await this._fetchIntegrationConfig();
+          this._render();
+        } catch (err) {
+          console.error('GridIQ log_gen_service failed:', err);
+          btn.disabled = false;
+        }
+      }));
       bodyEl.querySelectorAll('[data-ov-toggle]').forEach((btn) => btn.addEventListener('click', () => {
         this._ovDrawerOpen = !this._ovDrawerOpen;
         this._lastWatchedSig = '';

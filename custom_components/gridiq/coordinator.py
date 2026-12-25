@@ -33,6 +33,7 @@ from .adapters.tariffs import (
 )
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
+    DEFAULT_THERMAL_PREHEAT_ENABLED,
     OFFGRID_SCENE_HOME,
     OFFGRID_SCENE_CAMPERVAN,
     OFFGRID_SCENE_BOAT,
@@ -418,6 +419,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
             "mpc_master_switch": False,
+        "thermal_preheat_enabled": DEFAULT_THERMAL_PREHEAT_ENABLED,
             "dhw_auto_schedule": True,
             "solar_cal_armed": True,
             "decay_cal_armed": False,

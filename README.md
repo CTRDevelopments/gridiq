@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-275%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-280%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 > **Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant.**
@@ -28,7 +28,7 @@
   - [Grid Flexibility, VPP Automation & Smart Event Alerts (Octopus Octoplus, EDF Power Perks & Axle Energy)](#grid-flexibility-vpp-automation--smart-event-alerts-octopus-octoplus-edf-power-perks--axle-energy)
   - [Smart Household Load Learning & Interactive 3D Load Surface](#smart-household-load-learning--interactive-3d-load-surface)
   - [7×6 SoC × Temperature Curves, Pack Thermal Learner & 3D Rate Surface](#76-soc--temperature-curves-pack-thermal-learner--3d-rate-surface)
-  - [Heat Pump Thermal Modeling, MPC & Calibration (`custom:gridiq-thermal-card`)](#heat-pump-thermal-modeling-mpc--calibration-customgridiq-thermal-card)
+  - [Heat Pump Thermal Modeling, 3D Visual Card, Passive Learner & Rolling SPF (`custom:gridiq-thermal-card`)](#heat-pump-thermal-modeling-3d-visual-card-passive-learner--rolling-spf-customgridiq-thermal-card)
   - [Multi-Vehicle EV Charging Controller (`custom:gridiq-ev-card`)](#multi-vehicle-ev-charging-controller-customgridiq-ev-card)
   - [Verified Daily Savings Ledger, Hindsight Oracle Score & Native HA Energy Dashboard Sensors](#verified-daily-savings-ledger-hindsight-oracle-score--native-ha-energy-dashboard-sensors)
   - [Hardware Safety, Collapsible Controls & Restart-Safe Settings](#hardware-safety-collapsible-controls--restart-safe-settings)
@@ -56,7 +56,7 @@
 
 ### Off-Grid Solar + Generator Mode (Homes, Narrowboats & Campervans)
 - **Zero-Export Off-Grid Planning (`engines/offgrid_generator.py`):** Select **Off-Grid (Solar + Generator)** under **Configure → Tariffs, Region & Forecasts** to hide utility tariff and export settings and switch the Live tab to **Off-Grid Home** (standby generator), **Narrowboat**, or **Campervan** 3D views (with optional rooftop heat pump layers).
-- **Cerbo GX Friendly & Engine-Safe:** Bypasses grid-tied ESS registers (`2700`/`2901`) and controls generators via Victron GX Manual Start, Victron Modbus Register `3500` (Unit ID `100`), any Home Assistant `switch.*`, or Monitor Only — with separate Weekday/Weekend Favourable Hours, automated charge-taper + solar-headroom bulk cutoff, small-pack short-cycle warnings, start-ownership protection, a 3-minute failed-start watchdog (60-min lockout), and PhaseAssist overload protection against your generator's rated kW. Full walkthrough in **[User Guide — Section 10c](docs/USER_GUIDE.md#10c-off-grid-solar--generator-mode-homes-boats--campervans)**.
+- **Cerbo GX Friendly, Engine-Safe & Phase B Tracking:** Bypasses grid-tied ESS registers (`2700`/`2901`) and controls generators via Victron GX Manual Start, Victron Modbus Register `3500` (Unit ID `100`), any Home Assistant `switch.*`, or Monitor Only — with separate Weekday/Weekend Favourable Hours, automated charge-taper + solar-headroom bulk cutoff, small-pack short-cycle warnings, start-ownership protection, a 3-minute failed-start watchdog (60-min lockout), PhaseAssist overload protection, **Today / 30-Day / Lifetime runtime & load-scaled fuel tracking**, **service/oil-change reminders**, **Favourable-Hours summer exercise runs**, and **optional hot-water/immersion co-heating**. Full walkthrough in **[User Guide — Section 10c](docs/USER_GUIDE.md#10c-off-grid-solar--generator-mode-homes-boats--campervans)**.
 
 ### 24h Decision Timeline & PhaseAssist Smart Loads
 - **"Why Did GridIQ Do That?" (`decision_timeline.py`):** Rolling 24-hour log (up to 250 changes, with plain-English reasons) across **Inverter**, **EV**, **PhaseAssist**, **Thermal**, and **Smart Loads**, suppressing idle startup `EV: Disconnected` noise and restart duplicates while detecting external EV stops (such as supplier smart-slot completion or vehicle charge limits). Accessible from the one-line **Latest Decision** peek on **Live** and the filterable drawer on **Agenda**.
@@ -79,6 +79,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 ![GridIQ 12-Month Annual ROI — 2D Monthly Comparison](docs/images/annual-roi-2d.png)
 
 ### Timed Plan Overrides & Quick Presets
+- Available directly on both the **3D Visual** and **Classic** Live views (hidden automatically in `kiosk_mode`, with grid-export presets hidden automatically in Off-Grid mode).
 - **One-Tap Auto-Expiring Presets (Live & Agenda Tabs):** Temporarily adapt GridIQ's 48h plan without touching your saved control defaults—persisted in `.storage/gridiq_data` across restarts and automatically reverting to `Auto` when the timer expires:
   - **Storm / Backup Prep:** Charges to `100%` (adjustable), holds an elevated backup reserve (`80%` default), and pauses voluntary export.
   - **Guests / High-Load Day:** Applies a temporary `+25%` household load buffer (default until midnight `23:59`) across the 48h DP solver, overnight planner, and dynamic reserve floor.
@@ -124,7 +125,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 
 ![GridIQ 3D Battery Rate Surface & Logbook](docs/images/battery-learning-3d.png)
 
-### Heat Pump Thermal Modeling, MPC & Calibration (`custom:gridiq-thermal-card`)
+### Heat Pump Thermal Modeling, 3D Visual Card, Passive Learner & Rolling SPF (`custom:gridiq-thermal-card`)
 - **24-Hour Thermal Envelope & EN 14511 COP Prediction:** Forecasts hourly heat pump demand, protects battery runway via **HP Battery Reserve**, and optimizes daily Domestic Hot Water (DHW) timing.
 - **Autonomous or Controllable Modes:** Works with Vaillant eBUSd/MQTT, Generic Home Assistant heat pumps (`climate` / `water_heater`), or read-only **Autonomous / Monitor-Only** mode (zero hardware writes).
 - **Passive Solar Gain & Commissioning Tests:** Passively calibrates solar heat gain ($\gamma$) from live indoor temperature and supports Decay, Step, and Emitter commissioning tests with restart-safe deadlines and confirmed inverter restores.

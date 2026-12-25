@@ -53,6 +53,19 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    DEFAULT_GEN_SERVICE_INTERVAL_HRS,
+    DEFAULT_GEN_FUEL_PRICE_PER_L,
+    DEFAULT_GEN_FUEL_L_PER_HR,
+    DEFAULT_GEN_EXERCISE_INTERVAL_DAYS,
+    DEFAULT_GEN_EXERCISE_DURATION_MIN,
+    DEFAULT_GEN_COHEAT_ENABLED,
+    CONF_HOME_FLOOR_AREA_M2,
+    CONF_GEN_SERVICE_INTERVAL_HRS,
+    CONF_GEN_FUEL_PRICE_PER_L,
+    CONF_GEN_FUEL_L_PER_HR,
+    CONF_GEN_EXERCISE_INTERVAL_DAYS,
+    CONF_GEN_EXERCISE_DURATION_MIN,
+    CONF_GEN_COHEAT_ENABLED,
     OFFGRID_SCENE_HOME,
     OFFGRID_SCENE_CAMPERVAN,
     OFFGRID_SCENE_BOAT,
@@ -1532,6 +1545,50 @@ def _tariffs_schema(
                         min=0.0, max=30.0, step=1.0, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX
                     )
                 ),
+                vol.Optional(
+                    CONF_GEN_FUEL_L_PER_HR,
+                    default=float(defaults.get(CONF_GEN_FUEL_L_PER_HR, DEFAULT_GEN_FUEL_L_PER_HR) or DEFAULT_GEN_FUEL_L_PER_HR),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.1, max=30.0, step=0.1, unit_of_measurement="L/h", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_FUEL_PRICE_PER_L,
+                    default=float(defaults.get(CONF_GEN_FUEL_PRICE_PER_L, DEFAULT_GEN_FUEL_PRICE_PER_L) or DEFAULT_GEN_FUEL_PRICE_PER_L),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=10.0, step=0.05, unit_of_measurement="/L", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_SERVICE_INTERVAL_HRS,
+                    default=float(defaults.get(CONF_GEN_SERVICE_INTERVAL_HRS, DEFAULT_GEN_SERVICE_INTERVAL_HRS) if defaults.get(CONF_GEN_SERVICE_INTERVAL_HRS) is not None else DEFAULT_GEN_SERVICE_INTERVAL_HRS),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0.0, max=1000.0, step=10.0, unit_of_measurement="h", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_EXERCISE_INTERVAL_DAYS,
+                    default=int(defaults.get(CONF_GEN_EXERCISE_INTERVAL_DAYS, DEFAULT_GEN_EXERCISE_INTERVAL_DAYS) or 0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=90, step=1, unit_of_measurement="days", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_EXERCISE_DURATION_MIN,
+                    default=int(defaults.get(CONF_GEN_EXERCISE_DURATION_MIN, DEFAULT_GEN_EXERCISE_DURATION_MIN) or DEFAULT_GEN_EXERCISE_DURATION_MIN),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=10, max=120, step=5, unit_of_measurement="min", mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(
+                    CONF_GEN_COHEAT_ENABLED,
+                    default=bool(defaults.get(CONF_GEN_COHEAT_ENABLED, DEFAULT_GEN_COHEAT_ENABLED)),
+                ): selector.BooleanSelector(),
             }
         )
     elif is_eu:
@@ -2189,6 +2246,17 @@ def _thermal_schema(
                 description=_opt_suggested(defaults, CONF_DIVERTER_BOOST_ENTITY),
             )
         ] = _entity_sel(["button", "switch", "select", "script"])
+
+    schema[
+        vol.Optional(
+            CONF_HOME_FLOOR_AREA_M2,
+            description=_opt_suggested(defaults, CONF_HOME_FLOOR_AREA_M2),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=15.0, max=1000.0, step=5.0, unit_of_measurement="m²", mode=selector.NumberSelectorMode.BOX
+        )
+    )
 
     schema[
         vol.Optional(

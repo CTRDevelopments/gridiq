@@ -247,7 +247,13 @@
           "gen_bulk_max_soc": "Max Generator Bulk SoC Ceiling (%)",
           "gen_min_runtime_min": "Minimum Generator Run Time (min)",
           "gen_min_cooldown_min": "Minimum Off Cooldown Between Starts (min)",
-          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)"
+          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)",
+          "gen_fuel_l_per_hr": "Generator Fuel Use at Rated Load (L/h)",
+          "gen_fuel_price_per_l": "Fuel Price (per Litre)",
+          "gen_service_interval_hours": "Service / Oil Change Interval (hours, 0 = Off)",
+          "gen_exercise_interval_days": "Summer Exercise Run Interval (days, 0 = Off)",
+          "gen_exercise_duration_min": "Exercise Run Duration (min)",
+          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -294,7 +300,13 @@
           "gen_rated_kw": "Continuous rated generator power. Used to estimate charge duration, detect light-load taper, and enforce PhaseAssist overload protection while running.",
           "gen_fuel_cost_per_kwh": "Estimated fuel cost per kWh generated (used by the 48h planner to avoid burning fuel when solar covers upcoming load).",
           "gen_bulk_cutoff_mode": "Auto uses your learned battery charge-taper curve plus tomorrow's solar forecast to stop before slow absorption wastes fuel.",
-          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups."
+          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups.",
+          "gen_fuel_l_per_hr": "Used to estimate today, 30-day, and lifetime fuel litres and cost (automatically scaled by live generator load).",
+          "gen_fuel_price_per_l": "Local diesel, petrol, or LPG price per litre used for fuel cost totals.",
+          "gen_service_interval_hours": "Shows an amber reminder and Health Alert when generator runtime reaches your service interval. Tap Mark Service Done in Controls to reset.",
+          "gen_exercise_interval_days": "If the generator has not run for this many days, GridIQ starts a short exercise run strictly during Favourable Hours to keep the engine healthy.",
+          "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
+          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling."
         }
       },
       "offpeak_periods": {
@@ -662,7 +674,13 @@
           "gen_bulk_max_soc": "Max Generator Bulk SoC Ceiling (%)",
           "gen_min_runtime_min": "Minimum Generator Run Time (min)",
           "gen_min_cooldown_min": "Minimum Off Cooldown Between Starts (min)",
-          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)"
+          "gen_quiet_emergency_soc": "Quiet-Hours Emergency Low-SoC Override (%, 0 = Off / Cerbo GX Failsafe)",
+          "gen_fuel_l_per_hr": "Generator Fuel Use at Rated Load (L/h)",
+          "gen_fuel_price_per_l": "Fuel Price (per Litre)",
+          "gen_service_interval_hours": "Service / Oil Change Interval (hours, 0 = Off)",
+          "gen_exercise_interval_days": "Summer Exercise Run Interval (days, 0 = Off)",
+          "gen_exercise_duration_min": "Exercise Run Duration (min)",
+          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -709,7 +727,13 @@
           "gen_rated_kw": "Continuous rated generator power. Used to estimate charge duration, detect light-load taper, and enforce PhaseAssist overload protection while running.",
           "gen_fuel_cost_per_kwh": "Estimated fuel cost per kWh generated (used by the 48h planner to avoid burning fuel when solar covers upcoming load).",
           "gen_bulk_cutoff_mode": "Auto uses your learned battery charge-taper curve plus tomorrow's solar forecast to stop before slow absorption wastes fuel.",
-          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups."
+          "gen_quiet_emergency_soc": "Leave at 0% (recommended on Victron Cerbo GX) so your GX hardware Low-SoC rule handles night emergencies. Set e.g. 12–15% on generic relay setups.",
+          "gen_fuel_l_per_hr": "Used to estimate today, 30-day, and lifetime fuel litres and cost (automatically scaled by live generator load).",
+          "gen_fuel_price_per_l": "Local diesel, petrol, or LPG price per litre used for fuel cost totals.",
+          "gen_service_interval_hours": "Shows an amber reminder and Health Alert when generator runtime reaches your service interval. Tap Mark Service Done in Controls to reset.",
+          "gen_exercise_interval_days": "If the generator has not run for this many days, GridIQ starts a short exercise run strictly during Favourable Hours to keep the engine healthy.",
+          "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
+          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling."
         }
       },
       "offpeak_periods": {

@@ -1777,6 +1777,8 @@ async def async_dispatch_flexibility_notifications(
     quiet = _is_quiet_hours(now)
 
     sent_count = 0
+    unjoined_digest_events: list[FlexibilityEvent] = []
+
     for ev in ev_list:
         if ev.suppressed_by_overlap or ev.opted_out_locally:
             continue
@@ -1785,8 +1787,22 @@ async def async_dispatch_flexibility_notifications(
             continue
 
         sent_stages = list((notified_reg.get(ev.event_id) or {}).get("stages") or [])
-        stage_to_send: str | None = None
 
+        # Unjoined bookable events (e.g. Octopus Weekend Happy Hour slots not yet subscribed to):
+        # NEVER send a 30-min pre-start reminder (too late to subscribe). Instead collect newly
+        # discovered bookable slots into ONE single grouped opt-in digest.
+        if not ev.joined:
+            if (
+                ev.can_join
+                and mins_until > float(lead_min)
+                and "optin_digest" not in sent_stages
+                and "announced" not in sent_stages
+                and ((not quiet) or mins_until <= 120.0)
+            ):
+                unjoined_digest_events.append(ev)
+            continue
+
+        stage_to_send: str | None = None
         if mins_until <= float(lead_min):
             if "reminder" not in sent_stages:
                 stage_to_send = "reminder"
@@ -1814,6 +1830,48 @@ async def async_dispatch_flexibility_notifications(
                 stage_to_send,
                 ev.label,
                 ev.event_id,
+                delivered,
+            )
+
+    if unjoined_digest_events:
+        unjoined_digest_events.sort(key=lambda e: e.start)
+        n_opt = len(unjoined_digest_events)
+        has_down = any(e.direction == "power_down" for e in unjoined_digest_events)
+        has_up = any(e.direction != "power_down" for e in unjoined_digest_events)
+        if has_up and not has_down:
+            kind_lbl = "Free Energy"
+            ico = "⚡"
+        elif has_down and not has_up:
+            kind_lbl = "Paid Export"
+            ico = "💰"
+        else:
+            kind_lbl = "Octoplus"
+            ico = "⚡"
+        slot_word = "slot" if n_opt == 1 else "slots"
+        digest_title = f"{ico} {kind_lbl}: {n_opt} {slot_word} open to book"
+        preview_parts = [
+            f"{_format_day_word(e.start, now)} {e.start.strftime('%H:%M')}–{e.end.strftime('%H:%M')}"
+            for e in unjoined_digest_events[:4]
+        ]
+        extra = f" (+{n_opt - 4} more)" if n_opt > 4 else ""
+        digest_body = (
+            f"{', '.join(preview_parts)}{extra}. "
+            "Open GridIQ to pick and join the slot(s) you want — you'll only get pre-start reminders for slots you join."
+        )
+        delivered = await _async_deliver_notification(
+            coordinator.hass,
+            targets,
+            title=digest_title,
+            message=digest_body,
+            tag="gridiq-flex-optin-digest",
+        )
+        if delivered > 0:
+            for ev in unjoined_digest_events:
+                coordinator.storage.mark_flex_event_notified(ev.event_id, "optin_digest", now_dt=now)
+            sent_count += 1
+            _LOGGER.info(
+                "GridIQ sent grouped opt-in digest for %d unjoined flexibility slot(s) to %d target(s)",
+                n_opt,
                 delivered,
             )
 

@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.52"
+    assert manifest["version"] == VERSION == "0.8.0-beta.53"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.52"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.53"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.52"
+    assert report.bundle_version == "0.8.0-beta.53"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.52"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.53"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.52"
+    assert wrapped_report.bundle_version == "0.8.0-beta.53"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.52"
+    assert sample_report.bundle_version == "0.8.0-beta.53"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -15789,3 +15789,320 @@ def test_beta52_offgrid_phaseassist_generator_limit_and_config_flow_assets_ui(
     assert "Generator Short-Cycle Advisory" in ge_txt
     assert "Off-Grid Generator Control &amp; Guardrails" in ge_txt
     assert "offGridEnabled ? '' : '<button class=\"tab-btn\" data-tab=\"rates\">Rates</button>'" in ge_txt
+
+
+# =============================================================================
+# BETA.53: OCTOPUS NOTIFICATIONS FIX, VISUAL QUICK OVERRIDES, THERMAL 2.0 + 3D CARD & OFF-GRID PHASE B
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta53_octopus_free_energy_joined_only_reminders_and_single_optin_digest(
+    fake_hass: Any,
+) -> None:
+    """Unjoined Octopus Happy Hour slots emit ONE grouped opt-in digest and NEVER 30-min reminders; joined slots get T-30m reminders."""
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_FLEX_NOTIFICATIONS,
+        CONF_FLEX_NOTIFY_TARGETS,
+    )
+    from custom_components.gridiq.engines.flexibility import (
+        FlexibilityEvent,
+        async_dispatch_flexibility_notifications,
+    )
+
+    fake_hass.services.set_available("notify", "mobile_app_chris_iphone", True)
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_FLEX_NOTIFICATIONS: True,
+            CONF_FLEX_NOTIFY_TARGETS: ["notify.mobile_app_chris_iphone"],
+        },
+    )
+
+    base_day = datetime.datetime(2026, 12, 26, 10, 0, 0)
+    unjoined_slots = [
+        FlexibilityEvent(
+            event_id=f"oct_hh_{hr}",
+            provider="octopus",
+            direction="power_up",
+            label="Octopus Happy Hour",
+            start=datetime.datetime(2026, 12, 26, hr, 0, 0),
+            end=datetime.datetime(2026, 12, 26, hr + 1, 0, 0),
+            joined=False,
+            can_join=True,
+            session_subtype="happy_hour",
+        )
+        for hr in (12, 13, 14)
+    ]
+
+    sent_disc = await async_dispatch_flexibility_notifications(
+        coord, now=base_day, events=unjoined_slots
+    )
+    assert sent_disc == 1
+    calls = [c for c in fake_hass.services.calls if c[0] == "notify"]
+    assert len(calls) == 1
+    assert "3 slots open to book" in calls[0][2]["title"]
+    assert calls[0][2]["data"]["tag"] == "gridiq-flex-optin-digest"
+
+    assert await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 26, 10, 15, 0), events=unjoined_slots
+    ) == 0
+
+    assert await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 26, 11, 40, 0), events=unjoined_slots
+    ) == 0
+
+    unjoined_slots[1].joined = True
+    sent_rem = await async_dispatch_flexibility_notifications(
+        coord, now=datetime.datetime(2026, 12, 26, 12, 40, 0), events=unjoined_slots
+    )
+    assert sent_rem == 1
+    calls = [c for c in fake_hass.services.calls if c[0] == "notify"]
+    assert len(calls) == 2
+    assert "starts in 20 min" in calls[1][2]["title"]
+
+
+@pytest.mark.asyncio
+async def test_beta53_passive_thermal_learner_oem_mode_5c_gate_energy_balance_and_disturbances(
+    fake_hass: Any,
+) -> None:
+    """Verify passive learner works in OEM/Monitor-Only mode with 5°C ΔT gate, COP energy-balance check, and open-window/DHW/wood-burner guards."""
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_learner import (
+        async_reset_thermal_learner,
+        update_passive_thermal_learner,
+        validate_energy_balance,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    profile = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+
+    ok_hi, reason_hi, _, _ = validate_energy_balance(
+        elec_kw=0.5, thermal_kw=6.0, flow_temp_c=35.0, return_temp_c=30.0,
+        operating_mode=HeatPumpOperatingMode.HEATING, profile=profile, outdoor_temp_c=5.0,
+    )
+    assert not ok_hi and "implausible_cop" in reason_hi
+
+    ok_def, reason_def, _, _ = validate_energy_balance(
+        elec_kw=1.2, thermal_kw=None, flow_temp_c=24.0, return_temp_c=29.0,
+        operating_mode=HeatPumpOperatingMode.HEATING, profile=profile, outdoor_temp_c=2.0,
+    )
+    assert not ok_def and "defrost" in reason_def
+
+    t0 = datetime.datetime(2026, 12, 26, 22, 0, 0)
+    tel_mild = HeatPumpTelemetry(
+        elec_power_kw=1.0, thermal_output_kw=3.6, flow_temp_c=34.0,
+        indoor_temp_c=20.5, outdoor_temp_c=17.0, operating_mode=HeatPumpOperatingMode.HEATING,
+    )
+    p1 = update_passive_thermal_learner(coord, tel_mild, profile, now=t0)
+    assert p1["samples"]["htc"] == 0
+    assert "5.0" in p1["status"]
+
+    t1 = datetime.datetime(2026, 12, 26, 22, 30, 0)
+    tel_cold = HeatPumpTelemetry(
+        elec_power_kw=1.1, thermal_output_kw=3.85, flow_temp_c=35.0,
+        indoor_temp_c=20.5, outdoor_temp_c=5.5, operating_mode=HeatPumpOperatingMode.HEATING,
+    )
+    p2 = update_passive_thermal_learner(coord, tel_cold, profile, now=t1)
+    assert p2["samples"]["htc"] >= 1
+    assert p2["samples"]["k_emit"] >= 1
+    assert p2["spf"]["today"]["spf"] is not None
+
+    t2 = datetime.datetime(2026, 12, 26, 23, 0, 0)
+    tel_win = HeatPumpTelemetry(
+        elec_power_kw=1.1, thermal_output_kw=3.85, flow_temp_c=35.0,
+        indoor_temp_c=19.3, outdoor_temp_c=5.5, operating_mode=HeatPumpOperatingMode.HEATING,
+    )
+    p3 = update_passive_thermal_learner(coord, tel_win, profile, now=t2)
+    assert "Open Window" in p3["status"]
+
+    p_rst = await async_reset_thermal_learner(coord)
+    assert p_rst["total_samples"] == 0
+    assert p_rst["spf"]["seasonal"]["spf"] is None
+
+
+@pytest.mark.asyncio
+async def test_beta53_thermal_48h_horizon_spf_tracking_preheat_coast_and_insulation_rating(
+    fake_hass: Any,
+) -> None:
+    """Verify 48h thermal forecast horizon, A-G insulation rating, and Tariff Pre-Heat & Peak Coast targeting."""
+    from custom_components.gridiq.const import CONF_HOME_FLOOR_AREA_M2, CONF_WEATHER_ENTITY
+    from custom_components.gridiq.engines.thermal_engine import (
+        async_predict_hp,
+        evaluate_tariff_preheat_coast,
+    )
+    from custom_components.gridiq.engines.thermal_learner import compute_insulation_rating
+
+    r_b = compute_insulation_rating(120.0, 110.0)
+    assert r_b is not None and r_b["grade"] == "B"
+    r_f = compute_insulation_rating(350.0, 100.0)
+    assert r_f is not None and r_f["grade"] == "F"
+
+    fake_hass.states.set("weather.home", "cloudy", {"temperature": 6.0})
+    now = datetime.datetime(2026, 12, 26, 14, 0, 0)
+    fc_list = [
+        {"datetime": (now + datetime.timedelta(hours=h)).isoformat(), "temperature": 6.0 - (h % 6) * 0.5, "condition": "cloudy"}
+        for h in range(48)
+    ]
+
+    async def _fake_call(domain: str, service: str, data: dict[str, Any] | None = None, **kw: Any) -> Any:
+        if domain == "weather" and service == "get_forecasts":
+            return {"weather.home": {"forecast": fc_list}}
+        return None
+
+    fake_hass.services.async_call = _fake_call
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_WEATHER_ENTITY: "weather.home", CONF_HOME_FLOOR_AREA_M2: 140.0},
+    )
+    await async_predict_hp(coord)
+    hp_attrs = coord.data.get("predicted_hp_attrs") or {}
+    assert hp_attrs.get("horizon_hours") == 48
+    assert len(hp_attrs.get("hourly_data") or []) >= 48
+    assert hp_attrs.get("thermal_learner", {}).get("insulation_rating") is not None
+
+    coord.storage.data["home_tau"] = 60.0
+    coord.data["simulator_attrs"] = {
+        "schedule_48h": [
+            {"time": "2026-12-26T15:00:00", "import_p": 18.0},
+            {"time": "2026-12-26T15:30:00", "import_p": 18.0},
+            {"time": "2026-12-26T16:00:00", "import_p": 36.0},
+            {"time": "2026-12-26T16:30:00", "import_p": 36.0},
+            {"time": "2026-12-26T17:00:00", "import_p": 36.0},
+            {"time": "2026-12-26T18:00:00", "import_p": 18.0},
+            {"time": "2026-12-26T19:00:00", "import_p": 18.0},
+            {"time": "2026-12-26T20:00:00", "import_p": 18.0},
+        ]
+    }
+    t_pre, mode_pre, note_pre = evaluate_tariff_preheat_coast(
+        coord, now=datetime.datetime(2026, 12, 26, 15, 0, 0), is_offpeak=False, t_offpeak=21.5, t_day=21.0, t_in=21.0
+    )
+    assert mode_pre == "Pre-Heat" and t_pre > 21.0 and "Pre-heating" in note_pre
+
+    t_cst, mode_cst, note_cst = evaluate_tariff_preheat_coast(
+        coord, now=datetime.datetime(2026, 12, 26, 16, 0, 0), is_offpeak=False, t_offpeak=21.5, t_day=21.0, t_in=21.4
+    )
+    assert mode_cst == "Peak Coast" and t_cst < 21.0 and "Coasting" in note_cst
+
+
+@pytest.mark.asyncio
+async def test_beta53_offgrid_phase_b_fuel_ledger_service_reminder_exercise_and_coheating(
+    fake_hass: Any,
+) -> None:
+    """Verify Off-Grid Phase B load-scaled fuel ledger, service overdue alert + reset, summer exercise run, and co-heating."""
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_DHW_CYLINDER_TEMP,
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_GEN_COHEAT_ENABLED,
+        CONF_GEN_CONTROL_METHOD,
+        CONF_GEN_EXERCISE_DURATION_MIN,
+        CONF_GEN_EXERCISE_INTERVAL_DAYS,
+        CONF_GEN_FUEL_L_PER_HR,
+        CONF_GEN_FUEL_PRICE_PER_L,
+        CONF_GEN_POWER_ENTITY,
+        CONF_GEN_RATED_KW,
+        CONF_GEN_SERVICE_INTERVAL_HRS,
+        CONF_GEN_START_SWITCH,
+        CONF_MARKET_REGION,
+        GEN_CTRL_GENERIC_SWITCH,
+        MARKET_REGION_OFFGRID,
+    )
+    from custom_components.gridiq.engines.health_alerts import _check_generator_service_due
+    from custom_components.gridiq.engines.offgrid_generator import (
+        async_execute_offgrid_dispatch,
+        async_log_generator_service,
+    )
+
+    fake_hass.services.set_available("switch", "turn_on", True)
+    fake_hass.services.set_available("switch", "turn_off", True)
+    fake_hass.states.set("sensor.batt_soc", "78")
+    fake_hass.states.set("switch.gen_relay", "off")
+    fake_hass.states.set("sensor.gen_power", "0")
+    fake_hass.states.set("switch.immersion_boost", "off")
+    fake_hass.states.set("sensor.dhw_temp", "38")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_MARKET_REGION: MARKET_REGION_OFFGRID,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GEN_CONTROL_METHOD: GEN_CTRL_GENERIC_SWITCH,
+            CONF_GEN_START_SWITCH: "switch.gen_relay",
+            CONF_GEN_POWER_ENTITY: "sensor.gen_power",
+            CONF_GEN_RATED_KW: 5.0,
+            CONF_GEN_FUEL_L_PER_HR: 2.0,
+            CONF_GEN_FUEL_PRICE_PER_L: 1.50,
+            CONF_GEN_SERVICE_INTERVAL_HRS: 100.0,
+            CONF_GEN_EXERCISE_INTERVAL_DAYS: 14,
+            CONF_GEN_EXERCISE_DURATION_MIN: 20,
+            CONF_GEN_COHEAT_ENABLED: True,
+            CONF_DIVERTER_BOOST_ENTITY: "switch.immersion_boost",
+            CONF_DHW_CYLINDER_TEMP: "sensor.dhw_temp",
+        },
+    )
+    coord.controls["shadow_mode"] = False
+    coord.storage.data["offgrid_gen_state"]["last_run_iso"] = "2026-12-01T12:00:00"
+    coord.storage.data["offgrid_gen_state"]["hours_since_service"] = 102.0
+
+    now1 = datetime.datetime(2026, 12, 26, 12, 0, 0)
+    svc_fault = _check_generator_service_due(coord, now1)
+    assert svc_fault is not None and "Service" in svc_fault["title"]
+
+    res1 = await async_execute_offgrid_dispatch(coord, now=now1)
+    assert res1["exercise_due"] is True
+    assert res1["exercise_active"] is True
+    assert any(c[1] == "turn_on" and c[2].get("entity_id") == "switch.gen_relay" for c in fake_hass.services.calls)
+
+    fake_hass.states.set("switch.gen_relay", "on")
+    fake_hass.states.set("sensor.gen_power", "2500")
+    now2 = datetime.datetime(2026, 12, 26, 12, 10, 0)
+    res2 = await async_execute_offgrid_dispatch(coord, now=now2)
+    assert res2["today_runtime_min"] >= 9.9
+    assert res2["today_fuel_l"] > 0.0
+    assert res2["coheat_active"] is True
+    assert any(c[1] == "turn_on" and c[2].get("entity_id") == "switch.immersion_boost" for c in fake_hass.services.calls)
+
+    svc_res = await async_log_generator_service(coord)
+    assert svc_res["ok"] is True and svc_res["hours_since_service"] == 0.0
+    assert _check_generator_service_due(coord, now2) is None
+
+
+def test_beta53_thermal_3d_card_assets_visual_quick_overrides_and_ws_registration() -> None:
+    """Verify bundled 3D Thermal WebP layers, Visual Quick Plan Overrides, Phase B UI & WS commands."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc_dir = root_dir / "custom_components" / "gridiq"
+
+    for asset_fn in ("thermal-base.webp", "thermal-dhw.webp", "thermal-immersion.webp"):
+        fp = cc_dir / "frontend" / "assets" / asset_fn
+        assert fp.exists() and fp.stat().st_size > 2000, f"Missing thermal asset {asset_fn}"
+
+    th_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "thermal-base.webp",
+        "thermal-dhw.webp",
+        "thermal-immersion.webp",
+        "_renderVisualOverviewTab",
+        "data-th-view-toggle",
+        "data-th-layout-cycle",
+        "gridiq/reset_thermal_learner",
+        "gridiq/bootstrap_thermal_learner",
+        "gridiq/set_thermal_learning",
+        "PASSIVE BACKGROUND THERMAL LEARNER",
+    ):
+        assert tok in th_txt, f"Missing {tok} in gridiq-thermal-card.js"
+
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "${this._kioskMode ? '' : this._renderPlanOverrideDrawer()}" in ge_txt
+    assert "gridiq/log_gen_service" in ge_txt
+    assert "FUEL &amp; RUNTIME LEDGER" in ge_txt
+
+    ini_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    for cmd in (
+        "gridiq/reset_thermal_learner",
+        "gridiq/bootstrap_thermal_learner",
+        "gridiq/set_thermal_learning",
+        "gridiq/log_gen_service",
+    ):
+        assert cmd in ini_txt, f"Missing WS command {cmd} in __init__.py"

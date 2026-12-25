@@ -21,6 +21,18 @@ from homeassistant.util import dt as dt_util
 
 from ..adapters.tariffs.base_tariff import ResolvedTariffRates
 from ..const import (
+    DEFAULT_GEN_SERVICE_INTERVAL_HRS,
+    DEFAULT_GEN_FUEL_PRICE_PER_L,
+    DEFAULT_GEN_FUEL_L_PER_HR,
+    DEFAULT_GEN_EXERCISE_INTERVAL_DAYS,
+    DEFAULT_GEN_EXERCISE_DURATION_MIN,
+    DEFAULT_GEN_COHEAT_ENABLED,
+    CONF_GEN_SERVICE_INTERVAL_HRS,
+    CONF_GEN_FUEL_PRICE_PER_L,
+    CONF_GEN_FUEL_L_PER_HR,
+    CONF_GEN_EXERCISE_INTERVAL_DAYS,
+    CONF_GEN_EXERCISE_DURATION_MIN,
+    CONF_GEN_COHEAT_ENABLED,
     CONF_BATTERY_SOC,
     CONF_GEN_BULK_CUTOFF_MODE,
     CONF_GEN_BULK_MAX_SOC,
@@ -172,6 +184,20 @@ def get_offgrid_gen_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
     st.setdefault("today_date", "")
     st.setdefault("today_runtime_min", 0.0)
     st.setdefault("today_starts", 0)
+    st.setdefault("today_fuel_l", 0.0)
+    st.setdefault("today_fuel_cost", 0.0)
+    st.setdefault("today_kwh", 0.0)
+    st.setdefault("lifetime_runtime_hours", 0.0)
+    st.setdefault("lifetime_starts", 0)
+    st.setdefault("lifetime_fuel_l", 0.0)
+    st.setdefault("lifetime_fuel_cost", 0.0)
+    st.setdefault("hours_since_service", 0.0)
+    st.setdefault("last_service_iso", None)
+    st.setdefault("last_run_iso", None)
+    st.setdefault("exercise_active", False)
+    st.setdefault("exercise_started_iso", None)
+    st.setdefault("coheat_active", False)
+    st.setdefault("daily_history", {})
     st.setdefault("last_sample_iso", None)
     return st
 
@@ -473,6 +499,122 @@ def _find_next_planned_gen_run(coordinator: GridIQCoordinator, now: datetime.dat
     return None
 
 
+def _rollup_30d_gen_stats(st: dict[str, Any], today_date: datetime.date) -> dict[str, float]:
+    """Sum runtime, starts, fuel litres & fuel cost across the last 30 days."""
+    hist = st.get("daily_history") or {}
+    r_min = f_l = f_cost = kwh = 0.0
+    starts = 0
+    for d_str, row in hist.items():
+        if not isinstance(row, dict):
+            continue
+        try:
+            d_obj = datetime.date.fromisoformat(d_str)
+        except ValueError:
+            continue
+        age = (today_date - d_obj).days
+        if 0 <= age < 30:
+            r_min += float(row.get("runtime_min") or 0.0)
+            starts += int(row.get("starts") or 0)
+            f_l += float(row.get("fuel_l") or 0.0)
+            f_cost += float(row.get("fuel_cost") or 0.0)
+            kwh += float(row.get("kwh") or 0.0)
+    return {
+        "runtime_hours": round(r_min / 60.0, 2),
+        "starts": int(starts),
+        "fuel_l": round(f_l, 2),
+        "fuel_cost": round(f_cost, 2),
+        "kwh": round(kwh, 2),
+    }
+
+
+async def async_log_generator_service(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Mark generator oil/service complete — resets hours_since_service to 0 and logs timeline event."""
+    now_dt = dt_util.now().replace(tzinfo=None, microsecond=0)
+    st = get_offgrid_gen_state(coordinator)
+    prev_hrs = round(float(st.get("hours_since_service") or 0.0), 1)
+    st["hours_since_service"] = 0.0
+    st["last_service_iso"] = now_dt.isoformat()
+    await coordinator.storage.async_save()
+    record_decision_event(
+        coordinator,
+        category="inverter",
+        title="Generator Service Logged",
+        detail=f"Service / oil change recorded after {prev_hrs:.1f} h — service counter reset to 0 h.",
+        severity="ok",
+        dedupe_key="offgrid_service",
+        signature=now_dt.isoformat(),
+    )
+    og_cur = coordinator.data.get("offgrid_generator")
+    if isinstance(og_cur, dict):
+        og_cur["hours_since_service"] = 0.0
+        og_cur["service_due_soon"] = False
+        og_cur["service_overdue"] = False
+        og_cur["last_service_iso"] = st["last_service_iso"]
+    return {
+        "ok": True,
+        "hours_since_service": 0.0,
+        "last_service_iso": st["last_service_iso"],
+    }
+
+
+async def _async_manage_generator_coheating(
+    coordinator: GridIQCoordinator,
+    *,
+    gen_running: bool,
+    gen_kw: float,
+    gen_rated_kw: float,
+    shadow_active: bool,
+) -> bool:
+    """Opportunistically run DHW diverter / immersion while generator is warm with spare kW headroom."""
+    cfg = coordinator.config
+    st = get_offgrid_gen_state(coordinator)
+    enabled = bool(cfg.get(CONF_GEN_COHEAT_ENABLED, DEFAULT_GEN_COHEAT_ENABLED))
+    if not enabled:
+        st["coheat_active"] = False
+        return False
+
+    from ..const import CONF_DHW_CYLINDER_TEMP, CONF_DIVERTER_BOOST_ENTITY, CONF_SMART_LOAD1_SWITCH
+
+    target_sw = str(cfg.get(CONF_DIVERTER_BOOST_ENTITY) or cfg.get(CONF_SMART_LOAD1_SWITCH) or "").strip()
+    if not target_sw:
+        st["coheat_active"] = False
+        return False
+
+    cyl_temp = coordinator.get_float_or_none(CONF_DHW_CYLINDER_TEMP)
+    dhw_setpoint = float(coordinator.controls.get("dhw_setpoint", 50.0))
+    needs_heat = True if cyl_temp is None else (cyl_temp < (dhw_setpoint - 3.0))
+    has_headroom = gen_running and (gen_kw < gen_rated_kw * 0.75)
+    overloaded = (not gen_running) or (gen_kw > gen_rated_kw * 0.85) or (cyl_temp is not None and cyl_temp >= dhw_setpoint)
+
+    domain = target_sw.split(".", 1)[0] if "." in target_sw else "switch"
+    if has_headroom and needs_heat and not shadow_active:
+        if not st.get("coheat_active") and coordinator.hass.services.has_service(domain, "turn_on"):
+            try:
+                await coordinator.hass.services.async_call(domain, "turn_on", {"entity_id": target_sw}, blocking=True)
+                st["coheat_active"] = True
+                record_decision_event(
+                    coordinator,
+                    category="loads",
+                    title="Generator Co-Heating Active",
+                    detail=f"Turned on {target_sw} while generator is warm ({gen_kw:.1f}/{gen_rated_kw:.1f} kW).",
+                    severity="info",
+                    dedupe_key="offgrid_coheat",
+                    signature="on",
+                )
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("GridIQ generator co-heating on failed: %s", err)
+        return bool(st.get("coheat_active"))
+
+    if overloaded and st.get("coheat_active") and not shadow_active:
+        if coordinator.hass.services.has_service(domain, "turn_off"):
+            try:
+                await coordinator.hass.services.async_call(domain, "turn_off", {"entity_id": target_sw}, blocking=True)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("GridIQ generator co-heating off failed: %s", err)
+        st["coheat_active"] = False
+    return bool(st.get("coheat_active"))
+
+
 async def async_execute_offgrid_dispatch(
     coordinator: GridIQCoordinator,
     *,
@@ -489,16 +631,51 @@ async def async_execute_offgrid_dispatch(
         st["today_date"] = today_str
         st["today_runtime_min"] = 0.0
         st["today_starts"] = 0
+        st["today_fuel_l"] = 0.0
+        st["today_fuel_cost"] = 0.0
+        st["today_kwh"] = 0.0
 
     gen_kw, has_gen_pwr = get_generator_power_kw(coordinator)
     gen_rated_kw = get_generator_rated_kw(coordinator)
     sw_on = _is_switch_on(coordinator)
     gen_running = bool((has_gen_pwr and gen_kw >= GEN_MIN_ACTIVE_KW) or (sw_on is True and not has_gen_pwr))
 
+    fuel_l_per_hr = max(0.1, float(cfg.get(CONF_GEN_FUEL_L_PER_HR, DEFAULT_GEN_FUEL_L_PER_HR) or DEFAULT_GEN_FUEL_L_PER_HR))
+    fuel_price_l = max(0.0, float(cfg.get(CONF_GEN_FUEL_PRICE_PER_L, DEFAULT_GEN_FUEL_PRICE_PER_L) or DEFAULT_GEN_FUEL_PRICE_PER_L))
+    service_interval_h = max(0.0, float(cfg.get(CONF_GEN_SERVICE_INTERVAL_HRS, DEFAULT_GEN_SERVICE_INTERVAL_HRS) or 0.0))
+    ex_interval_days = max(0, int(cfg.get(CONF_GEN_EXERCISE_INTERVAL_DAYS, DEFAULT_GEN_EXERCISE_INTERVAL_DAYS) or 0))
+    ex_duration_min = max(10, min(120, int(cfg.get(CONF_GEN_EXERCISE_DURATION_MIN, DEFAULT_GEN_EXERCISE_DURATION_MIN) or DEFAULT_GEN_EXERCISE_DURATION_MIN)))
+
     last_s = parse_local_naive(st.get("last_sample_iso"))
-    if gen_running and last_s is not None:
-        dt_min = max(0.0, min(15.0, (now_dt - last_s).total_seconds() / 60.0))
-        st["today_runtime_min"] = round(float(st.get("today_runtime_min") or 0.0) + dt_min, 1)
+    if gen_running:
+        st["last_run_iso"] = now_dt.isoformat()
+        if last_s is not None:
+            dt_min = max(0.0, min(15.0, (now_dt - last_s).total_seconds() / 60.0))
+            dt_hr = dt_min / 60.0
+            load_frac = max(0.25, min(1.0, (gen_kw / gen_rated_kw) if has_gen_pwr else 0.70))
+            d_fuel_l = dt_hr * fuel_l_per_hr * (0.35 + 0.65 * load_frac)
+            d_fuel_cost = d_fuel_l * fuel_price_l
+            d_kwh = (gen_kw if has_gen_pwr else (gen_rated_kw * 0.70)) * dt_hr
+
+            st["today_runtime_min"] = round(float(st.get("today_runtime_min") or 0.0) + dt_min, 1)
+            st["today_fuel_l"] = round(float(st.get("today_fuel_l") or 0.0) + d_fuel_l, 2)
+            st["today_fuel_cost"] = round(float(st.get("today_fuel_cost") or 0.0) + d_fuel_cost, 2)
+            st["today_kwh"] = round(float(st.get("today_kwh") or 0.0) + d_kwh, 2)
+            st["lifetime_runtime_hours"] = round(float(st.get("lifetime_runtime_hours") or 0.0) + dt_hr, 2)
+            st["lifetime_fuel_l"] = round(float(st.get("lifetime_fuel_l") or 0.0) + d_fuel_l, 2)
+            st["lifetime_fuel_cost"] = round(float(st.get("lifetime_fuel_cost") or 0.0) + d_fuel_cost, 2)
+            st["hours_since_service"] = round(float(st.get("hours_since_service") or 0.0) + dt_hr, 2)
+
+            dh = st.setdefault("daily_history", {})
+            d_ent = dh.setdefault(today_str, {"runtime_min": 0.0, "starts": 0, "fuel_l": 0.0, "fuel_cost": 0.0, "kwh": 0.0})
+            d_ent["runtime_min"] = st["today_runtime_min"]
+            d_ent["starts"] = int(st.get("today_starts") or 0)
+            d_ent["fuel_l"] = st["today_fuel_l"]
+            d_ent["fuel_cost"] = st["today_fuel_cost"]
+            d_ent["kwh"] = st["today_kwh"]
+            if len(dh) > 90:
+                for old_k in sorted(dh.keys())[:-90]:
+                    dh.pop(old_k, None)
     st["last_sample_iso"] = now_dt.isoformat()
 
     curr_soc = coordinator.get_float_or_none(CONF_BATTERY_SOC)
@@ -536,6 +713,32 @@ async def async_execute_offgrid_dispatch(
     elapsed_off_sec = (now_dt - stopped_dt).total_seconds() if stopped_dt else 999999.0
     gridiq_owns = bool(st.get("gridiq_started", False))
 
+    coheat_active = await _async_manage_generator_coheating(
+        coordinator,
+        gen_running=gen_running,
+        gen_kw=gen_kw,
+        gen_rated_kw=gen_rated_kw,
+        shadow_active=shadow_active,
+    )
+
+    hrs_since_svc = round(float(st.get("hours_since_service") or 0.0), 1)
+    svc_remaining_h = round(max(0.0, service_interval_h - hrs_since_svc), 1) if service_interval_h > 0.0 else None
+    svc_overdue = bool(service_interval_h > 0.0 and hrs_since_svc >= service_interval_h)
+    svc_due_soon = bool(
+        service_interval_h > 0.0
+        and not svc_overdue
+        and svc_remaining_h is not None
+        and svc_remaining_h <= max(10.0, service_interval_h * 0.10)
+    )
+    last_run_dt = parse_local_naive(st.get("last_run_iso") or st.get("started_at_iso"))
+    days_since_run = round((now_dt - last_run_dt).total_seconds() / 86400.0, 1) if last_run_dt else None
+    exercise_due = bool(
+        ex_interval_days > 0
+        and days_since_run is not None
+        and days_since_run >= float(ex_interval_days)
+    )
+    stats_30d = _rollup_30d_gen_stats(st, now_dt.date())
+
     def _publish(status_lbl: str, r_code: str, summ: str, applied: bool = True) -> dict[str, Any]:
         payload = {
             "enabled": True,
@@ -561,6 +764,27 @@ async def async_execute_offgrid_dispatch(
             "est_bulk_fill_min": float(short_cycle["est_bulk_fill_min"]),
             "today_runtime_min": round(float(st.get("today_runtime_min") or 0.0), 1),
             "today_starts": int(st.get("today_starts") or 0),
+            "today_fuel_l": round(float(st.get("today_fuel_l") or 0.0), 2),
+            "today_fuel_cost": round(float(st.get("today_fuel_cost") or 0.0), 2),
+            "today_kwh": round(float(st.get("today_kwh") or 0.0), 2),
+            "stats_30d": stats_30d,
+            "lifetime_runtime_hours": round(float(st.get("lifetime_runtime_hours") or 0.0), 1),
+            "lifetime_starts": int(st.get("lifetime_starts") or 0),
+            "lifetime_fuel_l": round(float(st.get("lifetime_fuel_l") or 0.0), 1),
+            "lifetime_fuel_cost": round(float(st.get("lifetime_fuel_cost") or 0.0), 2),
+            "hours_since_service": hrs_since_svc,
+            "service_interval_hours": service_interval_h,
+            "service_remaining_hours": svc_remaining_h,
+            "service_due_soon": svc_due_soon,
+            "service_overdue": svc_overdue,
+            "last_service_iso": st.get("last_service_iso"),
+            "days_since_last_run": days_since_run,
+            "exercise_interval_days": ex_interval_days,
+            "exercise_duration_min": ex_duration_min,
+            "exercise_due": exercise_due,
+            "exercise_active": bool(st.get("exercise_active", False)),
+            "coheat_enabled": bool(cfg.get(CONF_GEN_COHEAT_ENABLED, DEFAULT_GEN_COHEAT_ENABLED)),
+            "coheat_active": coheat_active,
             "fault_active": bool(st.get("fault_active", False)),
             "fault_reason": str(st.get("fault_reason") or ""),
             "fault_lockout_until": st.get("fault_lockout_until_iso"),
@@ -666,6 +890,9 @@ async def async_execute_offgrid_dispatch(
         if hard_stop_full:
             should_stop = True
             stop_reason = f"Battery reached {curr_soc:.0f}% (pack full)."
+        elif st.get("exercise_active") and elapsed_run_sec >= (ex_duration_min * 60):
+            should_stop = True
+            stop_reason = f"Summer exercise run complete ({ex_duration_min} min)."
         elif reached_cutoff and (min_run_met or short_cycle["short_cycle_risk"]):
             should_stop = True
             stop_reason = f"Reached {bulk_info['reason']} ({curr_soc:.0f}%)."
@@ -679,11 +906,13 @@ async def async_execute_offgrid_dispatch(
         if should_stop:
             if shadow_active:
                 st["gridiq_started"] = False
+                st["exercise_active"] = False
                 st["stopped_at_iso"] = now_dt.isoformat()
                 await coordinator.storage.async_save()
                 return _publish("Shadow Mode", "offgrid_shadow_stop", f"Shadow Mode: would stop generator — {stop_reason}", False)
             ok, note = await _async_command_generator(coordinator, False)
             st["gridiq_started"] = False
+            st["exercise_active"] = False
             st["stopped_at_iso"] = now_dt.isoformat()
             await coordinator.storage.async_save()
             record_decision_event(
@@ -729,6 +958,11 @@ async def async_execute_offgrid_dispatch(
             if dp_wants_charge
             else f"Battery reached reserve floor ({curr_soc:.0f}% ≤ {floor_pct:.0f}%) during favourable hours."
         )
+    elif in_fav and exercise_due and (curr_soc < 96.0 or bool(cfg.get(CONF_GEN_COHEAT_ENABLED, DEFAULT_GEN_COHEAT_ENABLED))):
+        want_start = True
+        st["exercise_active"] = True
+        st["exercise_started_iso"] = now_dt.isoformat()
+        start_reason = f"Scheduled {ex_duration_min}-min summer exercise run ({days_since_run:.0f} days since last run)." 
 
     if want_start:
         if (not manual_force_start) and (not emergency_trigger) and elapsed_off_sec < (min_cool_min * 60):
@@ -752,7 +986,9 @@ async def async_execute_offgrid_dispatch(
         if ok:
             st["gridiq_started"] = True
             st["started_at_iso"] = now_dt.isoformat()
+            st["last_run_iso"] = now_dt.isoformat()
             st["today_starts"] = int(st.get("today_starts") or 0) + 1
+            st["lifetime_starts"] = int(st.get("lifetime_starts") or 0) + 1
             await coordinator.storage.async_save()
             record_decision_event(
                 coordinator,

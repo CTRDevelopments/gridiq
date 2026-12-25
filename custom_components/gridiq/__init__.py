@@ -34,6 +34,7 @@ from .adapters.tariffs import (
     get_pairing,
 )
 from .const import (
+    CONF_HOME_FLOOR_AREA_M2,
     CONF_PHASE_MODE,
     CONF_GRID_POWER_L3,
     CONF_GRID_POWER_L2,
@@ -157,6 +158,13 @@ from .engines.what_if import (
     get_what_if_defaults,
 )
 from .engines.heatpump_profiles import get_profile_summary
+from .engines.offgrid_generator import async_log_generator_service
+from .engines.thermal_learner import (
+    async_bootstrap_thermal_learner_from_history,
+    async_reset_thermal_learner,
+    get_thermal_learner_payload,
+    get_thermal_learning_state,
+)
 from .engines.helpers import get_offpeak_windows
 from .storage import GridIQStorage
 
@@ -703,7 +711,17 @@ def _ws_get_config(
                 "backend": active_hp_adapter.adapter_id,
                 "adapter_name": active_hp_adapter.display_name,
                 "capabilities": active_hp_caps.to_dict(),
+                "dhw_configured": bool(
+                    cfg.get(CONF_DHW_CYLINDER_TEMP)
+                    or active_hp_caps.supports_dhw_boost
+                ),
+                "diverter_configured": bool(
+                    cfg.get(CONF_DIVERTER_POWER)
+                    or cfg.get(CONF_DIVERTER_BOOST_ENTITY)
+                ),
+                "floor_area_m2": cfg.get(CONF_HOME_FLOOR_AREA_M2),
             },
+            "thermal_learner": get_thermal_learner_payload(coordinator),
             "ev_meta": {
                 "charger_backend": active_charger_id,
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
@@ -1924,6 +1942,101 @@ def _prune_orphaned_topology_config(hass: HomeAssistant, entry: ConfigEntry) -> 
     return removed
 
 
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/reset_thermal_learner",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_reset_thermal_learner(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Reset passive thermal learner samples, SPF ledger & calibration history."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    payload = await async_reset_thermal_learner(coordinator)
+    coordinator.data["thermal_learner"] = payload
+    connection.send_result(msg["id"], {"ok": True, "thermal_learner": payload})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/bootstrap_thermal_learner",
+        vol.Optional("entry_id"): str,
+        vol.Optional("days", default=14): vol.All(vol.Coerce(int), vol.Range(min=1, max=30)),
+    }
+)
+@websocket_api.async_response
+async def _ws_bootstrap_thermal_learner(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Scan up to 14 days of HA recorder history to seed passive thermal learner immediately."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    payload = await async_bootstrap_thermal_learner_from_history(coordinator, days=int(msg.get("days", 14)))
+    coordinator.data["thermal_learner"] = payload
+    connection.send_result(msg["id"], {"ok": True, "thermal_learner": payload})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/set_thermal_learning",
+        vol.Required("enabled"): bool,
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_thermal_learning(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Pause or resume passive thermal learning."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    tl = get_thermal_learning_state(coordinator)
+    tl["enabled"] = bool(msg["enabled"])
+    tl["last_status"] = "Learning active" if tl["enabled"] else "Paused by user"
+    await coordinator.storage.async_save()
+    payload = get_thermal_learner_payload(coordinator)
+    coordinator.data["thermal_learner"] = payload
+    connection.send_result(msg["id"], {"ok": True, "thermal_learner": payload})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/log_gen_service",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_log_gen_service(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Record completed generator oil change / service & reset service-hour counter."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    res = await async_log_generator_service(coordinator)
+    connection.send_result(msg["id"], res)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up GridIQ Energy Controller from a config entry."""
     hass.data.setdefault(DOMAIN, {})
@@ -1975,6 +2088,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/get_decision_timeline", _ws_get_decision_timeline),
         ("gridiq/clear_decision_timeline", _ws_clear_decision_timeline),
         ("gridiq/get_diagnostics", _ws_get_diagnostics),
+        ("gridiq/reset_thermal_learner", _ws_reset_thermal_learner),
+        ("gridiq/bootstrap_thermal_learner", _ws_bootstrap_thermal_learner),
+        ("gridiq/set_thermal_learning", _ws_set_thermal_learning),
+        ("gridiq/log_gen_service", _ws_log_gen_service),
     ):
         if cmd_name not in ws_reg:
             websocket_api.async_register_command(hass, cmd_fn)
