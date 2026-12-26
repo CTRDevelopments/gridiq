@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.53"
+VERSION = "0.8.0-beta.54"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -185,6 +185,8 @@ CONF_GRID_IMPORT_DAILY = "grid_import_daily"
 CONF_GRID_EXPORT_DAILY = "grid_export_daily"
 CONF_HOME_POWER = "home_power"
 CONF_PHASE_MODE = "phase_mode"
+CONF_ENABLE_INVERTER_BATTERY = "enable_inverter_battery"
+CONF_ENABLE_SOLAR_PV = "enable_solar_pv"
 CONF_ENABLE_HEAT_PUMP = "enable_heat_pump"
 CONF_ENABLE_OFF_GRID_IDLE = "enable_off_grid_idle"
 CONF_ENABLE_EV = "enable_ev"

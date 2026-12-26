@@ -23,7 +23,8 @@ export function registerThermalCard(shared) {
       this._thermalSubTab = 'overview';
       this._thermalViewMode = 'visual';
       this._thermalLayoutMode = 'auto';
-      this._cardWidthMode = 'wide';
+      this._cardWidthMode = 'compact';
+      this._calAccOpen = { learner: true, physics: false, tuning: false, tests: false };
       this._resizeObs = null;
       this._actualOutdoorPts = [];
       this._thermalHistLastFetchMs = 0;
@@ -35,8 +36,8 @@ export function registerThermalCard(shared) {
       if (super.connectedCallback) super.connectedCallback();
       if (!this._resizeObs && typeof ResizeObserver !== 'undefined') {
         this._resizeObs = new ResizeObserver((entries) => {
-          const w = entries && entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 800;
-          const nextMode = w < 720 ? 'compact' : 'wide';
+          const w = entries && entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 600;
+          const nextMode = w < 880 ? 'compact' : 'wide';
           if (nextMode !== this._cardWidthMode) {
             this._cardWidthMode = nextMode;
             if (this._thermalSubTab === 'overview' && this._thermalViewMode === 'visual') this._render();
@@ -488,6 +489,21 @@ export function registerThermalCard(shared) {
       return `${chartASvg}<div class="chart-card"><div class="chart-header"><span class="chart-title">Predicted Heat Pump Electrical Demand (kWh) & COP</span><div class="chart-legend"><span class="leg"><i style="background:#FF7043"></i>Heating</span>${caps.supports_cooling ? '<span class="leg"><i style="background:#29B6F6"></i>Cooling</span>' : ''}<span class="leg"><i style="background:#8BC34A"></i>${caps.supports_cooling ? 'COP / EER' : 'COP'}</span></div></div><svg viewBox="0 0 ${W} ${H2}" class="pace-svg">${loadGridSvg}${copAxisSvg}<line x1="${nowX2}" y1="${padT}" x2="${nowX2}" y2="${padT + plotH2}" stroke="rgba(255, 214, 0, 0.45)" stroke-width="1.2" stroke-dasharray="2 2" />${barsSvg.join('')}${copLineSvg}${dayTicksB}</svg></div>`;
     }
 
+    _renderThermalViewSubbar() {
+      if (this._thermalSubTab !== 'overview') return '';
+      const isVis = this._thermalViewMode === 'visual';
+      const layLbl = this._thermalLayoutMode === 'boxed' ? '⊞ Boxed' : (this._thermalLayoutMode === 'onhw' ? '⊞ On-HW' : '⊞ Auto');
+      return `
+        <div class="tvis-subbar">
+          ${isVis ? `<button type="button" class="tvis-sub-btn" data-th-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-HW">${layLbl}</button>` : ''}
+          <div class="seg-group tvis-sub-seg">
+            <button type="button" class="seg-btn ${isVis ? 'active' : ''}" data-th-view-set="visual">Visual</button>
+            <button type="button" class="seg-btn ${!isVis ? 'active' : ''}" data-th-view-set="classic">Classic</button>
+          </div>
+        </div>
+      `;
+    }
+
     _renderVisualOverviewTab(ctx) {
       const {
         tAlerts,
@@ -531,7 +547,8 @@ export function registerThermalCard(shared) {
       const isCooling = live.opMode === 'cooling';
       const isDhwActive = live.opMode === 'dhw';
       const isOnHw = this._isThermalOnHwMode();
-      const modeCls = isOnHw ? 'tvis-mode-onhw' : 'tvis-mode-boxed';
+      const isStackedBoxed = !isOnHw && this._cardWidthMode === 'compact';
+      const modeCls = isOnHw ? 'tvis-mode-onhw' : (isStackedBoxed ? 'tvis-mode-stacked' : 'tvis-mode-boxed');
 
       const fanDur = !isRunning ? '0s' : (live.elecKw > 2.2 ? '0.65s' : (live.elecKw > 1.0 ? '1.15s' : '1.9s'));
       const flowColor = isCooling ? '#38bdf8' : '#fb923c';
@@ -548,7 +565,45 @@ export function registerThermalCard(shared) {
       const htcVal = Number(tl.htc_w_k || this._attr('predicted_hp', 'effective_htc_w_k', this._num('home_htc', 350)));
       const tauVal = Number(tl.tau_hours || (this._wsMeta && this._wsMeta.home_tau) || 94);
 
+      const boxHp = `
+        <div class="tvis-box ac-amber" data-th-nav="overview">
+          <div class="tvis-box-top">
+            <span class="tvis-box-title">Outdoor Heat Pump</span>
+            <span class="tvis-tag ${isRunning ? 'amber' : 'green'}">${this._escHtml(copTxt)}</span>
+          </div>
+          <div class="tvis-box-val">${hpValTxt}</div>
+          <div class="tvis-box-sub">${this._escHtml(hpModel)}${spfToday ? ` · Today SPF ${Number(spfToday).toFixed(2)}` : ''}</div>
+        </div>`;
+      const boxZone = `
+        <div class="tvis-box ac-cyan" data-th-nav="calibration">
+          <div class="tvis-box-top">
+            <span class="tvis-box-title">Home Thermal Zone</span>
+            <span class="tvis-tag cyan">${this._escHtml(activeMode)}</span>
+          </div>
+          <div class="tvis-box-val">${hasLiveIndoor ? '' : '~'}${indoorAvg.toFixed(1)}°C <span class="tvis-sub-inline">/ ${activeTarget.toFixed(1)}°C</span></div>
+          <div class="tvis-box-sub">Loss ${htcVal.toFixed(0)} W/°C · Tau ${tauVal.toFixed(0)}h${insul ? ` · Grade ${this._escHtml(insul.grade)}` : ''}</div>
+        </div>`;
+      const boxDhw = `
+        <div class="tvis-box ac-orange">
+          <div class="tvis-box-top">
+            <span class="tvis-box-title">${hasDiverter ? 'Hot Water &amp; Diverter' : 'Hot Water (DHW)'}</span>
+            ${dhwQuickBoostHtml || `<span class="tvis-tag amber">${hasCylinderSensor ? `${dhwCylTemp.toFixed(0)}°C` : 'DHW'}</span>`}
+          </div>
+          <div class="tvis-box-val">${dhwScheduleMode === 'None / Separate' ? 'Excluded' : this._escHtml(dhwCost)}</div>
+          <div class="tvis-box-sub">${dhwSub}${hasDiverter ? ` · Diverter <strong>${divKw.toFixed(2)} kW</strong>` : ''}</div>
+        </div>`;
+      const boxFc = `
+        <div class="tvis-box ac-green" data-th-nav="calibration">
+          <div class="tvis-box-top">
+            <span class="tvis-box-title">48h Forecast &amp; Control</span>
+            <span class="tvis-tag green">${this._escHtml(ctrlStateLabel)}</span>
+          </div>
+          <div class="tvis-box-val">${predTotalKwh.toFixed(1)} kWh</div>
+          <div class="tvis-box-sub">Off-Peak ${Number(predOffpeak).toFixed(1)} · Peak ${Number(predPeak).toFixed(1)} kWh · ${ctrlSub}</div>
+        </div>`;
+
       return `
+        ${this._renderThermalViewSubbar()}
         ${tAlerts.length ? `<div class="alerts-stack">${tAlerts.join('')}</div>` : ''}
         <div class="tvis-root ${modeCls}">
           <div class="tvis-strip">
@@ -560,24 +615,7 @@ export function registerThermalCard(shared) {
           </div>
 
           <div class="tvis-grid">
-            <div class="tvis-col tvis-col-left">
-              <div class="tvis-box ac-amber" data-th-nav="overview">
-                <div class="tvis-box-top">
-                  <span class="tvis-box-title">Outdoor Heat Pump</span>
-                  <span class="tvis-tag ${isRunning ? 'amber' : 'green'}">${this._escHtml(copTxt)}</span>
-                </div>
-                <div class="tvis-box-val">${hpValTxt}</div>
-                <div class="tvis-box-sub">${this._escHtml(hpModel)}${spfToday ? ` · Today SPF ${Number(spfToday).toFixed(2)}` : ''}</div>
-              </div>
-              <div class="tvis-box ac-cyan" data-th-nav="calibration">
-                <div class="tvis-box-top">
-                  <span class="tvis-box-title">Home Thermal Zone</span>
-                  <span class="tvis-tag cyan">${this._escHtml(activeMode)}</span>
-                </div>
-                <div class="tvis-box-val">${hasLiveIndoor ? '' : '~'}${indoorAvg.toFixed(1)}°C <span class="tvis-sub-inline">/ ${activeTarget.toFixed(1)}°C</span></div>
-                <div class="tvis-box-sub">Loss ${htcVal.toFixed(0)} W/°C · Mass ${tauVal.toFixed(0)}h${insul ? ` · Rating ${this._escHtml(insul.grade)}` : ''}</div>
-              </div>
-            </div>
+            <div class="tvis-col tvis-col-left">${boxHp}${boxZone}</div>
 
             <div class="tvis-stage">
               <div class="tvis-stage-inner">
@@ -587,29 +625,30 @@ export function registerThermalCard(shared) {
 
                 <svg class="tvis-svg" viewBox="0 0 1152 864" preserveAspectRatio="xMidYMid meet">
                   <defs>
-                    <filter id="tvisGlowWarm" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-                    <filter id="tvisGlowCool" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    <filter id="tvisGlowWarm" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    <filter id="tvisGlowCool" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    <clipPath id="tvisFanClip"><ellipse cx="0" cy="0" rx="28" ry="28"/></clipPath>
                   </defs>
 
-                  <g transform="translate(292, 501) skewY(24) scale(0.84, 1)">
+                  <g transform="translate(310, 508) skewY(24) scale(0.76, 1)" clip-path="url(#tvisFanClip)">
                     <g class="tvis-fan ${isRunning ? 'spin' : ''}" style="--tvis-fan-dur:${fanDur};">
-                      <ellipse cx="0" cy="-22" rx="8" ry="22" fill="rgba(148,163,184,0.34)"/>
-                      <ellipse cx="19" cy="11" rx="8" ry="22" transform="rotate(120 19 11)" fill="rgba(148,163,184,0.34)"/>
-                      <ellipse cx="-19" cy="11" rx="8" ry="22" transform="rotate(240 -19 11)" fill="rgba(148,163,184,0.34)"/>
-                      <circle cx="0" cy="0" r="8" fill="#1e293b" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/>
+                      <ellipse cx="0" cy="-12.5" rx="5.5" ry="12.5" fill="rgba(148,163,184,0.28)"/>
+                      <ellipse cx="10.8" cy="6.2" rx="5.5" ry="12.5" transform="rotate(120 10.8 6.2)" fill="rgba(148,163,184,0.28)"/>
+                      <ellipse cx="-10.8" cy="6.2" rx="5.5" ry="12.5" transform="rotate(240 -10.8 6.2)" fill="rgba(148,163,184,0.28)"/>
+                      <circle cx="0" cy="0" r="6" fill="rgba(22,28,38,0.88)" stroke="rgba(148,163,184,0.32)" stroke-width="1.2"/>
                     </g>
                   </g>
 
-                  <g>
-                    <path d="M 386 550 L 456 516 L 520 548 L 568 572" fill="none" stroke="${flowColor}" stroke-opacity="0.30" stroke-width="4" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 386 550 L 456 516 L 520 548 L 568 572" fill="none" stroke="${flowColor}" stroke-width="4.5" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
-                    <path d="M 552 586 L 508 564 L 454 536 L 392 567" fill="none" stroke="${retColor}" stroke-opacity="0.26" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 552 586 L 508 564 L 454 536 L 392 567" fill="none" stroke="${retColor}" stroke-width="3.8" stroke-linejoin="round" filter="url(#tvisGlowCool)"/>
+                  <g opacity="${isDhwActive ? '0.28' : '1'}">
+                    <path d="M 392 544 L 444 518 L 510 551 L 548 532" fill="none" stroke="${flowColor}" stroke-opacity="0.32" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 392 544 L 444 518 L 510 551 L 548 532" fill="none" stroke="${flowColor}" stroke-width="4.0" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
+                    <path d="M 538 590 L 456 549 L 398 577" fill="none" stroke="${retColor}" stroke-opacity="0.30" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 538 590 L 456 549 L 398 577" fill="none" stroke="${retColor}" stroke-width="3.6" stroke-linejoin="round" filter="url(#tvisGlowCool)"/>
                   </g>
 
                   <g style="${hasDhw ? '' : 'display:none;'}">
-                    <path d="M 456 516 L 635 604 L 748 548 L 748 424 L 772 412" fill="none" stroke="#f97316" stroke-opacity="0.24" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isDhwActive ? '' : 'display:none;'}" d="M 456 516 L 635 604 L 748 548 L 748 424 L 772 412" fill="none" stroke="#fb923c" stroke-width="4.2" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
+                    <path d="M 444 518 L 444 470 L 634 565 L 744 510 L 744 398 L 782 379" fill="none" stroke="#f97316" stroke-opacity="${isDhwActive ? '0.40' : '0.22'}" stroke-width="3.0" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isDhwActive ? '' : 'display:none;'}" d="M 444 518 L 444 470 L 634 565 L 744 510 L 744 398 L 782 379" fill="none" stroke="#fb923c" stroke-width="4.0" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
                     <rect x="767" y="404" width="12" height="62" rx="4" fill="rgba(10,16,28,0.72)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
                     <rect x="768" y="${cylFillY}" width="10" height="${cylFillH}" rx="3" fill="${cylColor}" fill-opacity="0.92" filter="url(#tvisGlowWarm)"/>
                     <g transform="translate(796, 566)">
@@ -649,25 +688,13 @@ export function registerThermalCard(shared) {
               </div>
             </div>
 
-            <div class="tvis-col tvis-col-right">
-              <div class="tvis-box ac-orange">
-                <div class="tvis-box-top">
-                  <span class="tvis-box-title">${hasDiverter ? 'Hot Water &amp; Diverter' : 'Hot Water (DHW)'}</span>
-                  ${dhwQuickBoostHtml || `<span class="tvis-tag amber">${hasCylinderSensor ? `${dhwCylTemp.toFixed(0)}°C` : 'DHW'}</span>`}
-                </div>
-                <div class="tvis-box-val">${dhwScheduleMode === 'None / Separate' ? 'Excluded' : this._escHtml(dhwCost)}</div>
-                <div class="tvis-box-sub">${dhwSub}${hasDiverter ? ` · Diverter <strong>${divKw.toFixed(2)} kW</strong>` : ''}</div>
-              </div>
-              <div class="tvis-box ac-green" data-th-nav="calibration">
-                <div class="tvis-box-top">
-                  <span class="tvis-box-title">48h Forecast &amp; Control</span>
-                  <span class="tvis-tag green">${this._escHtml(ctrlStateLabel)}</span>
-                </div>
-                <div class="tvis-box-val">${predTotalKwh.toFixed(1)} kWh</div>
-                <div class="tvis-box-sub">Off-Peak ${Number(predOffpeak).toFixed(1)} · Peak ${Number(predPeak).toFixed(1)} kWh · ${ctrlSub}</div>
-              </div>
-            </div>
+            <div class="tvis-col tvis-col-right">${boxDhw}${boxFc}</div>
           </div>
+
+          <div class="tvis-stacked-boxes">
+            ${boxHp}${boxZone}${boxDhw}${boxFc}
+          </div>
+
           ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
         </div>
       `;
@@ -677,7 +704,7 @@ export function registerThermalCard(shared) {
       const acc = (tl && tl.accuracy) || {};
       const hist = Array.isArray(acc.history) ? acc.history : [];
       if (hist.length < 2) {
-        return `<div style="font-size:12px;color:rgba(255,255,255,0.55);padding:10px 0;">Collecting hourly Forecast-vs-Actual points (${hist.length}/2 so far) — accuracy curves appear automatically after 2 hours.</div>`;
+        return `<div style="font-size:12px;color:var(--giq-text-lo);padding:10px 0;">Collecting hourly Forecast-vs-Actual points (${hist.length}/2 so far) — accuracy curves appear automatically after 2 hours.</div>`;
       }
       const W = 520, H = 126, padL = 34, padR = 12, padT = 12, padB = 22;
       const vals = [];
@@ -767,7 +794,7 @@ export function registerThermalCard(shared) {
       if (testActive) tAlerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Thermal Calibration Test Currently Active</div><div class="alert-sub">Automated envelope identification is running and will complete automatically at its scheduled deadline.</div></div></div>`);
       else if (decayArmed) tAlerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Decay Test Armed for Sunset</div><div class="alert-sub">Heat pump will automatically pause at sunset to measure house Time Constant (Tau).</div></div></div>`);
       if (canControlMpc && this._st('mpc_master_switch') && !mpcOn) {
-        const mpcTitle = caps.supports_flow_temp_control ? 'MPC AI Flow Control Disabled' : 'MPC Room Temp Control Disabled';
+        const mpcTitle = caps.supports_flow_temp_control ? 'Smart Flow Control Disabled' : 'Smart Room Temp Control Disabled';
         tAlerts.push(`<div class="alert alert-red" data-toggle="mpc_master_switch"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${mpcTitle}</div><div class="alert-sub">Heat pump is following its native controller. Tap here to enable GridIQ MPC.</div></div></div>`);
       }
 
@@ -863,6 +890,7 @@ export function registerThermalCard(shared) {
         : `<span class="var-pill var-neutral" data-tip="Map an Indoor Temperature sensor in GridIQ Options to replace modelled indoor temperature with live telemetry.">Modelled Indoor</span>`;
 
       return `
+        ${this._renderThermalViewSubbar()}
         ${tAlerts.length ? `<div class="alerts-stack">${tAlerts.join('')}</div>` : ''}
         <div class="overview-cockpit">
           <div class="hero-card">
@@ -1042,7 +1070,7 @@ export function registerThermalCard(shared) {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
             <div>
               <div class="stat-label" style="margin-bottom:2px;">PASSIVE BACKGROUND THERMAL LEARNER &amp; ROLLING SPF</div>
-              <div style="font-size:12px;color:rgba(255,255,255,0.72);">${this._escHtml(tl.status || 'Learning active (works on OEM controller)')}</div>
+              <div style="font-size:12px;color:var(--giq-text-mid);">${this._escHtml(tl.status || 'Learning active (works on OEM controller)')}</div>
             </div>
             <span class="status-pill ${tl.enabled === false ? 'pill-amber' : 'pill-green'}">${Number(tl.confidence_pct || 0)}% Confidence · ${Number(tl.total_samples || 0)} samples</span>
           </div>
@@ -1119,76 +1147,137 @@ export function registerThermalCard(shared) {
         },
       ];
 
-      return `
-        ${tlPanelHtml}
-        <div class="stats-grid" style="margin-bottom:12px;">
-          <div class="stat-tile" data-tip="Active Heat Transfer Coefficient (Watts lost per °C indoor-outdoor delta)."><div class="stat-label">ENVELOPE LOSS (HTC)</div><div class="stat-val purple">${htc.toFixed(0)} W/K</div><div class="stat-sub">Design Baseline: <strong>${designHtc.toFixed(0)} W/K</strong></div></div>
-          <div class="stat-tile" data-tip="Thermal Time Constant (Tau) and stored heat capacity of the building fabric."><div class="stat-label">THERMAL MASS & TAU</div><div class="stat-val blue">${tau.toFixed(0)} h</div><div class="stat-sub">Fabric Mass: <strong>${thermalMass.toFixed(1)} kWh/K</strong></div></div>
-          <div class="stat-tile" data-tip="Calibrated passive solar heat gain coefficient (Watts entering the house per kW of PV generation)."><div class="stat-label">PASSIVE SOLAR GAIN</div><div class="stat-val green">${solarGain.toFixed(0)} W/kW</div><div class="stat-sub">Calibrator: <strong>${this._escHtml(calStatus)}</strong></div></div>
-          <div class="stat-tile" data-tip="Every additional live sensor mapped in GridIQ Options replaces a model assumption and improves daily prediction accuracy."><div class="stat-label">PREDICTION FIDELITY</div><div class="stat-val cyan">${this._escHtml(fidelity.level)} (${Number(fidelity.active_count)}/${Number(fidelity.total_count)})</div><div class="stat-sub">${this._escHtml(shortAdapter)}</div></div>
-        </div>
+      const wrapCalAcc = (key, title, summary, bodyHtml, tone = '') => {
+        const isOpen = Boolean(this._calAccOpen && this._calAccOpen[key]);
+        return `
+          <div class="tcal-acc ${isOpen ? 'open' : ''}">
+            <button type="button" class="tcal-acc-head" data-cal-acc="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+              <div class="tcal-acc-left">
+                <span class="tcal-acc-title">${title}</span>
+                <span class="tcal-acc-sum ${tone}">${summary}</span>
+              </div>
+              <span class="tcal-acc-chev">${isOpen ? '▴' : '▾'}</span>
+            </button>
+            ${isOpen ? `<div class="tcal-acc-body">${bodyHtml}</div>` : ''}
+          </div>
+        `;
+      };
 
-        <div class="fidelity-strip" style="margin-bottom:14px;">
+      const learnerBody = `
+        <div style="font-size:12px;color:var(--giq-text-mid);margin-bottom:8px;">${this._escHtml(tl.status || 'Learning active (works with your heat pump controller)')}</div>
+        <div class="stats-grid" style="margin-bottom:8px;">
+          <div class="stat-tile"><div class="stat-label">ROLLING SPF</div><div class="stat-val green">${spf.seasonal && spf.seasonal.spf ? Number(spf.seasonal.spf).toFixed(2) : '—'}</div><div class="stat-sub">Today: <strong>${spf.today && spf.today.spf ? Number(spf.today.spf).toFixed(2) : '—'}</strong> · 7d: <strong>${spf.days_7 && spf.days_7.spf ? Number(spf.days_7.spf).toFixed(2) : '—'}</strong> · 30d: <strong>${spf.days_30 && spf.days_30.spf ? Number(spf.days_30.spf).toFixed(2) : '—'}</strong></div></div>
+          <div class="stat-tile"><div class="stat-label">SPACE vs DHW SPF</div><div class="stat-val cyan">${spf.seasonal && spf.seasonal.space_spf ? Number(spf.seasonal.space_spf).toFixed(2) : '—'} / ${spf.seasonal && spf.seasonal.dhw_spf ? Number(spf.seasonal.dhw_spf).toFixed(2) : '—'}</div><div class="stat-sub">Valid: <strong>${Number((spf.seasonal && spf.seasonal.valid_samples) || 0)}</strong> · Filtered: <strong>${Number((spf.seasonal && spf.seasonal.rejected_samples) || 0)}</strong></div></div>
+          <div class="stat-tile"><div class="stat-label">EMITTER &amp; LAG</div><div class="stat-val amber">${Number(tl.k_emit_w_k || 800).toFixed(0)} W/°C</div><div class="stat-sub">Heating Lag: <strong>${Number(tl.emitter_deadtime_min || 30).toFixed(0)} min</strong>${insul ? ` · Insulation: <strong>Grade ${this._escHtml(insul.grade)}</strong>` : ''}</div></div>
+          <div class="stat-tile"><div class="stat-label">FORECAST ERROR</div><div class="stat-val teal" style="font-size:15px;">1h: ${acc1h} · 4h: ${acc4h}</div><div class="stat-sub">8h Avg: <strong>${acc8h}</strong> · ${Number(acc.points || 0)}h logged</div></div>
+        </div>
+        ${this._buildForecastAccuracyChartSvg(tl)}
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+          <button type="button" class="pill-btn" data-tl-toggle="${tl.enabled === false ? 'on' : 'off'}" ${this._tlBusy ? 'disabled' : ''}>${tl.enabled === false ? 'Resume Passive Learning' : 'Pause Passive Learning'}</button>
+          <button type="button" class="pill-btn" data-tl-bootstrap ${this._tlBusy ? 'disabled' : ''}>Scan 14d History</button>
+          <button type="button" class="pill-btn" data-tl-reset ${this._tlBusy ? 'disabled' : ''}>Reset Learned Model</button>
+        </div>
+      `;
+
+      const physicsBody = `
+        <div class="stats-grid" style="margin-bottom:12px;">
+          <div class="stat-tile" data-tip="Heat lost from your home per °C indoor-outdoor temperature difference."><div class="stat-label">HEAT LOSS RATE (HTC)</div><div class="stat-val purple">${htc.toFixed(0)} W/°C</div><div class="stat-sub">Design Baseline: <strong>${designHtc.toFixed(0)} W/°C</strong></div></div>
+          <div class="stat-tile" data-tip="Cooling Time Constant (Tau) and stored heat capacity of your home."><div class="stat-label">THERMAL MASS &amp; TAU</div><div class="stat-val blue">${tau.toFixed(0)} h</div><div class="stat-sub">Stored Mass: <strong>${thermalMass.toFixed(1)} kWh/°C</strong></div></div>
+          <div class="stat-tile" data-tip="Calibrated passive solar warmth entering your home per kW of PV generation."><div class="stat-label">PASSIVE SOLAR GAIN</div><div class="stat-val green">${solarGain.toFixed(0)} W/kW</div><div class="stat-sub">Calibrator: <strong>${this._escHtml(calStatus)}</strong></div></div>
+          <div class="stat-tile" data-tip="Each live sensor mapped in GridIQ Options replaces a model estimate and improves accuracy."><div class="stat-label">SENSOR COVERAGE</div><div class="stat-val cyan">${this._escHtml(fidelity.level)} (${Number(fidelity.active_count)}/${Number(fidelity.total_count)})</div><div class="stat-sub">${this._escHtml(shortAdapter)}</div></div>
+        </div>
+        <div class="fidelity-strip">
           ${sensorBadges.map((b) => {
             const on = Boolean(fidelity[b.key]);
             return `<span class="fid-pill ${on ? 'fid-on' : 'fid-off'}" data-tip="${this._escHtml(b.tip)}">${on ? '●' : '○'} ${this._escHtml(b.label)}</span>`;
           }).join('')}
         </div>
+      `;
 
-        <div class="sec-head">Building Physics & Solar Gain Calibrator</div>
+      const manualTuningBody = `
         <div class="sliders-grid-3">
-          ${this._st('design_htc') ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Design Heat Loss (HTC)</span><span class="slider-val purple" data-fmt="raw">${designHtc.toFixed(0)} W/K</span></div><input type="range" min="100" max="800" step="10" value="${designHtc}" data-slider="design_htc" /></div>` : ''}
-          <div class="toggle-card ${solarCalArmed ? 'on-green' : ''}" data-toggle="solar_cal_armed" data-tip="Passively calibrates solar heat gain (Gamma) on sunny days using indoor temperature rise — works even in Autonomous / Monitor-Only mode."><div><div class="ctrl-title">Solar Gain Calibrator</div><div class="ctrl-sub">${solarCalArmed ? 'Armed (Hourly · Passive)' : 'Disarmed'}</div></div><div class="switch ${solarCalArmed ? 'checked' : ''}"></div></div>
+          ${this._st('design_htc') ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Design Heat Loss (HTC)</span><span class="slider-val purple" data-fmt="raw">${designHtc.toFixed(0)} W/°C</span></div><input type="range" min="100" max="800" step="10" value="${designHtc}" data-slider="design_htc" /></div>` : ''}
+          <div class="toggle-card ${solarCalArmed ? 'on-green' : ''}" data-toggle="solar_cal_armed" data-tip="Passively calibrates solar warmth on sunny days using indoor temperature rise — works even in Monitor-Only mode."><div><div class="ctrl-title">Solar Gain Calibrator</div><div class="ctrl-sub">${solarCalArmed ? 'Armed (Hourly · Passive)' : 'Disarmed'}</div></div><div class="switch ${solarCalArmed ? 'checked' : ''}"></div></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Solar Lag Filter (Alpha)</span><span class="slider-val teal" data-fmt="eff2">${calAlpha.toFixed(2)}</span></div><input type="range" min="0.05" max="1.0" step="0.05" value="${calAlpha}" data-slider="solar_cal_alpha" /></div>
         </div>
+      `;
 
-        <div class="sec-head">Active Commissioning Tests</div>
-        <div class="actions-row-5">
+      const testsBody = `
+        <div class="actions-row-5" style="margin-bottom:12px;">
           ${calActions.map((a) => (
             a.enabled
               ? `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`
               : `<button class="act-btn act-btn-disabled" disabled data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`
           )).join('')}
         </div>
-
-        <div class="sec-head">Recent Calibration Runs</div>
         ${
           tauRuns.length || solarRuns.length
             ? `<div class="ctrl-grid-3">
                  ${tauRuns.length ? `<div class="table-wrap"><table class="agenda-table"><thead><tr><th>Decay Date</th><th>Dur</th><th>In ΔT</th><th>Out</th><th>Tau</th></tr></thead><tbody>${tauRuns.map((r) => `<tr><td class="mono">${this._escHtml(r.date || '—')}</td><td>${this._escHtml(r.duration_hrs ?? '—')}h</td><td>${this._escHtml(r.start_in ?? '—')}→${this._escHtml(r.end_in ?? '—')}°</td><td>${this._escHtml(r.avg_out ?? '—')}°</td><td><strong>${this._escHtml(r.tau ?? '—')}h</strong></td></tr>`).join('')}</tbody></table></div>` : ''}
                  ${solarRuns.length ? `<div class="table-wrap"><table class="agenda-table"><thead><tr><th>Solar Date</th><th>PV</th><th>Gain</th><th>Gamma</th></tr></thead><tbody>${solarRuns.map((r) => `<tr><td class="mono">${this._escHtml(r.date || '')} ${this._escHtml(r.time || '')}</td><td>${this._escHtml(r.actual_pv_kw ?? '—')}kW</td><td>${this._escHtml(r.calculated_solar_gain_w ?? '—')}W</td><td><strong>${this._escHtml(r.measured_gamma ?? '—')}</strong></td></tr>`).join('')}</tbody></table></div>` : ''}
                </div>`
-            : `<div class="chart-card"><div class="empty-row">No calibration runs recorded yet. Arm the Solar Gain Calibrator (works passively with an indoor temp sensor) or run an overnight Decay Test to identify building physics automatically.</div></div>`
+            : `<div class="empty-row">No manual commissioning runs recorded yet. Passive learning updates automatically in the background, or you can run an optional Decay Test above.</div>`
         }
+      `;
+
+      return `
+        <div class="tcal-stack">
+          ${wrapCalAcc('learner', 'PASSIVE BACKGROUND THERMAL LEARNER &amp; ROLLING SPF', `${Number(tl.confidence_pct || 0)}% Confidence · ${Number(tl.total_samples || 0)} samples`, learnerBody, tl.enabled === false ? 'warn' : 'ok')}
+          ${wrapCalAcc('physics', 'House Physics &amp; Sensor Coverage', `${htc.toFixed(0)} W/°C · Tau ${tau.toFixed(0)}h · ${Number(fidelity.active_count)}/${Number(fidelity.total_count)} sensors`, physicsBody)}
+          ${wrapCalAcc('tuning', 'Manual Tuning &amp; Solar Calibrator', `Design ${designHtc.toFixed(0)} W/°C · ${solarCalArmed ? 'Solar Armed' : 'Idle'}`, manualTuningBody)}
+          ${wrapCalAcc('tests', 'Optional Commissioning Tests &amp; Run History', `${tauRuns.length + solarRuns.length} logged runs`, testsBody)}
+        </div>
       `;
     }
 
     _thermalStyles() {
       return `
         .tvis-root { display:flex; flex-direction:column; gap:10px; }
-        .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); font-size:12px; color:rgba(255,255,255,0.75); }
+        .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); font-size:12px; color:var(--giq-text-mid); }
         .tvis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .tvis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-        .tvis-grid { display:grid; grid-template-columns:minmax(200px, 24%) minmax(0, 1fr) minmax(200px, 24%); gap:12px; align-items:center; }
+        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+        .tvis-sub-btn { padding:5px 11px; border-radius:9px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-mid); font-size:11.5px; font-weight:700; cursor:pointer; }
+        .tvis-sub-btn:hover { background:var(--giq-surf-3); color:var(--giq-ink); }
+        .tvis-sub-seg { margin:0; }
+        .tvis-grid { display:grid; grid-template-columns:minmax(210px, 24%) minmax(0, 1fr) minmax(210px, 24%); gap:12px; align-items:center; }
+        .tvis-mode-stacked .tvis-grid { grid-template-columns:1fr; }
+        .tvis-mode-stacked .tvis-col { display:none; }
+        .tvis-stacked-boxes { display:none; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+        .tvis-mode-stacked .tvis-stacked-boxes { display:grid; }
+        @container gridiq-thermal-card (max-width: 440px) { .tvis-stacked-boxes { grid-template-columns:1fr; } }
+        .tvis-stage .tvis-node, .tvis-stage .tvis-node strong { color:#f8fafc; }
+        .tvis-stage .tvis-node .tvis-hn-lbl, .tvis-stage .tvis-node small { color:rgba(241,245,249,0.72); }
+        .tcal-stack { display:flex; flex-direction:column; gap:10px; }
+        .tcal-acc { border-radius:14px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); overflow:hidden; }
+        .tcal-acc-head { width:100%; display:flex; align-items:center; justify-content:space-between; gap:10px; padding:11px 14px; border:none; background:transparent; color:var(--giq-ink); cursor:pointer; text-align:left; font-family:inherit; }
+        .tcal-acc-head:hover { background:var(--giq-surf-2); }
+        .tcal-acc-left { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+        .tcal-acc-title { font-size:12px; font-weight:800; letter-spacing:0.03em; color:var(--giq-ink); }
+        .tcal-acc-sum { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:var(--giq-surf-2); color:var(--giq-text-mid); }
+        .tcal-acc-sum.ok { background:rgba(34,197,94,0.18); color:#22c55e; }
+        .tcal-acc-sum.warn { background:rgba(245,158,11,0.18); color:#f59e0b; }
+        .tcal-acc-chev { font-size:13px; color:var(--giq-text-lo); flex-shrink:0; }
+        .tcal-acc-body { padding:0 14px 14px; border-top:1px solid var(--giq-bdr-1); padding-top:12px; }
         .tvis-mode-onhw .tvis-grid { grid-template-columns:1fr; }
         .tvis-mode-onhw .tvis-col { display:none; }
         .tvis-col { display:flex; flex-direction:column; gap:10px; }
-        .tvis-box { padding:11px 13px; border-radius:14px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.08); cursor:pointer; transition:border-color .15s ease; }
-        .tvis-box:hover { border-color:rgba(255,255,255,0.22); }
+        .tvis-box { padding:11px 13px; border-radius:14px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); cursor:pointer; transition:border-color .15s ease; }
+        .tvis-box:hover { border-color:var(--giq-bdr-2); }
         .tvis-box.ac-amber { border-left:3px solid #f59e0b; }
         .tvis-box.ac-cyan { border-left:3px solid #38bdf8; }
         .tvis-box.ac-orange { border-left:3px solid #f97316; }
         .tvis-box.ac-green { border-left:3px solid #22c55e; }
         .tvis-box-top { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px; }
-        .tvis-box-title { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:rgba(255,255,255,0.65); }
-        .tvis-tag { font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px; background:rgba(255,255,255,0.08); color:#e2e8f0; }
+        .tvis-box-title { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:var(--giq-text-mid); }
+        .tvis-tag { font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px; background:var(--giq-surf-2); color:var(--giq-ink); }
         .tvis-tag.amber { background:rgba(245,158,11,0.18); color:#fcd34d; }
         .tvis-tag.cyan { background:rgba(56,189,248,0.18); color:#7dd3fc; }
         .tvis-tag.green { background:rgba(34,197,94,0.18); color:#86efac; }
-        .tvis-box-val { font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; }
-        .tvis-sub-inline { font-size:13px; font-weight:600; color:rgba(255,255,255,0.58); }
-        .tvis-box-sub { font-size:11px; color:rgba(255,255,255,0.64); margin-top:4px; line-height:1.35; }
-        .tvis-stage { position:relative; border-radius:16px; overflow:hidden; background:#12151B; border:1px solid rgba(255,255,255,0.07); }
+        .tvis-box-val { font-size:20px; font-weight:800; color:var(--giq-ink); line-height:1.15; }
+        .tvis-sub-inline { font-size:13px; font-weight:600; color:var(--giq-text-lo); }
+        .tvis-box-sub { font-size:11px; color:var(--giq-text-mid); margin-top:4px; line-height:1.35; }
+        .tvis-stage { position:relative; border-radius:16px; overflow:hidden; background:#12151B; border:1px solid var(--giq-surf-2); }
         .tvis-stage-inner { position:relative; width:100%; aspect-ratio:4 / 3; }
         .tvis-img-layer { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transition:opacity .25s ease; pointer-events:none; }
         .tvis-img-layer.off { opacity:0; }
@@ -1197,17 +1286,17 @@ export function registerThermalCard(shared) {
         @keyframes tvisDash { to { stroke-dashoffset:-44; } }
         .tvis-fan.spin { transform-origin:0px 0px; animation:tvisSpin var(--tvis-fan-dur, 1.2s) linear infinite; }
         @keyframes tvisSpin { to { transform:rotate(360deg); } }
-        .tvis-node { display:none; position:absolute; transform:translate(-50%, -50%); padding:7px 10px; border-radius:12px; background:rgba(12,17,28,0.88); border:1px solid rgba(255,255,255,0.15); backdrop-filter:blur(6px); text-align:center; min-width:94px; }
+        .tvis-node { display:none; position:absolute; transform:translate(-50%, -50%); padding:7px 10px; border-radius:12px; background:rgba(12,17,28,0.88); border:1px solid var(--giq-surf-3); backdrop-filter:blur(6px); text-align:center; min-width:94px; }
         .tvis-mode-onhw .tvis-node { display:flex; flex-direction:column; gap:1px; }
         .tvis-node.c-amber { border-color:rgba(245,158,11,0.55); }
         .tvis-node.c-cyan { border-color:rgba(56,189,248,0.55); }
         .tvis-node.c-orange { border-color:rgba(249,115,22,0.55); }
         .tvis-node.c-green { border-color:rgba(34,197,94,0.55); }
-        .tvis-hn-lbl { font-size:9px; font-weight:800; letter-spacing:0.05em; color:rgba(255,255,255,0.65); }
-        .tvis-node strong { font-size:14px; font-weight:800; color:#f8fafc; }
-        .tvis-node small { font-size:10px; color:rgba(255,255,255,0.65); }
-        .pill-btn { padding:6px 12px; border-radius:999px; border:1px solid rgba(255,255,255,0.16); background:rgba(255,255,255,0.06); color:#e2e8f0; font-size:11px; font-weight:700; cursor:pointer; }
-        .pill-btn:hover { background:rgba(255,255,255,0.12); }
+        .tvis-hn-lbl { font-size:9px; font-weight:800; letter-spacing:0.05em; color:var(--giq-text-mid); }
+        .tvis-node strong { font-size:14px; font-weight:800; color:var(--giq-ink); }
+        .tvis-node small { font-size:10px; color:var(--giq-text-mid); }
+        .pill-btn { padding:6px 12px; border-radius:999px; border:1px solid var(--giq-surf-3); background:var(--giq-surf-2); color:var(--giq-ink); font-size:11px; font-weight:700; cursor:pointer; }
+        .pill-btn:hover { background:var(--giq-surf-3); }
         .pill-btn:disabled { opacity:0.5; cursor:wait; }
 
         :host {
@@ -1332,9 +1421,9 @@ export function registerThermalCard(shared) {
           color: #69F0AE;
         }
         .fid-off {
-          background: rgba(255, 255, 255, 0.04);
-          border: 1px solid rgba(255, 255, 255, 0.10);
-          color: rgba(255, 255, 255, 0.46);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-3);
+          color: var(--giq-text-lo);
         }
         .act-btn-disabled {
           opacity: 0.38;
@@ -1342,7 +1431,7 @@ export function registerThermalCard(shared) {
         }
         .act-btn-disabled:hover {
           transform: none !important;
-          background: rgba(255, 255, 255, 0.04) !important;
+          background: var(--giq-surf-1) !important;
         }
         .hero-top,
         .hero-pills,
@@ -1429,8 +1518,6 @@ export function registerThermalCard(shared) {
                 <button class="tab-btn" data-thermal-sub="overview">Overview</button>
                 <button class="tab-btn" data-thermal-sub="tuning">Tuning</button>
                 <button class="tab-btn" data-thermal-sub="calibration">Calibration</button>
-                <button class="tab-btn tvis-mode-btn" data-th-view-toggle title="Switch between 3D Visual and Classic Overview">3D / Classic</button>
-                <button class="tab-btn tvis-mode-btn" data-th-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-HW">⊞ Auto</button>
               </div>
             </div>
             <div class="card-body"></div>
@@ -1496,6 +1583,25 @@ export function registerThermalCard(shared) {
 
       bodyEl.innerHTML = `${this._renderAdapterWarningBanner('thermal')}${html}`;
       this._bindCommonEvents(bodyEl);
+      bodyEl.querySelectorAll('[data-th-view-set]').forEach((btn) => btn.addEventListener('click', () => {
+        const nextV = btn.dataset.thViewSet;
+        if (!nextV || nextV === this._thermalViewMode) return;
+        this._thermalViewMode = nextV;
+        this._writeStoragePref('gridiq_thermal_view_mode', this._thermalViewMode);
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-th-layout-cycle]').forEach((btn) => btn.addEventListener('click', () => {
+        const seq = ['auto', 'boxed', 'onhw'];
+        this._thermalLayoutMode = seq[(seq.indexOf(this._thermalLayoutMode) + 1) % seq.length];
+        this._writeStoragePref('gridiq_thermal_visual_layout', this._thermalLayoutMode);
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-acc]').forEach((btn) => btn.addEventListener('click', () => {
+        const k = btn.dataset.calAcc;
+        if (!k) return;
+        this._calAccOpen = { ...(this._calAccOpen || {}), [k]: !(this._calAccOpen && this._calAccOpen[k]) };
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-th-nav]').forEach((el) => el.addEventListener('click', () => {
         const tgt = el.dataset.thNav;
         if (tgt && tgt !== this._thermalSubTab) {

@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-280%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-284%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 > **Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant.**

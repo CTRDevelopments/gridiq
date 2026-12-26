@@ -743,6 +743,8 @@ def _ws_get_config(
                 ),
             },
             "features": {
+                "inverter_battery": coordinator.inverter_battery_enabled,
+                "solar_pv": coordinator.solar_pv_enabled,
                 "three_phase": coordinator.is_three_phase,
                 "heat_pump": coordinator.heat_pump_enabled,
                 "ev": coordinator.ev_enabled,

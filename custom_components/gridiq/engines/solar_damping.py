@@ -130,18 +130,41 @@ def _record_sky_grid_observation(
         return
 
     sky_grid: dict[str, dict[str, Any]] = coordinator.storage.data.setdefault("solar_sky_grid", {})
+    history_days = max(1, min(30, int(coordinator.controls.get("damping_history", 10))))
+    day_key = now.strftime("%Y-%m-%d")
     key = f"{el_idx}:{az_idx}"
     rec = sky_grid.get(key)
     if not isinstance(rec, dict):
-        rec = {"sum_actual": 0.0, "sum_forecast": 0.0, "samples": 0, "trans": 1.0}
-    # Exponentially decay older sums gently after 20 samples so seasonal tree foliage shifts cleanly
-    if int(rec.get("samples", 0)) >= 20:
-        rec["sum_actual"] = float(rec.get("sum_actual", 0.0)) * 0.92
-        rec["sum_forecast"] = float(rec.get("sum_forecast", 0.0)) * 0.92
-    rec["sum_actual"] = round(float(rec.get("sum_actual", 0.0)) + actual_hour_kwh, 3)
-    rec["sum_forecast"] = round(float(rec.get("sum_forecast", 0.0)) + forecast_hour_kwh, 3)
-    rec["samples"] = int(rec.get("samples", 0)) + 1
-    ratio = rec["sum_actual"] / max(0.05, rec["sum_forecast"])
+        rec = {"days": [], "sum_actual": 0.0, "sum_forecast": 0.0, "samples": 0, "trans": 1.0}
+
+    days_list: list[dict[str, Any]] = list(rec.get("days") or [])
+    updated_same_day = False
+    for entry in days_list:
+        if isinstance(entry, dict) and entry.get("date") == day_key:
+            entry["actual"] = round(float(entry.get("actual", 0.0)) + actual_hour_kwh, 3)
+            entry["forecast"] = round(float(entry.get("forecast", 0.0)) + forecast_hour_kwh, 3)
+            updated_same_day = True
+            break
+    if not updated_same_day:
+        days_list.append(
+            {
+                "date": day_key,
+                "actual": round(actual_hour_kwh, 3),
+                "forecast": round(forecast_hour_kwh, 3),
+            }
+        )
+
+    days_list.sort(key=lambda d: str(d.get("date", "")))
+    if len(days_list) > history_days:
+        days_list = days_list[-history_days:]
+
+    tot_act = round(sum(float(d.get("actual", 0.0)) for d in days_list), 3)
+    tot_fc = round(sum(float(d.get("forecast", 0.0)) for d in days_list), 3)
+    rec["days"] = days_list
+    rec["sum_actual"] = tot_act
+    rec["sum_forecast"] = tot_fc
+    rec["samples"] = len(days_list)
+    ratio = tot_act / max(0.05, tot_fc)
     rec["trans"] = round(max(0.15, min(1.0, ratio)), 3)
     sky_grid[key] = rec
 
@@ -227,6 +250,44 @@ def _backfill_sky_grid_from_history(
             recorded_days = recorded_days[-400:]
         store["solar_sky_grid_recorded_days"] = recorded_days
     return added_any
+
+
+def resolve_sky_damping_factors_for_date(
+    coordinator: GridIQCoordinator,
+    target_date: datetime.date,
+) -> list[float | None]:
+    """Pull 24 hourly shading factors directly from the 3D Sky Map for target_date."""
+    store = coordinator.storage.data
+    sky_store = store.get("solar_sky_grid") or {}
+    if not sky_store:
+        return [None] * 24
+
+    history_days = max(1, min(30, int(coordinator.controls.get("damping_history", 10))))
+    lat, lon = _get_location_lat_lon(coordinator)
+    out: list[float | None] = [None] * 24
+
+    for h in range(24):
+        dt_h = datetime.datetime(target_date.year, target_date.month, target_date.day, h, 30)
+        az_h, el_h = _approx_sun_position(dt_h, lat, lon)
+        if el_h < 1.0:
+            continue
+        el_i = _bin_index(el_h, SKY_EL_EDGES)
+        az_i = _bin_index(az_h, SKY_AZ_EDGES)
+        if el_i is None or az_i is None:
+            continue
+        rec = sky_store.get(f"{el_i}:{az_i}")
+        if not isinstance(rec, dict):
+            continue
+        days_list = rec.get("days")
+        if isinstance(days_list, list) and days_list:
+            recent = sorted(days_list, key=lambda d: str(d.get("date", "")))[-history_days:]
+            tot_act = sum(float(d.get("actual", 0.0)) for d in recent)
+            tot_fc = sum(float(d.get("forecast", 0.0)) for d in recent)
+            if tot_fc > 0.15:
+                out[h] = round(max(0.20, min(1.0, tot_act / tot_fc)), 3)
+        elif int(rec.get("samples", 0)) >= 1:
+            out[h] = round(max(0.20, min(1.0, float(rec.get("trans", 1.0)))), 3)
+    return out
 
 
 def get_solar_damping_payload(
@@ -343,6 +404,8 @@ def get_solar_damping_payload(
         "daylight_start": daylight_start,
         "daylight_end": daylight_end,
         "completed_days": int(store.get("solar_damping_completed_days") or 0),
+        "damping_source": "sky_map" if observed_cells > 0 else "hourly",
+        "cell_history_days": max(1, min(30, int(coordinator.controls.get("damping_history", 10)))),
         "last_updated": store.get("solar_damping_last_updated"),
         "sky_map": {
             "az_labels": SKY_AZ_LABELS,
@@ -552,8 +615,18 @@ async def async_recalculate_damping(coordinator: GridIQCoordinator) -> None:
     new_factors = list(last_factors)
     changed = False
 
+    sky_today_factors = resolve_sky_damping_factors_for_date(coordinator, now.date())
+
     for h in range(24):
-        if valid_counts[h] > 0 and sum_forecast[h] > 0.15:
+        sky_val = sky_today_factors[h]
+        if sky_val is not None:
+            clamped_ratio = max(0.2, min(1.0, float(sky_val)))
+            delta = clamped_ratio - float(last_factors[h])
+            new_factors[h] = round(
+                max(0.2, min(1.0, float(last_factors[h]) + (delta_scale * delta))), 3
+            )
+            changed = True
+        elif valid_counts[h] > 0 and sum_forecast[h] > 0.15:
             raw_ratio = sum_actual[h] / sum_forecast[h]
             clamped_ratio = max(0.2, min(1.0, raw_ratio))
             delta = clamped_ratio - float(last_factors[h])

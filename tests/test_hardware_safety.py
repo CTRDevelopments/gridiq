@@ -4640,8 +4640,8 @@ def test_beta16_frontend_and_websocket_wiring() -> None:
     assert "_buildAnnualTerrain3DSvg" in js_en
     assert "_buildAnnual2DBarsSvg" in js_en
     assert "_buildAnnualPaybackAndStreamsHtml" in js_en
-    assert "4-Season Strategy Playbook" in js_en
-    assert "UK Tariff Tournament" in js_en
+    assert "4-Season Strategy Guide" in js_en
+    assert "UK Tariff Comparison" in js_en
     assert "Battery Sizing Sweet-Spot" in js_en
     assert "getAttribute('data-ann-2d')" in js_en
     assert "getAttribute('data-ann-3d')" in js_en
@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.53"
+    assert manifest["version"] == VERSION == "0.8.0-beta.54"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.53"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.54"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.53"
+    assert report.bundle_version == "0.8.0-beta.54"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.53"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.54"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.53"
+    assert wrapped_report.bundle_version == "0.8.0-beta.54"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.53"
+    assert sample_report.bundle_version == "0.8.0-beta.54"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16084,7 +16084,7 @@ def test_beta53_thermal_3d_card_assets_visual_quick_overrides_and_ws_registratio
         "thermal-dhw.webp",
         "thermal-immersion.webp",
         "_renderVisualOverviewTab",
-        "data-th-view-toggle",
+        "data-th-view-set",
         "data-th-layout-cycle",
         "gridiq/reset_thermal_learner",
         "gridiq/bootstrap_thermal_learner",
@@ -16106,3 +16106,143 @@ def test_beta53_thermal_3d_card_assets_visual_quick_overrides_and_ws_registratio
         "gridiq/log_gen_service",
     ):
         assert cmd in ini_txt, f"Missing WS command {cmd} in __init__.py"
+
+
+# =============================================================================
+# BETA.54: SKY-MAP-DRIVEN SOLAR DAMPING, HEAT-PUMP-ONLY SETUP, LIGHT/DARK THEME & THERMAL POLISH
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta54_sky_map_per_cell_rolling_n_days_drives_damping_and_solcast_push(
+    fake_hass: Any,
+) -> None:
+    """Verify each 3D sky cell stores rolling N visited days (damping_history slider) and drives hourly damping & Solcast push."""
+    from custom_components.gridiq.engines.solar_damping import (
+        _record_sky_grid_observation,
+        get_solar_damping_payload,
+        resolve_sky_damping_factors_for_date,
+    )
+
+    fake_hass.services.set_available("solcast_solar", "set_dampening", True)
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["damping_history"] = 5
+    coord.controls["damping_delta_scale"] = 1.0
+    coord.controls["damping_write_enable"] = True
+
+    for day_idx in range(1, 9):
+        dt_obs = datetime.datetime(2026, 6, day_idx, 12, 30)
+        ratio = 0.30 if day_idx <= 3 else 0.80
+        _record_sky_grid_observation(coord, dt_obs, actual_hour_kwh=2.0 * ratio, forecast_hour_kwh=2.0, use_live_sun=False)
+
+    sky_grid = coord.storage.data["solar_sky_grid"]
+    assert len(sky_grid) >= 1
+    cell = next(iter(sky_grid.values()))
+    assert len(cell["days"]) == 5
+    assert cell["samples"] == 5
+    assert abs(cell["trans"] - 0.80) < 0.02
+
+    sky_factors = resolve_sky_damping_factors_for_date(coord, datetime.date(2026, 6, 9))
+    assert sky_factors[12] is not None and abs(sky_factors[12] - 0.80) < 0.02
+
+    payload = get_solar_damping_payload(coord, now=datetime.datetime(2026, 6, 9, 12, 30))
+    assert payload["damping_source"] == "sky_map"
+    assert payload["cell_history_days"] == 5
+
+
+@pytest.mark.asyncio
+async def test_beta54_heat_pump_only_modular_setup_skips_inverter_and_dispatcher(
+    fake_hass: Any,
+) -> None:
+    """Verify unticking Home Battery / Inverter skips inverter setup & dispatcher writes cleanly for Heat-Pump-Only setups."""
+    from custom_components.gridiq.config_flow import GridIQConfigFlow
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_INVERTER_BACKEND,
+        CONF_PHASE_MODE,
+        INVERTER_BACKEND_GENERIC,
+        PHASE_SINGLE,
+    )
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+
+    res_err = await flow.async_step_user(
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: False,
+            CONF_ENABLE_EV: False,
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_PHASE_MODE: PHASE_SINGLE,
+        }
+    )
+    assert res_err["type"] == "form" and res_err["errors"]["base"] == "select_at_least_one_module"
+
+    res_hp = await flow.async_step_user(
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_EV: False,
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_PHASE_MODE: PHASE_SINGLE,
+        }
+    )
+    assert res_hp["step_id"] == "tariffs"
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_HEAT_PUMP: True,
+        },
+    )
+    assert coord.inverter_battery_enabled is False
+    await async_execute_dispatch(coord)
+    assert coord.data.get("dispatcher_attrs", {}).get("mode") == "module_only"
+    assert len(fake_hass.services.calls) == 0
+
+
+def test_beta54_native_light_dark_theme_tokens_and_thermal_card_polish() -> None:
+    """Verify native Light/Dark semantic tokens across all cards, clip-masked fan, separated pipes, stacked Boxed & Calibration accordions."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    gb_txt = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ev_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+
+    for tok in ("--giq-ink:", "--giq-surf-1:", "--giq-surf-2:", "--giq-surf-3:", "--giq-bdr-1:", "--giq-text-mid:"):
+        assert tok in gb_txt, f"Missing {tok} in gridiq-base.js"
+    for name, txt in (("energy", ge_txt), ("thermal", gt_txt), ("ev", ev_txt)):
+        assert "var(--giq-" in txt, f"Missing theme tokens in {name} card"
+
+    assert 'id="tvisFanClip"' in gt_txt
+    assert "translate(310, 508)" in gt_txt
+    assert "_renderThermalViewSubbar" in gt_txt
+    assert "tvis-mode-stacked" in gt_txt and "tvis-stacked-boxes" in gt_txt
+    assert "data-cal-acc=" in gt_txt
+    assert "House Physics &amp; Sensor Coverage" in gt_txt
+    assert "Manual Tuning &amp; Solar Calibrator" in gt_txt
+    assert "Optional Commissioning Tests &amp; Run History" in gt_txt
+
+
+def test_beta54_plain_english_ui_sweep_preserves_guardrails_and_tau() -> None:
+    """Verify AI buzzwords are replaced with plain English while Guardrails and Tau remain intact."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    for removed in ("GRIDIQ AI BRAIN", "GridIQ AI Brain", "Hindsight Oracle", "Oracle Score", "What-If Sandbox", "MPC AI Flow Control Disabled"):
+        assert removed not in ge_txt and removed not in gt_txt, f"Leftover buzzword {removed!r}"
+
+    assert "GridIQ Planner" in ge_txt
+    assert "Best Possible Score" in ge_txt
+    assert "What-If Simulator" in ge_txt
+    assert "Guardrails" in ge_txt
+    assert "Tau" in gt_txt

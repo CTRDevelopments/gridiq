@@ -1386,6 +1386,16 @@ async def async_manage_pv_curtailment(
 
 async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     """Evaluate operating mode, unified DP schedule, battery state, EV draw, and phase loads."""
+    if not getattr(coordinator, "inverter_battery_enabled", True):
+        coordinator.data["dispatcher_status"] = "Heat-Pump / Module-Only Mode"
+        coordinator.data["dispatcher_attrs"] = {
+            **(coordinator.data.get("dispatcher_attrs") or {}),
+            "mode": "module_only",
+            "reason": "No home battery or inverter configured — inverter dispatch skipped.",
+            "inverter_battery_enabled": False,
+        }
+        return
+
     if getattr(coordinator, "commissioning_active", False):
         _LOGGER.debug("GridIQ dispatcher paused while 2-minute hardware commissioning test is active")
         return

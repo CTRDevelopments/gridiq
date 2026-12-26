@@ -3,7 +3,8 @@
     "error": {
       "invalid_time_range": "Start time and end time cannot be identical.",
       "no_days_selected": "Select at least one day of the week.",
-      "required_entity": "Please select an entity."
+      "required_entity": "Please select an entity.",
+      "select_at_least_one_module": "Please enable at least one hardware module (Battery/Inverter, Solar PV, Heat Pump, or EV)."
     },
     "step": {
       "user": {
@@ -15,7 +16,9 @@
           "enable_heat_pump": "Enable Heat Pump & Home Heat-Loss Modeling",
           "enable_ev": "Enable EV Charging & Smart Tariff Coordination",
           "enable_off_grid_idle": "Enable Off-Grid Islanding During Idle Periods",
-          "override_discovered_entities": "Review or override auto-detected inverter entities"
+          "override_discovered_entities": "Review or override auto-detected inverter entities",
+          "enable_inverter_battery": "Home Battery / Inverter",
+          "enable_solar_pv": "Solar Panels (PV)"
         },
         "data_description": {
           "inverter_backend": "Choose your inverter / battery system. Supported brand integrations auto-discover matching entities; Generic Home Assistant Inverter works with any HA inverter entities or in advisory-only mode.",
@@ -23,7 +26,9 @@
           "enable_heat_pump": "Enables heat pump demand forecasting, reserving battery energy for the heat pump, DHW cost optimization, and optional weather-compensated MPC control.",
           "enable_ev": "Enables EV charger control, multi-vehicle identification, profitable solar excess tracking, and 3-phase overload throttling.",
           "enable_off_grid_idle": "Allows supported inverters (such as Victron VE.Bus) to isolate from the grid (Inverter Only) during zero-export idle windows to eliminate trickle grid import.",
-          "override_discovered_entities": "Leave OFF for automatic Victron GX, SolaX Modbus, or GoodWe setup. Turn ON if you want to inspect or swap individual sensor or control entities."
+          "override_discovered_entities": "Leave OFF for automatic Victron GX, SolaX Modbus, or GoodWe setup. Turn ON if you want to inspect or swap individual sensor or control entities.",
+          "enable_inverter_battery": "Untick this if you do not have a home battery/inverter (e.g. for Heat-Pump-Only or EV-Only setups). GridIQ will skip inverter setup and run tariff, heat pump, and EV features directly.",
+          "enable_solar_pv": "Tick if you have solar panels or a solar forecast you want GridIQ to track and dampen."
         }
       },
       "inverter": {

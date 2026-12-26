@@ -16,7 +16,7 @@ Welcome to **GridIQ**! This plain-English 10-minute guide takes you from zero to
   - [On Home Assistant `2026.11` or Newer (Built-In Marketplace — Easiest)](#on-home-assistant-202611-or-newer-built-in-marketplace--easiest)
   - [On Home Assistant `2024.12 – 2026.10` (HACS)](#on-home-assistant-202412--202610-hacs)
 - [Step 2: Run the 5-Minute Setup Wizard](#step-2-run-the-5-minute-setup-wizard)
-  - [Page 1 — Choose Your Hardware](#page-1--choose-your-hardware)
+  - [Page 1 — Choose Your Hardware (Battery, Solar, Heat Pump & EV)](#page-1--choose-your-hardware-battery-solar-heat-pump--ev)
   - [Page 2 — Inverter, Battery & Grid Entities](#page-2--inverter-battery--grid-entities)
   - [Page 3 — Tariffs, Region & Forecasts (or Off-Grid Solar + Generator)](#page-3--tariffs-region--forecasts-or-off-grid-solar--generator)
   - [Page 4 (Optional) — EV / Heat Pump](#page-4-optional--ev--heat-pump)
@@ -76,9 +76,9 @@ Make sure you already have these working in Home Assistant:
 
 Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy Controller**.
 
-### Page 1 — Choose Your Hardware
+### Page 1 — Choose Your Hardware (Battery, Solar, Heat Pump & EV)
 * **Inverter / Battery Adapter:** Pick your inverter from the dropdown (if yours supports auto-detection, GridIQ will pre-fill your entities on the next screen!). If your brand isn't listed yet, pick **Generic Home Assistant Inverter (Manual / Advisory)**.
-* Tick **Heat Pump** and/or **EV Charging** only if you want GridIQ to track or coordinate them (you can always enable them later).
+* Tick only the hardware you own (**Home Battery / Inverter**, **Solar PV**, **Heat Pump**, **EV Charger**). For **Heat-Pump-Only** or **EV-Only** setups with no home battery, untick **Home Battery / Inverter** and GridIQ will skip inverter setup automatically.
 
 ### Page 2 — Inverter, Battery & Grid Entities
 * If you picked an auto-detected adapter, check the pre-filled boxes and click **Submit**.

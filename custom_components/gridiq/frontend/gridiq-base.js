@@ -1047,12 +1047,24 @@ export class GridIQBaseElement extends HTMLElement {
         margin-bottom: 16px;
         container-type: inline-size;
         font-family: var(--paper-font-body1_-_font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-        color: var(--primary-text-color, #f1f3f5);
+        --giq-ink: var(--primary-text-color, #f1f3f5);
+        --giq-muted: var(--secondary-text-color, #9aa0a6);
+        --giq-card-bg: var(--ha-card-background, var(--card-background-color, #16181d));
+        --giq-surf-1: color-mix(in srgb, var(--primary-text-color, #ffffff) 4%, transparent);
+        --giq-surf-2: color-mix(in srgb, var(--primary-text-color, #ffffff) 7.5%, transparent);
+        --giq-surf-3: color-mix(in srgb, var(--primary-text-color, #ffffff) 14%, transparent);
+        --giq-bdr-1: color-mix(in srgb, var(--primary-text-color, #ffffff) 11%, transparent);
+        --giq-bdr-2: color-mix(in srgb, var(--primary-text-color, #ffffff) 20%, transparent);
+        --giq-text-hi: color-mix(in srgb, var(--primary-text-color, #ffffff) 94%, transparent);
+        --giq-text-mid: color-mix(in srgb, var(--primary-text-color, #ffffff) 74%, transparent);
+        --giq-text-lo: color-mix(in srgb, var(--primary-text-color, #ffffff) 56%, transparent);
+        --giq-amber-txt: color-mix(in srgb, #d97706 70%, var(--primary-text-color, #ffe082));
+        color: var(--giq-ink);
       }
       *, *::before, *::after { box-sizing: border-box; }
       .card {
         background: var(--ha-card-background, var(--card-background-color, #16181d));
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 18px;
         padding: 18px 20px;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
@@ -1100,6 +1112,7 @@ export class GridIQBaseElement extends HTMLElement {
         min-width: 0;
       }
       .brand-badge {
+        color: #fff !important;
         width: 30px;
         height: 30px;
         border-radius: 8px;
@@ -1109,7 +1122,7 @@ export class GridIQBaseElement extends HTMLElement {
         justify-content: center;
         font-size: 14px;
         font-weight: 800;
-        color: #fff;
+        color: var(--giq-ink);
         flex-shrink: 0;
       }
       .brand-badge-thermal {
@@ -1120,7 +1133,7 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .tabs {
         display: flex;
-        background: rgba(255, 255, 255, 0.05);
+        background: var(--giq-surf-2);
         padding: 3px;
         border-radius: 10px;
         gap: 2px;
@@ -1130,7 +1143,7 @@ export class GridIQBaseElement extends HTMLElement {
       .tab-btn {
         background: transparent;
         border: none;
-        color: rgba(255, 255, 255, 0.65);
+        color: var(--giq-text-mid);
         padding: 7px 14px;
         border-radius: 8px;
         font-size: 13px;
@@ -1139,8 +1152,8 @@ export class GridIQBaseElement extends HTMLElement {
         transition: all 0.2s ease;
       }
       .tab-btn.active {
-        background: rgba(255, 255, 255, 0.14);
-        color: #fff;
+        background: var(--giq-surf-3);
+        color: var(--giq-ink);
       }
 
       /* Tooltips */
@@ -1153,7 +1166,7 @@ export class GridIQBaseElement extends HTMLElement {
         transform: translateX(-50%);
         background: #1f232d;
         color: #f8f9fa;
-        border: 1px solid rgba(255, 255, 255, 0.18);
+        border: 1px solid var(--giq-bdr-2);
         border-radius: 8px;
         padding: 7px 10px;
         font-size: 11.5px;
@@ -1193,7 +1206,7 @@ export class GridIQBaseElement extends HTMLElement {
         text-align: left;
         cursor: pointer;
       }
-      .ac-head:hover { background: rgba(255, 255, 255, 0.04); }
+      .ac-head:hover { background: var(--giq-surf-1); }
       .ac-dot {
         width: 9px;
         height: 9px;
@@ -1211,12 +1224,12 @@ export class GridIQBaseElement extends HTMLElement {
         font-size: 12.5px;
         font-weight: 700;
         line-height: 1.3;
-        color: #fff;
+        color: var(--giq-ink);
         overflow-wrap: anywhere;
       }
       .ac-sub {
         font-size: 11px;
-        color: rgba(255, 255, 255, 0.78);
+        color: var(--giq-text-mid);
         margin-top: 2px;
         line-height: 1.35;
         overflow-wrap: anywhere;
@@ -1226,13 +1239,13 @@ export class GridIQBaseElement extends HTMLElement {
         font-weight: 700;
         padding: 4px 8px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.1);
-        color: #fff;
+        background: var(--giq-surf-3);
+        color: var(--giq-ink);
         white-space: nowrap;
         flex-shrink: 0;
       }
       .ac-details {
-        border-top: 1px solid rgba(255, 255, 255, 0.1);
+        border-top: 1px solid var(--giq-surf-3);
         padding: 10px 13px 12px;
         display: flex;
         flex-direction: column;
@@ -1242,8 +1255,8 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-item {
         padding: 9px 11px;
         border-radius: 10px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         display: flex;
         flex-direction: column;
         gap: 5px;
@@ -1295,12 +1308,12 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-item-label {
         font-size: 12px;
         font-weight: 700;
-        color: rgba(255, 255, 255, 0.94);
+        color: var(--giq-text-hi);
       }
       .ac-item-time {
         font-size: 10.5px;
         font-variant-numeric: tabular-nums;
-        color: rgba(255, 255, 255, 0.58);
+        color: var(--giq-text-lo);
         white-space: nowrap;
       }
       .ac-item-meta {
@@ -1310,12 +1323,12 @@ export class GridIQBaseElement extends HTMLElement {
         gap: 6px 12px;
         flex-wrap: wrap;
         font-size: 11.5px;
-        color: rgba(255, 255, 255, 0.8);
+        color: var(--giq-text-mid);
       }
       .ac-item-entity {
         font-size: 10.5px;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        color: rgba(255, 255, 255, 0.48);
+        color: var(--giq-text-lo);
         overflow-wrap: anywhere;
       }
       .ac-item-actions,
@@ -1329,12 +1342,12 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .ac-footer-actions {
         padding-top: 4px;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        border-top: 1px solid var(--giq-surf-2);
       }
       .ac-btn {
-        background: rgba(255, 255, 255, 0.08);
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        color: #fff;
+        background: var(--giq-surf-2);
+        border: 1px solid var(--giq-surf-3);
+        color: var(--giq-ink);
         padding: 6px 10px;
         border-radius: 8px;
         font-size: 11px;
@@ -1342,7 +1355,7 @@ export class GridIQBaseElement extends HTMLElement {
         cursor: pointer;
         transition: background 0.15s, border-color 0.15s;
       }
-      .ac-btn:hover { background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.3); }
+      .ac-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-text-lo); }
       .ac-btn:disabled { opacity: 0.55; cursor: default; }
       .ac-btn-primary {
         background: rgba(41, 182, 246, 0.22);
@@ -1354,8 +1367,8 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-log-drawer {
         margin-top: 14px;
         border-radius: 13px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         overflow: hidden;
       }
       .ac-log-toggle {
@@ -1372,7 +1385,7 @@ export class GridIQBaseElement extends HTMLElement {
         cursor: pointer;
         text-align: left;
       }
-      .ac-log-toggle:hover { background: rgba(255, 255, 255, 0.035); }
+      .ac-log-toggle:hover { background: var(--giq-surf-1); }
       .ac-log-left {
         display: flex;
         align-items: center;
@@ -1383,15 +1396,15 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-log-title {
         font-size: 12.5px;
         font-weight: 700;
-        color: rgba(255, 255, 255, 0.9);
+        color: var(--giq-text-hi);
       }
       .ac-log-chev {
         font-size: 13px;
-        color: rgba(255, 255, 255, 0.55);
+        color: var(--giq-text-lo);
         flex-shrink: 0;
       }
       .ac-log-body {
-        border-top: 1px solid rgba(255, 255, 255, 0.07);
+        border-top: 1px solid var(--giq-surf-2);
         padding: 10px 13px 12px;
       }
       .ac-log-list {
@@ -1404,8 +1417,8 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-log-row {
         padding: 8px 10px;
         border-radius: 9px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         display: flex;
         flex-direction: column;
         gap: 4px;
@@ -1418,10 +1431,10 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .ac-st-active { background: rgba(255, 82, 82, 0.2); color: #FF8A80; }
       .ac-st-resolved { background: rgba(0, 230, 118, 0.16); color: #69F0AE; }
-      .ac-st-dismissed { background: rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.65); }
+      .ac-st-dismissed { background: var(--giq-surf-3); color: var(--giq-text-mid); }
       .ac-log-empty {
         font-size: 11.5px;
-        color: rgba(255, 255, 255, 0.68);
+        color: var(--giq-text-mid);
         padding: 4px 2px 8px;
       }
       .ac-log-footer {
@@ -1432,9 +1445,9 @@ export class GridIQBaseElement extends HTMLElement {
         flex-wrap: wrap;
         margin-top: 9px;
         padding-top: 8px;
-        border-top: 1px solid rgba(255, 255, 255, 0.07);
+        border-top: 1px solid var(--giq-surf-2);
       }
-      .ac-log-count { font-size: 11px; color: rgba(255, 255, 255, 0.58); }
+      .ac-log-count { font-size: 11px; color: var(--giq-text-lo); }
 
       /* Pills & Variance */
       .var-pill {
@@ -1451,7 +1464,7 @@ export class GridIQBaseElement extends HTMLElement {
       .var-hp { background: rgba(255, 112, 67, 0.16); color: #FFAB91; border: 1px solid rgba(255, 112, 67, 0.45); }
       .var-amber { background: rgba(255, 179, 0, 0.16); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
       .var-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.42); }
-      .var-neutral { background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); }
+      .var-neutral { background: var(--giq-surf-2); color: var(--giq-text-mid); border: 1px solid var(--giq-surf-3); }
 
       /* Responsive Wide Layout */
       .live-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
@@ -1469,7 +1482,7 @@ export class GridIQBaseElement extends HTMLElement {
         gap: 12px;
         padding: 10px 14px;
         border-radius: 12px;
-        border: 1px solid rgba(255,255,255,0.12);
+        border: 1px solid var(--giq-surf-3);
         cursor: pointer;
         min-width: 0;
       }
@@ -1489,8 +1502,8 @@ export class GridIQBaseElement extends HTMLElement {
       /* Hero Cards */
       .hero-card {
         position: relative;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 14px;
         padding: 16px;
         margin-bottom: 12px;
@@ -1521,7 +1534,7 @@ export class GridIQBaseElement extends HTMLElement {
       .bar-track {
         position: relative;
         height: 11px;
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-2);
         border-radius: 999px;
         margin: 14px 0 12px 0;
       }
@@ -1588,11 +1601,11 @@ export class GridIQBaseElement extends HTMLElement {
         aspect-ratio: 1 / 1;
         background: conic-gradient(
           from 0deg,
-          var(--shim-base, rgba(255,255,255,0.1)) 0deg,
-          var(--shim-base, rgba(255,255,255,0.1)) 235deg,
-          var(--shim-glow, rgba(255,255,255,0.5)) 305deg,
+          var(--shim-base, var(--giq-surf-3)) 0deg,
+          var(--shim-base, var(--giq-surf-3)) 235deg,
+          var(--shim-glow, var(--giq-text-lo)) 305deg,
           var(--shim-bright, #fff) 340deg,
-          var(--shim-base, rgba(255,255,255,0.1)) 360deg
+          var(--shim-base, var(--giq-surf-3)) 360deg
         );
         transform: translate(-50%, -50%) rotate(0deg);
         animation: gridiqBorderSpin 4s linear infinite;
@@ -1615,8 +1628,8 @@ export class GridIQBaseElement extends HTMLElement {
         display: flex;
         align-items: center;
         gap: 11px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 13px;
         padding: 9px 13px;
         margin-bottom: 12px;
@@ -1670,8 +1683,8 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .stat-tile {
         position: relative;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 13px;
         padding: 12px 14px;
       }
@@ -1686,8 +1699,8 @@ export class GridIQBaseElement extends HTMLElement {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        background: rgba(255, 255, 255, 0.035);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 9px;
         padding: 5px 9px;
         font-size: 11.5px;
@@ -1701,14 +1714,14 @@ export class GridIQBaseElement extends HTMLElement {
         display: flex;
         align-items: center;
         gap: 12px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 13px;
         padding: 12px 14px;
         cursor: pointer;
         transition: background 0.2s;
       }
-      .brain-card:hover { background: rgba(255, 255, 255, 0.07); }
+      .brain-card:hover { background: var(--giq-surf-2); }
       .brain-icon { font-size: 20px; flex-shrink: 0; }
       .brain-text { flex: 1; min-width: 0; }
       .brain-title { font-size: 13.5px; font-weight: 600; word-break: break-word; }
@@ -1717,8 +1730,8 @@ export class GridIQBaseElement extends HTMLElement {
 
       /* Proportional SVG Charts */
       .chart-card {
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 14px;
         padding: 13px 15px 9px 15px;
       }
@@ -1758,8 +1771,8 @@ export class GridIQBaseElement extends HTMLElement {
         display: grid;
         grid-template-columns: 44px minmax(0, 1fr);
         align-items: center;
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px solid rgba(255, 255, 255, 0.06);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 10px;
         padding: 3px 4px 3px 7px;
         margin-bottom: 5px;
@@ -1778,7 +1791,7 @@ export class GridIQBaseElement extends HTMLElement {
       .rate-time {
         font-size: 11px;
         font-weight: 600;
-        color: rgba(255, 255, 255, 0.78);
+        color: var(--giq-text-mid);
         font-variant-numeric: tabular-nums;
       }
       .rate-row.rate-now .rate-time { color: #FFE082; font-weight: 700; }
@@ -1801,7 +1814,7 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .rate-high { background: rgba(46, 174, 96, 0.28); border: 1px solid rgba(76, 175, 80, 0.5); color: #A5F3C1; }
       .rate-mid { background: rgba(38, 166, 154, 0.18); border: 1px solid rgba(38, 166, 154, 0.4); color: #80CBC4; }
-      .rate-low { background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: rgba(255, 255, 255, 0.78); }
+      .rate-low { background: var(--giq-surf-2); border: 1px solid var(--giq-surf-3); color: var(--giq-text-mid); }
       .rate-plunge {
         background: linear-gradient(90deg, rgba(0, 229, 255, 0.3), rgba(41, 182, 246, 0.22));
         border: 1px solid rgba(0, 229, 255, 0.65);
@@ -1828,8 +1841,8 @@ export class GridIQBaseElement extends HTMLElement {
       /* Agenda & Tables */
       .ledger-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
       .ledger-box {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 12px;
         padding: 11px 14px;
         cursor: pointer;
@@ -1839,34 +1852,34 @@ export class GridIQBaseElement extends HTMLElement {
       .ledger-val { font-size: 18px; font-weight: 700; margin: 3px 0; }
       .ledger-tag { font-size: 10.5px; font-weight: 600; opacity: 0.65; }
       .filter-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-      .seg-group { display: flex; background: rgba(255,255,255,0.05); padding: 3px; border-radius: 9px; flex-wrap: wrap; }
+      .seg-group { display: flex; background: var(--giq-surf-2); padding: 3px; border-radius: 9px; flex-wrap: wrap; }
       .seg-btn {
         background: transparent;
         border: none;
-        color: rgba(255,255,255,0.65);
+        color: var(--giq-text-mid);
         padding: 5px 12px;
         border-radius: 7px;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
       }
-      .seg-btn.active { background: rgba(255,255,255,0.14); color: #fff; }
-      .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid rgba(255,255,255,0.07); border-radius: 12px; }
+      .seg-btn.active { background: var(--giq-surf-3); color: var(--giq-ink); }
+      .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--giq-surf-2); border-radius: 12px; }
       .agenda-table { width: 100%; border-collapse: collapse; font-size: 11px; white-space: nowrap; }
       .agenda-table th {
         text-align: left;
         padding: 7px 4px;
-        background: rgba(255,255,255,0.04);
+        background: var(--giq-surf-1);
         font-size: 9.5px;
         text-transform: uppercase;
         letter-spacing: 0.3px;
         opacity: 0.68;
       }
-      .agenda-table td { padding: 6px 4px; border-top: 1px solid rgba(255,255,255,0.05); }
+      .agenda-table td { padding: 6px 4px; border-top: 1px solid var(--giq-surf-2); }
       .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 8px; }
       .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 8px; text-align: right; }
       .agenda-table tr[data-agenda-row] { cursor: pointer; transition: background 0.15s ease; }
-      .agenda-table tr[data-agenda-row]:hover td { background: rgba(255, 255, 255, 0.045); }
+      .agenda-table tr[data-agenda-row]:hover td { background: var(--giq-surf-1); }
       .agenda-table tr.row-actual td {
         background: rgba(0, 229, 255, 0.025);
         opacity: 0.85;
@@ -1886,7 +1899,7 @@ export class GridIQBaseElement extends HTMLElement {
         background: rgba(41, 182, 246, 0.08);
         border-top: none;
         border-left: 2px solid #29B6F6;
-        color: rgba(255, 255, 255, 0.9);
+        color: var(--giq-text-hi);
         font-size: 11px;
         line-height: 1.4;
       }
@@ -1988,8 +2001,8 @@ export class GridIQBaseElement extends HTMLElement {
         gap: 10px;
         padding: 10px 13px;
         border-radius: 12px;
-        background: rgba(255,255,255,0.03);
-        border: 1px solid rgba(255,255,255,0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         cursor: pointer;
         user-select: none;
       }
@@ -2003,7 +2016,7 @@ export class GridIQBaseElement extends HTMLElement {
         width: 38px;
         height: 22px;
         border-radius: 999px;
-        background: rgba(255,255,255,0.16);
+        background: var(--giq-surf-3);
         position: relative;
         transition: background 0.2s;
         flex-shrink: 0;
@@ -2022,8 +2035,8 @@ export class GridIQBaseElement extends HTMLElement {
       .switch.checked { background: #00C853; }
       .switch.checked::after { transform: translateX(16px); }
       .ctrl-box {
-        background: rgba(255,255,255,0.03);
-        border: 1px solid rgba(255,255,255,0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 12px;
         padding: 10px 12px;
       }
@@ -2032,8 +2045,8 @@ export class GridIQBaseElement extends HTMLElement {
       .ctrl-select, .num-inp {
         width: 100%;
         background: #1e2128;
-        color: #fff;
-        border: 1px solid rgba(255,255,255,0.15);
+        color: var(--giq-ink);
+        border: 1px solid var(--giq-surf-3);
         border-radius: 8px;
         padding: 6px 9px;
         font-size: 12.5px;
@@ -2043,9 +2056,9 @@ export class GridIQBaseElement extends HTMLElement {
       .step-btn {
         height: 32px;
         border-radius: 8px;
-        border: 1px solid rgba(255,255,255,0.14);
-        background: rgba(255,255,255,0.06);
-        color: #fff;
+        border: 1px solid var(--giq-surf-3);
+        background: var(--giq-surf-2);
+        color: var(--giq-ink);
         font-size: 16px;
         font-weight: 700;
         line-height: 1;
@@ -2062,8 +2075,8 @@ export class GridIQBaseElement extends HTMLElement {
         width: 100%;
         height: 32px;
         background: #1e2128;
-        color: #fff;
-        border: 1px solid rgba(255,255,255,0.15);
+        color: var(--giq-ink);
+        border: 1px solid var(--giq-surf-3);
         border-radius: 8px;
         padding: 4px 24px 4px 10px;
         font-size: 13px;
@@ -2079,8 +2092,8 @@ export class GridIQBaseElement extends HTMLElement {
 
       /* Victron Mode & ESS Min SoC Selector */
       .vm-card {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 13px;
         padding: 12px 14px;
       }
@@ -2096,16 +2109,16 @@ export class GridIQBaseElement extends HTMLElement {
         gap: 5px;
         padding: 11px 6px;
         border-radius: 11px;
-        background: rgba(255, 255, 255, 0.035);
-        border: 1px solid rgba(255, 255, 255, 0.08);
-        color: rgba(255, 255, 255, 0.55);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
+        color: var(--giq-text-lo);
         cursor: pointer;
         transition: all 0.2s ease;
       }
-      .vm-tile:hover { background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.9); }
+      .vm-tile:hover { background: var(--giq-surf-2); color: var(--giq-text-hi); }
       .vm-icon svg { width: 22px; height: 22px; fill: currentColor; display: block; }
       .vm-label { font-size: 12px; font-weight: 600; }
-      .vm-badge { font-size: 9px; font-weight: 800; letter-spacing: 0.6px; padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); }
+      .vm-badge { font-size: 9px; font-weight: 800; letter-spacing: 0.6px; padding: 1px 6px; border-radius: 999px; background: var(--giq-surf-3); }
       .vm-active.vm-blue { color: #42A5F5; background: rgba(33, 150, 243, 0.14); border-color: rgba(66, 165, 245, 0.75); box-shadow: 0 0 12px rgba(33, 150, 243, 0.25); }
       .vm-active.vm-amber { color: #FFB300; background: rgba(255, 179, 0, 0.14); border-color: rgba(255, 179, 0, 0.75); box-shadow: 0 0 12px rgba(255, 179, 0, 0.25); }
       .vm-active.vm-green { color: #00E676; background: rgba(0, 230, 118, 0.14); border-color: rgba(0, 230, 118, 0.75); box-shadow: 0 0 12px rgba(0, 230, 118, 0.25); }
@@ -2118,7 +2131,7 @@ export class GridIQBaseElement extends HTMLElement {
         flex-wrap: wrap;
         margin-top: 12px;
         padding-top: 12px;
-        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        border-top: 1px solid var(--giq-surf-2);
       }
       .vm-soc-row.vm-soc-manual {
         padding: 10px 12px;
@@ -2145,9 +2158,9 @@ export class GridIQBaseElement extends HTMLElement {
         align-items: center;
         justify-content: center;
         gap: 7px;
-        background: rgba(255,255,255,0.06);
-        border: 1px solid rgba(255,255,255,0.12);
-        color: #fff;
+        background: var(--giq-surf-2);
+        border: 1px solid var(--giq-surf-3);
+        color: var(--giq-ink);
         padding: 10px 12px;
         border-radius: 10px;
         font-size: 12px;
@@ -2155,7 +2168,7 @@ export class GridIQBaseElement extends HTMLElement {
         cursor: pointer;
         transition: all 0.2s;
       }
-      .act-btn:hover { background: rgba(255,255,255,0.14); border-color: rgba(255,255,255,0.24); }
+      .act-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-bdr-2); }
       .act-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; flex-shrink: 0; }
       .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: #69F0AE; }
 

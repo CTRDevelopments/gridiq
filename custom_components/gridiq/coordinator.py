@@ -33,6 +33,8 @@ from .adapters.tariffs import (
 )
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
+    CONF_ENABLE_SOLAR_PV,
+    CONF_ENABLE_INVERTER_BATTERY,
     DEFAULT_THERMAL_PREHEAT_ENABLED,
     OFFGRID_SCENE_HOME,
     OFFGRID_SCENE_CAMPERVAN,
@@ -721,6 +723,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def is_three_phase(self) -> bool:
         """Return True if configured for three-phase supply."""
         return self.config.get(CONF_PHASE_MODE) == PHASE_THREE
+
+    @property
+    def inverter_battery_enabled(self) -> bool:
+        """Return True when Home Battery / Inverter control & planning is enabled (default True)."""
+        return bool(self.config.get(CONF_ENABLE_INVERTER_BATTERY, True))
+
+    @property
+    def solar_pv_enabled(self) -> bool:
+        """Return True when Solar PV monitoring/forecasting is enabled (default True)."""
+        return bool(self.config.get(CONF_ENABLE_SOLAR_PV, True))
 
     @property
     def heat_pump_enabled(self) -> bool:

@@ -53,6 +53,8 @@ from .adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from .const import (
+    CONF_ENABLE_SOLAR_PV,
+    CONF_ENABLE_INVERTER_BATTERY,
     DEFAULT_GEN_SERVICE_INTERVAL_HRS,
     DEFAULT_GEN_FUEL_PRICE_PER_L,
     DEFAULT_GEN_FUEL_L_PER_HR,
@@ -853,6 +855,20 @@ def _system_setup_schema(
 
     schema: dict[Any, Any] = {
         vol.Required(
+            CONF_ENABLE_INVERTER_BATTERY,
+            default=bool(defaults.get(CONF_ENABLE_INVERTER_BATTERY, True)),
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_ENABLE_SOLAR_PV,
+            default=bool(defaults.get(CONF_ENABLE_SOLAR_PV, True)),
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
+        ): selector.BooleanSelector(),
+        vol.Required(
+            CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, default_ev)
+        ): selector.BooleanSelector(),
+        vol.Required(
             CONF_INVERTER_BACKEND,
             default=selected_backend,
         ): selector.SelectSelector(
@@ -869,12 +885,6 @@ def _system_setup_schema(
                 mode=selector.SelectSelectorMode.DROPDOWN,
             )
         ),
-        vol.Required(
-            CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
-        ): selector.BooleanSelector(),
-        vol.Required(
-            CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, default_ev)
-        ): selector.BooleanSelector(),
     }
 
     if inv_adapter.capabilities.supports_island_mode:
@@ -2830,61 +2840,72 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         default_charger = detect_default_charger_adapter_id(self.hass)
         ev_charger_detected = has_any_detected_ev_charger(self.hass)
 
+        errors: dict[str, str] = {}
         if user_input is not None:
             clean_input = dict(user_input)
             self._override_discovered_entities = bool(clean_input.pop("override_discovered_entities", False))
-            self._data.update(clean_input)
-            self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
-            self._inverter_detected_count = 0
+            inv_enabled = bool(clean_input.get(CONF_ENABLE_INVERTER_BATTERY, True))
+            pv_enabled = bool(clean_input.get(CONF_ENABLE_SOLAR_PV, True))
+            hp_enabled = bool(clean_input.get(CONF_ENABLE_HEAT_PUMP, False))
+            ev_enabled = bool(clean_input.get(CONF_ENABLE_EV, False))
+            if not (inv_enabled or pv_enabled or hp_enabled or ev_enabled):
+                errors["base"] = "select_at_least_one_module"
+            else:
+                self._data.update(clean_input)
+                self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
+                self._inverter_detected_count = 0
+                if not inv_enabled:
+                    self._data[CONF_INVERTER_BACKEND] = INVERTER_BACKEND_GENERIC
+                    return await self.async_step_tariffs()
 
-            selected_backend = str(self._data.get(CONF_INVERTER_BACKEND) or default_backend)
-            discovered = discover_inverter_entities(self.hass, selected_backend)
-            self._inverter_detected_count = len(discovered)
-            for k, v in discovered.items():
-                if k not in self._data or self._data.get(k) in (None, ""):
-                    self._data[k] = v
+                selected_backend = str(self._data.get(CONF_INVERTER_BACKEND) or default_backend)
+                discovered = discover_inverter_entities(self.hass, selected_backend)
+                self._inverter_detected_count = len(discovered)
+                for k, v in discovered.items():
+                    if k not in self._data or self._data.get(k) in (None, ""):
+                        self._data[k] = v
 
-            if not self._override_discovered_entities and (
-                (
-                    selected_backend == INVERTER_BACKEND_VICTRON_GX
-                    and self._has_all_required_gx_entities()
-                )
-                or (
-                    selected_backend in SOLAX_FAMILY_BACKENDS
-                    and self._has_all_required_solax_entities(selected_backend)
-                )
-                or (
-                    selected_backend in SUNSYNK_DEYE_BACKENDS
-                    and self._has_all_required_sunsynk_deye_entities(selected_backend)
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_GOODWE
-                    and self._has_all_required_goodwe_entities()
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_SIGENERGY
-                    and self._has_all_required_sigen_entities()
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_SOLAREDGE
-                    and self._has_all_required_solaredge_entities()
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_GIVENERGY
-                    and self._has_all_required_givenergy_entities()
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_FOXESS
-                    and self._has_all_required_foxess_entities()
-                )
-                or (
-                    selected_backend == INVERTER_BACKEND_LUXPOWER
-                    and self._has_all_required_luxpower_entities()
-                )
-            ):
-                return await self.async_step_tariffs()
+                if not self._override_discovered_entities and (
+                    (
+                        selected_backend == INVERTER_BACKEND_VICTRON_GX
+                        and self._has_all_required_gx_entities()
+                    )
+                    or (
+                        selected_backend in SOLAX_FAMILY_BACKENDS
+                        and self._has_all_required_solax_entities(selected_backend)
+                    )
+                    or (
+                        selected_backend in SUNSYNK_DEYE_BACKENDS
+                        and self._has_all_required_sunsynk_deye_entities(selected_backend)
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_GOODWE
+                        and self._has_all_required_goodwe_entities()
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_SIGENERGY
+                        and self._has_all_required_sigen_entities()
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_SOLAREDGE
+                        and self._has_all_required_solaredge_entities()
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_GIVENERGY
+                        and self._has_all_required_givenergy_entities()
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_FOXESS
+                        and self._has_all_required_foxess_entities()
+                    )
+                    or (
+                        selected_backend == INVERTER_BACKEND_LUXPOWER
+                        and self._has_all_required_luxpower_entities()
+                    )
+                ):
+                    return await self.async_step_tariffs()
 
-            return await self.async_step_inverter()
+                return await self.async_step_inverter()
 
         detected_inv_name = get_inverter_adapter(default_backend).display_name
         detection_hint = (
@@ -2903,6 +2924,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._data, default_backend, ev_charger_detected
             ),
             description_placeholders={"detection_hint": detection_hint},
+            errors=errors,
         )
 
     async def async_step_inverter(

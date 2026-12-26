@@ -805,7 +805,7 @@ export function registerEvCard(shared) {
                       <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
                     </div>
                   </div>
-                  <div style="margin-top:8px;font-size:11px;color:rgba(255,255,255,0.56);line-height:1.4;">${escHtml(pa.detail)}</div>
+                  <div style="margin-top:8px;font-size:11px;color:var(--giq-text-mid);line-height:1.4;">${escHtml(pa.detail)}</div>
                 </div>
               ` : ''}
             </div>
@@ -1019,7 +1019,7 @@ export function registerEvCard(shared) {
           font-size: 11px;
           font-weight: 700;
           cursor: pointer;
-          border: 1px solid rgba(255,255,255,0.16);
+          border: 1px solid var(--giq-surf-3);
           transition: all 0.2s ease;
         }
         .disp-locked {
@@ -1091,7 +1091,7 @@ export function registerEvCard(shared) {
           height: 8px;
           border-radius: 999px;
           overflow: hidden;
-          background: rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-2);
         }
         .phase-seg-house { background: #42A5F5; transition: width 0.4s ease; }
         .phase-seg-ev { background: #00E676; transition: width 0.4s ease; }
@@ -1103,8 +1103,8 @@ export function registerEvCard(shared) {
           margin-bottom: 10px;
         }
         .ev-veh-card {
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
           border-radius: 13px;
           padding: 12px 14px;
           min-width: 0;
@@ -1128,8 +1128,8 @@ export function registerEvCard(shared) {
         }
         .ev-acc {
           margin-top: 10px;
-          background: rgba(255, 255, 255, 0.025);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
           border-radius: 13px;
           overflow: hidden;
         }
@@ -1147,7 +1147,7 @@ export function registerEvCard(shared) {
           text-align: left;
           font-family: inherit;
         }
-        .ev-acc-head:hover { background: rgba(255, 255, 255, 0.03); }
+        .ev-acc-head:hover { background: var(--giq-surf-1); }
         .ev-acc-left {
           display: flex;
           align-items: center;
@@ -1160,16 +1160,16 @@ export function registerEvCard(shared) {
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.65px;
-          color: rgba(255, 255, 255, 0.88);
+          color: var(--giq-text-hi);
         }
         .ev-acc-summary {
           font-size: 11px;
           font-weight: 600;
           padding: 2px 8px;
           border-radius: 999px;
-          background: rgba(255, 255, 255, 0.055);
-          border: 1px solid rgba(255, 255, 255, 0.09);
-          color: rgba(255, 255, 255, 0.72);
+          background: var(--giq-surf-2);
+          border: 1px solid var(--giq-surf-3);
+          color: var(--giq-text-mid);
           line-height: 1.35;
         }
         .ev-acc-summary.warn {
@@ -1184,18 +1184,18 @@ export function registerEvCard(shared) {
         }
         .ev-acc-chev {
           font-size: 12px;
-          color: rgba(255, 255, 255, 0.58);
+          color: var(--giq-text-lo);
           flex-shrink: 0;
         }
         .ev-acc-body {
           padding: 11px 12px 12px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
+          border-top: 1px solid var(--giq-surf-2);
         }
         .ev-setup-empty {
           padding: 20px;
           border-radius: 12px;
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px dashed rgba(255, 255, 255, 0.16);
+          background: var(--giq-surf-1);
+          border: 1px dashed var(--giq-surf-3);
           font-size: 13px;
           line-height: 1.5;
           opacity: 0.85;

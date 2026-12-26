@@ -416,8 +416,21 @@ def extract_solcast_hourly(
     )
     if apply_local_damping and not api_write_active:
         factors = coordinator.storage.data.get("solar_damping_factors", [1.0] * 24)
-        if isinstance(factors, list) and len(factors) == 24:
-            hourly = [round(hourly[h] * float(factors[h]), 4) for h in range(24)]
+        sky_factors: list[float | None] = [None] * 24
+        try:
+            from .solar_damping import resolve_sky_damping_factors_for_date
+
+            d_target = datetime.date.fromisoformat(day.date_str)
+            sky_factors = resolve_sky_damping_factors_for_date(coordinator, d_target)
+        except Exception:  # noqa: BLE001
+            sky_factors = [None] * 24
+        for h in range(24):
+            raw_f = (
+                sky_factors[h]
+                if sky_factors[h] is not None
+                else (factors[h] if isinstance(factors, list) and h < len(factors) else 1.0)
+            )
+            hourly[h] = round(hourly[h] * max(0.1, min(1.0, float(raw_f))), 4)
 
     return hourly
 
@@ -449,6 +462,14 @@ def extract_solcast_matrix(
             d_obj = datetime.date.fromisoformat(day.date_str)
         except ValueError:
             continue
+        sky_factors_m: list[float | None] = [None] * 24
+        if apply_local:
+            try:
+                from .solar_damping import resolve_sky_damping_factors_for_date
+
+                sky_factors_m = resolve_sky_damping_factors_for_date(coordinator, d_obj)
+            except Exception:  # noqa: BLE001
+                sky_factors_m = [None] * 24
         for h in range(24):
             val = select_estimate_band(
                 day.hourly_p50_kwh[h],
@@ -456,8 +477,13 @@ def extract_solcast_matrix(
                 day.hourly_p90_kwh[h] if day.hourly_p90_kwh else None,
                 mode,
             )
-            if apply_local and len(factors) == 24:
-                val *= float(factors[h])
+            if apply_local:
+                raw_fm = (
+                    sky_factors_m[h]
+                    if sky_factors_m[h] is not None
+                    else (factors[h] if isinstance(factors, list) and h < len(factors) else 1.0)
+                )
+                val *= max(0.1, min(1.0, float(raw_fm)))
             hr_key = datetime.datetime.combine(d_obj, datetime.time(h, 0)).isoformat()
             matrix[hr_key] = round(val, 4)
 

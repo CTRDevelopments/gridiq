@@ -1,7 +1,7 @@
 /**
  * GridIQ Main Energy Controller Card (custom:gridiq-card)
  * Tabs: Live | Agenda | Rates | [Solar] | Controls
- * Multi-supplier 48h DP tariff comparisons, Today/Tomorrow/48h horizon,
+ * Multi-supplier 48h Plan tariff comparisons, Today/Tomorrow/48h horizon,
  * active-account rate priority, Option A Daily Energy Pace, and Adapter Health monitor.
  */
 
@@ -146,7 +146,7 @@ export function registerEnergyCard(shared) {
       this._skySurfYaw = -0.62;
       this._skySurfPitch = 0.50;
 
-      // Rates Accordions, 48h What-If Sandbox & Daily Strategy Auto-Optimizer state
+      // Rates Accordions, 48h What-If Simulator & Daily Strategy Auto-Optimizer state
       this._ratesSections = { ledger: false, whatif: false, schedule: false };
       this._ledgerData = null;
       this._ledgerFetching = false;
@@ -1176,7 +1176,7 @@ export function registerEnergyCard(shared) {
     _demandTileStyles() {
       return `
 
-      /* What-If Sandbox & Strategy Optimizer Styles */
+      /* What-If Simulator & Strategy Optimizer Styles */
       .wi-badge {
         display: inline-flex;
         align-items: center;
@@ -1202,9 +1202,9 @@ export function registerEnergyCard(shared) {
         margin: 8px 0 10px;
       }
       .wi-preset-btn {
-        background: rgba(255, 255, 255, 0.05);
-        color: rgba(255, 255, 255, 0.84);
-        border: 1px solid rgba(255, 255, 255, 0.11);
+        background: var(--giq-surf-2);
+        color: var(--giq-text-hi);
+        border: 1px solid var(--giq-surf-3);
         border-radius: 999px;
         padding: 4px 10px;
         font-size: 11px;
@@ -1215,7 +1215,7 @@ export function registerEnergyCard(shared) {
       .wi-preset-btn:hover {
         background: rgba(0, 229, 255, 0.14);
         border-color: rgba(0, 229, 255, 0.4);
-        color: #fff;
+        color: var(--giq-ink);
       }
       .wi-action-row {
         display: flex;
@@ -1226,7 +1226,7 @@ export function registerEnergyCard(shared) {
       }
       .wi-run-btn {
         background: linear-gradient(135deg, #00acc1, #00838f);
-        color: #fff;
+        color: var(--giq-ink);
         border: none;
         border-radius: 9px;
         padding: 8px 14px;
@@ -1263,7 +1263,7 @@ export function registerEnergyCard(shared) {
       }
       .wi-confirm-yes {
         background: #2e7d32;
-        color: #fff;
+        color: var(--giq-ink);
         border: none;
         border-radius: 7px;
         padding: 6px 12px;
@@ -1272,9 +1272,9 @@ export function registerEnergyCard(shared) {
         cursor: pointer;
       }
       .wi-confirm-no {
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-2);
         color: #e0e0e0;
-        border: 1px solid rgba(255, 255, 255, 0.16);
+        border: 1px solid var(--giq-surf-3);
         border-radius: 7px;
         padding: 6px 12px;
         font-size: 11.5px;
@@ -1321,8 +1321,8 @@ export function registerEnergyCard(shared) {
         margin: 0 0 8px;
         padding: 8px 10px;
         border-radius: 9px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
       }
       .sky-intro-title {
         font-size: 12px;
@@ -1333,7 +1333,7 @@ export function registerEnergyCard(shared) {
       .sky-intro-sub {
         font-size: 11px;
         line-height: 1.4;
-        color: rgba(255, 255, 255, 0.65);
+        color: var(--giq-text-mid);
       }
       .wi-brain-card {
         margin-top: 10px;
@@ -1345,8 +1345,8 @@ export function registerEnergyCard(shared) {
         margin-top: 12px;
         padding: 10px 12px;
         border-radius: 11px;
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
       }
       .ann-subhead {
         display: flex;
@@ -1377,13 +1377,13 @@ export function registerEnergyCard(shared) {
         font-size: 9.5px;
         text-transform: uppercase;
         letter-spacing: 0.4px;
-        color: rgba(255, 255, 255, 0.56);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
+        color: var(--giq-text-lo);
+        border-bottom: 1px solid var(--giq-surf-3);
         white-space: nowrap;
       }
       .ann-tbl td {
         padding: 6px 7px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        border-bottom: 1px solid var(--giq-surf-2);
         white-space: nowrap;
       }
       .ann-tbl tr.ann-row-hi {
@@ -1407,7 +1407,7 @@ export function registerEnergyCard(shared) {
         padding: 9px 10px;
         border-radius: 9px;
         background: rgba(0, 0, 0, 0.22);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--giq-surf-2);
       }
       .ann-season-card.cur {
         border-color: rgba(77, 208, 225, 0.52);
@@ -1420,19 +1420,19 @@ export function registerEnergyCard(shared) {
         margin: 5px 0;
         font-size: 11px;
       }
-      .ann-vs-lbl { width: 155px; flex-shrink: 0; color: rgba(255, 255, 255, 0.78); }
+      .ann-vs-lbl { width: 155px; flex-shrink: 0; color: var(--giq-text-mid); }
       .ann-vs-track {
         flex: 1;
         height: 9px;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.08);
+        background: var(--giq-surf-2);
         overflow: hidden;
       }
       .ann-vs-fill { height: 100%; border-radius: 999px; }
       .ann-vs-val { width: 68px; text-align: right; font-weight: 700; flex-shrink: 0; }
       .ann-save-inp {
         background: rgba(0, 0, 0, 0.28);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        border: 1px solid var(--giq-surf-3);
         border-radius: 7px;
         color: #f1f3f5;
         padding: 5px 8px;
@@ -1465,25 +1465,25 @@ export function registerEnergyCard(shared) {
       .lg-table th {
         text-align: left;
         padding: 6px 7px;
-        color: rgba(255, 255, 255, 0.58);
-        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        color: var(--giq-text-lo);
+        border-bottom: 1px solid var(--giq-surf-3);
         font-weight: 600;
         white-space: nowrap;
       }
       .lg-table td {
         padding: 6px 7px;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-        color: rgba(255, 255, 255, 0.88);
+        border-bottom: 1px solid var(--giq-surf-2);
+        color: var(--giq-text-hi);
         white-space: nowrap;
       }
       .lg-watchdog-banner {
         margin-top: 10px;
         padding: 9px 11px;
         border-radius: 9px;
-        background: rgba(255, 255, 255, 0.04);
-        border: 1px solid rgba(255, 255, 255, 0.10);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-3);
         font-size: 11.5px;
-        color: rgba(255, 255, 255, 0.84);
+        color: var(--giq-text-hi);
       }
       .lg-watchdog-banner.switch-alert {
         background: rgba(105, 240, 174, 0.10);
@@ -1497,17 +1497,17 @@ export function registerEnergyCard(shared) {
         margin-top: 10px;
         padding: 12px 14px;
         border-radius: 12px;
-        background: rgba(255, 255, 255, 0.035);
-        border: 1px solid rgba(255, 255, 255, 0.11);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-3);
       }
       .cm-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
-      .cm-title { font-size: 13px; font-weight: 700; color: rgba(255, 255, 255, 0.94); }
+      .cm-title { font-size: 13px; font-weight: 700; color: var(--giq-text-hi); }
       .cm-pills { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
       .cm-badge {
         display: inline-flex; align-items: center; gap: 5px;
         padding: 3px 9px; border-radius: 99px; font-size: 11px; font-weight: 700;
-        background: rgba(255, 255, 255, 0.07); color: rgba(255, 255, 255, 0.85);
-        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: var(--giq-surf-2); color: var(--giq-text-hi);
+        border: 1px solid var(--giq-surf-3);
       }
       .cm-badge.ok { background: rgba(105, 240, 174, 0.16); color: #69f0ae; border-color: rgba(105, 240, 174, 0.45); }
       .cm-badge.warn { background: rgba(255, 213, 79, 0.16); color: #ffd54f; border-color: rgba(255, 213, 79, 0.45); }
@@ -1515,7 +1515,7 @@ export function registerEnergyCard(shared) {
       .cm-step-list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
       .cm-step {
         padding: 8px 10px; border-radius: 8px; font-size: 11.5px;
-        background: rgba(0, 0, 0, 0.18); border: 1px solid rgba(255, 255, 255, 0.08);
+        background: rgba(0, 0, 0, 0.18); border: 1px solid var(--giq-surf-2);
         transition: background 0.25s ease, border-color 0.25s ease;
       }
       .cm-step.st-passed, .cm-step.st-confirmed {
@@ -1539,7 +1539,7 @@ export function registerEnergyCard(shared) {
       }
       .cm-step.st-skipped { opacity: 0.72; }
       .cm-step-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-weight: 600; }
-      .cm-step-ev { margin-top: 4px; color: rgba(255, 255, 255, 0.78); line-height: 1.38; }
+      .cm-step-ev { margin-top: 4px; color: var(--giq-text-mid); line-height: 1.38; }
       .cm-step-diag { margin-top: 4px; color: #ffd54f; font-size: 11px; }
       .cm-actions { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
       .cm-btn {
@@ -1571,13 +1571,13 @@ export function registerEnergyCard(shared) {
       .sh-banner-left > div { flex: 1; min-width: 0; }
       .sh-banner-ico { font-size: 19px; flex-shrink: 0; margin-top: 1px; }
       .sh-banner-title { font-size: 13px; font-weight: 700; color: #d1c4e9; line-height: 1.3; }
-      .sh-banner-sub { font-size: 11.5px; color: rgba(255, 255, 255, 0.82); margin-top: 3px; line-height: 1.42; word-break: normal; }
+      .sh-banner-sub { font-size: 11.5px; color: var(--giq-text-mid); margin-top: 3px; line-height: 1.42; word-break: normal; }
       .sh-prog-track {
         height: 5px;
         width: 100%;
         max-width: 280px;
         border-radius: 99px;
-        background: rgba(255, 255, 255, 0.12);
+        background: var(--giq-surf-3);
         margin-top: 7px;
         overflow: hidden;
       }
@@ -1623,8 +1623,8 @@ export function registerEnergyCard(shared) {
       }
       .ov-banner-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
       .ov-banner-ico { font-size: 19px; flex-shrink: 0; }
-      .ov-banner-title { font-size: 12.5px; font-weight: 700; color: #ffe082; }
-      .ov-banner-sub { font-size: 11px; color: rgba(255, 255, 255, 0.78); margin-top: 2px; line-height: 1.35; }
+      .ov-banner-title { font-size: 12.5px; font-weight: 700; color: var(--giq-amber-txt); }
+      .ov-banner-sub { font-size: 11px; color: var(--giq-text-mid); margin-top: 2px; line-height: 1.35; }
       .ov-cancel-btn {
         background: rgba(239, 83, 80, 0.16);
         border: 1px solid rgba(239, 83, 80, 0.45);
@@ -1649,8 +1649,8 @@ export function registerEnergyCard(shared) {
         gap: 2px;
         padding: 8px 9px;
         border-radius: 9px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.09);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-3);
         color: #e8eaed;
         cursor: pointer;
         text-align: left;
@@ -1660,7 +1660,7 @@ export function registerEnergyCard(shared) {
         border-color: rgba(77, 208, 225, 0.55);
       }
       .ov-preset-name { font-size: 11.5px; font-weight: 700; }
-      .ov-preset-hint { font-size: 10px; color: rgba(255, 255, 255, 0.60); }
+      .ov-preset-hint { font-size: 10px; color: var(--giq-text-lo); }
       .ov-dur-row {
         display: flex;
         align-items: center;
@@ -1671,7 +1671,7 @@ export function registerEnergyCard(shared) {
 
       .wi-brain-card:hover {
         transform: none;
-        border-color: rgba(255, 255, 255, 0.09);
+        border-color: var(--giq-surf-3);
       }
 
       .wi-diff-skip {
@@ -1691,7 +1691,7 @@ export function registerEnergyCard(shared) {
       }
       .surf-wrap {
         background: rgba(0, 0, 0, 0.22);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--giq-surf-2);
         border-radius: 11px;
         padding: 8px 10px;
         cursor: grab;
@@ -1711,7 +1711,7 @@ export function registerEnergyCard(shared) {
         gap: 8px;
         flex-wrap: wrap;
         font-size: 10.5px;
-        color: rgba(255, 255, 255, 0.65);
+        color: var(--giq-text-mid);
         margin-top: 4px;
       }
       .hm-table {
@@ -1723,8 +1723,8 @@ export function registerEnergyCard(shared) {
       .hm-table th {
         padding: 5px 4px;
         font-size: 9.5px;
-        color: rgba(255, 255, 255, 0.72);
-        background: rgba(255, 255, 255, 0.04);
+        color: var(--giq-text-mid);
+        background: var(--giq-surf-1);
       }
       .hm-row-lbl {
         text-align: left !important;
@@ -1732,12 +1732,12 @@ export function registerEnergyCard(shared) {
         font-weight: 700;
         font-size: 10.5px;
         white-space: nowrap;
-        background: rgba(255, 255, 255, 0.03);
+        background: var(--giq-surf-1);
       }
       .hm-cell {
         padding: 6px 4px;
         border: 1px solid rgba(17, 19, 24, 0.65);
-        color: #fff;
+        color: var(--giq-ink);
         font-variant-numeric: tabular-nums;
       }
       .hm-cell small {
@@ -1746,7 +1746,7 @@ export function registerEnergyCard(shared) {
         opacity: 0.85;
       }
       .hm-cell.hm-learned {
-        box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.75);
+        box-shadow: inset 0 0 0 1.5px var(--giq-text-mid);
       }
       .bl-meta-grid {
         display: grid;
@@ -1757,21 +1757,21 @@ export function registerEnergyCard(shared) {
       .bl-meta-item {
         padding: 7px 9px;
         border-radius: 9px;
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-surf-2);
         display: flex;
         flex-direction: column;
         gap: 2px;
       }
       .bl-meta-item span {
         font-size: 10px;
-        color: rgba(255, 255, 255, 0.58);
+        color: var(--giq-text-lo);
         text-transform: uppercase;
         letter-spacing: 0.04em;
       }
       .bl-meta-item strong {
         font-size: 12px;
-        color: rgba(255, 255, 255, 0.94);
+        color: var(--giq-text-hi);
       }
 
         :host {
@@ -1873,8 +1873,8 @@ export function registerEnergyCard(shared) {
           gap: 4px;
           padding: 10px 11px;
           border-radius: 13px;
-          background: rgba(255, 255, 255, 0.035);
-          border: 1px solid rgba(255, 255, 255, 0.09);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-3);
           cursor: pointer;
           transition: border-color 0.18s ease, background 0.18s ease, transform 0.12s ease;
           text-align: left;
@@ -1883,8 +1883,8 @@ export function registerEnergyCard(shared) {
           min-width: 0;
         }
         .tariff-card:hover {
-          background: rgba(255, 255, 255, 0.065);
-          border-color: rgba(255, 255, 255, 0.22);
+          background: var(--giq-surf-2);
+          border-color: var(--giq-bdr-2);
         }
         .tariff-card.tc-best {
           background: rgba(0, 230, 118, 0.075);
@@ -1908,7 +1908,7 @@ export function registerEnergyCard(shared) {
           font-size: 12px;
           font-weight: 600;
           line-height: 1.25;
-          color: rgba(255, 255, 255, 0.92);
+          color: var(--giq-text-hi);
           overflow-wrap: anywhere;
         }
         .tc-badges {
@@ -1949,12 +1949,12 @@ export function registerEnergyCard(shared) {
         .tc-meta {
           font-size: 10.5px;
           line-height: 1.3;
-          color: rgba(255, 255, 255, 0.58);
+          color: var(--giq-text-lo);
           white-space: normal;
           overflow-wrap: anywhere;
         }
         .tc-meta strong {
-          color: rgba(255, 255, 255, 0.85);
+          color: var(--giq-text-hi);
           font-weight: 600;
         }
         .tc-carry {
@@ -1987,8 +1987,8 @@ export function registerEnergyCard(shared) {
           min-width: 190px;
           padding: 6px 10px;
           border-radius: 9px;
-          background: rgba(255, 255, 255, 0.06);
-          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: var(--giq-surf-2);
+          border: 1px solid var(--giq-surf-3);
           color: #FFFFFF;
           font-size: 12px;
           font-weight: 600;
@@ -2079,7 +2079,7 @@ export function registerEnergyCard(shared) {
           flex: 1 1 220px;
           font-size: 11.5px;
           line-height: 1.4;
-          color: rgba(255, 255, 255, 0.9);
+          color: var(--giq-text-hi);
         }
         .vm-confirm-danger .vm-confirm-msg strong {
           color: #FF8A80;
@@ -2093,15 +2093,15 @@ export function registerEnergyCard(shared) {
         .vm-confirm-cancel {
           padding: 6px 12px;
           border-radius: 8px;
-          border: 1px solid rgba(255, 255, 255, 0.18);
-          background: rgba(255, 255, 255, 0.06);
-          color: rgba(255, 255, 255, 0.85);
+          border: 1px solid var(--giq-bdr-2);
+          background: var(--giq-surf-2);
+          color: var(--giq-text-hi);
           font-size: 11.5px;
           font-weight: 600;
           cursor: pointer;
         }
         .vm-confirm-cancel:hover {
-          background: rgba(255, 255, 255, 0.12);
+          background: var(--giq-surf-3);
         }
         .vm-confirm-go {
           padding: 6px 13px;
@@ -2134,8 +2134,8 @@ export function registerEnergyCard(shared) {
           letter-spacing: 0.03em;
           padding: 3px 7px;
           border-radius: 6px;
-          background: rgba(255, 255, 255, 0.06);
-          color: rgba(255, 255, 255, 0.82);
+          background: var(--giq-surf-2);
+          color: var(--giq-text-mid);
           white-space: nowrap;
           flex-shrink: 0;
         }
@@ -2143,7 +2143,7 @@ export function registerEnergyCard(shared) {
           flex: 1;
           min-width: 0;
           font-size: 12px;
-          color: rgba(255, 255, 255, 0.72);
+          color: var(--giq-text-mid);
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -2153,8 +2153,8 @@ export function registerEnergyCard(shared) {
         .pace-drawer {
           margin-top: 12px;
           border-radius: 14px;
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px solid rgba(255, 255, 255, 0.07);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
           overflow: hidden;
         }
         .pace-drawer-toggle {
@@ -2172,7 +2172,7 @@ export function registerEnergyCard(shared) {
           text-align: left;
         }
         .pace-drawer-toggle:hover {
-          background: rgba(255, 255, 255, 0.03);
+          background: var(--giq-surf-1);
         }
         .pace-drawer-head {
           display: flex;
@@ -2184,7 +2184,7 @@ export function registerEnergyCard(shared) {
         .pace-drawer-title {
           font-size: 12.5px;
           font-weight: 700;
-          color: rgba(255, 255, 255, 0.92);
+          color: var(--giq-text-hi);
           white-space: nowrap;
         }
         .pace-drawer-meta {
@@ -2192,12 +2192,12 @@ export function registerEnergyCard(shared) {
           align-items: center;
           gap: 6px;
           font-size: 11px;
-          color: rgba(255, 255, 255, 0.55);
+          color: var(--giq-text-lo);
           white-space: nowrap;
         }
         .pace-drawer-chev {
           font-size: 12px;
-          color: rgba(255, 255, 255, 0.65);
+          color: var(--giq-text-mid);
           transition: transform 0.2s ease;
           display: inline-block;
         }
@@ -2219,8 +2219,8 @@ export function registerEnergyCard(shared) {
           gap: 3px;
           padding: 8px 10px;
           border-radius: 10px;
-          background: rgba(255, 255, 255, 0.035);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
           border-left-width: 3px;
         }
         .pace-cell-good {
@@ -2246,7 +2246,7 @@ export function registerEnergyCard(shared) {
           font-weight: 700;
           letter-spacing: 0.55px;
           text-transform: uppercase;
-          color: rgba(255, 255, 255, 0.62);
+          color: var(--giq-text-lo);
           white-space: nowrap;
         }
         .pace-cell-delta {
@@ -2266,11 +2266,11 @@ export function registerEnergyCard(shared) {
         .pace-cell-val .pace-of {
           font-size: 11.5px;
           font-weight: 500;
-          color: rgba(255, 255, 255, 0.54);
+          color: var(--giq-text-lo);
         }
         .pace-drawer-body {
           padding: 0 12px 12px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
+          border-top: 1px solid var(--giq-surf-2);
         }
         .pace-drawer-body .chart-card {
           background: transparent;
@@ -2281,8 +2281,8 @@ export function registerEnergyCard(shared) {
         /* Grid Flexibility & VPP Strip + Uniform Collapsible Controls */
         .flex-drawer {
           margin-bottom: 12px;
-          background: rgba(255, 255, 255, 0.028);
-          border: 1px solid rgba(255, 255, 255, 0.09);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-3);
           border-radius: 14px;
           overflow: hidden;
         }
@@ -2305,9 +2305,9 @@ export function registerEnergyCard(shared) {
           border-radius: 999px;
           font-size: 10.5px;
           font-weight: 600;
-          background: rgba(255, 255, 255, 0.05);
-          border: 1px solid rgba(255, 255, 255, 0.1);
-          color: rgba(255, 255, 255, 0.78);
+          background: var(--giq-surf-2);
+          border: 1px solid var(--giq-surf-3);
+          color: var(--giq-text-mid);
         }
         .flex-chip-on {
           background: rgba(0, 230, 118, 0.12);
@@ -2343,8 +2343,8 @@ export function registerEnergyCard(shared) {
           gap: 8px;
           padding: 9px 11px;
           border-radius: 10px;
-          background: rgba(255, 255, 255, 0.03);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
         }
         .flex-ev-row.ev-active {
           border-color: rgba(255, 193, 7, 0.5);
@@ -2371,7 +2371,7 @@ export function registerEnergyCard(shared) {
         }
         .flex-ev-sub {
           font-size: 11px;
-          color: rgba(255, 255, 255, 0.62);
+          color: var(--giq-text-lo);
         }
         .flex-ev-note {
           font-size: 10.5px;
@@ -2456,7 +2456,7 @@ export function registerEnergyCard(shared) {
         .cal-strip-sub {
           font-size: 11px;
           line-height: 1.32;
-          color: rgba(255, 255, 255, 0.72);
+          color: var(--giq-text-mid);
           width: 100%;
           min-width: 0;
         }
@@ -2482,7 +2482,7 @@ export function registerEnergyCard(shared) {
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.06em;
-          color: rgba(255, 255, 255, 0.56);
+          color: var(--giq-text-lo);
           margin: 6px 0 2px;
         }
         .flex-section-lbl.lbl-joined {
@@ -2522,22 +2522,22 @@ export function registerEnergyCard(shared) {
         .flex-ghost-btn {
           padding: 4px 9px;
           border-radius: 8px;
-          border: 1px solid rgba(255, 255, 255, 0.18);
-          background: rgba(255, 255, 255, 0.05);
-          color: rgba(255, 255, 255, 0.8);
+          border: 1px solid var(--giq-bdr-2);
+          background: var(--giq-surf-2);
+          color: var(--giq-text-mid);
           font-size: 11px;
           font-weight: 600;
           cursor: pointer;
         }
         .flex-ghost-btn:hover {
-          background: rgba(255, 255, 255, 0.12);
+          background: var(--giq-surf-3);
           color: #FFFFFF;
         }
         .flex-leave-confirm-bar {
           width: 100%;
           margin-top: 6px;
           padding-top: 6px;
-          border-top: 1px solid rgba(255, 255, 255, 0.08);
+          border-top: 1px solid var(--giq-surf-2);
           display: flex;
           align-items: center;
           justify-content: space-between;
@@ -2575,8 +2575,8 @@ export function registerEnergyCard(shared) {
           justify-content: space-between;
           gap: 10px;
           padding: 12px 16px;
-          border-bottom: 1px solid rgba(255, 255, 255, 0.09);
-          background: rgba(255, 255, 255, 0.03);
+          border-bottom: 1px solid var(--giq-surf-3);
+          background: var(--giq-surf-1);
         }
         .flex-modal-body {
           padding: 12px 16px 14px;
@@ -2585,20 +2585,20 @@ export function registerEnergyCard(shared) {
         .flex-modal-close {
           padding: 4px 10px;
           border-radius: 8px;
-          border: 1px solid rgba(255, 255, 255, 0.18);
-          background: rgba(255, 255, 255, 0.06);
+          border: 1px solid var(--giq-bdr-2);
+          background: var(--giq-surf-2);
           color: #FFFFFF;
           font-size: 12px;
           font-weight: 700;
           cursor: pointer;
         }
         .flex-modal-close:hover {
-          background: rgba(255, 255, 255, 0.14);
+          background: var(--giq-surf-3);
         }
         .ctrl-acc {
           margin-top: 10px;
-          background: rgba(255, 255, 255, 0.025);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-2);
           border-radius: 13px;
           overflow: hidden;
         }
@@ -2617,7 +2617,7 @@ export function registerEnergyCard(shared) {
           font-family: inherit;
         }
         .ctrl-acc-head:hover {
-          background: rgba(255, 255, 255, 0.03);
+          background: var(--giq-surf-1);
         }
         .ctrl-acc-left {
           display: flex;
@@ -2631,16 +2631,16 @@ export function registerEnergyCard(shared) {
           font-weight: 700;
           text-transform: uppercase;
           letter-spacing: 0.65px;
-          color: rgba(255, 255, 255, 0.88);
+          color: var(--giq-text-hi);
         }
         .ctrl-acc-summary {
           font-size: 11px;
           font-weight: 600;
           padding: 2px 8px;
           border-radius: 999px;
-          background: rgba(255, 255, 255, 0.055);
-          border: 1px solid rgba(255, 255, 255, 0.09);
-          color: rgba(255, 255, 255, 0.72);
+          background: var(--giq-surf-2);
+          border: 1px solid var(--giq-surf-3);
+          color: var(--giq-text-mid);
           white-space: normal;
           line-height: 1.35;
           text-align: left;
@@ -2657,21 +2657,21 @@ export function registerEnergyCard(shared) {
         }
         .ctrl-acc-chev {
           font-size: 12px;
-          color: rgba(255, 255, 255, 0.58);
+          color: var(--giq-text-lo);
           flex-shrink: 0;
         }
         .ctrl-acc-body {
           padding: 11px 12px 12px;
-          border-top: 1px solid rgba(255, 255, 255, 0.06);
+          border-top: 1px solid var(--giq-surf-2);
         }
         .agenda-freshness {
           margin-left: auto;
           font-size: 11px;
-          color: rgba(255, 255, 255, 0.5);
+          color: var(--giq-text-lo);
           white-space: nowrap;
         }
         .agenda-freshness strong {
-          color: rgba(255, 255, 255, 0.78);
+          color: var(--giq-text-mid);
           font-weight: 600;
         }
         .traj-svg,
@@ -2750,7 +2750,7 @@ export function registerEnergyCard(shared) {
           height: 5px;
           border-radius: 999px;
           overflow: hidden;
-          background: rgba(255, 255, 255, 0.08);
+          background: var(--giq-surf-2);
           margin: 7px 0 7px;
           gap: 1.5px;
         }
@@ -2766,7 +2766,7 @@ export function registerEnergyCard(shared) {
           gap: 3px;
           font-size: 11px;
           line-height: 1.35;
-          color: rgba(255, 255, 255, 0.68);
+          color: var(--giq-text-mid);
         }
         .demand-row {
           display: flex;
@@ -2786,7 +2786,7 @@ export function registerEnergyCard(shared) {
           white-space: nowrap;
         }
         .demand-val {
-          color: rgba(255, 255, 255, 0.92);
+          color: var(--giq-text-hi);
           font-weight: 600;
           font-variant-numeric: tabular-nums;
           white-space: nowrap;
@@ -2837,15 +2837,15 @@ export function registerEnergyCard(shared) {
           border-radius: 999px;
           border: none;
           background: transparent;
-          color: rgba(255, 255, 255, 0.62);
+          color: var(--giq-text-lo);
           cursor: pointer;
           font-family: inherit;
           transition: all 0.15s ease;
         }
-        .gvis-vs-btn:hover { color: #fff; }
+        .gvis-vs-btn:hover { color: var(--giq-ink); }
         .gvis-vs-btn.active {
           background: #1e293b;
-          color: #fff;
+          color: var(--giq-ink);
           box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
         }
         .gvis-layout-btn {
@@ -2861,7 +2861,7 @@ export function registerEnergyCard(shared) {
           white-space: nowrap;
           transition: all 0.15s ease;
         }
-        .gvis-layout-btn:hover { background: rgba(51, 65, 85, 0.85); color: #fff; }
+        .gvis-layout-btn:hover { background: rgba(51, 65, 85, 0.85); color: var(--giq-ink); }
 
         .gvis-root {
           display: flex;
@@ -2891,7 +2891,7 @@ export function registerEnergyCard(shared) {
         .gvis-ch-headline {
           font-size: 13px;
           font-weight: 680;
-          color: #f8fafc;
+          color: var(--giq-ink);
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
@@ -3028,7 +3028,7 @@ export function registerEnergyCard(shared) {
         }
         .gvis-box-home-val {
           font-weight: 700;
-          color: #f8fafc;
+          color: var(--giq-ink);
           white-space: nowrap;
         }
         .gvis-box-home-pace {
@@ -3037,7 +3037,7 @@ export function registerEnergyCard(shared) {
           white-space: nowrap;
         }
         .gvis-box-val-row { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
-        .gvis-box-val { font-size: 17.5px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; color: #f8fafc; font-variant-numeric: tabular-nums; }
+        .gvis-box-val { font-size: 17.5px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; color: var(--giq-ink); font-variant-numeric: tabular-nums; }
         .gvis-box-val.sm { font-size: 13px; font-weight: 650; line-height: 1.3; }
         .gvis-box-sub { font-size: 11px; color: #94a3b8; margin-top: 3px; line-height: 1.32; }
 
@@ -3062,7 +3062,7 @@ export function registerEnergyCard(shared) {
           height: 13px;
           border-radius: 2px;
           background: #f8fafc;
-          box-shadow: 0 0 6px rgba(255, 255, 255, 0.8);
+          box-shadow: 0 0 6px var(--giq-text-mid);
           transform: translateX(-50%);
           transition: left 0.35s ease;
         }
@@ -3202,7 +3202,7 @@ export function registerEnergyCard(shared) {
           white-space: nowrap;
         }
         .gvis-hn-dot { width: 5.5px; height: 5.5px; border-radius: 50%; display: inline-block; }
-        .gvis-hn-val { font-size: 13.5px; font-weight: 800; color: #f8fafc; line-height: 1.15; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .gvis-hn-val { font-size: 13.5px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .gvis-hn-sub { font-size: 10px; color: #cbd5e1; line-height: 1.2; margin-top: 1.5px; white-space: nowrap; }
         .gvis-hn-detail {
           font-size: 9.5px;
@@ -3272,8 +3272,8 @@ export function registerEnergyCard(shared) {
           margin-top: 10px;
           padding: 10px 12px;
           border-radius: 11px;
-          background: rgba(255, 255, 255, 0.028);
-          border: 1px solid rgba(255, 255, 255, 0.09);
+          background: var(--giq-surf-1);
+          border: 1px solid var(--giq-surf-3);
         }
         .diag-head {
           display: flex;
@@ -3285,12 +3285,12 @@ export function registerEnergyCard(shared) {
         .diag-title {
           font-size: 12px;
           font-weight: 700;
-          color: rgba(255, 255, 255, 0.9);
+          color: var(--giq-text-hi);
           letter-spacing: 0.2px;
         }
         .diag-sub {
           font-size: 11px;
-          color: rgba(255, 255, 255, 0.56);
+          color: var(--giq-text-lo);
           margin-top: 2px;
         }
         .diag-btns {
@@ -3310,7 +3310,7 @@ export function registerEnergyCard(shared) {
           font-size: 11.5px;
           line-height: 1.38;
           background: rgba(0, 0, 0, 0.22);
-          border: 1px solid rgba(255, 255, 255, 0.08);
+          border: 1px solid var(--giq-surf-2);
           border-left: 3px solid rgba(148, 163, 184, 0.45);
         }
         .diag-row.st-ok { border-left-color: #22c55e; background: rgba(34, 197, 94, 0.07); }
@@ -3360,7 +3360,19 @@ export function registerEnergyCard(shared) {
           stroke-linecap: round;
           animation: gvisHpAir var(--gvis-air-dur, 1.4s) ease-out infinite;
         }
-      `;
+      
+        .gvis-stage .gvis-node, .gvis-stage .gvis-node * { color: #f8fafc; }
+        .gvis-stage .gvis-node .gvis-hn-lbl, .gvis-stage .gvis-node .gvis-hn-sub { color: rgba(241, 245, 249, 0.72); }
+        .gvis-box { background: var(--giq-surf-1); border-color: var(--giq-bdr-1); color: var(--giq-ink); }
+        .gvis-box-val { color: var(--giq-ink); }
+        .gvis-box-title { color: var(--giq-text-mid); }
+        .gvis-box-sub { color: var(--giq-text-mid); }
+        .gvis-strip { background: var(--giq-surf-1); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
+        .gvis-strip strong { color: var(--giq-ink); }
+        .gvis-mode-btn { background: var(--giq-surf-2); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
+        .gvis-mode-btn.active { background: var(--giq-surf-3); color: var(--giq-ink); border-color: var(--giq-bdr-2); }
+        .ov-banner-sub { color: var(--giq-text-mid); }
+`;
     }
 
     _getSolarRemainingTodayKwh(pvDaily, forecastToday) {
@@ -4289,7 +4301,7 @@ export function registerEnergyCard(shared) {
           : (isDown ? '' : ' · 0.0p import');
         const statusTxt = isYield
           ? (isActive ? `Yielding inverter writes to Axle until ${this._escHtml(flex.yield_until || primaryEv.end_hm)}` : 'Pre-charging ahead of Axle Events-Only window')
-          : (primaryEv.joined ? (isDown ? 'Pre-charge & export armed in 48h DP' : 'Auto-charging armed in 48h DP') : 'Tap Join to enroll');
+          : (primaryEv.joined ? (isDown ? 'Pre-charge & export armed in 48h Plan' : 'Auto-charging armed in 48h Plan') : 'Tap Join to enroll');
         primaryHtml = `
           <div class="cal-strip cal-strip-flex ${cls}" style="cursor:default;">
             <div class="cal-strip-head">
@@ -4618,7 +4630,7 @@ export function registerEnergyCard(shared) {
             <div class="flex-modal-head">
               <div style="min-width:0;">
                 <div class="pace-drawer-title">Grid Flexibility &amp; Sessions</div>
-                <div style="font-size:11px;color:rgba(255,255,255,0.62);margin-top:2px;">${this._escHtml(metaSummary)}</div>
+                <div style="font-size:11px;color:var(--giq-text-mid);margin-top:2px;">${this._escHtml(metaSummary)}</div>
               </div>
               <button type="button" class="flex-modal-close" data-flex-modal-close>✕ Close</button>
             </div>
@@ -6286,7 +6298,7 @@ export function registerEnergyCard(shared) {
       const pvFadeStr = pb.solar_fade_pct != null ? ` · PV fade ${Number(pb.solar_fade_pct).toFixed(1)}%/yr` : '';
       return `
         <div class="surf-wrap" style="cursor:default;">
-          <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:rgba(255,255,255,0.85);">Annual Savings Value-Stream Breakdown</div>
+          <div style="font-size:11px;font-weight:700;margin-bottom:6px;color:var(--giq-text-mid);">Annual Savings Value-Stream Breakdown</div>
           ${streams.map((s) => `
             <div class="ann-vs-row">
               <span class="ann-vs-lbl">${s.lbl}</span>
@@ -6418,7 +6430,7 @@ export function registerEnergyCard(shared) {
           </div>
         `;
       } else {
-        simHtml = `<div class="ac-log-empty" style="margin-top:10px;">Inherits your current <strong>What-If Sandbox</strong> hardware, tariff &amp; strategy settings. Tap <strong>Run 12-Month ROI</strong> (~4s) to project full-year bills, 4 counterfactuals, heat pump demand, 3D annual terrain &amp; 15-year payback.</div>`;
+        simHtml = `<div class="ac-log-empty" style="margin-top:10px;">Inherits your current <strong>What-If Simulator</strong> hardware, tariff &amp; strategy settings. Tap <strong>Run 12-Month ROI</strong> (~4s) to project full-year bills, 4 counterfactuals, heat pump demand, 3D annual terrain &amp; 15-year payback.</div>`;
       }
 
       const savedHtml = savedRuns.length ? `
@@ -6448,7 +6460,7 @@ export function registerEnergyCard(shared) {
       const pbHtml = pb && Array.isArray(pb.seasons) && pb.seasons.length ? `
         <div class="ann-subpanel">
           <div class="ann-subhead">
-            <span class="ann-subtitle">4-Season Strategy Playbook (Open-Loop P10 Tested)</span>
+            <span class="ann-subtitle">4-Season Strategy Guide (Open-Loop P10 Tested)</span>
             <span class="var-pill var-ahead">Est. ${Number(pb.estimated_annual_uplift_gbp || 0) >= 0 ? '+' : ''}£${Math.round(Number(pb.estimated_annual_uplift_gbp || 0))}/yr vs Static Live</span>
           </div>
           <div class="ann-season-grid">
@@ -6458,9 +6470,9 @@ export function registerEnergyCard(shared) {
                   <strong style="font-size:12px;">${this._escHtml(s.season)}${s.is_current_season ? ' · Now' : ''}</strong>
                   <span style="font-size:10px;color:${Number(s.season_uplift_gbp || 0) >= 0 ? '#4dd0e1' : '#ffab91'};">${Number(s.season_uplift_gbp || 0) >= 0 ? `+£${Math.round(Number(s.season_uplift_gbp || 0))}` : `-£${Math.abs(Math.round(Number(s.season_uplift_gbp || 0)))}`}/qtr</span>
                 </div>
-                <div style="font-size:10.5px;color:rgba(255,255,255,0.62);margin:2px 0 5px;">${this._escHtml(s.desc)} · ${this._escHtml(s.anchor_date)}</div>
+                <div style="font-size:10.5px;color:var(--giq-text-mid);margin:2px 0 5px;">${this._escHtml(s.desc)} · ${this._escHtml(s.anchor_date)}</div>
                 <div style="font-size:11.5px;font-weight:700;color:#69f0ae;">${this._escHtml(s.profile)}</div>
-                <div style="font-size:10px;color:rgba(255,255,255,0.58);margin-top:3px;">Risk £${Number(s.regret_gbp || 0).toFixed(2)} · &gt;90% ${Number(s.dwell_hrs || 0).toFixed(1)}h</div>
+                <div style="font-size:10px;color:var(--giq-text-mid);margin-top:3px;">Risk £${Number(s.regret_gbp || 0).toFixed(2)} · &gt;90% ${Number(s.dwell_hrs || 0).toFixed(1)}h</div>
               </div>
             `).join('')}
           </div>
@@ -6484,7 +6496,7 @@ export function registerEnergyCard(shared) {
 
       const tourHtml = tour && Array.isArray(tour.tariffs) && tour.tariffs.length ? `
         <div class="ann-subpanel">
-          <div class="ann-subhead"><span class="ann-subtitle">UK Tariff Tournament (Your Home Profile)</span></div>
+          <div class="ann-subhead"><span class="ann-subtitle">UK Tariff Comparison (Your Home Profile)</span></div>
           <div class="ann-tbl-wrap">
             <table class="ann-tbl">
               <thead><tr><th>Rank</th><th>Tariff Pairing</th><th>Est. Annual Net</th><th>vs Active</th><th>Cycles</th></tr></thead>
@@ -6548,8 +6560,8 @@ export function registerEnergyCard(shared) {
       const modeSwitchHtml = `
         <div class="bl-toolbar">
           <div class="seg-group">
-            <button type="button" class="seg-btn ${mode === 'sandbox' ? 'active' : ''}" data-wi-mode="sandbox">What-If Sandbox</button>
-            <button type="button" class="seg-btn ${mode === 'optimize' ? 'active' : ''}" data-wi-mode="optimize">Auto-Optimize KPI</button>
+            <button type="button" class="seg-btn ${mode === 'sandbox' ? 'active' : ''}" data-wi-mode="sandbox">What-If Simulator</button>
+            <button type="button" class="seg-btn ${mode === 'optimize' ? 'active' : ''}" data-wi-mode="optimize">Auto-Optimize Strategy</button>
             <button type="button" class="seg-btn ${mode === 'annual' ? 'active' : ''}" data-wi-mode="annual">12-Month ROI</button>
           </div>
           <span class="wi-badge">SANDBOX — READ-ONLY</span>
@@ -6729,7 +6741,7 @@ export function registerEnergyCard(shared) {
         </div>
         ${paramsHtml}
         <div class="wi-action-row">
-          <button type="button" class="wi-run-btn" data-wi-run ${this._wiRunning ? 'disabled' : ''}>${this._wiRunning ? 'Simulating 48h DP…' : 'Run 48h What-If'}</button>
+          <button type="button" class="wi-run-btn" data-wi-run ${this._wiRunning ? 'disabled' : ''}>${this._wiRunning ? 'Simulating 48h Plan…' : 'Run 48h What-If'}</button>
           <button type="button" class="wi-apply-btn" data-wi-apply-start ${!res || !safeChanges.length ? 'disabled' : ''}>Apply Strategy to Live${safeChanges.length ? ` (${safeChanges.length})` : ''}</button>
         </div>
         ${this._wiConfirmApply && res && safeChanges.length ? `
@@ -7428,7 +7440,7 @@ export function registerEnergyCard(shared) {
 
       const estimateControlHtml = sfMeta.supportsBands
         ? `
-              <div class="ctrl-box no-mb" data-tip="Selects which ${this._escHtml(provLbl)} confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h DP simulator, overnight target, and dynamic runway floor.">
+              <div class="ctrl-box no-mb" data-tip="Selects which ${this._escHtml(provLbl)} confidence band (Auto spread-aware P50→P10 blend, P10 conservative, P50 expected, or P90 optimistic) feeds the 48h Plan simulator, overnight target, and dynamic runway floor.">
                 <label class="ctrl-label">Solar Forecast Estimate</label>
                 <select class="ctrl-select" data-select="solar_forecast_estimate">${solarEst.options.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === solarEst.current ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select>
               </div>`
@@ -7627,7 +7639,7 @@ export function registerEnergyCard(shared) {
       if (!days.length) {
         return `
           <div class="diag-strip" style="margin-top:0;border-top:none;padding-top:0;">
-            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Regional Standard Variable Flat Tariff</strong> (No Solar/No Battery), <strong>Basic Off-Peak Timer</strong> (same solar/battery/tariff), and the <strong>Perfect-Hindsight Oracle DP</strong>. Check back after your first midnight rollover!</span>
+            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Regional Standard Variable Flat Tariff</strong> (No Solar/No Battery), <strong>Basic Off-Peak Timer</strong> (same solar/battery/tariff), and the <strong>Perfect-Best Possible Score DP</strong>. Check back after your first midnight rollover!</span>
           </div>
           <div style="margin-top:8px;">
             <button type="button" class="wi-apply-btn" data-ledger-refresh>↻ Refresh Ledger</button>
@@ -7658,7 +7670,7 @@ export function registerEnergyCard(shared) {
 
       const tile4Html = lg.shadow_days_30d > 0 && lg.live_days_30d === 0
         ? `
-          <div class="stat-tile" data-tip="Estimated savings GridIQ would have delivered over your Shadow Mode learning days (90% of Perfect-Hindsight Oracle capture).">
+          <div class="stat-tile" data-tip="Estimated savings GridIQ would have delivered over your Shadow Mode learning days (90% of Perfect-Best Possible Score capture).">
             <div class="stat-label">SHADOW POTENTIAL (${lg.shadow_days_30d}D)</div>
             <div class="stat-val purple">+£${Number(lg.shadow_potential_30d_gbp || 0).toFixed(2)}</div>
             <div class="stat-sub">Ready when you Go Live</div>
@@ -7740,12 +7752,12 @@ export function registerEnergyCard(shared) {
 
       return `
         <div class="stats-grid-4">
-          <div class="stat-tile" data-tip="End-of-day score showing both Opportunity Capture % (Grade) and exact £ gap to the Perfect-Hindsight Oracle DP (SoC-normalized).">
+          <div class="stat-tile" data-tip="End-of-day score showing both Opportunity Capture % (Grade) and exact £ gap to the Perfect-Best Possible Score DP (SoC-normalized).">
             <div class="stat-label">${yIsSh ? "YESTERDAY (SHADOW)" : "YESTERDAY'S SCORE"}</div>
             <div class="stat-val">${yValHtml}</div>
             <div class="stat-sub">${this._escHtml(ySubTxt)}</div>
           </div>
-          <div class="stat-tile" data-tip="Verified 30-day extra savings added by GridIQ's 48h DP brain over a basic Basic Off-Peak Timer on your same solar, battery & active tariff (SoC-normalized). vs Solar Self-Use: ${this._fmtSignedGbp(selfUse30Val)}.">
+          <div class="stat-tile" data-tip="Verified 30-day extra savings added by GridIQ's 48h Plan brain over a basic Basic Off-Peak Timer on your same solar, battery & active tariff (SoC-normalized). vs Solar Self-Use: ${this._fmtSignedGbp(selfUse30Val)}.">
             <div class="stat-label">30D GRIDIQ GAIN (VS BASIC TIMER)</div>
             <div class="stat-val ${timer30Val < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(timer30Val)}</div>
             <div class="stat-sub">${lg.live_days_30d || 0} live day${lg.live_days_30d === 1 ? '' : 's'} · ${avg30Txt}${legacyTimerDays > 0 ? ` · <span style="color:#fcd34d;" title="Pre-upgrade day(s) showing Solar Self-Use fallback">${legacyTimerDays} legacy*</span>` : ''}</div>
@@ -7766,7 +7778,7 @@ export function registerEnergyCard(shared) {
         </div>
         ${view === 'chart'
           ? this._buildLedgerScoreChartSvg(days)
-          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${anyLegacyTimerVisible ? '<div style="margin-top:6px;font-size:10.5px;color:rgba(255,255,255,0.58);line-height:1.35;"><span style="color:#fcd34d;font-weight:700;">*</span> Pre-upgrade day(s) recorded before Basic Timer replay was added — showing Solar Self-Use comparison until replaced by new 00:01 rollovers (or delete via ✕ to start fresh).</div>' : ''}`}
+          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${anyLegacyTimerVisible ? '<div style="margin-top:6px;font-size:10.5px;color:var(--giq-text-mid);line-height:1.35;"><span style="color:#fcd34d;font-weight:700;">*</span> Pre-upgrade day(s) recorded before Basic Timer replay was added — showing Solar Self-Use comparison until replaced by new 00:01 rollovers (or delete via ✕ to start fresh).</div>' : ''}`}
         ${wdHtml}
       `;
     }
@@ -8107,7 +8119,7 @@ export function registerEnergyCard(shared) {
         : 'Shadow Mode Active — Read-Only Paper Trading';
       const subTxt = sh.forced
         ? `Zero inverter writes while GridIQ learns your weekday & weekend consumption (${sh.days_remaining} day${sh.days_remaining === 1 ? '' : 's'} left until automatic unlock).`
-        : 'Zero inverter writes — full 48h DP planning, Agenda & learning models are running in read-only mode.';
+        : 'Zero inverter writes — full 48h Plan planning, Agenda & learning models are running in read-only mode.';
 
       let actionsHtml = '';
       const cm = this._getCommissioningState();
@@ -8420,7 +8432,7 @@ export function registerEnergyCard(shared) {
                   <span>${ico} ${this._escHtml(c.title || c.id)}</span>
                   <span style="font-size:10px;text-transform:uppercase;opacity:0.8;">${this._escHtml(st)}</span>
                 </div>
-                <div style="color:rgba(255,255,255,0.74);margin-top:2px;">${this._escHtml(c.detail || '')}</div>
+                <div style="color:var(--giq-text-mid);margin-top:2px;">${this._escHtml(c.detail || '')}</div>
                 ${c.action_hint ? `<div class="diag-hint">💡 ${this._escHtml(c.action_hint)}</div>` : ''}
               </div>
             `;
@@ -8458,9 +8470,9 @@ export function registerEnergyCard(shared) {
       const catLbl = { inverter: 'INV', ev: 'EV', phase_assist: 'PA', thermal: 'HP', loads: 'LOAD' }[latest.category] || 'SYS';
       const toneCls = latest.severity === 'danger' ? 'red' : (latest.severity === 'warn' ? 'amber' : (latest.severity === 'ok' ? 'green' : 'cyan'));
       return `
-        <button type="button" class="tl-peek" data-tl-jump style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);color:rgba(255,255,255,0.78);cursor:pointer;text-align:left;font:inherit;">
+        <button type="button" class="tl-peek" data-tl-jump style="width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);color:var(--giq-text-mid);cursor:pointer;text-align:left;font:inherit;">
           <span style="display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;">
-            <span class="mono" style="font-size:10.5px;color:rgba(255,255,255,0.5);flex-shrink:0;">${this._escHtml(latest.time || '')}</span>
+            <span class="mono" style="font-size:10.5px;color:var(--giq-text-mid);flex-shrink:0;">${this._escHtml(latest.time || '')}</span>
             <span class="${toneCls}" style="font-size:10px;font-weight:700;padding:1px 6px;border-radius:6px;background:rgba(255,255,255,0.06);flex-shrink:0;">${catLbl}</span>
             <span style="font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><strong>${this._escHtml(latest.title)}</strong> · ${this._escHtml(latest.detail || '')}</span>
           </span>
@@ -8493,18 +8505,18 @@ export function registerEnergyCard(shared) {
             const tag = { inverter: 'INVERTER', ev: 'EV', phase_assist: 'PHASEASSIST', thermal: 'THERMAL', loads: 'SMART LOADS' }[e.category] || 'SYSTEM';
             return `
               <div style="display:flex;gap:10px;padding:7px 2px;border-bottom:1px solid rgba(255,255,255,0.06);align-items:flex-start;">
-                <span class="mono" style="font-size:11px;color:rgba(255,255,255,0.55);min-width:58px;flex-shrink:0;">${this._escHtml(e.time || '')}</span>
+                <span class="mono" style="font-size:11px;color:var(--giq-text-mid);min-width:58px;flex-shrink:0;">${this._escHtml(e.time || '')}</span>
                 <div style="min-width:0;flex:1;">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span style="font-size:9.5px;font-weight:700;letter-spacing:0.4px;color:${c};background:rgba(255,255,255,0.06);padding:1px 6px;border-radius:5px;">${tag}</span>
-                    <strong style="font-size:12px;color:rgba(255,255,255,0.92);">${this._escHtml(e.title || '')}</strong>
+                    <strong style="font-size:12px;color:var(--giq-text-mid);">${this._escHtml(e.title || '')}</strong>
                   </div>
-                  <div style="font-size:11.5px;color:rgba(255,255,255,0.68);margin-top:2px;line-height:1.35;">${this._escHtml(e.detail || '')}</div>
+                  <div style="font-size:11.5px;color:var(--giq-text-mid);margin-top:2px;line-height:1.35;">${this._escHtml(e.detail || '')}</div>
                 </div>
               </div>
             `;
           }).join('')
-        : `<div style="padding:12px 4px;font-size:12px;color:rgba(255,255,255,0.55);">${this._tlLoading ? 'Loading 24h decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
+        : `<div style="padding:12px 4px;font-size:12px;color:var(--giq-text-mid);">${this._tlLoading ? 'Loading 24h decision log…' : 'No transitions recorded in this category over the last 24 hours.'}</div>`;
 
       return `
         <div class="ctrl-acc ${open ? 'open' : ''}" style="margin:12px 0;">
@@ -8603,7 +8615,7 @@ export function registerEnergyCard(shared) {
                 `).join('')}
               </div>
               <div class="ov-dur-row">
-                <span style="font-size:11px;color:rgba(255,255,255,0.65);font-weight:600;">Duration:</span>
+                <span style="font-size:11px;color:var(--giq-text-mid);font-weight:600;">Duration:</span>
                 <div class="seg-group">
                   ${durPills.map((d) => `<button type="button" class="seg-btn ${String(this._ovDuration) === d.v ? 'active' : ''}" data-ov-dur="${d.v}">${d.l}</button>`).join('')}
                 </div>
@@ -8616,7 +8628,7 @@ export function registerEnergyCard(shared) {
               ` : ''}
               ${sel === 'timed_boost' ? `
                 <div class="ov-dur-row">
-                  <span style="font-size:11px;color:rgba(255,255,255,0.65);font-weight:600;">Action:</span>
+                  <span style="font-size:11px;color:var(--giq-text-mid);font-weight:600;">Action:</span>
                   <div class="seg-group">
                     <button type="button" class="seg-btn ${this._ovBoostAction === 'charge' ? 'active' : ''}" data-ov-action="charge">Charge to ${Number(this._ovTargetSoc).toFixed(0)}%</button>
                     <button type="button" class="seg-btn ${this._ovBoostAction === 'export' ? 'active' : ''}" data-ov-action="export">Export to ${Number(this._ovReserveSoc).toFixed(0)}%</button>
@@ -8808,7 +8820,7 @@ export function registerEnergyCard(shared) {
       const hpKw = Math.max(0, this._readKw('heat_pump_power'));
       const demand = this._getDemandBreakdown();
 
-      // Battery & 48h DP Plan target
+      // Battery & 48h Plan target
       const variance = this._getBatteryVariance();
       const soc = variance.actualSoc;
       const hasSoc = soc !== null;
@@ -9133,12 +9145,12 @@ export function registerEnergyCard(shared) {
             <div class="gvis-side-col">
               <div class="gvis-box ac-cyan" data-gvis="box-brain" data-nav="agenda">
                 <div class="gvis-box-top">
-                  <span class="gvis-box-title">GridIQ AI Brain</span>
+                  <span class="gvis-box-title">GridIQ Planner</span>
                   <span class="gvis-tag ${t.brainTagCls}" data-gvis="brain-tag">${this._escHtml(t.brainTag)}</span>
                 </div>
                 <div class="gvis-box-val sm" data-gvis="brain-h">${this._escHtml(t.brain.headline)}</div>
                 <div class="gvis-box-sub" data-gvis="brain-s">${this._escHtml(t.brain.subline)}</div>
-                <div style="margin-top:6px;"><span class="gvis-pace-chip ${t.battPaceCls}" data-gvis="box-pace-chip" style="${t.battPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.battPaceTxt ? `${t.battPaceTxt} vs 48h DP` : '')}</span></div>
+                <div style="margin-top:6px;"><span class="gvis-pace-chip ${t.battPaceCls}" data-gvis="box-pace-chip" style="${t.battPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.battPaceTxt ? `${t.battPaceTxt} vs 48h Plan` : '')}</span></div>
               </div>
 
               <div class="gvis-box ac-battery" data-gvis="box-battery" data-nav="controls">
@@ -9299,7 +9311,7 @@ export function registerEnergyCard(shared) {
                   <circle cx="570" cy="434" r="4" fill="#fbbf24" opacity="0.9"/>
                 </g>
 
-                <!-- 2. Battery Bridge + Isometric SoC Fill + 48h DP Plan Target Tick -->
+                <!-- 2. Battery Bridge + Isometric SoC Fill + 48h Plan Target Tick -->
                 <g>
                   <path d="M 680 546 L 712 530" fill="none" stroke="#22c55e" stroke-opacity="0.28" stroke-width="3.4" stroke-linecap="round"/>
                   <path data-gvis="flow-batt" class="gvis-flow ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 680 546 L 712 530" fill="none" stroke="#4ade80" stroke-width="4.2" filter="url(#gvisGlowGreen)"/>
@@ -9544,7 +9556,7 @@ export function registerEnergyCard(shared) {
       setTxt('ch-brain-h', t.brain.headline);
       setTxt('ch-brain-s', t.brain.subline);
       const bpc = g('box-pace-chip');
-      if (bpc) { bpc.style.display = t.battPaceTxt ? '' : 'none'; bpc.className = `gvis-pace-chip ${t.battPaceCls}`; bpc.textContent = t.battPaceTxt ? `${t.battPaceTxt} vs 48h DP` : ''; }
+      if (bpc) { bpc.style.display = t.battPaceTxt ? '' : 'none'; bpc.className = `gvis-pace-chip ${t.battPaceCls}`; bpc.textContent = t.battPaceTxt ? `${t.battPaceTxt} vs 48h Plan` : ''; }
       const cpc = g('ch-pace-chip');
       if (cpc) { cpc.style.display = t.battPaceTxt ? '' : 'none'; cpc.className = `gvis-pace-chip ${t.battPaceCls}`; cpc.textContent = t.battPaceTxt; }
       if (ogOn) {
@@ -10018,7 +10030,7 @@ export function registerEnergyCard(shared) {
             let prefixDivider = '';
             if (isViewingActive && !isTomorrow && !dividerInserted && !isActual && actualSlotsUsed > 0) {
               dividerInserted = true;
-              prefixDivider += `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live 48h DP Forecast from ${this._escHtml(lastCalc)} ▼</td></tr>`;
+              prefixDivider += `<tr class="row-divider-banner"><td colspan="8">▲ Metered Actuals · Live 48h Plan Forecast from ${this._escHtml(lastCalc)} ▼</td></tr>`;
             }
             if (is48h && r._dayTag === 'Tomorrow' && !tomorrowDividerInserted) {
               tomorrowDividerInserted = true;
@@ -10501,7 +10513,7 @@ export function registerEnergyCard(shared) {
               ${view3d ? `
                 <button type="button" class="seg-btn ${dayView === 'weekday' ? 'active' : ''}" data-load-day="weekday">Weekday</button>
                 <button type="button" class="seg-btn ${dayView === 'weekend' ? 'active' : ''}" data-load-day="weekend">Weekend</button>
-              ` : '<span style="font-size:11px;color:rgba(255,255,255,0.62);padding:0 6px;">24h Residual Base Load (excl. EV / HP / Diverter)</span>'}
+              ` : '<span style="font-size:11px;color:var(--giq-text-mid);padding:0 6px;">24h Residual Base Load (excl. EV / HP / Diverter)</span>'}
             </div>
             <div class="seg-group">
               <button type="button" class="seg-btn ${view3d ? 'active' : ''}" data-load-view="3d">3D Surface</button>
@@ -10961,7 +10973,7 @@ export function registerEnergyCard(shared) {
             </div>
             ${tabBodyHtml}
             <div class="ac-log-footer">
-              <span class="ac-log-count">${snap.applied_to_planner ? 'Learned curves & stats <strong>active</strong> in 48h DP & planner' : 'Shadow mode — toggle <strong>Apply Learned Battery Stats</strong> above to activate'}</span>
+              <span class="ac-log-count">${snap.applied_to_planner ? 'Learned curves & stats <strong>active</strong> in 48h Plan & planner' : 'Shadow mode — toggle <strong>Apply Learned Battery Stats</strong> above to activate'}</span>
               <div class="ac-log-btns">
                 <button type="button" class="ac-btn" data-bl-refresh>Refresh</button>
               </div>
@@ -11123,7 +11135,7 @@ export function registerEnergyCard(shared) {
         { btnKey: 'btn_dispatch_now', svc: 'gridiq.dispatch_now', label: 'Dispatch Now', color: '#29B6F6', tip: 'Evaluates battery SoC, tariffs, and phase loads, writing updated inverter commands.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
         { btnKey: 'btn_calc_target', svc: 'gridiq.calculate_overnight_target', label: 'Calc Target', color: '#FF7043', tip: "Recalculates tonight's overnight off-peak charge target (%).", svg: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>' },
         { btnKey: 'btn_run_tariff_sim', svc: 'gridiq.run_tariff_simulation', label: 'Run 48h Sim', color: '#00E676', tip: 'Re-runs the unified 48-hour Dynamic Programming simulation across all selected tariff pairings.', svg: '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>' },
-        { btnKey: '', svc: 'gridiq.refresh_tariffs', label: 'Refresh Tariffs', color: '#26C6DA', tip: 'Fetches fresh regional Kraken unit rates and optional Agile forecasts, then re-runs the 48h DP simulation.', svg: '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>' },
+        { btnKey: '', svc: 'gridiq.refresh_tariffs', label: 'Refresh Tariffs', color: '#26C6DA', tip: 'Fetches fresh regional Kraken unit rates and optional Agile forecasts, then re-runs the 48h Plan simulation.', svg: '<svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.96 7.96 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>' },
       ];
 
       const battCap = this._num('battery_capacity', 77);
@@ -11220,13 +11232,13 @@ export function registerEnergyCard(shared) {
           ${(() => {
             if (!_csSt) return '';
             const opts = Array.isArray(_csSt.attributes && _csSt.attributes.options) ? _csSt.attributes.options : ['Full Control (Charge & Export)', 'Charge-Only (No Forced Export)'];
-            return `<div class="ctrl-box no-mb" data-tip="Charge-Only Mode disables forced battery export across both the 48h DP optimizer and real-time dispatcher (ideal while awaiting an export MPAN or avoiding export cycling). Passive solar overflow still exports normally."><label class="ctrl-label">Inverter Control Scope</label><select class="ctrl-select" data-select="control_scope">${opts.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === _csSt.state ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>`;
+            return `<div class="ctrl-box no-mb" data-tip="Charge-Only Mode disables forced battery export across both the 48h Plan optimizer and real-time dispatcher (ideal while awaiting an export MPAN or avoiding export cycling). Passive solar overflow still exports normally."><label class="ctrl-label">Inverter Control Scope</label><select class="ctrl-select" data-select="control_scope">${opts.map((opt) => `<option value="${this._escHtml(opt)}" ${opt === _csSt.state ? 'selected' : ''}>${this._escHtml(opt)}</option>`).join('')}</select></div>`;
           })()}
           ${(() => {
             const shSub = _shState.forced
               ? `Auto-Enforced (${_shState.days_logged}/${_shState.min_days}d history) · Tap Live Banner to Go Live Early`
               : (_shState.active ? 'Active · Zero Inverter Writes (Read-Only)' : 'Off · Live Inverter Control');
-            return `<div class="toggle-card ${_shState.active ? 'on-purple' : ''}" data-shadow-toggle data-tip="Shadow Mode runs full 48h DP optimization and learning with zero inverter writes. Automatically enforced until 7 completed days of home usage are learned (unless Go Live Early is confirmed)."><div><div class="ctrl-title">Shadow Mode (Read-Only)</div><div class="ctrl-sub">${this._escHtml(shSub)}</div></div><div class="switch ${_shState.active ? 'checked' : ''}"></div></div>`;
+            return `<div class="toggle-card ${_shState.active ? 'on-purple' : ''}" data-shadow-toggle data-tip="Shadow Mode runs full 48h Plan optimization and learning with zero inverter writes. Automatically enforced until 7 completed days of home usage are learned (unless Go Live Early is confirmed)."><div><div class="ctrl-title">Shadow Mode (Read-Only)</div><div class="ctrl-sub">${this._escHtml(shSub)}</div></div><div class="switch ${_shState.active ? 'checked' : ''}"></div></div>`;
           })()}
           ${hasOffGridSwitch ? `<div class="toggle-card ${offGridOn ? 'on-purple' : ''}" data-toggle="off_grid_idle_enable">
             <div><div class="ctrl-title">Off-Grid Idle Mode</div><div class="ctrl-sub">${offGridOn ? 'Armed (0W Grid Import)' : 'Disabled (On-Grid Buffer)'}</div></div>
@@ -11410,7 +11422,7 @@ export function registerEnergyCard(shared) {
               </div>
             </div>
             <div class="sliders-grid-3" style="margin-top:10px;">
-              ${hasSmartLoad ? `<div class="toggle-card ${smartLoadOn ? 'on-green' : ''}" data-toggle="smart_load_forecaster" data-tip="Feeds the Weekday/Weekend + Thermal HDD/CDD + Live Drift model into the 48h DP simulator, overnight planner, and dynamic reserve floor. Switch OFF for legacy flat rolling average.">
+              ${hasSmartLoad ? `<div class="toggle-card ${smartLoadOn ? 'on-green' : ''}" data-toggle="smart_load_forecaster" data-tip="Feeds the Weekday/Weekend + Thermal HDD/CDD + Live Drift model into the 48h Plan simulator, overnight planner, and dynamic reserve floor. Switch OFF for legacy flat rolling average.">
                 <div><div class="ctrl-title">Smart Load Forecaster</div><div class="ctrl-sub">${smartLoadOn ? 'Active in DP &amp; Runway Floor' : 'Shadow Mode (Legacy Flat)'}</div></div>
                 <div class="switch ${smartLoadOn ? 'checked' : ''}"></div>
               </div>` : ''}
@@ -12068,7 +12080,7 @@ export function registerEnergyCard(shared) {
         el.addEventListener('pointercancel', stopDrag);
       });
 
-      // Rates Accordions & What-If Sandbox / Strategy Optimizer events
+      // Rates Accordions & What-If Simulator / Strategy Optimizer events
       bodyEl.querySelectorAll('[data-rate-sec]').forEach((btn) => btn.addEventListener('click', () => {
         const k = btn.dataset.rateSec;
         this._ratesSections[k] = !this._ratesSections[k];
