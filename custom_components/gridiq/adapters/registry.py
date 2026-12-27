@@ -75,7 +75,10 @@ from .chargers.ohme import OhmeChargerAdapter
 from .chargers.victron_evcs import VictronEVCSChargerAdapter
 from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
-from .heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
+from .heatpumps.vaillant_ebusd import (
+    VaillantEBUSDHeatPumpAdapter,
+    has_vaillant_ebusd_readonly_sensors,
+)
 from .inverters.generic_ha import GenericHAInverterAdapter
 from .inverters.foxess import FoxESSInverterAdapter
 from .inverters.givenergy import GivEnergyInverterAdapter
@@ -471,7 +474,9 @@ def resolve_heatpump_adapter(config: dict[str, Any]) -> BaseHeatPumpAdapter:
 
 
 def detect_default_heatpump_adapter_id(hass: HomeAssistant) -> str:
-    """Return the best initial heat pump adapter based on installed HA integrations."""
+    """Return the best initial heat pump adapter, defaulting Vaillant eBUSd sensors to Shadow Mode."""
+    if has_vaillant_ebusd_readonly_sensors(hass):
+        return HEATPUMP_BACKEND_MONITOR
     for adapter in _HEATPUMP_ADAPTERS:
         if adapter.adapter_id in (HEATPUMP_BACKEND_GENERIC, HEATPUMP_BACKEND_MONITOR):
             continue

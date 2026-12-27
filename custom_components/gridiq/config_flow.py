@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.helpers import selector
 
+from .adapters.heatpumps.vaillant_ebusd import discover_vaillant_ebusd_readonly
 from .adapters.registry import (
     detect_default_charger_adapter_id,
     detect_default_heatpump_adapter_id,
@@ -172,6 +173,18 @@ from .const import (
     CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+    CONF_HP_COMPRESSOR_SPEED,
+    CONF_HP_COMPRESSOR_UTIL,
+    CONF_HP_COP_HC,
+    CONF_HP_COP_HWC,
+    CONF_HP_DIAG_COMPRESSOR_HOURS,
+    CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_DIAG_ENERGY_INTEGRAL,
+    CONF_HP_DIAG_WATER_PRESSURE,
+    CONF_HP_FLOW_RATE,
+    CONF_HP_FLOW_TARGET_BASELINE,
+    CONF_HP_RETURN_TEMP,
+    CONF_VAILLANT_EBUSD_AUTODETECT,
     CONF_DIVERTER_POWER,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_LLM_API,
@@ -733,7 +746,22 @@ _TRANSIENT_KEYS: tuple[str, ...] = (
     "rediscover_inverter",
     "rediscover_supplier",
     "rediscover_heatpump",
+    CONF_VAILLANT_EBUSD_AUTODETECT,
     "rediscover_ev",
+)
+
+_MONITOR_READONLY_TELEMETRY_KEYS: tuple[str, ...] = (
+    CONF_HP_RETURN_TEMP,
+    CONF_HP_FLOW_RATE,
+    CONF_HP_COMPRESSOR_UTIL,
+    CONF_HP_COMPRESSOR_SPEED,
+    CONF_HP_FLOW_TARGET_BASELINE,
+    CONF_HP_COP_HC,
+    CONF_HP_COP_HWC,
+    CONF_HP_DIAG_ENERGY_INTEGRAL,
+    CONF_HP_DIAG_WATER_PRESSURE,
+    CONF_HP_DIAG_COMPRESSOR_HOURS,
+    CONF_HP_DIAG_COMPRESSOR_STARTS,
 )
 
 
@@ -2134,6 +2162,10 @@ def _thermal_schema(
             selector.BooleanSelector()
         )
 
+    schema[vol.Optional(CONF_VAILLANT_EBUSD_AUTODETECT, default=False)] = (
+        selector.BooleanSelector()
+    )
+
     schema.update(
         {
             vol.Required(
@@ -2232,6 +2264,15 @@ def _thermal_schema(
                     CONF_HP_DHW_BOOST_ENTITY,
                     description=_opt_suggested(defaults, CONF_HP_DHW_BOOST_ENTITY),
                 ): _entity_sel(["button", "switch", "select", "script"]),
+            }
+        )
+    elif hp_backend == HEATPUMP_BACKEND_MONITOR:
+        schema.update(
+            {
+                vol.Optional(
+                    k, description=_opt_suggested(defaults, k)
+                ): _entity_sel(["sensor", "binary_sensor"])
+                for k in _MONITOR_READONLY_TELEMETRY_KEYS
             }
         )
 
@@ -3227,7 +3268,29 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or detect_default_heatpump_adapter_id(self.hass)
             )
             new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
-            self._data.update(user_input)
+            autodetect_vaillant = bool(user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False))
+            cleaned_input = {
+                k: v for k, v in user_input.items() if k != CONF_VAILLANT_EBUSD_AUTODETECT
+            }
+            self._data.update(cleaned_input)
+
+            if autodetect_vaillant:
+                found = discover_vaillant_ebusd_readonly(self.hass)
+                self._data[CONF_HEATPUMP_BACKEND] = HEATPUMP_BACKEND_MONITOR
+                self._data.update(found)
+                self._hp_detected_count = len(found)
+                hint = (
+                    f"Auto-detected {len(found)} read-only Vaillant eBUSd sensor(s) and switched to "
+                    "Autonomous / Monitor-Only (Shadow Mode — zero hardware writes)."
+                    if found
+                    else "No read-only Vaillant eBUSd sensors (sensor.* / binary_sensor.*) found yet — "
+                    "defaulted to Autonomous / Monitor-Only (Shadow Mode)."
+                )
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(self._data, is_options=False),
+                    description_placeholders={"thermal_hint": hint},
+                )
 
             if new_backend != prev_backend:
                 found = get_heatpump_adapter(new_backend).discover(self.hass)
@@ -3856,6 +3919,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             )
             new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
             rediscover_hp = bool(user_input.get("rediscover_heatpump", False))
+            autodetect_vaillant = bool(user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False))
 
             visible_optional: list[str] = [
                 CONF_WEATHER_ENTITY,
@@ -3887,10 +3951,23 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_HP_DHW_BOOST_ENTITY,
                     )
                 )
-            if prev_backend != HEATPUMP_BACKEND_MONITOR:
+            if prev_backend == HEATPUMP_BACKEND_MONITOR:
+                visible_optional.extend(_MONITOR_READONLY_TELEMETRY_KEYS)
+            else:
                 visible_optional.append(CONF_DIVERTER_BOOST_ENTITY)
 
             self._store_step(user_input, tuple(visible_optional))
+
+            if autodetect_vaillant:
+                found = discover_vaillant_ebusd_readonly(self.hass)
+                self._updated[CONF_HEATPUMP_BACKEND] = HEATPUMP_BACKEND_MONITOR
+                self._updated.update(found)
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(
+                        self._current_config(), is_options=True
+                    ),
+                )
 
             if rediscover_hp:
                 found = get_heatpump_adapter(new_backend).discover(self.hass)

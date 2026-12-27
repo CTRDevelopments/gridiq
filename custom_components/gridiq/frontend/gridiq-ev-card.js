@@ -839,7 +839,7 @@ export function registerEvCard(shared) {
                   </div>
 
                   ${this._renderEvCommissioningBox()}
-                  ${!evCard && !isCommLive && !this._evCommMsg ? '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:#80deea;text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>' : ''}
+                  ${!evCard && !isCommLive && !this._evCommMsg ? '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:var(--giq-teal-txt);text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>' : ''}
                 </div>
               ` : ''}
             </div>
@@ -1024,12 +1024,12 @@ export function registerEvCard(shared) {
         }
         .disp-locked {
           background: rgba(0, 200, 83, 0.16);
-          color: #A5D6A7;
+          color: var(--giq-green-txt);
           border-color: rgba(0, 200, 83, 0.45);
         }
         .disp-unlocked {
           background: rgba(255, 179, 0, 0.16);
-          color: #FFE082;
+          color: var(--giq-amber-txt);
           border-color: rgba(255, 179, 0, 0.5);
         }
         .ev-veh-override-wrap { min-width: 130px; max-width: 100%; }
@@ -1057,7 +1057,7 @@ export function registerEvCard(shared) {
           font-weight: 600;
           background: rgba(0, 230, 118, 0.12);
           border: 1px solid rgba(0, 230, 118, 0.35);
-          color: #B9F6CA;
+          color: var(--giq-green-txt);
           font-variant-numeric: tabular-nums;
         }
         .ev-slot-chip small { opacity: 0.72; font-size: 9.5px; }
@@ -1175,12 +1175,12 @@ export function registerEvCard(shared) {
         .ev-acc-summary.warn {
           background: rgba(255, 179, 0, 0.16);
           border-color: rgba(255, 179, 0, 0.42);
-          color: #FFD54F;
+          color: var(--giq-amber-txt);
         }
         .ev-acc-summary.ok {
           background: rgba(0, 230, 118, 0.12);
           border-color: rgba(0, 230, 118, 0.32);
-          color: #69F0AE;
+          color: var(--giq-green-txt);
         }
         .ev-acc-chev {
           font-size: 12px;
@@ -1261,18 +1261,18 @@ export function registerEvCard(shared) {
       return `
         <div class="diag-strip" style="flex-direction:column;align-items:stretch;gap:6px;margin-top:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;"><strong>EV Charger Commissioning Scorecard</strong><span>${escHtml(badge)}</span></div>
-          ${this._evCommMsg ? `<div style="color:#84ffff;">${escHtml(this._evCommMsg)}</div>` : ''}
+          ${this._evCommMsg ? `<div style="color:var(--giq-teal-txt);">${escHtml(this._evCommMsg)}</div>` : ''}
           ${steps.map((s) => {
             const st = String(s.status || 'pending');
             const stStyle = (st === 'passed' || st === 'confirmed')
-              ? 'background:rgba(46,204,113,0.12);border:1px solid rgba(105,240,174,0.48);color:#e8fff2;'
+              ? 'background:rgba(46,204,113,0.12);border:1px solid rgba(105,240,174,0.48);color:var(--giq-green-txt);'
               : (st === 'running'
                 ? 'background:rgba(0,188,212,0.12);border:1px solid rgba(132,255,255,0.52);'
-                : (st === 'failed' ? 'background:rgba(244,67,54,0.12);border:1px solid rgba(255,138,128,0.52);' : 'background:rgba(0,0,0,0.18);border:1px solid rgba(255,255,255,0.08);'));
-            return `<div style="font-size:11px;padding:6px 8px;border-radius:7px;${stStyle}"><strong>${escHtml(s.title)}</strong> <span style="opacity:0.85;text-transform:uppercase;">[${escHtml(st.replace(/_/g, ' '))}]</span>${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && st === 'awaiting_confirm' ? `<br/><span style="color:#84ffff;">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:#ffd54f;">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`;
+                : (st === 'failed' ? 'background:rgba(244,67,54,0.12);border:1px solid rgba(255,138,128,0.52);' : 'background:var(--giq-surf-1);border:1px solid rgba(255,255,255,0.08);'));
+            return `<div style="font-size:11px;padding:6px 8px;border-radius:7px;${stStyle}"><strong>${escHtml(s.title)}</strong> <span style="opacity:0.85;text-transform:uppercase;">[${escHtml(st.replace(/_/g, ' '))}]</span>${s.evidence ? ` — ${escHtml(s.evidence)}` : ''}${s.confirm_prompt && st === 'awaiting_confirm' ? `<br/><span style="color:var(--giq-teal-txt);">${escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:var(--giq-amber-txt);">💡 ${escHtml(s.diagnosis)}</span>` : ''}</div>`;
           }).join('')}
           ${actionBtns}
-          <div style="display:flex;justify-content:flex-end;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:#80deea;text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>
+          <div style="display:flex;justify-content:flex-end;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:var(--giq-teal-txt);text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>
         </div>
       `;
     }

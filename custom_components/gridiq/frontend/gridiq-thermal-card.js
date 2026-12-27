@@ -435,7 +435,7 @@ export function registerThermalCard(shared) {
               ${hasLiveIndoor ? `<span class="leg"><i style="background:#00E676"></i>Live In (${liveIndoor.toFixed(1)}°)</span>` : ''}
               <span class="leg"><i style="background:#FFC107"></i>Sim In</span>
               <span class="leg"><i style="background:#E91E63"></i>Flow Target</span>
-              <span class="leg" style="color:#42A5F5"><i class="leg-dash"></i>Pred Out</span>
+              <span class="leg" style="color:var(--giq-cyan-txt)"><i class="leg-dash"></i>Pred Out</span>
               ${hasLiveOutdoor ? `<span class="leg"><i style="background:#00E5FF"></i>Actual Out (${liveOutdoor.toFixed(1)}°)</span>` : ''}
             </div>
           </div>
@@ -553,9 +553,10 @@ export function registerThermalCard(shared) {
       const fanDur = !isRunning ? '0s' : (live.elecKw > 2.2 ? '0.65s' : (live.elecKw > 1.0 ? '1.15s' : '1.9s'));
       const flowColor = isCooling ? '#38bdf8' : '#fb923c';
       const retColor = isCooling ? '#0284c7' : '#38bdf8';
+      const ufhGlowColor = !isRunning || isDhwActive ? 'rgba(251,146,60,0)' : (isCooling ? 'rgba(56,189,248,0.20)' : 'rgba(251,146,60,0.22)');
       const cylFrac = hasCylinderSensor ? Math.max(0.05, Math.min(1.0, (dhwCylTemp - 18) / 47)) : 0.62;
-      const cylFillH = (62 * cylFrac).toFixed(1);
-      const cylFillY = (466 - 62 * cylFrac).toFixed(1);
+      const cylFillH = (84 * cylFrac).toFixed(1);
+      const cylFillY = (502 - 84 * cylFrac).toFixed(1);
       const cylColor = dhwCylTemp >= (dhwSet - 3) ? '#f97316' : (dhwCylTemp >= 38 ? '#f59e0b' : '#38bdf8');
 
       const hpValTxt = isRunning ? `${live.elecKw.toFixed(2)} kW` : 'Standby';
@@ -625,42 +626,65 @@ export function registerThermalCard(shared) {
 
                 <svg class="tvis-svg" viewBox="0 0 1152 864" preserveAspectRatio="xMidYMid meet">
                   <defs>
-                    <filter id="tvisGlowWarm" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-                    <filter id="tvisGlowCool" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-                    <clipPath id="tvisFanClip"><ellipse cx="0" cy="0" rx="28" ry="28"/></clipPath>
+                    <filter id="tvisGlowWarm" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    <filter id="tvisGlowCool" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    <filter id="tvisGlowFloor" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="8"/></filter>
+                    <clipPath id="tvisFanClip"><circle cx="0" cy="0" r="52.5"/></clipPath>
+                    <clipPath id="tvisPitClip"><polygon points="582,426 621,449 621,508 582,508 524,474 524,458"/></clipPath>
                   </defs>
 
-                  <g transform="translate(310, 508) skewY(24) scale(0.76, 1)" clip-path="url(#tvisFanClip)">
+                  <g clip-path="url(#tvisPitClip)">
+                    <polygon points="582,429 619,450 619,500 582,506 530,468" fill="${ufhGlowColor}" filter="url(#tvisGlowFloor)"/>
+                  </g>
+
+                  <g transform="translate(318.0, 473.1) skewY(25.2) scale(0.794, 1)" clip-path="url(#tvisFanClip)">
+                    <circle cx="0" cy="0" r="51.5" fill="none" stroke="rgba(148,163,184,0.30)" stroke-width="1.2"/>
                     <g class="tvis-fan ${isRunning ? 'spin' : ''}" style="--tvis-fan-dur:${fanDur};">
-                      <ellipse cx="0" cy="-12.5" rx="5.5" ry="12.5" fill="rgba(148,163,184,0.28)"/>
-                      <ellipse cx="10.8" cy="6.2" rx="5.5" ry="12.5" transform="rotate(120 10.8 6.2)" fill="rgba(148,163,184,0.28)"/>
-                      <ellipse cx="-10.8" cy="6.2" rx="5.5" ry="12.5" transform="rotate(240 -10.8 6.2)" fill="rgba(148,163,184,0.28)"/>
-                      <circle cx="0" cy="0" r="6" fill="rgba(22,28,38,0.88)" stroke="rgba(148,163,184,0.32)" stroke-width="1.2"/>
+                      <ellipse cx="0" cy="-23.5" rx="10.2" ry="23.5" fill="rgba(186,230,253,0.22)" stroke="rgba(226,232,240,0.18)" stroke-width="0.9"/>
+                      <ellipse cx="20.4" cy="11.8" rx="10.2" ry="23.5" transform="rotate(120 20.4 11.8)" fill="rgba(186,230,253,0.22)" stroke="rgba(226,232,240,0.18)" stroke-width="0.9"/>
+                      <ellipse cx="-20.4" cy="11.8" rx="10.2" ry="23.5" transform="rotate(240 -20.4 11.8)" fill="rgba(186,230,253,0.22)" stroke="rgba(226,232,240,0.18)" stroke-width="0.9"/>
+                      <circle cx="0" cy="0" r="10.5" fill="rgba(20,26,36,0.92)" stroke="rgba(148,163,184,0.48)" stroke-width="1.5"/>
+                      <circle cx="0" cy="0" r="3.2" fill="${isRunning ? '#fb923c' : '#64748b'}"/>
                     </g>
                   </g>
 
-                  <g opacity="${isDhwActive ? '0.28' : '1'}">
-                    <path d="M 392 544 L 444 518 L 510 551 L 548 532" fill="none" stroke="${flowColor}" stroke-opacity="0.32" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 392 544 L 444 518 L 510 551 L 548 532" fill="none" stroke="${flowColor}" stroke-width="4.0" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
-                    <path d="M 538 590 L 456 549 L 398 577" fill="none" stroke="${retColor}" stroke-opacity="0.30" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 538 590 L 456 549 L 398 577" fill="none" stroke="${retColor}" stroke-width="3.6" stroke-linejoin="round" filter="url(#tvisGlowCool)"/>
+                  <g style="${hasDhw ? '' : 'display:none;'}" opacity="${isDhwActive ? '1' : (isRunning ? '0.26' : '0.45')}">
+                    <path d="${isDhwActive ? 'M 449.0 476.0 L 451.1 495.2 Q 452.0 504.0 455.8 512.0 L 458.7 518.2 Q 461.0 523.0 466.0 524.7 L 468.0 525.3 Q 473.0 527.0 477.8 524.8 L 484.8 521.7 Q 493.0 518.0 501.7 515.5 L 524.8 508.9 Q 528.0 508.0 531.4 508.0 L 532.6 508.0 Q 536.0 508.0 539.1 509.4 L 551.8 515.3 Q 560.0 519.0 568.0 523.0 L 618.2 548.1 Q 622.0 550.0 626.2 549.6 L 627.8 549.4 Q 632.0 549.0 635.7 547.0 L 646.9 541.2 Q 653.0 538.0 658.5 533.8 L 660.5 532.2 Q 666.0 528.0 666.0 521.1 L 666.0 404.8 Q 666.0 400.0 669.4 396.6 L 670.6 395.4 Q 674.0 392.0 678.8 392.0 L 696.0 392.0' : 'M 528.0 508.0 L 532.6 508.0 Q 536.0 508.0 539.1 509.4 L 551.8 515.3 Q 560.0 519.0 568.0 523.0 L 618.2 548.1 Q 622.0 550.0 626.2 549.6 L 627.8 549.4 Q 632.0 549.0 635.7 547.0 L 646.9 541.2 Q 653.0 538.0 658.5 533.8 L 660.5 532.2 Q 666.0 528.0 666.0 521.1 L 666.0 404.8 Q 666.0 400.0 669.4 396.6 L 670.6 395.4 Q 674.0 392.0 678.8 392.0 L 696.0 392.0'}" fill="none" stroke="#fb923c" stroke-opacity="${isDhwActive ? '0.42' : '0.32'}" stroke-width="4.4" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isRunning && isDhwActive ? '' : 'display:none;'}" d="M 449.0 476.0 L 451.1 495.2 Q 452.0 504.0 455.8 512.0 L 458.7 518.2 Q 461.0 523.0 466.0 524.7 L 468.0 525.3 Q 473.0 527.0 477.8 524.8 L 484.8 521.7 Q 493.0 518.0 501.7 515.5 L 524.8 508.9 Q 528.0 508.0 531.4 508.0 L 532.6 508.0 Q 536.0 508.0 539.1 509.4 L 551.8 515.3 Q 560.0 519.0 568.0 523.0 L 618.2 548.1 Q 622.0 550.0 626.2 549.6 L 627.8 549.4 Q 632.0 549.0 635.7 547.0 L 646.9 541.2 Q 653.0 538.0 658.5 533.8 L 660.5 532.2 Q 666.0 528.0 666.0 521.1 L 666.0 404.8 Q 666.0 400.0 669.4 396.6 L 670.6 395.4 Q 674.0 392.0 678.8 392.0 L 696.0 392.0" fill="none" stroke="#fb923c" stroke-width="4.0" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowWarm)"/>
+                    <path d="M 695.0 542.0 L 662.0 558.9 Q 654.0 563.0 645.7 566.6 L 632.3 572.4 Q 624.0 576.0 615.9 572.2 L 568.1 549.8 Q 560.0 546.0 552.1 541.8 L 532.0 531.0" fill="none" stroke="#38bdf8" stroke-opacity="${isDhwActive ? '0.38' : '0.24'}" stroke-width="3.8" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isRunning && isDhwActive ? '' : 'display:none;'}" d="M 695.0 542.0 L 662.0 558.9 Q 654.0 563.0 645.7 566.6 L 632.3 572.4 Q 624.0 576.0 615.9 572.2 L 568.1 549.8 Q 560.0 546.0 552.1 541.8 L 532.0 531.0" fill="none" stroke="#38bdf8" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowCool)"/>
+                    <circle cx="696" cy="392" r="3.6" fill="#fb923c" stroke="rgba(15,23,42,0.9)" stroke-width="1"/>
+                    <circle cx="695" cy="542" r="3.4" fill="#38bdf8" stroke="rgba(15,23,42,0.9)" stroke-width="1"/>
+                  </g>
+
+                  <g opacity="${isDhwActive ? '0.24' : (isRunning ? '1' : '0.55')}">
+                    <path d="M 449.0 476.0 L 451.1 496.0 Q 452.0 504.0 455.4 511.2 L 458.7 518.2 Q 461.0 523.0 466.0 524.7 L 468.0 525.3 Q 473.0 527.0 477.8 524.8 L 485.7 521.3 Q 493.0 518.0 500.7 515.8 L 528.0 508.0" fill="none" stroke="${flowColor}" stroke-opacity="0.34" stroke-width="5.0" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path d="M 528.0 508.0 L 528.0 468.5 Q 528.0 464.0 531.9 461.7 L 574.1 436.3 Q 578.0 434.0 581.8 436.4 L 587.2 439.6 Q 591.0 442.0 587.1 444.3 L 546.9 467.7 Q 543.0 470.0 547.0 472.1 L 552.0 474.9 Q 556.0 477.0 559.9 474.8 L 605.0 449.0" fill="none" stroke="${flowColor}" stroke-opacity="0.34" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path d="M 605.0 449.0 L 614.0 453.9 Q 618.0 456.0 614.1 458.3 L 574.9 481.7 Q 571.0 484.0 574.9 486.3 L 579.1 488.7 Q 583.0 491.0 586.9 488.8 L 614.1 473.2 Q 618.0 471.0 618.0 475.5 L 618.0 480.5 Q 618.0 485.0 614.2 487.4 L 597.8 497.6 Q 594.0 500.0 595.2 504.3 L 596.8 509.7 Q 598.0 514.0 598.0 518.5 L 598.0 531.5" fill="none" stroke="${retColor}" stroke-opacity="0.34" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path d="M 598.0 544.5 L 598.0 564.0" fill="none" stroke="${retColor}" stroke-opacity="0.34" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path d="M 598.0 564.0 L 567.2 549.4 Q 560.0 546.0 552.9 542.2 L 535.0 532.6 Q 532.0 531.0 528.6 531.4 L 527.4 531.6 Q 524.0 532.0 520.9 533.4 L 499.2 543.6 Q 492.0 547.0 484.7 550.4 L 464.0 560.0" fill="none" stroke="${retColor}" stroke-opacity="0.34" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 449.0 476.0 L 451.1 496.0 Q 452.0 504.0 455.4 511.2 L 458.7 518.2 Q 461.0 523.0 466.0 524.7 L 468.0 525.3 Q 473.0 527.0 477.8 524.8 L 485.7 521.3 Q 493.0 518.0 500.7 515.8 L 528.0 508.0" fill="none" stroke="${flowColor}" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowWarm)"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 528.0 508.0 L 528.0 468.5 Q 528.0 464.0 531.9 461.7 L 574.1 436.3 Q 578.0 434.0 581.8 436.4 L 587.2 439.6 Q 591.0 442.0 587.1 444.3 L 546.9 467.7 Q 543.0 470.0 547.0 472.1 L 552.0 474.9 Q 556.0 477.0 559.9 474.8 L 605.0 449.0" fill="none" stroke="${flowColor}" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowWarm)"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 605.0 449.0 L 614.0 453.9 Q 618.0 456.0 614.1 458.3 L 574.9 481.7 Q 571.0 484.0 574.9 486.3 L 579.1 488.7 Q 583.0 491.0 586.9 488.8 L 614.1 473.2 Q 618.0 471.0 618.0 475.5 L 618.0 480.5 Q 618.0 485.0 614.2 487.4 L 597.8 497.6 Q 594.0 500.0 595.2 504.3 L 596.8 509.7 Q 598.0 514.0 598.0 518.5 L 598.0 531.5" fill="none" stroke="${retColor}" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowCool)"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 598.0 544.5 L 598.0 564.0" fill="none" stroke="${retColor}" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowCool)"/>
+                    <path class="tvis-flow" style="${isRunning && !isDhwActive ? '' : 'display:none;'}" d="M 598.0 564.0 L 567.2 549.4 Q 560.0 546.0 552.9 542.2 L 535.0 532.6 Q 532.0 531.0 528.6 531.4 L 527.4 531.6 Q 524.0 532.0 520.9 533.4 L 499.2 543.6 Q 492.0 547.0 484.7 550.4 L 464.0 560.0" fill="none" stroke="${retColor}" stroke-width="4.0" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowCool)"/>
+                    <circle cx="528" cy="508" r="4.0" fill="${flowColor}" stroke="rgba(15,23,42,0.9)" stroke-width="1.2"/>
+                    <circle cx="598" cy="564" r="4.0" fill="${retColor}" stroke="rgba(15,23,42,0.9)" stroke-width="1.2"/>
                   </g>
 
                   <g style="${hasDhw ? '' : 'display:none;'}">
-                    <path d="M 444 518 L 444 470 L 634 565 L 744 510 L 744 398 L 782 379" fill="none" stroke="#f97316" stroke-opacity="${isDhwActive ? '0.40' : '0.22'}" stroke-width="3.0" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${isDhwActive ? '' : 'display:none;'}" d="M 444 518 L 444 470 L 634 565 L 744 510 L 744 398 L 782 379" fill="none" stroke="#fb923c" stroke-width="4.0" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
-                    <rect x="767" y="404" width="12" height="62" rx="4" fill="rgba(10,16,28,0.72)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
-                    <rect x="768" y="${cylFillY}" width="10" height="${cylFillH}" rx="3" fill="${cylColor}" fill-opacity="0.92" filter="url(#tvisGlowWarm)"/>
-                    <g transform="translate(796, 566)">
-                      <rect x="-34" y="-12" width="68" height="24" rx="12" fill="rgba(10,16,28,0.94)" stroke="rgba(249,115,22,0.72)" stroke-width="1.5"/>
-                      <text x="0" y="4.5" text-anchor="middle" fill="#fed7aa" font-size="14" font-weight="800">${hasCylinderSensor ? `${dhwCylTemp.toFixed(0)}°C` : `${dhwSet.toFixed(0)}°C`}</text>
+                    <rect x="744" y="418" width="12" height="84" rx="4" fill="rgba(10,16,28,0.82)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2"/>
+                    <rect x="745.5" y="${cylFillY}" width="9" height="${cylFillH}" rx="3" fill="${cylColor}" fill-opacity="0.95" filter="url(#tvisGlowWarm)"/>
+                    <g transform="translate(750, 586)">
+                      <rect x="-34" y="-12.5" width="68" height="25" rx="12.5" fill="rgba(10,16,28,0.94)" stroke="rgba(249,115,22,0.85)" stroke-width="1.5"/>
+                      <text x="0" y="5" text-anchor="middle" fill="#fed7aa" font-size="14" font-weight="800">${hasCylinderSensor ? `${dhwCylTemp.toFixed(0)}°C` : `${dhwSet.toFixed(0)}°C`}</text>
                     </g>
                   </g>
 
                   <g style="${hasDiverter ? '' : 'display:none;'}">
-                    <path d="M 858 456 L 858 506 L 826 514" fill="none" stroke="#fbbf24" stroke-opacity="0.34" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
-                    <path class="tvis-flow" style="${divActive ? '' : 'display:none;'}" d="M 858 456 L 858 506 L 826 514" fill="none" stroke="#fde047" stroke-width="4.2" stroke-linejoin="round" filter="url(#tvisGlowWarm)"/>
-                    <circle cx="858" cy="456" r="4" fill="${divActive ? '#fde047' : '#64748b'}"/>
+                    <path d="M 843.0 476.0 L 843.0 514.0 Q 843.0 520.0 840.9 525.6 L 837.9 533.7 Q 836.0 539.0 831.0 541.5 L 829.0 542.5 Q 824.0 545.0 818.4 545.3 L 805.0 546.0" fill="none" stroke="#fbbf24" stroke-opacity="${divActive ? '0.40' : '0.26'}" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+                    <path class="tvis-flow" style="${divActive ? '' : 'display:none;'}" d="M 843.0 476.0 L 843.0 514.0 Q 843.0 520.0 840.9 525.6 L 837.9 533.7 Q 836.0 539.0 831.0 541.5 L 829.0 542.5 Q 824.0 545.0 818.4 545.3 L 805.0 546.0" fill="none" stroke="#fde047" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round" filter="url(#tvisGlowWarm)"/>
+                    <circle cx="843" cy="476" r="3.8" fill="${divActive ? '#fde047' : '#64748b'}" stroke="rgba(15,23,42,0.9)" stroke-width="1"/>
                   </g>
                 </svg>
 
@@ -1255,8 +1279,8 @@ export function registerThermalCard(shared) {
         .tcal-acc-left { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
         .tcal-acc-title { font-size:12px; font-weight:800; letter-spacing:0.03em; color:var(--giq-ink); }
         .tcal-acc-sum { font-size:11px; font-weight:700; padding:2px 8px; border-radius:999px; background:var(--giq-surf-2); color:var(--giq-text-mid); }
-        .tcal-acc-sum.ok { background:rgba(34,197,94,0.18); color:#22c55e; }
-        .tcal-acc-sum.warn { background:rgba(245,158,11,0.18); color:#f59e0b; }
+        .tcal-acc-sum.ok { background:rgba(34,197,94,0.18); color:var(--giq-green-txt); }
+        .tcal-acc-sum.warn { background:rgba(245,158,11,0.18); color:var(--giq-amber-txt); }
         .tcal-acc-chev { font-size:13px; color:var(--giq-text-lo); flex-shrink:0; }
         .tcal-acc-body { padding:0 14px 14px; border-top:1px solid var(--giq-bdr-1); padding-top:12px; }
         .tvis-mode-onhw .tvis-grid { grid-template-columns:1fr; }
@@ -1271,9 +1295,9 @@ export function registerThermalCard(shared) {
         .tvis-box-top { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:5px; }
         .tvis-box-title { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:var(--giq-text-mid); }
         .tvis-tag { font-size:10px; font-weight:700; padding:2px 7px; border-radius:999px; background:var(--giq-surf-2); color:var(--giq-ink); }
-        .tvis-tag.amber { background:rgba(245,158,11,0.18); color:#fcd34d; }
-        .tvis-tag.cyan { background:rgba(56,189,248,0.18); color:#7dd3fc; }
-        .tvis-tag.green { background:rgba(34,197,94,0.18); color:#86efac; }
+        .tvis-tag.amber { background:rgba(245,158,11,0.18); color:var(--giq-amber-txt); }
+        .tvis-tag.cyan { background:rgba(56,189,248,0.18); color:var(--giq-cyan-txt); }
+        .tvis-tag.green { background:rgba(34,197,94,0.18); color:var(--giq-green-txt); }
         .tvis-box-val { font-size:20px; font-weight:800; color:var(--giq-ink); line-height:1.15; }
         .tvis-sub-inline { font-size:13px; font-weight:600; color:var(--giq-text-lo); }
         .tvis-box-sub { font-size:11px; color:var(--giq-text-mid); margin-top:4px; line-height:1.35; }
@@ -1393,7 +1417,7 @@ export function registerThermalCard(shared) {
           font-weight: 700 !important;
           background: rgba(255, 82, 82, 0.16) !important;
           border: 1px solid rgba(255, 82, 82, 0.45) !important;
-          color: #FF8A80 !important;
+          color: var(--giq-red-txt) !important;
           line-height: 1.4 !important;
           flex-shrink: 0;
         }
@@ -1418,7 +1442,7 @@ export function registerThermalCard(shared) {
         .fid-on {
           background: rgba(0, 230, 118, 0.12);
           border: 1px solid rgba(0, 230, 118, 0.35);
-          color: #69F0AE;
+          color: var(--giq-green-txt);
         }
         .fid-off {
           background: var(--giq-surf-1);

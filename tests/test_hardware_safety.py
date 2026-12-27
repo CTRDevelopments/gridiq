@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.54"
+    assert manifest["version"] == VERSION == "0.8.0-beta.55"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.54"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.55"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.54"
+    assert report.bundle_version == "0.8.0-beta.55"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.54"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.55"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.54"
+    assert wrapped_report.bundle_version == "0.8.0-beta.55"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.54"
+    assert sample_report.bundle_version == "0.8.0-beta.55"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16223,7 +16223,7 @@ def test_beta54_native_light_dark_theme_tokens_and_thermal_card_polish() -> None
         assert "var(--giq-" in txt, f"Missing theme tokens in {name} card"
 
     assert 'id="tvisFanClip"' in gt_txt
-    assert "translate(310, 508)" in gt_txt
+    assert "translate(318.0, 473.1)" in gt_txt
     assert "_renderThermalViewSubbar" in gt_txt
     assert "tvis-mode-stacked" in gt_txt and "tvis-stacked-boxes" in gt_txt
     assert "data-cal-acc=" in gt_txt
@@ -16246,3 +16246,141 @@ def test_beta54_plain_english_ui_sweep_preserves_guardrails_and_tau() -> None:
     assert "What-If Simulator" in ge_txt
     assert "Guardrails" in ge_txt
     assert "Tau" in gt_txt
+
+
+# =============================================================================
+# BETA.55: ALIGNED HEAT PUMP SVG/WEBP LAYERS, LIGHT/DARK POLISH & VAILLANT eBUS READ-ONLY AUTO-DETECTION
+# =============================================================================
+
+
+def test_beta55_thermal_svg_alignment_underpass_and_light_dark_tokens() -> None:
+    """Verify updated WebP layers, aligned SVG fan/UFH/underpass break, and extended light/dark tokens."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    gb_txt = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    ev_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+
+    for tok in (
+        "--giq-input-bg:", "--giq-popover-bg:", "--giq-green-txt:", "--giq-red-txt:",
+        "--giq-cyan-txt:", "--giq-teal-txt:", "--giq-orange-txt:", "--giq-purple-txt:", "--giq-slate-txt:",
+    ):
+        assert tok in gb_txt, f"Missing {tok} in gridiq-base.js"
+    assert "background: #1e2128;" not in gb_txt
+    assert "background: #1C1F26;" not in ge_txt
+    assert "background:rgba(0,0,0,0.16)" not in ev_txt
+
+    for marker in (
+        "translate(318.0, 473.1) skewY(25.2) scale(0.794, 1)",
+        'id="tvisPitClip"',
+        "598.0 531.5",
+        "M 598.0 544.5 L 598.0 564.0",
+        "translate(750, 586)",
+        "843.0 476.0",
+    ):
+        assert marker in gt_txt, f"Missing SVG marker {marker!r} in gridiq-thermal-card.js"
+
+
+def test_beta55_vaillant_ebusd_readonly_discovery_physics_and_shadow_mode(fake_hass: Any) -> None:
+    """Verify read-only Vaillant eBUSd auto-detection, priority ranking, W->kW norm & Zero-ML fallback."""
+    from types import SimpleNamespace
+    from homeassistant.helpers import entity_registry as _er
+    from custom_components.gridiq.adapters.heatpumps.generic_ha import MonitorHeatPumpAdapter
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import (
+        discover_vaillant_ebusd_readonly,
+        normalize_ebusd_entity_suffix,
+    )
+    from custom_components.gridiq.adapters.registry import detect_default_heatpump_adapter_id
+    from custom_components.gridiq.const import (
+        CONF_DHW_CYLINDER_TEMP, CONF_HEAT_PUMP_POWER, CONF_HEATPUMP_BACKEND,
+        CONF_HP_COMPRESSOR_SPEED, CONF_HP_COMPRESSOR_UTIL, CONF_HP_COP_HC, CONF_HP_COP_HWC,
+        CONF_HP_DIAG_COMPRESSOR_HOURS, CONF_HP_DIAG_COMPRESSOR_STARTS,
+        CONF_HP_DIAG_ENERGY_INTEGRAL, CONF_HP_DIAG_WATER_PRESSURE,
+        CONF_HP_FLOW_RATE, CONF_HP_FLOW_TARGET_BASELINE, CONF_HP_FLOW_TEMP,
+        CONF_HP_RETURN_TEMP, CONF_HP_THERMAL_POWER, CONF_INDOOR_TEMP, CONF_OUTDOOR_TEMP,
+        CONF_VAILLANT_EBUSD_AUTODETECT, HEATPUMP_BACKEND_MONITOR,
+    )
+
+    assert normalize_ebusd_entity_suffix("climate.heating_ebusd_basv_hc1") is None
+    assert normalize_ebusd_entity_suffix("number.heating_ebusd_700_hc1daytemp") is None
+    assert normalize_ebusd_entity_suffix("select.ebusd_720_hc1manualopmode") is None
+    assert normalize_ebusd_entity_suffix("switch.ebusd_hmu_boost") is None
+    assert (
+        normalize_ebusd_entity_suffix("sensor.heating_ebusd_hmux0_run_data_electric_power_consumption_value")
+        == "ebusd_hmux0_rundataelectricpowerconsumption"
+    )
+
+    _reg = _er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, unit: str = "") -> None:
+        fake_hass.states.set(eid, state, {"unit_of_measurement": unit} if unit else {})
+        if hasattr(_reg, "entities") and isinstance(_reg.entities, dict):
+            _reg.entities[eid] = SimpleNamespace(entity_id=eid, disabled=False, platform="mqtt")
+
+    _add("climate.heating_ebusd_basv_hc1_room_temp", "heat")
+    _add("number.heating_ebusd_hmux0_flow_temp_desired", "35.0", "°C")
+    _add("select.heating_ebusd_700_op_mode", "auto")
+    _add("switch.heating_ebusd_basv_boost", "off")
+
+    _add("sensor.heating_ebusd_hmux0_run_data_electric_power_consumption_value", "unavailable", "W")
+    _add("sensor.heating_ebusd_hmux0_current_consumed_power_value", "1420", "W")
+    _add("sensor.heating_ebusd_hmux0_current_yield_power_value", "0.0", "kW")
+    _add("sensor.ebusd_hmu_run_data_flow_temp", "38.5", "°C")
+    _add("sensor.heating_ebusd_basv_hc1_flow_temp", "37.9", "°C")
+    _add("sensor.heating_ebusd_hmux0_run_data_return_temp_value", "33.5", "°C")
+    _add("sensor.heating_ebusd_hmux0_building_circuit_flow", "860", "l/h")
+    _add("sensor.heating_ebusd_hmux0_current_compressor_util", "52", "%")
+    _add("sensor.heating_ebusd_hmux0_run_data_compressor_speed", "44", "rps")
+    _add("sensor.heating_ebusd_basv_displayed_outside_temp_value", "6.2", "°C")
+    _add("sensor.ebusd_hmu_air_intake_temp", "5.8", "°C")
+    _add("sensor.ebusd_700_z1_room_temp", "20.8", "°C")
+    _add("sensor.heating_ebusd_basv_hc1_actual_flow_temp_desired", "36.5", "°C")
+    _add("sensor.ebusd_ctlv2_hwc_storage_temp", "49.5", "°C")
+    _add("sensor.ebusd_hmu_cop_hc", "3.8")
+    _add("sensor.ebusd_hmu_cop_hwc", "2.9")
+    _add("sensor.ebusd_basv_energy_integral", "-45", "°min")
+    _add("sensor.ebusd_hmu_water_pressure", "1.6", "bar")
+    _add("sensor.ebusd_hmu_compressor_hours", "1240", "h")
+    _add("sensor.ebusd_hmu_compressor_starts", "412")
+
+    found = discover_vaillant_ebusd_readonly(fake_hass)
+    assert found[CONF_HEAT_PUMP_POWER] == "sensor.heating_ebusd_hmux0_current_consumed_power_value"
+    assert CONF_HP_THERMAL_POWER not in found
+    assert found[CONF_HP_FLOW_TEMP] == "sensor.ebusd_hmu_run_data_flow_temp"
+    assert found[CONF_HP_RETURN_TEMP] == "sensor.heating_ebusd_hmux0_run_data_return_temp_value"
+    assert found[CONF_HP_FLOW_RATE] == "sensor.heating_ebusd_hmux0_building_circuit_flow"
+    assert found[CONF_HP_COMPRESSOR_UTIL] == "sensor.heating_ebusd_hmux0_current_compressor_util"
+    assert found[CONF_HP_COMPRESSOR_SPEED] == "sensor.heating_ebusd_hmux0_run_data_compressor_speed"
+    assert found[CONF_OUTDOOR_TEMP] == "sensor.heating_ebusd_basv_displayed_outside_temp_value"
+    assert found[CONF_INDOOR_TEMP] == "sensor.ebusd_700_z1_room_temp"
+    assert found[CONF_HP_FLOW_TARGET_BASELINE] == "sensor.heating_ebusd_basv_hc1_actual_flow_temp_desired"
+    assert found[CONF_DHW_CYLINDER_TEMP] == "sensor.ebusd_ctlv2_hwc_storage_temp"
+    assert found[CONF_HP_COP_HC] == "sensor.ebusd_hmu_cop_hc"
+    assert found[CONF_HP_COP_HWC] == "sensor.ebusd_hmu_cop_hwc"
+    assert found[CONF_HP_DIAG_ENERGY_INTEGRAL] == "sensor.ebusd_basv_energy_integral"
+    assert found[CONF_HP_DIAG_WATER_PRESSURE] == "sensor.ebusd_hmu_water_pressure"
+    assert found[CONF_HP_DIAG_COMPRESSOR_HOURS] == "sensor.ebusd_hmu_compressor_hours"
+    assert found[CONF_HP_DIAG_COMPRESSOR_STARTS] == "sensor.ebusd_hmu_compressor_starts"
+    for eid in found.values():
+        assert eid.startswith(("sensor.", "binary_sensor."))
+
+    assert detect_default_heatpump_adapter_id(fake_hass) == HEATPUMP_BACKEND_MONITOR
+
+    mon = MonitorHeatPumpAdapter()
+    assert mon.discover(fake_hass) == found
+    tel = mon.read_telemetry(fake_hass, {**found, CONF_HP_THERMAL_POWER: "sensor.heating_ebusd_hmux0_current_yield_power_value"})
+    assert abs(tel.elec_power_kw - 1.42) < 0.001
+    assert tel.thermal_output_source == "physics_flow_dt"
+    assert tel.thermal_output_kw is not None and abs(tel.thermal_output_kw - 5.001) < 0.01
+    assert tel.live_cop is not None and abs(tel.live_cop - round(5.001 / 1.42, 2)) <= 0.02
+    assert tel.seasonal_cop_hc == 3.8
+    assert tel.seasonal_cop_hwc == 2.9
+    assert tel.controller_flow_target_c == 36.5
+    assert tel.diagnostics["water_pressure_bar"] == 1.6
+    assert tel.diagnostics["compressor_starts"] == 412
+
+    mon_schema = _thermal_schema({CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR}, is_options=False)
+    mon_keys = {getattr(k, "schema", k) for k in mon_schema.schema}
+    assert CONF_VAILLANT_EBUSD_AUTODETECT in mon_keys
+    assert CONF_HP_RETURN_TEMP in mon_keys
+    assert CONF_HP_FLOW_RATE in mon_keys

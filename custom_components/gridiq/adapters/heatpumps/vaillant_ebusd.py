@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -17,10 +18,21 @@ from ...const import (
     CONF_DIVERTER_POWER,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
+    CONF_HP_COMPRESSOR_SPEED,
+    CONF_HP_COMPRESSOR_UTIL,
     CONF_HP_COOLING_ENABLED,
+    CONF_HP_COP_HC,
+    CONF_HP_COP_HWC,
+    CONF_HP_DIAG_COMPRESSOR_HOURS,
+    CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_DIAG_ENERGY_INTEGRAL,
+    CONF_HP_DIAG_WATER_PRESSURE,
+    CONF_HP_FLOW_RATE,
     CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HP_FLOW_TEMP,
     CONF_HP_HEATING_CURVE_ENTITY,
+    CONF_HP_RETURN_TEMP,
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OUTDOOR_TEMP,
@@ -59,6 +71,131 @@ def _read_available_str(hass: HomeAssistant, entity_id: str | None) -> str | Non
         return None
     return raw
 
+
+
+
+_READONLY_DOMAINS: frozenset[str] = frozenset({"sensor", "binary_sensor"})
+
+_VAILLANT_EBUSD_READONLY_RULES: tuple[
+    tuple[str, tuple[tuple[int, re.Pattern[str]], ...], re.Pattern[str] | None], ...
+] = (
+    (CONF_HEAT_PUMP_POWER, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*rundataelectricpowerconsumption")), (2, re.compile(r"^ebusd_(?:hmux0|hmu)_.*currentconsumedpower"))), None),
+    (CONF_HP_THERMAL_POWER, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*rundatathermalpower")), (2, re.compile(r"^ebusd_(?:hmux0|hmu)_.*currentyieldpower"))), None),
+    (CONF_HP_FLOW_TEMP, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*rundataflowtemp")), (2, re.compile(r"^ebusd_(?:basv|700|ctlv2)_.*hc1flowtemp"))), re.compile(r"desired|target|setpoint")),
+    (CONF_HP_RETURN_TEMP, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*rundatareturntemp")),), re.compile(r"desired|target|setpoint")),
+    (CONF_HP_FLOW_RATE, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*buildingcircuitflow")),), None),
+    (CONF_HP_COMPRESSOR_UTIL, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*currentcompressorutil")),), None),
+    (CONF_HP_COMPRESSOR_SPEED, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*rundatacompressorspeed")),), None),
+    (CONF_OUTDOOR_TEMP, ((1, re.compile(r"^ebusd_(?:basv|700|ctlv2)_.*displayedoutsidetemp")), (2, re.compile(r"^ebusd_(?:hmux0|hmu)_.*airintaketemp"))), None),
+    (CONF_INDOOR_TEMP, ((1, re.compile(r"^ebusd_(?:basv|700|ctlv2)_.*z1roomtemp")),), re.compile(r"desired|target|setpoint")),
+    (CONF_HP_FLOW_TARGET_BASELINE, ((1, re.compile(r"^ebusd_(?:basv|700|ctlv2)_.*hc1actualflowtempdesired")),), None),
+    (CONF_DHW_CYLINDER_TEMP, ((1, re.compile(r"^ebusd_(?:basv|700|ctlv2)_.*hwcstoragetemp")),), None),
+    (CONF_HP_COP_HC, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*cophc")),), None),
+    (CONF_HP_COP_HWC, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*cophwc")),), None),
+    (CONF_HP_DIAG_ENERGY_INTEGRAL, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*energyintegral")),), None),
+    (CONF_HP_DIAG_WATER_PRESSURE, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*(?:flowpressure|waterpressure)")),), None),
+    (CONF_HP_DIAG_COMPRESSOR_HOURS, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*compressorhours")),), None),
+    (CONF_HP_DIAG_COMPRESSOR_STARTS, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*compressorstarts")),), None),
+)
+
+_CORE_VAILLANT_READONLY_KEYS: frozenset[str] = frozenset({
+    CONF_HEAT_PUMP_POWER, CONF_HP_THERMAL_POWER, CONF_HP_FLOW_TEMP, CONF_HP_RETURN_TEMP,
+    CONF_HP_FLOW_RATE, CONF_HP_COMPRESSOR_UTIL, CONF_HP_COMPRESSOR_SPEED,
+    CONF_OUTDOOR_TEMP, CONF_INDOOR_TEMP, CONF_HP_FLOW_TARGET_BASELINE, CONF_DHW_CYLINDER_TEMP,
+})
+
+
+def normalize_ebusd_entity_suffix(entity_id: str) -> str | None:
+    """Normalize a read-only Vaillant eBUSd entity ID (sensor.* / binary_sensor.* only)."""
+    if not entity_id or "." not in entity_id:
+        return None
+    domain, obj_id = entity_id.strip().lower().split(".", 1)
+    if domain not in _READONLY_DOMAINS:
+        return None
+    idx = obj_id.find("ebusd_")
+    if idx < 0:
+        return None
+    trimmed = obj_id[idx:]
+    while trimmed.endswith("_value"):
+        trimmed = trimmed[:-6]
+    m = re.match(r"^(ebusd_[a-z0-9]+)_(.*)$", trimmed)
+    if not m:
+        return None
+    prefix, tail = m.group(1), m.group(2)
+    tail_compact = re.sub(r"[^a-z0-9]+", "", tail)
+    if not tail_compact:
+        return None
+    return f"{prefix}_{tail_compact}"
+
+
+def _is_entity_live(hass: HomeAssistant, entity_id: str) -> bool:
+    return _read_available_str(hass, entity_id) is not None
+
+
+def _collect_readonly_ebusd_candidates(hass: HomeAssistant) -> list[tuple[str, str]]:
+    seen: set[str] = set()
+    disabled: set[str] = set()
+    candidates: list[tuple[str, str]] = []
+    try:
+        ent_reg = er.async_get(hass)
+        for entry in ent_reg.entities.values():
+            eid = str(entry.entity_id)
+            if getattr(entry, "disabled", False):
+                disabled.add(eid)
+                continue
+            norm = normalize_ebusd_entity_suffix(eid)
+            if norm and eid not in seen:
+                seen.add(eid)
+                candidates.append((eid, norm))
+    except Exception:
+        pass
+    try:
+        for st in hass.states.async_all():
+            eid = str(st.entity_id)
+            if eid in seen or eid in disabled:
+                continue
+            norm = normalize_ebusd_entity_suffix(eid)
+            if norm:
+                seen.add(eid)
+                candidates.append((eid, norm))
+    except Exception:
+        pass
+    return candidates
+
+
+def discover_vaillant_ebusd_readonly(hass: HomeAssistant) -> dict[str, Any]:
+    """Read-only Vaillant eBUSd MQTT sensor auto-detector (v0.8.0-beta.55)."""
+    candidates = _collect_readonly_ebusd_candidates(hass)
+    if not candidates:
+        return {}
+    suggestions: dict[str, Any] = {}
+    for conf_key, patterns, exclude_re in _VAILLANT_EBUSD_READONLY_RULES:
+        ranked: list[tuple[int, int, str]] = []
+        for eid, norm in candidates:
+            if exclude_re is not None and exclude_re.search(norm):
+                continue
+            best_prio: int | None = None
+            for prio, pat in patterns:
+                if pat.search(norm):
+                    best_prio = prio
+                    break
+            if best_prio is None:
+                continue
+            is_live = _is_entity_live(hass, eid)
+            if conf_key == CONF_HP_THERMAL_POWER and best_prio == 2 and is_live:
+                cur_val = read_entity_float(hass, eid)
+                if cur_val is not None and abs(cur_val) <= 0.001:
+                    continue
+            ranked.append((0 if is_live else 1, best_prio, eid))
+        if ranked:
+            ranked.sort(key=lambda item: (item[0], item[1], item[2]))
+            suggestions[conf_key] = ranked[0][2]
+    return suggestions
+
+
+def has_vaillant_ebusd_readonly_sensors(hass: HomeAssistant) -> bool:
+    found = discover_vaillant_ebusd_readonly(hass)
+    return any(k in found for k in _CORE_VAILLANT_READONLY_KEYS)
 
 
 class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):

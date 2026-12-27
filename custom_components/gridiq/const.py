@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.54"
+VERSION = "0.8.0-beta.55"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -444,6 +444,18 @@ CONF_DIVERTER_BOOST_MINS = "diverter_boost_mins"
 DEFAULT_DIVERTER_BOOST_TARGET = "Heater 1"
 DEFAULT_DIVERTER_BOOST_MINS = 60
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
+CONF_VAILLANT_EBUSD_AUTODETECT = "vaillant_ebusd_autodetect"
+CONF_HP_RETURN_TEMP = "hp_return_temp"
+CONF_HP_FLOW_RATE = "hp_flow_rate"
+CONF_HP_COMPRESSOR_UTIL = "hp_compressor_util"
+CONF_HP_COMPRESSOR_SPEED = "hp_compressor_speed"
+CONF_HP_FLOW_TARGET_BASELINE = "hp_flow_target_baseline"
+CONF_HP_COP_HC = "hp_cop_hc"
+CONF_HP_COP_HWC = "hp_cop_hwc"
+CONF_HP_DIAG_ENERGY_INTEGRAL = "hp_diag_energy_integral"
+CONF_HP_DIAG_WATER_PRESSURE = "hp_diag_water_pressure"
+CONF_HP_DIAG_COMPRESSOR_HOURS = "hp_diag_compressor_hours"
+CONF_HP_DIAG_COMPRESSOR_STARTS = "hp_diag_compressor_starts"
 
 # EV Charging & Multi-Vehicle Module
 CONF_EV_CHARGER_BACKEND = "ev_charger_backend"

@@ -17,8 +17,19 @@ from ...const import (
     DEFAULT_DIVERTER_BOOST_TARGET,
     CONF_HEAT_PUMP_POWER,
     CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_COMPRESSOR_SPEED,
+    CONF_HP_COMPRESSOR_UTIL,
     CONF_HP_COOLING_ENABLED,
+    CONF_HP_COP_HC,
+    CONF_HP_COP_HWC,
+    CONF_HP_DIAG_COMPRESSOR_HOURS,
+    CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_DIAG_ENERGY_INTEGRAL,
+    CONF_HP_DIAG_WATER_PRESSURE,
+    CONF_HP_FLOW_RATE,
+    CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HP_FLOW_TEMP,
+    CONF_HP_RETURN_TEMP,
     CONF_HP_THERMAL_POWER,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
@@ -107,8 +118,15 @@ def has_diverter_configured(config: dict[str, Any]) -> bool:
 
 
 def has_live_cop_configured(config: dict[str, Any]) -> bool:
-    """Return True when both electrical and thermal output power sensors are mapped."""
-    return bool(config.get(CONF_HEAT_PUMP_POWER) and config.get(CONF_HP_THERMAL_POWER))
+    """Return True when electrical power plus thermal power (or physics flow/ΔT sensors) are mapped."""
+    has_elec = bool(config.get(CONF_HEAT_PUMP_POWER))
+    has_therm = bool(config.get(CONF_HP_THERMAL_POWER))
+    has_physics = bool(
+        config.get(CONF_HP_FLOW_RATE)
+        and config.get(CONF_HP_FLOW_TEMP)
+        and config.get(CONF_HP_RETURN_TEMP)
+    )
+    return has_elec and (has_therm or has_physics)
 
 
 def is_cooling_configured(config: dict[str, Any], default: bool = False) -> bool:
@@ -170,15 +188,6 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
         elec_raw = read_entity_power_kw(hass, config.get(CONF_HEAT_PUMP_POWER))
         elec_kw = max(0.0, elec_raw) if elec_raw is not None else 0.0
 
-        therm_raw = read_entity_power_kw(hass, config.get(CONF_HP_THERMAL_POWER))
-        therm_kw = max(0.0, therm_raw) if therm_raw is not None else None
-
-        live_cop: float | None = None
-        if therm_kw is not None and elec_kw >= 0.15 and therm_kw > 0.05:
-            ratio = therm_kw / elec_kw
-            if 0.5 <= ratio <= 10.0:
-                live_cop = round(ratio, 2)
-
         indoor_c = read_entity_float(hass, config.get(CONF_INDOOR_TEMP))
         if indoor_c is None and config.get(CONF_HP_CLIMATE_ENTITY):
             clim_st = hass.states.get(str(config[CONF_HP_CLIMATE_ENTITY]))
@@ -192,6 +201,59 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
 
         outdoor_c = read_entity_float(hass, config.get(CONF_OUTDOOR_TEMP))
         flow_c = read_entity_float(hass, config.get(CONF_HP_FLOW_TEMP))
+        return_c = read_entity_float(hass, config.get(CONF_HP_RETURN_TEMP))
+        flow_rate_l_h = read_entity_float(hass, config.get(CONF_HP_FLOW_RATE))
+        comp_util = read_entity_float(hass, config.get(CONF_HP_COMPRESSOR_UTIL))
+        comp_speed = read_entity_float(hass, config.get(CONF_HP_COMPRESSOR_SPEED))
+        flow_target_c = read_entity_float(hass, config.get(CONF_HP_FLOW_TARGET_BASELINE))
+        cop_hc = read_entity_float(hass, config.get(CONF_HP_COP_HC))
+        cop_hwc = read_entity_float(hass, config.get(CONF_HP_COP_HWC))
+
+        therm_eid = str(config.get(CONF_HP_THERMAL_POWER) or "").strip()
+        therm_raw = read_entity_power_kw(hass, therm_eid or None)
+        therm_compact = "".join(ch for ch in therm_eid.lower() if ch.isalnum())
+        is_current_yield = "currentyieldpower" in therm_compact
+        has_comp_sensor = comp_util is not None or comp_speed is not None
+        compressor_running = (
+            (comp_util is not None and comp_util > 0.0)
+            or (comp_speed is not None and comp_speed > 0.0)
+            or (not has_comp_sensor and (elec_kw >= 0.15 or (flow_rate_l_h is not None and flow_rate_l_h > 100.0)))
+        )
+
+        skipped_zero_yield = bool(
+            is_current_yield
+            and therm_raw is not None
+            and abs(therm_raw) <= 0.001
+            and (compressor_running or elec_kw >= 0.15 or (flow_rate_l_h is not None and flow_rate_l_h > 100.0))
+        )
+
+        therm_kw: float | None = None
+        thermal_source: str | None = None
+        if therm_raw is not None and not skipped_zero_yield:
+            therm_kw = max(0.0, therm_raw)
+            thermal_source = "sensor"
+        elif (
+            flow_rate_l_h is not None
+            and flow_rate_l_h > 0.0
+            and flow_c is not None
+            and return_c is not None
+            and flow_c > return_c
+        ):
+            therm_kw = max(0.0, (flow_rate_l_h * (flow_c - return_c) * 1.163) / 1000.0)
+            thermal_source = "physics_flow_dt"
+        elif skipped_zero_yield:
+            thermal_source = "current_yield_skipped_zero"
+
+        live_cop: float | None = None
+        cop_gate = (
+            ((comp_util is not None and comp_util > 0.0) or (comp_speed is not None and comp_speed > 0.0))
+            if has_comp_sensor
+            else (elec_kw >= 0.15)
+        )
+        if therm_kw is not None and therm_kw > 0.05 and elec_kw >= 0.05 and cop_gate:
+            ratio = therm_kw / elec_kw
+            if 0.5 <= ratio <= 10.0:
+                live_cop = round(ratio, 2)
 
         dhw_c = read_entity_float(hass, config.get(CONF_DHW_CYLINDER_TEMP))
         if dhw_c is None and config.get(CONF_HP_WATER_HEATER_ENTITY):
@@ -203,6 +265,20 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
                         dhw_c = float(cur)
                     except (ValueError, TypeError):
                         pass
+
+        diagnostics: dict[str, Any] = {}
+        ei = read_entity_float(hass, config.get(CONF_HP_DIAG_ENERGY_INTEGRAL))
+        wp = read_entity_float(hass, config.get(CONF_HP_DIAG_WATER_PRESSURE))
+        ch = read_entity_float(hass, config.get(CONF_HP_DIAG_COMPRESSOR_HOURS))
+        cs = read_entity_float(hass, config.get(CONF_HP_DIAG_COMPRESSOR_STARTS))
+        if ei is not None:
+            diagnostics["energy_integral_deg_min"] = round(ei, 1)
+        if wp is not None:
+            diagnostics["water_pressure_bar"] = round(wp, 2)
+        if ch is not None:
+            diagnostics["compressor_hours"] = round(ch, 1)
+        if cs is not None:
+            diagnostics["compressor_starts"] = int(round(cs))
 
         mode, raw_status = infer_operating_mode(hass, config, elec_kw)
 
@@ -216,6 +292,15 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             dhw_temp_c=round(dhw_c, 1) if dhw_c is not None else None,
             operating_mode=mode,
             raw_status=raw_status,
+            return_temp_c=round(return_c, 1) if return_c is not None else None,
+            flow_rate_l_h=round(flow_rate_l_h, 1) if flow_rate_l_h is not None else None,
+            compressor_util_pct=round(comp_util, 1) if comp_util is not None else None,
+            compressor_speed_rps=round(comp_speed, 2) if comp_speed is not None else None,
+            controller_flow_target_c=round(flow_target_c, 1) if flow_target_c is not None else None,
+            thermal_output_source=thermal_source,
+            seasonal_cop_hc=round(cop_hc, 2) if cop_hc is not None else None,
+            seasonal_cop_hwc=round(cop_hwc, 2) if cop_hwc is not None else None,
+            diagnostics=diagnostics,
         )
 
     async def _async_boost_diverter(

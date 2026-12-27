@@ -16,10 +16,21 @@ from ...const import (
     CONF_HEATPUMP_MODEL,
     CONF_HP_CLIMATE_ENTITY,
     CONF_HP_COOLING_ENABLED,
+    CONF_HP_COMPRESSOR_SPEED,
+    CONF_HP_COMPRESSOR_UTIL,
+    CONF_HP_COP_HC,
+    CONF_HP_COP_HWC,
     CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_DIAG_COMPRESSOR_HOURS,
+    CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_DIAG_ENERGY_INTEGRAL,
+    CONF_HP_DIAG_WATER_PRESSURE,
+    CONF_HP_FLOW_RATE,
     CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HP_FLOW_TEMP,
     CONF_HP_HEATING_CURVE_ENTITY,
+    CONF_HP_RETURN_TEMP,
     CONF_HP_THERMAL_POWER,
     CONF_HP_WATER_HEATER_ENTITY,
     CONF_INDOOR_TEMP,
@@ -866,15 +877,28 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HEAT_PUMP_POWER,
             CONF_HP_THERMAL_POWER,
             CONF_HP_FLOW_TEMP,
+            CONF_HP_RETURN_TEMP,
+            CONF_HP_FLOW_RATE,
+            CONF_HP_COMPRESSOR_UTIL,
+            CONF_HP_COMPRESSOR_SPEED,
+            CONF_HP_FLOW_TARGET_BASELINE,
             CONF_DHW_CYLINDER_TEMP,
+            CONF_HP_COP_HC,
+            CONF_HP_COP_HWC,
+            CONF_HP_DIAG_ENERGY_INTEGRAL,
+            CONF_HP_DIAG_WATER_PRESSURE,
+            CONF_HP_DIAG_COMPRESSOR_HOURS,
+            CONF_HP_DIAG_COMPRESSOR_STARTS,
             CONF_HP_COOLING_ENABLED,
             CONF_DIVERTER_POWER,
             CONF_ROOM_TEMP_SENSORS,
         )
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Monitor-only mode performs no control entity discovery."""
-        return {}
+        """Run strictly read-only Vaillant eBUSd sensor discovery (never control entities)."""
+        from .vaillant_ebusd import discover_vaillant_ebusd_readonly
+
+        return discover_vaillant_ebusd_readonly(hass)
 
     async def async_execute_intent(
         self,

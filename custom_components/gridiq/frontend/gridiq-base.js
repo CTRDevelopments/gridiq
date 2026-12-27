@@ -1058,7 +1058,16 @@ export class GridIQBaseElement extends HTMLElement {
         --giq-text-hi: color-mix(in srgb, var(--primary-text-color, #ffffff) 94%, transparent);
         --giq-text-mid: color-mix(in srgb, var(--primary-text-color, #ffffff) 74%, transparent);
         --giq-text-lo: color-mix(in srgb, var(--primary-text-color, #ffffff) 56%, transparent);
-        --giq-amber-txt: color-mix(in srgb, #d97706 70%, var(--primary-text-color, #ffe082));
+        --giq-input-bg: color-mix(in srgb, var(--primary-text-color, #ffffff) 5%, var(--giq-card-bg));
+        --giq-popover-bg: var(--card-background-color, var(--ha-card-background, #1f232d));
+        --giq-amber-txt: color-mix(in srgb, #d97706 72%, var(--primary-text-color, #ffe082));
+        --giq-green-txt: color-mix(in srgb, #16a34a 72%, var(--primary-text-color, #69f0ae));
+        --giq-red-txt: color-mix(in srgb, #dc2626 76%, var(--primary-text-color, #ff8a80));
+        --giq-cyan-txt: color-mix(in srgb, #0284c7 74%, var(--primary-text-color, #7dd3fc));
+        --giq-teal-txt: color-mix(in srgb, #0d9488 74%, var(--primary-text-color, #84ffff));
+        --giq-orange-txt: color-mix(in srgb, #ea580c 74%, var(--primary-text-color, #ffab91));
+        --giq-purple-txt: color-mix(in srgb, #7c3aed 72%, var(--primary-text-color, #e1bee7));
+        --giq-slate-txt: color-mix(in srgb, #64748b 50%, var(--primary-text-color, #cbd5e1));
         color: var(--giq-ink);
       }
       *, *::before, *::after { box-sizing: border-box; }
@@ -1164,8 +1173,8 @@ export class GridIQBaseElement extends HTMLElement {
         bottom: calc(100% + 8px);
         left: 50%;
         transform: translateX(-50%);
-        background: #1f232d;
-        color: #f8f9fa;
+        background: var(--giq-popover-bg);
+        color: var(--giq-ink);
         border: 1px solid var(--giq-bdr-2);
         border-radius: 8px;
         padding: 7px 10px;
@@ -1250,7 +1259,7 @@ export class GridIQBaseElement extends HTMLElement {
         display: flex;
         flex-direction: column;
         gap: 9px;
-        background: rgba(0, 0, 0, 0.18);
+        background: var(--giq-surf-1);
       }
       .ac-item {
         padding: 9px 11px;
@@ -1284,7 +1293,7 @@ export class GridIQBaseElement extends HTMLElement {
         padding: 2px 6px;
         border-radius: 5px;
         background: rgba(41, 182, 246, 0.18);
-        color: #81D4FA;
+        color: var(--giq-cyan-txt);
         border: 1px solid rgba(41, 182, 246, 0.35);
       }
       .ac-tag-kind {
@@ -1297,12 +1306,12 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .ac-kind-warn {
         background: rgba(255, 179, 0, 0.2);
-        color: #FFE082;
+        color: var(--giq-amber-txt);
         border: 1px solid rgba(255, 179, 0, 0.42);
       }
       .ac-kind-crit {
         background: rgba(255, 82, 82, 0.22);
-        color: #FF8A80;
+        color: var(--giq-red-txt);
         border: 1px solid rgba(255, 82, 82, 0.5);
       }
       .ac-item-label {
@@ -1360,7 +1369,7 @@ export class GridIQBaseElement extends HTMLElement {
       .ac-btn-primary {
         background: rgba(41, 182, 246, 0.22);
         border-color: rgba(41, 182, 246, 0.55);
-        color: #E1F5FE;
+        color: var(--giq-cyan-txt);
       }
       .ac-btn-primary:hover { background: rgba(41, 182, 246, 0.34); border-color: #29B6F6; }
 
@@ -1430,7 +1439,7 @@ export class GridIQBaseElement extends HTMLElement {
         border-radius: 999px;
       }
       .ac-st-active { background: rgba(255, 82, 82, 0.2); color: #FF8A80; }
-      .ac-st-resolved { background: rgba(0, 230, 118, 0.16); color: #69F0AE; }
+      .ac-st-resolved { background: rgba(0, 230, 118, 0.16); color: var(--giq-green-txt); }
       .ac-st-dismissed { background: var(--giq-surf-3); color: var(--giq-text-mid); }
       .ac-log-empty {
         font-size: 11.5px;
@@ -1459,11 +1468,11 @@ export class GridIQBaseElement extends HTMLElement {
         font-weight: 700;
         white-space: nowrap;
       }
-      .var-ahead { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.45); }
-      .var-behind { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
-      .var-hp { background: rgba(255, 112, 67, 0.16); color: #FFAB91; border: 1px solid rgba(255, 112, 67, 0.45); }
-      .var-amber { background: rgba(255, 179, 0, 0.16); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
-      .var-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.42); }
+      .var-ahead { background: rgba(0, 230, 118, 0.16); color: var(--giq-green-txt); border: 1px solid rgba(0, 230, 118, 0.45); }
+      .var-behind { background: rgba(255, 82, 82, 0.16); color: var(--giq-red-txt); border: 1px solid rgba(255, 82, 82, 0.45); }
+      .var-hp { background: rgba(255, 112, 67, 0.16); color: var(--giq-orange-txt); border: 1px solid rgba(255, 112, 67, 0.45); }
+      .var-amber { background: rgba(255, 179, 0, 0.16); color: var(--giq-amber-txt); border: 1px solid rgba(255, 179, 0, 0.45); }
+      .var-cyan { background: rgba(0, 229, 255, 0.14); color: var(--giq-teal-txt); border: 1px solid rgba(0, 229, 255, 0.42); }
       .var-neutral { background: var(--giq-surf-2); color: var(--giq-text-mid); border: 1px solid var(--giq-surf-3); }
 
       /* Responsive Wide Layout */
@@ -1525,11 +1534,11 @@ export class GridIQBaseElement extends HTMLElement {
         font-weight: 600;
         white-space: nowrap;
       }
-      .pill-purple { background: rgba(171, 71, 188, 0.2); color: #E1BEE7; border: 1px solid rgba(171, 71, 188, 0.5); }
-      .pill-green { background: rgba(0, 200, 83, 0.15); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
-      .pill-amber { background: rgba(255, 152, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.45); }
-      .pill-cyan { background: rgba(0, 229, 255, 0.14); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.4); }
-      .pill-red { background: rgba(255, 82, 82, 0.16); color: #FF8A80; border: 1px solid rgba(255, 82, 82, 0.45); }
+      .pill-purple { background: rgba(171, 71, 188, 0.2); color: var(--giq-purple-txt); border: 1px solid rgba(171, 71, 188, 0.5); }
+      .pill-green { background: rgba(0, 200, 83, 0.15); color: var(--giq-green-txt); border: 1px solid rgba(0, 200, 83, 0.35); }
+      .pill-amber { background: rgba(255, 152, 0, 0.18); color: var(--giq-amber-txt); border: 1px solid rgba(255, 179, 0, 0.45); }
+      .pill-cyan { background: rgba(0, 229, 255, 0.14); color: var(--giq-teal-txt); border: 1px solid rgba(0, 229, 255, 0.4); }
+      .pill-red { background: rgba(255, 82, 82, 0.16); color: var(--giq-red-txt); border: 1px solid rgba(255, 82, 82, 0.45); }
       .pill-pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
       .bar-track {
         position: relative;
@@ -1662,8 +1671,8 @@ export class GridIQBaseElement extends HTMLElement {
         border-color: rgba(0, 229, 255, 0.55);
       }
       .cal-dow { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.78; }
-      .cal-day { font-size: 17px; font-weight: 800; color: #90CAF9; margin: 1px 0; font-variant-numeric: tabular-nums; }
-      .cal-strip-live .cal-day { color: #84FFFF; }
+      .cal-day { font-size: 17px; font-weight: 800; color: var(--giq-cyan-txt); margin: 1px 0; font-variant-numeric: tabular-nums; }
+      .cal-strip-live .cal-day { color: var(--giq-teal-txt); }
       .cal-mon { font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; opacity: 0.72; }
       .cal-div { width: 2px; height: 34px; border-radius: 2px; background: rgba(66, 165, 245, 0.55); flex-shrink: 0; }
       .cal-strip-live .cal-div { background: #00E5FF; }
@@ -1794,7 +1803,7 @@ export class GridIQBaseElement extends HTMLElement {
         color: var(--giq-text-mid);
         font-variant-numeric: tabular-nums;
       }
-      .rate-row.rate-now .rate-time { color: #FFE082; font-weight: 700; }
+      .rate-row.rate-now .rate-time { color: var(--giq-amber-txt); font-weight: 700; }
       .rate-pill {
         display: flex;
         align-items: center;
@@ -1810,18 +1819,18 @@ export class GridIQBaseElement extends HTMLElement {
       .rate-spike {
         background: linear-gradient(90deg, rgba(0, 230, 118, 0.34), rgba(0, 200, 83, 0.22));
         border: 1px solid rgba(105, 240, 174, 0.65);
-        color: #E8FFF1;
+        color: var(--giq-green-txt);
       }
-      .rate-high { background: rgba(46, 174, 96, 0.28); border: 1px solid rgba(76, 175, 80, 0.5); color: #A5F3C1; }
-      .rate-mid { background: rgba(38, 166, 154, 0.18); border: 1px solid rgba(38, 166, 154, 0.4); color: #80CBC4; }
+      .rate-high { background: rgba(46, 174, 96, 0.28); border: 1px solid rgba(76, 175, 80, 0.5); color: var(--giq-green-txt); }
+      .rate-mid { background: rgba(38, 166, 154, 0.18); border: 1px solid rgba(38, 166, 154, 0.4); color: var(--giq-teal-txt); }
       .rate-low { background: var(--giq-surf-2); border: 1px solid var(--giq-surf-3); color: var(--giq-text-mid); }
       .rate-plunge {
         background: linear-gradient(90deg, rgba(0, 229, 255, 0.3), rgba(41, 182, 246, 0.22));
         border: 1px solid rgba(0, 229, 255, 0.65);
-        color: #E0F7FA;
+        color: var(--giq-teal-txt);
       }
-      .rate-warn { background: rgba(255, 167, 38, 0.2); border: 1px solid rgba(255, 167, 38, 0.45); color: #FFE082; }
-      .rate-danger { background: rgba(239, 83, 80, 0.22); border: 1px solid rgba(239, 83, 80, 0.5); color: #FFCDD2; }
+      .rate-warn { background: rgba(255, 167, 38, 0.2); border: 1px solid rgba(255, 167, 38, 0.45); color: var(--giq-amber-txt); }
+      .rate-danger { background: rgba(239, 83, 80, 0.22); border: 1px solid rgba(239, 83, 80, 0.5); color: var(--giq-red-txt); }
       .rate-act-tag {
         display: inline-flex;
         align-items: center;
@@ -1832,9 +1841,9 @@ export class GridIQBaseElement extends HTMLElement {
         flex-shrink: 0;
       }
       .rate-act-tag svg { width: 12px; height: 12px; fill: currentColor; display: block; }
-      .rate-act-exp { background: rgba(224, 64, 251, 0.24); border: 1px solid rgba(234, 128, 252, 0.65); color: #F3B3FF; }
-      .rate-act-chg { background: rgba(41, 182, 246, 0.24); border: 1px solid rgba(129, 212, 250, 0.65); color: #B3E5FC; }
-      .rate-act-peak { background: rgba(255, 179, 0, 0.28); border: 1px solid rgba(255, 224, 130, 0.75); color: #FFE082; }
+      .rate-act-exp { background: rgba(224, 64, 251, 0.24); border: 1px solid rgba(234, 128, 252, 0.65); color: var(--giq-purple-txt); }
+      .rate-act-chg { background: rgba(41, 182, 246, 0.24); border: 1px solid rgba(129, 212, 250, 0.65); color: var(--giq-cyan-txt); }
+      .rate-act-peak { background: rgba(255, 179, 0, 0.28); border: 1px solid rgba(255, 224, 130, 0.75); color: var(--giq-amber-txt); }
       .rates-legend-inline { display: inline-flex; align-items: center; gap: 12px; flex-wrap: wrap; }
       .rate-leg-item { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
 
@@ -1908,7 +1917,7 @@ export class GridIQBaseElement extends HTMLElement {
         background: rgba(255, 214, 0, 0.07);
         border-top: 1px solid rgba(255, 214, 0, 0.45);
         border-bottom: 1px solid rgba(255, 214, 0, 0.22);
-        color: #FFE082;
+        color: var(--giq-amber-txt);
         font-size: 9px;
         font-weight: 700;
         letter-spacing: 0.45px;
@@ -1926,7 +1935,7 @@ export class GridIQBaseElement extends HTMLElement {
         text-transform: uppercase;
         vertical-align: middle;
         background: rgba(0, 229, 255, 0.14);
-        color: #84FFFF;
+        color: var(--giq-teal-txt);
         border: 1px solid rgba(0, 229, 255, 0.38);
       }
       .hold-tag {
@@ -1940,7 +1949,7 @@ export class GridIQBaseElement extends HTMLElement {
         text-transform: uppercase;
         vertical-align: middle;
         background: rgba(38, 166, 154, 0.22);
-        color: #80CBC4;
+        color: var(--giq-teal-txt);
         border: 1px solid rgba(38, 166, 154, 0.48);
       }
       .mono { font-variant-numeric: tabular-nums; }
@@ -1963,13 +1972,13 @@ export class GridIQBaseElement extends HTMLElement {
         flex-shrink: 0;
         display: block;
       }
-      .badge-cyan { background: rgba(0, 229, 255, 0.18); color: #84FFFF; border: 1px solid rgba(0, 229, 255, 0.35); }
-      .badge-emerald { background: rgba(0, 230, 118, 0.16); color: #69F0AE; border: 1px solid rgba(0, 230, 118, 0.35); }
-      .badge-blue { background: rgba(33, 150, 243, 0.2); color: #90CAF9; }
-      .badge-amber { background: rgba(255, 179, 0, 0.22); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.35); }
-      .badge-purple { background: rgba(224, 64, 251, 0.18); color: #EA80FC; }
-      .badge-gold { background: rgba(255, 193, 7, 0.22); color: #FFD54F; border: 1px solid rgba(255, 193, 7, 0.42); }
-      .badge-teal { background: rgba(38, 198, 218, 0.18); color: #4DD0E1; border: 1px solid rgba(38, 198, 218, 0.38); }
+      .badge-cyan { background: rgba(0, 229, 255, 0.18); color: var(--giq-teal-txt); border: 1px solid rgba(0, 229, 255, 0.35); }
+      .badge-emerald { background: rgba(0, 230, 118, 0.16); color: var(--giq-green-txt); border: 1px solid rgba(0, 230, 118, 0.35); }
+      .badge-blue { background: rgba(33, 150, 243, 0.2); color: var(--giq-cyan-txt); }
+      .badge-amber { background: rgba(255, 179, 0, 0.22); color: var(--giq-amber-txt); border: 1px solid rgba(255, 179, 0, 0.35); }
+      .badge-purple { background: rgba(224, 64, 251, 0.18); color: var(--giq-purple-txt); }
+      .badge-gold { background: rgba(255, 193, 7, 0.22); color: var(--giq-amber-txt); border: 1px solid rgba(255, 193, 7, 0.42); }
+      .badge-teal { background: rgba(38, 198, 218, 0.18); color: var(--giq-teal-txt); border: 1px solid rgba(38, 198, 218, 0.38); }
       .diag-strip {
         display: flex;
         justify-content: space-between;
@@ -2044,7 +2053,7 @@ export class GridIQBaseElement extends HTMLElement {
       .ctrl-label { display: block; font-size: 11.5px; font-weight: 600; opacity: 0.82; margin-bottom: 5px; }
       .ctrl-select, .num-inp {
         width: 100%;
-        background: #1e2128;
+        background: var(--giq-input-bg);
         color: var(--giq-ink);
         border: 1px solid var(--giq-surf-3);
         border-radius: 8px;
@@ -2074,7 +2083,7 @@ export class GridIQBaseElement extends HTMLElement {
       .step-inp {
         width: 100%;
         height: 32px;
-        background: #1e2128;
+        background: var(--giq-input-bg);
         color: var(--giq-ink);
         border: 1px solid var(--giq-surf-3);
         border-radius: 8px;
@@ -2144,8 +2153,8 @@ export class GridIQBaseElement extends HTMLElement {
       .vm-soc-title { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; flex-wrap: wrap; }
       .vm-soc-sub { font-size: 11px; opacity: 0.72; margin-top: 2px; }
       .vm-soc-pill { font-size: 9.5px; font-weight: 700; letter-spacing: 0.4px; padding: 2px 7px; border-radius: 999px; }
-      .vm-soc-pill-auto { background: rgba(0, 200, 83, 0.14); color: #A5D6A7; border: 1px solid rgba(0, 200, 83, 0.35); }
-      .vm-soc-pill-manual { background: rgba(255, 179, 0, 0.18); color: #FFE082; border: 1px solid rgba(255, 179, 0, 0.55); }
+      .vm-soc-pill-auto { background: rgba(0, 200, 83, 0.14); color: var(--giq-green-txt); border: 1px solid rgba(0, 200, 83, 0.35); }
+      .vm-soc-pill-manual { background: rgba(255, 179, 0, 0.18); color: var(--giq-amber-txt); border: 1px solid rgba(255, 179, 0, 0.55); }
       .vm-soc-ctrl { min-width: 115px; }
 
       .slider-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; }
@@ -2170,7 +2179,7 @@ export class GridIQBaseElement extends HTMLElement {
       }
       .act-btn:hover { background: var(--giq-surf-3); border-color: var(--giq-bdr-2); }
       .act-icon svg { width: 15px; height: 15px; fill: currentColor; display: block; flex-shrink: 0; }
-      .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: #69F0AE; }
+      .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: var(--giq-green-txt); }
 
       /* Mobile / Narrow Viewport Safeguards */
       @container (max-width: 440px) {
@@ -2185,11 +2194,11 @@ export class GridIQBaseElement extends HTMLElement {
 
       /* Colors */
       .amber { color: #FFC107; }
-      .blue { color: #42A5F5; }
+      .blue { color: var(--giq-cyan-txt); }
       .cyan { color: #29B6F6; }
-      .purple { color: #CE93D8; }
-      .red { color: #FF5252; }
-      .green { color: #00E676; }
+      .purple { color: var(--giq-purple-txt); }
+      .red { color: var(--giq-red-txt); }
+      .green { color: var(--giq-green-txt); }
       .teal { color: #26A69A; }
     `;
   }
