@@ -27,6 +27,7 @@ from .const import (
     CONF_EV2_PLUGGED_ENTITY,
     CONF_EV2_SOC_ENTITY,
     CONF_EV2_TRACKER_ENTITY,
+    CONF_EV_EXTRA_VEHICLES,
     CONF_HEATPUMP_MODEL,
     CONTROL_SCOPE_OPTIONS,
     DEFAULT_CONTROL_SCOPE,
@@ -233,6 +234,17 @@ def _build_ev_vehicle_options(coordinator: GridIQCoordinator) -> list[str]:
             name = fallback_name
         if name and name not in opts:
             opts.append(name)
+
+    extra_raw = cfg.get(CONF_EV_EXTRA_VEHICLES)
+    if isinstance(extra_raw, list):
+        for idx, item in enumerate(extra_raw, start=3):
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("name") or "").strip()
+            if not name and any(item.get(k) for k in ("plugged_entity", "soc_entity", "tracker_entity")):
+                name = f"Vehicle {idx}"
+            if name and name not in opts:
+                opts.append(name)
 
     if "Guest" not in opts:
         opts.append("Guest")

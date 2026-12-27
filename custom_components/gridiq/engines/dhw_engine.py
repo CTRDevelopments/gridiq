@@ -15,8 +15,11 @@ from ..const import (
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_BOOST_MINS,
     CONF_DIVERTER_BOOST_TARGET,
+    CONF_DIVERTER_EXPORT_GUARD,
     CONF_DIVERTER_POWER,
+    CONF_DIVERTER_STATUS_ENTITY,
     DEFAULT_DIVERTER_BOOST_MINS,
+    DEFAULT_DIVERTER_EXPORT_GUARD,
     DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_HEATPUMP_MODEL,
 )
@@ -295,3 +298,119 @@ async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:
     attrs["last_diverter_applied"] = outcome.applied
     attrs["last_diverter_summary"] = outcome.decision_summary
     coordinator.data["dhw_result_attrs"] = attrs
+
+
+def is_diverter_export_guard_blocking(coordinator: GridIQCoordinator) -> bool:
+    """Return True if the Diverter Export Guard is currently holding the diverter Stopped."""
+    attrs = coordinator.data.get("dhw_result_attrs") or {}
+    return bool(attrs.get("diverter_export_guard_active", False))
+
+
+async def async_evaluate_diverter_export_guard(
+    coordinator: GridIQCoordinator,
+    *,
+    export_rate_p: float,
+    offpeak_buy_rate_p: float,
+    grid_power_kw: float = 0.0,
+    force_export_active: bool = False,
+    pv_curtailment_active: bool = False,
+    shadow_active: bool = False,
+) -> dict[str, Any]:
+    """Prevent uncommanded solar diverter immersion heating when exporting beats 1.0 COP immersion."""
+    from ..adapters.heatpumps.base_heatpump import resolve_effective_diverter_power_entity
+    from .decision_timeline import record_decision_event
+    from .smart_loads import _async_call_switch, _read_switch_on, is_entity_owned_dump
+
+    div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+    guard_enabled = bool(
+        coordinator.controls.get(
+            "diverter_export_guard",
+            coordinator.config.get(CONF_DIVERTER_EXPORT_GUARD, DEFAULT_DIVERTER_EXPORT_GUARD),
+        )
+    )
+    attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+    if not div_eid or not guard_enabled:
+        attrs["diverter_export_guard_active"] = False
+        attrs["diverter_export_guard_reason"] = "Disabled" if div_eid else "No diverter control entity"
+        coordinator.data["dhw_result_attrs"] = attrs
+        return {"active": False, "action": "disabled"}
+
+    if is_entity_owned_dump(coordinator, div_eid):
+        attrs["diverter_export_guard_active"] = False
+        attrs["diverter_export_guard_reason"] = "Allowed (GridIQ dump active)"
+        coordinator.data["dhw_result_attrs"] = attrs
+        return {"active": False, "action": "owned_dump"}
+
+    hp_dhw_cop = 3.5
+    try:
+        tl = coordinator.storage.get_thermal_learner() if hasattr(coordinator, "storage") else {}
+        spf_dhw = ((tl.get("spf") or {}).get("seasonal") or {}).get("dhw_spf")
+        if spf_dhw is not None and 1.5 <= float(spf_dhw) <= 6.0:
+            hp_dhw_cop = float(spf_dhw)
+    except Exception:  # noqa: BLE001
+        pass
+
+    immersion_beats_export = (
+        pv_curtailment_active
+        or (export_rate_p <= 0.0 and not force_export_active)
+        or (
+            not force_export_active
+            and export_rate_p > 0.0
+            and offpeak_buy_rate_p > 0.0
+            and (export_rate_p * hp_dhw_cop) <= offpeak_buy_rate_p
+        )
+    )
+    if immersion_beats_export:
+        attrs["diverter_export_guard_active"] = False
+        attrs["diverter_export_guard_reason"] = (
+            f"Immersion allowed (export {export_rate_p:.1f}p vs HP {hp_dhw_cop:.1f} COP)"
+        )
+        coordinator.data["dhw_result_attrs"] = attrs
+        return {"active": False, "action": "allowed"}
+
+    status_eid = str(coordinator.config.get(CONF_DIVERTER_STATUS_ENTITY) or "").strip()
+    if status_eid:
+        st_obj = coordinator.hass.states.get(status_eid)
+        raw_status = str(st_obj.state if st_obj else "").strip().lower()
+        if "boost" in raw_status:
+            attrs["diverter_export_guard_active"] = False
+            attrs["diverter_export_guard_reason"] = "Manual boost in progress — left untouched"
+            coordinator.data["dhw_result_attrs"] = attrs
+            return {"active": False, "action": "manual_boost_preserved"}
+
+    sw_on = _read_switch_on(coordinator, div_eid)
+    pwr_eid = resolve_effective_diverter_power_entity(coordinator.config)
+    div_kw = max(0.0, coordinator.get_power_kw(pwr_eid, 0.0)) if pwr_eid else 0.0
+    uncommanded_active = (sw_on is True) or (div_kw >= 0.05)
+
+    attrs["diverter_export_guard_active"] = True
+    reason_txt = (
+        f"Export ({export_rate_p:.1f}p/kWh) beats 1.0 COP immersion vs {hp_dhw_cop:.1f} COP heat pump DHW"
+        if not force_export_active
+        else "Forced export active — blocking uncommanded immersion diversion"
+    )
+    attrs["diverter_export_guard_reason"] = reason_txt
+
+    if not uncommanded_active:
+        coordinator.data["dhw_result_attrs"] = attrs
+        return {"active": True, "action": "already_stopped", "reason": reason_txt}
+
+    if shadow_active:
+        attrs["diverter_export_guard_reason"] = f"Would stop diverter (Shadow Mode): {reason_txt}"
+        coordinator.data["dhw_result_attrs"] = attrs
+        return {"active": True, "action": "shadow_only", "reason": reason_txt}
+
+    ok = await _async_call_switch(coordinator, div_eid, False)
+    if ok:
+        record_decision_event(
+            coordinator,
+            category="loads",
+            title="Diverter Export Guard: Set to Stopped",
+            detail=f"{reason_txt} (live draw {div_kw:.2f} kW).",
+            severity="info",
+            dedupe_key="diverter_export_guard",
+            signature="stopped_for_export",
+            telemetry={"export_rate_p": round(export_rate_p, 2), "diverter_kw": round(div_kw, 2), "hp_dhw_cop": round(hp_dhw_cop, 2)},
+        )
+    coordinator.data["dhw_result_attrs"] = attrs
+    return {"active": True, "action": "stopped" if ok else "write_failed", "reason": reason_txt}

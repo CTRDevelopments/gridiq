@@ -24,6 +24,54 @@ const GRIDIQ_CARD_DEFS = [
     description: 'Smart multi-EV charger, supplier smart-slot tracker, solar excess & capability-aware controls.',
     preview: true,
   },
+  {
+    type: 'gridiq-kiosk-energy-card',
+    name: 'GridIQ Kiosk — Energy',
+    description: 'Wall-tablet kiosk view for whole-home battery, solar, and grid flow.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-thermal-card',
+    name: 'GridIQ Kiosk — Heat Pump',
+    description: 'Wall-tablet kiosk view for live 3D heat pump, hydraulics, and hot water.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-ev-card',
+    name: 'GridIQ Kiosk — EV',
+    description: 'Wall-tablet kiosk view for live 3D EV charging bay and swappable vehicle model.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-energy-ev-card',
+    name: 'GridIQ Kiosk — Energy + EV',
+    description: 'Combined wall-tablet kiosk pairing Energy flow with the 3D EV bay.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-energy-thermal-card',
+    name: 'GridIQ Kiosk — Energy + Heat Pump',
+    description: 'Combined wall-tablet kiosk pairing Energy flow with the 3D Heat Pump view.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-thermal-ev-card',
+    name: 'GridIQ Kiosk — Heat Pump + EV',
+    description: 'Combined wall-tablet kiosk pairing the 3D Heat Pump and 3D EV bay.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-all-card',
+    name: 'GridIQ Kiosk — Energy + Heat Pump + EV',
+    description: 'Full 3-panel wall-tablet kiosk combining Energy, Heat Pump, and EV.',
+    preview: true,
+  },
+  {
+    type: 'gridiq-kiosk-card',
+    name: 'GridIQ Kiosk Wallboard (Custom Modules)',
+    description: 'Configurable wall-tablet kiosk for any combination of Energy, Heat Pump, and EV.',
+    preview: true,
+  },
 ];
 
 GRIDIQ_CARD_DEFS.forEach((def) => {
@@ -79,6 +127,7 @@ window.customIcons.gridiq = {
       ['gridiq-energy-card.js', 'registerEnergyCard'],
       ['gridiq-thermal-card.js', 'registerThermalCard'],
       ['gridiq-ev-card.js', 'registerEvCard'],
+      ['gridiq-kiosk-card.js', 'registerKioskCards'],
     ];
     const results = await Promise.allSettled(modules.map(([f]) => loadModule(f)));
     results.forEach((res, idx) => {

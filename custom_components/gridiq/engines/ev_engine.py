@@ -54,6 +54,7 @@ from ..const import (
     CONF_EV2_TRACKER_ENTITY,
     CONF_EV2_UNPLUGGED_STATES,
     CONF_EV2_WAKE_ENTITY,
+    CONF_EV_EXTRA_VEHICLES,
     CONF_EV_CHARGER_BACKEND,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_PHASE_MODE,
@@ -277,6 +278,41 @@ def _build_vehicle_slot_configs(coordinator: GridIQCoordinator) -> list[dict[str
                 ),
             }
         )
+
+    extra_raw = cfg.get(CONF_EV_EXTRA_VEHICLES)
+    if isinstance(extra_raw, list):
+        for idx, item in enumerate(extra_raw, start=3):
+            if not isinstance(item, dict):
+                continue
+            vid = str(item.get("id") or f"ev{idx}").strip().lower() or f"ev{idx}"
+            name = str(item.get("name") or "").strip()
+            plug_eid = item.get("plugged_entity")
+            soc_eid = item.get("soc_entity")
+            trk_eid = item.get("tracker_entity")
+            if not any((name, plug_eid, soc_eid, trk_eid)):
+                continue
+            if not name:
+                name = f"Vehicle {idx}"
+            target_ctrl_key = f"{vid}_target_soc"
+            slot_configs.append(
+                {
+                    CONF_VEHICLE_ID: vid,
+                    CONF_VEHICLE_ADAPTER: item.get("adapter"),
+                    CONF_VEHICLE_NAME: name,
+                    CONF_VEHICLE_CONTROL: str(item.get("control") or EV_CONTROL_GRIDIQ),
+                    CONF_VEHICLE_PLUGGED_ENTITY: plug_eid,
+                    CONF_VEHICLE_SOC_ENTITY: soc_eid,
+                    CONF_VEHICLE_TRACKER_ENTITY: trk_eid,
+                    CONF_VEHICLE_WAKE_ENTITY: item.get("wake_entity"),
+                    CONF_VEHICLE_REFRESH_ENTITY: item.get("refresh_entity"),
+                    CONF_VEHICLE_MAX_AMPS: item.get("max_amps") or 32,
+                    CONF_VEHICLE_PLUGGED_STATES: item.get("plugged_states"),
+                    CONF_VEHICLE_UNPLUGGED_STATES: item.get("unplugged_states"),
+                    "_target_soc_pct": float(
+                        coordinator.controls.get(target_ctrl_key, DEFAULT_EV_TARGET_SOC)
+                    ),
+                }
+            )
 
     return slot_configs
 

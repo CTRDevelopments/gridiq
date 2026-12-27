@@ -373,7 +373,9 @@
           "hp_diag_energy_integral": "Energy Integral / Degree Minutes Sensor (Optional)",
           "hp_diag_water_pressure": "System Water Pressure Sensor (Optional \u2014 bar)",
           "hp_diag_compressor_hours": "Compressor Runtime Hours Sensor (Optional)",
-          "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)"
+          "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)",
+          "hp_operating_state": "Heat Pump Operating State / Mode Sensor (Optional \u2014 Live Heating / DHW / Defrost)",
+          "diverter_status_entity": "Solar Diverter Status Sensor (Optional \u2014 Preserves Manual Boosts)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes \u2014 forecasts daily kWh & protects battery runway).",
@@ -405,7 +407,9 @@
           "hp_diag_energy_integral": "Optional controller hysteresis integral (\u00b0min on Vaillant / Degree Minutes on NIBE).",
           "hp_diag_water_pressure": "Optional heating circuit water pressure (bar) diagnostic.",
           "hp_diag_compressor_hours": "Optional cumulative compressor runtime hours diagnostic.",
-          "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic."
+          "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic.",
+          "hp_operating_state": "Optional read-only operating mode sensor (e.g. Vaillant eBUSd Status01 pumpstate / SetMode hcmode, or Daikin/Mitsubishi/NIBE mode) so GridIQ detects live Hot Water (hwc/water), Heating, Cooling, and Defrost cycles accurately.",
+          "diverter_status_entity": "Optional diverter status sensor (e.g. sensor.myenergi_eddi_*_status). When Diverter Export Guard is enabled, GridIQ stops uncommanded diversion while leaving intentional manual wall-unit boosts untouched."
         }
       },
       "ev": {
@@ -453,7 +457,8 @@
           "ev2_max_amps": "Vehicle 2 Max AC Charge Current (A)",
           "ev2_plugged_states": "Vehicle 2 Custom Plugged-In States (Optional CSV)",
           "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
-          "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)"
+          "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)",
+          "add_another_ev": "Add another EV after saving (EV3, EV4, \u2026)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",
@@ -474,7 +479,24 @@
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
           "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
-          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'."
+          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'.",
+          "add_another_ev": "Tick to open an additional vehicle profile form for a 3rd, 4th, or further EV in your household."
+        }
+      },
+      "ev_extra": {
+        "title": "Add Extra EV (Vehicle {slot_num})",
+        "description": "Configure an additional vehicle profile for automatic detection, per-car target SoC, and 3D EV card model matching.",
+        "data": {
+          "adapter": "Vehicle Make / Integration",
+          "name": "Vehicle Name",
+          "control": "Charging Control Mode",
+          "plugged_entity": "Plugged-In Sensor (Optional)",
+          "soc_entity": "Battery SoC Sensor (Optional)",
+          "tracker_entity": "Home Location Tracker (Optional)",
+          "wake_entity": "Wake Button / Switch (Optional)",
+          "refresh_entity": "Refresh Button / Switch (Optional)",
+          "max_amps": "Vehicle Max Charge Current (A)",
+          "add_another_ev": "Add another EV after this one"
         }
       }
     }
@@ -826,7 +848,9 @@
           "hp_diag_energy_integral": "Energy Integral / Degree Minutes Sensor (Optional)",
           "hp_diag_water_pressure": "System Water Pressure Sensor (Optional \u2014 bar)",
           "hp_diag_compressor_hours": "Compressor Runtime Hours Sensor (Optional)",
-          "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)"
+          "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)",
+          "hp_operating_state": "Heat Pump Operating State / Mode Sensor (Optional \u2014 Live Heating / DHW / Defrost)",
+          "diverter_status_entity": "Solar Diverter Status Sensor (Optional \u2014 Preserves Manual Boosts)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes \u2014 forecasts daily kWh & protects battery runway).",
@@ -858,7 +882,9 @@
           "hp_diag_energy_integral": "Optional controller hysteresis integral (\u00b0min on Vaillant / Degree Minutes on NIBE).",
           "hp_diag_water_pressure": "Optional heating circuit water pressure (bar) diagnostic.",
           "hp_diag_compressor_hours": "Optional cumulative compressor runtime hours diagnostic.",
-          "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic."
+          "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic.",
+          "hp_operating_state": "Optional read-only operating mode sensor (e.g. Vaillant eBUSd Status01 pumpstate / SetMode hcmode, or Daikin/Mitsubishi/NIBE mode) so GridIQ detects live Hot Water (hwc/water), Heating, Cooling, and Defrost cycles accurately.",
+          "diverter_status_entity": "Optional diverter status sensor (e.g. sensor.myenergi_eddi_*_status). When Diverter Export Guard is enabled, GridIQ stops uncommanded diversion while leaving intentional manual wall-unit boosts untouched."
         }
       },
       "ev": {
@@ -908,7 +934,9 @@
           "ev2_max_amps": "Vehicle 2 Max AC Charge Current (A)",
           "ev2_plugged_states": "Vehicle 2 Custom Plugged-In States (Optional CSV)",
           "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
-          "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)"
+          "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)",
+          "add_another_ev": "Add another EV after saving (EV3, EV4, \u2026)",
+          "clear_extra_evs": "Remove all extra vehicles (EV3+)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",
@@ -929,7 +957,9 @@
           "ev2_refresh_entity": "Optional button entity triggered once on plug-in or via the dashboard Refresh button.",
           "ev2_plugged_states": "Optional comma-separated states from your vehicle sensor that mean plugged in.",
           "ev2_unplugged_states": "Optional comma-separated states from your vehicle sensor that mean unplugged.",
-          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'."
+          "ev_activation_mode_entity": "Recommended Hypervolt start/stop control (avoids deprecated Charging switch). Left untouched automatically if Octopus IOG locks Activation Mode to 'Octopus'.",
+          "add_another_ev": "Tick to open an additional vehicle profile form for a 3rd, 4th, or further EV in your household.",
+          "clear_extra_evs": "Tick to clear previously added EV3+ vehicle profiles while keeping EV1 and EV2 intact."
         }
       },
       "smart_loads": {
@@ -992,6 +1022,22 @@
           "health_offline_min": "Continuous unavailable duration before alerting (default 30 min \u2014 ignores brief HA restarts & Modbus reconnects).",
           "health_overnight_miss_pct": "Alert once after off-peak ends if battery SoC finished more than this % short of target (suppressed in Shadow Mode, Stop, Override, or Offline).",
           "health_pv_drop_pct": "Alert if clear-day PV output across >=2 completed daylight hours drops more than this % below damped Solcast (suppressed on cloudy forecasts, clipping, or PV-Safe Hold)."
+        }
+      },
+      "ev_extra": {
+        "title": "Add Extra EV (Vehicle {slot_num})",
+        "description": "Configure an additional vehicle profile for automatic detection, per-car target SoC, and 3D EV card model matching.",
+        "data": {
+          "adapter": "Vehicle Make / Integration",
+          "name": "Vehicle Name",
+          "control": "Charging Control Mode",
+          "plugged_entity": "Plugged-In Sensor (Optional)",
+          "soc_entity": "Battery SoC Sensor (Optional)",
+          "tracker_entity": "Home Location Tracker (Optional)",
+          "wake_entity": "Wake Button / Switch (Optional)",
+          "refresh_entity": "Refresh Button / Switch (Optional)",
+          "max_amps": "Vehicle Max Charge Current (A)",
+          "add_another_ev": "Add another EV after this one"
         }
       }
     }

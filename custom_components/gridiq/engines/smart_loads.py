@@ -60,6 +60,7 @@ from ..const import (
     DEFAULT_BATTERY_WEAR_COST_GBP,
     DEFAULT_INVERTER_EFF,
     DEFAULT_MAX_EXPORT_RATE_KW,
+    CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_BOOST_TARGET,
     DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_OFFPEAK_BUY_GBP,
@@ -320,6 +321,23 @@ async def _async_call_switch(coordinator: GridIQCoordinator, entity_id: str, tur
         return False
 
 
+def is_entity_owned_dump(
+    coordinator: GridIQCoordinator, entity_id: str | None
+) -> bool:
+    """Return True if GridIQ currently owns an active opportunistic dump on entity_id."""
+    eid = str(entity_id or "").strip()
+    if not eid:
+        return False
+    rt = _get_runtime(coordinator)
+    owned = rt.get("owned_dump") or {}
+    if not owned:
+        return False
+    for slot in get_configured_smart_loads(coordinator.config):
+        if slot.switch_entity == eid and slot.slot_id in owned:
+            return True
+    return False
+
+
 def is_entity_shed_by_phase_assist(
     coordinator: GridIQCoordinator, entity_id: str | None
 ) -> bool:
@@ -520,12 +538,15 @@ async def async_evaluate_smart_loads(
         if phase_overloaded and (can_shed or is_owned_dump):
             if sw_on is True:
                 if can_write:
+                    st_pre = coordinator.hass.states.get(slot.switch_entity)
+                    pre_state_str = str(st_pre.state).strip() if st_pre else ""
                     ok = await _async_call_switch(coordinator, slot.switch_entity, False)
                     if ok:
                         if is_owned_dump:
                             rt["owned_dump"].pop(slot.slot_id, None)
                             rt["last_toggle_mono"][slot.slot_id] = now_m
                         else:
+                            rt.setdefault("shed_prev_state", {})[slot.slot_id] = pre_state_str
                             rt["owned_shed"][slot.slot_id] = now_m
                         shed_count += 1
                         shed_power_kw += live_kw
@@ -557,20 +578,37 @@ async def async_evaluate_smart_loads(
             shed_since = float(rt["owned_shed"].get(slot.slot_id, 0.0))
             if (not phase_unsafe_restore) and (now_m - shed_since >= SMART_LOAD_SHED_RESTORE_COOLDOWN_S):
                 if can_write:
-                    ok = await _async_call_switch(coordinator, slot.switch_entity, True)
-                    if ok:
+                    from .dhw_engine import is_diverter_export_guard_blocking
+                    div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+                    keep_stopped_for_guard = bool(
+                        div_eid
+                        and slot.switch_entity == div_eid
+                        and is_diverter_export_guard_blocking(coordinator)
+                    )
+                    prev_st = str((rt.get("shed_prev_state") or {}).pop(slot.slot_id, "")).strip().lower()
+                    if keep_stopped_for_guard or prev_st in _SELECT_OFF_OPTIONS:
                         rt["owned_shed"].pop(slot.slot_id, None)
-                        state_label = "Restored"
-                        detail_note = f"Restored {slot.name} ON after PhaseAssist {slot.phase} load cleared safely."
-                        record_decision_event(
-                            coordinator,
-                            category="loads",
-                            title=f"Smart Load Restore: {slot.name} ON",
-                            detail=detail_note,
-                            severity="ok",
-                            dedupe_key=f"load_{slot.slot_id}",
-                            signature="restored",
+                        state_label = "Held Stopped (Export Guard)" if keep_stopped_for_guard else "Restored (Stopped)"
+                        detail_note = (
+                            f"Released PhaseAssist hold on {slot.name}; kept Stopped by Diverter Export Guard."
+                            if keep_stopped_for_guard
+                            else f"Released PhaseAssist hold on {slot.name} (was already Stopped before shedding)."
                         )
+                    else:
+                        ok = await _async_call_switch(coordinator, slot.switch_entity, True)
+                        if ok:
+                            rt["owned_shed"].pop(slot.slot_id, None)
+                            state_label = "Restored"
+                            detail_note = f"Restored {slot.name} ON after PhaseAssist {slot.phase} load cleared safely."
+                            record_decision_event(
+                                coordinator,
+                                category="loads",
+                                title=f"Smart Load Restore: {slot.name} ON",
+                                detail=detail_note,
+                                severity="ok",
+                                dedupe_key=f"load_{slot.slot_id}",
+                                signature="restored",
+                            )
                 else:
                     state_label = "Shed (Shadow/Stopped)"
                     shed_count += 1

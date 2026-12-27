@@ -51,6 +51,8 @@ from .const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_POWER,
+    CONF_DIVERTER_STATUS_ENTITY,
+    CONF_EV_EXTRA_VEHICLES,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV_CHARGE_SWITCH_ENTITY,
@@ -88,6 +90,7 @@ from .const import (
     CONF_HP_COP_HWC,
     CONF_HP_DIAG_COMPRESSOR_HOURS,
     CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_OPERATING_STATE,
     CONF_HP_DIAG_ENERGY_INTEGRAL,
     CONF_HP_DIAG_WATER_PRESSURE,
     CONF_HP_FLOW_RATE,
@@ -228,9 +231,11 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_HP_DIAG_WATER_PRESSURE: "hp_diag_water_pressure",
     CONF_HP_DIAG_COMPRESSOR_HOURS: "hp_diag_compressor_hours",
     CONF_HP_DIAG_COMPRESSOR_STARTS: "hp_diag_compressor_starts",
+    CONF_HP_OPERATING_STATE: "hp_operating_state",
     CONF_HP_CLIMATE_ENTITY: "hp_climate_entity",
     CONF_HP_WATER_HEATER_ENTITY: "hp_water_heater_entity",
     CONF_DIVERTER_BOOST_ENTITY: "diverter_boost_entity",
+    CONF_DIVERTER_STATUS_ENTITY: "diverter_status_entity",
     CONF_EV_POWER: "ev_power",
     CONF_DIVERTER_POWER: "diverter_power",
     CONF_NET_COST_TODAY: "net_cost_today",
@@ -377,6 +382,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "hp_room_temp_mod": "hp_room_mod",
     "hp_dhw_schedule": "hp_dhw_schedule",
     "diverter_boost_target": "diverter_boost_target",
+    "diverter_export_guard": "diverter_export_guard",
     # EV Selects
     "ev_mode": "ev_mode",
     "ev_vehicle_override": "ev_vehicle_override",
@@ -634,6 +640,8 @@ def _ws_get_config(
             card_key = _NATIVE_KEY_TO_CARD_KEY.get(suffix)
             if card_key:
                 entities[card_key] = reg_entry.entity_id
+            elif re.match(r"^ev\d+_target_soc$", suffix):
+                entities[suffix] = reg_entry.entity_id
 
     cfg = coordinator.config
     skip_raw_totals: set[str] = set()

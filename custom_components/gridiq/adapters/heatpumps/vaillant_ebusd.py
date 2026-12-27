@@ -31,6 +31,7 @@ from ...const import (
     CONF_HP_FLOW_SETPOINT_ENTITY,
     CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HP_FLOW_TEMP,
+    CONF_HP_OPERATING_STATE,
     CONF_HP_HEATING_CURVE_ENTITY,
     CONF_HP_RETURN_TEMP,
     CONF_HP_THERMAL_POWER,
@@ -96,6 +97,7 @@ _VAILLANT_EBUSD_READONLY_RULES: tuple[
     (CONF_HP_DIAG_WATER_PRESSURE, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*(?:flowpressure|waterpressure)")),), None),
     (CONF_HP_DIAG_COMPRESSOR_HOURS, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*compressorhours")),), None),
     (CONF_HP_DIAG_COMPRESSOR_STARTS, ((1, re.compile(r"^ebusd_[a-z0-9]+_.*compressorstarts")),), None),
+    (CONF_HP_OPERATING_STATE, ((1, re.compile(r"^ebusd_(?:hmux0|hmu)_.*status01pumpstate")), (2, re.compile(r"^ebusd_(?:hmux0|hmu)_.*setmodehcmode")), (3, re.compile(r"^ebusd_(?:hmux0|hmu)_.*statuscode"))), None),
 )
 
 _CORE_VAILLANT_READONLY_KEYS: frozenset[str] = frozenset({

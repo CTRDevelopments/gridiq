@@ -50,6 +50,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_flex_notifications: bool = False
     requires_health_alerts: bool = False
     requires_solar_dampening_write: bool = False
+    requires_diverter: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -263,6 +264,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         default_on=False,
         requires_hp=True,
     ),
+    GridIQSwitchDescription(
+        key="diverter_export_guard",
+        name="Solar Diverter Export Guard",
+        icon="mdi:water-boiler-off",
+        control_key="diverter_export_guard",
+        default_on=False,
+        requires_hp=True,
+        requires_diverter=True,
+    ),
 )
 
 
@@ -283,6 +293,7 @@ def active_switch_descriptions(
         and (not desc.requires_flex_notifications or coordinator.flex_notifications_configured)
         and (not desc.requires_health_alerts or coordinator.health_alerts_configured)
         and (not desc.requires_solar_dampening_write or coordinator.solar_forecast_capabilities.supports_external_dampening_write)
+        and (not desc.requires_diverter or bool(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY)))
     )
 
 

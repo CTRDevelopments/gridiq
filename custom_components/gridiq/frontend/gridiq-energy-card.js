@@ -7810,7 +7810,7 @@ export function registerEnergyCard(shared) {
       if (!days.length) {
         return `
           <div class="diag-strip" style="margin-top:0;border-top:none;padding-top:0;">
-            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Standard Variable Tariff (No Solar/No Battery)</strong>, <strong>Basic Off-Peak Timer</strong>, and the <strong>Best Possible Score</strong>.</span>
+            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three fair comparison benchmarks: <strong>Standard Variable Tariff (No Solar/No Battery)</strong>, <strong>Basic Off-Peak Timer</strong>, and the <strong>Best Possible Score</strong>.</span>
           </div>
           <div style="margin-top:8px;">
             <button type="button" class="wi-apply-btn" data-ledger-refresh>↻ Refresh Ledger</button>
@@ -7998,7 +7998,7 @@ export function registerEnergyCard(shared) {
             <div class="lg-bar-top"><span>Actual cost (with GridIQ)</span><strong>${this._fmtGbp(yActualCost)}</strong></div>
             <div class="lg-bar-track"><div class="lg-bar-fill actual" style="width:${barPct(yActualCost)};"></div></div>
           </div>
-          <div class="lg-bar-note">Alternative costs are hindsight counterfactual simulations on your exact metered load &amp; solar; bars show relative magnitude.</div>
+          <div class="lg-bar-note">Comparison costs are calculated using your actual metered home usage and solar generation from yesterday. Bar lengths show how the three totals compare.</div>
         </div>` : ''}
 
         <div class="lg-sec-title">GridIQ savings by period</div>
@@ -8036,11 +8036,11 @@ export function registerEnergyCard(shared) {
         </button>
         ${this._ledgerHowOpen ? `
           <div class="lg-disclose-body">
-            Every completed day at <strong>00:01</strong>, GridIQ replays your real metered household load, solar generation, and tariff rates through three counterfactual baselines (all adjusted for start-of-day vs. end-of-day battery charge so stored energy is never double-counted):
+            Every completed day at <strong>00:01</strong>, GridIQ replays your real metered household load, solar generation, and tariff rates through three everyday comparison scenarios (all adjusted for start-of-day vs. end-of-day battery charge so stored energy is never double-counted):
             <ul style="margin:6px 0 0 16px;padding:0;">
               <li><strong>Without PV / Battery (Standard Tariff):</strong> What your home would have paid on a flat regional Standard Variable Tariff with no solar or battery.</li>
               <li><strong>Without GridIQ (Basic Off-Peak Timer):</strong> What your solar &amp; battery would have paid using a simple overnight off-peak charge timer on your active tariff.</li>
-              <li><strong>Best Possible Score:</strong> The theoretical hindsight optimum with perfect future knowledge of solar and house load.</li>
+              <li><strong>Best Possible Score:</strong> The theoretical best possible bill if tomorrow's sunshine and home usage were known in advance.</li>
             </ul>
           </div>` : ''}
 
@@ -8957,11 +8957,23 @@ export function registerEnergyCard(shared) {
         const showPill = this._activeTab === 'live' && this._cardWidthMode !== 'wide';
         stPill.style.display = showPill ? 'inline-flex' : 'none';
         if (showPill) {
-          const dispMode = this._str('dispatcher_sensor', 'Self-Use');
+          const rawDbg = String(this._attr('dispatcher_sensor', 'debug_status', '') || '').trim();
+          const rawMode = String(this._attr('dispatcher_sensor', 'mode', '') || '').trim();
+          const rawState = this._str('dispatcher_sensor', '');
+          const cleanModeLabel = (() => {
+            if (rawDbg && !/^[-+]?\d+(?:\.\d+)?$/.test(rawDbg)) {
+              return rawDbg.split('(')[0].trim().slice(0, 22) || 'Self-Use';
+            }
+            if (rawMode && !/^[-+]?\d+(?:\.\d+)?$/.test(rawMode)) {
+              return rawMode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+            }
+            if (rawState && !/^[-+]?\d+(?:\.\d+)?$/.test(rawState)) return rawState;
+            return 'Self-Use';
+          })();
           const socSt = this._st('battery_soc');
           const socVal = (socSt && socSt.state !== 'unknown' && socSt.state !== 'unavailable') ? `${this._num('battery_soc', 0).toFixed(0)}% SoC` : '';
           const sh = this._getShadowModeState ? this._getShadowModeState() : null;
-          const lblParts = [sh && sh.active ? 'Shadow Mode' : dispMode, socVal].filter(Boolean);
+          const lblParts = [sh && sh.active ? 'Shadow Mode' : cleanModeLabel, socVal].filter(Boolean);
           stTxt.textContent = lblParts.join(' · ');
         }
       }

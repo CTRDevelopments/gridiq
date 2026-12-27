@@ -23,6 +23,7 @@ export function registerThermalCard(shared) {
       this._thermalSubTab = 'overview';
       this._thermalViewMode = 'visual';
       this._thermalLayoutMode = 'auto';
+      this._kioskMode = false;
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
       this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
@@ -86,6 +87,14 @@ export function registerThermalCard(shared) {
       const savedLay = this._readStoragePref('gridiq_thermal_visual_layout', null, ['auto', 'boxed', 'onhw']);
       this._thermalLayoutMode = ['auto', 'boxed', 'onhw'].includes(config.visual_layout) ? config.visual_layout : (savedLay || 'auto');
       this._lastWatchedSig = '';
+      this._kioskMode = Boolean(config && config.kiosk_mode);
+      if (this._kioskMode) {
+        this._thermalSubTab = 'overview';
+        this._thermalViewMode = 'visual';
+      }
+      if (config && (config.visual_layout === 'auto' || config.visual_layout === 'boxed' || config.visual_layout === 'onhw')) {
+        this._thermalLayoutMode = config.visual_layout;
+      }
       this._shellKey = '';
       this._render(true);
     }
@@ -348,11 +357,47 @@ export function registerThermalCard(shared) {
         if (Number.isFinite(v)) diagnostics.compressor_hours = Math.round(v * 10) / 10;
       }
       if (this._hasValidEntity('hp_diag_compressor_starts')) {
-        const v = this._num('hp_diag_compressor_starts', NaN);
+        const v = this._num('hp_diag_compressor_starts', 'hp_operating_state', 'diverter_export_guard', 'diverter_status_entity', NaN);
         if (Number.isFinite(v)) diagnostics.compressor_starts = Math.round(v);
       }
 
+      const rawOpState = (() => {
+        if (this._hasValidEntity('hp_operating_state')) {
+          return String(this._str('hp_operating_state', '')).trim().toLowerCase();
+        }
+        if (this._hass && this._hass.states) {
+          let bestPrio = 99;
+          let bestVal = '';
+          for (const eid of Object.keys(this._hass.states)) {
+            if (!eid.startsWith('sensor.') || !eid.includes('ebusd')) continue;
+            const stObj = this._hass.states[eid];
+            const val = String((stObj && stObj.state) || '').trim().toLowerCase();
+            if (!val || val === 'unknown' || val === 'unavailable' || val === 'none') continue;
+            const compact = eid.replace(/[^a-z0-9]+/g, '');
+            if (compact.includes('status01pumpstate') && bestPrio > 1) { bestPrio = 1; bestVal = val; }
+            else if (compact.includes('setmodehcmode') && bestPrio > 2) { bestPrio = 2; bestVal = val; }
+          }
+          if (bestVal) return bestVal;
+        }
+        return '';
+      })();
+
+      const parsedLiveOp = (() => {
+        if (!rawOpState) return '';
+        if (rawOpState.includes('defrost') || rawOpState.includes('deic')) return 'defrost';
+        if (
+          rawOpState === 'hwc' || rawOpState === 'water' || rawOpState === 'dhw' ||
+          rawOpState === 'hot_water' || rawOpState === 'hot water' ||
+          rawOpState.includes('hwc') || rawOpState.includes('dhw') || rawOpState.includes('hot water') || rawOpState.includes('legionella')
+        ) return 'dhw';
+        if (rawOpState.includes('cool')) return elecKw >= 0.08 ? 'cooling' : 'standby';
+        if (rawOpState === 'hc' || rawOpState.includes('heat')) return elecKw >= 0.06 ? 'heating' : 'standby';
+        if (rawOpState === 'off' || rawOpState === 'standby' || rawOpState === 'idle') return elecKw < 0.12 ? 'standby' : 'heating';
+        return '';
+      })();
+
       const opMode = String(
+        parsedLiveOp ||
         this._attr('active_target_temp', 'operating_mode', '') ||
         this._attr('predicted_hp', 'operating_mode', '') ||
         (elecKw >= 0.12 ? 'heating' : 'standby')
@@ -857,9 +902,9 @@ export function registerThermalCard(shared) {
     }
 
     _renderThermalViewSubbar(statusPillHtml = '') {
-      if (this._thermalSubTab !== 'overview') return '';
+      if (this._kioskMode || this._thermalSubTab !== 'overview') return '';
       const isVis = this._thermalViewMode === 'visual';
-      const layLbl = this._thermalLayoutMode === 'boxed' ? '⊞ Boxed' : (this._thermalLayoutMode === 'onhw' ? '⊞ On-HW' : '⊞ Auto');
+      const layLbl = this._thermalLayoutMode === 'boxed' ? '⊞ Boxed' : (this._thermalLayoutMode === 'onhw' ? '◎ On-HW' : '⊞ Auto');
       return `
         <div class="tvis-subbar">
           <div class="tvis-subbar-left">${statusPillHtml}</div>
@@ -993,7 +1038,7 @@ export function registerThermalCard(shared) {
             ${live.flowTempC !== null && live.returnTempC !== null
               ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f59e0b"></span>Flow / Ret: <strong>${live.flowTempC.toFixed(1)}° / ${live.returnTempC.toFixed(1)}°C</strong>${live.deltaTC !== null ? ` (ΔT ${live.deltaTC.toFixed(1)}°)` : ''}</div>`
               : (live.flowTempC !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f59e0b"></span>Flow: <strong>${live.flowTempC.toFixed(1)}°C</strong></div>` : '')}
-            ${live.flowTargetC !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f97316"></span>Target: <strong>${live.flowTargetC.toFixed(1)}°C</strong></div>` : ''}
+            ${live.flowTargetC !== null && live.flowTargetC > 1.0 ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f97316"></span>Target: <strong>${live.flowTargetC.toFixed(1)}°C</strong></div>` : ''}
             ${isRunning && live.compUtilPct !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#14b8a6"></span>Comp: <strong>${live.compUtilPct.toFixed(0)}%</strong>${live.compSpeedRps !== null ? ` (${live.compSpeedRps.toFixed(0)} ${this._escHtml(live.compSpeedUnit || 'rps')})` : ''}</div>` : ''}
             ${spfSeasonal ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#22c55e"></span>Seasonal SPF: <strong>${Number(spfSeasonal).toFixed(2)}</strong></div>` : ''}
             <div class="tvis-strip-item"><span class="tvis-dot" style="background:#a855f7"></span>Learner: <strong>${Number(tl.confidence_pct || 0)}%</strong>${insul ? ` · Grade <strong>${this._escHtml(insul.grade)}</strong>` : ''}</div>
@@ -1238,12 +1283,12 @@ export function registerThermalCard(shared) {
 
       const tempDiff = indoorAvg - activeTarget;
       const isRunning = live.hasPowerSensor && live.elecKw > 0.08;
-      const opLabel = live.opMode.charAt(0).toUpperCase() + live.opMode.slice(1);
+      const opLabel = live.opMode === 'dhw' ? 'Hot Water' : (live.opMode.charAt(0).toUpperCase() + live.opMode.slice(1));
 
       let statusPillCls = 'pill-green';
       let statusText = 'Standby';
       if (live.hasPowerSensor) {
-        statusPillCls = isRunning ? 'pill-amber' : 'pill-green';
+        statusPillCls = isRunning ? (live.opMode === 'dhw' ? 'pill-cyan' : 'pill-amber') : 'pill-green';
         statusText = isRunning
           ? `${this._escHtml(opLabel)} · ${live.elecKw.toFixed(2)} kW${live.liveCop !== null ? ` · COP ${live.liveCop.toFixed(1)}` : ''}`
           : 'Standby';
@@ -1458,10 +1503,7 @@ export function registerThermalCard(shared) {
       const showHeatingCurve = caps.supports_heating_curve_write || caps.is_advisory_only;
       const showDhwSizing = dhwSched !== 'None / Separate';
 
-      const tuningActions = [
-        { btnKey: 'btn_predict_hp', svc: 'gridiq.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 48-hour thermal envelope & weather forecast prediction.', svg: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>' },
-        { btnKey: 'btn_optimize_dhw', svc: 'gridiq.optimize_dhw', label: 'Optimize DHW', color: '#29B6F6', tip: 'Recalculates daily hot water demand and cost forecast.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
-      ];
+      const tuningActions = [];
       if (caps.supports_dhw_boost && showDhwSizing) {
         tuningActions.push({
           btnKey: 'btn_boost_dhw',
@@ -1508,8 +1550,14 @@ export function registerThermalCard(shared) {
         </div>
       `;
 
+      const hasDivGuard = Boolean(this._resolveEntityId('diverter_export_guard'));
+      const divGuardOn = hasDivGuard && this._isOn('diverter_export_guard');
+      const divGuardReason = String(this._attr('dhw_result', 'diverter_export_guard_reason', '') || '');
       const dhwBody = `
-        ${canControlDhw ? `<div class="ctrl-grid-3" style="margin-bottom:10px;"><div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div></div>` : ''}
+        ${(canControlDhw || hasDivGuard) ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">
+          ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
+          ${hasDivGuard ? `<div class="toggle-card ${divGuardOn ? 'on-green' : ''}" data-toggle="diverter_export_guard" data-tip="Automatically switches your solar diverter (e.g. Eddi) to Stopped during paid export so 1.0 COP immersion does not undercut your higher-COP heat pump. Preserves manual wall-unit boosts when status sensor is mapped."><div><div class="ctrl-title">Diverter Export Guard</div><div class="ctrl-sub">${divGuardOn ? (divGuardReason ? this._escHtml(divGuardReason) : 'Stopping uncommanded immersion during export') : 'Off — diverter manages surplus locally'}</div></div><div class="switch ${divGuardOn ? 'checked' : ''}"></div></div>` : ''}
+        </div>` : ''}
         <div class="sliders-grid-3">
           ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump timer, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="deg0">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="65" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
@@ -1541,9 +1589,9 @@ export function registerThermalCard(shared) {
           ${wrapCtrlAcc('profile', 'Heat Pump Profile &amp; Battery Reserve', profSum, profileBody, quarantineOn ? 'ok' : '')}
         </div>
 
-        <div class="actions-row-5" style="margin-top:12px;">
+        ${tuningActions.length ? `<div class="actions-row-5" style="margin-top:12px;">
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
-        </div>
+        </div>` : ''}
 
         ${this._renderAdapterLogDrawer('thermal')}
       `;
@@ -1656,7 +1704,7 @@ export function registerThermalCard(shared) {
             <div class="tcal-param-card" data-tip="${this._escHtml(p.tip)}">
               <div class="tcal-param-top">
                 <span class="stat-label">${p.label}</span>
-                <span class="tcal-param-cnt">${p.cur}/${p.target}</span>
+                <span class="tcal-param-meta"><span class="tcal-kind-pill learned">Learned</span><span class="tcal-param-cnt">${p.cur}/${p.target}</span></span>
               </div>
               <div class="tcal-param-val ${p.cls}">${p.val}</div>
               <div class="tcal-param-sub">${this._escHtml(p.sub)}</div>
@@ -1666,21 +1714,21 @@ export function registerThermalCard(shared) {
         }),
         `
           <div class="tcal-param-card" data-tip="Rolling Seasonal Performance Factor (Total Heat Output ÷ Total Electricity).">
-            <div class="tcal-param-top"><span class="stat-label">TODAY / 7D / SEASONAL SPF</span></div>
+            <div class="tcal-param-top"><span class="stat-label">TODAY / 7D / SEASONAL SPF</span><span class="tcal-kind-pill measured">Measured</span></div>
             <div class="tcal-param-val green">${spfToday} <span class="tvis-sub-inline">/ ${spf7d} / ${spfSeas}</span></div>
             <div class="tcal-param-sub">Measured thermal efficiency</div>
           </div>
         `,
         `
           <div class="tcal-param-card" data-tip="Efficiency split between Space Heating and Domestic Hot Water cycles.">
-            <div class="tcal-param-top"><span class="stat-label">SPACE vs DHW SPF</span></div>
+            <div class="tcal-param-top"><span class="stat-label">SPACE vs DHW SPF</span><span class="tcal-kind-pill measured">Measured</span></div>
             <div class="tcal-param-val blue">${spfSpace} <span class="tvis-sub-inline">/ ${spfDhw}</span></div>
             <div class="tcal-param-sub">${this._escHtml(unitCopTxt)}</div>
           </div>
         `,
         `
           <div class="tcal-param-card" data-tip="Rolling Mean Absolute Error comparing GridIQ's predicted indoor temperature & energy against actual readings.">
-            <div class="tcal-param-top"><span class="stat-label">FORECAST ERROR (MAE)</span></div>
+            <div class="tcal-param-top"><span class="stat-label">FORECAST ERROR (MAE)</span><span class="tcal-kind-pill measured">Measured</span></div>
             <div class="tcal-param-val teal" style="font-size:14.5px;">1h: ${acc1h} · 4h: ${acc4h} · 8h: ${acc8h}</div>
             <div class="tcal-param-sub">24h Temp ${acc24h} · Energy ${kwh24h}</div>
           </div>
@@ -1882,11 +1930,19 @@ export function registerThermalCard(shared) {
         .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); font-size:12px; color:var(--giq-text-mid); }
         .tvis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .tvis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-        .tvis-subbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
-        .tvis-subbar-left, .tvis-subbar-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-        .tvis-sub-btn { padding:5px 11px; border-radius:9px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-mid); font-size:11.5px; font-weight:700; cursor:pointer; }
+        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:-4px 0 10px; flex-wrap:wrap; }
+        .tvis-subbar-left, .tvis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
+        .tvis-subbar .status-pill { padding:4px 11px; border-radius:999px; font-size:11.5px; font-weight:700; }
+        .tvis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }
         .tvis-sub-btn:hover { background:var(--giq-surf-3); color:var(--giq-ink); }
-        .tvis-sub-seg { margin:0; }
+        .tvis-sub-seg { margin:0; border-radius:999px; }
+        .tvis-sub-seg .seg-btn { border-radius:999px; }
+        .tcal-param-meta { display:inline-flex; align-items:center; gap:5px; }
+        .tcal-kind-pill { font-size:9px; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; padding:1px 6px; border-radius:999px; }
+        .tcal-kind-pill.learned { background:rgba(168,85,247,0.16); color:var(--giq-purple-txt); border:1px solid rgba(168,85,247,0.32); }
+        .tcal-kind-pill.measured { background:rgba(56,189,248,0.14); color:var(--giq-cyan-txt); border:1px solid rgba(56,189,248,0.28); }
+        .card.tvis-kiosk { padding:10px; }
+        .card.tvis-kiosk .header, .card.tvis-kiosk .tvis-subbar, .card.tvis-kiosk .alerts-stack, .card.tvis-kiosk .hyd-strip { display:none !important; }
         .tvis-grid { display:grid; grid-template-columns:minmax(210px, 24%) minmax(0, 1fr) minmax(210px, 24%); gap:12px; align-items:center; }
         .tvis-mode-stacked .tvis-grid { grid-template-columns:1fr; }
         .tvis-mode-stacked .tvis-col { display:none; }
@@ -2027,7 +2083,7 @@ export function registerThermalCard(shared) {
         .tabs::-webkit-scrollbar {
           display: none;
         }
-        @container gridiq-thermal-card (max-width: 560px) {
+        @container gridiq-thermal-card (max-width: 420px) {
           .header { flex-wrap: wrap; row-gap: 8px; }
           .tabs { width: 100%; justify-content: space-between; }
           .tabs .tab-btn { flex: 1 1 auto; text-align: center; padding: 6px 8px; font-size: 12px; }
@@ -2199,11 +2255,12 @@ export function registerThermalCard(shared) {
 
     _ensureShell(forceShell = false) {
       const title = this._config.title || 'GridIQ Thermal';
-      if (forceShell || this._shellKey !== title || !this.shadowRoot.querySelector('.card-body')) {
-        this._shellKey = title;
+      const wantKey = `${title}|${this._kioskMode ? 1 : 0}`;
+      if (forceShell || this._shellKey !== wantKey || !this.shadowRoot.querySelector('.card-body')) {
+        this._shellKey = wantKey;
         this.shadowRoot.innerHTML = `
           <style>${this._sharedStyles()}${this._thermalStyles()}</style>
-          <div class="card">
+          <div class="card${this._kioskMode ? ' tvis-kiosk' : ''}">
             <div class="header">
               <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${this._escHtml(title)}</span></div>
               <div class="tabs">

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.58"
+VERSION = "0.8.0-beta.59"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -441,8 +441,11 @@ CONF_HP_COOLING_ENABLED = "hp_cooling_enabled"
 CONF_DIVERTER_BOOST_ENTITY = "diverter_boost_entity"
 CONF_DIVERTER_BOOST_TARGET = "diverter_boost_target"
 CONF_DIVERTER_BOOST_MINS = "diverter_boost_mins"
+CONF_DIVERTER_STATUS_ENTITY = "diverter_status_entity"
+CONF_DIVERTER_EXPORT_GUARD = "diverter_export_guard"
 DEFAULT_DIVERTER_BOOST_TARGET = "Heater 1"
 DEFAULT_DIVERTER_BOOST_MINS = 60
+DEFAULT_DIVERTER_EXPORT_GUARD = False
 CONF_ROOM_TEMP_SENSORS = "room_temp_sensors"
 CONF_VAILLANT_EBUSD_AUTODETECT = "vaillant_ebusd_autodetect"
 CONF_HP_RETURN_TEMP = "hp_return_temp"
@@ -456,6 +459,7 @@ CONF_HP_DIAG_ENERGY_INTEGRAL = "hp_diag_energy_integral"
 CONF_HP_DIAG_WATER_PRESSURE = "hp_diag_water_pressure"
 CONF_HP_DIAG_COMPRESSOR_HOURS = "hp_diag_compressor_hours"
 CONF_HP_DIAG_COMPRESSOR_STARTS = "hp_diag_compressor_starts"
+CONF_HP_OPERATING_STATE = "hp_operating_state"
 
 # EV Charging & Multi-Vehicle Module
 CONF_EV_CHARGER_BACKEND = "ev_charger_backend"
@@ -500,6 +504,7 @@ CONF_EV2_REFRESH_ENTITY = "ev2_refresh_entity"
 CONF_EV2_MAX_AMPS = "ev2_max_amps"
 CONF_EV2_PLUGGED_STATES = "ev2_plugged_states"
 CONF_EV2_UNPLUGGED_STATES = "ev2_unplugged_states"
+CONF_EV_EXTRA_VEHICLES = "ev_extra_vehicles"
 
 # Defaults & Safety Limits
 DEFAULT_TARIFF_REGION = "C"

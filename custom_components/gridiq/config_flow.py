@@ -179,6 +179,7 @@ from .const import (
     CONF_HP_COP_HWC,
     CONF_HP_DIAG_COMPRESSOR_HOURS,
     CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_OPERATING_STATE,
     CONF_HP_DIAG_ENERGY_INTEGRAL,
     CONF_HP_DIAG_WATER_PRESSURE,
     CONF_HP_FLOW_RATE,
@@ -186,6 +187,7 @@ from .const import (
     CONF_HP_RETURN_TEMP,
     CONF_VAILLANT_EBUSD_AUTODETECT,
     CONF_DIVERTER_POWER,
+    CONF_DIVERTER_STATUS_ENTITY,
     CONF_ENABLE_AGILE_FORECAST,
     CONF_ENABLE_LLM_API,
     CONF_ENABLE_EV,
@@ -213,6 +215,7 @@ from .const import (
     CONF_EV2_TRACKER_ENTITY,
     CONF_EV2_UNPLUGGED_STATES,
     CONF_EV2_WAKE_ENTITY,
+    CONF_EV_EXTRA_VEHICLES,
     CONF_EV_ACTIVATION_MODE_ENTITY,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CHARGER_BACKEND,
@@ -762,6 +765,7 @@ _MONITOR_READONLY_TELEMETRY_KEYS: tuple[str, ...] = (
     CONF_HP_DIAG_WATER_PRESSURE,
     CONF_HP_DIAG_COMPRESSOR_HOURS,
     CONF_HP_DIAG_COMPRESSOR_STARTS,
+    CONF_HP_OPERATING_STATE,
 )
 
 
@@ -1798,110 +1802,112 @@ def _tariffs_schema(
             }
         )
 
-    solar_backend = str(
-        defaults.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND
-    ).strip().lower()
-    schema[
-        vol.Optional(
-            CONF_SOLAR_FORECAST_BACKEND,
-            default=solar_backend,
+    if bool(defaults.get(CONF_ENABLE_SOLAR_PV, True)):
+        solar_backend = str(
+            defaults.get(CONF_SOLAR_FORECAST_BACKEND) or DEFAULT_SOLAR_FORECAST_BACKEND
+        ).strip().lower()
+        schema[
+            vol.Optional(
+                CONF_SOLAR_FORECAST_BACKEND,
+                default=solar_backend,
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=get_solar_select_options(),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
         )
-    ] = selector.SelectSelector(
-        selector.SelectSelectorConfig(
-            options=get_solar_select_options(),
-            mode=selector.SelectSelectorMode.DROPDOWN,
-        )
-    )
 
-    if solar_backend == SOLAR_BACKEND_SOLCAST:
-        schema.update(
-            {
-                vol.Optional(
-                    CONF_SOLCAST_TODAY,
-                    description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
-                ): _entity_sel("sensor"),
-                vol.Optional(
-                    CONF_SOLCAST_TOMORROW,
-                    description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
-                ): _entity_sel("sensor"),
-                vol.Optional(
-                    CONF_SOLCAST_POLL_INTERVAL,
-                    default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
-                ): selector.SelectSelector(
+        if solar_backend == SOLAR_BACKEND_SOLCAST:
+            schema.update(
+                {
+                    vol.Optional(
+                        CONF_SOLCAST_TODAY,
+                        description=_opt_suggested(defaults, CONF_SOLCAST_TODAY),
+                    ): _entity_sel("sensor"),
+                    vol.Optional(
+                        CONF_SOLCAST_TOMORROW,
+                        description=_opt_suggested(defaults, CONF_SOLCAST_TOMORROW),
+                    ): _entity_sel("sensor"),
+                    vol.Optional(
+                        CONF_SOLCAST_POLL_INTERVAL,
+                        default=defaults.get(CONF_SOLCAST_POLL_INTERVAL, SOLCAST_POLL_DISABLED),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                {
+                                    "value": SOLCAST_POLL_DISABLED,
+                                    "label": "Disabled (Use Solcast Auto-Update)",
+                                },
+                                {
+                                    "value": SOLCAST_POLL_30M,
+                                    "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
+                                },
+                                {
+                                    "value": SOLCAST_POLL_HOURLY_30,
+                                    "label": "Hourly at :30 (24 calls/day)",
+                                },
+                                {
+                                    "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
+                                    "label": "Hourly at :30 (Daylight Only)",
+                                },
+                                {
+                                    "value": SOLCAST_POLL_2H_DAYLIGHT,
+                                    "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
+                                },
+                                {
+                                    "value": SOLCAST_POLL_4H_DAYLIGHT,
+                                    "label": "Every 4 Hours at :30 (Daylight Only)",
+                                },
+                            ],
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
+            )
+        elif solar_backend == SOLAR_BACKEND_FORECAST_SOLAR:
+            fs_opts: list[dict[str, str]] = []
+            if hass is not None and hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_entries"):
+                try:
+                    for ent in hass.config_entries.async_entries("forecast_solar"):
+                        if getattr(ent, "disabled_by", None):
+                            continue
+                        fs_opts.append({"value": str(ent.entry_id), "label": str(getattr(ent, "title", None) or ent.entry_id)})
+                except Exception:  # noqa: BLE001
+                    pass
+            if fs_opts:
+                schema[
+                    vol.Optional(
+                        CONF_FORECAST_SOLAR_ENTRY_IDS,
+                        default=list(defaults.get(CONF_FORECAST_SOLAR_ENTRY_IDS) or []),
+                    )
+                ] = selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[
-                            {
-                                "value": SOLCAST_POLL_DISABLED,
-                                "label": "Disabled (Use Solcast Auto-Update)",
-                            },
-                            {
-                                "value": SOLCAST_POLL_30M,
-                                "label": "Every 30 Minutes (:00 / :30 — 48 calls/day)",
-                            },
-                            {
-                                "value": SOLCAST_POLL_HOURLY_30,
-                                "label": "Hourly at :30 (24 calls/day)",
-                            },
-                            {
-                                "value": SOLCAST_POLL_HOURLY_DAYLIGHT,
-                                "label": "Hourly at :30 (Daylight Only)",
-                            },
-                            {
-                                "value": SOLCAST_POLL_2H_DAYLIGHT,
-                                "label": "Every 2 Hours at :30 (Daylight Only — Free Tier Friendly)",
-                            },
-                            {
-                                "value": SOLCAST_POLL_4H_DAYLIGHT,
-                                "label": "Every 4 Hours at :30 (Daylight Only)",
-                            },
-                        ],
+                        options=fs_opts,
+                        multiple=True,
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
-                ),
-            }
-        )
-    elif solar_backend == SOLAR_BACKEND_FORECAST_SOLAR:
-        fs_opts: list[dict[str, str]] = []
-        if hass is not None and hasattr(hass, "config_entries") and hasattr(hass.config_entries, "async_entries"):
-            try:
-                for ent in hass.config_entries.async_entries("forecast_solar"):
-                    if getattr(ent, "disabled_by", None):
-                        continue
-                    fs_opts.append({"value": str(ent.entry_id), "label": str(getattr(ent, "title", None) or ent.entry_id)})
-            except Exception:  # noqa: BLE001
-                pass
-        if fs_opts:
-            schema[
-                vol.Optional(
-                    CONF_FORECAST_SOLAR_ENTRY_IDS,
-                    default=list(defaults.get(CONF_FORECAST_SOLAR_ENTRY_IDS) or []),
                 )
-            ] = selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=fs_opts,
-                    multiple=True,
-                    mode=selector.SelectSelectorMode.DROPDOWN,
-                )
+            schema.update(
+                {
+                    vol.Optional(
+                        CONF_SOLAR_FORECAST_ENTITIES,
+                        default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
+                    ): _entity_sel("sensor", multiple=True),
+                    vol.Optional(
+                        CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
+                        default=bool(defaults.get(CONF_FORECAST_SOLAR_SHIFT_BACK_1H, DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H)),
+                    ): selector.BooleanSelector(),
+                }
             )
-        schema.update(
-            {
+        else:
+            schema[
                 vol.Optional(
                     CONF_SOLAR_FORECAST_ENTITIES,
                     default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
-                ): _entity_sel("sensor", multiple=True),
-                vol.Optional(
-                    CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
-                    default=bool(defaults.get(CONF_FORECAST_SOLAR_SHIFT_BACK_1H, DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H)),
-                ): selector.BooleanSelector(),
-            }
-        )
-    else:
-        schema[
-            vol.Optional(
-                CONF_SOLAR_FORECAST_ENTITIES,
-                default=list(defaults.get(CONF_SOLAR_FORECAST_ENTITIES) or []),
-            )
-        ] = _entity_sel("sensor", multiple=True)
+                )
+            ] = _entity_sel("sensor", multiple=True)
+
 
     if is_offgrid:
         return vol.Schema(schema)
@@ -2289,13 +2295,18 @@ def _thermal_schema(
         )
     ] = _entity_sel("sensor", "power")
 
-    if hp_backend != HEATPUMP_BACKEND_MONITOR:
-        schema[
-            vol.Optional(
-                CONF_DIVERTER_BOOST_ENTITY,
-                description=_opt_suggested(defaults, CONF_DIVERTER_BOOST_ENTITY),
-            )
-        ] = _entity_sel(["button", "switch", "select", "script"])
+    schema[
+        vol.Optional(
+            CONF_DIVERTER_BOOST_ENTITY,
+            description=_opt_suggested(defaults, CONF_DIVERTER_BOOST_ENTITY),
+        )
+    ] = _entity_sel(["button", "switch", "select", "script"])
+    schema[
+        vol.Optional(
+            CONF_DIVERTER_STATUS_ENTITY,
+            description=_opt_suggested(defaults, CONF_DIVERTER_STATUS_ENTITY),
+        )
+    ] = _entity_sel("sensor")
 
     schema[
         vol.Optional(
@@ -2647,7 +2658,43 @@ def _ev_schema(
             }
         )
 
+    extra_list = defaults.get(CONF_EV_EXTRA_VEHICLES)
+    extra_count = len(extra_list) if isinstance(extra_list, list) else 0
+    schema[vol.Optional("add_another_ev", default=False)] = selector.BooleanSelector()
+    if is_options and extra_count > 0:
+        schema[vol.Optional("clear_extra_evs", default=False)] = selector.BooleanSelector()
+
     return vol.Schema(schema)
+
+
+def _ev_extra_schema(slot_num: int, hass: HomeAssistant | None = None) -> vol.Schema:
+    """Schema for adding an extra EV profile (EV3, EV4, ...)."""
+    return vol.Schema(
+        {
+            vol.Optional(CONF_VEHICLE_ADAPTER, default=VEHICLE_ADAPTER_GENERIC): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=get_vehicle_select_options(hass), mode=selector.SelectSelectorMode.DROPDOWN)
+            ),
+            vol.Optional(CONF_VEHICLE_NAME, default=f"Vehicle {slot_num}"): selector.TextSelector(),
+            vol.Optional(CONF_VEHICLE_CONTROL, default=EV_CONTROL_GRIDIQ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {"value": EV_CONTROL_GRIDIQ, "label": "GridIQ Smart Control (Solar + Off-Peak)"},
+                        {"value": EV_CONTROL_SUPPLIER_SMART, "label": "Supplier Smart Schedule (e.g. Octopus IOG)"},
+                    ],
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(CONF_VEHICLE_PLUGGED_ENTITY): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(CONF_VEHICLE_SOC_ENTITY): _entity_sel("sensor"),
+            vol.Optional(CONF_VEHICLE_TRACKER_ENTITY): _entity_sel(["device_tracker", "sensor", "binary_sensor"]),
+            vol.Optional(CONF_VEHICLE_WAKE_ENTITY): _entity_sel(["button", "switch"]),
+            vol.Optional(CONF_VEHICLE_REFRESH_ENTITY): _entity_sel(["button", "switch"]),
+            vol.Optional(CONF_VEHICLE_MAX_AMPS, default=32): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
+            ),
+            vol.Optional("add_another_ev", default=False): selector.BooleanSelector(),
+        }
+    )
 
 
 def _apply_vehicle_profile_to_slot(
@@ -3358,6 +3405,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             for amp_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
                 if clean.get(amp_key) is not None:
                     clean[amp_key] = int(clean[amp_key])
+            add_another = bool(clean.pop("add_another_ev", False))
             self._data.update(clean)
 
             if (
@@ -3391,7 +3439,47 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
 
+            if add_another:
+                return await self.async_step_ev_extra()
             return self._create_gridiq_entry()
+
+    async def async_step_ev_extra(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Optional extra EV vehicle profile (EV3, EV4, ...)."""
+        extras = list(self._data.get(CONF_EV_EXTRA_VEHICLES) or [])
+        slot_num = 3 + len(extras)
+        if user_input is not None:
+            add_more = bool(user_input.get("add_another_ev", False))
+            name = str(user_input.get(CONF_VEHICLE_NAME) or "").strip()
+            plug = user_input.get(CONF_VEHICLE_PLUGGED_ENTITY)
+            soc = user_input.get(CONF_VEHICLE_SOC_ENTITY)
+            trk = user_input.get(CONF_VEHICLE_TRACKER_ENTITY)
+            if any((name, plug, soc, trk)):
+                extras.append(
+                    {
+                        "id": f"ev{slot_num}",
+                        "adapter": user_input.get(CONF_VEHICLE_ADAPTER) or VEHICLE_ADAPTER_GENERIC,
+                        "name": name or f"Vehicle {slot_num}",
+                        "control": str(user_input.get(CONF_VEHICLE_CONTROL) or EV_CONTROL_GRIDIQ),
+                        "plugged_entity": plug,
+                        "soc_entity": soc,
+                        "tracker_entity": trk,
+                        "wake_entity": user_input.get(CONF_VEHICLE_WAKE_ENTITY),
+                        "refresh_entity": user_input.get(CONF_VEHICLE_REFRESH_ENTITY),
+                        "max_amps": int(user_input.get(CONF_VEHICLE_MAX_AMPS) or 32),
+                    }
+                )
+                self._data[CONF_EV_EXTRA_VEHICLES] = extras
+            if add_more:
+                return await self.async_step_ev_extra()
+            return self._create_gridiq_entry()
+
+        return self.async_show_form(
+            step_id="ev_extra",
+            data_schema=_ev_extra_schema(slot_num, hass=self.hass),
+            description_placeholders={"slot_num": str(slot_num)},
+        )
 
         if self._ev_detected_count == 0:
             default_charger = str(
@@ -3951,8 +4039,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     )
                 )
             visible_optional.extend(_MONITOR_READONLY_TELEMETRY_KEYS)
-            if prev_backend != HEATPUMP_BACKEND_MONITOR:
-                visible_optional.append(CONF_DIVERTER_BOOST_ENTITY)
+            visible_optional.extend((CONF_DIVERTER_BOOST_ENTITY, CONF_DIVERTER_STATUS_ENTITY))
 
             self._store_step(user_input, tuple(visible_optional))
 
@@ -4017,6 +4104,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             prev_ev2_make = _resolve_slot_vehicle_adapter_id(current, 2, self.hass)
             new_ev2_make = str(user_input.get(CONF_EV2_ADAPTER, prev_ev2_make))
             rediscover_ev = bool(user_input.get("rediscover_ev", False))
+            add_another_ev = bool(user_input.get("add_another_ev", False))
+            clear_extra_evs = bool(user_input.get("clear_extra_evs", False))
 
             visible_optional: list[str] = [
                 CONF_EV_POWER,
@@ -4114,7 +4203,52 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     ),
                 )
 
+            self._updated.pop("add_another_ev", None)
+            self._updated.pop("clear_extra_evs", None)
+            if clear_extra_evs:
+                self._updated[CONF_EV_EXTRA_VEHICLES] = []
+            if add_another_ev:
+                return await self.async_step_ev_extra()
             return await self.async_step_section_saved()
+
+    async def async_step_ev_extra(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add an extra EV vehicle profile (EV3, EV4, ...) via Options Flow."""
+        current = self._current_config()
+        extras = list(current.get(CONF_EV_EXTRA_VEHICLES) or [])
+        slot_num = 3 + len(extras)
+        if user_input is not None:
+            add_more = bool(user_input.get("add_another_ev", False))
+            name = str(user_input.get(CONF_VEHICLE_NAME) or "").strip()
+            plug = user_input.get(CONF_VEHICLE_PLUGGED_ENTITY)
+            soc = user_input.get(CONF_VEHICLE_SOC_ENTITY)
+            trk = user_input.get(CONF_VEHICLE_TRACKER_ENTITY)
+            if any((name, plug, soc, trk)):
+                extras.append(
+                    {
+                        "id": f"ev{slot_num}",
+                        "adapter": user_input.get(CONF_VEHICLE_ADAPTER) or VEHICLE_ADAPTER_GENERIC,
+                        "name": name or f"Vehicle {slot_num}",
+                        "control": str(user_input.get(CONF_VEHICLE_CONTROL) or EV_CONTROL_GRIDIQ),
+                        "plugged_entity": plug,
+                        "soc_entity": soc,
+                        "tracker_entity": trk,
+                        "wake_entity": user_input.get(CONF_VEHICLE_WAKE_ENTITY),
+                        "refresh_entity": user_input.get(CONF_VEHICLE_REFRESH_ENTITY),
+                        "max_amps": int(user_input.get(CONF_VEHICLE_MAX_AMPS) or 32),
+                    }
+                )
+                self._updated[CONF_EV_EXTRA_VEHICLES] = extras
+            if add_more:
+                return await self.async_step_ev_extra()
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="ev_extra",
+            data_schema=_ev_extra_schema(slot_num, hass=self.hass),
+            description_placeholders={"slot_num": str(slot_num)},
+        )
 
         return self.async_show_form(
             step_id="ev",

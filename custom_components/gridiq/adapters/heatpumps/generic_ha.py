@@ -12,6 +12,8 @@ from ...const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_POWER,
+    CONF_DIVERTER_STATUS_ENTITY,
+    CONF_HP_OPERATING_STATE,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
     CONF_HP_CLIMATE_ENTITY,
@@ -862,7 +864,7 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
             supports_dhw_boost=False,
             supports_dhw_setpoint_write=False,
             supports_cooling=is_cooling_configured(config, default=False),
-            supports_diverter_boost=False,
+            supports_diverter_boost=has_diverter_configured(config),
             supports_live_cop=has_live_cop_configured(config),
             is_advisory_only=True,
         )
@@ -889,8 +891,11 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
             CONF_HP_DIAG_WATER_PRESSURE,
             CONF_HP_DIAG_COMPRESSOR_HOURS,
             CONF_HP_DIAG_COMPRESSOR_STARTS,
+            CONF_HP_OPERATING_STATE,
             CONF_HP_COOLING_ENABLED,
             CONF_DIVERTER_POWER,
+            CONF_DIVERTER_BOOST_ENTITY,
+            CONF_DIVERTER_STATUS_ENTITY,
             CONF_ROOM_TEMP_SENSORS,
         )
 
@@ -906,7 +911,9 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
         config: dict[str, Any],
         intent: HeatPumpIntent,
     ) -> DispatchOutcome:
-        """Refuse all hardware writes cleanly in Autonomous / Monitor-Only mode."""
+        """Refuse all heat pump writes in Monitor-Only mode while allowing standalone decoupled diverter control."""
+        if intent.intent == HeatPumpIntentType.BOOST_DIVERTER:
+            return await self._async_boost_diverter(hass, config, intent)
         return DispatchOutcome(
             applied=False,
             reason_code="advisory_only",

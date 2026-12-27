@@ -34,6 +34,10 @@ const EV_WATCHED_KEYS = [
   'inverter_passthrough_amps',
   'ev1_target_soc',
   'ev2_target_soc',
+  'ev3_target_soc',
+  'ev4_target_soc',
+  'ev5_target_soc',
+  'ev6_target_soc',
   'battery_soc',
   'pv_power',
   'home_power',
@@ -172,6 +176,7 @@ export function registerEvCard(shared) {
       this._evAcc = { limits: false, actions: false };
       this._evViewMode = 'visual';
       this._evLayoutMode = 'auto';
+      this._kioskMode = false;
       this._cardWidthMode = 'compact';
       this._resizeObs = null;
     }
@@ -244,6 +249,14 @@ export function registerEvCard(shared) {
       this._wsLoaded = false;
       this._wsLoading = false;
       this._adapterEventsSig = '';
+      this._kioskMode = Boolean(config && config.kiosk_mode);
+      if (this._kioskMode) {
+        this._activeTab = 'live';
+        this._evViewMode = 'visual';
+      }
+      if (config && (config.visual_layout === 'auto' || config.visual_layout === 'boxed' || config.visual_layout === 'onhw')) {
+        this._evLayoutMode = config.visual_layout;
+      }
       this._lastWatchedSig = '';
       if (this._hass) {
         this._fetchIntegrationConfig();
@@ -572,12 +585,12 @@ export function registerEvCard(shared) {
     }
 
     _renderEvViewSubbar(statusPillHtml, displayLockBtnHtml = '') {
-      if (this._activeTab !== 'live') return '';
+      if (this._kioskMode || this._activeTab !== 'live') return '';
       const isVis = this._evViewMode === 'visual';
       const layLbl = this._evLayoutMode === 'boxed' ? '⊞ Boxed' : (this._evLayoutMode === 'onhw' ? '◎ On-HW' : '⊞ Auto');
       return `
         <div class="evis-subbar">
-          <div class="evis-subbar-left">${statusPillHtml}${displayLockBtnHtml}</div>
+          ${statusPillHtml}${displayLockBtnHtml}
           <div class="evis-subbar-right">
             ${isVis ? `<button type="button" class="evis-sub-btn" data-ev-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-Hardware">${layLbl}</button>` : ''}
             <div class="seg-group evis-sub-seg">
@@ -598,6 +611,7 @@ export function registerEvCard(shared) {
         statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
       } = ctx;
 
+      const hasSolar = !(this._wsMeta && this._wsMeta.features && this._wsMeta.features.solar_pv === false);
       const carProfile = this._resolveEvCarProfile(attrs, connected);
       const isSolarCharge = charging && (sessionSolarPct >= 50 || evMode === 'Solar Only');
       const isOnHw = this._isEvOnHwMode();
@@ -665,7 +679,7 @@ export function registerEvCard(shared) {
             <span class="evis-tag amber">£${sessionCost.toFixed(2)}</span>
           </div>
           <div class="evis-box-val">${sessionKwh.toFixed(1)} kWh</div>
-          <div class="evis-box-sub">Solar ${sessionSolarPct}% · Grid ${sessionGridPct}% · ${(this._num('active_import_rate', 0) * 100).toFixed(1)}p/kWh</div>
+          <div class="evis-box-sub">${hasSolar ? `Solar ${sessionSolarPct}% · Grid ${sessionGridPct}% · ` : 'Grid Charged · '}${(this._num('active_import_rate', 0) * 100).toFixed(1)}p/kWh</div>
         </div>`;
       const boxSchedule = `
         <div class="evis-box ac-purple" data-tab-jump="fleet">
@@ -674,7 +688,7 @@ export function registerEvCard(shared) {
             <span class="evis-tag purple">${escHtml(evMode)}</span>
           </div>
           <div class="evis-box-val ${fourthTileCls}">${escHtml(fourthTileVal)}</div>
-          <div class="evis-box-sub">${solarProf ? `Solar Beats Export (${expP.toFixed(1)}p ≤ ${offP.toFixed(1)}p)` : `Export Beats Solar (${expP.toFixed(1)}p > ${offP.toFixed(1)}p)`}</div>
+          <div class="evis-box-sub">${hasSolar ? (solarProf ? `Solar Beats Export (${expP.toFixed(1)}p ≤ ${offP.toFixed(1)}p)` : `Export Beats Solar (${expP.toFixed(1)}p > ${offP.toFixed(1)}p)`) : `Off-Peak Tariff ${offP.toFixed(1)}p/kWh`}</div>
         </div>`;
 
       return `
@@ -725,10 +739,10 @@ export function registerEvCard(shared) {
             <div class="brain-arrow">›</div>
           </div>
 
-          <div class="evis-controls-row">
+          ${this._kioskMode ? '' : `<div class="evis-controls-row">
             ${modeCardHtml}
             ${timelineHtml}
-          </div>
+          </div>`}
         </div>
       `;
     }
@@ -991,7 +1005,7 @@ export function registerEvCard(shared) {
       const fleetCardsHtml = vehicles.length
         ? `<div class="ev-fleet-grid">${vehicles.map((v) => {
             const isSupplier = v.control === 'supplier_smart' || v.control === 'octopus_iog';
-            const targetKey = v.id === 'ev2' ? 'ev2_target_soc' : 'ev1_target_soc';
+            const targetKey = (v.id && /^ev\d+$/i.test(String(v.id))) ? `${String(v.id).toLowerCase()}_target_soc` : 'ev1_target_soc';
             const targetSoc = Math.round(this._num(targetKey, Number(v.target_soc_pct || 80)));
             const soc = v.soc_pct != null ? Number(v.soc_pct) : null;
             const isActive = attrs.detected_vehicle_id === v.id;
@@ -1528,10 +1542,15 @@ export function registerEvCard(shared) {
           opacity: 0.85;
         }
         /* 3D Isometric EV Visual View (v0.8.0-beta.58) */
-        .evis-subbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
-        .evis-subbar-left, .evis-subbar-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
-        .evis-sub-btn { padding:5px 11px; border-radius:9px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; }
+        .evis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:-4px 0 10px; flex-wrap:wrap; }
+        .evis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
+        .evis-subbar .status-pill, .evis-subbar .disp-lock-pill { padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700; white-space:nowrap; }
+        .evis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }
         .evis-sub-btn:hover { background:var(--giq-surf-3); }
+        .evis-sub-seg { border-radius:999px; }
+        .evis-sub-seg .seg-btn { border-radius:999px; }
+        .card.evis-kiosk { padding:10px; }
+        .card.evis-kiosk .header, .card.evis-kiosk .evis-subbar, .card.evis-kiosk .brain-card { display:none !important; }
         .evis-root { display:flex; flex-direction:column; gap:10px; }
         .evis-strip { display:flex; flex-wrap:wrap; gap:8px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); font-size:12px; color:var(--giq-text-mid); }
         .evis-strip strong { color:var(--giq-ink); }
@@ -1585,7 +1604,7 @@ export function registerEvCard(shared) {
     }
 
     _ensureShell() {
-      const wantKey = `${this._config.title || 'GridIQ EV'}`;
+      const wantKey = `${this._config.title || 'GridIQ EV'}|${this._kioskMode ? 1 : 0}`;
       if (this._shellKey === wantKey && this.shadowRoot.getElementById('ev-body')) {
         this.shadowRoot.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
           btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
@@ -1595,7 +1614,7 @@ export function registerEvCard(shared) {
       this._shellKey = wantKey;
       this.shadowRoot.innerHTML = `
         <style>${this._sharedStyles()}${this._evStyles()}</style>
-        <div class="card">
+        <div class="card${this._kioskMode ? ' evis-kiosk' : ''}">
           <div class="header">
             <div class="brand">
               <div class="brand-badge brand-badge-ev">EV</div>

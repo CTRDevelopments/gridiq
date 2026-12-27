@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -29,6 +30,7 @@ from ...const import (
     CONF_HP_FLOW_RATE,
     CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HP_FLOW_TEMP,
+    CONF_HP_OPERATING_STATE,
     CONF_HP_RETURN_TEMP,
     CONF_HP_THERMAL_POWER,
     CONF_HP_WATER_HEATER_ENTITY,
@@ -136,10 +138,62 @@ def is_cooling_configured(config: dict[str, Any], default: bool = False) -> bool
     return default
 
 
+def _parse_operating_state_text(raw: str, elec_kw: float) -> HeatPumpOperatingMode | None:
+    """Map brand-agnostic & Vaillant eBUSd operating state strings (hwc, water, hc, defrost, cool) to canonical mode."""
+    low = str(raw or "").strip().lower()
+    if not low or low in ("unknown", "unavailable", "none", ""):
+        return None
+    if any(tok in low for tok in ("defrost", "deicing", "de-icing")):
+        return HeatPumpOperatingMode.DEFROST
+    if low in ("hwc", "water", "dhw", "hot_water", "hot water", "domestic_hot_water", "tank", "cylinder", "legionella") or any(
+        tok in low for tok in ("hot water", "hot_water", "hwc", "dhw", "legionella")
+    ):
+        return HeatPumpOperatingMode.DHW
+    if low in ("cool", "cooling") or "cool" in low:
+        return HeatPumpOperatingMode.COOLING if elec_kw >= 0.08 else HeatPumpOperatingMode.STANDBY
+    if low in ("hc", "heat", "heating", "space_heating", "space heating"):
+        return HeatPumpOperatingMode.HEATING if elec_kw >= 0.06 else HeatPumpOperatingMode.STANDBY
+    if low in ("off", "standby", "idle", "stop", "stopped"):
+        return HeatPumpOperatingMode.STANDBY if elec_kw < 0.12 else HeatPumpOperatingMode.HEATING
+    return None
+
+
+def _find_live_operating_state(hass: HomeAssistant, config: dict[str, Any]) -> str | None:
+    """Read configured CONF_HP_OPERATING_STATE or zero-config read-only eBUSd pumpstate/hcmode fallback."""
+    op_eid = str(config.get(CONF_HP_OPERATING_STATE) or "").strip()
+    if op_eid:
+        st = hass.states.get(op_eid)
+        if st is not None and str(st.state).strip().lower() not in ("unknown", "unavailable", "none", ""):
+            return str(st.state).strip()
+    best_prio = 99
+    best_val: str | None = None
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith("sensor.") or "ebusd" not in eid:
+            continue
+        raw = str(getattr(st, "state", "") or "").strip()
+        if not raw or raw.lower() in ("unknown", "unavailable", "none"):
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if "status01pumpstate" in compact and 1 < best_prio:
+            best_prio = 1
+            best_val = raw
+        elif "setmodehcmode" in compact and 2 < best_prio:
+            best_prio = 2
+            best_val = raw
+    return best_val
+
+
 def infer_operating_mode(
     hass: HomeAssistant, config: dict[str, Any], elec_kw: float
 ) -> tuple[HeatPumpOperatingMode, str]:
-    """Infer canonical heat pump operating mode from climate/water_heater state and power."""
+    """Infer canonical heat pump operating mode from operating-state sensor, water_heater, climate, and power."""
+    op_raw = _find_live_operating_state(hass, config)
+    if op_raw is not None:
+        parsed = _parse_operating_state_text(op_raw, elec_kw)
+        if parsed is not None:
+            return parsed, op_raw
+
     wh_eid = config.get(CONF_HP_WATER_HEATER_ENTITY)
     if wh_eid:
         wh_st = hass.states.get(str(wh_eid))

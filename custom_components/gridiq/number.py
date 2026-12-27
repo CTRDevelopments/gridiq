@@ -33,6 +33,7 @@ from .const import (
     DEFAULT_EV_MAX_AMPS,
     DEFAULT_EV_MIN_AMPS,
     DEFAULT_EV_SOLAR_BUFFER_SOC,
+    CONF_EV_EXTRA_VEHICLES,
     DEFAULT_EV_TARGET_SOC,
     DEFAULT_FLAT_EXPORT_GBP,
     DEFAULT_FLEX_EXPORT_BONUS_P,
@@ -656,7 +657,7 @@ def active_number_descriptions(
     coordinator: GridIQCoordinator,
 ) -> tuple[GridIQNumberDescription, ...]:
     """Return active number descriptions for the coordinator's current module configuration."""
-    return tuple(
+    base = [
         desc
         for desc in NUMBERS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
@@ -664,7 +665,34 @@ def active_number_descriptions(
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
-    )
+    ]
+    if coordinator.ev_enabled:
+        extra_raw = coordinator.config.get(CONF_EV_EXTRA_VEHICLES)
+        if isinstance(extra_raw, list):
+            for idx, item in enumerate(extra_raw, start=3):
+                if not isinstance(item, dict):
+                    continue
+                if not any(item.get(k) for k in ("name", "plugged_entity", "soc_entity", "tracker_entity")):
+                    continue
+                vid = str(item.get("id") or f"ev{idx}").strip().lower() or f"ev{idx}"
+                key = f"{vid}_target_soc"
+                base.append(
+                    GridIQNumberDescription(
+                        key=key,
+                        name=f"EV Vehicle {idx} Target SoC",
+                        icon="mdi:battery-charging-80",
+                        native_min_value=20.0,
+                        native_max_value=100.0,
+                        native_step=5.0,
+                        native_unit_of_measurement=PERCENTAGE,
+                        mode=NumberMode.SLIDER,
+                        control_key=key,
+                        default_value=DEFAULT_EV_TARGET_SOC,
+                        requires_ev=True,
+                        trigger_ev=True,
+                    )
+                )
+    return tuple(base)
 
 
 async def async_setup_entry(

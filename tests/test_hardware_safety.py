@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.58"
+    assert manifest["version"] == VERSION == "0.8.0-beta.59"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.58"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.59"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.58"
+    assert report.bundle_version == "0.8.0-beta.59"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.58"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.59"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.58"
+    assert wrapped_report.bundle_version == "0.8.0-beta.59"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.58"
+    assert sample_report.bundle_version == "0.8.0-beta.59"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16582,3 +16582,214 @@ def test_beta58_ev_3d_visual_models_no_dhw_thermal_assets_and_ledger_tooltip() -
 
     # 3. Energy card restores exact beta.40 legacy-day tooltip assertion
     assert "Pre-upgrade day(s) recorded before Basic Timer replay was added" in ge_txt
+
+
+# =============================================================================
+# BETA.59: LIVE DHW/HWC DETECTION, EDDI EXPORT GUARD, EV3+ FLEET, EV-ONLY & KIOSK CARDS
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta59_vaillant_dhw_hwc_detection_and_diverter_export_guard(
+    fake_hass: Any,
+) -> None:
+    """Verify live eBUSd hwc/water DHW detection, decoupled Monitor-Only diverter guard, manual boost preservation & PhaseAssist restore."""
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, InverterTelemetry
+    from custom_components.gridiq.adapters.heatpumps.generic_ha import MonitorHeatPumpAdapter
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import discover_vaillant_ebusd_readonly
+    from custom_components.gridiq.config_flow import _thermal_schema
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_DIVERTER_POWER,
+        CONF_DIVERTER_STATUS_ENTITY,
+        CONF_HEAT_PUMP_POWER,
+        CONF_HEATPUMP_BACKEND,
+        CONF_HP_OPERATING_STATE,
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_PHASE,
+        CONF_SMART_LOAD1_POWER_ENTITY,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_SWITCH,
+        HEATPUMP_BACKEND_MONITOR,
+        SMART_LOAD_ROLE_SHED,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_evaluate_diverter_export_guard
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import async_evaluate_smart_loads
+
+    fake_hass.states.set("sensor.ebusd_hmux0_currentconsumedpower", "1.21", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.ebusd_hmux0_status01_pumpstate", "hwc")
+    disc = discover_vaillant_ebusd_readonly(fake_hass)
+    assert disc.get(CONF_HP_OPERATING_STATE) == "sensor.ebusd_hmux0_status01_pumpstate"
+
+    mon = MonitorHeatPumpAdapter()
+    tel_zero = mon.read_telemetry(fake_hass, {CONF_HEAT_PUMP_POWER: "sensor.ebusd_hmux0_currentconsumedpower"})
+    assert tel_zero.operating_mode == HeatPumpOperatingMode.DHW
+    assert tel_zero.raw_status == "hwc"
+
+    fake_hass.states.set("sensor.generic_hp_mode", "water")
+    tel_exp = mon.read_telemetry(
+        fake_hass,
+        {
+            CONF_HEAT_PUMP_POWER: "sensor.ebusd_hmux0_currentconsumedpower",
+            CONF_HP_OPERATING_STATE: "sensor.generic_hp_mode",
+        },
+    )
+    assert tel_exp.operating_mode == HeatPumpOperatingMode.DHW
+
+    mon_sc = _thermal_schema({CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR}, is_options=False)
+    mon_keys = {getattr(k, "schema", k) for k in mon_sc.schema}
+    assert CONF_DIVERTER_BOOST_ENTITY in mon_keys
+    assert CONF_DIVERTER_STATUS_ENTITY in mon_keys
+    assert CONF_HP_OPERATING_STATE in mon_keys
+
+    eddi_mode = "select.myenergi_eddi_123_operating_mode"
+    eddi_pwr = "sensor.myenergi_eddi_123_power_ct_internal_load"
+    eddi_status = "sensor.myenergi_eddi_123_status"
+    fake_hass.states.set(eddi_mode, "Normal", {"options": ["Stopped", "Normal"]})
+    fake_hass.states.set(eddi_pwr, "2100", {"unit_of_measurement": "W"})
+    fake_hass.states.set(eddi_status, "Diverting")
+
+    def _on_call(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "select" and service == "select_option":
+            fake_hass.states.set(data["entity_id"], data["option"], {"options": ["Stopped", "Normal"]})
+
+    fake_hass.services.on_call = _on_call
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_DIVERTER_BOOST_ENTITY: eddi_mode,
+            CONF_DIVERTER_POWER: eddi_pwr,
+            CONF_DIVERTER_STATUS_ENTITY: eddi_status,
+            CONF_SMART_LOAD1_NAME: "Eddi",
+            CONF_SMART_LOAD1_SWITCH: eddi_mode,
+            CONF_SMART_LOAD1_POWER_ENTITY: eddi_pwr,
+            CONF_SMART_LOAD1_POWER_KW: 3.0,
+            CONF_SMART_LOAD1_PHASE: "L1",
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_SHED,
+        },
+    )
+    coord.controls["diverter_export_guard"] = True
+
+    res_stop = await async_evaluate_diverter_export_guard(
+        coord, export_rate_p=15.0, offpeak_buy_rate_p=7.0, force_export_active=True
+    )
+    assert res_stop["action"] == "stopped"
+    assert fake_hass.states.get(eddi_mode).state == "Stopped"
+
+    fake_hass.states.set(eddi_mode, "Normal", {"options": ["Stopped", "Normal"]})
+    fake_hass.states.set(eddi_status, "Boosting")
+    res_boost = await async_evaluate_diverter_export_guard(
+        coord, export_rate_p=15.0, offpeak_buy_rate_p=7.0, force_export_active=True
+    )
+    assert res_boost["action"] == "manual_boost_preserved"
+    assert fake_hass.states.get(eddi_mode).state == "Normal"
+
+    fake_hass.states.set(eddi_status, "Diverting")
+    pa_over = PhaseAssistState(enabled=True, fuse_soft_phase_kw=14.0, grid_phases_kw={"L1": 16.5}, load_phases_kw={"L1": 16.5})
+    await async_evaluate_smart_loads(coord, InverterTelemetry(battery_soc_pct=60.0), pa_over, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=15.0, mono_now=1000.0)
+    assert fake_hass.states.get(eddi_mode).state == "Stopped"
+    coord.data["dhw_result_attrs"]["diverter_export_guard_active"] = True
+    pa_clear = PhaseAssistState(enabled=True, fuse_soft_phase_kw=14.0, grid_phases_kw={"L1": 5.0}, load_phases_kw={"L1": 5.0})
+    await async_evaluate_smart_loads(coord, InverterTelemetry(battery_soc_pct=60.0), pa_clear, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=15.0, mono_now=1080.0)
+    assert fake_hass.states.get(eddi_mode).state == "Stopped"
+
+
+@pytest.mark.asyncio
+async def test_beta59_expandable_ev3_fleet_ev_only_setup_and_kiosk_frontend(
+    fake_hass: Any,
+) -> None:
+    """Verify EV3+ expandable fleet, EV-Only modular setup without solar/HP, unified headers, plain-English ledger & all 7 Kiosk cards."""
+    from custom_components.gridiq.adapters.vehicles.base_vehicle import CONF_VEHICLE_ID
+    from custom_components.gridiq.config_flow import GridIQConfigFlow, _tariffs_schema
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_EV1_NAME,
+        CONF_EV2_NAME,
+        CONF_EV_EXTRA_VEHICLES,
+        CONF_INVERTER_BACKEND,
+        CONF_PHASE_MODE,
+        CONF_SOLAR_FORECAST_BACKEND,
+        INVERTER_BACKEND_GENERIC,
+        PHASE_SINGLE,
+    )
+    from custom_components.gridiq.engines.ev_engine import _build_vehicle_slot_configs
+    from custom_components.gridiq.number import active_number_descriptions
+    from custom_components.gridiq.select import _build_ev_vehicle_options
+
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    res_ev_only = await flow.async_step_user(
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: False,
+            CONF_ENABLE_EV: True,
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_PHASE_MODE: PHASE_SINGLE,
+        }
+    )
+    assert res_ev_only["step_id"] == "tariffs"
+    no_solar_keys = {getattr(k, "schema", k) for k in _tariffs_schema({CONF_ENABLE_SOLAR_PV: False}).schema}
+    assert CONF_SOLAR_FORECAST_BACKEND not in no_solar_keys
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: False,
+            CONF_ENABLE_EV: True,
+            CONF_EV1_NAME: "Porsche Taycan",
+            CONF_EV2_NAME: "Tesla Model 3",
+            CONF_EV_EXTRA_VEHICLES: [
+                {"id": "ev3", "name": "MINI Cooper Electric", "max_amps": 16},
+                {"id": "ev4", "name": "Audi Q4 e-tron", "max_amps": 32},
+            ],
+        },
+    )
+    slots = _build_vehicle_slot_configs(coord)
+    assert [s[CONF_VEHICLE_ID] for s in slots] == ["ev1", "ev2", "ev3", "ev4"]
+    ov_opts = _build_ev_vehicle_options(coord)
+    assert "MINI Cooper Electric" in ov_opts and "Audi Q4 e-tron" in ov_opts
+    num_keys = {d.key for d in active_number_descriptions(coord)}
+    assert "ev3_target_soc" in num_keys and "ev4_target_soc" in num_keys
+
+    front_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "frontend"
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    gc_txt = (front_dir / "gridiq-card.js").read_text(encoding="utf-8")
+    gk_txt = (front_dir / "gridiq-kiosk-card.js").read_text(encoding="utf-8")
+
+    assert "Comparison costs are calculated using your actual metered home usage" in ge_txt
+    assert "hindsight counterfactual simulations" not in ge_txt
+    assert "cleanModeLabel" in ge_txt
+
+    assert gt_txt.count("btn_predict_hp") == 1
+    assert gt_txt.count("btn_optimize_dhw") == 1
+    assert "tcal-kind-pill learned" in gt_txt and "tcal-kind-pill measured" in gt_txt
+    assert "diverter_export_guard" in gt_txt
+    assert "live.opMode === 'dhw' ? 'Hot Water'" in gt_txt
+    assert "tvis-kiosk" in gt_txt
+
+    assert "evis-kiosk" in ev_txt
+    assert "ev3_target_soc" in ev_txt
+
+    for ktype in (
+        "gridiq-kiosk-card",
+        "gridiq-kiosk-energy-card",
+        "gridiq-kiosk-thermal-card",
+        "gridiq-kiosk-ev-card",
+        "gridiq-kiosk-energy-ev-card",
+        "gridiq-kiosk-energy-thermal-card",
+        "gridiq-kiosk-thermal-ev-card",
+        "gridiq-kiosk-all-card",
+    ):
+        assert ktype in gc_txt, f"Missing {ktype} in gridiq-card.js"
+        assert ktype in gk_txt, f"Missing {ktype} in gridiq-kiosk-card.js"

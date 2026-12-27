@@ -24,6 +24,7 @@ from ..const import (
     CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_EXPORT_RATE_SENSOR,
     CONF_BATTERY_SOC,
+    CONF_DIVERTER_BOOST_ENTITY,
     CONF_EV_POWER,
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
@@ -1809,6 +1810,24 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             expected_solar_surplus_kw=_exp_surplus_kw,
             shadow_active=bool(shadow_info["active"]),
             dispatcher_enabled=bool(controls.get("dispatcher_enable", True)),
+        )
+    if coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY):
+        from .dhw_engine import async_evaluate_diverter_export_guard
+        _off_p_div = float(controls.get("offpeak_buy_price", 0.066))
+        if _off_p_div <= 1.0:
+            _off_p_div *= 100.0
+        _force_exp_div = bool(
+            str((coordinator.data.get("dispatcher_attrs") or {}).get("mode", "")).lower() in ("force_export", "export")
+            or float(inv_tel.grid_power_kw or 0.0) <= -0.15
+        )
+        await async_evaluate_diverter_export_guard(
+            coordinator,
+            export_rate_p=_live_exp_p,
+            offpeak_buy_rate_p=_off_p_div,
+            grid_power_kw=float(inv_tel.grid_power_kw or 0.0),
+            force_export_active=_force_exp_div,
+            pv_curtailment_active=bool(pv_curtail_info["active"]),
+            shadow_active=bool(shadow_info["active"]),
         )
     pa_state.islanded_ev_interlock_active = bool(getattr(coordinator, "_islanded_ev_reconnect_requested", False))
     coordinator.data["phase_assist_status"] = pa_state.status
