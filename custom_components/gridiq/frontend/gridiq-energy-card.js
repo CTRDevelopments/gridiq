@@ -7974,7 +7974,7 @@ export function registerEnergyCard(shared) {
           <div class="lg-card" data-tip="Verified 30-day extra savings added by GridIQ over a Basic Off-Peak Timer on your tariff.">
             <div class="lg-card-lbl">30D GRIDIQ GAIN (VS BASIC TIMER)</div>
             <div class="lg-card-val ${timer30Val < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(timer30Val)}</div>
-            <div class="lg-card-sub">Avg ${this._fmtSignedGbp(avgDailySaving)}/day · ${avg30Txt}${legacyTimerDays > 0 ? ` · *${legacyTimerDays}d legacy` : ''}</div>
+            <div class="lg-card-sub">Avg ${this._fmtSignedGbp(avgDailySaving)}/day · ${avg30Txt}${legacyTimerDays > 0 ? ` · <span style="color:var(--giq-amber-txt);" title="Pre-upgrade day(s) recorded before Basic Timer replay was added (compared vs Solar Self-Use fallback)">*${legacyTimerDays}d legacy</span>` : ''}</div>
           </div>
           <div class="lg-card" data-tip="Yesterday's net system energy bill (SoC-adjusted vs cash) and daily opportunity score.">
             <div class="lg-card-lbl">Yesterday system · Adjusted</div>

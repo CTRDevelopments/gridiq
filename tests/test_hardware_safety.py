@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.57"
+    assert manifest["version"] == VERSION == "0.8.0-beta.58"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.57"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.58"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.57"
+    assert report.bundle_version == "0.8.0-beta.58"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.57"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.58"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.57"
+    assert wrapped_report.bundle_version == "0.8.0-beta.58"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.57"
+    assert sample_report.bundle_version == "0.8.0-beta.58"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16527,3 +16527,58 @@ def test_beta57_four_tab_thermal_predbat_ledger_and_brand_agnostic_telemetry(fak
         "data-live-status-pill",
     ):
         assert tok in ge_txt, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+# =============================================================================
+# BETA.58: 3D EV CARD WITH SWAPPABLE MODELS, CLEAN NO-DHW THERMAL ASSETS & LEDGER TOOLTIP FIX
+# =============================================================================
+
+
+def test_beta58_ev_3d_visual_models_no_dhw_thermal_assets_and_ledger_tooltip() -> None:
+    """Verify 3D EV assets & dynamic port routing, clean No-DHW thermal layers, and restored beta.40 ledger tooltip."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    assets_dir = cc_dir / "frontend" / "assets"
+    ev_txt = (cc_dir / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    # 1. All 5 EV 3D WebP layers exist and are valid non-empty WebP assets
+    for fn in (
+        "ev-base.webp",
+        "ev-car-default.webp",
+        "ev-car-taycan.webp",
+        "ev-car-model3.webp",
+        "ev-car-mini.webp",
+        "thermal-base.webp",
+        "thermal-dhw.webp",
+    ):
+        p = assets_dir / fn
+        assert p.is_file() and p.stat().st_size > 4000, f"Missing or tiny asset: {fn}"
+        hdr = p.read_bytes()[:12]
+        assert hdr[:4] == b"RIFF" and hdr[8:12] == b"WEBP", f"Not valid WebP: {fn}"
+
+    # 2. EV card wires 3D Visual/Classic view, model resolver, per-port SVG paths & preserves existing controls
+    for tok in (
+        "EV_ASSET_URLS",
+        "EV_CAR_PROFILES",
+        "ev-base.webp",
+        "ev-car-default.webp",
+        "ev-car-taycan.webp",
+        "ev-car-model3.webp",
+        "ev-car-mini.webp",
+        "_resolveEvCarProfile",
+        "_renderEvViewSubbar",
+        "_renderVisualLiveTab",
+        'data-ev-view-set="visual"',
+        'data-ev-view-set="classic"',
+        "data-ev-layout-cycle",
+        "evis-svg-back",
+        "evis-svg-front",
+        "evis-cable-flow",
+        'data-ev-acc="limits"',
+        'data-ev-acc="actions"',
+    ):
+        assert tok in ev_txt, f"Missing {tok!r} in gridiq-ev-card.js"
+    assert "background:rgba(0,0,0,0.16)" not in ev_txt
+
+    # 3. Energy card restores exact beta.40 legacy-day tooltip assertion
+    assert "Pre-upgrade day(s) recorded before Basic Timer replay was added" in ge_txt

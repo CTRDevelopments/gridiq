@@ -108,12 +108,99 @@ function fmtHhmm(isoStr) {
 export function registerEvCard(shared) {
   const { GRIDIQ_DEFAULTS, GridIQBaseElement } = shared;
 
+  const _evUrl = (() => {
+    try { return new URL(import.meta.url); } catch (_) { return null; }
+  })();
+  const _evBase = _evUrl ? (_evUrl.pathname.replace(/[^/]+$/, '') + 'assets/') : '/gridiq/assets/';
+  const _evQs = _evUrl ? (_evUrl.search || '') : '';
+
+  const EV_ASSET_URLS = {
+    base: `${_evBase}ev-base.webp${_evQs}`,
+    default: `${_evBase}ev-car-default.webp${_evQs}`,
+    taycan: `${_evBase}ev-car-taycan.webp${_evQs}`,
+    model3: `${_evBase}ev-car-model3.webp${_evQs}`,
+    mini: `${_evBase}ev-car-mini.webp${_evQs}`,
+  };
+
+  // Per-model 960x720 isometric port & cable geometry (wallbox socket at 674, 348)
+  const EV_CAR_PROFILES = {
+    default: {
+      key: 'default',
+      label: 'Standard EV',
+      asset: EV_ASSET_URLS.default,
+      backPath: '',
+      frontPath: 'M 674 348 C 658 398, 634 436, 598 434 C 570 432, 548 392, 526 368',
+      portX: 526,
+      portY: 368,
+    },
+    taycan: {
+      key: 'taycan',
+      label: 'Porsche Taycan',
+      asset: EV_ASSET_URLS.taycan,
+      backPath: '',
+      frontPath: 'M 674 348 C 658 398, 634 436, 600 434 C 572 432, 552 394, 528 372',
+      portX: 528,
+      portY: 372,
+    },
+    model3: {
+      key: 'model3',
+      label: 'Tesla Model 3',
+      asset: EV_ASSET_URLS.model3,
+      // Routes cleanly from wallbox down & behind the car along the wall, emerging at the rear-left taillight port
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 418 352, 208 418',
+      frontPath: 'M 210 418 C 176 428, 152 404, 164 376 C 172 358, 184 354, 195 353',
+      portX: 195,
+      portY: 353,
+    },
+    mini: {
+      key: 'mini',
+      label: 'MINI Cooper Electric',
+      asset: EV_ASSET_URLS.mini,
+      // Routes from wallbox neatly along the wall to the MINI's rear-right quarter panel charge port
+      backPath: 'M 674 348 C 656 398, 634 430, 596 418 C 540 400, 474 348, 426 326',
+      frontPath: 'M 674 348 C 662 384, 648 416, 622 424',
+      portX: 426,
+      portY: 326,
+    },
+  };
+
   class GridIQEvCard extends GridIQBaseElement {
     constructor() {
       super();
       this._adapterScope = 'ev';
       this._activeTab = 'live';
       this._evAcc = { limits: false, actions: false };
+      this._evViewMode = 'visual';
+      this._evLayoutMode = 'auto';
+      this._cardWidthMode = 'compact';
+      this._resizeObs = null;
+    }
+
+    connectedCallback() {
+      if (super.connectedCallback) super.connectedCallback();
+      const savedView = this._readStoragePref ? this._readStoragePref('gridiq_ev_view_mode', 'visual') : 'visual';
+      if (savedView === 'visual' || savedView === 'classic') this._evViewMode = savedView;
+      const savedLay = this._readStoragePref ? this._readStoragePref('gridiq_ev_visual_layout', 'auto') : 'auto';
+      if (savedLay === 'auto' || savedLay === 'boxed' || savedLay === 'onhw') this._evLayoutMode = savedLay;
+      if (!this._resizeObs && typeof ResizeObserver !== 'undefined') {
+        this._resizeObs = new ResizeObserver((entries) => {
+          const w = entries && entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 600;
+          const nextMode = w < 860 ? 'compact' : 'wide';
+          if (nextMode !== this._cardWidthMode) {
+            this._cardWidthMode = nextMode;
+            if (this._activeTab === 'live' && this._evViewMode === 'visual') this._render();
+          }
+        });
+        this._resizeObs.observe(this);
+      }
+    }
+
+    disconnectedCallback() {
+      if (this._resizeObs) {
+        this._resizeObs.disconnect();
+        this._resizeObs = null;
+      }
+      if (super.disconnectedCallback) super.disconnectedCallback();
     }
 
     static getStubConfig() {
@@ -161,7 +248,7 @@ export function registerEvCard(shared) {
       }
       const acSig = this._getAdapterHealthSig('ev_status_sensor');
       const accSig = `${this._evAcc.limits ? 1 : 0}${this._evAcc.actions ? 1 : 0}`;
-      const sig = `${this._activeTab}|acc:${accSig}|ac:${acSig}|${this._computeWatchedSignature(EV_WATCHED_KEYS)}`;
+      const sig = `${this._activeTab}|v:${this._evViewMode}|l:${this._evLayoutMode}|w:${this._cardWidthMode}|acc:${accSig}|ac:${acSig}|${this._computeWatchedSignature(EV_WATCHED_KEYS)}`;
       if (sig === this._lastWatchedSig && this._shellKey) return;
       this._lastWatchedSig = sig;
       this._render();
@@ -437,6 +524,200 @@ export function registerEvCard(shared) {
       return { paArmed, paLimitKw, throttled, shortPill, detail };
     }
 
+    _isEvOnHwMode() {
+      return this._evLayoutMode === 'onhw' || (this._evLayoutMode === 'auto' && this._cardWidthMode === 'wide');
+    }
+
+    _resolveEvCarProfile(attrs, connected) {
+      if (!connected) return null;
+      const vehName = String(attrs.detected_vehicle_name || this._str('ev_detected_vehicle', '') || '').toLowerCase();
+      const overrideVal = String(this._str('ev_vehicle_override', '') || '').toLowerCase();
+      const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
+      const detectedId = attrs.detected_vehicle_id;
+      const matchedVeh = vehicles.find((v) => v && (
+        (detectedId && v.id === detectedId) ||
+        (vehName && String(v.name || '').toLowerCase() === vehName)
+      )) || null;
+      const adapterId = String((matchedVeh && matchedVeh.adapter_id) || '').toLowerCase();
+
+      const probe = `${vehName} ${overrideVal !== 'auto-detect' ? overrideVal : ''}`.trim();
+      if (probe.includes('guest') || probe.includes('unknown')) {
+        return EV_CAR_PROFILES.default;
+      }
+      if (probe.includes('taycan') || probe.includes('porsche') || adapterId === 'porsche') {
+        return EV_CAR_PROFILES.taycan;
+      }
+      if (probe.includes('model 3') || probe.includes('model3') || probe.includes('tesla') || adapterId === 'tesla') {
+        return EV_CAR_PROFILES.model3;
+      }
+      if (probe.includes('mini') || probe.includes('cooper') || (adapterId === 'mini_bmw' && !probe.includes('bmw'))) {
+        return EV_CAR_PROFILES.mini;
+      }
+      return EV_CAR_PROFILES.default;
+    }
+
+    _renderEvViewSubbar(statusPillHtml, displayLockBtnHtml = '') {
+      if (this._activeTab !== 'live') return '';
+      const isVis = this._evViewMode === 'visual';
+      const layLbl = this._evLayoutMode === 'boxed' ? '⊞ Boxed' : (this._evLayoutMode === 'onhw' ? '◎ On-HW' : '⊞ Auto');
+      return `
+        <div class="evis-subbar">
+          <div class="evis-subbar-left">${statusPillHtml}${displayLockBtnHtml}</div>
+          <div class="evis-subbar-right">
+            ${isVis ? `<button type="button" class="evis-sub-btn" data-ev-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-Hardware">${layLbl}</button>` : ''}
+            <div class="seg-group evis-sub-seg">
+              <button type="button" class="seg-btn ${isVis ? 'active' : ''}" data-ev-view-set="visual">Visual</button>
+              <button type="button" class="seg-btn ${!isVis ? 'active' : ''}" data-ev-view-set="classic">Classic</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    _renderVisualLiveTab(ctx) {
+      const {
+        attrs, evAutoOn, isAdvisory, evPowerKw, evPhases, wiringLbl, statusStr,
+        connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, targetSoc,
+        targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionGridPct,
+        sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, solarProf, expP, offP,
+        statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
+      } = ctx;
+
+      const carProfile = this._resolveEvCarProfile(attrs, connected);
+      const isSolarCharge = charging && (sessionSolarPct >= 50 || evMode === 'Solar Only');
+      const isOnHw = this._isEvOnHwMode();
+      const isStackedBoxed = !isOnHw && this._cardWidthMode === 'compact';
+      const modeCls = isOnHw ? 'evis-mode-onhw' : (isStackedBoxed ? 'evis-mode-stacked' : 'evis-mode-boxed');
+
+      const cableColor = !connected
+        ? '#38bdf8'
+        : (charging ? (isSolarCharge ? '#22c55e' : '#38bdf8') : '#f59e0b');
+      const flowDur = !charging ? '0s' : (evPowerKw >= 10 ? '0.75s' : (evPowerKw >= 4 ? '1.15s' : '1.75s'));
+      const ledColor = !evAutoOn ? '#ef4444' : (charging ? cableColor : (connected ? '#f59e0b' : '#38bdf8'));
+
+      const behindCableSvg = (connected && carProfile && carProfile.backPath) ? `
+        <svg class="evis-svg evis-svg-back" viewBox="0 0 960 720" aria-hidden="true">
+          <path d="${carProfile.backPath}" fill="none" stroke="#0b1220" stroke-width="6.5" stroke-linecap="round" />
+          <path d="${carProfile.backPath}" fill="none" stroke="${cableColor}" stroke-width="2.4" stroke-linecap="round" opacity="${charging ? '0.45' : '0.28'}" />
+          ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${flowDur};" d="${carProfile.backPath}" fill="none" stroke="${cableColor}" stroke-width="2.8" stroke-dasharray="10 14" stroke-linecap="round" />` : ''}
+        </svg>
+      ` : '';
+
+      const frontCableSvg = `
+        <svg class="evis-svg evis-svg-front" viewBox="0 0 960 720" aria-hidden="true">
+          <defs>
+            <filter id="evisGlow"><feGaussianBlur stdDeviation="3.2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          <ellipse class="evis-wb-led ${charging ? 'pulse' : ''}" cx="678" cy="309" rx="7.5" ry="11" transform="rotate(-14 678 309)" fill="none" stroke="${ledColor}" stroke-width="2.2" filter="url(#evisGlow)" opacity="${connected ? '0.92' : '0.45'}" />
+          ${connected && carProfile ? `
+            <path d="${carProfile.frontPath}" fill="none" stroke="#0b1220" stroke-width="6.5" stroke-linecap="round" />
+            <path d="${carProfile.frontPath}" fill="none" stroke="${cableColor}" stroke-width="2.8" stroke-linecap="round" opacity="${charging ? '0.50' : '0.30'}" filter="url(#evisGlow)" />
+            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${flowDur};" d="${carProfile.frontPath}" fill="none" stroke="${cableColor}" stroke-width="2.8" stroke-dasharray="10 14" stroke-linecap="round" />` : ''}
+            <circle cx="674" cy="348" r="4.8" fill="#1e293b" stroke="${cableColor}" stroke-width="2" filter="url(#evisGlow)" />
+            <circle cx="${carProfile.portX}" cy="${carProfile.portY}" r="5.2" fill="${cableColor}" stroke="#ffffff" stroke-width="1.5" filter="url(#evisGlow)" opacity="${charging ? '0.95' : '0.78'}" />
+          ` : ''}
+        </svg>
+      `;
+
+      const socDisplay = vehSoc !== null
+        ? `${vehSoc.toFixed(0)}% <span class="evis-sub-inline">/ ${targetSoc.toFixed(0)}%</span>`
+        : (connected ? (charging ? `${evPowerKw.toFixed(2)} kW` : 'Connected') : 'Empty Bay');
+      const ampStr = actualLimitA !== null ? `${actualLimitA.toFixed(0)}A` : (targetAmps > 0 ? `${targetAmps}A` : '—');
+      const modelSub = carProfile ? carProfile.label : 'Unplugged · Ready';
+
+      const boxVehicle = `
+        <div class="evis-box ac-cyan" data-tab-jump="fleet">
+          <div class="evis-box-top">
+            <span class="evis-box-title">${escHtml(connected ? vehName : 'No Vehicle Connected')}</span>
+            ${ownerBadge}
+          </div>
+          <div class="evis-box-val">${socDisplay}</div>
+          <div class="evis-box-sub">${escHtml(modelSub)}${inferredBadge ? ' · Inferred' : ''}${vehSoc !== null ? ` · Target ${targetSoc.toFixed(0)}%` : ''}</div>
+        </div>`;
+      const boxCharger = `
+        <div class="evis-box ac-green">
+          <div class="evis-box-top">
+            <span class="evis-box-title">Wallbox Charger</span>
+            <span class="evis-tag ${charging ? (isSolarCharge ? 'green' : 'cyan') : (connected ? 'amber' : '')}">${charging ? (isSolarCharge ? 'Solar' : 'Charging') : (connected ? 'Waiting' : 'Ready')}</span>
+          </div>
+          <div class="evis-box-val">${evPowerKw.toFixed(2)} kW</div>
+          <div class="evis-box-sub">Limit <strong>${ampStr}</strong> · ${evPhases}P · ${escHtml(wiringLbl)}${attrs.throttled_by_phase_guard ? ' · <strong class="amber">Throttled</strong>' : ''}</div>
+        </div>`;
+      const boxSession = `
+        <div class="evis-box ac-amber">
+          <div class="evis-box-top">
+            <span class="evis-box-title">Session Energy &amp; Cost</span>
+            <span class="evis-tag amber">£${sessionCost.toFixed(2)}</span>
+          </div>
+          <div class="evis-box-val">${sessionKwh.toFixed(1)} kWh</div>
+          <div class="evis-box-sub">Solar ${sessionSolarPct}% · Grid ${sessionGridPct}% · ${(this._num('active_import_rate', 0) * 100).toFixed(1)}p/kWh</div>
+        </div>`;
+      const boxSchedule = `
+        <div class="evis-box ac-purple" data-tab-jump="fleet">
+          <div class="evis-box-top">
+            <span class="evis-box-title">${escHtml(fourthTileLabel)}</span>
+            <span class="evis-tag purple">${escHtml(evMode)}</span>
+          </div>
+          <div class="evis-box-val ${fourthTileCls}">${escHtml(fourthTileVal)}</div>
+          <div class="evis-box-sub">${solarProf ? `Solar Beats Export (${expP.toFixed(1)}p ≤ ${offP.toFixed(1)}p)` : `Export Beats Solar (${expP.toFixed(1)}p > ${offP.toFixed(1)}p)`}</div>
+        </div>`;
+
+      return `
+        ${this._renderEvViewSubbar(statusPillHtml, displayLockBtnHtml)}
+        <div class="evis-root ${modeCls}">
+          <div class="evis-strip">
+            <div class="evis-strip-item"><span class="evis-dot" style="background:${ledColor}"></span>Vehicle: <strong>${escHtml(connected ? vehName : 'Disconnected')}</strong></div>
+            ${vehSoc !== null ? `<div class="evis-strip-item"><span class="evis-dot" style="background:#38bdf8"></span>SoC: <strong>${vehSoc.toFixed(0)}% / ${targetSoc.toFixed(0)}%</strong></div>` : ''}
+            <div class="evis-strip-item"><span class="evis-dot" style="background:${charging ? '#22c55e' : '#f59e0b'}"></span>Power: <strong>${evPowerKw.toFixed(2)} kW</strong> (${ampStr} · ${evPhases}P)</div>
+            <div class="evis-strip-item"><span class="evis-dot" style="background:#a855f7"></span>Mode: <strong>${escHtml(evMode)}</strong></div>
+          </div>
+
+          <div class="evis-grid">
+            <div class="evis-col evis-col-left">${boxVehicle}${boxCharger}</div>
+
+            <div class="evis-stage">
+              <div class="evis-stage-inner">
+                <img class="evis-img-layer" src="${escHtml(EV_ASSET_URLS.base)}" alt="GridIQ 3D EV Charging Bay" decoding="async" />
+                ${behindCableSvg}
+                ${carProfile ? `<img class="evis-img-layer evis-car-layer" data-ev-model="${escHtml(carProfile.key)}" src="${escHtml(carProfile.asset)}" alt="${escHtml(carProfile.label)}" decoding="async" />` : ''}
+                ${frontCableSvg}
+                <div class="evis-onhw-hud">
+                  <div class="evis-node evis-node-car" data-tab-jump="fleet">
+                    <span class="evis-hn-lbl">${escHtml(connected ? vehName : 'Bay Empty')}</span>
+                    <strong>${vehSoc !== null ? `${vehSoc.toFixed(0)}%` : (connected ? 'Plugged In' : 'Ready')}</strong>
+                    <small>${escHtml(carProfile ? carProfile.label : 'Unplugged')}</small>
+                  </div>
+                  <div class="evis-node evis-node-wb">
+                    <span class="evis-hn-lbl">Wallbox · ${evPhases}P</span>
+                    <strong>${evPowerKw.toFixed(2)} kW</strong>
+                    <small>${ampStr} · ${escHtml(evMode)}</small>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="evis-col evis-col-right">${boxSession}${boxSchedule}</div>
+          </div>
+
+          ${isStackedBoxed ? `<div class="evis-stacked-boxes">${boxVehicle}${boxCharger}${boxSession}${boxSchedule}</div>` : ''}
+
+          <div class="brain-card" data-tab-jump="fleet">
+            <div class="brain-icon">⚡</div>
+            <div class="brain-text">
+              <div class="brain-title">${escHtml(statusStr)}</div>
+              <div class="brain-sub">${escHtml(attrs.reason || 'Awaiting next EV evaluation tick.')}</div>
+            </div>
+            <div class="brain-arrow">›</div>
+          </div>
+
+          <div class="evis-controls-row">
+            ${modeCardHtml}
+            ${timelineHtml}
+          </div>
+        </div>
+      `;
+    }
+
     _renderLiveTab(attrs, evAutoOn) {
       const caps = this._getChargerCapabilities(attrs);
       const supportsDisp = Boolean(caps.supports_display_lock);
@@ -543,7 +824,38 @@ export function registerEvCard(shared) {
         ? (smartSlotUsed >= smartSlotCap ? 'red' : 'purple')
         : (smartSlotActive ? 'green' : 'purple');
 
+      const statusPillHtml = `<span class="status-pill ${statusPillCls}"><span class="pill-pulse"></span>${escHtml(statusStr)}</span>`;
+      const modeCardHtml = !isAdvisory ? `
+        <div class="vm-card">
+          <div class="vm-header">
+            <div>
+              <div class="vm-title">EV Charge Mode &amp; Override</div>
+              <div class="vm-sub">Active mode: <strong>${escHtml(evMode)}</strong> · ${evAutoOn ? 'GridIQ managing charger' : 'Manual control'}</div>
+            </div>
+            <div class="ev-veh-override-wrap">
+              <select class="ctrl-select ev-mini-select" data-select="ev_vehicle_override" aria-label="Vehicle Override">
+                ${vehOptions.map((o) => `<option value="${escHtml(o)}" ${o === curOverride ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="vm-grid">${modeTilesHtml}</div>
+          ${boostSliderHtml}
+        </div>
+      ` : '';
+      const timelineHtml = this._renderTimelineSvg(attrs);
+
+      if (this._evViewMode === 'visual') {
+        return this._renderVisualLiveTab({
+          attrs, evAutoOn, isAdvisory, evPowerKw, evPhases, wiringLbl, statusStr,
+          connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, targetSoc,
+          targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionGridPct,
+          sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, solarProf, expP, offP,
+          statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
+        });
+      }
+
       return `
+        ${this._renderEvViewSubbar(statusPillHtml, displayLockBtnHtml)}
         <div class="live-layout">
           <div class="live-left">
             <div class="hero-card ${charging ? 'ev-hero-charging' : ''}">
@@ -1200,6 +1512,60 @@ export function registerEvCard(shared) {
           line-height: 1.5;
           opacity: 0.85;
         }
+        /* 3D Isometric EV Visual View (v0.8.0-beta.58) */
+        .evis-subbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+        .evis-subbar-left, .evis-subbar-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+        .evis-sub-btn { padding:5px 11px; border-radius:9px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; }
+        .evis-sub-btn:hover { background:var(--giq-surf-3); }
+        .evis-root { display:flex; flex-direction:column; gap:10px; }
+        .evis-strip { display:flex; flex-wrap:wrap; gap:8px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); font-size:12px; color:var(--giq-text-mid); }
+        .evis-strip strong { color:var(--giq-ink); }
+        .evis-strip-item { display:inline-flex; align-items:center; gap:6px; }
+        .evis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0; }
+        .evis-grid { display:grid; grid-template-columns:230px minmax(0,1fr) 230px; gap:10px; align-items:stretch; }
+        .evis-mode-onhw .evis-grid, .evis-mode-stacked .evis-grid { grid-template-columns:minmax(0,1fr); }
+        .evis-mode-onhw .evis-col, .evis-mode-stacked .evis-col { display:none; }
+        .evis-col { display:flex; flex-direction:column; gap:10px; justify-content:space-between; }
+        .evis-stage { position:relative; border-radius:16px; overflow:hidden; background:#0b1017; border:1px solid var(--giq-bdr-1); }
+        .evis-stage-inner { position:relative; width:100%; aspect-ratio:4 / 3; }
+        .evis-img-layer, .evis-svg { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; }
+        .evis-img-layer { object-fit:contain; }
+        .evis-svg-back { z-index:2; }
+        .evis-car-layer { z-index:3; transition:opacity 0.25s ease; }
+        .evis-svg-front { z-index:4; }
+        .evis-cable-flow { animation:evisDash var(--evis-flow-dur, 1.2s) linear infinite; }
+        @keyframes evisDash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -48; } }
+        .evis-wb-led.pulse { animation:evisLedPulse 1.8s ease-in-out infinite; }
+        @keyframes evisLedPulse { 0%, 100% { opacity: 0.96; } 50% { opacity: 0.42; } }
+        .evis-onhw-hud { position:absolute; inset:0; z-index:5; pointer-events:none; display:none; }
+        .evis-mode-onhw .evis-onhw-hud { display:block; }
+        .evis-node { position:absolute; padding:7px 11px; border-radius:11px; background:rgba(12, 18, 28, 0.82); border:1px solid rgba(148, 163, 184, 0.28); backdrop-filter:blur(6px); pointer-events:auto; cursor:pointer; display:flex; flex-direction:column; gap:1px; color:#f8fafc; min-width:118px; }
+        .evis-node strong { font-size:15px; font-weight:800; color:#f8fafc; line-height:1.15; }
+        .evis-node .evis-hn-lbl { font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; color:rgba(241, 245, 249, 0.72); }
+        .evis-node small { font-size:10.5px; color:rgba(241, 245, 249, 0.76); }
+        .evis-node-car { left:3.2%; bottom:4.5%; }
+        .evis-node-wb { right:3.2%; top:5.5%; cursor:default; }
+        .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; flex:1; }
+        .evis-box[data-tab-jump] { cursor:pointer; }
+        .evis-box[data-tab-jump]:hover { background:var(--giq-surf-2); }
+        .evis-box.ac-cyan { border-left-color:#38bdf8; }
+        .evis-box.ac-green { border-left-color:#22c55e; }
+        .evis-box.ac-amber { border-left-color:#f59e0b; }
+        .evis-box.ac-purple { border-left-color:#a855f7; }
+        .evis-box-top { display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; }
+        .evis-box-title { font-size:10.5px; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; color:var(--giq-text-mid); }
+        .evis-box-val { font-size:20px; font-weight:800; color:var(--giq-ink); line-height:1.15; }
+        .evis-sub-inline { font-size:13px; font-weight:600; color:var(--giq-text-mid); }
+        .evis-box-sub { font-size:11px; color:var(--giq-text-mid); line-height:1.35; }
+        .evis-tag { font-size:10px; font-weight:700; padding:2px 8px; border-radius:999px; background:var(--giq-surf-2); color:var(--giq-text-hi); }
+        .evis-tag.green { background:rgba(34,197,94,0.18); color:var(--giq-green-txt); }
+        .evis-tag.cyan { background:rgba(56,189,248,0.18); color:var(--giq-cyan-txt); }
+        .evis-tag.amber { background:rgba(245,158,11,0.18); color:var(--giq-amber-txt); }
+        .evis-tag.purple { background:rgba(168,85,247,0.18); color:var(--giq-purple-txt); }
+        .evis-stacked-boxes { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:9px; }
+        @container gridiq-ev-card (max-width: 440px) { .evis-stacked-boxes { grid-template-columns:1fr; } }
+        .evis-controls-row { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; align-items:start; }
+        @container gridiq-ev-card (max-width: 760px) { .evis-controls-row { grid-template-columns:1fr; } }
       `;
     }
 
@@ -1348,6 +1714,25 @@ export function registerEvCard(shared) {
     _bindEvEvents(bodyEl) {
       this._bindCommonEvents(bodyEl);
 
+      bodyEl.querySelectorAll('[data-ev-view-set]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextV = btn.dataset.evViewSet;
+          if (!nextV || nextV === this._evViewMode) return;
+          this._evViewMode = nextV;
+          if (this._writeStoragePref) this._writeStoragePref('gridiq_ev_view_mode', this._evViewMode);
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-layout-cycle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const seq = ['auto', 'boxed', 'onhw'];
+          this._evLayoutMode = seq[(seq.indexOf(this._evLayoutMode) + 1) % seq.length];
+          if (this._writeStoragePref) this._writeStoragePref('gridiq_ev_visual_layout', this._evLayoutMode);
+          this._lastWatchedSig = '';
+          this._render();
+        });
+      });
       bodyEl.querySelectorAll('[data-ev-acc]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const key = btn.dataset.evAcc;
