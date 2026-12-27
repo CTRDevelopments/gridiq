@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.56"
+    assert manifest["version"] == VERSION == "0.8.0-beta.57"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.56"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.57"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.56"
+    assert report.bundle_version == "0.8.0-beta.57"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.56"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.57"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.56"
+    assert wrapped_report.bundle_version == "0.8.0-beta.57"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.56"
+    assert sample_report.bundle_version == "0.8.0-beta.57"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16420,12 +16420,13 @@ def test_beta56_thermal_card_redesign_clean_fan_extended_telemetry_and_ws_mappin
         'id="tvisBladeGrad"',
         'id="tvisHubGrad"',
         'class="tvis-fan-grille"',
-        "Controls &amp; Forecast",
-        "Learning &amp; Diagnostics",
+        ">Prediction</button>",
+        ">Controls</button>",
+        ">Learning</button>",
         "HYDRAULICS &amp; UNIT HEALTH",
         "tcal-hero-card",
-        "tcal-param-grid",
-        "tcal-spf-strip",
+        "tcal-grid-2x4",
+        "tcal-plain-box",
         "tcal-shadow-note",
         "Sensor Coverage &amp; Baseline Physics",
         "Solar Gain Calibration &amp; History",
@@ -16435,3 +16436,94 @@ def test_beta56_thermal_card_redesign_clean_fan_extended_telemetry_and_ws_mappin
 
     # 3. Design HTC slider appears only ONCE (in Learning & Diagnostics, not duplicated in Controls & Forecast)
     assert gt_txt.count('data-slider="design_htc"') == 1
+
+
+# =============================================================================
+# BETA.57: 4-TAB THERMAL LAYOUT, 48H + EXTENDED OVERLAYS, BRAND-AGNOSTIC TELEMETRY & PREDBAT-STYLE LEDGER
+# =============================================================================
+
+
+def test_beta57_four_tab_thermal_predbat_ledger_and_brand_agnostic_telemetry(fake_hass: Any) -> None:
+    """Verify 4-tab Thermal card, 2x4 Learning grid, 48h Prediction toggle, Heating/DHW accordions, brand-agnostic sensors & Predbat-style Ledger."""
+    from custom_components.gridiq.adapters.heatpumps.generic_ha import GenericHAHeatPumpAdapter
+    from custom_components.gridiq.config_flow import _thermal_schema
+    from custom_components.gridiq.const import (
+        CONF_HEAT_PUMP_POWER,
+        CONF_HEATPUMP_BACKEND,
+        CONF_HP_COMPRESSOR_SPEED,
+        CONF_HP_FLOW_RATE,
+        CONF_HP_FLOW_TEMP,
+        CONF_HP_RETURN_TEMP,
+        HEATPUMP_BACKEND_GENERIC,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+
+    # 1. Extended telemetry fields available across ALL heat pump backends (not only Monitor-Only)
+    for backend in (HEATPUMP_BACKEND_GENERIC, HEATPUMP_BACKEND_VAILLANT_EBUSD):
+        sc = _thermal_schema({CONF_HEATPUMP_BACKEND: backend}, is_options=False)
+        keys = {getattr(k, "schema", k) for k in sc.schema}
+        assert CONF_HP_RETURN_TEMP in keys
+        assert CONF_HP_FLOW_RATE in keys
+        assert CONF_HP_COMPRESSOR_SPEED in keys
+
+    # 2. Brand-agnostic unit normalization: Daikin/Panasonic l/min -> l/h & native Hz compressor unit
+    fake_hass.states.set("sensor.daikin_power", "1500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.daikin_flow", "38.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.daikin_return", "33.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.daikin_flow_lpm", "15.0", {"unit_of_measurement": "l/min"})
+    fake_hass.states.set("sensor.daikin_comp_hz", "58", {"unit_of_measurement": "Hz"})
+
+    gen = GenericHAHeatPumpAdapter()
+    tel = gen.read_telemetry(
+        fake_hass,
+        {
+            CONF_HEAT_PUMP_POWER: "sensor.daikin_power",
+            CONF_HP_FLOW_TEMP: "sensor.daikin_flow",
+            CONF_HP_RETURN_TEMP: "sensor.daikin_return",
+            CONF_HP_FLOW_RATE: "sensor.daikin_flow_lpm",
+            CONF_HP_COMPRESSOR_SPEED: "sensor.daikin_comp_hz",
+        },
+    )
+    assert tel.flow_rate_l_h == 900.0
+    assert tel.compressor_speed_unit == "Hz"
+    # 900 l/h * 5.0°C * 1.163 / 1000 = 5.2335 kW
+    assert tel.thermal_output_source == "physics_flow_dt"
+    assert tel.thermal_output_kw is not None and abs(tel.thermal_output_kw - 5.234) < 0.01
+
+    # 3. Thermal card 4 tabs, subbar left pill, 48h toggle, Heating/DHW accordions & 2x4 Learning + plain-English box
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    for tok in (
+        'data-thermal-sub="overview">Overview</button>',
+        'data-thermal-sub="prediction">Prediction</button>',
+        'data-thermal-sub="tuning">Controls</button>',
+        'data-thermal-sub="calibration">Learning</button>',
+        'data-pred-horizon="48h"',
+        'data-ctrl-acc="',
+        "Space Heating &amp; Weather Curve",
+        "Hot Water (DHW) &amp; Solar Diverter",
+        "Heat Pump Profile &amp; Battery Reserve",
+        "tcal-grid-2x4",
+        "tcal-plain-box",
+        "tvis-subbar-left",
+        "Degree Minutes",
+    ):
+        assert tok in gt_txt, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    # 4. Energy card Predbat-style Savings Ledger + live subbar pill
+    ge_txt = (cc_dir / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "lg-hero-box",
+        "lg-grid-2x3",
+        "lg-bars-box",
+        "lg-period-grid",
+        "_buildLedgerCumulativeChartSvg",
+        "data-ledger-period=",
+        "data-ledger-how-toggle",
+        "data-ledger-details-toggle",
+        "30D TOTAL (VS STANDARD TARIFF)",
+        "30D GRIDIQ GAIN (VS BASIC TIMER)",
+        "<th>vs Standard</th><th>vs Timer</th>",
+        "data-live-status-pill",
+    ):
+        assert tok in ge_txt, f"Missing {tok!r} in gridiq-energy-card.js"

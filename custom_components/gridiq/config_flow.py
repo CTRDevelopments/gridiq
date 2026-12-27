@@ -2266,15 +2266,14 @@ def _thermal_schema(
                 ): _entity_sel(["button", "switch", "select", "script"]),
             }
         )
-    elif hp_backend == HEATPUMP_BACKEND_MONITOR:
-        schema.update(
-            {
-                vol.Optional(
-                    k, description=_opt_suggested(defaults, k)
-                ): _entity_sel(["sensor", "binary_sensor"])
-                for k in _MONITOR_READONLY_TELEMETRY_KEYS
-            }
-        )
+    schema.update(
+        {
+            vol.Optional(
+                k, description=_opt_suggested(defaults, k)
+            ): _entity_sel(["sensor", "binary_sensor"])
+            for k in _MONITOR_READONLY_TELEMETRY_KEYS
+        }
+    )
 
     schema[
         vol.Optional(
@@ -3951,9 +3950,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_HP_DHW_BOOST_ENTITY,
                     )
                 )
-            if prev_backend == HEATPUMP_BACKEND_MONITOR:
-                visible_optional.extend(_MONITOR_READONLY_TELEMETRY_KEYS)
-            else:
+            visible_optional.extend(_MONITOR_READONLY_TELEMETRY_KEYS)
+            if prev_backend != HEATPUMP_BACKEND_MONITOR:
                 visible_optional.append(CONF_DIVERTER_BOOST_ENTITY)
 
             self._store_step(user_input, tuple(visible_optional))

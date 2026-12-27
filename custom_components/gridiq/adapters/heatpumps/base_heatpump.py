@@ -202,9 +202,22 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
         outdoor_c = read_entity_float(hass, config.get(CONF_OUTDOOR_TEMP))
         flow_c = read_entity_float(hass, config.get(CONF_HP_FLOW_TEMP))
         return_c = read_entity_float(hass, config.get(CONF_HP_RETURN_TEMP))
-        flow_rate_l_h = read_entity_float(hass, config.get(CONF_HP_FLOW_RATE))
+        flow_rate_raw = read_entity_float(hass, config.get(CONF_HP_FLOW_RATE))
+        flow_rate_l_h: float | None = None
+        if flow_rate_raw is not None:
+            fr_st = hass.states.get(str(config.get(CONF_HP_FLOW_RATE) or ""))
+            fr_unit = str((fr_st.attributes.get("unit_of_measurement") if fr_st else "") or "").strip().lower()
+            if fr_unit in ("l/min", "l/m", "lpm", "l min-1", "liters/min", "litres/min"):
+                flow_rate_l_h = flow_rate_raw * 60.0
+            else:
+                flow_rate_l_h = flow_rate_raw
         comp_util = read_entity_float(hass, config.get(CONF_HP_COMPRESSOR_UTIL))
         comp_speed = read_entity_float(hass, config.get(CONF_HP_COMPRESSOR_SPEED))
+        comp_speed_unit: str | None = None
+        if comp_speed is not None:
+            cs_st = hass.states.get(str(config.get(CONF_HP_COMPRESSOR_SPEED) or ""))
+            raw_cs_u = str((cs_st.attributes.get("unit_of_measurement") if cs_st else "") or "").strip()
+            comp_speed_unit = raw_cs_u or "rps"
         flow_target_c = read_entity_float(hass, config.get(CONF_HP_FLOW_TARGET_BASELINE))
         cop_hc = read_entity_float(hass, config.get(CONF_HP_COP_HC))
         cop_hwc = read_entity_float(hass, config.get(CONF_HP_COP_HWC))
@@ -296,6 +309,7 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             flow_rate_l_h=round(flow_rate_l_h, 1) if flow_rate_l_h is not None else None,
             compressor_util_pct=round(comp_util, 1) if comp_util is not None else None,
             compressor_speed_rps=round(comp_speed, 2) if comp_speed is not None else None,
+            compressor_speed_unit=comp_speed_unit,
             controller_flow_target_c=round(flow_target_c, 1) if flow_target_c is not None else None,
             thermal_output_source=thermal_source,
             seasonal_cop_hc=round(cop_hc, 2) if cop_hc is not None else None,

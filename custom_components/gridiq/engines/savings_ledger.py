@@ -981,6 +981,20 @@ def get_savings_ledger_payload(coordinator: GridIQCoordinator) -> dict[str, Any]
 
     return {
         "total_days_logged": len(ledger),
+        "live_days_all": len([r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")]),
+        "first_date": str(ledger[0].get("date") or "") if ledger else "",
+        "last_date": str(ledger[-1].get("date") or "") if ledger else "",
+        "total_actual_cost_all_gbp": _sum_key(
+            [r for r in ledger if r.get("operating_mode") not in ("shadow", "partial")],
+            "actual_net_gbp",
+        ),
+        "gridiq_gain_vs_basic_timer_7d_gbp": _sum_key(
+            [r for r in live_30[-7:]], "gridiq_gain_vs_basic_timer_gbp"
+        ),
+        "gridiq_gain_vs_basic_timer_365d_gbp": _sum_key(
+            [r for r in ledger[-365:] if r.get("operating_mode") not in ("shadow", "partial")],
+            "gridiq_gain_vs_basic_timer_gbp",
+        ),
         "live_days_30d": len(live_30),
         "shadow_days_30d": len(shadow_30),
         "avg_score_30d": avg_score_30d,

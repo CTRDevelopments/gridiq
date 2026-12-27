@@ -240,6 +240,7 @@ class HeatPumpTelemetry:
     flow_rate_l_h: float | None = None
     compressor_util_pct: float | None = None
     compressor_speed_rps: float | None = None
+    compressor_speed_unit: str | None = None
     controller_flow_target_c: float | None = None
     thermal_output_source: str | None = None
     seasonal_cop_hc: float | None = None

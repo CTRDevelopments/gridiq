@@ -1,6 +1,6 @@
 /**
  * GridIQ Standalone Thermal & Heat Pump Card (custom:gridiq-thermal-card)
- * Tabs: Overview | Controls & Forecast | Learning & Diagnostics
+ * Tabs: Overview | Prediction | Controls | Learning
  * Includes Thermal-scoped Adapter Conflict banner and 24-hour Adapter Health Log.
  */
 
@@ -25,8 +25,15 @@ export function registerThermalCard(shared) {
       this._thermalLayoutMode = 'auto';
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
+      this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
+      this._predHorizon = '48h'; // '24h' | '48h'
       this._resizeObs = null;
       this._actualOutdoorPts = [];
+      this._actualIndoorPts = [];
+      this._actualFlowPts = [];
+      this._actualReturnPts = [];
+      this._actualHourlyKwh = {};
+      this._actualHourlyCop = {};
       this._thermalHistLastFetchMs = 0;
       this._thermalHistFetching = false;
       this._tlBusy = false;
@@ -261,9 +268,19 @@ export function registerThermalCard(shared) {
       const flowTempC = this._readOptionalNum('hp_flow_temp', 'live_flow_temp_c');
       const returnTempC = this._readOptionalNum('hp_return_temp', 'live_return_temp_c');
       const deltaTC = (flowTempC !== null && returnTempC !== null) ? (flowTempC - returnTempC) : null;
-      const flowRateLh = this._readOptionalNum('hp_flow_rate', 'live_flow_rate_l_h');
+      let flowRateLh = this._readOptionalNum('hp_flow_rate', 'live_flow_rate_l_h');
+      if (flowRateLh !== null && this._hasValidEntity('hp_flow_rate')) {
+        const frU = String((this._st('hp_flow_rate')?.attributes?.unit_of_measurement) || '').trim().toLowerCase();
+        if (['l/min', 'l/m', 'lpm', 'l min-1', 'liters/min', 'litres/min'].includes(frU)) flowRateLh = flowRateLh * 60.0;
+      }
       const compUtilPct = this._readOptionalNum('hp_compressor_util', 'live_compressor_util_pct');
       const compSpeedRps = this._readOptionalNum('hp_compressor_speed', 'live_compressor_speed_rps');
+      const compSpeedUnit = String(
+        (this._hasValidEntity('hp_compressor_speed') && this._st('hp_compressor_speed')?.attributes?.unit_of_measurement) ||
+        this._attr('active_target_temp', 'live_compressor_speed_unit', '') ||
+        this._attr('predicted_hp', 'live_compressor_speed_unit', '') ||
+        'rps'
+      ).trim() || 'rps';
       const flowTargetC = this._readOptionalNum('hp_flow_target_baseline', 'controller_flow_target_c');
       const copHc = this._readOptionalNum('hp_cop_hc', 'seasonal_cop_hc');
       const copHwc = this._readOptionalNum('hp_cop_hwc', 'seasonal_cop_hwc');
@@ -354,6 +371,7 @@ export function registerThermalCard(shared) {
         flowRateLh,
         compUtilPct,
         compSpeedRps,
+        compSpeedUnit,
         flowTargetC,
         copHc,
         copHwc,
@@ -363,30 +381,32 @@ export function registerThermalCard(shared) {
     }
 
     _renderHydraulicsStrip(live) {
+      const hpModel = String(this._str('heatpump_model', '') || '').toLowerCase();
+      const integralLbl = hpModel.includes('nibe') ? 'Degree Minutes' : 'Energy Integral';
       const items = [];
       if (live.flowRateLh !== null) {
-        items.push(`<div class="hyd-pill" data-tip="Live heating circuit circulation rate (BuildingCircuitFlow)."><span>Flow Rate</span><strong>${Math.round(live.flowRateLh)} l/h</strong></div>`);
+        items.push(`<div class="hyd-pill" data-tip="Live heating circuit circulation rate (normalized to l/h)."><span>Flow Rate</span><strong>${Math.round(live.flowRateLh)} l/h</strong></div>`);
       }
       if (live.compUtilPct !== null || live.compSpeedRps !== null) {
         const parts = [];
         if (live.compUtilPct !== null) parts.push(`${live.compUtilPct.toFixed(0)}%`);
-        if (live.compSpeedRps !== null) parts.push(`${live.compSpeedRps.toFixed(0)} rps`);
+        if (live.compSpeedRps !== null) parts.push(`${live.compSpeedRps.toFixed(0)} ${this._escHtml(live.compSpeedUnit || 'rps')}`);
         items.push(`<div class="hyd-pill" data-tip="Live compressor modulation load and speed."><span>Compressor</span><strong>${parts.join(' · ')}</strong></div>`);
       }
       if (live.flowTargetC !== null) {
-        items.push(`<div class="hyd-pill" data-tip="Vaillant controller desired flow temperature (Shadow Mode baseline)."><span>Flow Target</span><strong>${live.flowTargetC.toFixed(1)}°C</strong></div>`);
+        items.push(`<div class="hyd-pill" data-tip="Heat pump controller desired flow temperature target."><span>Flow Target</span><strong>${live.flowTargetC.toFixed(1)}°C</strong></div>`);
       }
       if (live.copHc !== null || live.copHwc !== null) {
         const hc = live.copHc !== null ? live.copHc.toFixed(2) : '—';
         const hwc = live.copHwc !== null ? live.copHwc.toFixed(2) : '—';
-        items.push(`<div class="hyd-pill" data-tip="Unit-reported seasonal COP for Space Heating (cophc) and Hot Water (cophwc)."><span>Unit COP (HC/DHW)</span><strong>${hc} / ${hwc}</strong></div>`);
+        items.push(`<div class="hyd-pill" data-tip="Unit-reported seasonal COP for Space Heating and Hot Water."><span>Unit COP (Space/DHW)</span><strong>${hc} / ${hwc}</strong></div>`);
       }
       const d = live.diagnostics || {};
       if (d.water_pressure_bar !== undefined && d.water_pressure_bar !== null) {
         items.push(`<div class="hyd-pill" data-tip="Heating circuit water pressure (bar)."><span>Pressure</span><strong>${Number(d.water_pressure_bar).toFixed(2)} bar</strong></div>`);
       }
       if (d.energy_integral_deg_min !== undefined && d.energy_integral_deg_min !== null) {
-        items.push(`<div class="hyd-pill" data-tip="Vaillant controller Energy Integral (°min) controlling compressor start/stop hysteresis."><span>Energy Integral</span><strong>${Number(d.energy_integral_deg_min).toFixed(0)} °min</strong></div>`);
+        items.push(`<div class="hyd-pill" data-tip="Heat pump controller hysteresis integral controlling compressor start/stop cycles."><span>${integralLbl}</span><strong>${Number(d.energy_integral_deg_min).toFixed(0)} °min</strong></div>`);
       }
       if (d.compressor_hours !== undefined || d.compressor_starts !== undefined) {
         const hTxt = d.compressor_hours !== undefined ? `${Math.round(Number(d.compressor_hours)).toLocaleString()}h` : '';
@@ -418,6 +438,12 @@ export function registerThermalCard(shared) {
           'predicted_hp', 'hp_offpeak_usage', 'hp_peak_usage',
           'dhw_result', 'dhw_cylinder_temp', 'dhw_setpoint', 'hp_dhw_schedule',
           'mpc_master_switch', 'hp_quarantine', 'decay_cal_armed', 'cal_test_active',
+        ];
+      } else if (this._thermalSubTab === 'prediction') {
+        keys = [
+          'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
+          'heat_pump_power', 'hp_thermal_power', 'hp_flow_temp', 'hp_return_temp',
+          'hp_flow_rate', 'hp_offpeak_usage', 'hp_peak_usage', 'dhw_result',
         ];
       } else if (this._thermalSubTab === 'tuning') {
         keys = [
@@ -456,8 +482,19 @@ export function registerThermalCard(shared) {
     async _fetchThermalHistory(force = false) {
       if (!this._hass || this._wsLoading) return;
       if (!force && this._thermalHistFetching) return;
-      const outEid = this._config.entities.outdoor_temp;
-      if (!outEid) return;
+
+      const e = this._config.entities || {};
+      const entMap = {
+        out: e.outdoor_temp || '',
+        in: e.indoor_temp || '',
+        flow: e.hp_flow_temp || '',
+        ret: e.hp_return_temp || '',
+        elec: e.heat_pump_power || '',
+        therm: e.hp_thermal_power || '',
+        flowRate: e.hp_flow_rate || '',
+      };
+      const entityIds = [...new Set(Object.values(entMap).filter(Boolean))];
+      if (!entityIds.length) return;
 
       const now = new Date();
       const nowMs = now.getTime();
@@ -467,29 +504,114 @@ export function registerThermalCard(shared) {
       const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
       const startMs = startOfDay.getTime();
 
+      const parsePts = (arr, unitConvertFn = null) => {
+        if (!Array.isArray(arr)) return [];
+        const out = [];
+        arr.forEach((item) => {
+          const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
+          let val = parseFloat(item.s !== undefined ? item.s : item.state);
+          if (Number.isFinite(rawTs) && Number.isFinite(val) && rawTs <= nowMs) {
+            if (unitConvertFn) val = unitConvertFn(val);
+            out.push([Math.max(startMs, rawTs), val]);
+          }
+        });
+        out.sort((a, b) => a[0] - b[0]);
+        return out;
+      };
+
+      const isWattEntity = (eid) => {
+        const st = eid && this._hass && this._hass.states && this._hass.states[eid];
+        const u = String((st && st.attributes && st.attributes.unit_of_measurement) || '').trim().toLowerCase();
+        return u === 'w';
+      };
+      const isLpmEntity = (eid) => {
+        const st = eid && this._hass && this._hass.states && this._hass.states[eid];
+        const u = String((st && st.attributes && st.attributes.unit_of_measurement) || '').trim().toLowerCase();
+        return ['l/min', 'l/m', 'lpm', 'l min-1', 'liters/min', 'litres/min'].includes(u);
+      };
+
+      const integrateHourlyKwh = (pts) => {
+        const hrs = {};
+        if (!pts.length) return hrs;
+        for (let i = 0; i < pts.length; i++) {
+          const t0 = pts[i][0];
+          const t1 = i + 1 < pts.length ? pts[i + 1][0] : nowMs;
+          const kw = Math.max(0, pts[i][1]);
+          if (t1 <= t0) continue;
+          let cur = t0;
+          while (cur < t1) {
+            const d = new Date(cur);
+            const h = d.getHours();
+            const nextHr = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h + 1, 0, 0, 0).getTime();
+            const segEnd = Math.min(t1, nextHr);
+            const dtH = (segEnd - cur) / 3600000;
+            if (dtH > 0) hrs[h] = (hrs[h] || 0) + kw * dtH;
+            cur = segEnd;
+          }
+        }
+        return hrs;
+      };
+
+      const avgByHour = (pts) => {
+        const acc = {};
+        pts.forEach(([ts, v]) => {
+          const h = new Date(ts).getHours();
+          if (!acc[h]) acc[h] = { s: 0, n: 0 };
+          acc[h].s += v; acc[h].n += 1;
+        });
+        const out = {};
+        Object.keys(acc).forEach((h) => { out[h] = acc[h].s / acc[h].n; });
+        return out;
+      };
+
       try {
         const res = await this._hass.callWS({
           type: 'history/history_during_period',
           start_time: startOfDay.toISOString(),
           end_time: now.toISOString(),
-          entity_ids: [outEid],
+          entity_ids: entityIds,
           minimal_response: true,
           no_attributes: true,
         });
 
-        if (res && Array.isArray(res[outEid])) {
-          const pts = [];
-          res[outEid].forEach((item) => {
-            const rawTs = item.lu ? item.lu * 1000 : new Date(item.last_updated || item.last_changed).getTime();
-            const val = parseFloat(item.s !== undefined ? item.s : item.state);
-            if (Number.isFinite(rawTs) && Number.isFinite(val) && rawTs <= nowMs) pts.push([Math.max(startMs, rawTs), val]);
+        if (res && typeof res === 'object') {
+          if (entMap.out) this._actualOutdoorPts = parsePts(res[entMap.out]);
+          if (entMap.in) this._actualIndoorPts = parsePts(res[entMap.in]);
+          if (entMap.flow) this._actualFlowPts = parsePts(res[entMap.flow]);
+          if (entMap.ret) this._actualReturnPts = parsePts(res[entMap.ret]);
+
+          const elecPts = entMap.elec ? parsePts(res[entMap.elec], (v) => (isWattEntity(entMap.elec) || v > 50 ? v / 1000 : v)) : [];
+          this._actualHourlyKwh = integrateHourlyKwh(elecPts);
+
+          const thermIsZeroYield = String(entMap.therm || '').toLowerCase().replace(/[^a-z0-9]/g, '').includes('currentyieldpower');
+          const thermPts = entMap.therm ? parsePts(res[entMap.therm], (v) => (isWattEntity(entMap.therm) || v > 50 ? v / 1000 : v)) : [];
+          const maxTherm = thermPts.reduce((m, p) => Math.max(m, p[1]), 0);
+          const hourlyThermKwh = (thermPts.length && !(thermIsZeroYield && maxTherm <= 0.01)) ? integrateHourlyKwh(thermPts) : {};
+
+          const frPts = entMap.flowRate ? parsePts(res[entMap.flowRate], (v) => (isLpmEntity(entMap.flowRate) ? v * 60 : v)) : [];
+          const flowByH = avgByHour(this._actualFlowPts);
+          const retByH = avgByHour(this._actualReturnPts);
+          const frByH = avgByHour(frPts);
+
+          const copByH = {};
+          Object.keys(this._actualHourlyKwh).forEach((h) => {
+            const ek = Number(this._actualHourlyKwh[h] || 0);
+            if (ek < 0.08) return;
+            let tk = Number(hourlyThermKwh[h] || 0);
+            if (tk <= 0.05 && flowByH[h] !== undefined && retByH[h] !== undefined && frByH[h] !== undefined && flowByH[h] > retByH[h]) {
+              tk = (frByH[h] * (flowByH[h] - retByH[h]) * 1.163) / 1000.0;
+            }
+            if (tk > 0.05) {
+              const r = tk / ek;
+              if (r >= 0.8 && r <= 9.0) copByH[h] = r;
+            }
           });
-          this._actualOutdoorPts = pts;
+          this._actualHourlyCop = copByH;
         }
 
         this._thermalHistLastFetchMs = Date.now();
         this._thermalHistFetching = false;
-        if (this._thermalSubTab === 'tuning' && !this._isSliding && !this._isPointerDown) {
+        if ((this._thermalSubTab === 'prediction' || this._thermalSubTab === 'tuning') && !this._isSliding && !this._isPointerDown) {
           this._lastWatchedSig = '';
           this._handleHassRender();
         }
@@ -500,10 +622,13 @@ export function registerThermalCard(shared) {
 
     _buildThermalChartsSvg(caps) {
       const hourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
+      const live = this._getLiveHeatPumpMetrics();
       const now = new Date();
       const nowMs = now.getTime();
       const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
-      const endOfDay = startOfDay + 24 * 3600 * 1000;
+      const horizonHrs = this._predHorizon === '24h' ? 24 : 48;
+      const endMs = startOfDay + horizonHrs * 3600 * 1000;
+      const midnightTomorrowMs = startOfDay + 24 * 3600 * 1000;
 
       const hasLiveIndoor = this._hasValidEntity('indoor_temp');
       const liveIndoor = hasLiveIndoor
@@ -514,137 +639,236 @@ export function registerThermalCard(shared) {
         ? this._num('outdoor_temp', 10.0)
         : Number(this._attr('predicted_hp', 'effective_outdoor_temp_c', 10.0));
 
-      const rowsByHour = new Array(24).fill(null);
+      const rowsBySlot = new Array(horizonHrs).fill(null);
       hourlyData.forEach((r) => {
         if (!r || !r.datetime) return;
         const ts = new Date(r.datetime).getTime();
-        if (!Number.isFinite(ts) || ts < startOfDay || ts >= endOfDay) return;
-        rowsByHour[new Date(ts).getHours()] = { ...r, ts };
+        if (!Number.isFinite(ts) || ts < startOfDay || ts >= endMs) return;
+        const slot = Math.floor((ts - startOfDay) / 3600000);
+        if (slot >= 0 && slot < horizonHrs) rowsBySlot[slot] = { ...r, ts };
       });
 
-      const todayRows = rowsByHour.filter(Boolean);
+      const validRows = rowsBySlot.filter(Boolean);
       const actualOutSeries = [...this._actualOutdoorPts];
       if (hasLiveOutdoor) actualOutSeries.push([nowMs, liveOutdoor]);
-      if (!todayRows.length && !actualOutSeries.length) return `<div class="chart-card"><div class="empty-row">Awaiting heat pump forecast data...</div></div>`;
+      const actualInSeries = [...this._actualIndoorPts];
+      if (hasLiveIndoor) actualInSeries.push([nowMs, liveIndoor]);
+      const actualFlowSeries = [...this._actualFlowPts];
+      if (live.flowTempC !== null) actualFlowSeries.push([nowMs, live.flowTempC]);
+      const actualRetSeries = [...this._actualReturnPts];
+      if (live.returnTempC !== null) actualRetSeries.push([nowMs, live.returnTempC]);
+
+      if (!validRows.length && !actualOutSeries.length) {
+        return `<div class="chart-card"><div class="empty-row">Awaiting heat pump forecast data... Click <strong>Predict HP</strong> to run the thermal model.</div></div>`;
+      }
 
       let minTemp = Math.min(0, liveIndoor, hasLiveOutdoor ? liveOutdoor : 0);
       let maxTemp = Math.max(40, liveIndoor + 2);
-      todayRows.forEach((r) => {
+      validRows.forEach((r) => {
         if (Number.isFinite(Number(r.temp_out))) minTemp = Math.min(minTemp, Number(r.temp_out));
         if (Number.isFinite(Number(r.simulated_t_in))) { minTemp = Math.min(minTemp, Number(r.simulated_t_in)); maxTemp = Math.max(maxTemp, Number(r.simulated_t_in)); }
         if (Number.isFinite(Number(r.target_flow))) maxTemp = Math.max(maxTemp, Number(r.target_flow));
       });
-      actualOutSeries.forEach((pt) => { minTemp = Math.min(minTemp, pt[1]); maxTemp = Math.max(maxTemp, pt[1]); });
+      [actualOutSeries, actualInSeries, actualFlowSeries, actualRetSeries].forEach((ser) => {
+        ser.forEach((pt) => {
+          if (Number.isFinite(pt[1])) {
+            minTemp = Math.min(minTemp, pt[1]);
+            maxTemp = Math.max(maxTemp, pt[1]);
+          }
+        });
+      });
       minTemp = Math.floor(minTemp / 5) * 5;
       maxTemp = Math.ceil(maxTemp / 5) * 5;
 
-      const W = 500, H1 = 190, padL = 34, padR = 16, padT = 14, padB = 24;
+      const W = 520, H1 = 200, padL = 34, padR = 16, padT = 14, padB = 24;
       const plotW = W - padL - padR, plotH1 = H1 - padT - padB;
-      const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endOfDay - startOfDay))) * plotW;
+      const xForTs = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endMs - startOfDay))) * plotW;
       const yForTemp = (t) => padT + (1 - (t - minTemp) / Math.max(1, maxTemp - minTemp)) * plotH1;
 
       const tempGridSvg = [0, 1, 2, 3].map((i) => {
         const t = minTemp + ((maxTemp - minTemp) * i) / 3, y = yForTemp(t).toFixed(1);
-        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="end">${t.toFixed(0)}°</text>`;
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--giq-bdr-1)" stroke-width="1" /><text x="${padL - 5}" y="${(Number(y) + 3.5).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">${t.toFixed(0)}°</text>`;
       }).join('');
 
-      const dayTicksA = [0, 4, 8, 12, 16, 20, 24].map((hr) => {
+      const tickHours = horizonHrs === 48 ? [0, 8, 16, 24, 32, 40, 48] : [0, 4, 8, 12, 16, 20, 24];
+      const fmtTick = (hr) => {
+        if (hr === 24 && horizonHrs === 48) return 'Tom 00:00';
+        if (hr === 48) return '+48h';
+        if (hr === 24) return '24:00';
+        return `${String(hr % 24).padStart(2, '0')}:00`;
+      };
+      const dayTicksA = tickHours.map((hr) => {
         const x = xForTs(startOfDay + hr * 3600 * 1000).toFixed(1);
-        return `<text x="${x}" y="${H1 - 6}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`}</text>`;
+        return `<text x="${x}" y="${H1 - 6}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="middle">${fmtTick(hr)}</text>`;
       }).join('');
 
       const buildContiguousPolylines = (extractor, stroke, width, dash = '', opacity = '1') => {
         const segs = []; let cur = [];
-        for (let h = 0; h < 24; h++) {
-          const r = rowsByHour[h], val = r ? extractor(r) : null;
+        for (let h = 0; h < horizonHrs; h++) {
+          const r = rowsBySlot[h], val = r ? extractor(r) : null;
           if (val !== null && Number.isFinite(val)) cur.push(`${xForTs(r.ts).toFixed(1)},${yForTemp(val).toFixed(1)}`);
           else if (cur.length) { segs.push(cur); cur = []; }
         }
         if (cur.length) segs.push(cur);
         return segs.map((seg) => {
           if (seg.length === 1) { const [cx, cy] = seg[0].split(','); return `<circle cx="${cx}" cy="${cy}" r="2.2" fill="${stroke}" opacity="${opacity}" />`; }
-          return `<polyline points="${seg.join(' ')}" fill="none" stroke="${stroke}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''} opacity="${opacity}" stroke-linejoin="round" />`;
+          return `<polyline points="${seg.join(' ')}" fill="none" stroke="${stroke}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" />`;
         }).join('');
       };
 
-      const flowLineSvg = buildContiguousPolylines((r) => Number(r.target_flow), '#E91E63', '1.6', '3 2', '0.85');
-      const predOutLineSvg = buildContiguousPolylines((r) => Number(r.temp_out), '#42A5F5', '1.8', '4 3', '0.92');
-      const simInLineSvg = buildContiguousPolylines((r) => Number(r.simulated_t_in), '#FFC107', '2.4');
-      const actualOutLineSvg = actualOutSeries.length > 1 ? `<polyline points="${actualOutSeries.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForTemp(pt[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="#00E5FF" stroke-width="2.2" stroke-linejoin="round" />` : '';
+      const downsampleSeries = (ser, maxPts = 120) => {
+        if (ser.length <= maxPts) return ser;
+        const step = Math.ceil(ser.length / maxPts);
+        const out = [];
+        for (let i = 0; i < ser.length; i += step) out.push(ser[i]);
+        if (out[out.length - 1] !== ser[ser.length - 1]) out.push(ser[ser.length - 1]);
+        return out;
+      };
+      const buildActualLine = (ser, stroke, width, opacity = '0.95') => {
+        const ds = downsampleSeries(ser);
+        if (ds.length < 2) return '';
+        return `<polyline points="${ds.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForTemp(pt[1]).toFixed(1)}`).join(' ')}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" />`;
+      };
+
+      const flowTargetSvg = buildContiguousPolylines((r) => Number(r.target_flow), '#E91E63', '1.5', '3 2', '0.82');
+      const predOutLineSvg = buildContiguousPolylines((r) => Number(r.temp_out), '#42A5F5', '1.6', '4 3', '0.88');
+      const simInLineSvg = buildContiguousPolylines((r) => Number(r.simulated_t_in), '#FFC107', '2.1', '', '0.92');
+      const actualOutLineSvg = buildActualLine(actualOutSeries, '#00E5FF', '2.0', '0.92');
+      const actualInLineSvg = buildActualLine(actualInSeries, '#00E676', '2.2', '0.96');
+      const actualFlowLineSvg = buildActualLine(actualFlowSeries, '#fb923c', '2.0', '0.95');
+      const actualRetLineSvg = buildActualLine(actualRetSeries, '#38bdf8', '1.5', '0.78');
 
       const nowX = xForTs(nowMs).toFixed(1);
+      const midX = xForTs(midnightTomorrowMs).toFixed(1);
+      const midnightDivA = horizonHrs === 48
+        ? `<line x1="${midX}" y1="${padT}" x2="${midX}" y2="${padT + plotH1}" stroke="var(--giq-bdr-2)" stroke-width="1" stroke-dasharray="2 3" /><text x="${(Number(midX) + 4).toFixed(1)}" y="${padT + 10}" fill="var(--giq-text-lo)" font-size="8.5" font-weight="700">TOMORROW</text>`
+        : '';
+
+      const horizonToggleHtml = `
+        <div class="seg-group" style="margin-left:auto;">
+          <button type="button" class="seg-btn ${horizonHrs === 24 ? 'active' : ''}" data-pred-horizon="24h">Today (24h)</button>
+          <button type="button" class="seg-btn ${horizonHrs === 48 ? 'active' : ''}" data-pred-horizon="48h">48h</button>
+        </div>
+      `;
+
       const chartASvg = `
         <div class="chart-card">
           <div class="chart-header">
-            <span class="chart-title">Daily Thermal Stability & Flow Curve</span>
-            <div class="chart-legend">
-              ${hasLiveIndoor ? `<span class="leg"><i style="background:#00E676"></i>Live In (${liveIndoor.toFixed(1)}°)</span>` : ''}
-              <span class="leg"><i style="background:#FFC107"></i>Sim In</span>
-              <span class="leg"><i style="background:#E91E63"></i>Flow Target</span>
-              <span class="leg" style="color:var(--giq-cyan-txt)"><i class="leg-dash"></i>Pred Out</span>
-              ${hasLiveOutdoor ? `<span class="leg"><i style="background:#00E5FF"></i>Actual Out (${liveOutdoor.toFixed(1)}°)</span>` : ''}
-            </div>
+            <span class="chart-title">${horizonHrs === 48 ? '48-Hour' : 'Daily'} Thermal Stability &amp; Flow Curve</span>
+            ${horizonToggleHtml}
+          </div>
+          <div class="chart-legend" style="margin-bottom:6px;">
+            ${hasLiveIndoor ? `<span class="leg"><i style="background:#00E676"></i>Actual In (${liveIndoor.toFixed(1)}°)</span>` : ''}
+            <span class="leg"><i style="background:#FFC107"></i>Sim In</span>
+            <span class="leg"><i style="background:#E91E63"></i>Flow Target</span>
+            ${actualFlowSeries.length ? `<span class="leg"><i style="background:#fb923c"></i>Actual Flow${live.flowTempC !== null ? ` (${live.flowTempC.toFixed(1)}°)` : ''}</span>` : ''}
+            ${actualRetSeries.length ? `<span class="leg"><i style="background:#38bdf8"></i>Return${live.returnTempC !== null ? ` (${live.returnTempC.toFixed(1)}°)` : ''}</span>` : ''}
+            <span class="leg" style="color:var(--giq-cyan-txt)"><i class="leg-dash"></i>Pred Out</span>
+            ${hasLiveOutdoor ? `<span class="leg"><i style="background:#00E5FF"></i>Actual Out (${liveOutdoor.toFixed(1)}°)</span>` : ''}
           </div>
           <svg viewBox="0 0 ${W} ${H1}" class="traj-svg">
-            ${tempGridSvg}<line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH1}" stroke="rgba(255, 214, 0, 0.45)" stroke-width="1.2" stroke-dasharray="2 2" />
-            ${flowLineSvg}${predOutLineSvg}${actualOutLineSvg}${simInLineSvg}
-            ${hasLiveOutdoor ? `<circle cx="${nowX}" cy="${yForTemp(liveOutdoor).toFixed(1)}" r="3.6" fill="#00E5FF" stroke="#111318" stroke-width="1.5" />` : ''}
-            ${hasLiveIndoor ? `<circle cx="${nowX}" cy="${yForTemp(liveIndoor).toFixed(1)}" r="4.5" fill="#00E676" stroke="#111318" stroke-width="1.6" />` : ''}${dayTicksA}
+            ${tempGridSvg}${midnightDivA}
+            <line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH1}" stroke="rgba(255, 214, 0, 0.55)" stroke-width="1.2" stroke-dasharray="3 3" />
+            ${flowTargetSvg}${predOutLineSvg}${actualOutLineSvg}${actualRetLineSvg}${actualFlowLineSvg}${simInLineSvg}${actualInLineSvg}
+            ${hasLiveOutdoor ? `<circle cx="${nowX}" cy="${yForTemp(liveOutdoor).toFixed(1)}" r="3.4" fill="#00E5FF" stroke="#111318" stroke-width="1.2" />` : ''}
+            ${live.flowTempC !== null ? `<circle cx="${nowX}" cy="${yForTemp(live.flowTempC).toFixed(1)}" r="3.4" fill="#fb923c" stroke="#111318" stroke-width="1.2" />` : ''}
+            ${hasLiveIndoor ? `<circle cx="${nowX}" cy="${yForTemp(liveIndoor).toFixed(1)}" r="4.2" fill="#00E676" stroke="#111318" stroke-width="1.4" />` : ''}
+            ${dayTicksA}
           </svg>
         </div>
       `;
 
-      const H2 = 165, padR2 = 34, plotW2 = W - padL - padR2, plotH2 = H2 - padT - padB, slotW = plotW2 / 24;
-      let maxKwh = 1.0;
-      todayRows.forEach((r) => { maxKwh = Math.max(maxKwh, Number(r.elec_demand_kwh || 0)); });
-      maxKwh = Math.ceil(maxKwh * 10) / 10;
+      const H2 = 172, padR2 = 30, plotW2 = W - padL - padR2, plotH2 = H2 - padT - padB;
+      const xForTs2 = (ts) => padL + Math.max(0, Math.min(1, (ts - startOfDay) / (endMs - startOfDay))) * plotW2;
+      const actKwhMap = this._actualHourlyKwh || {};
+      const actCopMap = this._actualHourlyCop || {};
+      const hasActKwh = Object.keys(actKwhMap).length > 0;
+      const hasActCop = Object.keys(actCopMap).length > 0;
 
-      const yForKwh = (v) => padT + (1 - Math.max(0, Math.min(maxKwh, v)) / maxKwh) * plotH2;
-      const yForCop = (c) => padT + (1 - Math.max(0, Math.min(8.0, c)) / 8.0) * plotH2;
+      const maxKwh = Math.max(
+        1.0,
+        ...validRows.map((r) => Number(r.elec_demand_kwh) || 0),
+        ...Object.values(actKwhMap).map((v) => Number(v) || 0)
+      );
+      const yForKwh = (v) => padT + (1 - Math.max(0, v) / maxKwh) * plotH2;
+      const yForCop = (c) => padT + (1 - Math.max(0, Math.min(8, c)) / 8) * plotH2;
 
       const loadGridSvg = [0, maxKwh / 2, maxKwh].map((v) => {
         const y = yForKwh(v).toFixed(1);
-        return `<line x1="${padL}" y1="${y}" x2="${W - padR2}" y2="${y}" stroke="rgba(255,255,255,0.06)" stroke-width="1" /><text x="${padL - 5}" y="${Number(y) + 3.5}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="end">${v.toFixed(1)}</text>`;
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR2}" y2="${y}" stroke="var(--giq-bdr-1)" stroke-width="1" /><text x="${padL - 5}" y="${(Number(y) + 3.5).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">${v.toFixed(1)}</text>`;
       }).join('');
-      const copAxisSvg = [0, 4, 8].map((c) => `<text x="${W - padR2 + 5}" y="${(yForCop(c) + 3.5).toFixed(1)}" fill="rgba(139, 195, 74, 0.8)" font-size="9.5" text-anchor="start">${c}x</text>`).join('');
+      const copAxisSvg = [0, 4, 8].map((c) => `<text x="${W - padR2 + 5}" y="${(yForCop(c) + 3.5).toFixed(1)}" fill="var(--giq-green-txt)" font-size="9.5" text-anchor="start">${c}x</text>`).join('');
 
-      const barsSvg = [], copSegs = []; let curCopSeg = [];
-      for (let h = 0; h < 24; h++) {
-        const r = rowsByHour[h], cx = padL + (h + 0.5) * slotW, bw = Math.max(5, slotW * 0.62);
+      const barsSvg = [], actBarsSvg = [], copSegs = [], actCopPts = [];
+      let curCopSeg = [];
+      const bw = Math.max(4.5, (plotW2 / horizonHrs) * 0.64);
+      const curHrToday = now.getHours();
+
+      for (let h = 0; h < horizonHrs; h++) {
+        const r = rowsBySlot[h];
+        const tsCenter = startOfDay + (h + 0.5) * 3600000;
+        const cx = xForTs2(tsCenter);
         if (r) {
-          const kwh = Number(r.elec_demand_kwh || 0), eff = Number(r.efficiency || 0), mode = String(r.operating_mode || 'standby');
-          if (kwh > 0.005) {
-            const y = yForKwh(kwh), bh = padT + plotH2 - y;
-            const fill = mode === 'heating' ? 'rgba(255, 112, 67, 0.72)' : mode === 'cooling' ? 'rgba(41, 182, 246, 0.72)' : 'rgba(255, 255, 255, 0.18)';
-            barsSvg.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2.5" fill="${fill}"><title>${String(h).padStart(2, '0')}:00 — ${kwh.toFixed(2)} kWh${eff > 0.5 ? ` (COP ${eff.toFixed(1)})` : ''}</title></rect>`);
+          const kwh = Math.max(0, Number(r.elec_demand_kwh) || 0);
+          const mode = String(r.operating_mode || 'heating');
+          const fill = mode === 'cooling' ? '#29B6F6' : (mode === 'standby' ? 'rgba(148,163,184,0.28)' : '#FF7043');
+          if (kwh > 0) {
+            const y = yForKwh(kwh), bh = Math.max(1.5, padT + plotH2 - y);
+            barsSvg.push(`<rect x="${(cx - bw / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="${fill}" opacity="0.82"><title>${r.datetime}: ${kwh.toFixed(2)} kWh pred (${mode}, COP ${Number(r.efficiency || 0).toFixed(1)})</title></rect>`);
           }
-          if (eff > 0.5) curCopSeg.push(`${cx.toFixed(1)},${yForCop(eff).toFixed(1)}`);
+          const cop = Number(r.efficiency) || 0;
+          if (cop > 0.2) curCopSeg.push(`${cx.toFixed(1)},${yForCop(cop).toFixed(1)}`);
           else if (curCopSeg.length) { copSegs.push(curCopSeg); curCopSeg = []; }
         } else if (curCopSeg.length) { copSegs.push(curCopSeg); curCopSeg = []; }
+
+        if (h <= curHrToday && actKwhMap[h] !== undefined && Number(actKwhMap[h]) > 0.01) {
+          const ak = Number(actKwhMap[h]);
+          const ay = yForKwh(ak), abh = Math.max(1.5, padT + plotH2 - ay);
+          const abw = Math.max(3.2, bw * 0.56);
+          actBarsSvg.push(`<rect x="${(cx - abw / 2).toFixed(1)}" y="${ay.toFixed(1)}" width="${abw.toFixed(1)}" height="${abh.toFixed(1)}" rx="1.5" fill="rgba(255,213,79,0.28)" stroke="#FFD54F" stroke-width="1.2"><title>Actual ${String(h).padStart(2,'0')}:00: ${ak.toFixed(2)} kWh</title></rect>`);
+        }
+        if (h <= curHrToday && actCopMap[h] !== undefined) {
+          actCopPts.push([cx, yForCop(Number(actCopMap[h])), Number(actCopMap[h]), h]);
+        }
       }
       if (curCopSeg.length) copSegs.push(curCopSeg);
 
-      const copLineSvg = copSegs.map((seg) => {
-        if (seg.length === 1) { const [px, py] = seg[0].split(','); return `<circle cx="${px}" cy="${py}" r="2.2" fill="#8BC34A" />`; }
-        return `<polyline points="${seg.join(' ')}" fill="none" stroke="#8BC34A" stroke-width="2" stroke-linejoin="round" />`;
+      const copLineSvg = copSegs.map((seg) => (
+        seg.length === 1
+          ? `<circle cx="${seg[0].split(',')[0]}" cy="${seg[0].split(',')[1]}" r="2.2" fill="#8BC34A" />`
+          : `<polyline points="${seg.join(' ')}" fill="none" stroke="#8BC34A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />`
+      )).join('');
+
+      const actCopSvg = actCopPts.length
+        ? `${actCopPts.length > 1 ? `<polyline points="${actCopPts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke="#00E5FF" stroke-width="1.8" stroke-dasharray="3 2" />` : ''}${actCopPts.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="2.8" fill="#00E5FF" stroke="#111318" stroke-width="1"><title>Measured ${String(p[3]).padStart(2,'0')}:00 COP ${p[2].toFixed(2)}</title></circle>`).join('')}`
+        : '';
+
+      const dayTicksB = tickHours.map((hr) => {
+        const x = xForTs2(startOfDay + hr * 3600 * 1000).toFixed(1);
+        return `<text x="${x}" y="${H2 - 6}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="middle">${fmtTick(hr)}</text>`;
       }).join('');
+      const nowX2 = xForTs2(nowMs).toFixed(1);
+      const midX2 = xForTs2(midnightTomorrowMs).toFixed(1);
+      const midnightDivB = horizonHrs === 48
+        ? `<line x1="${midX2}" y1="${padT}" x2="${midX2}" y2="${padT + plotH2}" stroke="var(--giq-bdr-2)" stroke-width="1" stroke-dasharray="2 3" />`
+        : '';
 
-      const dayTicksB = [0, 4, 8, 12, 16, 20, 24].map((hr) => `<text x="${(padL + (hr / 24) * plotW2).toFixed(1)}" y="${H2 - 6}" fill="rgba(255,255,255,0.48)" font-size="9.5" text-anchor="middle">${hr === 24 ? '24:00' : `${String(hr).padStart(2, '0')}:00`}</text>`).join('');
-      const nowX2 = (padL + Math.max(0, Math.min(1, (nowMs - startOfDay) / (endOfDay - startOfDay))) * plotW2).toFixed(1);
-
-      return `${chartASvg}<div class="chart-card"><div class="chart-header"><span class="chart-title">Predicted Heat Pump Electrical Demand (kWh) & COP</span><div class="chart-legend"><span class="leg"><i style="background:#FF7043"></i>Heating</span>${caps.supports_cooling ? '<span class="leg"><i style="background:#29B6F6"></i>Cooling</span>' : ''}<span class="leg"><i style="background:#8BC34A"></i>${caps.supports_cooling ? 'COP / EER' : 'COP'}</span></div></div><svg viewBox="0 0 ${W} ${H2}" class="pace-svg">${loadGridSvg}${copAxisSvg}<line x1="${nowX2}" y1="${padT}" x2="${nowX2}" y2="${padT + plotH2}" stroke="rgba(255, 214, 0, 0.45)" stroke-width="1.2" stroke-dasharray="2 2" />${barsSvg.join('')}${copLineSvg}${dayTicksB}</svg></div>`;
+      return `${chartASvg}<div class="chart-card"><div class="chart-header"><span class="chart-title">Predicted ${horizonHrs === 48 ? '48h ' : ''}Electrical Demand (kWh) &amp; COP</span><div class="chart-legend"><span class="leg"><i style="background:#FF7043"></i>Pred Heat</span>${caps.supports_cooling ? '<span class="leg"><i style="background:#29B6F6"></i>Cooling</span>' : ''}${hasActKwh ? '<span class="leg"><i style="background:#FFD54F"></i>Actual kWh</span>' : ''}<span class="leg"><i style="background:#8BC34A"></i>Pred COP</span>${hasActCop ? '<span class="leg"><i style="background:#00E5FF"></i>Measured COP</span>' : ''}</div></div><svg viewBox="0 0 ${W} ${H2}" class="traj-svg">${loadGridSvg}${copAxisSvg}${midnightDivB}${barsSvg.join('')}${actBarsSvg.join('')}<line x1="${nowX2}" y1="${padT}" x2="${nowX2}" y2="${padT + plotH2}" stroke="rgba(255, 214, 0, 0.55)" stroke-width="1.2" stroke-dasharray="3 3" />${copLineSvg}${actCopSvg}${dayTicksB}</svg></div>`;
     }
 
-    _renderThermalViewSubbar() {
+    _renderThermalViewSubbar(statusPillHtml = '') {
       if (this._thermalSubTab !== 'overview') return '';
       const isVis = this._thermalViewMode === 'visual';
       const layLbl = this._thermalLayoutMode === 'boxed' ? '⊞ Boxed' : (this._thermalLayoutMode === 'onhw' ? '⊞ On-HW' : '⊞ Auto');
       return `
         <div class="tvis-subbar">
-          ${isVis ? `<button type="button" class="tvis-sub-btn" data-th-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-HW">${layLbl}</button>` : ''}
-          <div class="seg-group tvis-sub-seg">
-            <button type="button" class="seg-btn ${isVis ? 'active' : ''}" data-th-view-set="visual">Visual</button>
-            <button type="button" class="seg-btn ${!isVis ? 'active' : ''}" data-th-view-set="classic">Classic</button>
+          <div class="tvis-subbar-left">${statusPillHtml}</div>
+          <div class="tvis-subbar-right">
+            ${isVis ? `<button type="button" class="tvis-sub-btn" data-th-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-HW">${layLbl}</button>` : ''}
+            <div class="seg-group tvis-sub-seg">
+              <button type="button" class="seg-btn ${isVis ? 'active' : ''}" data-th-view-set="visual">Visual</button>
+              <button type="button" class="seg-btn ${!isVis ? 'active' : ''}" data-th-view-set="classic">Classic</button>
+            </div>
           </div>
         </div>
       `;
@@ -676,6 +900,8 @@ export function registerThermalCard(shared) {
         roomPills,
         ctrlStateLabel,
         ctrlSub,
+        liveStatusBadgeHtml,
+        forecast48hKwh,
       } = ctx;
 
       const hpMeta = (this._wsMeta && this._wsMeta.heatpump_meta) || {};
@@ -748,17 +974,17 @@ export function registerThermalCard(shared) {
           <div class="tvis-box-sub">${dhwSub}${hasDiverter ? ` · Diverter <strong>${divKw.toFixed(2)} kW</strong>` : ''}</div>
         </div>`;
       const boxFc = `
-        <div class="tvis-box ac-green" data-th-nav="calibration">
+        <div class="tvis-box ac-green" data-th-nav="prediction">
           <div class="tvis-box-top">
-            <span class="tvis-box-title">48h Forecast &amp; Control</span>
+            <span class="tvis-box-title">Today &amp; 48h Forecast</span>
             <span class="tvis-tag green">${this._escHtml(ctrlStateLabel)}</span>
           </div>
-          <div class="tvis-box-val">${predTotalKwh.toFixed(1)} kWh</div>
+          <div class="tvis-box-val">${predTotalKwh.toFixed(1)} kWh${forecast48hKwh !== null ? ` <span class="tvis-sub-inline">/ ${forecast48hKwh.toFixed(1)} 48h</span>` : ''}</div>
           <div class="tvis-box-sub">Off-Peak ${Number(predOffpeak).toFixed(1)} · Peak ${Number(predPeak).toFixed(1)} kWh · ${ctrlSub}</div>
         </div>`;
 
       return `
-        ${this._renderThermalViewSubbar()}
+        ${this._renderThermalViewSubbar(liveStatusBadgeHtml)}
         ${tAlerts.length ? `<div class="alerts-stack">${tAlerts.join('')}</div>` : ''}
         <div class="tvis-root ${modeCls}">
           <div class="tvis-strip">
@@ -768,7 +994,7 @@ export function registerThermalCard(shared) {
               ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f59e0b"></span>Flow / Ret: <strong>${live.flowTempC.toFixed(1)}° / ${live.returnTempC.toFixed(1)}°C</strong>${live.deltaTC !== null ? ` (ΔT ${live.deltaTC.toFixed(1)}°)` : ''}</div>`
               : (live.flowTempC !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f59e0b"></span>Flow: <strong>${live.flowTempC.toFixed(1)}°C</strong></div>` : '')}
             ${live.flowTargetC !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f97316"></span>Target: <strong>${live.flowTargetC.toFixed(1)}°C</strong></div>` : ''}
-            ${isRunning && live.compUtilPct !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#14b8a6"></span>Comp: <strong>${live.compUtilPct.toFixed(0)}%</strong>${live.compSpeedRps !== null ? ` (${live.compSpeedRps.toFixed(0)} rps)` : ''}</div>` : ''}
+            ${isRunning && live.compUtilPct !== null ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#14b8a6"></span>Comp: <strong>${live.compUtilPct.toFixed(0)}%</strong>${live.compSpeedRps !== null ? ` (${live.compSpeedRps.toFixed(0)} ${this._escHtml(live.compSpeedUnit || 'rps')})` : ''}</div>` : ''}
             ${spfSeasonal ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#22c55e"></span>Seasonal SPF: <strong>${Number(spfSeasonal).toFixed(2)}</strong></div>` : ''}
             <div class="tvis-strip-item"><span class="tvis-dot" style="background:#a855f7"></span>Learner: <strong>${Number(tl.confidence_pct || 0)}%</strong>${insul ? ` · Grade <strong>${this._escHtml(insul.grade)}</strong>` : ''}</div>
           </div>
@@ -1079,12 +1305,18 @@ export function registerThermalCard(shared) {
         ? 'Separate water heater · Excluded from HP forecast'
         : `${cleanDhwStrat}${dhwTime ? ` @ ${this._escHtml(dhwTime.slice(0, 5))}` : ''}${hasCylinderSensor && dhwCylTemp > 0 ? ` · <strong>${dhwCylTemp.toFixed(0)}°C</strong>` : ''}`;
 
+      const hourlyAll = this._attr('predicted_hp', 'hourly_data', []) || [];
+      const forecast48hKwh = hourlyAll.length > 24
+        ? hourlyAll.slice(0, 48).reduce((s, r) => s + (Number(r && r.elec_demand_kwh) || 0), 0)
+        : null;
+      const liveStatusBadgeHtml = `<div class="status-pill ${statusPillCls}"><span class="pill-pulse"></span>${statusText}</div>`;
+
       if (this._thermalViewMode === 'visual') {
         return this._renderVisualOverviewTab({
           tAlerts, hasLiveIndoor, indoorAvg, activeTarget, activeMode, outdoorTemp, hasLiveOutdoor,
           hpModel, copA7W35, predTotalKwh, predOffpeak, predPeak, dhwCost, dhwSub, dhwQuickBoostHtml,
           hasCylinderSensor, dhwCylTemp, dhwSet, dhwScheduleMode, live, isRunning, roomPills,
-          ctrlStateLabel, ctrlSub,
+          ctrlStateLabel, ctrlSub, liveStatusBadgeHtml, forecast48hKwh,
         });
       }
 
@@ -1125,7 +1357,52 @@ export function registerThermalCard(shared) {
         </div>
       `;
     }
-	_renderTuningTab() {
+    _renderPredictionTab() {
+      const { caps } = this._getHeatPumpMeta();
+      const hourlyAll = this._attr('predicted_hp', 'hourly_data', []) || [];
+      const now = new Date();
+      const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
+      const startTom = startToday + 24 * 3600000;
+      const endTom = startToday + 48 * 3600000;
+
+      const todayKwh = this._num('predicted_hp', 0);
+      const offpeakKwh = this._num('hp_offpeak_usage', this._attr('predicted_hp', 'today_offpeak_kwh', 0));
+      const peakKwh = this._num('hp_peak_usage', this._attr('predicted_hp', 'today_peak_kwh', 0));
+      let tomKwh = 0, tomCnt = 0;
+      hourlyAll.forEach((r) => {
+        if (!r || !r.datetime) return;
+        const ts = new Date(r.datetime).getTime();
+        if (ts >= startTom && ts < endTom) {
+          tomKwh += Number(r.elec_demand_kwh) || 0;
+          tomCnt += 1;
+        }
+      });
+      const total48 = todayKwh + tomKwh;
+      const actTodayKwh = Object.values(this._actualHourlyKwh || {}).reduce((s, v) => s + (Number(v) || 0), 0);
+
+      const predActions = [
+        { btnKey: 'btn_predict_hp', svc: 'gridiq.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 48-hour thermal envelope & weather forecast prediction.', svg: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>' },
+        { btnKey: 'btn_optimize_dhw', svc: 'gridiq.optimize_dhw', label: 'Optimize DHW', color: '#29B6F6', tip: 'Recalculates daily hot water demand and cost forecast.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
+      ];
+
+      return `
+        <div class="stats-grid" style="margin-bottom:12px;">
+          <div class="stat-tile"><div class="stat-label">TODAY FORECAST</div><div class="stat-val amber">${todayKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak ${Number(offpeakKwh).toFixed(1)} · Peak ${Number(peakKwh).toFixed(1)} kWh</div></div>
+          <div class="stat-tile"><div class="stat-label">TOMORROW FORECAST</div><div class="stat-val cyan">${tomCnt ? `${tomKwh.toFixed(1)} kWh` : 'Pending'}</div><div class="stat-sub">${tomCnt ? `${tomCnt}h weather outlook` : 'Awaiting 48h weather slots'}</div></div>
+          <div class="stat-tile"><div class="stat-label">48-HOUR TOTAL</div><div class="stat-val green">${total48.toFixed(1)} kWh</div><div class="stat-sub">${actTodayKwh > 0.05 ? `Actual today so far: <strong>${actTodayKwh.toFixed(1)} kWh</strong>` : 'Updates automatically every hour'}</div></div>
+        </div>
+
+        <div class="thermal-charts-stack">
+          ${this._buildThermalChartsSvg(caps)}
+        </div>
+
+        <div class="actions-row-5" style="margin-top:12px;">
+          ${predActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
+        </div>
+      `;
+    }
+
+    _renderTuningTab() {
       const { adapterName, caps } = this._getHeatPumpMeta();
       const mpcOn = this._isOn('mpc_master_switch'), quarantineOn = this._isOn('hp_quarantine');
       const dhwAutoOn = this._isOn('dhw_auto_schedule');
@@ -1158,7 +1435,7 @@ export function registerThermalCard(shared) {
       const copA7W35 = Number(this._attr('predicted_hp', 'cop_a7_w35', wsProfile.cop_a7_w35 ?? 4.8));
       const copSource = String(this._attr('predicted_hp', 'cop_data_source', wsProfile.data_source || 'Manufacturer EN 14511 Datasheet'));
       const copAnchors = String(this._attr('predicted_hp', 'cop_en14511_anchors', wsProfile.en14511_anchors || ''));
-      const copSpecTip = copAnchors ? `Source: ${copSource} — Anchors: ${copAnchors}. Switch to Generic / Custom ASHP to override capacity manually.` : `Source: ${copSource}. Switch to Generic / Custom ASHP to override capacity manually.`;
+      const copSpecTip = copAnchors ? `Source: ${copSource} — Anchors: ${copAnchors}. Switch to Generic / Custom ASHP to override capacity manually.` : `Source: ${copSource}.`;
 
       const roomMod = this._str('hp_room_mod', 'Active'), modOpts = (this._st('hp_room_mod')?.attributes?.options) || ['Active', 'Expanded', 'Inactive'];
       const dhwSched = this._str('hp_dhw_schedule', 'Auto (Optimizer)');
@@ -1174,7 +1451,6 @@ export function registerThermalCard(shared) {
 
       const tOffpeak = this._num('target_temp_offpeak', 21.5), tDay = this._num('target_temp_day', 21.0), tCool = this._num('target_temp_cooling', 23.0);
       const curve = this._num('hp_heating_curve', 0.4), cutoff = this._num('hp_summer_cutoff', 17.0), maxOut = this._num('hp_max_output', 7.0);
-      const designHtc = this._num('design_htc', 350);
       const dhwSet = this._num('dhw_setpoint', 50.0), dhwVol = this._num('dhw_volume', 300);
 
       const canControlMpc = !caps.is_advisory_only && (caps.supports_flow_temp_control || caps.supports_room_temp_control);
@@ -1183,8 +1459,8 @@ export function registerThermalCard(shared) {
       const showDhwSizing = dhwSched !== 'None / Separate';
 
       const tuningActions = [
-        { btnKey: 'btn_predict_hp', svc: 'gridiq.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 24-hour thermal envelope & weather forecast heat pump demand model.', svg: '<svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>' },
-        { btnKey: 'btn_optimize_dhw', svc: 'gridiq.optimize_dhw', label: 'Optimize DHW', color: '#29B6F6', tip: 'Recalculates daily hot water demand and cost for the active DHW schedule.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
+        { btnKey: 'btn_predict_hp', svc: 'gridiq.predict_heatpump_load', label: 'Predict HP', color: '#FF7043', tip: 'Re-runs the 48-hour thermal envelope & weather forecast prediction.', svg: '<svg viewBox="0 0 24 24"><path d="M11 21h-1l1-7H7.5c-.58 0-.57-.32-.38-.66.19-.34.05-.08.07-.12C8.48 10.94 10.42 7.54 13 3h1l-1 7h3.5c.49 0 .56.33.47.51l-.07.15C12.96 17.55 11 21 11 21z"/></svg>' },
+        { btnKey: 'btn_optimize_dhw', svc: 'gridiq.optimize_dhw', label: 'Optimize DHW', color: '#29B6F6', tip: 'Recalculates daily hot water demand and cost forecast.', svg: '<svg viewBox="0 0 24 24"><path d="M12 2c-5.33 4.55-8 8.48-8 11.8 0 4.98 3.8 8.2 8 8.2s8-3.22 8-8.2c0-3.32-2.67-7.25-8-11.8z"/></svg>' },
       ];
       if (caps.supports_dhw_boost && showDhwSizing) {
         tuningActions.push({
@@ -1201,54 +1477,75 @@ export function registerThermalCard(shared) {
         .replace(' (No Control — Forecast & Battery Reserve)', '')
         .replace(' (myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic)', '');
       const capacityCardHtml = isCustomProfile
-        ? `<div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3" max="16" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>`
-        : `<div class="stat-tile" data-tip="${this._escHtml(copSpecTip)}"><div class="stat-label">EN 14511 PROFILE SPECS</div><div class="stat-val amber" style="font-size:18px;">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(2)}</div><div class="stat-sub">Min Mod: <strong>${minElecW.toFixed(0)} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div><div class="stat-sub" style="margin-top:2px;font-size:10px;opacity:0.75;">Source: ${this._escHtml(copSource)}</div></div>`;
+        ? `<div class="ctrl-box no-mb"><div class="slider-top"><span class="ctrl-label">HP Thermal Capacity</span><span class="slider-val amber" data-fmt="kw1">${maxOut.toFixed(1)} kW</span></div><input type="range" min="3.0" max="20.0" step="0.5" value="${maxOut}" data-slider="hp_max_output" /></div>`
+        : `<div class="stat-tile" data-tip="${this._escHtml(copSpecTip)}"><div class="stat-label">EN 14511 PROFILE SPECS</div><div class="stat-val amber">${ratedKw.toFixed(1)} kW · COP ${copA7W35.toFixed(2)}</div><div class="stat-sub">Min Mod: <strong>${minElecW} W</strong> · ${this._escHtml(refrigerant)} · ${this._escHtml(shortAdapter)}</div><div class="stat-sub" style="margin-top:2px;font-size:10px;opacity:0.8;">Source: ${this._escHtml(copSource)}</div></div>`;
 
-      return `
-        <div class="thermal-charts-stack">
-          ${this._buildThermalChartsSvg(caps)}
+      const wrapCtrlAcc = (key, title, summary, bodyHtml, tone = '') => {
+        const isOpen = Boolean(this._ctrlAccOpen && this._ctrlAccOpen[key]);
+        return `
+          <div class="tcal-acc ${isOpen ? 'open' : ''}">
+            <button type="button" class="tcal-acc-head" data-ctrl-acc="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+              <div class="tcal-acc-left">
+                <span class="tcal-acc-title">${title}</span>
+                <span class="tcal-acc-sum ${tone}">${summary}</span>
+              </div>
+              <span class="tcal-acc-chev">${isOpen ? '▴' : '▾'}</span>
+            </button>
+            ${isOpen ? `<div class="tcal-acc-body">${bodyHtml}</div>` : ''}
+          </div>
+        `;
+      };
+
+      const heatingBody = `
+        ${canControlMpc ? `<div class="ctrl-grid-3" style="margin-bottom:10px;"><div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">${caps.supports_flow_temp_control ? 'Smart Flow Control' : 'Smart Room Control'}</div><div class="ctrl-sub">${mpcOn ? 'Active (15m Loops)' : 'Native Auto'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div></div>` : ''}
+        <div class="sliders-grid-3">
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Off-Peak Target (Model)' : 'Off-Peak Pre-Heat Target'}</span><span class="slider-val amber" data-fmt="deg1">${tOffpeak.toFixed(1)}°C</span></div><input type="range" min="16.0" max="24.0" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Standard Day Temp (Model)' : 'Standard Day Target'}</span><span class="slider-val blue" data-fmt="deg1">${tDay.toFixed(1)}°C</span></div><input type="range" min="16.0" max="23.0" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
+          ${caps.supports_cooling ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="deg1">${tCool.toFixed(1)}°C</span></div><input type="range" min="18.0" max="26.0" step="0.5" value="${tCool}" data-slider="target_temp_cooling" /></div>` : ''}
+          ${showHeatingCurve ? `<div class="ctrl-box" data-tip="${caps.is_advisory_only ? 'Match the weather-compensation heating curve set on your heat pump controller so GridIQ models flow temperatures and COP accurately.' : 'Weather-compensation curve slope written to your heat pump controller.'}"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Heating Curve (Model)' : 'Heating Curve'}</span><span class="slider-val purple" data-fmt="eff2">${curve.toFixed(2)}</span></div><input type="range" min="0.10" max="1.20" step="0.05" value="${curve}" data-slider="hp_heating_curve" /></div>` : ''}
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)</span><span class="slider-val amber" data-fmt="deg1">${cutoff.toFixed(1)}°C</span></div><input type="range" min="12.0" max="22.0" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" /></div>
+          ${caps.supports_room_modulation_select ? `<div class="ctrl-box"><label class="ctrl-label">Room Temp Modulation</label><select class="ctrl-select" data-select="hp_room_mod">${modOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === roomMod ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
+      `;
 
-        <div class="sec-head">Thermal & DHW Switches</div>
-        <div class="ctrl-grid-3">
-          ${canControlMpc ? `<div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">${caps.supports_flow_temp_control ? 'MPC AI Flow Control' : 'MPC Room Temp Control'}</div><div class="ctrl-sub">${mpcOn ? (caps.supports_flow_temp_control ? 'Active (Modulating Flow)' : 'Active (Target Setpoint)') : 'Disabled (Native Auto)'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div>` : ''}
-          <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine"><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>
-          ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Enabled' : 'Disabled'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
+      const dhwBody = `
+        ${canControlDhw ? `<div class="ctrl-grid-3" style="margin-bottom:10px;"><div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div></div>` : ''}
+        <div class="sliders-grid-3">
+          ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump timer, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
+          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="deg0">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="65" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
+          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="vol">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
+          ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
+      `;
 
-        <div class="sec-head">Heat Pump COP Performance Profile (Forecasting Physics)</div>
-        <div class="ctrl-grid-3">
-          <div class="ctrl-box no-mb" data-tip="Select your heat pump model's EN 14511 COP curve for daily electricity demand forecasting (works with any Control Integration, including Autonomous / Monitor-Only).">
+      const profileBody = `
+        <div class="ctrl-grid-3" style="margin-bottom:10px;">
+          <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves battery charge for predicted daytime peak heat pump demand — works even in Autonomous / Monitor-Only mode."><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${quarantineOn ? 'Active (Runway Protected)' : 'Disabled'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>
+          <div class="ctrl-box no-mb" data-tip="Select your heat pump model's EN 14511 COP curve for daily electricity demand forecasting (works in all control modes, including Autonomous / Monitor-Only).">
             <label class="ctrl-label">COP Performance Profile</label>
             <select class="ctrl-select" data-select="heatpump_model">${modelOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === hpModel ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select>
           </div>
           ${capacityCardHtml}
         </div>
+      `;
 
-        <div class="sec-head">${caps.is_advisory_only ? 'Autonomous Controller Model Inputs' : 'Target Temperatures & Weather Compensation'}</div>
-        <div class="sliders-grid-3">
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Off-Peak Target (Model)' : 'Off-Peak Boost Temp'}</span><span class="slider-val amber" data-fmt="temp">${tOffpeak.toFixed(1)}°C</span></div><input type="range" min="18" max="24" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Standard Day Temp (Model)' : 'Standard Day Temp'}</span><span class="slider-val green" data-fmt="temp">${tDay.toFixed(1)}°C</span></div><input type="range" min="17" max="23" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
-          ${caps.supports_cooling ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="temp">${tCool.toFixed(1)}°C</span></div><input type="range" min="20" max="27" step="0.5" value="${tCool}" data-slider="target_temp_cooling" /></div>` : ''}
-          ${showHeatingCurve ? `<div class="ctrl-box" data-tip="${caps.is_advisory_only ? 'Match the weather-compensation heating curve set on your heat pump controller so GridIQ predicts flow temperature and COP accurately.' : 'Weather-compensation slope controlling flow temperature versus outdoor temperature.'}"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Heating Curve (Model)' : 'Heating Curve'}</span><span class="slider-val purple" data-fmt="eff2">${curve.toFixed(2)}</span></div><input type="range" min="0.1" max="1.2" step="0.05" value="${curve}" data-slider="hp_heating_curve" /></div>` : ''}
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)</span><span class="slider-val amber" data-fmt="temp">${cutoff.toFixed(1)}°C</span></div><input type="range" min="12" max="22" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" /></div>
-          ${caps.supports_room_modulation_select ? `<div class="ctrl-box"><label class="ctrl-label">Room Temp Modulation</label><select class="ctrl-select" data-select="hp_room_mod">${modOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === roomMod ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
+      const shortModel = hpModel.replace(/^Vaillant\s+/i, '');
+      const heatSum = `${tDay.toFixed(1)}° / ${tOffpeak.toFixed(1)}°C${showHeatingCurve ? ` · Curve ${curve.toFixed(2)}` : ''}`;
+      const dhwSum = showDhwSizing ? `${dhwSched.split(' ')[0]} · ${dhwSet.toFixed(0)}°C · ${dhwVol.toFixed(0)}L` : 'Excluded';
+      const profSum = `${shortModel} · COP ${copA7W35.toFixed(2)} · ${quarantineOn ? 'Reserve On' : 'Reserve Off'}`;
+
+      return `
+        <div class="tcal-stack">
+          ${wrapCtrlAcc('heating', 'Space Heating &amp; Weather Curve', heatSum, heatingBody, canControlMpc && mpcOn ? 'ok' : '')}
+          ${wrapCtrlAcc('dhw', 'Hot Water (DHW) &amp; Solar Diverter', dhwSum, dhwBody, dhwAutoOn ? 'ok' : '')}
+          ${wrapCtrlAcc('profile', 'Heat Pump Profile &amp; Battery Reserve', profSum, profileBody, quarantineOn ? 'ok' : '')}
         </div>
 
-        <div class="sec-head">Hot Water (DHW) Settings</div>
-        <div class="sliders-grid-3">
-          ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump's internal DHW timer slot, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
-          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="temp">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="60" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
-          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="liters">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
-          ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
-        </div>
-
-        <div class="sec-head">Thermal Actions</div>
-        <div class="actions-row-5">
+        <div class="actions-row-5" style="margin-top:12px;">
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
         </div>
 
-        ${this._renderAdapterLogDrawer('thermal')}
+        ${this._renderAdapterHealthLog('thermal', 'active_target_temp')}
       `;
     }
 
@@ -1343,29 +1640,68 @@ export function registerThermalCard(shared) {
         },
       ];
 
-      const paramCardsHtml = paramCards.map((p) => {
-        const pct = Math.max(0, Math.min(100, Math.round((p.cur / Math.max(1, p.target)) * 100)));
-        return `
-          <div class="tcal-param-card" data-tip="${this._escHtml(p.tip)}">
-            <div class="tcal-param-top">
-              <span class="stat-label">${p.label}</span>
-              <span class="tcal-param-cnt">${p.cur}/${p.target}</span>
-            </div>
-            <div class="tcal-param-val ${p.cls}">${p.val}</div>
-            <div class="tcal-param-sub">${this._escHtml(p.sub)}</div>
-            <div class="tcal-pbar"><div class="tcal-pbar-fill ${p.cls}" style="width:${pct}%"></div></div>
-          </div>
-        `;
-      }).join('');
-
       const spfToday = spf.today && spf.today.spf ? Number(spf.today.spf).toFixed(2) : '—';
       const spf7d = spf.last_7d && spf.last_7d.spf ? Number(spf.last_7d.spf).toFixed(2) : '—';
       const spfSeas = spf.seasonal && spf.seasonal.spf ? Number(spf.seasonal.spf).toFixed(2) : '—';
       const spfSpace = spf.seasonal && spf.seasonal.space_spf ? Number(spf.seasonal.space_spf).toFixed(2) : (live.copHc !== null ? live.copHc.toFixed(2) : '—');
       const spfDhw = spf.seasonal && spf.seasonal.dhw_spf ? Number(spf.seasonal.dhw_spf).toFixed(2) : (live.copHwc !== null ? live.copHwc.toFixed(2) : '—');
       const unitCopTxt = (live.copHc !== null || live.copHwc !== null)
-        ? ` · Unit HC ${live.copHc !== null ? live.copHc.toFixed(2) : '—'} / DHW ${live.copHwc !== null ? live.copHwc.toFixed(2) : '—'}`
-        : '';
+        ? `Unit Space ${live.copHc !== null ? live.copHc.toFixed(2) : '—'} / DHW ${live.copHwc !== null ? live.copHwc.toFixed(2) : '—'}`
+        : 'Rolling GridIQ efficiency';
+
+      const allEightCardsHtml = [
+        ...paramCards.map((p) => {
+          const pct = Math.max(0, Math.min(100, Math.round((p.cur / Math.max(1, p.target)) * 100)));
+          return `
+            <div class="tcal-param-card" data-tip="${this._escHtml(p.tip)}">
+              <div class="tcal-param-top">
+                <span class="stat-label">${p.label}</span>
+                <span class="tcal-param-cnt">${p.cur}/${p.target}</span>
+              </div>
+              <div class="tcal-param-val ${p.cls}">${p.val}</div>
+              <div class="tcal-param-sub">${this._escHtml(p.sub)}</div>
+              <div class="tcal-pbar"><div class="tcal-pbar-fill ${p.cls}" style="width:${pct}%"></div></div>
+            </div>
+          `;
+        }),
+        `
+          <div class="tcal-param-card" data-tip="Rolling Seasonal Performance Factor (Total Heat Output ÷ Total Electricity).">
+            <div class="tcal-param-top"><span class="stat-label">TODAY / 7D / SEASONAL SPF</span></div>
+            <div class="tcal-param-val green">${spfToday} <span class="tvis-sub-inline">/ ${spf7d} / ${spfSeas}</span></div>
+            <div class="tcal-param-sub">Measured thermal efficiency</div>
+          </div>
+        `,
+        `
+          <div class="tcal-param-card" data-tip="Efficiency split between Space Heating and Domestic Hot Water cycles.">
+            <div class="tcal-param-top"><span class="stat-label">SPACE vs DHW SPF</span></div>
+            <div class="tcal-param-val blue">${spfSpace} <span class="tvis-sub-inline">/ ${spfDhw}</span></div>
+            <div class="tcal-param-sub">${this._escHtml(unitCopTxt)}</div>
+          </div>
+        `,
+        `
+          <div class="tcal-param-card" data-tip="Rolling Mean Absolute Error comparing GridIQ's predicted indoor temperature & energy against actual readings.">
+            <div class="tcal-param-top"><span class="stat-label">FORECAST ERROR (MAE)</span></div>
+            <div class="tcal-param-val teal" style="font-size:14.5px;">1h: ${acc1h} · 4h: ${acc4h} · 8h: ${acc8h}</div>
+            <div class="tcal-param-sub">24h Temp ${acc24h} · Energy ${kwh24h}</div>
+          </div>
+        `,
+      ].join('');
+
+      // Plain-English explanation of what Passive Learning is doing, waiting for, or ignoring right now
+      const waitParts = [];
+      if (Number(samples.tau || 0) < 3) waitParts.push('a quiet unheated coasting period (usually overnight) to refine Thermal Mass (Tau)');
+      if (Number(samples.deadtime || 0) < 2) waitParts.push('a cold-start heating ramp to measure Emitter Lag');
+      if (Number(samples.gamma || 0) < 2) waitParts.push('sunny daytime intervals to refine Solar Gain (Gamma)');
+      const statusRaw = String(tl.status || 'Learning active');
+      const plainSummary = tl.enabled === false
+        ? 'Passive background learning is currently paused. GridIQ is holding its last learned thermal model until you resume.'
+        : (
+          `<strong>Status:</strong> ${this._escHtml(statusRaw)}. ` +
+          (tl.disturbance_reason
+            ? `<strong>Ignored / Gate:</strong> ${this._escHtml(tl.disturbance_reason)} — GridIQ automatically skips noisy intervals (such as cooking, open windows, or ΔT &lt; 5°C) so bad readings never skew your model. `
+            : `No indoor disturbances detected — steady heating intervals (ΔT ≥ 5°C) are updating your building heat loss automatically. `) +
+          (waitParts.length ? `<strong>Waiting for:</strong> ${waitParts.join('; ')}.` : 'All five building parameters have live samples and continue refining smoothly.')
+        );
 
       const learnerDashboardHtml = `
         <div class="tcal-hero-card">
@@ -1373,37 +1709,19 @@ export function registerThermalCard(shared) {
             <div>
               <div class="stat-label" style="margin-bottom:3px;">PASSIVE BACKGROUND THERMAL LEARNER &amp; ROLLING SPF</div>
               <div class="tcal-hero-status">
-                ${this._escHtml(tl.status || 'Learning active (works automatically with your heat pump controller)')}
-                ${tl.disturbance_reason ? `<span class="tcal-dist-pill">Last gate: ${this._escHtml(tl.disturbance_reason)}</span>` : ''}
+                ${this._escHtml(statusRaw)}
+                ${tl.disturbance_reason ? `<span class="tcal-dist-pill">Gate: ${this._escHtml(tl.disturbance_reason)}</span>` : ''}
               </div>
             </div>
-            <span class="status-pill ${tl.enabled === false ? 'pill-amber' : 'pill-green'}">${Number(tl.confidence_pct || 0)}% Confidence · ${Number(tl.total_samples || 0)} samples</span>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              ${insul ? `<span class="status-pill pill-cyan">Grade ${this._escHtml(insul.grade)} · ${Number(insul.w_per_m2_k || 0).toFixed(2)} W/m²·K</span>` : ''}
+              <span class="status-pill ${tl.enabled === false ? 'pill-amber' : 'pill-green'}">${Number(tl.confidence_pct || 0)}% Confidence · ${Number(tl.total_samples || 0)} samples</span>
+            </div>
           </div>
 
-          <div class="tcal-param-grid">${paramCardsHtml}</div>
+          <div class="tcal-plain-box">${plainSummary}</div>
 
-          <div class="tcal-spf-strip">
-            <div class="tcal-spf-tile">
-              <span class="stat-label">TODAY / 7D / SEASONAL SPF</span>
-              <div class="tcal-spf-val green">${spfToday} <span class="tvis-sub-inline">/ ${spf7d} / ${spfSeas}</span></div>
-            </div>
-            <div class="tcal-spf-tile">
-              <span class="stat-label">SPACE vs DHW SPF</span>
-              <div class="tcal-spf-val cyan">${spfSpace} <span class="tvis-sub-inline">/ ${spfDhw}</span></div>
-              ${unitCopTxt ? `<div class="tcal-param-sub">${unitCopTxt.slice(3)}</div>` : ''}
-            </div>
-            <div class="tcal-spf-tile">
-              <span class="stat-label">FORECAST ERROR (MAE)</span>
-              <div class="tcal-spf-val teal">1h: ${acc1h} · 4h: ${acc4h} · 8h: ${acc8h}</div>
-              <div class="tcal-param-sub">24h Temp ${acc24h} · Energy ${kwh24h}</div>
-            </div>
-            ${insul ? `
-            <div class="tcal-spf-tile">
-              <span class="stat-label">INSULATION GRADE</span>
-              <div class="tcal-spf-val purple">Grade ${this._escHtml(insul.grade)}</div>
-              <div class="tcal-param-sub">${Number(insul.w_per_m2_k || 0).toFixed(2)} W/m²·°C</div>
-            </div>` : ''}
-          </div>
+          <div class="tcal-grid-2x4">${allEightCardsHtml}</div>
 
           ${this._buildForecastAccuracyChartSvg(tl)}
 
@@ -1493,7 +1811,7 @@ export function registerThermalCard(shared) {
             return `<span class="fid-pill ${on ? 'fid-on' : 'fid-off'}" data-tip="${this._escHtml(b.tip)}">${on ? '●' : '○'} ${this._escHtml(b.label)}</span>`;
           }).join('')}
         </div>
-        <div class="tcal-subhead">Extended Heat Pump Telemetry (${Number(fidelity.extended_count || 0)}/${Number(fidelity.extended_total || 6)} · eBUSd / MQTT)</div>
+        <div class="tcal-subhead">Extended Heat Pump Telemetry (${Number(fidelity.extended_count || 0)}/${Number(fidelity.extended_total || 6)} · Optional)</div>
         <div class="fidelity-strip" style="margin-bottom:14px;">
           ${extSensorBadges.map((b) => {
             const on = Boolean(extFlags[b.key]);
@@ -1564,7 +1882,8 @@ export function registerThermalCard(shared) {
         .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); font-size:12px; color:var(--giq-text-mid); }
         .tvis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .tvis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+        .tvis-subbar { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
+        .tvis-subbar-left, .tvis-subbar-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .tvis-sub-btn { padding:5px 11px; border-radius:9px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-mid); font-size:11.5px; font-weight:700; cursor:pointer; }
         .tvis-sub-btn:hover { background:var(--giq-surf-3); color:var(--giq-ink); }
         .tvis-sub-seg { margin:0; }
@@ -1596,7 +1915,11 @@ export function registerThermalCard(shared) {
         .tcal-hero-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
         .tcal-hero-status { font-size:12px; color:var(--giq-text-mid); display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
         .tcal-dist-pill { font-size:10.5px; font-weight:700; padding:2px 8px; border-radius:999px; background:rgba(245,158,11,0.16); color:var(--giq-amber-txt); }
-        .tcal-param-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; margin-bottom:10px; }
+        .tcal-grid-2x4 { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:9px; margin-bottom:12px; }
+        @container gridiq-thermal-card (max-width: 360px) { .tcal-grid-2x4 { grid-template-columns:1fr; } }
+        .tcal-plain-box { padding:10px 12px; border-radius:11px; background:var(--giq-surf-2); border-left:3px solid #22c55e; font-size:12px; line-height:1.45; color:var(--giq-text-mid); margin-bottom:12px; }
+        .tcal-plain-box strong { color:var(--giq-ink); }
+        .tcal-param-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-bottom:10px; }
         .tcal-param-card { padding:10px 11px; border-radius:12px; background:var(--giq-surf-2); border:1px solid var(--giq-bdr-1); }
         .tcal-param-top { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px; }
         .tcal-param-cnt { font-size:10px; font-weight:700; color:var(--giq-text-lo); font-variant-numeric:tabular-nums; }
@@ -1703,6 +2026,11 @@ export function registerThermalCard(shared) {
         }
         .tabs::-webkit-scrollbar {
           display: none;
+        }
+        @container gridiq-thermal-card (max-width: 560px) {
+          .header { flex-wrap: wrap; row-gap: 8px; }
+          .tabs { width: 100%; justify-content: space-between; }
+          .tabs .tab-btn { flex: 1 1 auto; text-align: center; padding: 6px 8px; font-size: 12px; }
         }
         .tab-btn {
           padding: 5px 10px;
@@ -1880,8 +2208,9 @@ export function registerThermalCard(shared) {
               <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${this._escHtml(title)}</span></div>
               <div class="tabs">
                 <button class="tab-btn" data-thermal-sub="overview">Overview</button>
-                <button class="tab-btn" data-thermal-sub="tuning">Controls &amp; Forecast</button>
-                <button class="tab-btn" data-thermal-sub="calibration">Learning &amp; Diagnostics</button>
+                <button class="tab-btn" data-thermal-sub="prediction">Prediction</button>
+                <button class="tab-btn" data-thermal-sub="tuning">Controls</button>
+                <button class="tab-btn" data-thermal-sub="calibration">Learning</button>
               </div>
             </div>
             <div class="card-body"></div>
@@ -1893,7 +2222,9 @@ export function registerThermalCard(shared) {
             if (this._thermalSubTab === btn.dataset.thermalSub) return;
             this._thermalSubTab = btn.dataset.thermalSub;
             this._lastWatchedSig = '';
-            if (this._thermalSubTab === 'tuning') {
+            if (this._thermalSubTab === 'prediction') {
+              this._fetchThermalHistory(false);
+            } else if (this._thermalSubTab === 'tuning') {
               this._fetchAdapterEvents(false, 'thermal', 'active_target_temp');
             }
             this._render();
@@ -1942,6 +2273,7 @@ export function registerThermalCard(shared) {
 
       let html = '';
       if (this._thermalSubTab === 'overview') html = this._renderOverviewTab();
+      else if (this._thermalSubTab === 'prediction') html = this._renderPredictionTab();
       else if (this._thermalSubTab === 'tuning') html = this._renderTuningTab();
       else html = this._renderCalibrationTab();
 
@@ -1966,10 +2298,23 @@ export function registerThermalCard(shared) {
         this._calAccOpen = { ...(this._calAccOpen || {}), [k]: !(this._calAccOpen && this._calAccOpen[k]) };
         this._render();
       }));
+      bodyEl.querySelectorAll('[data-ctrl-acc]').forEach((btn) => btn.addEventListener('click', () => {
+        const k = btn.dataset.ctrlAcc;
+        if (!k) return;
+        this._ctrlAccOpen = { ...(this._ctrlAccOpen || {}), [k]: !(this._ctrlAccOpen && this._ctrlAccOpen[k]) };
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pred-horizon]').forEach((btn) => btn.addEventListener('click', () => {
+        const h = btn.dataset.predHorizon;
+        if (!h || h === this._predHorizon) return;
+        this._predHorizon = h;
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-th-nav]').forEach((el) => el.addEventListener('click', () => {
         const tgt = el.dataset.thNav;
         if (tgt && tgt !== this._thermalSubTab) {
           this._thermalSubTab = tgt;
+          if (tgt === 'prediction') this._fetchThermalHistory(false);
           this._render();
         }
       }));

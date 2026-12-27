@@ -151,6 +151,9 @@ export function registerEnergyCard(shared) {
       this._ledgerData = null;
       this._ledgerFetching = false;
       this._ledgerView = 'chart'; // 'chart' | 'log'
+      this._ledgerPeriod = '30d'; // '7d' | '30d' | '1y' | 'all'
+      this._ledgerHowOpen = false;
+      this._ledgerDetailsOpen = false;
       this._wiMode = 'sandbox'; // 'sandbox' | 'optimize'
       this._wiParamTab = 'strategy'; // 'strategy' | 'hardware' | 'stress'
       this._wiOverrides = null;
@@ -1489,6 +1492,80 @@ export function registerEnergyCard(shared) {
         background: rgba(105, 240, 174, 0.10);
         border-color: rgba(105, 240, 174, 0.45);
       }
+      .lg-hero-box {
+        padding: 14px 16px;
+        border-radius: 14px;
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-bdr-1);
+        margin-bottom: 10px;
+      }
+      .lg-hero-lbl { font-size: 12px; font-weight: 700; color: var(--giq-text-mid); margin-bottom: 4px; }
+      .lg-hero-val { font-size: 30px; font-weight: 850; line-height: 1.1; color: var(--giq-green-txt); letter-spacing: -0.02em; }
+      .lg-hero-val.neg { color: var(--giq-red-txt); }
+      .lg-hero-sub { font-size: 12px; color: var(--giq-text-mid); margin-top: 5px; }
+      .lg-hero-meta { font-size: 11px; color: var(--giq-text-lo); margin-top: 3px; }
+      .lg-grid-2x3 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-bottom: 12px; }
+      @container (max-width: 380px) { .lg-grid-2x3 { grid-template-columns: 1fr; } }
+      .lg-card {
+        padding: 11px 13px;
+        border-radius: 12px;
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-bdr-1);
+      }
+      .lg-card-lbl { font-size: 11px; font-weight: 700; color: var(--giq-text-mid); margin-bottom: 4px; text-transform: uppercase; letter-spacing: 0.03em; }
+      .lg-card-val { font-size: 20px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; }
+      .lg-card-val.green { color: var(--giq-green-txt); }
+      .lg-card-val.cyan { color: var(--giq-cyan-txt); }
+      .lg-card-val.red { color: var(--giq-red-txt); }
+      .lg-card-sub { font-size: 11px; color: var(--giq-text-lo); margin-top: 4px; }
+      .lg-bars-box { padding: 12px 14px; border-radius: 12px; background: var(--giq-surf-1); border: 1px solid var(--giq-bdr-1); margin-bottom: 12px; }
+      .lg-sec-title { font-size: 12.5px; font-weight: 800; color: var(--giq-ink); margin-bottom: 9px; }
+      .lg-bar-row { margin-bottom: 9px; }
+      .lg-bar-row:last-of-type { margin-bottom: 4px; }
+      .lg-bar-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--giq-text-mid); margin-bottom: 4px; }
+      .lg-bar-top strong { color: var(--giq-ink); font-weight: 800; }
+      .lg-bar-track { height: 7px; border-radius: 999px; background: var(--giq-surf-2); overflow: hidden; }
+      .lg-bar-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+      .lg-bar-fill.svt { background: #14b8a6; }
+      .lg-bar-fill.timer { background: #38bdf8; }
+      .lg-bar-fill.actual { background: #22c55e; }
+      .lg-bar-note { font-size: 10.5px; color: var(--giq-text-lo); margin-top: 6px; }
+      .lg-period-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 10px; }
+      @container (max-width: 420px) { .lg-period-grid { grid-template-columns: 1fr; } }
+      .lg-period-tile { padding: 10px 12px; border-radius: 11px; background: var(--giq-surf-1); border: 1px solid var(--giq-bdr-1); }
+      .lg-period-lbl { font-size: 11px; font-weight: 700; color: var(--giq-text-lo); }
+      .lg-period-val { font-size: 16px; font-weight: 800; color: var(--giq-ink); margin-top: 3px; }
+      .lg-period-val.muted { font-size: 12.5px; font-weight: 600; color: var(--giq-text-lo); }
+      .lg-cum-wrap { padding: 12px 14px; border-radius: 12px; background: var(--giq-surf-1); border: 1px solid var(--giq-bdr-1); margin-bottom: 10px; }
+      .lg-cum-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+      .lg-disclose-btn {
+        width: 100%;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 9px 12px;
+        border-radius: 10px;
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-bdr-1);
+        color: var(--giq-ink);
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        font-family: inherit;
+        margin-top: 8px;
+        text-align: left;
+      }
+      .lg-disclose-btn:hover { background: var(--giq-surf-2); }
+      .lg-disclose-body {
+        padding: 10px 12px;
+        border-radius: 0 0 10px 10px;
+        background: var(--giq-surf-1);
+        border: 1px solid var(--giq-bdr-1);
+        border-top: none;
+        font-size: 11.5px;
+        color: var(--giq-text-mid);
+        line-height: 1.5;
+      }
 
 
       /* 2-Minute Hardware Commissioning Scorecard & Charge-Only Mode (v0.8.0-beta.26) */
@@ -2818,17 +2895,45 @@ export function registerEnergyCard(shared) {
           justify-content: flex-end;
         }
         .gvis-live-ctrls {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .gvis-live-ctrls-right {
           display: inline-flex;
           align-items: center;
           gap: 6px;
+          margin-left: auto;
+        }
+        .gvis-live-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          padding: 4px 10px;
+          border-radius: 999px;
+          background: var(--giq-surf-2);
+          border: 1px solid var(--giq-bdr-1);
+          font-size: 11px;
+          font-weight: 700;
+          color: var(--giq-ink);
+          white-space: nowrap;
+        }
+        .gvis-live-pill-dot {
+          width: 7px;
+          height: 7px;
+          border-radius: 50%;
+          background: #22c55e;
+          flex-shrink: 0;
         }
         .gvis-view-switch {
           display: inline-flex;
           gap: 2px;
-          background: rgba(15, 23, 42, 0.72);
+          background: var(--giq-surf-2);
           padding: 2px;
           border-radius: 999px;
-          border: 1px solid rgba(148, 163, 184, 0.16);
+          border: 1px solid var(--giq-bdr-1);
         }
         .gvis-vs-btn {
           font-size: 11px;
@@ -2853,8 +2958,8 @@ export function registerEnergyCard(shared) {
           font-weight: 650;
           padding: 4px 9px;
           border-radius: 999px;
-          border: 1px solid rgba(148, 163, 184, 0.24);
-          background: rgba(30, 41, 59, 0.58);
+          border: 1px solid var(--giq-bdr-1);
+          background: var(--giq-surf-2);
           color: var(--giq-text-mid);
           cursor: pointer;
           font-family: inherit;
@@ -7630,6 +7735,72 @@ export function registerEnergyCard(shared) {
       } catch (_e) {}
     }
 
+    _buildLedgerCumulativeChartSvg(days, period) {
+      const liveDays = (Array.isArray(days) ? days : []).filter((d) => d && d.operating_mode !== 'shadow' && d.operating_mode !== 'partial');
+      const sliceMap = { '7d': 7, '30d': 30, '1y': 365, all: liveDays.length || 9999 };
+      const limit = sliceMap[period] || 30;
+      const subset = liveDays.slice(-limit);
+      if (subset.length < 2) {
+        return `<div class="empty-row" style="padding:14px 6px;">Collect at least 2 completed live days to plot cumulative GridIQ savings.</div>`;
+      }
+      let running = 0;
+      const pts = subset.map((d) => {
+        const delta = Number(d.gridiq_gain_vs_basic_timer_gbp ?? d.gridiq_gain_vs_self_use_gbp ?? 0);
+        running += delta;
+        return { date: String(d.date || ''), val: running, delta };
+      });
+      const vals = pts.map((p) => p.val);
+      const minV = Math.min(0, ...vals);
+      const maxV = Math.max(1, ...vals);
+      const padSpan = Math.max(1, (maxV - minV) * 0.12);
+      const yMin = Math.floor((minV < 0 ? minV - padSpan : 0) * 2) / 2;
+      const yMax = Math.ceil((maxV + padSpan) * 2) / 2;
+      const span = Math.max(0.5, yMax - yMin);
+
+      const W = 520, H = 156, padL = 44, padR = 14, padT = 14, padB = 24;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const xOf = (i) => padL + (i / Math.max(1, pts.length - 1)) * plotW;
+      const yOf = (v) => padT + (1 - (v - yMin) / span) * plotH;
+      const yZero = yOf(0);
+
+      const polyCoords = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.val).toFixed(1)}`).join(' ');
+      const areaCoords = `${xOf(0).toFixed(1)},${yZero.toFixed(1)} ${polyCoords} ${xOf(pts.length - 1).toFixed(1)},${yZero.toFixed(1)}`;
+      const yTicks = [yMin, yMin + span / 2, yMax].map((v) => {
+        const y = yOf(v).toFixed(1);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="var(--giq-bdr-1)" stroke-dasharray="3 3" /><text x="${padL - 6}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end" fill="var(--giq-text-lo)" font-size="10">${this._fmtGbp(v)}</text>`;
+      }).join('');
+
+      const fmtShortDate = (iso) => {
+        if (!iso || iso.length < 10) return iso;
+        const mNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        const mIdx = Math.max(0, Math.min(11, parseInt(iso.slice(5, 7), 10) - 1));
+        return `${parseInt(iso.slice(8, 10), 10)} ${mNames[mIdx]}`;
+      };
+      const midIdx = Math.floor((pts.length - 1) / 2);
+      const lastPt = pts[pts.length - 1];
+      const deltaTotal = lastPt.val;
+
+      return `
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;">
+          <defs>
+            <linearGradient id="lgCumFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="#14b8a6" stop-opacity="0.02" />
+            </linearGradient>
+          </defs>
+          ${yTicks}
+          <line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${W - padR}" y2="${yZero.toFixed(1)}" stroke="var(--giq-bdr-2)" stroke-width="1" />
+          <polygon points="${areaCoords}" fill="url(#lgCumFill)" />
+          <polyline points="${polyCoords}" fill="none" stroke="#14b8a6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+          <circle cx="${xOf(pts.length - 1).toFixed(1)}" cy="${yOf(lastPt.val).toFixed(1)}" r="3.6" fill="#2dd4bf" stroke="#0f172a" stroke-width="1.2" />
+          <text x="${padL}" y="${H - 5}" fill="var(--giq-text-lo)" font-size="10" text-anchor="start">${this._escHtml(fmtShortDate(pts[0].date))}</text>
+          <text x="${xOf(midIdx).toFixed(1)}" y="${H - 5}" fill="var(--giq-text-lo)" font-size="10" text-anchor="middle">${this._escHtml(fmtShortDate(pts[midIdx].date))}</text>
+          <text x="${W - padR}" y="${H - 5}" fill="var(--giq-text-lo)" font-size="10" text-anchor="end">${this._escHtml(fmtShortDate(lastPt.date))}</text>
+        </svg>
+        <div class="lg-bar-note">Recorded change: <strong>${this._fmtSignedGbp(deltaTotal)}</strong> · ${this._escHtml(fmtShortDate(pts[0].date))} – ${this._escHtml(fmtShortDate(lastPt.date))} · ${subset.length} live day${subset.length === 1 ? '' : 's'}</div>
+      `;
+    }
+
     _renderSavingsLedgerBody() {
       const lg = this._getSavingsLedgerState();
       const days = Array.isArray(lg.days) ? lg.days : [];
@@ -7639,7 +7810,7 @@ export function registerEnergyCard(shared) {
       if (!days.length) {
         return `
           <div class="diag-strip" style="margin-top:0;border-top:none;padding-top:0;">
-            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Regional Standard Variable Flat Tariff</strong> (No Solar/No Battery), <strong>Basic Off-Peak Timer</strong> (same solar/battery/tariff), and the <strong>Perfect-Best Possible Score DP</strong>. Check back after your first midnight rollover!</span>
+            <span>GridIQ automatically scores every completed day at <strong>00:01</strong> against three SoC-normalized hindsight benchmarks: <strong>Standard Variable Tariff (No Solar/No Battery)</strong>, <strong>Basic Off-Peak Timer</strong>, and the <strong>Best Possible Score</strong>.</span>
           </div>
           <div style="margin-top:8px;">
             <button type="button" class="wi-apply-btn" data-ledger-refresh>↻ Refresh Ledger</button>
@@ -7647,42 +7818,65 @@ export function registerEnergyCard(shared) {
         `;
       }
 
+      const liveAll = days.filter((r) => r && r.operating_mode !== 'shadow' && r.operating_mode !== 'partial');
+      const liveDaysCount = Number(lg.live_days_all ?? liveAll.length);
+      const firstDate = lg.first_date || (days[0] && days[0].date) || '';
+      const lastDate = lg.last_date || (days[days.length - 1] && days[days.length - 1].date) || '';
+
+      const stdBench = lg.standard_tariff_benchmark || {};
+      const benchShort = stdBench.unit_rate_p != null
+        ? `${stdBench.label || 'SVT'} ${Number(stdBench.unit_rate_p).toFixed(1)}p`
+        : 'Regional SVT';
+
+      const timerAllVal = Number(lg.gridiq_gain_vs_basic_timer_all_gbp ?? lg.gridiq_gain_vs_self_use_all_gbp ?? 0);
+      const timer30Val = Number(lg.gridiq_gain_vs_basic_timer_30d_gbp ?? lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
+      const timer7Val = Number(
+        lg.gridiq_gain_vs_basic_timer_7d_gbp ??
+        liveAll.slice(-7).reduce((s, r) => s + Number(r.gridiq_gain_vs_basic_timer_gbp ?? r.gridiq_gain_vs_self_use_gbp ?? 0), 0)
+      );
+      const timer365Val = Number(
+        lg.gridiq_gain_vs_basic_timer_365d_gbp ??
+        liveAll.slice(-365).reduce((s, r) => s + Number(r.gridiq_gain_vs_basic_timer_gbp ?? r.gridiq_gain_vs_self_use_gbp ?? 0), 0)
+      );
+      const std30Val = Number(lg.total_savings_vs_standard_tariff_30d_gbp ?? lg.total_savings_vs_no_battery_30d_gbp ?? 0);
+      const stdAllVal = Number(lg.total_savings_vs_standard_tariff_all_gbp ?? lg.total_savings_vs_no_battery_all_gbp ?? 0);
+      const actualAllCost = Number(
+        lg.total_actual_cost_all_gbp ??
+        liveAll.reduce((s, r) => s + Number(r.actual_net_gbp || 0), 0)
+      );
+      const avgDailySaving = liveDaysCount > 0 ? (timerAllVal / liveDaysCount) : 0;
+
       const yIsSh = yday && yday.operating_mode === 'shadow';
       const yIsPartial = yday && yday.operating_mode === 'partial';
-      const yValHtml = yday
+      const yGainCash = yday
+        ? (yIsSh ? Number(yday.shadow_potential_gbp || 0) : Number(yday.gridiq_gain_vs_basic_timer_gbp ?? yday.gridiq_gain_vs_self_use_gbp ?? 0))
+        : 0;
+      const ySocAdj = yday ? Number(yday.soc_adj_gbp || 0) : 0;
+      const yGainAdj = yGainCash + (yIsSh ? 0 : ySocAdj);
+      const yActualCost = yday ? Number(yday.actual_net_gbp || 0) : 0;
+      const yActualAdj = yday ? Number(yday.actual_adj_net_gbp ?? yActualCost) : 0;
+      const ySvtCost = yday ? Number(yday.standard_tariff_net_gbp ?? (yActualCost + Number(yday.savings_vs_standard_tariff_gbp ?? yday.savings_vs_no_battery_gbp ?? 0))) : 0;
+      const yTimerCost = yday ? Number(yday.basic_timer_net_gbp ?? (yActualCost + Number(yday.gridiq_gain_vs_basic_timer_gbp ?? yday.gridiq_gain_vs_self_use_gbp ?? 0))) : 0;
+
+      const maxBarVal = Math.max(0.01, Math.abs(ySvtCost), Math.abs(yTimerCost), Math.abs(yActualCost));
+      const barPct = (v) => `${Math.max(4, Math.min(100, (Math.abs(v) / maxBarVal) * 100)).toFixed(1)}%`;
+
+      const yScoreBadge = yday
         ? (yIsPartial
           ? `<span class="lg-grade-badge lg-grade-sh">Partial</span>`
           : (yIsSh
-            ? `+£${Number(yday.shadow_potential_gbp || 0).toFixed(2)}<span class="lg-grade-badge lg-grade-sh">Shadow</span>`
-            : `${Number(yday.score_pct || 0).toFixed(0)}%<span class="lg-grade-badge ${this._gradeClass(yday.grade, yday.operating_mode)}">${this._escHtml(yday.grade || '')}</span>`))
-        : '—';
-      const ySubTxt = yday
-        ? (yIsPartial
-          ? `${yday.date} · ${yday.reason_label || 'Partial day excluded from 30d avg'}`
-          : (yIsSh
-            ? `${yday.date} · Would have saved vs read-only`
-            : `${yday.date} · £${Number(yday.regret_gbp || 0).toFixed(2)} from Oracle · ${yday.reason_label || ''}`))
-        : 'Awaiting first day';
+            ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span>`
+            : `<span class="lg-grade-badge ${this._gradeClass(yday.grade, yday.operating_mode)}">${Number(yday.score_pct || 0).toFixed(0)}% ${this._escHtml(yday.grade || '')}</span>`))
+        : '';
 
       const avg30Txt = lg.avg_score_30d != null
-        ? `${Number(lg.avg_score_30d).toFixed(0)}% (${lg.avg_grade_30d || ''}) · £${Number(lg.avg_regret_30d_gbp || 0).toFixed(2)}/d gap`
+        ? `${Number(lg.avg_score_30d).toFixed(0)}% (${lg.avg_grade_30d || ''}) · ${this._fmtGbp(lg.avg_regret_30d_gbp || 0)}/d gap`
         : `${lg.shadow_days_30d || 0} Shadow day${lg.shadow_days_30d === 1 ? '' : 's'}`;
 
-      const tile4Html = lg.shadow_days_30d > 0 && lg.live_days_30d === 0
-        ? `
-          <div class="stat-tile" data-tip="Estimated savings GridIQ would have delivered over your Shadow Mode learning days (90% of Perfect-Best Possible Score capture).">
-            <div class="stat-label">SHADOW POTENTIAL (${lg.shadow_days_30d}D)</div>
-            <div class="stat-val purple">+£${Number(lg.shadow_potential_30d_gbp || 0).toFixed(2)}</div>
-            <div class="stat-sub">Ready when you Go Live</div>
-          </div>
-        `
-        : `
-          <div class="stat-tile" data-tip="30-Day Verified Tariff Watchdog: ranks your configured comparison tariffs against your real metered 48-slot import/export history.">
-            <div class="stat-label">30D BEST VERIFIED TARIFF</div>
-            <div class="stat-val ${wd.consider_switching ? 'green' : 'cyan'}" style="font-size:13.5px;">${this._escHtml(wd.best_pairing_label || 'Active Tariff')}</div>
-            <div class="stat-sub">${wd.consider_switching ? `Save ~£${Number(wd.switch_monthly_savings_gbp || 0).toFixed(0)}/mo` : `${lg.live_days_30d || 0}d verified · ${avg30Txt}`}</div>
-          </div>
-        `;
+      const period = this._ledgerPeriod || '30d';
+      const view = this._ledgerView || 'chart';
+      const legacyTimerDays = Number(lg.basic_timer_legacy_days_30d ?? days.filter((r) => r.operating_mode !== 'shadow' && r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback).length);
+      const anyLegacyTimerVisible = days.some((r) => r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback);
 
       const rankings = Array.isArray(wd.rankings) ? wd.rankings : [];
       const wdHtml = rankings.length > 1
@@ -7690,27 +7884,26 @@ export function registerEnergyCard(shared) {
           <div class="lg-watchdog-banner ${wd.consider_switching ? 'switch-alert' : ''}">
             <strong>${wd.consider_switching ? '💡 30-Day Tariff Switch Opportunity:' : '🔍 30-Day Verified Tariff Watchdog:'}</strong>
             ${wd.consider_switching
-              ? `<strong>${this._escHtml(wd.best_pairing_label)}</strong> beat your active tariff by <strong>~£${Number(wd.switch_monthly_savings_gbp || 0).toFixed(2)}/month</strong> across ${lg.live_days_30d} verified live days.`
-              : `Comparing real metered usage across ${rankings.length} tariffs (${lg.live_days_30d}/${wd.min_days_required || 14} live days needed before switch alerts).`}
+              ? `<strong>${this._escHtml(wd.best_pairing_label)}</strong> beat your active tariff by <strong>~${this._fmtGbp(wd.switch_monthly_savings_gbp || 0)}/mo</strong> over ${lg.live_days_30d} verified live days.`
+              : `Comparing real metered usage across ${rankings.length} tariffs (${lg.live_days_30d}/${wd.min_days_required || 14} live days needed for switch alerts).`}
             <div style="margin-top:5px;display:flex;gap:10px;flex-wrap:wrap;font-size:11px;opacity:0.9;">
-              ${rankings.slice(0, 4).map((r, i) => `<span>${i === 0 ? '🏆 ' : ''}${this._escHtml(r.label)}: <strong>${this._fmtGbp(r.net_gbp)}</strong> (${r.days}d)</span>`).join('')}
+              ${rankings.slice(0, 4).map((r, i) => `<span>${i === 0 ? '🏆 ' : ''}${this._escHtml(r.label)}: <strong>${this._fmtGbp(r.net_gbp)}</strong></span>`).join('')}
             </div>
           </div>
         `
         : '';
 
-      const view = this._ledgerView || 'chart';
       const rowsHtml = [...days].reverse().slice(0, 30).map((d) => {
         const isSh = d.operating_mode === 'shadow';
         const isPartial = d.operating_mode === 'partial';
         const scoreCell = isPartial
           ? '<span class="lg-grade-badge lg-grade-sh">Partial</span>'
           : (isSh
-            ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span> +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
-            : `<strong>${Number(d.score_pct || 0).toFixed(0)}%</strong><span class="lg-grade-badge ${this._gradeClass(d.grade, d.operating_mode)}">${this._escHtml(d.grade || '')}</span> · £${Number(d.regret_gbp || 0).toFixed(2)} gap`);
+            ? `<span class="lg-grade-badge lg-grade-sh">Shadow</span> +${this._fmtGbp(d.shadow_potential_gbp || 0)}`
+            : `<strong>${Number(d.score_pct || 0).toFixed(0)}%</strong><span class="lg-grade-badge ${this._gradeClass(d.grade, d.operating_mode)}">${this._escHtml(d.grade || '')}</span>`);
         const socAdj = Number(d.soc_adj_gbp || 0);
         const actTip = Math.abs(socAdj) >= 0.05
-          ? `Raw cash: ${this._fmtGbp(d.actual_net_gbp)} | SoC-adjusted: ${this._fmtGbp(d.actual_adj_net_gbp)} (${d.start_soc_pct ?? '?'}% → ${d.end_soc_pct ?? '?'}%, ${this._fmtSignedGbp(socAdj)})`
+          ? `Raw cash: ${this._fmtGbp(d.actual_net_gbp)} | SoC-adjusted: ${this._fmtGbp(d.actual_adj_net_gbp)} (${d.start_soc_pct ?? '?'}% → ${d.end_soc_pct ?? '?'}%)`
           : `Cash net bill: ${this._fmtGbp(d.actual_net_gbp)}`;
         const stdSavVal = Number(d.savings_vs_standard_tariff_gbp ?? d.savings_vs_no_battery_gbp ?? 0);
         const timerGainVal = Number(d.gridiq_gain_vs_basic_timer_gbp ?? d.gridiq_gain_vs_self_use_gbp ?? 0);
@@ -7729,57 +7922,146 @@ export function registerEnergyCard(shared) {
           <tr>
             <td>${this._escHtml(d.date)}</td>
             <td title="${this._escHtml(actTip)}">${this._fmtGbp(d.actual_net_gbp)}</td>
-            <td title="${this._escHtml(stdTip)}" style="color:${isPartial ? 'rgba(255,255,255,0.55)' : (stdSavVal >= 0 ? '#4fc3f7' : '#ff8a80')};">${isPartial ? '—' : this._fmtSignedGbp(stdSavVal)}</td>
-            <td title="${this._escHtml(timerTip)}" style="color:${isPartial ? 'rgba(255,255,255,0.55)' : (timerGainVal >= 0 ? '#69f0ae' : '#ff8a80')};">${timerCellTxt}</td>
+            <td title="${this._escHtml(stdTip)}" style="color:${isPartial ? 'var(--giq-text-lo)' : (stdSavVal >= 0 ? 'var(--giq-cyan-txt)' : 'var(--giq-red-txt)')};font-weight:600;">${isPartial ? '—' : this._fmtSignedGbp(stdSavVal)}</td>
+            <td title="${this._escHtml(timerTip)}" style="color:${isPartial ? 'var(--giq-text-lo)' : (timerGainVal >= 0 ? 'var(--giq-green-txt)' : 'var(--giq-red-txt)')};font-weight:600;">${timerCellTxt}</td>
             <td>${isPartial ? '—' : this._fmtGbp(d.oracle_net_gbp)}</td>
             <td>${scoreCell}</td>
             <td>${this._escHtml(d.reason_label || '')}</td>
-            <td style="text-align:right;"><button type="button" class="seg-btn" style="padding:2px 6px;font-size:10px;opacity:0.75;" data-ledger-del="${this._escHtml(d.date)}" title="Remove ${this._escHtml(d.date)} from ledger">✕</button></td>
+            <td style="text-align:right;"><button type="button" class="seg-btn" style="padding:2px 6px;font-size:10px;opacity:0.75;" data-ledger-del="${this._escHtml(d.date)}" title="Remove this day from ledger">✕</button></td>
           </tr>
         `;
       }).join('');
 
-      const stdBench = lg.standard_tariff_benchmark || {};
-      const std30Val = Number(lg.total_savings_vs_standard_tariff_30d_gbp ?? lg.total_savings_vs_no_battery_30d_gbp ?? 0);
-      const stdAllVal = Number(lg.total_savings_vs_standard_tariff_all_gbp ?? lg.total_savings_vs_no_battery_all_gbp ?? 0);
-      const timer30Val = Number(lg.gridiq_gain_vs_basic_timer_30d_gbp ?? lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
-      const selfUse30Val = Number(lg.gridiq_gain_vs_self_use_30d_gbp ?? 0);
-      const legacyTimerDays = Number(lg.basic_timer_legacy_days_30d ?? days.filter((r) => r.operating_mode !== 'shadow' && r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback).length);
-      const anyLegacyTimerVisible = days.some((r) => r.operating_mode !== 'partial' && r.basic_timer_legacy_fallback);
-      const benchShort = stdBench.unit_rate_p != null
-        ? `${stdBench.label || 'SVT'} ${Number(stdBench.unit_rate_p).toFixed(1)}p`
-        : 'Regional SVT';
+      const heroHeadlineVal = liveDaysCount > 0 ? timerAllVal : Number(lg.shadow_potential_30d_gbp || 0);
+      const heroSubTxt = liveDaysCount > 0
+        ? 'Extra savings vs basic battery scheduling (Basic Off-Peak Timer)'
+        : 'Estimated Shadow Mode potential (ready when you Go Live)';
 
       return `
-        <div class="stats-grid-4">
-          <div class="stat-tile" data-tip="End-of-day score showing both Opportunity Capture % (Grade) and exact £ gap to the Perfect-Best Possible Score DP (SoC-normalized).">
-            <div class="stat-label">${yIsSh ? "YESTERDAY (SHADOW)" : "YESTERDAY'S SCORE"}</div>
-            <div class="stat-val">${yValHtml}</div>
-            <div class="stat-sub">${this._escHtml(ySubTxt)}</div>
+        <div class="lg-hero-box">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
+            <div>
+              <div class="lg-hero-lbl">Total GridIQ savings</div>
+              <div class="lg-hero-val ${heroHeadlineVal < 0 ? 'neg' : ''}">${this._fmtSignedGbp(heroHeadlineVal)}</div>
+              <div class="lg-hero-sub">${heroSubTxt}</div>
+              <div class="lg-hero-meta">Tracking began ${this._escHtml(firstDate || '—')} · ${days.length} day${days.length === 1 ? '' : 's'} tracked (${liveDaysCount} live) · Updated ${this._escHtml(lastDate || '—')}</div>
+            </div>
+            <button type="button" class="seg-btn" data-ledger-refresh>↻ Refresh</button>
           </div>
-          <div class="stat-tile" data-tip="Verified 30-day extra savings added by GridIQ's 48h Plan brain over a basic Basic Off-Peak Timer on your same solar, battery & active tariff (SoC-normalized). vs Solar Self-Use: ${this._fmtSignedGbp(selfUse30Val)}.">
-            <div class="stat-label">30D GRIDIQ GAIN (VS BASIC TIMER)</div>
-            <div class="stat-val ${timer30Val < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(timer30Val)}</div>
-            <div class="stat-sub">${lg.live_days_30d || 0} live day${lg.live_days_30d === 1 ? '' : 's'} · ${avg30Txt}${legacyTimerDays > 0 ? ` · <span style="color:var(--giq-amber-txt);" title="Pre-upgrade day(s) showing Solar Self-Use fallback">${legacyTimerDays} legacy*</span>` : ''}</div>
-          </div>
-          <div class="stat-tile" data-tip="Verified 30-day total system savings (Solar + Battery + Smart Tariff + GridIQ) vs a timing-invariant Regional Standard Variable flat tariff (${this._escHtml(benchShort)}, No Solar / No Battery, actual device load only).">
-            <div class="stat-label">30D TOTAL (VS STANDARD TARIFF)</div>
-            <div class="stat-val ${std30Val < 0 ? 'red' : 'cyan'}">${this._fmtSignedGbp(std30Val)}</div>
-            <div class="stat-sub">All-time: <strong>${this._fmtSignedGbp(stdAllVal)}</strong> (${lg.total_days_logged || 0}d) · ${this._escHtml(benchShort)}</div>
-          </div>
-          ${tile4Html}
         </div>
-        <div class="bl-toolbar" style="margin-top:10px;">
-          <div class="seg-group">
-            <button type="button" class="seg-btn ${view === 'chart' ? 'active' : ''}" data-ledger-view="chart">30-Day Score Chart</button>
-            <button type="button" class="seg-btn ${view === 'log' ? 'active' : ''}" data-ledger-view="log">Day-by-Day Log (${days.length})</button>
+
+        <div class="lg-grid-2x3">
+          <div class="lg-card" data-tip="Yesterday's extra savings delivered by GridIQ over a basic off-peak battery timer.">
+            <div class="lg-card-lbl">Yesterday · ${yIsSh ? 'Shadow' : 'Real'}</div>
+            <div class="lg-card-val ${yGainCash < 0 ? 'red' : 'green'}">${yIsPartial ? 'Partial' : this._fmtSignedGbp(yGainCash)}</div>
+            <div class="lg-card-sub">${yIsSh ? 'Estimated vs read-only' : 'Matches total GridIQ savings'}</div>
           </div>
-          <button type="button" class="seg-btn" data-ledger-refresh>↻ Refresh</button>
+          <div class="lg-card" data-tip="Yesterday's GridIQ gain including end-of-day battery state-of-charge value adjustment.">
+            <div class="lg-card-lbl">Yesterday · Adjusted</div>
+            <div class="lg-card-val ${yGainAdj < 0 ? 'red' : ''}">${yIsPartial ? 'Partial' : this._fmtSignedGbp(yGainAdj)}</div>
+            <div class="lg-card-sub">Includes battery SoC value</div>
+          </div>
+          <div class="lg-card" data-tip="Verified total system savings (Solar + Battery + Smart Tariff + GridIQ) vs a timing-invariant Standard Variable Flat Tariff.">
+            <div class="lg-card-lbl">30D TOTAL (VS STANDARD TARIFF)</div>
+            <div class="lg-card-val ${std30Val < 0 ? 'red' : 'cyan'}">${this._fmtSignedGbp(std30Val)}</div>
+            <div class="lg-card-sub">All-time: <strong>${this._fmtSignedGbp(stdAllVal)}</strong> · vs ${this._escHtml(benchShort)}</div>
+          </div>
+          <div class="lg-card" data-tip="Cumulative net metered energy cost recorded by GridIQ across all completed live days.">
+            <div class="lg-card-lbl">Actual total energy cost</div>
+            <div class="lg-card-val">${this._fmtGbp(actualAllCost)}</div>
+            <div class="lg-card-sub">GridIQ recorded net cost (${liveDaysCount}d)</div>
+          </div>
+          <div class="lg-card" data-tip="Verified 30-day extra savings added by GridIQ over a Basic Off-Peak Timer on your tariff.">
+            <div class="lg-card-lbl">30D GRIDIQ GAIN (VS BASIC TIMER)</div>
+            <div class="lg-card-val ${timer30Val < 0 ? 'red' : 'green'}">${this._fmtSignedGbp(timer30Val)}</div>
+            <div class="lg-card-sub">Avg ${this._fmtSignedGbp(avgDailySaving)}/day · ${avg30Txt}${legacyTimerDays > 0 ? ` · *${legacyTimerDays}d legacy` : ''}</div>
+          </div>
+          <div class="lg-card" data-tip="Yesterday's net system energy bill (SoC-adjusted vs cash) and daily opportunity score.">
+            <div class="lg-card-lbl">Yesterday system · Adjusted</div>
+            <div class="lg-card-val">${yIsPartial ? 'Partial' : this._fmtGbp(yActualAdj)}${yScoreBadge}</div>
+            <div class="lg-card-sub">Real cash: ${this._fmtGbp(yActualCost)}${yday && yday.date ? ` · ${this._escHtml(yday.date)}` : ''}</div>
+          </div>
         </div>
-        ${view === 'chart'
-          ? this._buildLedgerScoreChartSvg(days)
-          : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Oracle</th><th>Score &amp; Gap</th><th>Why?</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table></div>${anyLegacyTimerVisible ? '<div style="margin-top:6px;font-size:10.5px;color:var(--giq-text-mid);line-height:1.35;"><span style="color:var(--giq-amber-txt);font-weight:700;">*</span> Pre-upgrade day(s) recorded before Basic Timer replay was added — showing Solar Self-Use comparison until replaced by new 00:01 rollovers (or delete via ✕ to start fresh).</div>' : ''}`}
-        ${wdHtml}
+
+        ${yday && !yIsPartial ? `
+        <div class="lg-bars-box">
+          <div class="lg-sec-title">Yesterday's energy costs (${this._escHtml(yday.date || '')})</div>
+          <div class="lg-bar-row">
+            <div class="lg-bar-top"><span>Without PV / battery (${this._escHtml(benchShort)})</span><strong>${this._fmtGbp(ySvtCost)}</strong></div>
+            <div class="lg-bar-track"><div class="lg-bar-fill svt" style="width:${barPct(ySvtCost)};"></div></div>
+          </div>
+          <div class="lg-bar-row">
+            <div class="lg-bar-top"><span>Without GridIQ (Basic Off-Peak Timer)</span><strong>${this._fmtGbp(yTimerCost)}</strong></div>
+            <div class="lg-bar-track"><div class="lg-bar-fill timer" style="width:${barPct(yTimerCost)};"></div></div>
+          </div>
+          <div class="lg-bar-row">
+            <div class="lg-bar-top"><span>Actual cost (with GridIQ)</span><strong>${this._fmtGbp(yActualCost)}</strong></div>
+            <div class="lg-bar-track"><div class="lg-bar-fill actual" style="width:${barPct(yActualCost)};"></div></div>
+          </div>
+          <div class="lg-bar-note">Alternative costs are hindsight counterfactual simulations on your exact metered load &amp; solar; bars show relative magnitude.</div>
+        </div>` : ''}
+
+        <div class="lg-sec-title">GridIQ savings by period</div>
+        <div class="lg-period-grid">
+          <div class="lg-period-tile">
+            <div class="lg-period-lbl">7 days</div>
+            <div class="lg-period-val ${liveDaysCount >= 1 ? '' : 'muted'}">${liveDaysCount >= 1 ? this._fmtSignedGbp(timer7Val) : 'Insufficient history'}</div>
+          </div>
+          <div class="lg-period-tile">
+            <div class="lg-period-lbl">30 days</div>
+            <div class="lg-period-val ${liveDaysCount >= 7 ? '' : 'muted'}">${liveDaysCount >= 7 ? this._fmtSignedGbp(timer30Val) : 'Insufficient history'}</div>
+          </div>
+          <div class="lg-period-tile">
+            <div class="lg-period-lbl">1 year</div>
+            <div class="lg-period-val ${liveDaysCount >= 60 ? '' : 'muted'}">${liveDaysCount >= 60 ? this._fmtSignedGbp(timer365Val) : 'Insufficient history'}</div>
+          </div>
+        </div>
+
+        <div class="lg-cum-wrap">
+          <div class="lg-cum-head">
+            <span class="lg-sec-title" style="margin:0;">Cumulative GridIQ Savings</span>
+            <div class="seg-group">
+              <button type="button" class="seg-btn ${period === '7d' ? 'active' : ''}" data-ledger-period="7d">7D</button>
+              <button type="button" class="seg-btn ${period === '30d' ? 'active' : ''}" data-ledger-period="30d">30D</button>
+              <button type="button" class="seg-btn ${period === '1y' ? 'active' : ''}" data-ledger-period="1y">1Y</button>
+              <button type="button" class="seg-btn ${period === 'all' ? 'active' : ''}" data-ledger-period="all">Lifetime</button>
+            </div>
+          </div>
+          ${this._buildLedgerCumulativeChartSvg(days, period)}
+        </div>
+
+        <button type="button" class="lg-disclose-btn" data-ledger-how-toggle>
+          <span>${this._ledgerHowOpen ? '▾' : '▸'} How savings are calculated</span>
+          <span style="font-size:10.5px;color:var(--giq-text-lo);font-weight:600;">3 Benchmarks · SoC-Normalized</span>
+        </button>
+        ${this._ledgerHowOpen ? `
+          <div class="lg-disclose-body">
+            Every completed day at <strong>00:01</strong>, GridIQ replays your real metered household load, solar generation, and tariff rates through three counterfactual baselines (all adjusted for start-of-day vs. end-of-day battery charge so stored energy is never double-counted):
+            <ul style="margin:6px 0 0 16px;padding:0;">
+              <li><strong>Without PV / Battery (Standard Tariff):</strong> What your home would have paid on a flat regional Standard Variable Tariff with no solar or battery.</li>
+              <li><strong>Without GridIQ (Basic Off-Peak Timer):</strong> What your solar &amp; battery would have paid using a simple overnight off-peak charge timer on your active tariff.</li>
+              <li><strong>Best Possible Score:</strong> The theoretical hindsight optimum with perfect future knowledge of solar and house load.</li>
+            </ul>
+          </div>` : ''}
+
+        <button type="button" class="lg-disclose-btn" data-ledger-details-toggle>
+          <span>${this._ledgerDetailsOpen ? '▾' : '▸'} Daily Breakdown, Score Chart &amp; Tariff Watchdog</span>
+          <span style="font-size:10.5px;color:var(--giq-text-lo);font-weight:600;">${days.length} logged days${wd.consider_switching ? ' · Switch Alert' : ''}</span>
+        </button>
+        ${this._ledgerDetailsOpen ? `
+          <div class="lg-disclose-body">
+            <div class="bl-toolbar" style="margin-top:0;">
+              <div class="seg-group">
+                <button type="button" class="seg-btn ${view === 'chart' ? 'active' : ''}" data-ledger-view="chart">30-Day Score Chart</button>
+                <button type="button" class="seg-btn ${view === 'log' ? 'active' : ''}" data-ledger-view="log">Day-by-Day Log (${days.length})</button>
+              </div>
+              <button type="button" class="seg-btn" data-ledger-refresh>↻ Refresh</button>
+            </div>
+            ${view === 'chart'
+              ? this._buildLedgerScoreChartSvg(days)
+              : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Best Possible</th><th>Score</th><th>Note</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table>${anyLegacyTimerVisible ? '<div style="font-size:10.5px;color:var(--giq-text-lo);margin-top:6px;">* Pre-upgrade day compared against Solar Self-Use fallback; new rollovers compare against Basic Off-Peak Timer.</div>' : ''}</div>`}
+            ${wdHtml}
+          </div>` : ''}
       `;
     }
 
@@ -8667,6 +8949,21 @@ export function registerEnergyCard(shared) {
       });
       const vwWrap = this.shadowRoot && this.shadowRoot.querySelector('[data-live-view-wrap]');
       if (vwWrap) vwWrap.style.display = this._activeTab === 'live' ? '' : 'none';
+      const ctrlsBar = this.shadowRoot && this.shadowRoot.querySelector('[data-live-ctrls-bar]');
+      const stPill = this.shadowRoot && this.shadowRoot.querySelector('[data-live-status-pill]');
+      const stTxt = this.shadowRoot && this.shadowRoot.querySelector('[data-live-status-txt]');
+      if (ctrlsBar) ctrlsBar.style.display = this._activeTab === 'live' ? '' : 'none';
+      if (stPill && stTxt) {
+        const showPill = this._activeTab === 'live' && this._cardWidthMode !== 'wide';
+        stPill.style.display = showPill ? 'inline-flex' : 'none';
+        if (showPill) {
+          const dispMode = this._str('dispatcher_sensor', 'Self-Use');
+          const socVal = this._hasValidEntity('battery_soc') ? `${this._num('battery_soc', 0).toFixed(0)}% SoC` : '';
+          const sh = this._getShadowModeState ? this._getShadowModeState() : null;
+          const lblParts = [sh && sh.active ? 'Shadow Mode' : dispMode, socVal].filter(Boolean);
+          stTxt.textContent = lblParts.join(' · ');
+        }
+      }
 
       if (!rootEl) return;
       const wm = this._cardWidthMode || 'wide';
@@ -11566,11 +11863,14 @@ export function registerEnergyCard(shared) {
                   ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
                   <button class="tab-btn" data-tab="controls">Controls</button>
                 </div>
-                <div class="gvis-live-ctrls">
-                  <button type="button" class="gvis-layout-btn" data-vis-layout-cycle title="Switch Visual layout (Auto / Boxed / On-Hardware)">⊞ Auto</button>
-                  <div class="gvis-view-switch" data-live-view-wrap>
-                    <button type="button" class="gvis-vs-btn" data-live-view="visual">Visual</button>
-                    <button type="button" class="gvis-vs-btn" data-live-view="classic">Classic</button>
+                <div class="gvis-live-ctrls" data-live-ctrls-bar>
+                  <span class="gvis-live-pill" data-live-status-pill style="display:none;"><span class="gvis-live-pill-dot"></span><span data-live-status-txt></span></span>
+                  <div class="gvis-live-ctrls-right">
+                    <button type="button" class="gvis-layout-btn" data-vis-layout-cycle title="Switch Visual layout (Auto / Boxed / On-Hardware)">⊞ Auto</button>
+                    <div class="gvis-view-switch" data-live-view-wrap>
+                      <button type="button" class="gvis-vs-btn" data-live-view="visual">Visual</button>
+                      <button type="button" class="gvis-vs-btn" data-live-view="classic">Classic</button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -12090,6 +12390,21 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-ledger-view]').forEach((btn) => btn.addEventListener('click', () => {
         this._ledgerView = btn.dataset.ledgerView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-period]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ledgerPeriod = btn.dataset.ledgerPeriod;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-how-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ledgerHowOpen = !this._ledgerHowOpen;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-ledger-details-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._ledgerDetailsOpen = !this._ledgerDetailsOpen;
         this._lastWatchedSig = '';
         this._render();
       }));
