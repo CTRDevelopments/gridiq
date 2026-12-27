@@ -15,6 +15,7 @@ from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
+    CONF_DIVERTER_BOOST_ENTITY,
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_HEALTH_ALERTS_ENABLED,
@@ -270,7 +271,6 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:water-boiler-off",
         control_key="diverter_export_guard",
         default_on=False,
-        requires_hp=True,
         requires_diverter=True,
     ),
 )

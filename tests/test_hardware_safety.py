@@ -16695,6 +16695,15 @@ async def test_beta59_vaillant_dhw_hwc_detection_and_diverter_export_guard(
     await async_evaluate_smart_loads(coord, InverterTelemetry(battery_soc_pct=60.0), pa_clear, current_soc_pct=60.0, import_rate_p=25.0, export_rate_p=15.0, mono_now=1080.0)
     assert fake_hass.states.get(eddi_mode).state == "Stopped"
 
+    # Switch platform activates diverter_export_guard only when diverter boost entity is mapped
+    from custom_components.gridiq.switch import active_switch_descriptions
+
+    sw_keys_with = {d.key for d in active_switch_descriptions(coord)}
+    assert "diverter_export_guard" in sw_keys_with
+    coord_no_div = _make_coordinator(fake_hass, {})
+    sw_keys_without = {d.key for d in active_switch_descriptions(coord_no_div)}
+    assert "diverter_export_guard" not in sw_keys_without
+
 
 @pytest.mark.asyncio
 async def test_beta59_expandable_ev3_fleet_ev_only_setup_and_kiosk_frontend(
