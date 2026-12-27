@@ -157,9 +157,29 @@ def _build_sensor_fidelity(
     has_flow = telemetry.flow_temp_c is not None
     has_dhw = telemetry.dhw_temp_c is not None
     has_thermal = bool(
-        coordinator.get_entity_id(CONF_HP_THERMAL_POWER)
-        and telemetry.thermal_output_kw is not None
+        (
+            coordinator.get_entity_id(CONF_HP_THERMAL_POWER)
+            and telemetry.thermal_output_kw is not None
+        )
+        or (
+            telemetry.thermal_output_source == "physics_flow_dt"
+            and telemetry.thermal_output_kw is not None
+        )
     )
+    extended_flags = {
+        "return_temp": telemetry.return_temp_c is not None,
+        "flow_rate": telemetry.flow_rate_l_h is not None,
+        "compressor": (
+            telemetry.compressor_util_pct is not None
+            or telemetry.compressor_speed_rps is not None
+        ),
+        "flow_target": telemetry.controller_flow_target_c is not None,
+        "unit_cop": (
+            telemetry.seasonal_cop_hc is not None
+            or telemetry.seasonal_cop_hwc is not None
+        ),
+        "diagnostics": bool(telemetry.diagnostics),
+    }
 
     flags = {
         "outdoor_temp": has_outdoor,
@@ -184,6 +204,9 @@ def _build_sensor_fidelity(
         "active_count": active_count,
         "total_count": len(flags),
         "level": level,
+        "extended": extended_flags,
+        "extended_count": sum(1 for v in extended_flags.values() if v),
+        "extended_total": len(extended_flags),
     }
 
 

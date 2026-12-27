@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.55"
+    assert manifest["version"] == VERSION == "0.8.0-beta.56"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.55"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.56"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.55"
+    assert report.bundle_version == "0.8.0-beta.56"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.55"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.56"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.55"
+    assert wrapped_report.bundle_version == "0.8.0-beta.56"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.55"
+    assert sample_report.bundle_version == "0.8.0-beta.56"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16227,9 +16227,9 @@ def test_beta54_native_light_dark_theme_tokens_and_thermal_card_polish() -> None
     assert "_renderThermalViewSubbar" in gt_txt
     assert "tvis-mode-stacked" in gt_txt and "tvis-stacked-boxes" in gt_txt
     assert "data-cal-acc=" in gt_txt
-    assert "House Physics &amp; Sensor Coverage" in gt_txt
-    assert "Manual Tuning &amp; Solar Calibrator" in gt_txt
-    assert "Optional Commissioning Tests &amp; Run History" in gt_txt
+    assert "Sensor Coverage &amp; Baseline Physics" in gt_txt
+    assert "Solar Gain Calibration &amp; History" in gt_txt
+    assert "Active Commissioning Tests &amp; Decay History" in gt_txt
 
 
 def test_beta54_plain_english_ui_sweep_preserves_guardrails_and_tau() -> None:
@@ -16384,3 +16384,54 @@ def test_beta55_vaillant_ebusd_readonly_discovery_physics_and_shadow_mode(fake_h
     assert CONF_VAILLANT_EBUSD_AUTODETECT in mon_keys
     assert CONF_HP_RETURN_TEMP in mon_keys
     assert CONF_HP_FLOW_RATE in mon_keys
+
+
+# =============================================================================
+# BETA.56: CLEAN SINGLE FAN + GRILLE, EXTENDED TELEMETRY UI & LEARNING/DIAGNOSTICS REDESIGN
+# =============================================================================
+
+
+def test_beta56_thermal_card_redesign_clean_fan_extended_telemetry_and_ws_mapping() -> None:
+    """Verify clean single-fan SVG/WebP, extended Vaillant telemetry UI, WS mapping & tab cleanup."""
+    cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
+    init_txt = (cc_dir / "__init__.py").read_text(encoding="utf-8")
+    gb_txt = (cc_dir / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    # 1. All 11 read-only Vaillant keys exposed via _CONFIG_TO_CARD_KEYS & GRIDIQ_DEFAULTS
+    for key in (
+        "hp_return_temp",
+        "hp_flow_rate",
+        "hp_compressor_util",
+        "hp_compressor_speed",
+        "hp_flow_target_baseline",
+        "hp_cop_hc",
+        "hp_cop_hwc",
+        "hp_diag_energy_integral",
+        "hp_diag_water_pressure",
+        "hp_diag_compressor_hours",
+        "hp_diag_compressor_starts",
+    ):
+        assert f'"{key}"' in init_txt, f"Missing {key} in __init__.py _CONFIG_TO_CARD_KEYS"
+        assert f"{key}: ''" in gb_txt, f"Missing {key} in gridiq-base.js GRIDIQ_DEFAULTS"
+
+    # 2. Clean single-fan swept impeller + static protective wire grille
+    for tok in (
+        'id="tvisBladeGrad"',
+        'id="tvisHubGrad"',
+        'class="tvis-fan-grille"',
+        "Controls &amp; Forecast",
+        "Learning &amp; Diagnostics",
+        "HYDRAULICS &amp; UNIT HEALTH",
+        "tcal-hero-card",
+        "tcal-param-grid",
+        "tcal-spf-strip",
+        "tcal-shadow-note",
+        "Sensor Coverage &amp; Baseline Physics",
+        "Solar Gain Calibration &amp; History",
+        "Active Commissioning Tests &amp; Decay History",
+    ):
+        assert tok in gt_txt, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    # 3. Design HTC slider appears only ONCE (in Learning & Diagnostics, not duplicated in Controls & Forecast)
+    assert gt_txt.count('data-slider="design_htc"') == 1
