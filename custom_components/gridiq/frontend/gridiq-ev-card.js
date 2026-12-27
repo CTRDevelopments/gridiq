@@ -176,6 +176,21 @@ export function registerEvCard(shared) {
       this._resizeObs = null;
     }
 
+    _readStoragePref(key, fallback = null) {
+      try {
+        const v = window.localStorage.getItem(key);
+        return v !== null && v !== '' ? v : fallback;
+      } catch (_) {
+        return fallback;
+      }
+    }
+
+    _writeStoragePref(key, val) {
+      try {
+        window.localStorage.setItem(key, String(val));
+      } catch (_) {}
+    }
+
     connectedCallback() {
       if (super.connectedCallback) super.connectedCallback();
       const savedView = this._readStoragePref ? this._readStoragePref('gridiq_ev_view_mode', 'visual') : 'visual';

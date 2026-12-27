@@ -1545,7 +1545,7 @@ export function registerThermalCard(shared) {
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
         </div>
 
-        ${this._renderAdapterHealthLog('thermal', 'active_target_temp')}
+        ${this._renderAdapterLogDrawer('thermal')}
       `;
     }
 

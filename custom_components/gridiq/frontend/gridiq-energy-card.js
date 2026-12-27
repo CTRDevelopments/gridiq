@@ -8958,7 +8958,8 @@ export function registerEnergyCard(shared) {
         stPill.style.display = showPill ? 'inline-flex' : 'none';
         if (showPill) {
           const dispMode = this._str('dispatcher_sensor', 'Self-Use');
-          const socVal = this._hasValidEntity('battery_soc') ? `${this._num('battery_soc', 0).toFixed(0)}% SoC` : '';
+          const socSt = this._st('battery_soc');
+          const socVal = (socSt && socSt.state !== 'unknown' && socSt.state !== 'unavailable') ? `${this._num('battery_soc', 0).toFixed(0)}% SoC` : '';
           const sh = this._getShadowModeState ? this._getShadowModeState() : null;
           const lblParts = [sh && sh.active ? 'Shadow Mode' : dispMode, socVal].filter(Boolean);
           stTxt.textContent = lblParts.join(' · ');
