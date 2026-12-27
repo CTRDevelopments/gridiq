@@ -357,7 +357,7 @@ export function registerThermalCard(shared) {
         if (Number.isFinite(v)) diagnostics.compressor_hours = Math.round(v * 10) / 10;
       }
       if (this._hasValidEntity('hp_diag_compressor_starts')) {
-        const v = this._num('hp_diag_compressor_starts', 'hp_operating_state', 'diverter_export_guard', 'diverter_status_entity', NaN);
+        const v = this._num('hp_diag_compressor_starts', NaN);
         if (Number.isFinite(v)) diagnostics.compressor_starts = Math.round(v);
       }
 
@@ -479,7 +479,7 @@ export function registerThermalCard(shared) {
       if (this._thermalSubTab === 'overview') {
         keys = [
           'heatpump_model', 'indoor_temp', 'outdoor_temp', 'active_target_temp',
-          'heat_pump_power', 'hp_thermal_power', 'hp_flow_temp', 'hp_return_temp', 'hp_flow_rate', 'hp_compressor_util', 'hp_compressor_speed', 'hp_flow_target_baseline', 'hp_cop_hc', 'hp_cop_hwc', 'hp_diag_energy_integral', 'hp_diag_water_pressure', 'hp_diag_compressor_hours', 'hp_diag_compressor_starts',
+          'heat_pump_power', 'hp_thermal_power', 'hp_flow_temp', 'hp_return_temp', 'hp_flow_rate', 'hp_compressor_util', 'hp_compressor_speed', 'hp_flow_target_baseline', 'hp_cop_hc', 'hp_cop_hwc', 'hp_diag_energy_integral', 'hp_diag_water_pressure', 'hp_diag_compressor_hours', 'hp_diag_compressor_starts', 'hp_operating_state', 'diverter_power', 'diverter_export_guard',
           'predicted_hp', 'hp_offpeak_usage', 'hp_peak_usage',
           'dhw_result', 'dhw_cylinder_temp', 'dhw_setpoint', 'hp_dhw_schedule',
           'mpc_master_switch', 'hp_quarantine', 'decay_cal_armed', 'cal_test_active',
@@ -494,7 +494,7 @@ export function registerThermalCard(shared) {
         keys = [
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule',
-          'hp_room_mod', 'hp_dhw_schedule', 'diverter_boost_target',
+          'hp_room_mod', 'hp_dhw_schedule', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
           'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
           'dhw_setpoint', 'dhw_volume',
