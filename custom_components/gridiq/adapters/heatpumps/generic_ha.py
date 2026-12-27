@@ -50,6 +50,7 @@ from ..base import (
 )
 from .base_heatpump import (
     SharedHeatPumpAdapterBase,
+    discover_myenergi_diverter_entities,
     has_diverter_configured,
     has_live_cop_configured,
     is_cooling_configured,
@@ -328,22 +329,8 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     ):
                         suggestions[CONF_HP_THERMAL_POWER] = eid
 
-            # Optional decoupled myenergi Eddi solar diverter detection
-            if platform == "myenergi" or "eddi" in low:
-                if (
-                    CONF_DIVERTER_POWER not in suggestions
-                    and eid.startswith("sensor.")
-                    and "power" in low
-                    and "eddi" in low
-                ):
-                    suggestions[CONF_DIVERTER_POWER] = eid
-                elif (
-                    CONF_DIVERTER_BOOST_ENTITY not in suggestions
-                    and "eddi" in low
-                    and ("boost" in low or "operating_mode" in low)
-                    and eid.startswith(("button.", "switch.", "select."))
-                ):
-                    suggestions[CONF_DIVERTER_BOOST_ENTITY] = eid
+        for k, v in discover_myenergi_diverter_entities(hass).items():
+            suggestions.setdefault(k, v)
 
         return suggestions
 
@@ -900,10 +887,24 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
         )
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Run strictly read-only Vaillant eBUSd sensor discovery (never control entities)."""
+        """Auto-detect read-only heat pump sensors (eBUSd + known HA platforms, never HP control entities) and standalone Eddi diverter."""
         from .vaillant_ebusd import discover_vaillant_ebusd_readonly
 
-        return discover_vaillant_ebusd_readonly(hass)
+        suggestions: dict[str, Any] = dict(discover_vaillant_ebusd_readonly(hass))
+        readonly_keys = {
+            CONF_HEAT_PUMP_POWER,
+            CONF_HP_THERMAL_POWER,
+            CONF_HP_FLOW_TEMP,
+            CONF_DHW_CYLINDER_TEMP,
+            CONF_INDOOR_TEMP,
+            CONF_OUTDOOR_TEMP,
+        }
+        for k, v in GenericHAHeatPumpAdapter().discover(hass).items():
+            if k in readonly_keys and str(v).startswith(("sensor.", "binary_sensor.")):
+                suggestions.setdefault(k, v)
+        for k, v in discover_myenergi_diverter_entities(hass).items():
+            suggestions.setdefault(k, v)
+        return suggestions
 
     async def async_execute_intent(
         self,

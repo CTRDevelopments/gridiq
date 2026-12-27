@@ -256,6 +256,14 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 
 ---
 
+### 4.1 Unified Heat Pump & Solar Diverter Auto-Detection (and Eddi Export Guard)
+* **One Auto-Detect Switch for All Modes:** Under **Configure → Heat Pump & Thermal**, ticking **Auto-detect heat pump & solar diverter entities on submit** scans Vaillant eBUSd MQTT sensors, standard Home Assistant heat pump integrations, and myenergi Eddi entities. In **Autonomous / Monitor-Only** mode, writable heat pump controls are never populated so your heat pump stays strictly read-only.
+* **Extended Sensors & Live Hot Water Detection:** GridIQ accepts return temperature, flow rate (automatically converting `l/min` to `l/h`), compressor load/speed (`rps`, `Hz`, or `rpm`), unit-reported seasonal COPs, water pressure, runtime hours/starts, and **Heat Pump Operating State** (such as Vaillant eBUSd `Status01 pumpstate` reporting `hwc` or `water` for Hot Water cycles).
+* **myenergi Eddi 3-Entity Setup & Export Guard:**
+  1. **Power Sensor** (`sensor.myenergi_eddi_*_power_ct_internal_load`) — measures live immersion watts for load separation.
+  2. **Control / Operating Mode Entity** (`select.myenergi_eddi_*_operating_mode`) — required to unlock the **Solar Diverter Export Guard** switch (`switch.*_solar_diverter_export_guard`). When enabled, GridIQ switches the Eddi to `Stopped` during paid export so 1.0 COP immersion heating does not undercut your higher-COP heat pump.
+  3. **Text Status Sensor** (`sensor.myenergi_eddi_*_status`, optional) — distinguishes automatic solar `Diverting` from an intentional manual `Boosting` session on the Eddi wall unit or app, leaving your manual boosts untouched.
+
 ## 4b. Off-Grid Solar + Generator Mode (Victron GX, Modbus Reg 3500 & Generic Relays)
 
 When **Off-Grid (Solar + Generator)** is selected under **Configure → Tariffs, Region & Forecasts**, GridIQ bypasses grid-tied ESS registers (`Reg 2700` / `Reg 2901`) and controls the generator directly:

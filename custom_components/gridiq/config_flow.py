@@ -2164,11 +2164,8 @@ def _thermal_schema(
                 CONF_ENABLE_HEAT_PUMP, default=defaults.get(CONF_ENABLE_HEAT_PUMP, False)
             )
         ] = selector.BooleanSelector()
-        schema[vol.Optional("rediscover_heatpump", default=False)] = (
-            selector.BooleanSelector()
-        )
 
-    schema[vol.Optional(CONF_VAILLANT_EBUSD_AUTODETECT, default=False)] = (
+    schema[vol.Optional("rediscover_heatpump", default=False)] = (
         selector.BooleanSelector()
     )
 
@@ -3314,23 +3311,26 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 or detect_default_heatpump_adapter_id(self.hass)
             )
             new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
-            autodetect_vaillant = bool(user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False))
+            rediscover_hp = bool(
+                user_input.get("rediscover_heatpump", False)
+                or user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False)
+            )
             cleaned_input = {
-                k: v for k, v in user_input.items() if k != CONF_VAILLANT_EBUSD_AUTODETECT
+                k: v
+                for k, v in user_input.items()
+                if k not in ("rediscover_heatpump", CONF_VAILLANT_EBUSD_AUTODETECT)
             }
             self._data.update(cleaned_input)
 
-            if autodetect_vaillant:
-                found = discover_vaillant_ebusd_readonly(self.hass)
-                self._data[CONF_HEATPUMP_BACKEND] = HEATPUMP_BACKEND_MONITOR
+            if rediscover_hp:
+                found = get_heatpump_adapter(new_backend).discover(self.hass)
                 self._data.update(found)
                 self._hp_detected_count = len(found)
+                mode_lbl = get_heatpump_adapter(new_backend).display_name
                 hint = (
-                    f"Auto-detected {len(found)} read-only Vaillant eBUSd sensor(s) and switched to "
-                    "Autonomous / Monitor-Only (Shadow Mode — zero hardware writes)."
+                    f"Auto-detected {len(found)} heat pump & diverter entity/entities for {mode_lbl}."
                     if found
-                    else "No read-only Vaillant eBUSd sensors (sensor.* / binary_sensor.*) found yet — "
-                    "defaulted to Autonomous / Monitor-Only (Shadow Mode)."
+                    else f"No matching heat pump or diverter entities were found automatically for {mode_lbl}."
                 )
                 return self.async_show_form(
                     step_id="thermal",
@@ -4005,8 +4005,10 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 current.get(CONF_HEATPUMP_BACKEND) or prev_adapter.adapter_id
             )
             new_backend = str(user_input.get(CONF_HEATPUMP_BACKEND, prev_backend))
-            rediscover_hp = bool(user_input.get("rediscover_heatpump", False))
-            autodetect_vaillant = bool(user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False))
+            rediscover_hp = bool(
+                user_input.get("rediscover_heatpump", False)
+                or user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False)
+            )
 
             visible_optional: list[str] = [
                 CONF_WEATHER_ENTITY,
@@ -4042,17 +4044,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             visible_optional.extend((CONF_DIVERTER_BOOST_ENTITY, CONF_DIVERTER_STATUS_ENTITY))
 
             self._store_step(user_input, tuple(visible_optional))
-
-            if autodetect_vaillant:
-                found = discover_vaillant_ebusd_readonly(self.hass)
-                self._updated[CONF_HEATPUMP_BACKEND] = HEATPUMP_BACKEND_MONITOR
-                self._updated.update(found)
-                return self.async_show_form(
-                    step_id="thermal",
-                    data_schema=_thermal_schema(
-                        self._current_config(), is_options=True
-                    ),
-                )
 
             if rediscover_hp:
                 found = get_heatpump_adapter(new_backend).discover(self.hass)

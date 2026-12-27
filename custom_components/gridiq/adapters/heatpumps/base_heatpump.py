@@ -7,6 +7,7 @@ import re
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 from ...const import (
     CONF_DHW_CYLINDER_TEMP,
@@ -14,6 +15,7 @@ from ...const import (
     CONF_DIVERTER_BOOST_MINS,
     CONF_DIVERTER_BOOST_TARGET,
     CONF_DIVERTER_POWER,
+    CONF_DIVERTER_STATUS_ENTITY,
     DEFAULT_DIVERTER_BOOST_MINS,
     DEFAULT_DIVERTER_BOOST_TARGET,
     CONF_HEAT_PUMP_POWER,
@@ -112,6 +114,60 @@ def resolve_effective_diverter_power_entity(config: dict[str, Any]) -> str | Non
             if pwr:
                 return pwr
     return None
+
+
+def discover_myenergi_diverter_entities(hass: HomeAssistant) -> dict[str, Any]:
+    """Discover standalone myenergi Eddi solar diverter entities (Power CT, Operating Mode Select, Text Status)."""
+    suggestions: dict[str, Any] = {}
+    ent_reg = er.async_get(hass)
+    mode_select_eid: str | None = None
+    fallback_boost_eid: str | None = None
+
+    for entry in ent_reg.entities.values():
+        if getattr(entry, "disabled", False):
+            continue
+        eid = str(entry.entity_id)
+        low = eid.lower()
+        platform = str(getattr(entry, "platform", "") or "").lower()
+        if platform != "myenergi" and "eddi" not in low:
+            continue
+        if "eddi" not in low:
+            continue
+
+        if (
+            CONF_DIVERTER_POWER not in suggestions
+            and eid.startswith("sensor.")
+            and "power" in low
+            and "ct" in low
+        ):
+            suggestions[CONF_DIVERTER_POWER] = eid
+        elif (
+            CONF_DIVERTER_POWER not in suggestions
+            and eid.startswith("sensor.")
+            and "power" in low
+        ):
+            suggestions[CONF_DIVERTER_POWER] = eid
+        elif eid.startswith("select.") and "operating_mode" in low:
+            mode_select_eid = eid
+        elif (
+            fallback_boost_eid is None
+            and eid.startswith(("button.", "switch.", "select."))
+            and ("boost" in low or "operating_mode" in low)
+        ):
+            fallback_boost_eid = eid
+        elif (
+            CONF_DIVERTER_STATUS_ENTITY not in suggestions
+            and eid.startswith("sensor.")
+            and low.endswith("_status")
+        ):
+            suggestions[CONF_DIVERTER_STATUS_ENTITY] = eid
+
+    if mode_select_eid:
+        suggestions[CONF_DIVERTER_BOOST_ENTITY] = mode_select_eid
+    elif fallback_boost_eid:
+        suggestions[CONF_DIVERTER_BOOST_ENTITY] = fallback_boost_eid
+
+    return suggestions
 
 
 def has_diverter_configured(config: dict[str, Any]) -> bool:

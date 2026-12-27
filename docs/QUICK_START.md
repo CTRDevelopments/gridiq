@@ -98,7 +98,8 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
 * **Event Reminder Alerts (Optional, Grid-Tied):** Leave **Enable Grid Flexibility Event Notifications** OFF if you don't want alerts. To get mobile reminders before Octopus Power Up/Down, EDF Power Perks, or Axle VPP events, toggle it **ON**, submit, and tick only the specific phone(s), tablet(s), or Home Assistant Notifications Panel you want alerted.
 
 ### Page 4 (Optional) — EV / Heat Pump
-* If you enabled EV or Heat Pump, confirm the auto-discovered vehicle/charger sensors and click **Finish**.
+* **Heat Pump & Solar Diverter:** Pick your heat pump connection mode (**Autonomous / Monitor-Only** for read-only forecasting and battery reserve, **Vaillant eBUSd**, or **Generic Home Assistant Heat Pump**), tick **Auto-detect heat pump & solar diverter entities on submit**, and confirm the pre-filled sensors (plus optional myenergi Eddi Power CT, Operating Mode, and Status sensors).
+* **EV Charger & Expandable Fleet (EV-Only Supported):** Confirm your charger and vehicles (EV1 & EV2). Have 3 or more cars? Tick **Add another EV after saving (EV3, EV4, …)** to add as many vehicles as you need. If you unticked Battery, Solar, and Heat Pump on Page 1, GridIQ skips solar forecast setup automatically.
 
 [↑ Back to contents](#contents)
 
@@ -123,6 +124,12 @@ visual_layout: auto         # auto (default) | boxed | onhw
 fit_viewport: auto          # auto (default) | true | false (zero-scroll Panel fit)
 kiosk_mode: false           # true for wall tablets (hides header/tabs & locks taps)
 ```
+
+### Wall-Tablet Kiosk Cards (No YAML Needed)
+In **+ Add Card**, search for **`GridIQ Kiosk`** to drop in a clean wall-tablet display (headers, tabs, and controls hidden automatically) for any single module or combination:
+* Single panels: **GridIQ Kiosk — Energy**, **Heat Pump**, or **EV**
+* Combined panels: **Energy + EV**, **Energy + Heat Pump**, **Heat Pump + EV**, or **Energy + Heat Pump + EV** (`custom:gridiq-kiosk-all-card`)
+* Every preset accepts `visual_layout: boxed` (default, matching stacked 4:3 cards) or `visual_layout: onhw` (compact floating badges).
 
 *(If you enabled EV or Heat Pump, you can also add `type: custom:gridiq-ev-card` and `type: custom:gridiq-thermal-card` the exact same way — all three cards auto-discover your GridIQ hub automatically!)*
 

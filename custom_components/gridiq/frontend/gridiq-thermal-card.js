@@ -24,6 +24,7 @@ export function registerThermalCard(shared) {
       this._thermalViewMode = 'visual';
       this._thermalLayoutMode = 'auto';
       this._kioskMode = false;
+      this._kioskMulti = false;
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
       this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
@@ -88,6 +89,8 @@ export function registerThermalCard(shared) {
       this._thermalLayoutMode = ['auto', 'boxed', 'onhw'].includes(config.visual_layout) ? config.visual_layout : (savedLay || 'auto');
       this._lastWatchedSig = '';
       this._kioskMode = Boolean(config && config.kiosk_mode);
+      this._kioskMulti = Boolean(config && (config.kiosk_multi || (Array.isArray(config.kiosk_siblings) && config.kiosk_siblings.length > 1)));
+      if (this._kioskMulti) this._cardWidthMode = 'compact';
       if (this._kioskMode) {
         this._thermalSubTab = 'overview';
         this._thermalViewMode = 'visual';
@@ -1941,7 +1944,7 @@ export function registerThermalCard(shared) {
         .tcal-kind-pill { font-size:9px; font-weight:800; letter-spacing:0.04em; text-transform:uppercase; padding:1px 6px; border-radius:999px; }
         .tcal-kind-pill.learned { background:rgba(168,85,247,0.16); color:var(--giq-purple-txt); border:1px solid rgba(168,85,247,0.32); }
         .tcal-kind-pill.measured { background:rgba(56,189,248,0.14); color:var(--giq-cyan-txt); border:1px solid rgba(56,189,248,0.28); }
-        .card.tvis-kiosk { padding:10px; }
+        .card.tvis-kiosk { padding:10px; height:100%; box-sizing:border-box; }
         .card.tvis-kiosk .header, .card.tvis-kiosk .tvis-subbar, .card.tvis-kiosk .alerts-stack, .card.tvis-kiosk .hyd-strip { display:none !important; }
         .tvis-grid { display:grid; grid-template-columns:minmax(210px, 24%) minmax(0, 1fr) minmax(210px, 24%); gap:12px; align-items:center; }
         .tvis-mode-stacked .tvis-grid { grid-template-columns:1fr; }

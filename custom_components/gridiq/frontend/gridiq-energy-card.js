@@ -85,6 +85,8 @@ export function registerEnergyCard(shared) {
       this._liveView = this._readStoragePref('gridiq_live_view_mode', 'visual', ['visual', 'classic']); // 'visual' (default) | 'classic'
       this._visualLayout = this._readStoragePref('gridiq_visual_layout', 'auto', ['auto', 'boxed', 'onhw']); // 'auto' | 'boxed' | 'onhw'
       this._kioskMode = false;
+      this._kioskMulti = false;
+      this._kioskSiblings = [];
       this._fitViewport = 'auto'; // 'auto' | true | false
       this._cardWidthMode = 'wide'; // 'wide' | 'col' | 'mob'
       this._cardResizeObserver = null;
@@ -263,8 +265,13 @@ export function registerEnergyCard(shared) {
       this._lastWatchedSig = '';
       this._lastLiveFastSig = '';
       this._kioskMode = Boolean(config.kiosk_mode);
+      this._kioskSiblings = Array.isArray(config.kiosk_siblings) ? config.kiosk_siblings : [];
+      this._kioskMulti = Boolean(config.kiosk_multi || this._kioskSiblings.length > 1);
       if (this._kioskMode) {
         this._activeTab = 'live';
+      }
+      if (this._kioskMulti) {
+        this._cardWidthMode = 'col';
       }
       if (config.fit_viewport === true || config.fit_viewport === false || config.fit_viewport === 'auto') {
         this._fitViewport = config.fit_viewport;
@@ -3056,6 +3063,22 @@ export function registerEnergyCard(shared) {
         }
         .card.gvis-kiosk .header {
           display: none !important;
+        }
+        .card.gvis-kiosk.gvis-kiosk-multi {
+          padding: 10px;
+          height: 100%;
+          box-sizing: border-box;
+        }
+        .card.gvis-kiosk.gvis-kiosk-multi .alert,
+        .card.gvis-kiosk.gvis-kiosk-multi .alerts-stack,
+        .card.gvis-kiosk.gvis-kiosk-multi .ov-banner,
+        .card.gvis-kiosk.gvis-kiosk-multi .flex-banner,
+        .card.gvis-kiosk.gvis-kiosk-multi .tl-peek {
+          display: none !important;
+        }
+        .card.gvis-kiosk.gvis-kiosk-multi .gvis-stage {
+          aspect-ratio: 4 / 3;
+          max-height: none;
         }
         .card.gvis-kiosk .gvis-box,
         .card.gvis-kiosk .gvis-node,
@@ -8932,6 +8955,14 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _kioskHideHpBox() {
+      return Boolean(this._kioskMode && Array.isArray(this._kioskSiblings) && this._kioskSiblings.includes('thermal'));
+    }
+
+    _kioskHideEvBox() {
+      return Boolean(this._kioskMode && Array.isArray(this._kioskSiblings) && this._kioskSiblings.includes('ev'));
+    }
+
     _isVisualOnHwMode() {
       return this._visualLayout === 'onhw' || (this._visualLayout === 'auto' && this._cardWidthMode !== 'wide');
     }
@@ -9764,7 +9795,7 @@ export function registerEnergyCard(shared) {
 
             <!-- RIGHT BOXED COLUMN (Order 5..8: Heat Pump -> EV Wallbox -> Smart Loads -> Verified Savings) -->
             <div class="gvis-side-col">
-              <div class="gvis-box ac-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
+              <div class="gvis-box ac-hp ${(t.hasHp && !this._kioskHideHpBox()) ? '' : 'gvis-hidden'}" data-gvis="box-hp" data-nav="controls">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Heat Pump (ASHP)</span>
                   <span class="gvis-tag orange" data-gvis="hp-tag">${this._escHtml(t.hpTag)}</span>
@@ -9773,7 +9804,7 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-sub" data-gvis="hp-sub">${this._escHtml(t.hpDetail)}</div>
               </div>
 
-              <div class="gvis-box ac-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="box-ev" data-nav="controls">
+              <div class="gvis-box ac-cyan ${(t.hasEv && !this._kioskHideEvBox()) ? '' : 'gvis-hidden'}" data-gvis="box-ev" data-nav="controls">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">EV Wallbox</span>
                   <span class="gvis-tag ${t.evTagCls}" data-gvis="ev-tag">${this._escHtml(t.evTag)}</span>
@@ -9927,7 +9958,7 @@ export function registerEnergyCard(shared) {
       setTxt('n-solar-det', t.solDetail);
 
       // EV + Wallbox
-      const boxEv = g('box-ev'); if (boxEv) boxEv.classList.toggle('gvis-hidden', !t.hasEv);
+      const boxEv = g('box-ev'); if (boxEv) boxEv.classList.toggle('gvis-hidden', !(t.hasEv && !this._kioskHideEvBox()));
       const nodeEv = g('node-ev'); if (nodeEv) nodeEv.classList.toggle('gvis-hidden', !t.hasEv);
       setShow('svg-ev', t.hasEv);
       setShow('pin-ev', t.hasEv);
@@ -9942,7 +9973,7 @@ export function registerEnergyCard(shared) {
       setTxt('n-ev-det', t.evStatus);
 
       // Heat Pump + Spinning Fan RPM
-      const boxHp = g('box-hp'); if (boxHp) boxHp.classList.toggle('gvis-hidden', !t.hasHp);
+      const boxHp = g('box-hp'); if (boxHp) boxHp.classList.toggle('gvis-hidden', !(t.hasHp && !this._kioskHideHpBox()));
       const nodeHp = g('node-hp'); if (nodeHp) nodeHp.classList.toggle('gvis-hidden', !t.hasHp);
       setShow('svg-hp', t.hasHp);
       setShow('pin-hp', t.hasHp);
@@ -11860,12 +11891,12 @@ export function registerEnergyCard(shared) {
       if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
       if (offGridEnabled && this._activeTab === 'rates') this._activeTab = 'live';
 
-      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${offGridEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}`;
+      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${offGridEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}|${this._kioskMulti ? 1 : 0}`;
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
           <style>${this._sharedStyles()}${this._demandTileStyles()}${this._visualHomeStyles()}</style>
-          <div class="card${this._kioskMode ? ' gvis-kiosk' : ''}">
+          <div class="card${this._kioskMode ? ' gvis-kiosk' : ''}${this._kioskMulti ? ' gvis-kiosk-multi' : ''}">
             <div class="header">
               <div class="brand"><div class="brand-badge">IQ</div><span>${this._escHtml(title)}</span></div>
               <div class="gvis-header-right">
@@ -11900,7 +11931,7 @@ export function registerEnergyCard(shared) {
         if (cardEl && typeof ResizeObserver !== 'undefined') {
           const updateWidthMode = (w) => {
             if (!w || w <= 0) return;
-            const next = w >= 720 ? 'wide' : (w >= 430 ? 'col' : 'mob');
+            const next = this._kioskMulti ? (w >= 430 ? 'col' : 'mob') : (w >= 860 ? 'wide' : (w >= 430 ? 'col' : 'mob'));
             if (next !== this._cardWidthMode) {
               this._cardWidthMode = next;
               this._syncVisualResponsiveClasses();

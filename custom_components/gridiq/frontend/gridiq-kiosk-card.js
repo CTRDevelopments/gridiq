@@ -1,5 +1,5 @@
 /**
- * GridIQ Wall-Tablet Kiosk Card Suite (v0.8.0-beta.59)
+ * GridIQ Wall-Tablet Kiosk Card Suite (v0.8.0-beta.60)
  * Unified multi-module Kiosk wallboard (`custom:gridiq-kiosk-card`) plus 7 pre-configured
  * Add-Card picker presets covering every single and combined Energy / Heat Pump / EV layout.
  */
@@ -120,6 +120,7 @@ export function registerKioskCards(_shared) {
 
     _buildBoard(force) {
       const mods = (this._config && this._config.modules) || this._defaultModules;
+      const isMulti = mods.length > 1;
       const cols = this._config.columns || mods.length;
       const key = `${mods.join(',')}|${cols}|${this._config.visual_layout || 'boxed'}|${this._config.entry_id || ''}`;
       if (!force && this._builtKey === key && this._children.length) return;
@@ -132,7 +133,7 @@ export function registerKioskCards(_shared) {
             display: grid;
             grid-template-columns: repeat(${Math.max(1, Math.min(3, cols))}, minmax(0, 1fr));
             gap: 12px;
-            align-items: start;
+            align-items: stretch;
             width: 100%;
             box-sizing: border-box;
           }
@@ -142,7 +143,16 @@ export function registerKioskCards(_shared) {
           @media (max-width: 680px) {
             .giq-kiosk-board.cols-2, .giq-kiosk-board.cols-3 { grid-template-columns: minmax(0, 1fr); }
           }
-          .giq-kiosk-slot { min-width: 0; width: 100%; }
+          .giq-kiosk-slot {
+            min-width: 0;
+            width: 100%;
+            display: flex;
+            flex-direction: column;
+          }
+          .giq-kiosk-slot > * {
+            flex: 1 1 auto;
+            width: 100%;
+          }
         </style>
         <div class="giq-kiosk-board cols-${Math.max(1, Math.min(3, cols))}"></div>
       `;
@@ -158,9 +168,16 @@ export function registerKioskCards(_shared) {
         const childCfg = {
           type: `custom:${meta.tag}`,
           kiosk_mode: true,
+          kiosk_multi: isMulti,
+          kiosk_siblings: [...mods],
           visual_layout: this._config.visual_layout || 'boxed',
           default_live_view: 'visual',
         };
+        if (modKey === 'energy') {
+          childCfg.fit_viewport = isMulti
+            ? false
+            : (this._config.fit_viewport !== undefined ? this._config.fit_viewport : true);
+        }
         if (this._config.entry_id) childCfg.entry_id = this._config.entry_id;
         if (this._config.entities) childCfg.entities = this._config.entities;
         if (typeof el.setConfig === 'function') {

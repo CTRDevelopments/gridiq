@@ -136,14 +136,16 @@ Every section can be revisited at any time via **Settings → Devices & Services
   - **Generic Home Assistant Heat Pump:** Works with `myVAILLANT`, `MelCloud`, `Daikin`, `Nibe`, and standard HA `climate` / `water_heater` entities.
   - **Autonomous / Monitor-Only:** Zero hardware writes—runs the 24h heat demand forecast, DHW model, and **HP Battery Reserve** while your heat pump stays on its native controller.
 - **Heat Pump Model & COP Curve:** Pick your unit to load calibrated EN 14511 COP/EER specs (or select **Generic / Custom ASHP** to tune thermal capacity manually).
-- **Sensors:** Map Hourly Weather Forecast, Average Indoor Temp, Outdoor Temp, HP Electrical Power, optional Thermal Output Power (enables **Live Measured COP**), Flow Temp, Cylinder Temp, and Room Temperature sensors.
+- **One Unified Auto-Detect Switch:** Tick **Auto-detect heat pump & solar diverter entities on submit** to fill in matching heat pump sensors and myenergi Eddi entities automatically. In **Autonomous / Monitor-Only** mode, writable heat pump controls are never filled in.
+- **Extended Heat Pump Sensors & Live Hot Water Detection:** Map your core sensors plus optional Return Temp, Flow Rate (`l/h` or `l/min`), Compressor Speed/Load, Unit COPs, Water Pressure, Runtime Hours/Starts, and **Heat Pump Operating State** (e.g. Vaillant eBUSd `Status01 pumpstate`) so GridIQ shows live **Hot Water** (`hwc` / `water`), **Heating**, **Cooling**, and **Defrost** cycles accurately.
+- **Solar Diverter (Eddi) Export Guard:** Map your Eddi **Power Sensor**, **Control / Operating Mode Entity** (`select.myenergi_eddi_*_operating_mode`), and optional **Text Status Sensor** (`sensor.myenergi_eddi_*_status`). Enabling **Diverter Export Guard** in the Thermal card's **Controls → Hot Water & Solar Diverter** accordion switches the Eddi to `Stopped` during paid export so 1.0 COP immersion never undercuts your higher-COP heat pump, while leaving manual wall-unit boosts untouched.
 
 ### 2.4 EV Charging & Vehicles (Optional)
 - **EV Charger Backend:** **Victron EVCS**, **Generic Home Assistant EV Charger**, or **Advisory / Monitor-Only**.
 - **Victron EVCS Setup Tips (Important):**
   - **Current Limit Entity:** Ensure **EV Charger Current Limit Entity** is mapped to your EVCS's live setpoint entity (e.g. `number.<name>_charge_current_setpoint` / `set_current`), **not** the static hardware ceiling (`max_charging_current`). GridIQ auto-discovery excludes `max_charging_current` automatically.
   - **Disable Hardware AutoStart:** In **VictronConnect** or the **Victron EVCS web interface → Charging settings**, set **EV Charger autostart** to **Disabled**. This prevents the wallbox from briefly pulling full current (e.g. `22 kW`) on plug-in before Home Assistant can pause it outside off-peak or smart slots.
-- **Vehicles (Up to 2 + Guest):** Select **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Audi (Audi Connect — Auto-Detected)**, **Škoda (Official Škoda / MySkoda — Auto-Detected)**, or **Generic EV (Any Home Assistant Vehicle)**, choose **Supplier Smart-Managed** vs. **GridIQ Smart-Managed**, and map Plugged-In, Battery SoC, Location Tracker (geofence away-veto), per-vehicle Max Amps, and optional Wake/Refresh buttons.
+- **Expandable Multi-Vehicle Fleet (2, 3, 4+ Vehicles + Guest) & EV-Only Mode:** Configure EV1 and EV2, and tick **Add another EV after saving (EV3, EV4, …)** to add as many extra vehicles as your household owns—each gets its own Target SoC slider, auto-detection, override option, and 3D EV card model match. You can also run GridIQ in **EV-Only** mode by unticking Battery/Inverter, Solar PV, and Heat Pump on Page 1. Supported makes: Select **Tesla (Custom / Fleet / Teslemetry / Tessie)**, **Porsche (Porsche Connect / My Porsche)**, **MINI / BMW (CarData — BavarianData / BimmerData)**, **Audi (Audi Connect — Auto-Detected)**, **Škoda (Official Škoda / MySkoda — Auto-Detected)**, or **Generic EV (Any Home Assistant Vehicle)**, choose **Supplier Smart-Managed** vs. **GridIQ Smart-Managed**, and map Plugged-In, Battery SoC, Location Tracker (geofence away-veto), per-vehicle Max Amps, and optional Wake/Refresh buttons.
 - **MINI / BMW CarData Notes:** BMW Group replaced the legacy ConnectedDrive polling API with **BMW CarData** (a live MQTT sensor stream + 50-request/day REST fallback). GridIQ auto-discovers vehicle entities from Marketplace CarData integrations (**BavarianData** `bavariandata`, **BimmerData Streamline** `cardata` / `bmw_cardata`, plus legacy `bmw_connected_drive`) while automatically ignoring account-only hub devices (`stream_connection_status`, `api_quota`). Because CarData is read-only, GridIQ disables vehicle wake commands (`supports_wake=False`), drives charging purely through your wallbox, and defaults the profile to `32 A` so `7.4 kW` single-phase MINIs are not throttled while `11 kW` 3-phase vehicles self-limit naturally.
 
 ---
@@ -173,6 +175,15 @@ title: GridIQ EV
 type: custom:gridiq-thermal-card
 title: GridIQ Thermal
 ```
+
+### Wall-Tablet Kiosk Cards (Single & Combined)
+All three cards support `kiosk_mode: true`, and Home Assistant's **+ Add Card** picker includes **8 ready-to-use Kiosk cards** with headers, tabs, and controls hidden for clean wall displays:
+- **Single-panel Kiosk:** `custom:gridiq-kiosk-energy-card`, `custom:gridiq-kiosk-thermal-card`, `custom:gridiq-kiosk-ev-card`
+- **Combined 2-panel Kiosk:** `custom:gridiq-kiosk-energy-ev-card`, `custom:gridiq-kiosk-energy-thermal-card`, `custom:gridiq-kiosk-thermal-ev-card`
+- **Full 3-panel Kiosk:** `custom:gridiq-kiosk-all-card` (Energy + Heat Pump + EV side by side)
+- **Custom Multi-Module Kiosk:** `custom:gridiq-kiosk-card` with `modules: [energy, thermal, ev]`, `visual_layout: boxed | onhw`, and optional `columns: 1–3`
+
+When multiple panels sit side by side in a combined Kiosk card, GridIQ automatically aligns all 3D stages in a matching 4:3 stacked layout and hides duplicate Heat Pump and EV summary boxes on the Energy panel so every metric appears once.
 
 [↑ Back to contents](#contents)
 
@@ -445,9 +456,10 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 - **3D Visual Heat Pump View (`Visual | Classic` + `Auto / Boxed / On-HW`) & Native Light/Dark Themes:** Displays a dark matte-slate 3D outdoor monobloc heat pump (spinning fan recessed inside the grille), separated underfloor-heating and hot-water flow pipes, an optional **Hot Water Cylinder** overlay (`thermal-dhw.webp`) with a live vertical temperature bar, and an optional **Solar Diverter / Immersion** overlay (`thermal-immersion.webp`). Automatically stacks the 3D scene above a 2×2 detail grid on standard Home Assistant columns, organizes **Calibration** into 4 collapsible accordions, and adapts natively to both **Light** and **Dark** Home Assistant themes across all GridIQ cards.
 - **48-Hour Horizon, Passive Background Thermal Learner & Rolling SPF:** Extends heat pump demand forecasting to **48 hours** (feeding Day 2 straight into the 48h battery optimizer) and passively learns your house heat loss (`HTC`), thermal mass (`tau`), solar gain (`gamma`), emitter output (`k_emit`), and emitter lag (`deadtime`) in the background — even while your heat pump stays on its OEM controller. Includes a **5.0 °C indoor–outdoor temperature gap gate**, **energy-balance validation** (rejecting impossible COP reads and defrost reversals), automatic **Open Window / DHW / Defrost / Wood Burner** pauses, **Today / 7-Day / 30-Day / Seasonal SPF** tracking (Space vs. DHW split), optional **A–G Insulation Rating** (from heated floor area), **Tariff Pre-Heat & Peak Coast**, a **Forecast-vs-Actual Accuracy Chart**, **14-day HA History Scan**, and one-tap **Pause / Reset** controls.
 
-- **Overview Tab:** Live (or modelled) indoor & outdoor temperatures, today's predicted off-peak vs. peak HP kWh, DHW optimization strategy and quick Boost button, live electrical power / **Live Measured COP**, and room temperature pills.
-- **Tuning Tab:** 24h indoor/outdoor/flow temperature and kWh/COP charts, MPC master switch, HP Battery Reserve toggle, Heat Pump datasheet selector, target temperatures, weather-compensation heating curve, and DHW scheduling.
-- **Calibration Tab:** Live Envelope Loss (HTC), Thermal Mass & Tau, Passive Solar Gain ($\gamma$), **Prediction Fidelity** sensor badges, Solar Gain Calibrator controls, Active Commissioning Tests (Decay / Step / Emitter, automatically disabled in Monitor-Only mode), and calibration run history.
+- **Overview Tab:** Opens to the 3D isometric heat pump and hot water cylinder view (`Visual | Classic` + `Auto / Boxed / On-HW`) with live spinning fan, underfloor heating glow, and automatic **Hot Water** (`hwc` / `water`) cylinder pipe animation. Shows live flow/return temperatures, flow rate, compressor load/speed, room temperatures, and unit health pills.
+- **Prediction Tab:** Interactive **24h / 48h** forecast charts comparing predicted indoor/outdoor temperatures, electricity demand, and heat output, plus quick **Predict HP** and **Optimize DHW** refresh buttons.
+- **Controls Tab:** Clean collapsible accordions for **Space Heating & Weather Curve**, **Hot Water (DHW) & Solar Diverter** (including the **Diverter Export Guard** switch when an Eddi control entity is mapped), and **Heat Pump Profile & Battery Reserve**.
+- **Learning Tab:** Plain-English Passive Learner progress bar and a 2×4 grid clearly tagged **Learned** (Heat Loss, Thermal Mass, Emitter Output, Emitter Lag, Solar Gain — refined automatically during normal heating) vs. **Measured** (Today/7d/Seasonal SPF, Space vs. DHW SPF, and Forecast Accuracy), plus Sensor Coverage and Solar/Decay calibration history.
 
 ![GridIQ Thermal Card](images/thermal-card.png)
 
@@ -456,6 +468,8 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 ---
 
 ## 10. EV Charging Card (`custom:gridiq-ev-card`)
+
+- **3D Isometric EV Bay & Swappable Models (`Visual | Classic` + `Auto / Boxed / On-HW`):** Displays a clean empty charging bay when unplugged, and automatically swaps between matched matte gunmetal grey renders for **Porsche Taycan** (front-right port), **Tesla Model 3** (rear-left port routing), **MINI Cooper Electric** (rear-right port routing), and a standard **Guest EV**—with live animated charging cables colored green for solar surplus, cyan for grid/off-peak charging, and amber while waiting for a cheap slot.
 
 - **Modes:** **Auto** (follows supplier smart slots, Free Energy / Power Up sessions, or off-peak windows), **Solar Excess** (modulates current from solar surplus once house battery exceeds your buffer SoC), **Boost Now**, and **Hold / Stop**.
 - **Safety & Coordination Guards:**

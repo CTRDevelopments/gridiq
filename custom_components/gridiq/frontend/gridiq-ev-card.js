@@ -177,6 +177,7 @@ export function registerEvCard(shared) {
       this._evViewMode = 'visual';
       this._evLayoutMode = 'auto';
       this._kioskMode = false;
+      this._kioskMulti = false;
       this._cardWidthMode = 'compact';
       this._resizeObs = null;
     }
@@ -205,7 +206,7 @@ export function registerEvCard(shared) {
       if (!this._resizeObs && typeof ResizeObserver !== 'undefined') {
         this._resizeObs = new ResizeObserver((entries) => {
           const w = entries && entries[0] && entries[0].contentRect ? entries[0].contentRect.width : 600;
-          const nextMode = w < 860 ? 'compact' : 'wide';
+          const nextMode = (this._kioskMulti || w < 860) ? 'compact' : 'wide';
           if (nextMode !== this._cardWidthMode) {
             this._cardWidthMode = nextMode;
             if (this._activeTab === 'live' && this._evViewMode === 'visual') this._render();
@@ -250,6 +251,8 @@ export function registerEvCard(shared) {
       this._wsLoading = false;
       this._adapterEventsSig = '';
       this._kioskMode = Boolean(config && config.kiosk_mode);
+      this._kioskMulti = Boolean(config && (config.kiosk_multi || (Array.isArray(config.kiosk_siblings) && config.kiosk_siblings.length > 1)));
+      if (this._kioskMulti) this._cardWidthMode = 'compact';
       if (this._kioskMode) {
         this._activeTab = 'live';
         this._evViewMode = 'visual';
@@ -553,7 +556,7 @@ export function registerEvCard(shared) {
     }
 
     _isEvOnHwMode() {
-      return this._evLayoutMode === 'onhw' || (this._evLayoutMode === 'auto' && this._cardWidthMode === 'wide');
+      return this._evLayoutMode === 'onhw' || (this._evLayoutMode === 'auto' && !this._kioskMulti && this._cardWidthMode !== 'wide');
     }
 
     _resolveEvCarProfile(attrs, connected) {
@@ -1549,8 +1552,8 @@ export function registerEvCard(shared) {
         .evis-sub-btn:hover { background:var(--giq-surf-3); }
         .evis-sub-seg { border-radius:999px; }
         .evis-sub-seg .seg-btn { border-radius:999px; }
-        .card.evis-kiosk { padding:10px; }
-        .card.evis-kiosk .header, .card.evis-kiosk .evis-subbar, .card.evis-kiosk .brain-card { display:none !important; }
+        .card.evis-kiosk { padding:10px; height:100%; box-sizing:border-box; }
+        .card.evis-kiosk .header, .card.evis-kiosk .evis-subbar, .card.evis-kiosk .brain-card, .card.evis-kiosk .alerts-stack, .card.evis-kiosk .alert { display:none !important; }
         .evis-root { display:flex; flex-direction:column; gap:10px; }
         .evis-strip { display:flex; flex-wrap:wrap; gap:8px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); font-size:12px; color:var(--giq-text-mid); }
         .evis-strip strong { color:var(--giq-ink); }

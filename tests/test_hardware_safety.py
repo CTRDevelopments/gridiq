@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.59"
+    assert manifest["version"] == VERSION == "0.8.0-beta.60"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.59"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.60"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.59"
+    assert report.bundle_version == "0.8.0-beta.60"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.59"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.60"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.59"
+    assert wrapped_report.bundle_version == "0.8.0-beta.60"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.59"
+    assert sample_report.bundle_version == "0.8.0-beta.60"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16381,7 +16381,7 @@ def test_beta55_vaillant_ebusd_readonly_discovery_physics_and_shadow_mode(fake_h
 
     mon_schema = _thermal_schema({CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR}, is_options=False)
     mon_keys = {getattr(k, "schema", k) for k in mon_schema.schema}
-    assert CONF_VAILLANT_EBUSD_AUTODETECT in mon_keys
+    assert "rediscover_heatpump" in mon_keys
     assert CONF_HP_RETURN_TEMP in mon_keys
     assert CONF_HP_FLOW_RATE in mon_keys
 
@@ -16802,3 +16802,96 @@ async def test_beta59_expandable_ev3_fleet_ev_only_setup_and_kiosk_frontend(
     ):
         assert ktype in gc_txt, f"Missing {ktype} in gridiq-card.js"
         assert ktype in gk_txt, f"Missing {ktype} in gridiq-kiosk-card.js"
+
+
+# =============================================================================
+# BETA.60: UNIFIED THERMAL AUTO-DETECT, MULTI-PANEL KIOSK LAYOUT & PLAIN-ENGLISH DOCS
+# =============================================================================
+
+
+def test_beta60_unified_thermal_autodetect_multi_kiosk_layout_and_plain_english_docs(
+    fake_hass: Any,
+) -> None:
+    """Verify single unified thermal/diverter auto-detect across Monitor & Controlled modes, multi-panel Kiosk alignment & sibling dedupe, and updated plain-English docs."""
+    from types import SimpleNamespace
+    from homeassistant.helpers import entity_registry as _er
+    from custom_components.gridiq.adapters.heatpumps.generic_ha import MonitorHeatPumpAdapter
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
+    from custom_components.gridiq.config_flow import _thermal_schema
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_DIVERTER_POWER,
+        CONF_DIVERTER_STATUS_ENTITY,
+        CONF_EBUSD_OPERATING_MODE_ENTITY,
+        CONF_HEAT_PUMP_POWER,
+        CONF_HEATPUMP_BACKEND,
+        CONF_HP_FLOW_RATE,
+        CONF_HP_OPERATING_STATE,
+        CONF_HP_RETURN_TEMP,
+        CONF_VAILLANT_EBUSD_AUTODETECT,
+        HEATPUMP_BACKEND_MONITOR,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+
+    for is_opt in (False, True):
+        for bk in (HEATPUMP_BACKEND_MONITOR, HEATPUMP_BACKEND_VAILLANT_EBUSD):
+            sc = _thermal_schema({CONF_HEATPUMP_BACKEND: bk}, is_options=is_opt)
+            keys = {getattr(k, "schema", k) for k in sc.schema}
+            assert "rediscover_heatpump" in keys
+            assert CONF_VAILLANT_EBUSD_AUTODETECT not in keys
+
+    _reg = _er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, platform: str = "mqtt", unit: str = "") -> None:
+        fake_hass.states.set(eid, state, {"unit_of_measurement": unit} if unit else {})
+        if hasattr(_reg, "entities") and isinstance(_reg.entities, dict):
+            _reg.entities[eid] = SimpleNamespace(entity_id=eid, disabled=False, platform=platform)
+
+    _add("sensor.ebusd_hmux0_current_consumed_power", "1.2", "mqtt", "kW")
+    _add("sensor.ebusd_hmux0_run_data_return_temp", "31.5", "mqtt", "°C")
+    _add("sensor.ebusd_hmux0_building_circuit_flow", "1140", "mqtt", "l/h")
+    _add("sensor.ebusd_hmux0_status01_pumpstate", "hwc", "mqtt")
+    _add("select.ebusd_720_hc1manualopmode", "auto", "mqtt")
+    _add("sensor.myenergi_eddi_123_power_ct_internal_load", "0", "myenergi", "W")
+    _add("select.myenergi_eddi_123_operating_mode", "Stopped", "myenergi")
+    _add("sensor.myenergi_eddi_123_status", "Stopped", "myenergi")
+
+    mon_found = MonitorHeatPumpAdapter().discover(fake_hass)
+    assert mon_found[CONF_HEAT_PUMP_POWER] == "sensor.ebusd_hmux0_current_consumed_power"
+    assert mon_found[CONF_HP_RETURN_TEMP] == "sensor.ebusd_hmux0_run_data_return_temp"
+    assert mon_found[CONF_HP_OPERATING_STATE] == "sensor.ebusd_hmux0_status01_pumpstate"
+    assert mon_found[CONF_DIVERTER_POWER] == "sensor.myenergi_eddi_123_power_ct_internal_load"
+    assert mon_found[CONF_DIVERTER_BOOST_ENTITY] == "select.myenergi_eddi_123_operating_mode"
+    assert mon_found[CONF_DIVERTER_STATUS_ENTITY] == "sensor.myenergi_eddi_123_status"
+    assert CONF_EBUSD_OPERATING_MODE_ENTITY not in mon_found
+
+    ctrl_found = VaillantEBUSDHeatPumpAdapter().discover(fake_hass)
+    assert ctrl_found[CONF_HP_RETURN_TEMP] == "sensor.ebusd_hmux0_run_data_return_temp"
+    assert ctrl_found[CONF_HP_FLOW_RATE] == "sensor.ebusd_hmux0_building_circuit_flow"
+    assert ctrl_found[CONF_HP_OPERATING_STATE] == "sensor.ebusd_hmux0_status01_pumpstate"
+    assert ctrl_found[CONF_EBUSD_OPERATING_MODE_ENTITY] == "select.ebusd_720_hc1manualopmode"
+    assert ctrl_found[CONF_DIVERTER_BOOST_ENTITY] == "select.myenergi_eddi_123_operating_mode"
+    assert ctrl_found[CONF_DIVERTER_STATUS_ENTITY] == "sensor.myenergi_eddi_123_status"
+
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+    gk_txt = (front_dir / "gridiq-kiosk-card.js").read_text(encoding="utf-8")
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+
+    assert "kiosk_multi: isMulti" in gk_txt and "kiosk_siblings: [...mods]" in gk_txt
+    assert "gvis-kiosk-multi" in ge_txt
+    assert "_kioskHideHpBox()" in ge_txt and "_kioskHideEvBox()" in ge_txt
+    assert "this._kioskMulti" in gt_txt and "this._kioskMulti" in ev_txt
+    assert ".card.evis-kiosk .alerts-stack" in ev_txt
+
+    for rel, must_have in (
+        ("README.md", ("gridiq-kiosk-all-card", "Export Guard", "Porsche Taycan")),
+        ("docs/QUICK_START.md", ("GridIQ Kiosk", "Add another EV after saving")),
+        ("docs/USER_GUIDE.md", ("Diverter Export Guard", "gridiq-kiosk-all-card", "Porsche Taycan")),
+        ("docs/HARDWARE_GUIDE.md", ("Export Guard", "Status01 pumpstate")),
+    ):
+        dtxt = (root_dir / rel).read_text(encoding="utf-8")
+        for tok in must_have:
+            assert tok in dtxt, f"Missing {tok!r} in {rel}"

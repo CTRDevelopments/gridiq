@@ -49,6 +49,7 @@ from ..base import (
 )
 from .base_heatpump import (
     SharedHeatPumpAdapterBase,
+    discover_myenergi_diverter_entities,
     has_diverter_configured,
     has_live_cop_configured,
     is_cooling_configured,
@@ -272,8 +273,8 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         )
 
     def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Discover verified eBUSd heat pump sensors and optional myenergi Eddi entities."""
-        suggestions: dict[str, Any] = {}
+        """Discover all ranked eBUSd heat pump telemetry, writable control entities, and optional Eddi diverter."""
+        suggestions: dict[str, Any] = dict(discover_vaillant_ebusd_readonly(hass))
         ent_reg = er.async_get(hass)
 
         for entry in ent_reg.entities.values():
@@ -342,22 +343,8 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 ):
                     suggestions[CONF_HP_THERMAL_POWER] = eid
 
-            # Optional decoupled myenergi Eddi solar diverter detection
-            if platform == "myenergi" or "eddi" in low:
-                if (
-                    CONF_DIVERTER_POWER not in suggestions
-                    and eid.startswith("sensor.")
-                    and "power" in low
-                    and "eddi" in low
-                ):
-                    suggestions[CONF_DIVERTER_POWER] = eid
-                elif (
-                    CONF_DIVERTER_BOOST_ENTITY not in suggestions
-                    and "eddi" in low
-                    and ("boost" in low or "operating_mode" in low)
-                    and eid.startswith(("button.", "switch.", "select."))
-                ):
-                    suggestions[CONF_DIVERTER_BOOST_ENTITY] = eid
+        for k, v in discover_myenergi_diverter_entities(hass).items():
+            suggestions.setdefault(k, v)
 
         return suggestions
 
