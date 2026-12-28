@@ -1915,7 +1915,7 @@ export function registerThermalCard(shared) {
               <div style="font-size:12.5px;font-weight:700;color:var(--giq-ink);">Model Readiness: ${tlConf}% confidence${tlMaeC !== null && tlMaeC !== undefined ? ` · 24h Temp MAE ${Number(tlMaeC).toFixed(2)}°C` : ''}${tlMaeKwh !== null && tlMaeKwh !== undefined ? ` · Energy MAE ${Number(tlMaeKwh).toFixed(2)} kWh` : ''}</div>
               <div style="font-size:11.5px;color:var(--giq-text-mid);margin-top:2px;">Defaults to Read-Only Advisor even when GridIQ Control is active. Enable only once model accuracy matches your home.</div>
             </div>
-            <button type="button" class="toggle-card ${ctExecOn ? 'on-green' : 'on-purple'}" style="padding:8px 12px;min-width:176px;flex:0 0 auto;" ${this._coupledBusy ? 'disabled' : ''} data-coupled-btn="${ctExecOn ? 'off' : 'on'}">
+            <button type="button" class="toggle-card ${ctExecOn ? 'on-green' : ''}" style="padding:8px 12px;min-width:176px;flex:0 0 auto;" ${this._coupledBusy ? 'disabled' : ''} data-coupled-btn="${ctExecOn ? 'off' : 'on'}">
               <div>
                 <div class="ctrl-title" style="font-size:12px;">${ctExecOn ? 'Auto-Execute ON' : 'Read-Only Advisor'}</div>
                 <div class="ctrl-sub">${ctExecOn ? 'Applying Winner' : 'Compare Only'}</div>

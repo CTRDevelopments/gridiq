@@ -51,6 +51,7 @@ Welcome to the **GridIQ Energy Controller** User Guide. This guide covers instal
 - [13. Troubleshooting](#13-troubleshooting)
 - [13b. Connecting GridIQ to Home Assistant's Built-In Energy Dashboard](#13b-connecting-gridiq-to-home-assistants-built-in-energy-dashboard)
 - [14. Community, Support & Hardware Requests](#14-community-support--hardware-requests)
+- [15. Coupled Thermal + Battery Strategy Advisor](#15-coupled-thermal--battery-strategy-advisor)
 
 ---
 
@@ -697,3 +698,7 @@ On **GridIQ Thermal → Prediction**, GridIQ compares four 48-hour space-heating
 ### Default Read-Only Mode & Optional Tariff Setup
 * **Read-Only by Default:** Strategy comparisons run in advisory mode by default even when active heat pump control is turned on. Flip **Auto-Execute Coupled Strategy** inside **Controls → Coupled Strategy Advisor** only after you are happy with your model confidence and 24-hour forecast accuracy.
 * **Heat-Pump-Only Setups Without a Tariff:** You can skip tariff setup during initial configuration. Standard 48-hour kWh forecasting, weather compensation, and thermal learning keep running normally; the strategy comparison table stays dimmed behind a **Configure Tariff** prompt until you add your electricity tariff in GridIQ settings.
+
+![GridIQ Coupled Thermal Strategy Advisor & 48-Hour Comparison](images/coupled-thermal-advisor.png)
+
+[↑ Back to contents](#contents)

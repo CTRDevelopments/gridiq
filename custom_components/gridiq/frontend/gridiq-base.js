@@ -2056,9 +2056,13 @@ export class GridIQBaseElement extends HTMLElement {
         border-radius: 12px;
         background: var(--giq-surf-1);
         border: 1px solid var(--giq-surf-2);
+        color: var(--giq-ink);
+        font-family: inherit;
+        text-align: left;
         cursor: pointer;
         user-select: none;
       }
+      .toggle-card:disabled { opacity: 0.6; cursor: wait; }
       .toggle-card.on-green { border-color: rgba(76, 175, 80, 0.5); }
       .toggle-card.on-red { border-color: rgba(244, 67, 54, 0.6); }
       .toggle-card.on-purple { border-color: rgba(171, 71, 188, 0.6); }

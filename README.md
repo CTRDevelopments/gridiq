@@ -258,6 +258,8 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 | **2D Weekday / Weekend Load Curves** | ![2D Household Load Curves](docs/images/load-learning-2d.png) |
 | **7×6 Rate Heatmap & Pack Thermal Model** | ![Battery Learning Heatmap](docs/images/battery-learning-heatmap.png) |
 | **Thermal Overview & Calibration** | ![Thermal Card](docs/images/thermal-card.png) |
+| **Thermal 48h Forecast & Strategy Advisor** | ![Coupled Thermal Strategy Advisor](docs/images/coupled-thermal-advisor.png) |
+| **Thermal Learning & SPF Breakdown** | ![Thermal Learning Tab](docs/images/thermal-learning.png) |
 | **EV Live Charging & Fleet Control** | ![EV Card Live](docs/images/ev-card-live.png) |
 
 [↑ Back to contents](#contents)
