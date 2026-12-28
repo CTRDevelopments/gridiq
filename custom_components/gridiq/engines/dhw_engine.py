@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import re
@@ -121,10 +122,43 @@ def _detect_ebusd_controller_circuit(hass: Any) -> str | None:
     return None
 
 
+def _resolve_controller_dhw_setpoint(
+    coordinator: GridIQCoordinator,
+) -> tuple[float | None, str]:
+    """Read DHW target temperature (HwcTempDesired) passively from eBUSd sensors/numbers (never writes)."""
+    hass = coordinator.hass
+    candidates: list[tuple[int, float]] = []
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith(("sensor.", "number.")) or "ebusd" not in eid:
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if "hwctempdesired" not in compact:
+            continue
+        raw_s = str(getattr(st, "state", "") or "").strip()
+        if not raw_s or raw_s.lower() in ("unknown", "unavailable", "none"):
+            continue
+        try:
+            val = float(raw_s)
+        except (TypeError, ValueError):
+            continue
+        if 35.0 <= val <= 70.0:
+            prio = 0 if eid.startswith("sensor.") else 1
+            candidates.append((prio, round(val, 1)))
+    if candidates:
+        candidates.sort(key=lambda item: item[0])
+        return candidates[0][1], "Controller (eBUSd)"
+    return None, ""
+
+
 async def _async_maybe_poll_ebusd_dhw_timer(
-    coordinator: GridIQCoordinator, now: datetime.datetime
+    coordinator: GridIQCoordinator,
+    now: datetime.datetime,
+    *,
+    poll_timer: bool = True,
+    poll_setpoint: bool = False,
 ) -> bool:
-    """Built-in read-only eBUSd /get refresh for HwcTimer_<Day> (zero user setup, never writes /set)."""
+    """Built-in read-only eBUSd /get refresh for HwcTimer_<Day> and HwcTempDesired (zero user setup, never writes /set)."""
     hass = coordinator.hass
     if not hass.services.has_service("mqtt", "publish"):
         return False
@@ -136,7 +170,9 @@ async def _async_maybe_poll_ebusd_dhw_timer(
     meta = getattr(coordinator, rt_key, None)
     today_key = now.strftime("%Y-%m-%d")
     now_ts = now.timestamp()
-    if isinstance(meta, dict) and meta.get("date") == today_key and (now_ts - float(meta.get("ts", 0))) < 43200.0:
+    # Rate-limit: wait 12h if already polled & resolved, or 5 min if still unknown so transient bus delays recover
+    cooldown_s = 300.0 if poll_timer else 43200.0
+    if isinstance(meta, dict) and meta.get("date") == today_key and (now_ts - float(meta.get("ts", 0))) < cooldown_s:
         return False
 
     prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX) or "ebusd").strip().strip("/") or "ebusd"
@@ -144,9 +180,15 @@ async def _async_maybe_poll_ebusd_dhw_timer(
     tom_day = _EBUSD_DAY_NAMES[(now.weekday() + 1) % 7]
     setattr(coordinator, rt_key, {"date": today_key, "ts": now_ts})
 
+    topics: list[str] = []
+    if poll_timer:
+        topics.append(f"{prefix}/{circuit}/HwcTimer_{today_day}/get")
+        topics.append(f"{prefix}/{circuit}/HwcTimer_{tom_day}/get")
+    if poll_setpoint:
+        topics.append(f"{prefix}/{circuit}/HwcTempDesired/get")
+
     published = False
-    for day_name in (today_day, tom_day):
-        topic = f"{prefix}/{circuit}/HwcTimer_{day_name}/get"
+    for topic in topics:
         try:
             await hass.services.async_call(
                 "mqtt",
@@ -156,7 +198,7 @@ async def _async_maybe_poll_ebusd_dhw_timer(
             )
             published = True
         except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("GridIQ read-only eBUSd timer /get skipped (%s): %s", topic, err)
+            _LOGGER.debug("GridIQ read-only eBUSd /get skipped (%s): %s", topic, err)
             break
     return published
 
@@ -188,15 +230,31 @@ def _resolve_controller_dhw_start(
                 return parsed, "Schedule Sensor"
 
     today_name = _EBUSD_DAY_NAMES[now.weekday()].lower()
+    # Collect matching eBUSd timer sensors, skipping `_to` / `_to_2` / `_to_3` end-time entities
+    # and ranking `_from` -> `_from_2` -> `_from_3` -> combined sensor cleanly.
+    candidates: list[tuple[int, str, str]] = []
     for st in hass.states.async_all():
         eid = str(getattr(st, "entity_id", "") or "").lower()
         if not eid.startswith("sensor.") or "ebusd" not in eid:
             continue
         compact = re.sub(r"[^a-z0-9]+", "", eid)
-        if ("hwctimer" in compact or "hwtimer" in compact) and today_name in compact:
-            parsed = _parse_timer_start_hhmm(str(getattr(st, "state", "") or ""))
-            if parsed:
-                return parsed, "Controller Timer (eBUSd)"
+        if ("hwctimer" not in compact and "hwtimer" not in compact) or today_name not in compact:
+            continue
+        if re.search(r"_to(?:_\d+)?$", eid):
+            continue
+        m_from = re.search(r"_from(?:_(\d+))?$", eid)
+        if m_from:
+            slot_idx = int(m_from.group(1)) if m_from.group(1) else 1
+            prio = slot_idx
+        else:
+            prio = 10
+        candidates.append((prio, eid, str(getattr(st, "state", "") or "")))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    for _prio, _eid, raw_state in candidates:
+        parsed = _parse_timer_start_hhmm(raw_state)
+        if parsed:
+            return parsed, "Controller Timer (eBUSd)"
 
     return None, ""
 
@@ -263,7 +321,33 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
 
     schedule_mode = str(controls.get("hp_dhw_schedule", "Auto (Optimizer)"))
     vol_liters = float(controls.get("dhw_volume", 300.0))
-    target_temp = float(controls.get("dhw_setpoint", 50.0))
+    manual_target_temp = float(controls.get("dhw_setpoint", 50.0))
+    now = dt_util.now().replace(tzinfo=None)
+    ctrl_time_str, ctrl_time_src = _resolve_controller_dhw_start(coordinator, now)
+    ctrl_dhw_target_c, ctrl_dhw_target_src = _resolve_controller_dhw_setpoint(coordinator)
+
+    if ctrl_time_str is None or ctrl_dhw_target_c is None:
+        did_poll = await _async_maybe_poll_ebusd_dhw_timer(
+            coordinator,
+            now,
+            poll_timer=(ctrl_time_str is None),
+            poll_setpoint=(ctrl_dhw_target_c is None),
+        )
+        if did_poll:
+            # Give eBUSd ~1.2s to answer the bus read over MQTT, then re-read HA states immediately
+            if getattr(coordinator.hass, "is_running", False):
+                await asyncio.sleep(1.2)
+            if ctrl_time_str is None:
+                ctrl_time_str, ctrl_time_src = _resolve_controller_dhw_start(coordinator, now)
+            if ctrl_dhw_target_c is None:
+                ctrl_dhw_target_c, ctrl_dhw_target_src = _resolve_controller_dhw_setpoint(coordinator)
+
+    if ctrl_dhw_target_c is not None and (caps.is_advisory_only or schedule_mode == "Controller / HA Schedule"):
+        target_temp = ctrl_dhw_target_c
+        dhw_setpoint_source = ctrl_dhw_target_src
+    else:
+        target_temp = manual_target_temp
+        dhw_setpoint_source = "Dashboard Setpoint"
 
     has_cylinder_sensor = telemetry.dhw_temp_c is not None
     if has_cylinder_sensor and telemetry.dhw_temp_c is not None:
@@ -332,11 +416,7 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
     eff_oat = float(telemetry.outdoor_temp_c) if telemetry.outdoor_temp_c is not None else 9.0
     cop_night, cop_day, cop_source = _resolve_dhw_cops(coordinator, profile, telemetry, eff_oat)
     offpeak_start_str = _resolve_offpeak_dhw_start(coordinator, duration_mins)
-    now = dt_util.now().replace(tzinfo=None)
     offpeak_windows = get_offpeak_windows(coordinator)
-    ctrl_time_str, ctrl_time_src = _resolve_controller_dhw_start(coordinator, now)
-    if ctrl_time_str is None:
-        await _async_maybe_poll_ebusd_dhw_timer(coordinator, now)
 
     dhw_time_source = "Off-Peak Optimizer"
     effective_cop = cop_night
@@ -451,6 +531,9 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         "dhw_time_source": dhw_time_source,
         "controller_schedule_detected": bool(ctrl_time_str),
         "controller_schedule_time": ctrl_time_str or "",
+        "controller_dhw_setpoint_c": ctrl_dhw_target_c,
+        "effective_dhw_setpoint_c": round(target_temp, 1),
+        "dhw_setpoint_source": dhw_setpoint_source,
         "thermal_energy_req_kwh": round(thermal_kwh, 2),
         "expected_elec_kwh": round(win_data["elec_kwh"], 3),
         "day2_expected_elec_kwh": round(day2_elec_kwh, 3),

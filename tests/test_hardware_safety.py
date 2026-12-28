@@ -17060,11 +17060,17 @@ async def test_beta61_dhw_stratification_curve_autosync_cop_map_hp_alerts_and_st
     assert c_ext.data["dhw_result_attrs"]["target_start_time"] == "14:30:00"
 
     day_today = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[_dt.datetime.now().weekday()]
-    fake_hass.states.set(f"sensor.ebusd_basv_hwctimer_{day_today}", "13:30;14:30;-;-")
+    # Verify split _from / _from_2 / _to sensors (skipping _to end times and picking first valid _from slot!)
+    fake_hass.states.set(f"sensor.heating_ebusd_basv_hwctimer_{day_today}_to", "15:00")
+    fake_hass.states.set(f"sensor.heating_ebusd_basv_hwctimer_{day_today}_from", "-:-")
+    fake_hass.states.set(f"sensor.heating_ebusd_basv_hwctimer_{day_today}_from_2", "13:30")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hwctempdesired", "48.0", {"unit_of_measurement": "°C"})
     c_ext.controls["hp_dhw_schedule"] = "Controller / HA Schedule"
     await async_run_dhw_optimizer(c_ext)
     assert c_ext.data["dhw_result_attrs"]["target_start_time"] == "13:30:00"
     assert c_ext.data["dhw_result_attrs"]["controller_schedule_detected"] is True
+    assert c_ext.data["dhw_result_attrs"]["controller_dhw_setpoint_c"] == 48.0
+    assert c_ext.data["dhw_result_attrs"]["effective_dhw_setpoint_c"] == 48.0
 
     # 5. Heat Pump Health Alerts: low water pressure sustained >= 15 min triggers alert
     alert_st: dict[str, Any] = {}
@@ -17083,3 +17089,5 @@ async def test_beta61_dhw_stratification_curve_autosync_cop_map_hp_alerts_and_st
     assert "min-height: 34px;" in ev_txt and "margin-bottom: 8px;" in ev_txt
     assert "_buildCopSurface3DSvg" in gt_txt and "Real-World Space COP Map (3D / 2D)" in gt_txt
     assert "Auto-Sync Heating Curve" in gt_txt and "Simulated DHW Start Time" in gt_txt
+    gb_txt = (front_dir / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "fmt === 'deg0'" in gb_txt and "fmt === 'vol'" in gb_txt and "fmt === 'hhmm'" in gb_txt

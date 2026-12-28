@@ -1570,6 +1570,8 @@ export function registerThermalCard(shared) {
       const dhwEffCop = this._attr('dhw_result', 'effective_dhw_cop', null);
       const dhwStratF = this._attr('dhw_result', 'dhw_strat_factor', null);
       const dhwStratN = Number(this._attr('dhw_result', 'dhw_strat_samples', 0) || 0);
+      const ctrlDhwSet = this._attr('dhw_result', 'controller_dhw_setpoint_c', null);
+      const hasCtrlDhwSet = ctrlDhwSet !== null && Number.isFinite(Number(ctrlDhwSet));
       const dhwCustomHr = this._num('dhw_custom_start_hour', 4.5);
       const dhwCustomHh = Math.floor(dhwCustomHr);
       const dhwCustomMm = Math.round((dhwCustomHr - dhwCustomHh) * 60);
@@ -1588,7 +1590,7 @@ export function registerThermalCard(shared) {
         </div>` : ''}
         <div class="sliders-grid-3">
           ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump timer, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
-          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="deg0">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="65" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
+          ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint${hasCtrlDhwSet ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${Number(ctrlDhwSet).toFixed(0)}°C)</small>` : ''}</span><span class="slider-val red" data-fmt="deg0">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="65" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
           ${(dhwSched === 'Custom Time' && this._resolveEntityId('dhw_custom_start_hour')) ? `<div class="ctrl-box" data-tip="Pick the exact time of day GridIQ simulates your hot water cycle."><div class="slider-top"><span class="ctrl-label">Simulated DHW Start Time</span><span class="slider-val blue" data-fmt="hhmm">${dhwCustomFmt}</span></div><input type="range" min="0" max="23.5" step="0.5" value="${dhwCustomHr}" data-slider="dhw_custom_start_hour" /></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="vol">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
           ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}

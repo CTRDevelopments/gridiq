@@ -1030,8 +1030,14 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'amps') label.textContent = `${v.toFixed(0)} A`;
           else if (fmt === 'amps3p') label.textContent = `${v.toFixed(0)} A · ${((v * 230 * 3) / 1000).toFixed(1)} kW`;
           else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;
-          else if (fmt === 'temp') label.textContent = `${v.toFixed(1)}°C`;
-          else if (fmt === 'liters') label.textContent = `${v.toFixed(0)} L`;
+          else if (fmt === 'temp' || fmt === 'deg1') label.textContent = `${v.toFixed(1)}°C`;
+          else if (fmt === 'deg0') label.textContent = `${v.toFixed(0)}°C`;
+          else if (fmt === 'liters' || fmt === 'vol') label.textContent = `${v.toFixed(0)} L`;
+          else if (fmt === 'hhmm') {
+            const hh = Math.floor(v);
+            const mm = Math.round((v - hh) * 60);
+            label.textContent = `${String(hh).padStart(2, '0')}:${String(mm === 60 ? 0 : mm).padStart(2, '0')}`;
+          }
           else if (fmt === 'eff') label.textContent = `${(v * 100).toFixed(0)}% (${v.toFixed(2)})`;
           else if (fmt === 'eff2') label.textContent = v.toFixed(2);
           else if (fmt === 'dec') label.textContent = v.toFixed(1);
