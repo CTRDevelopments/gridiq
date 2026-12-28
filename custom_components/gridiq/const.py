@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.61"
+VERSION = "0.8.0-beta.63"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -421,6 +421,9 @@ CONF_MODE_OPT_FORCE_DISCHARGE = "mode_opt_force_discharge"
 
 # Thermal & Heat Pump Module
 CONF_HEATPUMP_BACKEND = "heatpump_backend"
+CONF_HP_CONTROL_MODE = "hp_control_mode"
+HP_CONTROL_MODE_SHADOW = "shadow"
+HP_CONTROL_MODE_ACTIVE = "active"
 CONF_HEATPUMP_MODEL = "heatpump_model"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_INDOOR_TEMP = "indoor_temp"

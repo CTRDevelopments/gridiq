@@ -92,6 +92,8 @@ def get_thermal_learning_state(coordinator: GridIQCoordinator) -> dict[str, Any]
     tl.setdefault("dhw_strat_samples", 0)
     tl.setdefault("dhw_cycle", None)
     tl.setdefault("dhw_run_hours", [])
+    tl.setdefault("dhw_run_hours_weekday", [])
+    tl.setdefault("dhw_run_hours_weekend", [])
     tl.setdefault("dhw_cycle_history", [])
     tl.setdefault("learned_curve", None)
     tl.setdefault("curve_samples", 0)
@@ -304,9 +306,19 @@ def _update_dhw_cycle_tracker(
             t_end = max(float(t_end), float(active["max_temp_c"]))
 
         if dur_min >= 10.0 and e_kwh >= 0.15:
+            start_hr_val = round(float(active.get("start_hour", now_dt.hour)), 2)
             run_hrs = list(tl.get("dhw_run_hours") or [])
-            run_hrs.append(round(float(active.get("start_hour", now_dt.hour)), 2))
+            run_hrs.append(start_hr_val)
             tl["dhw_run_hours"] = run_hrs[-14:]
+            day_dt = st_dt or now_dt
+            if day_dt.weekday() < 5:
+                wk_hrs = list(tl.get("dhw_run_hours_weekday") or [])
+                wk_hrs.append(start_hr_val)
+                tl["dhw_run_hours_weekday"] = wk_hrs[-14:]
+            else:
+                we_hrs = list(tl.get("dhw_run_hours_weekend") or [])
+                we_hrs.append(start_hr_val)
+                tl["dhw_run_hours_weekend"] = we_hrs[-14:]
 
             cyc_hist = list(tl.get("dhw_cycle_history") or [])
             cyc_rec: dict[str, Any] = {
@@ -340,12 +352,18 @@ def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
     tl = get_thermal_learning_state(coordinator)
     n_strat = int(tl.get("dhw_strat_samples", 0))
     strat = float(tl.get("dhw_strat_factor", 1.0)) if n_strat > 0 else 1.0
+    def _med_half_hr(vals: list[float]) -> float | None:
+        if not vals:
+            return None
+        sv = sorted(vals)
+        return round(sv[len(sv) // 2] * 2.0) / 2.0
+
     run_hrs = [float(h) for h in (tl.get("dhw_run_hours") or []) if h is not None]
-    learned_hr: float | None = None
-    if run_hrs:
-        s_hrs = sorted(run_hrs)
-        med = s_hrs[len(s_hrs) // 2]
-        learned_hr = round(med * 2.0) / 2.0
+    wk_hrs = [float(h) for h in (tl.get("dhw_run_hours_weekday") or []) if h is not None]
+    we_hrs = [float(h) for h in (tl.get("dhw_run_hours_weekend") or []) if h is not None]
+    learned_hr = _med_half_hr(run_hrs)
+    weekday_hr = _med_half_hr(wk_hrs)
+    weekend_hr = _med_half_hr(we_hrs)
 
     daily = tl.get("spf_daily") or {}
     recent_days = sorted(daily.keys())[-7:]
@@ -361,6 +379,10 @@ def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
         "strat_samples": n_strat,
         "learned_start_hour": learned_hr,
         "learned_start_samples": len(run_hrs),
+        "weekday_start_hour": weekday_hr,
+        "weekday_start_samples": len(wk_hrs),
+        "weekend_start_hour": weekend_hr,
+        "weekend_start_samples": len(we_hrs),
         "rolling_7d_dhw_elec_kwh": round(sum(dhw_days_e) / len(dhw_days_e), 3) if dhw_days_e else None,
         "rolling_7d_dhw_therm_kwh": round(sum(dhw_days_q) / len(dhw_days_q), 2) if dhw_days_q else None,
     }

@@ -9,6 +9,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ...const import (
+    CONF_HP_CONTROL_MODE,
+    HP_CONTROL_MODE_SHADOW,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_POWER,
@@ -128,6 +130,11 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
 
     def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
         """Dynamically advertise only controls backed by mapped HA entities."""
+        if str(config.get(CONF_HP_CONTROL_MODE, "")).strip().lower() == HP_CONTROL_MODE_SHADOW:
+            return HeatPumpCapabilities(
+                is_advisory_only=True,
+                supports_diverter_boost=bool(config.get(CONF_DIVERTER_BOOST_ENTITY)),
+            )
         has_flow = bool(config.get(CONF_HP_FLOW_SETPOINT_ENTITY))
         has_room = bool(config.get(CONF_HP_CLIMATE_ENTITY))
         has_curve = bool(config.get(CONF_HP_HEATING_CURVE_ENTITY))

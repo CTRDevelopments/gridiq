@@ -221,7 +221,7 @@ const ENTITY_FALLBACK_SUFFIXES = {
   diverter_boost_target: ['select.', ['_solar_diverter_boost_target']],
   diverter_export_guard: ['switch.', ['_solar_diverter_export_guard']],
   dhw_custom_start_hour: ['number.', ['_dhw_custom_start_time']],
-  hp_curve_auto_sync: ['switch.', ['_auto_sync_heating_curve_from_heat_pump']],
+  hp_curve_auto_sync: ['switch.', ['_auto_sync_settings_from_heat_pump', '_auto_sync_heating_curve_from_heat_pump']],
   max_export_rate: ['number.', ['_max_battery_export_rate']],
   high_soc_dwell_penalty: ['number.', ['_high_soc_dwell_penalty']],
   smart_load_forecaster: ['switch.', ['_smart_load_forecaster']],

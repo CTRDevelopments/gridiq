@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import logging
 import math
+import re
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.helpers.event import async_call_later
@@ -211,6 +212,37 @@ def _build_sensor_fidelity(
     }
 
 
+def read_ebus_controller_settings(hass: Any) -> dict[str, float]:
+    """Passively read live Vaillant eBUSd controller settings from existing HA states (strictly read-only)."""
+    out: dict[str, float] = {}
+    day_fallback: float | None = None
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith(("sensor.", "number.")) or "ebusd" not in eid:
+            continue
+        raw = str(getattr(st, "state", "") or "").strip()
+        if not raw or raw.lower() in ("unknown", "unavailable", "none"):
+            continue
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if "hc1heatcurve" in compact and "adaption" not in compact and 0.10 <= val <= 1.20:
+            out["heating_curve"] = round(val, 2)
+        elif "hc1summertemplimit" in compact and 10.0 <= val <= 25.0:
+            out["summer_cutoff_c"] = round(val, 1)
+        elif "z1actualroomtempdesired" in compact and 12.0 <= val <= 28.0:
+            out["room_target_c"] = round(val, 1)
+        elif "z1daytemp" in compact and 12.0 <= val <= 28.0:
+            day_fallback = round(val, 1)
+        elif "hwctempdesired" in compact and 35.0 <= val <= 70.0:
+            out["dhw_setpoint_c"] = round(val, 1)
+    if "room_target_c" not in out and day_fallback is not None:
+        out["room_target_c"] = day_fallback
+    return out
+
+
 async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     """Predict 24-hour heat pump electrical demand from weather, sensors & thermal envelope."""
     weather_eid = coordinator.get_entity_id(CONF_WEATHER_ENTITY)
@@ -272,27 +304,40 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         else "Active"
     )
     manual_curve = float(controls.get("hp_heating_curve", 0.40))
+    manual_summer_cutoff = float(controls.get("hp_summer_cutoff", 17.0))
     tl_state_pre = coordinator.storage.data.get("thermal_learning") or {}
+    ebus_settings = read_ebus_controller_settings(coordinator.hass)
+    has_auto_sync_src = bool(
+        ebus_settings or coordinator.config.get(CONF_HP_FLOW_TARGET_BASELINE)
+    )
     curve_auto_sync_on = bool(
-        coordinator.config.get(CONF_HP_FLOW_TARGET_BASELINE)
-        and controls.get("hp_curve_auto_sync", True)
+        has_auto_sync_src and controls.get("hp_curve_auto_sync", True)
     )
     curve_source = "manual"
     curve = manual_curve
+    summer_cutoff = manual_summer_cutoff
     if curve_auto_sync_on:
-        learned_c = tl_state_pre.get("learned_curve")
-        if learned_c is not None and int(tl_state_pre.get("curve_samples", 0)) >= 1:
-            curve = max(0.10, min(1.20, float(learned_c)))
-            curve_source = "auto_sync"
-        elif (
-            telemetry.controller_flow_target_c is not None
-            and float(telemetry.controller_flow_target_c) > 18.0
-            and telemetry.outdoor_temp_c is not None
-            and (t_standard - float(telemetry.outdoor_temp_c)) >= 4.0
-        ):
-            inst_c = (float(telemetry.controller_flow_target_c) - t_standard) / ((t_standard - float(telemetry.outdoor_temp_c)) * 1.15)
-            curve = round(max(0.10, min(1.20, inst_c)), 2)
-            curve_source = "auto_sync"
+        if "heating_curve" in ebus_settings:
+            curve = float(ebus_settings["heating_curve"])
+            curve_source = "ebus_direct"
+        else:
+            learned_c = tl_state_pre.get("learned_curve")
+            if learned_c is not None and int(tl_state_pre.get("curve_samples", 0)) >= 1:
+                curve = max(0.10, min(1.20, float(learned_c)))
+                curve_source = "auto_sync"
+            elif (
+                telemetry.controller_flow_target_c is not None
+                and float(telemetry.controller_flow_target_c) > 18.0
+                and telemetry.outdoor_temp_c is not None
+                and (t_standard - float(telemetry.outdoor_temp_c)) >= 4.0
+            ):
+                inst_c = (float(telemetry.controller_flow_target_c) - t_standard) / ((t_standard - float(telemetry.outdoor_temp_c)) * 1.15)
+                curve = round(max(0.10, min(1.20, inst_c)), 2)
+                curve_source = "auto_sync"
+        if "summer_cutoff_c" in ebus_settings:
+            summer_cutoff = float(ebus_settings["summer_cutoff_c"])
+        if "room_target_c" in ebus_settings and caps.is_advisory_only:
+            t_standard = float(ebus_settings["room_target_c"])
 
     cop_trim_samples = int(tl_state_pre.get("cop_trim_samples", 0))
     space_cop_trim = (
@@ -300,7 +345,6 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         if cop_trim_samples >= 3
         else 1.0
     )
-    summer_cutoff = float(controls.get("hp_summer_cutoff", 17.0))
 
     now = dt_util.now().replace(tzinfo=None)
     today_str = now.strftime("%Y-%m-%d")
@@ -605,6 +649,9 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "operating_mode": telemetry.operating_mode.value,
         "effective_heating_curve": round(curve, 2),
         "curve_source": curve_source,
+        "effective_summer_cutoff_c": round(summer_cutoff, 1),
+        "effective_day_target_c": round(t_standard, 1),
+        "ebus_controller_settings": ebus_settings,
         "space_cop_trim": round(space_cop_trim, 3),
         "sensor_fidelity": fidelity,
         "today_peak_kwh": round(peak_kwh, 1),

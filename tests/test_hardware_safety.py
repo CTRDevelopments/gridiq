@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.61"
+    assert manifest["version"] == VERSION == "0.8.0-beta.63"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.61"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.63"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.61"
+    assert report.bundle_version == "0.8.0-beta.63"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.61"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.63"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.61"
+    assert wrapped_report.bundle_version == "0.8.0-beta.63"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.61"
+    assert sample_report.bundle_version == "0.8.0-beta.63"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -17044,12 +17044,19 @@ async def test_beta61_dhw_stratification_curve_autosync_cop_map_hp_alerts_and_st
     assert tl_ext["cop_map"]["samples"] >= 3
     assert len(tl_ext["cop_map"]["effective_grid"]) == 5
 
-    # 4. DHW Optimizer: built-in read-only eBUSd /get refresh (ONLY /get, never /set), Learned Pattern & Custom Time
+    # 4. DHW Optimizer: Learned Pattern does NOT spam HwcTimer /get; Controller / HA Schedule triggers read-only /get (never /set)
     c_ext.controls["hp_dhw_schedule"] = "Learned (Controller Pattern)"
     await async_run_dhw_optimizer(c_ext)
     d_attrs = c_ext.data["dhw_result_attrs"]
     assert d_attrs["target_start_time"] == "04:30:00"
     assert d_attrs["dhw_strat_factor"] < 0.75
+    mqtt_publishes_learned = [data for dom, svc, data in fake_hass.services.calls if dom == "mqtt" and svc == "publish"]
+    assert not any("HwcTimer_" in p["topic"] for p in mqtt_publishes_learned)
+    assert not any("/set" in p["topic"] for p in mqtt_publishes_learned)
+
+    c_ext.controls["hp_dhw_schedule"] = "Controller / HA Schedule"
+    setattr(c_ext, "_ebusd_dhw_timer_poll_meta", None)
+    await async_run_dhw_optimizer(c_ext)
     mqtt_publishes = [data for dom, svc, data in fake_hass.services.calls if dom == "mqtt" and svc == "publish"]
     assert any(p["topic"].endswith("/get") and "HwcTimer_" in p["topic"] for p in mqtt_publishes)
     assert not any("/set" in p["topic"] for p in mqtt_publishes)
@@ -17088,6 +17095,146 @@ async def test_beta61_dhw_stratification_curve_autosync_cop_map_hp_alerts_and_st
     assert "min-height: 34px;" in gt_txt and "margin-bottom: 8px;" in gt_txt
     assert "min-height: 34px;" in ev_txt and "margin-bottom: 8px;" in ev_txt
     assert "_buildCopSurface3DSvg" in gt_txt and "Real-World Space COP Map (3D / 2D)" in gt_txt
-    assert "Auto-Sync Heating Curve" in gt_txt and "Simulated DHW Start Time" in gt_txt
+    assert "Auto-Sync Settings from Heat Pump" in gt_txt and "Simulated DHW Start Time" in gt_txt
     gb_txt = (front_dir / "gridiq-base.js").read_text(encoding="utf-8")
     assert "fmt === 'deg0'" in gb_txt and "fmt === 'vol'" in gb_txt and "fmt === 'hhmm'" in gb_txt
+
+
+# =============================================================================
+# BETA.63: SHADOW/AUTONOMOUS VS GRIDIQ CONTROL, DIRECT EBUS SYNC & WEEKDAY/WEEKEND DHW PATTERN
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dhw_pattern(
+    fake_hass: Any,
+) -> None:
+    """Verify CONF_HP_CONTROL_MODE shadow lock, direct read-only eBUS settings sync, and weekday vs. weekend Learned DHW Pattern."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
+    from custom_components.gridiq.adapters.registry import resolve_heatpump_adapter
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        CONF_HP_CONTROL_MODE,
+        CONF_HP_FLOW_TARGET_BASELINE,
+        CONF_WEATHER_ENTITY,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+        HP_CONTROL_MODE_ACTIVE,
+        HP_CONTROL_MODE_SHADOW,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_run_dhw_optimizer
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_engine import (
+        async_predict_hp,
+        read_ebus_controller_settings,
+    )
+    from custom_components.gridiq.engines.thermal_learner import (
+        get_thermal_learner_payload,
+        update_passive_thermal_learner,
+    )
+
+    cfg_shadow = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+        CONF_HP_CONTROL_MODE: HP_CONTROL_MODE_SHADOW,
+    }
+    ad = resolve_heatpump_adapter(cfg_shadow)
+    assert ad.effective_capabilities(cfg_shadow).is_advisory_only is True
+    cfg_active = {**cfg_shadow, CONF_HP_CONTROL_MODE: HP_CONTROL_MODE_ACTIVE}
+    assert ad.effective_capabilities(cfg_active).is_advisory_only is False
+
+    fake_hass.states.set("sensor.heating_ebusd_basv_hc1heatcurve", "0.4")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hc1heatcurveadaption", "0.0")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hc1summertemplimit", "18")
+    fake_hass.states.set("sensor.heating_ebusd_basv_z1actualroomtempdesired", "21")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hwctempdesired", "55")
+    fake_hass.states.set("weather.home", "cloudy", {"temperature": 6.0})
+    now_hr = _dt.datetime.now().replace(minute=0, second=0, microsecond=0)
+    fc_list = [
+        {"datetime": (now_hr + _dt.timedelta(hours=h)).isoformat(), "temperature": 6.0, "condition": "cloudy"}
+        for h in range(48)
+    ]
+    fake_hass.services.async_register(
+        "weather",
+        "get_forecasts",
+        lambda call: {"weather.home": {"forecast": fc_list}},
+        supports_response=True,
+    )
+
+    eb = read_ebus_controller_settings(fake_hass)
+    assert eb["heating_curve"] == 0.4
+    assert eb["summer_cutoff_c"] == 18.0
+    assert eb["room_target_c"] == 21.0
+    assert eb["dhw_setpoint_c"] == 55.0
+
+    c = _make_coordinator(
+        fake_hass,
+        {
+            **cfg_shadow,
+            CONF_WEATHER_ENTITY: "weather.home",
+            CONF_HP_FLOW_TARGET_BASELINE: "sensor.heating_ebusd_basv_hc1_flow",
+        },
+    )
+    c.controls["hp_heating_curve"] = 0.75
+    c.controls["hp_summer_cutoff"] = 15.0
+    c.controls["target_temp_day"] = 19.5
+    c.controls["hp_curve_auto_sync"] = True
+    await async_predict_hp(c)
+    p_attrs = c.data["predicted_hp_attrs"]
+    assert p_attrs["curve_source"] == "ebus_direct"
+    assert p_attrs["effective_heating_curve"] == 0.4
+    assert p_attrs["effective_summer_cutoff_c"] == 18.0
+    assert p_attrs["effective_day_target_c"] == 21.0
+
+    c.controls["hp_curve_auto_sync"] = False
+    await async_predict_hp(c)
+    p_man = c.data["predicted_hp_attrs"]
+    assert p_man["curve_source"] == "manual"
+    assert p_man["effective_heating_curve"] == 0.75
+    assert p_man["effective_summer_cutoff_c"] == 15.0
+    assert p_man["effective_day_target_c"] == 19.5
+
+    prof = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+    mon = _dt.datetime(2026, 12, 28, 4, 30)
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=1.3, thermal_output_kw=4.2, live_cop=3.2, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=52.0, dhw_temp_c=32.0, operating_mode=HeatPumpOperatingMode.DHW),
+        profile=prof, now=mon,
+    )
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=1.3, thermal_output_kw=4.2, live_cop=3.2, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=54.0, dhw_temp_c=52.0, operating_mode=HeatPumpOperatingMode.DHW),
+        profile=prof, now=mon + _dt.timedelta(minutes=30),
+    )
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=0.02, thermal_output_kw=0.0, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=30.0, dhw_temp_c=52.0, operating_mode=HeatPumpOperatingMode.STANDBY),
+        profile=prof, now=mon + _dt.timedelta(minutes=35),
+    )
+    sat = _dt.datetime(2026, 12, 26, 6, 0)
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=1.3, thermal_output_kw=4.2, live_cop=3.2, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=52.0, dhw_temp_c=32.0, operating_mode=HeatPumpOperatingMode.DHW),
+        profile=prof, now=sat,
+    )
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=1.3, thermal_output_kw=4.2, live_cop=3.2, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=54.0, dhw_temp_c=52.0, operating_mode=HeatPumpOperatingMode.DHW),
+        profile=prof, now=sat + _dt.timedelta(minutes=30),
+    )
+    update_passive_thermal_learner(
+        c, HeatPumpTelemetry(elec_power_kw=0.02, thermal_output_kw=0.0, indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=30.0, dhw_temp_c=52.0, operating_mode=HeatPumpOperatingMode.STANDBY),
+        profile=prof, now=sat + _dt.timedelta(minutes=35),
+    )
+    tl_p = get_thermal_learner_payload(c)
+    assert tl_p["dhw_learning"]["weekday_start_hour"] == 4.5
+    assert tl_p["dhw_learning"]["weekend_start_hour"] == 6.0
+
+    c.controls["hp_dhw_schedule"] = "Learned (Controller Pattern)"
+    await async_run_dhw_optimizer(c)
+    pat = c.data["dhw_result_attrs"]["dhw_learned_pattern"]
+    assert pat["weekday_time"] == "04:30" and pat["weekday_samples"] == 1
+    assert pat["weekend_time"] == "06:00" and pat["weekend_samples"] == 1
+
+    front_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "frontend"
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "HEAT PUMP CONTROL MODE" in gt_txt
+    assert "Confirm GridIQ Control" in gt_txt
+    assert "DHW Pattern ·" in gt_txt
+    assert "Learned Pattern:" in gt_txt

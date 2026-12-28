@@ -289,6 +289,9 @@ from .const import (
     CONF_GX_VEBUS_MODE_ENTITY,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_BACKEND,
+    CONF_HP_CONTROL_MODE,
+    HP_CONTROL_MODE_ACTIVE,
+    HP_CONTROL_MODE_SHADOW,
     CONF_HEATPUMP_MODEL,
     CONF_HOME_POWER,
     CONF_HP_CLIMATE_ENTITY,
@@ -2178,6 +2181,31 @@ def _thermal_schema(
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=get_heatpump_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_HP_CONTROL_MODE,
+                default=str(
+                    defaults.get(CONF_HP_CONTROL_MODE)
+                    or (
+                        HP_CONTROL_MODE_SHADOW
+                        if hp_backend == HEATPUMP_BACKEND_MONITOR
+                        else HP_CONTROL_MODE_ACTIVE
+                    )
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        {
+                            "value": HP_CONTROL_MODE_SHADOW,
+                            "label": "Shadow / Autonomous (Read-Only — Forecast, Learn & Battery Reserve)",
+                        },
+                        {
+                            "value": HP_CONTROL_MODE_ACTIVE,
+                            "label": "GridIQ Control (Allow Active Heating / DHW Writes)",
+                        },
+                    ],
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),

@@ -326,12 +326,14 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
     ctrl_time_str, ctrl_time_src = _resolve_controller_dhw_start(coordinator, now)
     ctrl_dhw_target_c, ctrl_dhw_target_src = _resolve_controller_dhw_setpoint(coordinator)
 
-    if ctrl_time_str is None or ctrl_dhw_target_c is None:
+    want_timer_poll = (schedule_mode == "Controller / HA Schedule") and (ctrl_time_str is None)
+    want_setpoint_poll = ctrl_dhw_target_c is None
+    if want_timer_poll or want_setpoint_poll:
         did_poll = await _async_maybe_poll_ebusd_dhw_timer(
             coordinator,
             now,
-            poll_timer=(ctrl_time_str is None),
-            poll_setpoint=(ctrl_dhw_target_c is None),
+            poll_timer=want_timer_poll,
+            poll_setpoint=want_setpoint_poll,
         )
         if did_poll:
             # Give eBUSd ~1.2s to answer the bus read over MQTT, then re-read HA states immediately
@@ -342,7 +344,7 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
             if ctrl_dhw_target_c is None:
                 ctrl_dhw_target_c, ctrl_dhw_target_src = _resolve_controller_dhw_setpoint(coordinator)
 
-    if ctrl_dhw_target_c is not None and (caps.is_advisory_only or schedule_mode == "Controller / HA Schedule"):
+    if ctrl_dhw_target_c is not None and controls.get("hp_curve_auto_sync", True) and (caps.is_advisory_only or schedule_mode == "Controller / HA Schedule"):
         target_temp = ctrl_dhw_target_c
         dhw_setpoint_source = ctrl_dhw_target_src
     else:
@@ -434,7 +436,14 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         winner = f"Heat Pump ({dhw_time_source})"
         win_data = {"cost": elec_kwh * slot_rate, "time": chosen_time, "elec_kwh": elec_kwh}
     elif schedule_mode == "Learned (Controller Pattern)":
-        if dhw_learn["learned_start_hour"] is not None:
+        is_weekend = now.weekday() >= 5
+        day_hr = dhw_learn.get("weekend_start_hour") if is_weekend else dhw_learn.get("weekday_start_hour")
+        day_n = int(dhw_learn.get("weekend_start_samples" if is_weekend else "weekday_start_samples", 0))
+        if day_hr is not None and day_n >= 1:
+            chosen_time = _format_hour_hhmmss(float(day_hr))
+            day_tag = "Weekend" if is_weekend else "Weekday"
+            dhw_time_source = f"Learned {day_tag} ({day_n} runs)"
+        elif dhw_learn["learned_start_hour"] is not None:
             chosen_time = _format_hour_hhmmss(float(dhw_learn["learned_start_hour"]))
             dhw_time_source = f"Learned ({dhw_learn['learned_start_samples']} runs)"
         else:
@@ -544,6 +553,14 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         "dhw_schedule_mode": schedule_mode,
         "dhw_strat_factor": round(strat_factor, 2),
         "dhw_strat_samples": int(dhw_learn["strat_samples"]),
+        "dhw_learned_pattern": {
+            "overall_time": _format_hour_hhmmss(float(dhw_learn["learned_start_hour"]))[:5] if dhw_learn.get("learned_start_hour") is not None else "",
+            "overall_samples": int(dhw_learn.get("learned_start_samples", 0)),
+            "weekday_time": _format_hour_hhmmss(float(dhw_learn["weekday_start_hour"]))[:5] if dhw_learn.get("weekday_start_hour") is not None else "",
+            "weekday_samples": int(dhw_learn.get("weekday_start_samples", 0)),
+            "weekend_time": _format_hour_hhmmss(float(dhw_learn["weekend_start_hour"]))[:5] if dhw_learn.get("weekend_start_hour") is not None else "",
+            "weekend_samples": int(dhw_learn.get("weekend_start_samples", 0)),
+        },
         "effective_dhw_cop": round(effective_cop, 2),
         "dhw_cop_source": cop_source,
         "diverter_available": diverter_available,

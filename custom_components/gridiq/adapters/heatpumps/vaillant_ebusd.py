@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from ...const import (
+    CONF_HP_CONTROL_MODE,
+    HP_CONTROL_MODE_SHADOW,
     CONF_DHW_CYLINDER_TEMP,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_EBUSD_OPERATING_MODE_ENTITY,
@@ -237,6 +239,11 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
 
     def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
         """Refine static Vaillant eBUSd capabilities with optional mapped sensors."""
+        if str(config.get(CONF_HP_CONTROL_MODE, "")).strip().lower() == HP_CONTROL_MODE_SHADOW:
+            return HeatPumpCapabilities(
+                is_advisory_only=True,
+                supports_diverter_boost=bool(config.get(CONF_DIVERTER_BOOST_ENTITY)),
+            )
         return HeatPumpCapabilities(
             supports_flow_temp_control=True,
             supports_room_temp_control=True,

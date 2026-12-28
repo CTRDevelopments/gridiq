@@ -277,7 +277,7 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
     ),
     GridIQSwitchDescription(
         key="hp_curve_auto_sync",
-        name="Auto-Sync Heating Curve from Heat Pump",
+        name="Auto-Sync Settings from Heat Pump",
         icon="mdi:chart-bell-curve-cumulative",
         control_key="hp_curve_auto_sync",
         default_on=True,
