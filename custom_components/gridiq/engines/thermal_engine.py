@@ -18,6 +18,7 @@ from ..adapters.base import (
 )
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
+    CONF_HP_FLOW_TARGET_BASELINE,
     CONF_HEAT_PUMP_POWER,
     CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
@@ -270,7 +271,35 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         if caps.supports_room_modulation_select
         else "Active"
     )
-    curve = float(controls.get("hp_heating_curve", 0.40))
+    manual_curve = float(controls.get("hp_heating_curve", 0.40))
+    tl_state_pre = coordinator.storage.data.get("thermal_learning") or {}
+    curve_auto_sync_on = bool(
+        coordinator.config.get(CONF_HP_FLOW_TARGET_BASELINE)
+        and controls.get("hp_curve_auto_sync", True)
+    )
+    curve_source = "manual"
+    curve = manual_curve
+    if curve_auto_sync_on:
+        learned_c = tl_state_pre.get("learned_curve")
+        if learned_c is not None and int(tl_state_pre.get("curve_samples", 0)) >= 1:
+            curve = max(0.10, min(1.20, float(learned_c)))
+            curve_source = "auto_sync"
+        elif (
+            telemetry.controller_flow_target_c is not None
+            and float(telemetry.controller_flow_target_c) > 18.0
+            and telemetry.outdoor_temp_c is not None
+            and (t_standard - float(telemetry.outdoor_temp_c)) >= 4.0
+        ):
+            inst_c = (float(telemetry.controller_flow_target_c) - t_standard) / ((t_standard - float(telemetry.outdoor_temp_c)) * 1.15)
+            curve = round(max(0.10, min(1.20, inst_c)), 2)
+            curve_source = "auto_sync"
+
+    cop_trim_samples = int(tl_state_pre.get("cop_trim_samples", 0))
+    space_cop_trim = (
+        max(0.75, min(1.20, float(tl_state_pre.get("space_cop_trim", 1.0))))
+        if cop_trim_samples >= 3
+        else 1.0
+    )
     summer_cutoff = float(controls.get("hp_summer_cutoff", 17.0))
 
     now = dt_util.now().replace(tzinfo=None)
@@ -368,12 +397,14 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     dhw_attrs = coordinator.data.get("dhw_result_attrs", {})
     dhw_hour = -1
     dhw_elec_kwh = 0.0
+    dhw_day2_elec_kwh = 0.0
     dhw_dur_mins = 45.0
     if "Heat Pump" in str(dhw_attrs.get("winning_strategy", "")):
         t_str = str(dhw_attrs.get("target_start_time", ""))
         if ":" in t_str:
             dhw_hour = int(t_str.split(":")[0])
             dhw_elec_kwh = float(dhw_attrs.get("expected_elec_kwh", 0.0))
+            dhw_day2_elec_kwh = float(dhw_attrs.get("day2_expected_elec_kwh", dhw_elec_kwh))
             dhw_dur_mins = float(dhw_attrs.get("expected_duration_mins", 45.0))
 
     sim_t_in = live_t_in
@@ -431,7 +462,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             ):
                 hourly_flow = max(20.0, min(60.0, round(telemetry.flow_temp_c, 1)))
 
-            eff = get_profile_cop(profile, temp_out, hourly_flow)
+            eff = max(1.2, get_profile_cop(profile, temp_out, hourly_flow) * space_cop_trim)
             min_therm_kw = min_comp_kw * eff
             q_loss_w = htc * (coasting_t_in - temp_out)
             q_net_w = q_loss_w - free_heat_w
@@ -476,7 +507,8 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             eff = 0.0
             space_kwh = standby_kw
 
-        elec_kwh = space_kwh + (dhw_elec_kwh if hr == dhw_hour else 0.0)
+        slot_dhw_kwh = (dhw_elec_kwh if dt_obj.date() == now.date() else dhw_day2_elec_kwh) if hr == dhw_hour else 0.0
+        elec_kwh = space_kwh + slot_dhw_kwh
         if is_current_hour:
             current_hour_pred_kw = round(elec_kwh, 2)
 
@@ -571,6 +603,9 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "vaillant_diagnostics": dict(telemetry.diagnostics or {}),
         "live_dhw_temp_c": telemetry.dhw_temp_c,
         "operating_mode": telemetry.operating_mode.value,
+        "effective_heating_curve": round(curve, 2),
+        "curve_source": curve_source,
+        "space_cop_trim": round(space_cop_trim, 3),
         "sensor_fidelity": fidelity,
         "today_peak_kwh": round(peak_kwh, 1),
         "today_offpeak_kwh": round(offpeak_kwh, 1),

@@ -417,6 +417,143 @@ def _check_external_conflicts(
     return out
 
 
+def _check_heatpump_health_alerts(
+    coordinator: GridIQCoordinator,
+    state: dict[str, Any],
+    now_local: datetime.datetime,
+) -> list[dict[str, Any]]:
+    """Evaluate strictly sensor-gated Heat Pump pressure, short-cycling & hydraulics alerts."""
+    if not getattr(coordinator, "heat_pump_enabled", False):
+        return []
+    from ..adapters.base import HeatPumpOperatingMode
+    from ..adapters.registry import resolve_heatpump_adapter
+
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    tel = adapter.read_telemetry(coordinator.hass, coordinator.config)
+    hp_state = state.setdefault("heatpump_health", {})
+    faults: list[dict[str, Any]] = []
+    now_ts = now_local.timestamp()
+
+    bar_val = (tel.diagnostics or {}).get("water_pressure_bar")
+    if bar_val is not None:
+        bar = float(bar_val)
+        p_hist = [
+            pt for pt in list(hp_state.get("pressure_history") or [])
+            if isinstance(pt, dict) and (now_ts - float(pt.get("ts", 0))) <= 86400.0
+        ]
+        if not p_hist or (now_ts - float(p_hist[-1].get("ts", 0))) >= 600.0:
+            p_hist.append({"ts": round(now_ts, 0), "bar": round(bar, 2)})
+        hp_state["pressure_history"] = p_hist[-160:]
+        max_24h = max((float(pt["bar"]) for pt in p_hist), default=bar)
+
+        if bar < 0.8:
+            since = hp_state.get("low_pressure_since_ts")
+            if since is None:
+                hp_state["low_pressure_since_ts"] = now_ts
+                since = now_ts
+            if (now_ts - float(since)) >= 900.0:
+                is_crit = bar < 0.5
+                faults.append(
+                    {
+                        "episode_id": "hp_water_pressure",
+                        "fingerprint": f"hp_pressure:{'crit' if is_crit else 'warn'}",
+                        "title": "Heat Pump Water Pressure Critical" if is_crit else "Heat Pump Water Pressure Low",
+                        "detail": (
+                            f"Heating loop pressure is {bar:.2f} bar (below {'0.5' if is_crit else '0.8'} bar for 15+ min). "
+                            "Check expansion vessel, bleed valves, or top up the filling loop."
+                        ),
+                        "critical": is_crit,
+                    }
+                )
+        else:
+            hp_state["low_pressure_since_ts"] = None
+            if (max_24h - bar) >= 0.40:
+                faults.append(
+                    {
+                        "episode_id": "hp_water_pressure_drop",
+                        "fingerprint": "hp_pressure_drop",
+                        "title": "Heat Pump Pressure Drop Detected",
+                        "detail": (
+                            f"Heating loop pressure dropped by {max_24h - bar:.2f} bar in 24h "
+                            f"(from {max_24h:.2f} to {bar:.2f} bar). Inspect for leaks or PRV discharge."
+                        ),
+                        "critical": False,
+                    }
+                )
+
+    starts_val = (tel.diagnostics or {}).get("compressor_starts")
+    if starts_val is not None and tel.operating_mode not in (HeatPumpOperatingMode.DHW, HeatPumpOperatingMode.DEFROST):
+        starts = int(round(float(starts_val)))
+        s_hist = [
+            pt for pt in list(hp_state.get("starts_history") or [])
+            if isinstance(pt, dict) and (now_ts - float(pt.get("ts", 0))) <= 12600.0
+        ]
+        if not s_hist or (now_ts - float(s_hist[-1].get("ts", 0))) >= 300.0:
+            s_hist.append({"ts": round(now_ts, 0), "starts": starts})
+        hp_state["starts_history"] = s_hist[-48:]
+        if len(s_hist) >= 2:
+            span_hrs = (float(s_hist[-1]["ts"]) - float(s_hist[0]["ts"])) / 3600.0
+            delta_starts = int(s_hist[-1]["starts"]) - int(s_hist[0]["starts"])
+            if span_hrs >= 2.5 and delta_starts > 0:
+                rate_per_hr = delta_starts / span_hrs
+                if rate_per_hr >= 4.0:
+                    faults.append(
+                        {
+                            "episode_id": "hp_short_cycling",
+                            "fingerprint": "hp_short_cycling",
+                            "title": "Heat Pump Short-Cycling Detected",
+                            "detail": (
+                                f"Compressor recorded {delta_starts} starts in {span_hrs:.1f}h "
+                                f"({rate_per_hr:.1f} starts/hr). Check TRVs/zone valves are open and review weather curve."
+                            ),
+                            "critical": False,
+                        }
+                    )
+
+    is_running_steady = (
+        tel.elec_power_kw > 0.50
+        and tel.operating_mode != HeatPumpOperatingMode.DEFROST
+    )
+    if is_running_steady:
+        run_since = hp_state.get("hp_run_since_ts")
+        if run_since is None:
+            hp_state["hp_run_since_ts"] = now_ts
+            run_since = now_ts
+        if (now_ts - float(run_since)) >= 600.0:
+            issues: list[str] = []
+            if tel.flow_rate_l_h is not None:
+                fr = float(tel.flow_rate_l_h)
+                tl_st = coordinator.storage.data.get("thermal_learning") or {}
+                norm_fr = tl_st.get("normal_flow_rate_l_h")
+                low_thr = max(400.0, float(norm_fr) * 0.50) if norm_fr is not None else 400.0
+                if fr < low_thr:
+                    issues.append(f"flow rate is {fr:.0f} l/h (expected ≥ {low_thr:.0f} l/h)")
+            if tel.flow_temp_c is not None and tel.return_temp_c is not None:
+                dt_c = float(tel.flow_temp_c) - float(tel.return_temp_c)
+                if dt_c > 10.0:
+                    issues.append(f"flow/return ΔT is high at {dt_c:.1f}°C (> 10°C — possible strainer or valve restriction)")
+                elif dt_c < 1.0:
+                    issues.append(f"flow/return ΔT is unusually low at {dt_c:.1f}°C (< 1°C — check circulation pump or sensors)")
+            if issues:
+                faults.append(
+                    {
+                        "episode_id": "hp_hydraulics_flow",
+                        "fingerprint": "hp_hydraulics_flow",
+                        "title": "Heat Pump Hydraulics / Flow Warning",
+                        "detail": (
+                            f"While running at {tel.elec_power_kw:.2f} kW for 10+ min: "
+                            + "; ".join(issues)
+                            + "."
+                        ),
+                        "critical": False,
+                    }
+                )
+    else:
+        hp_state["hp_run_since_ts"] = None
+
+    return faults
+
+
 async def async_evaluate_health_alerts(
     coordinator: GridIQCoordinator,
     *,
@@ -471,6 +608,9 @@ async def async_evaluate_health_alerts(
 
     for f_cf in _check_external_conflicts(coordinator, now_local):
         current_faults[f_cf["episode_id"]] = f_cf
+
+    for f_hp in _check_heatpump_health_alerts(coordinator, state, now_local):
+        current_faults[f_hp["episode_id"]] = f_hp
 
     quiet = is_quiet_hours(now_local)
     bypass_quiet_critical = bool(

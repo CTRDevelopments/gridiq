@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
@@ -12,6 +13,9 @@ from ..adapters.base import HeatPumpIntent, HeatPumpIntentType
 from ..adapters.registry import resolve_heatpump_adapter
 from ..const import (
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DHW_SCHEDULE_ENTITY,
+    CONF_EBUSD_PREFIX,
+    DEFAULT_DHW_CUSTOM_START_HOUR,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_BOOST_MINS,
     CONF_DIVERTER_BOOST_TARGET,
@@ -23,7 +27,7 @@ from ..const import (
     DEFAULT_DIVERTER_BOOST_TARGET,
     DEFAULT_HEATPUMP_MODEL,
 )
-from .heatpump_profiles import get_heatpump_profile
+from .heatpump_profiles import get_heatpump_profile, get_profile_cop
 from .helpers import (
     get_active_offpeak_span,
     get_next_offpeak_start,
@@ -66,6 +70,173 @@ def _resolve_offpeak_dhw_start(
     if chosen_start >= win_end:
         chosen_start = win_start
     return chosen_start.strftime("%H:%M:00")
+
+
+_EBUSD_DAY_NAMES: tuple[str, ...] = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+
+
+def _format_hour_hhmmss(hour_float: float) -> str:
+    """Format a float hour (e.g. 4.5 -> '04:30:00') cleanly."""
+    h_clamped = max(0.0, min(23.5, float(hour_float)))
+    hh = int(h_clamped)
+    mm = int(round((h_clamped - hh) * 60.0))
+    if mm >= 60:
+        hh = (hh + 1) % 24
+        mm = 0
+    return f"{hh:02d}:{mm:02d}:00"
+
+
+def _parse_timer_start_hhmm(raw: str) -> str | None:
+    """Extract first HH:MM start time from an eBUSd HwcTimer string (e.g. '04:30;05:30;-;-')."""
+    txt = str(raw or "").strip()
+    if not txt or txt.lower() in ("unknown", "unavailable", "none", "-", "-:-"):
+        return None
+    m = re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", txt)
+    if not m:
+        return None
+    return f"{int(m.group(1)):02d}:{int(m.group(2)):02d}:00"
+
+
+def _detect_ebusd_controller_circuit(hass: Any) -> str | None:
+    """Detect the Vaillant controller circuit name (basv, 720, 700, ctlv2) from existing read-only eBUSd sensors."""
+    found_circuits: set[str] = set()
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith("sensor.") or "ebusd" not in eid:
+            continue
+        m = re.search(r"ebusd_([a-z0-9]+)_", eid)
+        if m:
+            found_circuits.add(m.group(1))
+    for preferred in ("basv", "basv3", "720", "700", "ctlv2", "ctlv3"):
+        if preferred in found_circuits:
+            return "basv" if preferred.startswith("basv") else preferred
+    return None
+
+
+async def _async_maybe_poll_ebusd_dhw_timer(
+    coordinator: GridIQCoordinator, now: datetime.datetime
+) -> bool:
+    """Built-in read-only eBUSd /get refresh for HwcTimer_<Day> (zero user setup, never writes /set)."""
+    hass = coordinator.hass
+    if not hass.services.has_service("mqtt", "publish"):
+        return False
+    circuit = _detect_ebusd_controller_circuit(hass)
+    if not circuit:
+        return False
+
+    rt_key = "_ebusd_dhw_timer_poll_meta"
+    meta = getattr(coordinator, rt_key, None)
+    today_key = now.strftime("%Y-%m-%d")
+    now_ts = now.timestamp()
+    if isinstance(meta, dict) and meta.get("date") == today_key and (now_ts - float(meta.get("ts", 0))) < 43200.0:
+        return False
+
+    prefix = str(coordinator.config.get(CONF_EBUSD_PREFIX) or "ebusd").strip().strip("/") or "ebusd"
+    today_day = _EBUSD_DAY_NAMES[now.weekday()]
+    tom_day = _EBUSD_DAY_NAMES[(now.weekday() + 1) % 7]
+    setattr(coordinator, rt_key, {"date": today_key, "ts": now_ts})
+
+    published = False
+    for day_name in (today_day, tom_day):
+        topic = f"{prefix}/{circuit}/HwcTimer_{day_name}/get"
+        try:
+            await hass.services.async_call(
+                "mqtt",
+                "publish",
+                {"topic": topic, "payload": ""},
+                blocking=False,
+            )
+            published = True
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GridIQ read-only eBUSd timer /get skipped (%s): %s", topic, err)
+            break
+    return published
+
+
+def _resolve_controller_dhw_start(
+    coordinator: GridIQCoordinator, now: datetime.datetime
+) -> tuple[str | None, str]:
+    """Read upcoming DHW start time from mapped CONF_DHW_SCHEDULE_ENTITY or live Vaillant eBUSd HwcTimer sensors."""
+    hass = coordinator.hass
+    sched_eid = str(coordinator.config.get(CONF_DHW_SCHEDULE_ENTITY) or "").strip()
+    if sched_eid:
+        st = hass.states.get(sched_eid)
+        if st is not None:
+            attrs = st.attributes or {}
+            if sched_eid.startswith("schedule."):
+                nxt = attrs.get("next_event")
+                if nxt is not None:
+                    try:
+                        dt_nxt = (
+                            nxt
+                            if isinstance(nxt, datetime.datetime)
+                            else datetime.datetime.fromisoformat(str(nxt).replace("Z", "+00:00"))
+                        )
+                        return dt_nxt.strftime("%H:%M:00"), "HA Schedule"
+                    except Exception:  # noqa: BLE001
+                        pass
+            parsed = _parse_timer_start_hhmm(str(st.state))
+            if parsed:
+                return parsed, "Schedule Sensor"
+
+    today_name = _EBUSD_DAY_NAMES[now.weekday()].lower()
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith("sensor.") or "ebusd" not in eid:
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if ("hwctimer" in compact or "hwtimer" in compact) and today_name in compact:
+            parsed = _parse_timer_start_hhmm(str(getattr(st, "state", "") or ""))
+            if parsed:
+                return parsed, "Controller Timer (eBUSd)"
+
+    return None, ""
+
+
+def _resolve_dhw_cops(
+    coordinator: GridIQCoordinator,
+    profile: Any,
+    telemetry: Any,
+    outdoor_temp_c: float,
+) -> tuple[float, float, str]:
+    """Resolve realistic night & day DHW COPs from measured seasonal SPF / unit COP or EN 14511 W55 curve."""
+    base_w55_ref = max(1.8, float(get_profile_cop(profile, 7.0, 52.0)))
+    oat_night = max(-10.0, min(22.0, outdoor_temp_c - 2.0))
+    oat_day = max(-8.0, min(25.0, outdoor_temp_c + 2.5))
+    curve_night = max(1.6, float(get_profile_cop(profile, oat_night, 52.0)))
+    curve_day = max(1.8, float(get_profile_cop(profile, oat_day, 52.0)))
+
+    measured_dhw_cop: float | None = None
+    source = "EN 14511 W55 Profile"
+    try:
+        from .thermal_learner import compute_spf_summary
+        spf_sum = compute_spf_summary(coordinator)
+        spf_dhw = (spf_sum.get("seasonal") or {}).get("dhw_spf")
+        if spf_dhw is not None and 1.5 <= float(spf_dhw) <= 5.5:
+            measured_dhw_cop = float(spf_dhw)
+            source = "Measured DHW SPF"
+    except Exception:  # noqa: BLE001
+        pass
+
+    if measured_dhw_cop is None and telemetry.seasonal_cop_hwc is not None:
+        if 1.5 <= float(telemetry.seasonal_cop_hwc) <= 5.5:
+            measured_dhw_cop = float(telemetry.seasonal_cop_hwc)
+            source = "Unit Seasonal DHW COP"
+
+    if measured_dhw_cop is not None:
+        cop_night = max(1.6, min(5.5, measured_dhw_cop * (curve_night / base_w55_ref)))
+        cop_day = max(1.8, min(5.8, measured_dhw_cop * (curve_day / base_w55_ref)))
+        return round(cop_night, 2), round(cop_day, 2), source
+
+    return round(curve_night, 2), round(curve_day, 2), source
 
 
 async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
@@ -139,11 +310,16 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
         else float(profile.max_output_kw),
     )
 
-    thermal_kwh = (
+    from .thermal_learner import get_dhw_learning_summary
+
+    dhw_learn = get_dhw_learning_summary(coordinator)
+    strat_factor = float(dhw_learn["strat_factor"]) if int(dhw_learn["strat_samples"]) >= 1 else 1.0
+    raw_mixed_kwh = (
         0.0
         if current_temp >= target_temp
         else vol_liters * 0.00116 * (target_temp - current_temp)
     )
+    thermal_kwh = raw_mixed_kwh * strat_factor
     duration_mins = round((thermal_kwh / hp_power_kw) * 60.0)
 
     buy_gbp = float(controls.get("offpeak_buy_price", 0.066))
@@ -153,13 +329,62 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
     if exp_gbp > 1.0:
         exp_gbp /= 100.0
 
-    cop_night = 2.5
-    cop_day = 4.0
+    eff_oat = float(telemetry.outdoor_temp_c) if telemetry.outdoor_temp_c is not None else 9.0
+    cop_night, cop_day, cop_source = _resolve_dhw_cops(coordinator, profile, telemetry, eff_oat)
     offpeak_start_str = _resolve_offpeak_dhw_start(coordinator, duration_mins)
     now = dt_util.now().replace(tzinfo=None)
     offpeak_windows = get_offpeak_windows(coordinator)
+    ctrl_time_str, ctrl_time_src = _resolve_controller_dhw_start(coordinator, now)
+    if ctrl_time_str is None:
+        await _async_maybe_poll_ebusd_dhw_timer(coordinator, now)
 
-    if schedule_mode == "Off-Peak (Night)":
+    dhw_time_source = "Off-Peak Optimizer"
+    effective_cop = cop_night
+
+    if schedule_mode == "Controller / HA Schedule":
+        chosen_time = ctrl_time_str or offpeak_start_str
+        dhw_time_source = ctrl_time_src if ctrl_time_str else "Off-Peak Fallback (No Timer Read)"
+        slot_hr = int(chosen_time.split(":")[0])
+        slot_min = int(chosen_time.split(":")[1])
+        slot_dt = now.replace(hour=slot_hr, minute=slot_min, second=0, microsecond=0)
+        in_op = is_dt_in_offpeak(slot_dt, offpeak_windows)
+        effective_cop = cop_day if 10 <= slot_hr <= 16 else cop_night
+        slot_rate = buy_gbp if in_op else exp_gbp
+        elec_kwh = thermal_kwh / effective_cop
+        winner = f"Heat Pump ({dhw_time_source})"
+        win_data = {"cost": elec_kwh * slot_rate, "time": chosen_time, "elec_kwh": elec_kwh}
+    elif schedule_mode == "Learned (Controller Pattern)":
+        if dhw_learn["learned_start_hour"] is not None:
+            chosen_time = _format_hour_hhmmss(float(dhw_learn["learned_start_hour"]))
+            dhw_time_source = f"Learned ({dhw_learn['learned_start_samples']} runs)"
+        else:
+            chosen_time = ctrl_time_str or offpeak_start_str
+            dhw_time_source = ctrl_time_src if ctrl_time_str else "Off-Peak Fallback (Learning)"
+        slot_hr = int(chosen_time.split(":")[0])
+        slot_min = int(chosen_time.split(":")[1])
+        slot_dt = now.replace(hour=slot_hr, minute=slot_min, second=0, microsecond=0)
+        in_op = is_dt_in_offpeak(slot_dt, offpeak_windows)
+        effective_cop = cop_day if 10 <= slot_hr <= 16 else cop_night
+        slot_rate = buy_gbp if in_op else exp_gbp
+        elec_kwh = thermal_kwh / effective_cop
+        winner = f"Heat Pump ({dhw_time_source})"
+        win_data = {"cost": elec_kwh * slot_rate, "time": chosen_time, "elec_kwh": elec_kwh}
+    elif schedule_mode == "Custom Time":
+        custom_hr = float(controls.get("dhw_custom_start_hour", DEFAULT_DHW_CUSTOM_START_HOUR))
+        chosen_time = _format_hour_hhmmss(custom_hr)
+        dhw_time_source = "Custom Time"
+        slot_hr = int(chosen_time.split(":")[0])
+        slot_min = int(chosen_time.split(":")[1])
+        slot_dt = now.replace(hour=slot_hr, minute=slot_min, second=0, microsecond=0)
+        in_op = is_dt_in_offpeak(slot_dt, offpeak_windows)
+        effective_cop = cop_day if 10 <= slot_hr <= 16 else cop_night
+        slot_rate = buy_gbp if in_op else exp_gbp
+        elec_kwh = thermal_kwh / effective_cop
+        winner = f"Heat Pump (Custom {chosen_time[:5]})"
+        win_data = {"cost": elec_kwh * slot_rate, "time": chosen_time, "elec_kwh": elec_kwh}
+    elif schedule_mode == "Off-Peak (Night)":
+        effective_cop = cop_night
+        dhw_time_source = "Off-Peak Window"
         elec_kwh = thermal_kwh / cop_night
         winner = "Heat Pump (Scheduled Off-Peak)"
         win_data = {
@@ -168,10 +393,12 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
             "elec_kwh": elec_kwh,
         }
     elif schedule_mode in _FIXED_DHW_SLOTS:
-        slot_hr, slot_cop, slot_label = _FIXED_DHW_SLOTS[schedule_mode]
+        slot_hr, _legacy_cop, slot_label = _FIXED_DHW_SLOTS[schedule_mode]
+        effective_cop = cop_day if 10 <= slot_hr <= 16 else cop_night
+        dhw_time_source = schedule_mode
         slot_dt = now.replace(hour=slot_hr, minute=0, second=0, microsecond=0)
         slot_rate = buy_gbp if is_dt_in_offpeak(slot_dt, offpeak_windows) else exp_gbp
-        elec_kwh = thermal_kwh / slot_cop
+        elec_kwh = thermal_kwh / effective_cop
         winner = slot_label
         win_data = {
             "cost": elec_kwh * slot_rate,
@@ -184,11 +411,15 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
                 "cost": (thermal_kwh / cop_night) * buy_gbp,
                 "time": offpeak_start_str,
                 "elec_kwh": thermal_kwh / cop_night,
+                "cop": cop_night,
+                "src": "Off-Peak Optimizer",
             },
             "Heat Pump (Day / Battery)": {
                 "cost": (thermal_kwh / cop_day) * exp_gbp,
                 "time": "13:00:00",
                 "elec_kwh": thermal_kwh / cop_day,
+                "cop": cop_day,
+                "src": "Day Optimizer (13:00)",
             },
         }
         if diverter_available:
@@ -196,21 +427,42 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
                 "cost": thermal_kwh * exp_gbp,
                 "time": "10:00:00",
                 "elec_kwh": 0.0,
+                "cop": 1.0,
+                "src": "Solar Diverter (10:00)",
             }
 
         winner = min(options.keys(), key=lambda k: options[k]["cost"])
         win_data = options[winner]
+        effective_cop = float(win_data.get("cop", cop_night))
+        dhw_time_source = str(win_data.get("src", "Optimizer"))
+
+    rolling_7d_e = dhw_learn.get("rolling_7d_dhw_elec_kwh")
+    if rolling_7d_e is not None and float(rolling_7d_e) >= 0.15:
+        day2_elec_kwh = float(rolling_7d_e)
+    elif float(win_data["elec_kwh"]) >= 0.15:
+        day2_elec_kwh = float(win_data["elec_kwh"])
+    else:
+        nom_q = vol_liters * 0.00116 * 15.0 * strat_factor
+        day2_elec_kwh = nom_q / max(1.5, effective_cop)
 
     attrs = {
         "winning_strategy": winner,
         "target_start_time": win_data["time"],
+        "dhw_time_source": dhw_time_source,
+        "controller_schedule_detected": bool(ctrl_time_str),
+        "controller_schedule_time": ctrl_time_str or "",
         "thermal_energy_req_kwh": round(thermal_kwh, 2),
         "expected_elec_kwh": round(win_data["elec_kwh"], 3),
+        "day2_expected_elec_kwh": round(day2_elec_kwh, 3),
         "expected_duration_mins": duration_mins,
         "cylinder_temp_c": round(current_temp, 1),
         "has_cylinder_sensor": has_cylinder_sensor,
         "cylinder_temp_modelled": not has_cylinder_sensor,
         "dhw_schedule_mode": schedule_mode,
+        "dhw_strat_factor": round(strat_factor, 2),
+        "dhw_strat_samples": int(dhw_learn["strat_samples"]),
+        "effective_dhw_cop": round(effective_cop, 2),
+        "dhw_cop_source": cop_source,
         "diverter_available": diverter_available,
         "heatpump_backend": adapter.adapter_id,
         "supports_dhw_boost": caps.supports_dhw_boost,

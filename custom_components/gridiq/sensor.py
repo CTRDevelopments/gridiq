@@ -318,9 +318,9 @@ SENSORS: tuple[GridIQSensorDescription, ...] = (
         key="verified_30d_savings",
         name="Verified 30-Day Savings",
         icon="mdi:piggy-bank-outline",
-        device_class=SensorDeviceClass.MONETARY,
+        device_class=None,
         native_unit_of_measurement="GBP",
-        state_class=None,
+        state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         value_key="verified_30d_savings_gbp",
         attrs_key="verified_30d_savings_attrs",
@@ -526,7 +526,7 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
         self._attr_device_info = coordinator.device_info
-        if description.device_class == SensorDeviceClass.MONETARY:
+        if description.device_class == SensorDeviceClass.MONETARY or description.key == "verified_30d_savings":
             self._attr_native_unit_of_measurement = coordinator.currency_code
 
     @property

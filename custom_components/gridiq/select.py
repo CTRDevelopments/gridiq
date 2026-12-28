@@ -60,6 +60,9 @@ TARIFF_PAIRING_LABELS: list[str] = [p.label for p in TARIFF_PAIRINGS]
 _LABEL_TO_PAIRING_ID: dict[str, str] = {p.label: p.pairing_id for p in TARIFF_PAIRINGS}
 HP_DHW_SCHEDULES: list[str] = [
     "Auto (Optimizer)",
+    "Controller / HA Schedule",
+    "Learned (Controller Pattern)",
+    "Custom Time",
     "Off-Peak (Night)",
     "Morning (06:00)",
     "Midday (13:00)",

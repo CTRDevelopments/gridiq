@@ -49,6 +49,7 @@ from .const import (
     CONF_BATTERY_TEMP,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DHW_SCHEDULE_ENTITY,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_DIVERTER_POWER,
     CONF_DIVERTER_STATUS_ENTITY,
@@ -251,6 +252,7 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_INDOOR_TEMP: "indoor_temp",
     CONF_OUTDOOR_TEMP: "outdoor_temp",
     CONF_DHW_CYLINDER_TEMP: "dhw_cylinder_temp",
+    CONF_DHW_SCHEDULE_ENTITY: "dhw_schedule_entity",
     # EV Charger Hardware Telemetry & Controls
     CONF_EV_STATUS_ENTITY: "ev_charger_status",
     CONF_EV_SESSION_ENERGY_ENTITY: "ev_session_energy",
@@ -383,6 +385,8 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "hp_dhw_schedule": "hp_dhw_schedule",
     "diverter_boost_target": "diverter_boost_target",
     "diverter_export_guard": "diverter_export_guard",
+    "dhw_custom_start_hour": "dhw_custom_start_hour",
+    "hp_curve_auto_sync": "hp_curve_auto_sync",
     # EV Selects
     "ev_mode": "ev_mode",
     "ev_vehicle_override": "ev_vehicle_override",

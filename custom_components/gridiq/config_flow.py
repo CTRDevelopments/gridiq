@@ -168,6 +168,7 @@ from .const import (
     CONF_CHARGE_POWER_LIMIT_ENTITY,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
+    CONF_DHW_SCHEDULE_ENTITY,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_DIVERTER_BOOST_ENTITY,
     CONF_EBUSD_OPERATING_MODE_ENTITY,
@@ -2215,8 +2216,13 @@ def _thermal_schema(
             ): _entity_sel("sensor", "temperature"),
             vol.Optional(
                 CONF_DHW_CYLINDER_TEMP,
+                CONF_DHW_SCHEDULE_ENTITY,
                 description=_opt_suggested(defaults, CONF_DHW_CYLINDER_TEMP),
             ): _entity_sel("sensor", "temperature"),
+            vol.Optional(
+                CONF_DHW_SCHEDULE_ENTITY,
+                description=_opt_suggested(defaults, CONF_DHW_SCHEDULE_ENTITY),
+            ): _entity_sel(["schedule", "sensor"]),
         }
     )
 

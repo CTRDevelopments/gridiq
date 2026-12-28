@@ -1222,6 +1222,8 @@ export function registerEvCard(shared) {
           justify-content: space-between;
           gap: 8px;
           flex-wrap: nowrap;
+          min-height: 34px;
+          margin-bottom: 8px;
         }
         .brand {
           display: flex;
@@ -1545,7 +1547,7 @@ export function registerEvCard(shared) {
           opacity: 0.85;
         }
         /* 3D Isometric EV Visual View (v0.8.0-beta.58) */
-        .evis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:-4px 0 10px; flex-wrap:wrap; }
+        .evis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:0 0 10px; flex-wrap:wrap; }
         .evis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
         .evis-subbar .status-pill, .evis-subbar .disp-lock-pill { padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700; white-space:nowrap; }
         .evis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }

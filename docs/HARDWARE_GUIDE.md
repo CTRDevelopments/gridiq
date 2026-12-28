@@ -264,6 +264,8 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
   2. **Control / Operating Mode Entity** (`select.myenergi_eddi_*_operating_mode`) — required to unlock the **Solar Diverter Export Guard** switch (`switch.*_solar_diverter_export_guard`). When enabled, GridIQ switches the Eddi to `Stopped` during paid export so 1.0 COP immersion heating does not undercut your higher-COP heat pump.
   3. **Text Status Sensor** (`sensor.myenergi_eddi_*_status`, optional) — distinguishes automatic solar `Diverting` from an intentional manual `Boosting` session on the Eddi wall unit or app, leaving your manual boosts untouched.
 
+* **Automatic Hot Water Schedule & Health Checks (Zero Pi Changes Required):** When your Vaillant eBUSd MQTT integration is active, GridIQ can automatically request today's and tomorrow's read-only `HwcTimer` schedule via MQTT `/get` (never writing `/set`) or learn your controller's actual daily hot water hour passively. If you have Proactive Health Alerts enabled and map water pressure, compressor starts, or flow rate/return temperature sensors, GridIQ also monitors for low/dropping water pressure (`< 0.8 bar` or `≥ 0.4 bar` drop), compressor short-cycling (`≥ 4 starts/hr` over 3 hours), and restricted flow (`< 400 l/h` or `ΔT > 10°C`).
+
 ## 4b. Off-Grid Solar + Generator Mode (Victron GX, Modbus Reg 3500 & Generic Relays)
 
 When **Off-Grid (Solar + Generator)** is selected under **Configure → Tariffs, Region & Forecasts**, GridIQ bypasses grid-tied ESS registers (`Reg 2700` / `Reg 2901`) and controls the generator directly:

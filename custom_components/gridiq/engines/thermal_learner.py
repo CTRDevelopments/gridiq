@@ -24,17 +24,24 @@ from homeassistant.util import dt as dt_util
 
 from ..adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
 from ..const import (
+    CONF_HEAT_PUMP_POWER,
     CONF_HOME_FLOOR_AREA_M2,
+    CONF_HP_FLOW_RATE,
+    CONF_HP_FLOW_TARGET_BASELINE,
+    CONF_HP_FLOW_TEMP,
+    CONF_HP_RETURN_TEMP,
+    CONF_HP_THERMAL_POWER,
     CONF_INDOOR_TEMP,
     CONF_OUTDOOR_TEMP,
     CONF_PV_POWER,
     CONF_SOLCAST_TODAY,
     DEFAULT_DESIGN_HTC,
+    DEFAULT_HEATPUMP_MODEL,
     THERMAL_COP_MAX_VALID,
     THERMAL_COP_MIN_VALID,
     THERMAL_MIN_DELTA_T_C,
 )
-from .heatpump_profiles import HeatPumpProfile, get_profile_cop
+from .heatpump_profiles import HeatPumpProfile, get_heatpump_profile, get_profile_cop
 from .helpers import extract_solcast_matrix, parse_local_naive
 
 if TYPE_CHECKING:
@@ -47,6 +54,11 @@ _TAU_MIN, _TAU_MAX = 4.0, 120.0
 _GAMMA_MIN, _GAMMA_MAX = 50.0, 1200.0
 _KEMIT_MIN, _KEMIT_MAX = 150.0, 3000.0
 _DEADTIME_MIN, _DEADTIME_MAX = 5.0, 120.0
+_DHW_STRAT_MIN, _DHW_STRAT_MAX = 0.30, 1.15
+_COP_TRIM_MIN, _COP_TRIM_MAX = 0.75, 1.20
+_CURVE_MIN, _CURVE_MAX = 0.10, 1.20
+_COP_OAT_BINS: tuple[int, ...] = (-5, 0, 5, 10, 15)
+_COP_FLOW_BINS: tuple[int, ...] = (25, 30, 35, 40, 45, 50, 55)
 
 
 def get_thermal_learning_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
@@ -76,6 +88,18 @@ def get_thermal_learning_state(coordinator: GridIQCoordinator) -> dict[str, Any]
     tl.setdefault("bootstrapped_at_iso", None)
     tl.setdefault("spf_daily", {})
     tl.setdefault("calibration_history", [])
+    tl.setdefault("dhw_strat_factor", 1.0)
+    tl.setdefault("dhw_strat_samples", 0)
+    tl.setdefault("dhw_cycle", None)
+    tl.setdefault("dhw_run_hours", [])
+    tl.setdefault("dhw_cycle_history", [])
+    tl.setdefault("learned_curve", None)
+    tl.setdefault("curve_samples", 0)
+    tl.setdefault("space_cop_trim", 1.0)
+    tl.setdefault("cop_trim_samples", 0)
+    tl.setdefault("cop_grid", {})
+    tl.setdefault("last_comp_util", None)
+    tl.setdefault("normal_flow_rate_l_h", None)
     return tl
 
 
@@ -224,6 +248,194 @@ def _estimate_solar_wm2(coordinator: GridIQCoordinator, now_dt: datetime.datetim
     return pv_kw * 140.0
 
 
+def _nearest_bin(val: float, bins: tuple[int, ...]) -> int:
+    return min(bins, key=lambda b: abs(val - float(b)))
+
+
+def _update_dhw_cycle_tracker(
+    coordinator: GridIQCoordinator,
+    tl: dict[str, Any],
+    telemetry: HeatPumpTelemetry,
+    *,
+    elec_kw: float,
+    eff_therm_kw: float,
+    dt_hrs: float,
+    now_dt: datetime.datetime,
+) -> None:
+    """Passively learn DHW cylinder stratification factor (k_dhw) & observed run hour from completed DHW cycles."""
+    is_dhw_run = (
+        telemetry.operating_mode == HeatPumpOperatingMode.DHW
+        and elec_kw >= 0.15
+    )
+    active = tl.get("dhw_cycle")
+    cyl_temp = telemetry.dhw_temp_c
+
+    if is_dhw_run:
+        if not isinstance(active, dict):
+            tl["dhw_cycle"] = {
+                "start_iso": now_dt.isoformat(),
+                "start_hour": round(now_dt.hour + (now_dt.minute / 60.0), 2),
+                "start_temp_c": round(float(cyl_temp), 2) if cyl_temp is not None else None,
+                "max_temp_c": round(float(cyl_temp), 2) if cyl_temp is not None else None,
+                "elec_kwh": round(elec_kw * max(0.0, dt_hrs), 4),
+                "therm_kwh": round(max(0.0, eff_therm_kw) * max(0.0, dt_hrs), 4),
+            }
+        else:
+            active["elec_kwh"] = round(float(active.get("elec_kwh", 0.0)) + elec_kw * max(0.0, dt_hrs), 4)
+            active["therm_kwh"] = round(float(active.get("therm_kwh", 0.0)) + max(0.0, eff_therm_kw) * max(0.0, dt_hrs), 4)
+            if cyl_temp is not None:
+                if active.get("start_temp_c") is None:
+                    active["start_temp_c"] = round(float(cyl_temp), 2)
+                prev_max = active.get("max_temp_c")
+                active["max_temp_c"] = round(
+                    max(float(prev_max), float(cyl_temp)) if prev_max is not None else float(cyl_temp),
+                    2,
+                )
+        return
+
+    if isinstance(active, dict):
+        st_dt = parse_local_naive(active.get("start_iso"))
+        dur_min = ((now_dt - st_dt).total_seconds() / 60.0) if st_dt is not None else 0.0
+        e_kwh = float(active.get("elec_kwh", 0.0))
+        q_kwh = float(active.get("therm_kwh", 0.0))
+        t_start = active.get("start_temp_c")
+        t_end = cyl_temp if cyl_temp is not None else active.get("max_temp_c")
+        if t_end is not None and active.get("max_temp_c") is not None:
+            t_end = max(float(t_end), float(active["max_temp_c"]))
+
+        if dur_min >= 10.0 and e_kwh >= 0.15:
+            run_hrs = list(tl.get("dhw_run_hours") or [])
+            run_hrs.append(round(float(active.get("start_hour", now_dt.hour)), 2))
+            tl["dhw_run_hours"] = run_hrs[-14:]
+
+            cyc_hist = list(tl.get("dhw_cycle_history") or [])
+            cyc_rec: dict[str, Any] = {
+                "date": now_dt.strftime("%Y-%m-%d"),
+                "start_hour": round(float(active.get("start_hour", now_dt.hour)), 2),
+                "dur_min": round(dur_min, 1),
+                "elec_kwh": round(e_kwh, 3),
+                "therm_kwh": round(q_kwh, 3),
+            }
+            if t_start is not None and t_end is not None:
+                delta_t_c = float(t_end) - float(t_start)
+                cyc_rec["delta_t_c"] = round(delta_t_c, 1)
+                vol_l = max(50.0, float(coordinator.controls.get("dhw_volume", 300.0)))
+                if delta_t_c >= 4.0 and q_kwh >= 0.5:
+                    q_mixed = vol_l * 0.00116 * delta_t_c
+                    if q_mixed > 0.5:
+                        k_sample = max(_DHW_STRAT_MIN, min(_DHW_STRAT_MAX, q_kwh / q_mixed))
+                        n_prev = int(tl.get("dhw_strat_samples", 0))
+                        alpha = 0.25 if n_prev < 5 else 0.12
+                        cur_k = float(tl.get("dhw_strat_factor", 1.0)) if n_prev > 0 else k_sample
+                        tl["dhw_strat_factor"] = round((1.0 - alpha) * cur_k + alpha * k_sample, 3)
+                        tl["dhw_strat_samples"] = n_prev + 1
+                        cyc_rec["k_sample"] = round(k_sample, 3)
+            cyc_hist.append(cyc_rec)
+            tl["dhw_cycle_history"] = cyc_hist[-14:]
+        tl["dhw_cycle"] = None
+
+
+def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Return learned DHW stratification factor, observed run hour, and rolling 7-day DHW energy."""
+    tl = get_thermal_learning_state(coordinator)
+    n_strat = int(tl.get("dhw_strat_samples", 0))
+    strat = float(tl.get("dhw_strat_factor", 1.0)) if n_strat > 0 else 1.0
+    run_hrs = [float(h) for h in (tl.get("dhw_run_hours") or []) if h is not None]
+    learned_hr: float | None = None
+    if run_hrs:
+        s_hrs = sorted(run_hrs)
+        med = s_hrs[len(s_hrs) // 2]
+        learned_hr = round(med * 2.0) / 2.0
+
+    daily = tl.get("spf_daily") or {}
+    recent_days = sorted(daily.keys())[-7:]
+    dhw_days_e = [float((daily[d] or {}).get("dhw_elec_kwh", 0.0)) for d in recent_days if float((daily[d] or {}).get("dhw_elec_kwh", 0.0)) >= 0.1]
+    dhw_days_q = [float((daily[d] or {}).get("dhw_therm_kwh", 0.0)) for d in recent_days if float((daily[d] or {}).get("dhw_therm_kwh", 0.0)) >= 0.2]
+    if not dhw_days_e:
+        cyc_hist = list(tl.get("dhw_cycle_history") or [])[-7:]
+        dhw_days_e = [float(c.get("elec_kwh", 0.0)) for c in cyc_hist if float(c.get("elec_kwh", 0.0)) >= 0.1]
+        dhw_days_q = [float(c.get("therm_kwh", 0.0)) for c in cyc_hist if float(c.get("therm_kwh", 0.0)) >= 0.2]
+
+    return {
+        "strat_factor": round(strat, 2),
+        "strat_samples": n_strat,
+        "learned_start_hour": learned_hr,
+        "learned_start_samples": len(run_hrs),
+        "rolling_7d_dhw_elec_kwh": round(sum(dhw_days_e) / len(dhw_days_e), 3) if dhw_days_e else None,
+        "rolling_7d_dhw_therm_kwh": round(sum(dhw_days_q) / len(dhw_days_q), 2) if dhw_days_q else None,
+    }
+
+
+def build_real_world_cop_map_payload(
+    coordinator: GridIQCoordinator,
+    tl: dict[str, Any],
+) -> dict[str, Any]:
+    """Build 5x7 (Outdoor Temp x Flow Temp) real-world Space COP surface payload for the Learning tab."""
+    cfg = coordinator.config
+    has_live_cop_sensors = bool(
+        cfg.get(CONF_HEAT_PUMP_POWER)
+        and (
+            cfg.get(CONF_HP_THERMAL_POWER)
+            or (cfg.get(CONF_HP_FLOW_TEMP) and cfg.get(CONF_HP_RETURN_TEMP) and cfg.get(CONF_HP_FLOW_RATE))
+        )
+    )
+    n_trim = int(tl.get("cop_trim_samples", 0))
+    trim = round(float(tl.get("space_cop_trim", 1.0)), 3) if n_trim > 0 else 1.0
+    available = bool(has_live_cop_sensors or n_trim > 0)
+    if not available:
+        return {
+            "available": False,
+            "trim_factor": 1.0,
+            "trim_pct": 0.0,
+            "samples": 0,
+            "oat_bins": list(_COP_OAT_BINS),
+            "flow_bins": list(_COP_FLOW_BINS),
+            "datasheet_grid": [],
+            "effective_grid": [],
+            "measured_counts": [],
+        }
+
+    profile = get_heatpump_profile(str(coordinator.controls.get("heatpump_model", DEFAULT_HEATPUMP_MODEL)))
+    raw_grid = tl.get("cop_grid") or {}
+    ds_grid: list[list[float]] = []
+    eff_grid: list[list[float]] = []
+    cnt_grid: list[list[int]] = []
+
+    for oat in _COP_OAT_BINS:
+        ds_row: list[float] = []
+        eff_row: list[float] = []
+        cnt_row: list[int] = []
+        for flw in _COP_FLOW_BINS:
+            ds_cop = round(max(1.0, float(get_profile_cop(profile, float(oat), float(flw)))), 2)
+            cell = raw_grid.get(f"{oat}_{flw}")
+            if isinstance(cell, dict) and int(cell.get("n", 0)) >= 2 and cell.get("cop") is not None:
+                w_meas = min(1.0, int(cell["n"]) / 6.0)
+                trimmed_ds = ds_cop * trim
+                eff_cop = round((w_meas * float(cell["cop"])) + ((1.0 - w_meas) * trimmed_ds), 2)
+                cnt = int(cell["n"])
+            else:
+                eff_cop = round(ds_cop * trim, 2)
+                cnt = int(cell.get("n", 0)) if isinstance(cell, dict) else 0
+            ds_row.append(ds_cop)
+            eff_row.append(max(1.0, min(7.5, eff_cop)))
+            cnt_row.append(cnt)
+        ds_grid.append(ds_row)
+        eff_grid.append(eff_row)
+        cnt_grid.append(cnt_row)
+
+    return {
+        "available": True,
+        "trim_factor": round(trim, 3),
+        "trim_pct": round((trim - 1.0) * 100.0, 1),
+        "samples": n_trim,
+        "oat_bins": list(_COP_OAT_BINS),
+        "flow_bins": list(_COP_FLOW_BINS),
+        "datasheet_grid": ds_grid,
+        "effective_grid": eff_grid,
+        "measured_counts": cnt_grid,
+    }
+
+
 def update_passive_thermal_learner(
     coordinator: GridIQCoordinator,
     telemetry: HeatPumpTelemetry,
@@ -310,9 +522,52 @@ def update_passive_thermal_learner(
         for old_k in sorted(daily.keys())[:-365]:
             daily.pop(old_k, None)
 
+    _update_dhw_cycle_tracker(
+        coordinator,
+        tl,
+        telemetry,
+        elec_kw=elec_kw,
+        eff_therm_kw=eff_therm_kw,
+        dt_hrs=dt_hrs,
+        now_dt=now_dt,
+    )
+
+    if (
+        telemetry.flow_rate_l_h is not None
+        and telemetry.flow_rate_l_h >= 250.0
+        and elec_kw >= 0.45
+        and telemetry.operating_mode != HeatPumpOperatingMode.DEFROST
+    ):
+        prev_fr = tl.get("normal_flow_rate_l_h")
+        tl["normal_flow_rate_l_h"] = round(
+            float(telemetry.flow_rate_l_h)
+            if prev_fr is None
+            else (0.90 * float(prev_fr) + 0.10 * float(telemetry.flow_rate_l_h)),
+            1,
+        )
+
+    if (
+        telemetry.controller_flow_target_c is not None
+        and float(telemetry.controller_flow_target_c) > 18.0
+        and t_out is not None
+        and telemetry.operating_mode != HeatPumpOperatingMode.DHW
+    ):
+        h_ref = float(coordinator.controls.get("target_temp_day", 20.5))
+        if (h_ref - float(t_out)) >= 4.0 and float(telemetry.controller_flow_target_c) > h_ref + 1.0:
+            raw_c = (float(telemetry.controller_flow_target_c) - h_ref) / ((h_ref - float(t_out)) * 1.15)
+            sample_c = max(_CURVE_MIN, min(_CURVE_MAX, raw_c))
+            n_c = int(tl.get("curve_samples", 0))
+            a_c = 0.25 if n_c < 6 else 0.08
+            cur_c = float(tl["learned_curve"]) if tl.get("learned_curve") is not None else sample_c
+            tl["learned_curve"] = round((1.0 - a_c) * cur_c + a_c * sample_c, 2)
+            tl["curve_samples"] = n_c + 1
+
     prev_t_in = tl.get("last_t_in")
+    prev_flow_c = tl.get("last_flow_temp")
+    prev_comp_util = tl.get("last_comp_util")
     tl["last_flow_temp"] = telemetry.flow_temp_c
     tl["last_elec_kw"] = round(elec_kw, 3)
+    tl["last_comp_util"] = telemetry.compressor_util_pct
     tl["last_sample_iso"] = now_dt.isoformat()
     if t_in is not None:
         tl["last_t_in"] = round(t_in, 3)
@@ -375,7 +630,64 @@ def update_passive_thermal_learner(
     cur_kemit = float(tl.get("k_emit_w_k", 800.0))
     cur_dead = float(tl.get("emitter_deadtime_min", 30.0))
 
-    is_heating_active = elec_kw >= 0.15 and eff_therm_kw >= 0.4
+    has_comp_gate = (
+        telemetry.compressor_speed_rps is not None
+        or telemetry.compressor_util_pct is not None
+    )
+    if has_comp_gate:
+        comp_off = (
+            (telemetry.compressor_speed_rps is not None and float(telemetry.compressor_speed_rps) <= 0.5)
+            or (telemetry.compressor_util_pct is not None and float(telemetry.compressor_util_pct) <= 1.0)
+        )
+        is_heating_active = (not comp_off) and elec_kw >= 0.12 and eff_therm_kw >= 0.35
+    else:
+        is_heating_active = elec_kw >= 0.15 and eff_therm_kw >= 0.4
+
+    is_ramping_transient = bool(
+        (
+            prev_flow_c is not None
+            and telemetry.flow_temp_c is not None
+            and abs(float(telemetry.flow_temp_c) - float(prev_flow_c)) > 2.5
+        )
+        or (
+            prev_comp_util is not None
+            and telemetry.compressor_util_pct is not None
+            and float(prev_comp_util) <= 2.0
+            and float(telemetry.compressor_util_pct) > 15.0
+        )
+    )
+
+    if (
+        is_heating_active
+        and not is_ramping_transient
+        and telemetry.operating_mode == HeatPumpOperatingMode.HEATING
+        and telemetry.thermal_output_kw is not None
+        and telemetry.live_cop is not None
+        and elec_kw >= 0.25
+        and telemetry.flow_temp_c is not None
+        and t_out is not None
+    ):
+        meas_cop = max(1.0, min(7.5, float(telemetry.live_cop)))
+        ds_cop = max(1.2, float(get_profile_cop(profile, float(t_out), float(telemetry.flow_temp_c))))
+        ratio_cop = max(0.70, min(1.25, meas_cop / ds_cop))
+        n_cop = int(tl.get("cop_trim_samples", 0))
+        a_cop = _blend_alpha(n_cop)
+        cur_trim = float(tl.get("space_cop_trim", 1.0)) if n_cop > 0 else 1.0
+        new_trim = max(_COP_TRIM_MIN, min(_COP_TRIM_MAX, (1.0 - a_cop) * cur_trim + a_cop * ratio_cop))
+        tl["space_cop_trim"] = round(new_trim, 3)
+        tl["cop_trim_samples"] = n_cop + 1
+
+        ob = _nearest_bin(float(t_out), _COP_OAT_BINS)
+        fb = _nearest_bin(float(telemetry.flow_temp_c), _COP_FLOW_BINS)
+        cgrid = tl.setdefault("cop_grid", {})
+        ckey = f"{ob}_{fb}"
+        cell = cgrid.get(ckey) or {"cop": meas_cop, "n": 0}
+        cn = int(cell.get("n", 0))
+        ca = 0.25 if cn < 6 else 0.10
+        cgrid[ckey] = {
+            "cop": round((1.0 - ca) * float(cell.get("cop", meas_cop)) + ca * meas_cop, 2) if cn > 0 else round(meas_cop, 2),
+            "n": cn + 1,
+        }
     if not is_heating_active:
         if tl.get("idle_start_iso") is None:
             tl["idle_start_iso"] = now_dt.isoformat()
@@ -432,7 +744,7 @@ def update_passive_thermal_learner(
             elif el_min > _DEADTIME_MAX:
                 tl["cold_start_iso"] = None
 
-        if telemetry.flow_temp_c is not None and (telemetry.flow_temp_c - t_in) >= 3.0:
+        if not is_ramping_transient and telemetry.flow_temp_c is not None and (telemetry.flow_temp_c - t_in) >= 3.0:
             sample_kemit = max(
                 _KEMIT_MIN,
                 min(_KEMIT_MAX, (eff_therm_kw * 1000.0) / (telemetry.flow_temp_c - t_in)),
@@ -445,7 +757,7 @@ def update_passive_thermal_learner(
         tl["last_status"] = f"Waiting for colder weather (ΔT {delta_t:.1f} °C < 5.0 °C gate)"
         return get_thermal_learner_payload(coordinator, now=now_dt)
 
-    if is_heating_active and solar_wm2 < 80.0 and prev_t_in is not None and dt_hrs >= 0.05:
+    if is_heating_active and not is_ramping_transient and solar_wm2 < 80.0 and prev_t_in is not None and dt_hrs >= 0.05:
         d_tin_dt = (t_in - float(prev_t_in)) / dt_hrs
         if abs(d_tin_dt) <= 0.35:
             q_internal_w = 350.0
@@ -620,6 +932,14 @@ def get_thermal_learner_payload(
             "history": hist[-24:],
         },
         "bootstrapped_at": tl.get("bootstrapped_at_iso"),
+        "dhw_learning": get_dhw_learning_summary(coordinator),
+        "curve_auto_sync": {
+            "available": bool(coordinator.config.get(CONF_HP_FLOW_TARGET_BASELINE)),
+            "enabled": bool(coordinator.controls.get("hp_curve_auto_sync", True)),
+            "learned_curve": tl.get("learned_curve"),
+            "samples": int(tl.get("curve_samples", 0)),
+        },
+        "cop_map": build_real_world_cop_map_payload(coordinator, tl),
     }
 
 

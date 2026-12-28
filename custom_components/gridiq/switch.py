@@ -16,6 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
     CONF_DIVERTER_BOOST_ENTITY,
+    CONF_HP_FLOW_TARGET_BASELINE,
     DEFAULT_FLEX_AUTO_JOIN_OCTOPLUS,
     DEFAULT_FLEX_EVENT_NOTIFICATIONS,
     DEFAULT_HEALTH_ALERTS_ENABLED,
@@ -52,6 +53,7 @@ class GridIQSwitchDescription(SwitchEntityDescription):
     requires_health_alerts: bool = False
     requires_solar_dampening_write: bool = False
     requires_diverter: bool = False
+    requires_flow_target: bool = False
     trigger_billing: bool = False
     trigger_overnight: bool = False
     trigger_dispatch: bool = False
@@ -273,6 +275,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         default_on=False,
         requires_diverter=True,
     ),
+    GridIQSwitchDescription(
+        key="hp_curve_auto_sync",
+        name="Auto-Sync Heating Curve from Heat Pump",
+        icon="mdi:chart-bell-curve-cumulative",
+        control_key="hp_curve_auto_sync",
+        default_on=True,
+        requires_hp=True,
+        requires_flow_target=True,
+    ),
 )
 
 
@@ -294,6 +305,7 @@ def active_switch_descriptions(
         and (not desc.requires_health_alerts or coordinator.health_alerts_configured)
         and (not desc.requires_solar_dampening_write or coordinator.solar_forecast_capabilities.supports_external_dampening_write)
         and (not desc.requires_diverter or bool(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY)))
+        and (not desc.requires_flow_target or bool(coordinator.config.get(CONF_HP_FLOW_TARGET_BASELINE)))
     )
 
 

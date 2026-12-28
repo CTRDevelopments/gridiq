@@ -375,7 +375,8 @@
           "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)",
           "hp_operating_state": "Heat Pump Operating State / Mode Sensor (Optional \u2014 Live Heating / DHW / Defrost)",
           "diverter_status_entity": "Solar Diverter Text Status Sensor (Optional \u2014 Preserves Manual Boosts)",
-          "rediscover_heatpump": "Auto-detect heat pump & solar diverter entities on submit"
+          "rediscover_heatpump": "Auto-detect heat pump & solar diverter entities on submit",
+          "dhw_schedule_entity": "Hot Water Schedule / Timer Entity (Optional \u2014 HA Schedule or Controller Timer)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes \u2014 forecasts daily kWh & protects battery runway).",
@@ -409,7 +410,8 @@
           "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic.",
           "hp_operating_state": "Optional read-only operating mode sensor (e.g. Vaillant eBUSd Status01 pumpstate / SetMode hcmode, or Daikin/Mitsubishi/NIBE mode) so GridIQ detects live Hot Water (hwc/water), Heating, Cooling, and Defrost cycles accurately.",
           "diverter_status_entity": "Read-only status text sensor (e.g. sensor.myenergi_eddi_*_status showing Diverting / Boosting / Stopped). Lets Export Guard leave manual wall-unit boosts alone.",
-          "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated."
+          "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated.",
+          "dhw_schedule_entity": "Optional Home Assistant Schedule Helper (schedule.*) or controller hot water timer sensor so GridIQ simulates your exact hot water run time in advance. Vaillant eBUSd HwcTimer sensors are also queried automatically (read-only) if MQTT is active."
         }
       },
       "ev": {
@@ -849,7 +851,8 @@
           "hp_diag_compressor_hours": "Compressor Runtime Hours Sensor (Optional)",
           "hp_diag_compressor_starts": "Compressor Start Count Sensor (Optional)",
           "hp_operating_state": "Heat Pump Operating State / Mode Sensor (Optional \u2014 Live Heating / DHW / Defrost)",
-          "diverter_status_entity": "Solar Diverter Text Status Sensor (Optional \u2014 Preserves Manual Boosts)"
+          "diverter_status_entity": "Solar Diverter Text Status Sensor (Optional \u2014 Preserves Manual Boosts)",
+          "dhw_schedule_entity": "Hot Water Schedule / Timer Entity (Optional \u2014 HA Schedule or Controller Timer)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes \u2014 forecasts daily kWh & protects battery runway).",
@@ -883,7 +886,8 @@
           "hp_diag_compressor_starts": "Optional cumulative compressor start count diagnostic.",
           "hp_operating_state": "Optional read-only operating mode sensor (e.g. Vaillant eBUSd Status01 pumpstate / SetMode hcmode, or Daikin/Mitsubishi/NIBE mode) so GridIQ detects live Hot Water (hwc/water), Heating, Cooling, and Defrost cycles accurately.",
           "diverter_status_entity": "Read-only status text sensor (e.g. sensor.myenergi_eddi_*_status showing Diverting / Boosting / Stopped). Lets Export Guard leave manual wall-unit boosts alone.",
-          "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated."
+          "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated.",
+          "dhw_schedule_entity": "Optional Home Assistant Schedule Helper (schedule.*) or controller hot water timer sensor so GridIQ simulates your exact hot water run time in advance. Vaillant eBUSd HwcTimer sensors are also queried automatically (read-only) if MQTT is active."
         }
       },
       "ev": {

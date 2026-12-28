@@ -25,6 +25,9 @@ export function registerThermalCard(shared) {
       this._thermalLayoutMode = 'auto';
       this._kioskMode = false;
       this._kioskMulti = false;
+      this._copMapView = '3d';
+      this._copYaw = -36;
+      this._copPitch = 28;
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
       this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
@@ -497,7 +500,7 @@ export function registerThermalCard(shared) {
         keys = [
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule',
-          'hp_room_mod', 'hp_dhw_schedule', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
+          'hp_room_mod', 'hp_dhw_schedule', 'dhw_custom_start_hour', 'hp_curve_auto_sync', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
           'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
           'dhw_setpoint', 'dhw_volume',
@@ -1541,8 +1544,17 @@ export function registerThermalCard(shared) {
         `;
       };
 
+      const hasCurveAutoSync = Boolean(this._resolveEntityId('hp_curve_auto_sync'));
+      const curveAutoSyncOn = hasCurveAutoSync && this._isOn('hp_curve_auto_sync');
+      const tlCtrl = this._getThermalLearnerMeta();
+      const autoCurveVal = (tlCtrl && tlCtrl.curve_auto_sync && tlCtrl.curve_auto_sync.learned_curve != null)
+        ? Number(tlCtrl.curve_auto_sync.learned_curve)
+        : (this._attr('predicted_hp', 'curve_source', '') === 'auto_sync' ? Number(this._attr('predicted_hp', 'effective_heating_curve', NaN)) : NaN);
+      const autoCurveToggleHtml = hasCurveAutoSync
+        ? `<div class="toggle-card ${curveAutoSyncOn ? 'on-green' : ''}" data-toggle="hp_curve_auto_sync" data-tip="Reads your heat pump's live flow temperature target to infer its real weather curve automatically. Turn off to force your manual Heating Curve slider below."><div><div class="ctrl-title">Auto-Sync Heating Curve</div><div class="ctrl-sub">${curveAutoSyncOn ? (Number.isFinite(autoCurveVal) ? `Reading live curve (${autoCurveVal.toFixed(2)})` : 'Waiting for heating target reading') : 'Off — using manual slider'}</div></div><div class="switch ${curveAutoSyncOn ? 'checked' : ''}"></div></div>`
+        : '';
       const heatingBody = `
-        ${canControlMpc ? `<div class="ctrl-grid-3" style="margin-bottom:10px;"><div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">${caps.supports_flow_temp_control ? 'Smart Flow Control' : 'Smart Room Control'}</div><div class="ctrl-sub">${mpcOn ? 'Active (15m Loops)' : 'Native Auto'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div></div>` : ''}
+        ${(canControlMpc || hasCurveAutoSync) ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">${canControlMpc ? `<div class="toggle-card ${mpcOn ? 'on-purple' : ''}" data-toggle="mpc_master_switch"><div><div class="ctrl-title">${caps.supports_flow_temp_control ? 'Smart Flow Control' : 'Smart Room Control'}</div><div class="ctrl-sub">${mpcOn ? 'Active (15m Loops)' : 'Native Auto'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></div>` : ''}${autoCurveToggleHtml}</div>` : ''}
         <div class="sliders-grid-3">
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Off-Peak Target (Model)' : 'Off-Peak Pre-Heat Target'}</span><span class="slider-val amber" data-fmt="deg1">${tOffpeak.toFixed(1)}°C</span></div><input type="range" min="16.0" max="24.0" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Standard Day Temp (Model)' : 'Standard Day Target'}</span><span class="slider-val blue" data-fmt="deg1">${tDay.toFixed(1)}°C</span></div><input type="range" min="16.0" max="23.0" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
@@ -1553,10 +1565,23 @@ export function registerThermalCard(shared) {
         </div>
       `;
 
+      const dhwSimTime = String(this._attr('dhw_result', 'target_start_time', '') || '').slice(0, 5);
+      const dhwSimSrc = String(this._attr('dhw_result', 'dhw_time_source', '') || '');
+      const dhwEffCop = this._attr('dhw_result', 'effective_dhw_cop', null);
+      const dhwStratF = this._attr('dhw_result', 'dhw_strat_factor', null);
+      const dhwStratN = Number(this._attr('dhw_result', 'dhw_strat_samples', 0) || 0);
+      const dhwCustomHr = this._num('dhw_custom_start_hour', 4.5);
+      const dhwCustomHh = Math.floor(dhwCustomHr);
+      const dhwCustomMm = Math.round((dhwCustomHr - dhwCustomHh) * 60);
+      const dhwCustomFmt = `${String(dhwCustomHh).padStart(2, '0')}:${String(dhwCustomMm === 60 ? 0 : dhwCustomMm).padStart(2, '0')}`;
+      const dhwSimBannerHtml = (showDhwSizing && dhwSimTime)
+        ? `<div class="tcal-plain-box" style="margin-bottom:10px;"><strong>Simulating DHW @ ${this._escHtml(dhwSimTime)}</strong>${dhwSimSrc ? ` (${this._escHtml(dhwSimSrc)})` : ''}${dhwEffCop !== null ? ` · Est. COP <strong>${Number(dhwEffCop).toFixed(2)}</strong>` : ''}${dhwStratN > 0 && dhwStratF !== null ? ` · Tank Factor <strong>${Number(dhwStratF).toFixed(2)}×</strong> (${dhwStratN} runs)` : ''}</div>`
+        : '';
       const hasDivGuard = Boolean(this._resolveEntityId('diverter_export_guard'));
       const divGuardOn = hasDivGuard && this._isOn('diverter_export_guard');
       const divGuardReason = String(this._attr('dhw_result', 'diverter_export_guard_reason', '') || '');
       const dhwBody = `
+        ${dhwSimBannerHtml}
         ${(canControlDhw || hasDivGuard) ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">
           ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasDivGuard ? `<div class="toggle-card ${divGuardOn ? 'on-green' : ''}" data-toggle="diverter_export_guard" data-tip="Automatically switches your solar diverter (e.g. Eddi) to Stopped during paid export so 1.0 COP immersion does not undercut your higher-COP heat pump. Preserves manual wall-unit boosts when status sensor is mapped."><div><div class="ctrl-title">Diverter Export Guard</div><div class="ctrl-sub">${divGuardOn ? (divGuardReason ? this._escHtml(divGuardReason) : 'Stopping uncommanded immersion during export') : 'Off — diverter manages surplus locally'}</div></div><div class="switch ${divGuardOn ? 'checked' : ''}"></div></div>` : ''}
@@ -1564,6 +1589,7 @@ export function registerThermalCard(shared) {
         <div class="sliders-grid-3">
           ${this._st('hp_dhw_schedule') ? `<div class="ctrl-box" data-tip="Choose Auto (Optimizer) for cheapest-cost scheduling, match your autonomous heat pump timer, or select None / Separate if hot water is heated independently."><label class="ctrl-label">DHW Schedule Mode</label><select class="ctrl-select" data-select="hp_dhw_schedule">${dhwSchedOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === dhwSched ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">DHW Target Setpoint</span><span class="slider-val red" data-fmt="deg0">${dhwSet.toFixed(0)}°C</span></div><input type="range" min="40" max="65" step="1" value="${dhwSet}" data-slider="dhw_setpoint" /></div>` : ''}
+          ${(dhwSched === 'Custom Time' && this._resolveEntityId('dhw_custom_start_hour')) ? `<div class="ctrl-box" data-tip="Pick the exact time of day GridIQ simulates your hot water cycle."><div class="slider-top"><span class="ctrl-label">Simulated DHW Start Time</span><span class="slider-val blue" data-fmt="hhmm">${dhwCustomFmt}</span></div><input type="range" min="0" max="23.5" step="0.5" value="${dhwCustomHr}" data-slider="dhw_custom_start_hour" /></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="vol">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
           ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
@@ -1598,6 +1624,125 @@ export function registerThermalCard(shared) {
 
         ${this._renderAdapterLogDrawer('thermal')}
       `;
+    }
+
+    _copColor(val, minV, maxV) {
+      const t = Math.max(0, Math.min(1, (val - minV) / Math.max(0.1, maxV - minV)));
+      if (t < 0.5) {
+        const u = t * 2;
+        const r = Math.round(245 + (56 - 245) * u);
+        const g = Math.round(158 + (189 - 158) * u);
+        const b = Math.round(11 + (248 - 11) * u);
+        return `rgb(${r},${g},${b})`;
+      }
+      const u = (t - 0.5) * 2;
+      const r = Math.round(56 + (34 - 56) * u);
+      const g = Math.round(189 + (197 - 189) * u);
+      const b = Math.round(248 + (94 - 248) * u);
+      return `rgb(${r},${g},${b})`;
+    }
+
+    _buildCopSurface3DSvg(copMap, innerOnly = false) {
+      const oats = copMap.oat_bins || [-5, 0, 5, 10, 15];
+      const flows = copMap.flow_bins || [25, 30, 35, 40, 45, 50, 55];
+      const grid = copMap.effective_grid || [];
+      const dsGrid = copMap.datasheet_grid || [];
+      const cntGrid = copMap.measured_counts || [];
+      if (!grid.length || !grid[0] || !grid[0].length) return '';
+
+      const W = 580;
+      const H = 270;
+      const yaw = (this._copYaw || -36) * Math.PI / 180;
+      const pitch = (this._copPitch || 28) * Math.PI / 180;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+
+      let minV = 1.5, maxV = 5.5;
+      grid.forEach((row) => row.forEach((v) => { if (v < minV) minV = v; if (v > maxV) maxV = v; }));
+      maxV = Math.max(maxV, minV + 1.0);
+
+      const nR = oats.length;
+      const nC = flows.length;
+      const project = (r, c, zVal) => {
+        const nx = (c / Math.max(1, nC - 1) - 0.5) * 2.15;
+        const ny = (r / Math.max(1, nR - 1) - 0.5) * 1.65;
+        const nz = ((zVal - minV) / (maxV - minV) - 0.35) * 1.15;
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const y2 = y1 * cosP - nz * sinP;
+        const z2 = y1 * sinP + nz * cosP;
+        const sc = 152 / (3.4 + z2 * 0.45);
+        return { x: W * 0.52 + x1 * sc * 3.1, y: H * 0.57 + y2 * sc * 2.65, depth: z2 };
+      };
+
+      const quads = [];
+      for (let r = 0; r < nR - 1; r++) {
+        for (let c = 0; c < nC - 1; c++) {
+          const v00 = grid[r][c], v01 = grid[r][c + 1], v11 = grid[r + 1][c + 1], v10 = grid[r + 1][c];
+          const p00 = project(r, c, v00), p01 = project(r, c + 1, v01), p11 = project(r + 1, c + 1, v11), p10 = project(r + 1, c, v10);
+          const avgV = (v00 + v01 + v11 + v10) / 4;
+          const cnt = ((cntGrid[r] && cntGrid[r][c]) || 0) + ((cntGrid[r + 1] && cntGrid[r + 1][c + 1]) || 0);
+          const col = this._copColor(avgV, minV, maxV);
+          const d = (p00.depth + p01.depth + p11.depth + p10.depth) / 4;
+          const tip = `Outdoor ${oats[r]}..${oats[r + 1]}°C · Flow ${flows[c]}..${flows[c + 1]}°C · Effective COP ${avgV.toFixed(2)}${cnt > 0 ? ` (${cnt} live samples)` : ' (trimmed profile)'}`;
+          quads.push({
+            d,
+            svg: `<polygon points="${p00.x.toFixed(1)},${p00.y.toFixed(1)} ${p01.x.toFixed(1)},${p01.y.toFixed(1)} ${p11.x.toFixed(1)},${p11.y.toFixed(1)} ${p10.x.toFixed(1)},${p10.y.toFixed(1)}" fill="${col}" fill-opacity="${cnt > 0 ? '0.88' : '0.62'}" stroke="rgba(15,23,42,0.55)" stroke-width="0.9"><title>${this._escHtml(tip)}</title></polygon>`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.d - a.d);
+
+      let dsWire = '';
+      if (dsGrid.length === nR) {
+        const edgePts = [];
+        for (let c = 0; c < nC; c++) edgePts.push(project(nR - 1, c, dsGrid[nR - 1][c]));
+        dsWire = `<polyline points="${edgePts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}" fill="none" stroke="#f8fafc" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.65"/>`;
+      }
+
+      const labels = [];
+      for (let c = 0; c < nC; c += 2) {
+        const p = project(nR - 1, c, minV - 0.15);
+        labels.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + 13).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="middle">${flows[c]}°C</text>`);
+      }
+      for (let r = 0; r < nR; r += 2) {
+        const p = project(r, 0, minV - 0.15);
+        labels.push(`<text x="${(p.x - 16).toFixed(1)}" y="${(p.y + 3).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">${oats[r]}°C</text>`);
+      }
+
+      const inner = `
+        <rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="rgba(15,23,42,0.28)"/>
+        ${quads.map((q) => q.svg).join('')}
+        ${dsWire}
+        ${labels.join('')}
+        <text x="12" y="18" fill="var(--giq-text-mid)" font-size="10" font-weight="700">Drag to rotate · Outdoor Temp (°C) × Flow Temp (°C) → Effective COP (${minV.toFixed(1)}–${maxV.toFixed(1)})</text>
+        <text x="${W - 12}" y="${H - 10}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">Dashed line = EN 14511 datasheet · Brighter cells = live measured</text>
+      `;
+      if (innerOnly) return inner;
+      return `<svg class="tcal-cop-svg" data-cop-3d-svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;cursor:grab;user-select:none;touch-action:none;">${inner}</svg>`;
+    }
+
+    _buildCopHeatmap2D(copMap) {
+      const oats = copMap.oat_bins || [-5, 0, 5, 10, 15];
+      const flows = copMap.flow_bins || [25, 30, 35, 40, 45, 50, 55];
+      const grid = copMap.effective_grid || [];
+      const dsGrid = copMap.datasheet_grid || [];
+      const cntGrid = copMap.measured_counts || [];
+      let minV = 1.5, maxV = 5.5;
+      grid.forEach((row) => row.forEach((v) => { if (v < minV) minV = v; if (v > maxV) maxV = v; }));
+      const hdr = `<tr><th>OAT \\ Flow</th>${flows.map((f) => `<th>${f}°C</th>`).join('')}</tr>`;
+      const rows = oats.map((o, r) => {
+        const tds = flows.map((f, c) => {
+          const val = Number((grid[r] && grid[r][c]) || 0);
+          const ds = Number((dsGrid[r] && dsGrid[r][c]) || val);
+          const cnt = Number((cntGrid[r] && cntGrid[r][c]) || 0);
+          const bg = this._copColor(val, minV, maxV);
+          const tip = `Outdoor ${o}°C, Flow ${f}°C: Effective COP ${val.toFixed(2)} (Datasheet ${ds.toFixed(2)}, ${cnt} live samples)`;
+          return `<td title="${this._escHtml(tip)}" style="background:${bg};color:#0b1017;font-weight:800;opacity:${cnt > 0 ? '0.95' : '0.68'};">${val.toFixed(1)}${cnt > 0 ? '*' : ''}</td>`;
+        }).join('');
+        return `<tr><th>${o}°C</th>${tds}</tr>`;
+      }).join('');
+      return `<div class="table-wrap"><table class="tcal-cop-tbl">${hdr}${rows}</table></div><div class="cal-sub" style="margin-top:6px;">Cells marked <strong>*</strong> contain live measured space-heating samples; other bins scale smoothly using your global Real-World Space COP Trim (${Number(copMap.trim_factor || 1).toFixed(2)}×).</div>`;
     }
 
     _renderCalibrationTab() {
@@ -1766,6 +1911,7 @@ export function registerThermalCard(shared) {
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
               ${insul ? `<span class="status-pill pill-cyan">Grade ${this._escHtml(insul.grade)} · ${Number(insul.w_per_m2_k || 0).toFixed(2)} W/m²·K</span>` : ''}
+              ${(tl.dhw_learning && Number(tl.dhw_learning.strat_samples || 0) > 0) ? `<span class="status-pill pill-amber" data-tip="Learned effective heated cylinder fraction from completed hot water cycles (${Number(tl.dhw_learning.strat_samples)} runs) — corrects tank stratification automatically.">DHW Tank Factor ${Number(tl.dhw_learning.strat_factor || 1).toFixed(2)}×</span>` : ''}
               <span class="status-pill ${tl.enabled === false ? 'pill-amber' : 'pill-green'}">${Number(tl.confidence_pct || 0)}% Confidence · ${Number(tl.total_samples || 0)} samples</span>
             </div>
           </div>
@@ -1920,6 +2066,20 @@ export function registerThermalCard(shared) {
       return `
         <div class="tcal-stack">
           ${learnerDashboardHtml}
+          ${(tl.cop_map && tl.cop_map.available) ? wrapCalAcc(
+            'copmap',
+            'Real-World Space COP Map (3D / 2D)',
+            `Trim ${Number(tl.cop_map.trim_factor || 1).toFixed(2)}× (${Number(tl.cop_map.trim_pct || 0) >= 0 ? '+' : ''}${Number(tl.cop_map.trim_pct || 0).toFixed(1)}% · ${Number(tl.cop_map.samples || 0)} samples)`,
+            `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div class="cal-sub" style="margin:0;">Compares your real-world space heating efficiency against your heat pump's EN 14511 datasheet across outdoor and flow temperatures.</div>
+              <div class="seg-group tvis-sub-seg">
+                <button type="button" class="seg-btn ${this._copMapView === '3d' ? 'active' : ''}" data-cop-view="3d">3D Surface</button>
+                <button type="button" class="seg-btn ${this._copMapView === '2d' ? 'active' : ''}" data-cop-view="2d">2D Heatmap</button>
+              </div>
+            </div>
+            ${this._copMapView === '3d' ? this._buildCopSurface3DSvg(tl.cop_map) : this._buildCopHeatmap2D(tl.cop_map)}`,
+            Number(tl.cop_map.samples || 0) >= 3 ? 'ok' : ''
+          ) : ''}
           ${wrapCalAcc('physics', 'Sensor Coverage &amp; Baseline Physics', `${Number(fidelity.active_count)}/${Number(fidelity.total_count)} core · ${Number(fidelity.extended_count || 0)}/${Number(fidelity.extended_total || 6)} extended · Design ${designHtc.toFixed(0)} W/°C`, physicsBody, fidelity.active_count >= 5 ? 'ok' : '')}
           ${wrapCalAcc('solar', 'Solar Gain Calibration &amp; History', `${solarGain.toFixed(0)} W/kW · ${solarCalArmed ? 'Armed' : 'Idle'} · ${solarRuns.length} runs`, solarBody, solarCalArmed ? 'ok' : '')}
           ${wrapCalAcc('tests', 'Active Commissioning Tests &amp; Decay History', `${caps.is_advisory_only ? 'Shadow Mode · ' : ''}${tauRuns.length} decay runs`, testsBody)}
@@ -1933,7 +2093,10 @@ export function registerThermalCard(shared) {
         .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); font-size:12px; color:var(--giq-text-mid); }
         .tvis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .tvis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:-4px 0 10px; flex-wrap:wrap; }
+        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:0 0 10px; flex-wrap:wrap; }
+        .tcal-cop-tbl { width:100%; border-collapse:separate; border-spacing:3px; font-size:11px; text-align:center; }
+        .tcal-cop-tbl th { padding:5px 6px; color:var(--giq-text-mid); font-weight:700; font-size:10.5px; }
+        .tcal-cop-tbl td { padding:6px 5px; border-radius:6px; font-variant-numeric:tabular-nums; }
         .tvis-subbar-left, .tvis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
         .tvis-subbar .status-pill { padding:4px 11px; border-radius:999px; font-size:11.5px; font-weight:700; }
         .tvis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }
@@ -2066,6 +2229,8 @@ export function registerThermalCard(shared) {
           justify-content: space-between;
           gap: 8px;
           flex-wrap: nowrap;
+          min-height: 34px;
+          margin-bottom: 8px;
         }
         .brand {
           display: flex;
@@ -2358,6 +2523,34 @@ export function registerThermalCard(shared) {
         this._calAccOpen = { ...(this._calAccOpen || {}), [k]: !(this._calAccOpen && this._calAccOpen[k]) };
         this._render();
       }));
+      bodyEl.querySelectorAll('[data-cop-view]').forEach((btn) => btn.addEventListener('click', () => {
+        const v = btn.dataset.copView;
+        if (!v || v === this._copMapView) return;
+        this._copMapView = v;
+        this._render();
+      }));
+      const copSvg = bodyEl.querySelector('[data-cop-3d-svg]');
+      if (copSvg) {
+        let dragging = false, sx = 0, sy = 0, startYaw = this._copYaw, startPitch = this._copPitch;
+        copSvg.addEventListener('pointerdown', (e) => {
+          dragging = true; sx = e.clientX; sy = e.clientY;
+          startYaw = this._copYaw; startPitch = this._copPitch;
+          try { copSvg.setPointerCapture(e.pointerId); } catch (_) {}
+          copSvg.style.cursor = 'grabbing';
+        });
+        copSvg.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          this._copYaw = Math.max(-75, Math.min(75, startYaw + (e.clientX - sx) * 0.45));
+          this._copPitch = Math.max(10, Math.min(62, startPitch + (e.clientY - sy) * 0.35));
+          const tlCur = this._getThermalLearnerMeta();
+          if (tlCur && tlCur.cop_map && tlCur.cop_map.available) {
+            copSvg.innerHTML = this._buildCopSurface3DSvg(tlCur.cop_map, true);
+          }
+        });
+        const endDrag = () => { dragging = false; copSvg.style.cursor = 'grab'; };
+        copSvg.addEventListener('pointerup', endDrag);
+        copSvg.addEventListener('pointercancel', endDrag);
+      }
       bodyEl.querySelectorAll('[data-ctrl-acc]').forEach((btn) => btn.addEventListener('click', () => {
         const k = btn.dataset.ctrlAcc;
         if (!k) return;

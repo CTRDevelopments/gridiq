@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.60"
+VERSION = "0.8.0-beta.61"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -429,6 +429,8 @@ CONF_HEAT_PUMP_POWER = "heat_pump_power"
 CONF_HP_THERMAL_POWER = "hp_thermal_power"
 CONF_HP_FLOW_TEMP = "hp_flow_temp"
 CONF_DHW_CYLINDER_TEMP = "dhw_cylinder_temp"
+CONF_DHW_SCHEDULE_ENTITY = "dhw_schedule_entity"
+DEFAULT_DHW_CUSTOM_START_HOUR = 4.5
 CONF_EBUSD_PREFIX = "ebusd_prefix"
 CONF_EBUSD_OPERATING_MODE_ENTITY = "ebusd_operating_mode_entity"
 CONF_EBUSD_ROOM_SETPOINT_ENTITY = "ebusd_room_setpoint_entity"

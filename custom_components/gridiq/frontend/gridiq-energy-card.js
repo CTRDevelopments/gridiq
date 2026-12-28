@@ -2894,6 +2894,13 @@ export function registerEnergyCard(shared) {
     _visualHomeStyles() {
       return `
         /* 3D Isometric Visual Home View (v0.8.0-beta.37) */
+        .card > .header {
+          align-items: flex-start;
+          margin-bottom: 10px;
+        }
+        .card > .header > .brand {
+          min-height: 34px;
+        }
         .gvis-header-right {
           display: flex;
           align-items: center;

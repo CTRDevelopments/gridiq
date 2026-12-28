@@ -186,6 +186,9 @@ export const GRIDIQ_DEFAULTS = {
     diverter_export_guard: '',
     diverter_status_entity: '',
     hp_operating_state: '',
+    dhw_schedule_entity: '',
+    dhw_custom_start_hour: '',
+    hp_curve_auto_sync: '',
   },
   rooms: [],
 };
@@ -217,6 +220,8 @@ const ENTITY_FALLBACK_SUFFIXES = {
   battery_min_soc: ['select.', ['_battery_minimum_reserve_soc']],
   diverter_boost_target: ['select.', ['_solar_diverter_boost_target']],
   diverter_export_guard: ['switch.', ['_solar_diverter_export_guard']],
+  dhw_custom_start_hour: ['number.', ['_dhw_custom_start_time']],
+  hp_curve_auto_sync: ['switch.', ['_auto_sync_heating_curve_from_heat_pump']],
   max_export_rate: ['number.', ['_max_battery_export_rate']],
   high_soc_dwell_penalty: ['number.', ['_high_soc_dwell_penalty']],
   smart_load_forecaster: ['switch.', ['_smart_load_forecaster']],

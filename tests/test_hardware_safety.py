@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.60"
+    assert manifest["version"] == VERSION == "0.8.0-beta.61"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.60"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.61"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.60"
+    assert report.bundle_version == "0.8.0-beta.61"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.60"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.61"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.60"
+    assert wrapped_report.bundle_version == "0.8.0-beta.61"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.60"
+    assert sample_report.bundle_version == "0.8.0-beta.61"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -13563,7 +13563,8 @@ def test_beta44_storage_dt_util_default_now_monetary_state_class_and_dispatcher_
             f"{desc.key} uses illegal MONETARY state_class={desc.state_class!r}"
         )
     v30 = next(d for d in SENSORS if d.key == "verified_30d_savings")
-    assert v30.state_class is None
+    assert v30.device_class is None
+    assert v30.state_class == SensorStateClass.MEASUREMENT
 
     # 3. dispatcher.py binds CONF_FREE_ENERGY_CALENDAR (used in Tier 1.5 smart_loads check)
     assert getattr(disp_mod, "CONF_FREE_ENERGY_CALENDAR", None) == CONF_FREE_ENERGY_CALENDAR
@@ -16895,3 +16896,190 @@ def test_beta60_unified_thermal_autodetect_multi_kiosk_layout_and_plain_english_
         dtxt = (root_dir / rel).read_text(encoding="utf-8")
         for tok in must_have:
             assert tok in dtxt, f"Missing {tok!r} in {rel}"
+
+
+# =============================================================================
+# BETA.61: DHW STRATIFICATION & SCHEDULE, CURVE AUTO-SYNC, 3D COP MAP, HP HEALTH ALERTS & HEADER ALIGNMENT
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta61_dhw_stratification_curve_autosync_cop_map_hp_alerts_and_strict_gating(
+    fake_hass: Any,
+) -> None:
+    """Verify DHW stratification learner, live DHW COP, 3 timing modes + built-in read-only eBUSd /get, Weather-Curve Auto-Sync, 3D COP Map, HP health alerts & strict sensor gating."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
+    from custom_components.gridiq.const import (
+        CONF_DHW_CYLINDER_TEMP,
+        CONF_ENABLE_HEALTH_ALERTS,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEAT_PUMP_POWER,
+        CONF_HP_DIAG_COMPRESSOR_STARTS,
+        CONF_HP_DIAG_WATER_PRESSURE,
+        CONF_HP_FLOW_RATE,
+        CONF_HP_FLOW_TARGET_BASELINE,
+        CONF_HP_FLOW_TEMP,
+        CONF_HP_RETURN_TEMP,
+        CONF_HP_THERMAL_POWER,
+        CONF_INDOOR_TEMP,
+        CONF_OUTDOOR_TEMP,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_run_dhw_optimizer
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.health_alerts import _check_heatpump_health_alerts
+    from custom_components.gridiq.engines.thermal_learner import (
+        get_thermal_learner_payload,
+        update_passive_thermal_learner,
+    )
+    from custom_components.gridiq.sensor import SENSORS, GridIQSensor
+    from custom_components.gridiq.switch import active_switch_descriptions
+
+    # 1. verified_30d_savings keeps dynamic currency without MONETARY device_class and uses MEASUREMENT
+    v30_desc = next(d for d in SENSORS if d.key == "verified_30d_savings")
+    assert v30_desc.device_class is None
+    assert v30_desc.state_class == "measurement" or str(v30_desc.state_class).endswith("MEASUREMENT")
+    c_basic = _make_coordinator(fake_hass, {CONF_ENABLE_HEAT_PUMP: True})
+    s_obj = GridIQSensor(c_basic, v30_desc)
+    assert s_obj._attr_native_unit_of_measurement == c_basic.currency_code
+
+    # 2. Strict sensor gating: without extended sensors, hp_curve_auto_sync is NOT created, cop_map.available is False, and HP health alerts return []
+    sw_basic = {d.key for d in active_switch_descriptions(c_basic)}
+    assert "hp_curve_auto_sync" not in sw_basic
+    tl_basic = get_thermal_learner_payload(c_basic)
+    assert tl_basic["cop_map"]["available"] is False
+    assert tl_basic["curve_auto_sync"]["available"] is False
+    assert _check_heatpump_health_alerts(c_basic, {}, _dt.datetime(2026, 12, 28, 12, 0)) == []
+
+    # 3. Full extended sensor setup: DHW stratification learner, Weather-Curve Auto-Sync, Real-World Space COP Trim & 3D Map
+    fake_hass.services.async_register("mqtt", "publish", lambda call: None)
+    fake_hass.states.set("sensor.ebusd_basv_hc1_actual_flow_temp_desired", "32.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.hp_elec", "1.2", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.hp_therm", "4.8", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.hp_flow", "33.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.hp_ret", "29.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.hp_fr", "950", {"unit_of_measurement": "l/h"})
+    fake_hass.states.set("sensor.indoor", "21.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.outdoor", "5.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.cyl", "30.0", {"unit_of_measurement": "°C"})
+    fake_hass.states.set("sensor.hp_bar", "0.65", {"unit_of_measurement": "bar"})
+    fake_hass.states.set("sensor.hp_starts", "100")
+
+    c_ext = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_HEALTH_ALERTS: True,
+            CONF_HEAT_PUMP_POWER: "sensor.hp_elec",
+            CONF_HP_THERMAL_POWER: "sensor.hp_therm",
+            CONF_HP_FLOW_TEMP: "sensor.hp_flow",
+            CONF_HP_RETURN_TEMP: "sensor.hp_ret",
+            CONF_HP_FLOW_RATE: "sensor.hp_fr",
+            CONF_HP_FLOW_TARGET_BASELINE: "sensor.ebusd_basv_hc1_actual_flow_temp_desired",
+            CONF_INDOOR_TEMP: "sensor.indoor",
+            CONF_OUTDOOR_TEMP: "sensor.outdoor",
+            CONF_DHW_CYLINDER_TEMP: "sensor.cyl",
+            CONF_HP_DIAG_WATER_PRESSURE: "sensor.hp_bar",
+            CONF_HP_DIAG_COMPRESSOR_STARTS: "sensor.hp_starts",
+        },
+    )
+    c_ext.controls["dhw_volume"] = 300.0
+    c_ext.controls["dhw_setpoint"] = 50.0
+    sw_ext = {d.key for d in active_switch_descriptions(c_ext)}
+    assert "hp_curve_auto_sync" in sw_ext
+
+    prof = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+    t0 = _dt.datetime(2026, 12, 28, 4, 30)
+    update_passive_thermal_learner(
+        c_ext,
+        HeatPumpTelemetry(
+            elec_power_kw=1.3, thermal_output_kw=4.0, live_cop=3.08,
+            indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=50.0, return_temp_c=45.0,
+            dhw_temp_c=30.0, operating_mode=HeatPumpOperatingMode.DHW,
+        ),
+        profile=prof,
+        now=t0,
+    )
+    update_passive_thermal_learner(
+        c_ext,
+        HeatPumpTelemetry(
+            elec_power_kw=1.3, thermal_output_kw=8.0, live_cop=6.15,
+            indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=52.0, return_temp_c=47.0,
+            dhw_temp_c=50.0, operating_mode=HeatPumpOperatingMode.DHW,
+        ),
+        profile=prof,
+        now=t0 + _dt.timedelta(minutes=30),
+    )
+    update_passive_thermal_learner(
+        c_ext,
+        HeatPumpTelemetry(
+            elec_power_kw=0.02, thermal_output_kw=0.0,
+            indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=30.0, return_temp_c=29.0,
+            dhw_temp_c=50.0, operating_mode=HeatPumpOperatingMode.STANDBY,
+            controller_flow_target_c=32.0, compressor_speed_rps=0.0,
+        ),
+        profile=prof,
+        now=t0 + _dt.timedelta(minutes=35),
+    )
+    for step_m in (60, 75, 90, 105):
+        update_passive_thermal_learner(
+            c_ext,
+            HeatPumpTelemetry(
+                elec_power_kw=1.0, thermal_output_kw=4.8, live_cop=4.80,
+                indoor_temp_c=21.0, outdoor_temp_c=5.0, flow_temp_c=33.0, return_temp_c=29.0,
+                flow_rate_l_h=950.0, operating_mode=HeatPumpOperatingMode.HEATING,
+                controller_flow_target_c=32.0, compressor_speed_rps=35.0, compressor_util_pct=35.0,
+            ),
+            profile=prof,
+            now=t0 + _dt.timedelta(minutes=step_m),
+        )
+
+    tl_ext = get_thermal_learner_payload(c_ext, now=t0 + _dt.timedelta(minutes=110))
+    assert tl_ext["dhw_learning"]["strat_samples"] == 1
+    assert 0.45 <= tl_ext["dhw_learning"]["strat_factor"] <= 0.70
+    assert tl_ext["dhw_learning"]["learned_start_hour"] == 4.5
+    assert tl_ext["curve_auto_sync"]["available"] is True
+    assert tl_ext["curve_auto_sync"]["learned_curve"] is not None
+    assert tl_ext["cop_map"]["available"] is True
+    assert tl_ext["cop_map"]["samples"] >= 3
+    assert len(tl_ext["cop_map"]["effective_grid"]) == 5
+
+    # 4. DHW Optimizer: built-in read-only eBUSd /get refresh (ONLY /get, never /set), Learned Pattern & Custom Time
+    c_ext.controls["hp_dhw_schedule"] = "Learned (Controller Pattern)"
+    await async_run_dhw_optimizer(c_ext)
+    d_attrs = c_ext.data["dhw_result_attrs"]
+    assert d_attrs["target_start_time"] == "04:30:00"
+    assert d_attrs["dhw_strat_factor"] < 0.75
+    mqtt_publishes = [data for dom, svc, data in fake_hass.services.calls if dom == "mqtt" and svc == "publish"]
+    assert any(p["topic"].endswith("/get") and "HwcTimer_" in p["topic"] for p in mqtt_publishes)
+    assert not any("/set" in p["topic"] for p in mqtt_publishes)
+
+    c_ext.controls["hp_dhw_schedule"] = "Custom Time"
+    c_ext.controls["dhw_custom_start_hour"] = 14.5
+    await async_run_dhw_optimizer(c_ext)
+    assert c_ext.data["dhw_result_attrs"]["target_start_time"] == "14:30:00"
+
+    day_today = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")[_dt.datetime.now().weekday()]
+    fake_hass.states.set(f"sensor.ebusd_basv_hwctimer_{day_today}", "13:30;14:30;-;-")
+    c_ext.controls["hp_dhw_schedule"] = "Controller / HA Schedule"
+    await async_run_dhw_optimizer(c_ext)
+    assert c_ext.data["dhw_result_attrs"]["target_start_time"] == "13:30:00"
+    assert c_ext.data["dhw_result_attrs"]["controller_schedule_detected"] is True
+
+    # 5. Heat Pump Health Alerts: low water pressure sustained >= 15 min triggers alert
+    alert_st: dict[str, Any] = {}
+    t_al = _dt.datetime(2026, 12, 28, 12, 0)
+    assert _check_heatpump_health_alerts(c_ext, alert_st, t_al) == []
+    faults_16m = _check_heatpump_health_alerts(c_ext, alert_st, t_al + _dt.timedelta(minutes=16))
+    assert any(f["episode_id"] == "hp_water_pressure" for f in faults_16m)
+
+    # 6. Frontend header alignment & 3D COP map tokens
+    front_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "frontend"
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert ".card > .header {" in ge_txt and "align-items: flex-start;" in ge_txt
+    assert "min-height: 34px;" in gt_txt and "margin-bottom: 8px;" in gt_txt
+    assert "min-height: 34px;" in ev_txt and "margin-bottom: 8px;" in ev_txt
+    assert "_buildCopSurface3DSvg" in gt_txt and "Real-World Space COP Map (3D / 2D)" in gt_txt
+    assert "Auto-Sync Heating Curve" in gt_txt and "Simulated DHW Start Time" in gt_txt
