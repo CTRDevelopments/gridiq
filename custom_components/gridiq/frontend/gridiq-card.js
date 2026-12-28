@@ -128,6 +128,7 @@ window.customIcons.gridiq = {
       ['gridiq-thermal-card.js', 'registerThermalCard'],
       ['gridiq-ev-card.js', 'registerEvCard'],
       ['gridiq-kiosk-card.js', 'registerKioskCards'],
+      ['gridiq-strategies.js', 'registerGridIQStrategies'],
     ];
     const results = await Promise.allSettled(modules.map(([f]) => loadModule(f)));
     results.forEach((res, idx) => {

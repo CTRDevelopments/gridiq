@@ -155,7 +155,13 @@ Every section can be revisited at any time via **Settings → Devices & Services
 
 ## 3. Adding the Lovelace Dashboard Cards
 
-GridIQ automatically registers its three custom cards—no manual Lovelace resource entry is required. Add a Manual card to any dashboard:
+### One-Click GridIQ Dashboard & Community Sections
+On **Home Assistant `2026.5+`**, open **Settings → Dashboards → Add dashboard → Community dashboards** and select **GridIQ Energy** (pre-filled with the **`gridiq:logo`** icon and a built-in checkbox editor to toggle optional **Heat Pump**, **EV Charging**, **Wall Tablet (Kiosk)**, and **At a Glance** tabs). GridIQ adapts the generated tabs automatically to your enabled hardware modules.
+
+On **Home Assistant `2026.11+`**, you can also add compact **GridIQ** blocks inside any **Sections** view under **Create section → Automatic section → Community sections**: **GridIQ Energy Summary**, **GridIQ Heat Pump & Advisor**, and **GridIQ EV & Smart Slots** (each with live previews and a simple heading/toggle editor, using only built-in Home Assistant tiles).
+
+### Standalone Custom Cards
+GridIQ also keeps all eleven auto-registered custom cards in **+ Add Card**—no manual Lovelace resource entry is required. Add a Manual card to any dashboard:
 
 ```yaml
 type: custom:gridiq-card
@@ -200,7 +206,7 @@ The **Live** tab opens to the **Visual (3D Isometric Home View)** by default, wi
 - **Visual Mode (Default — 4 Bundled 3D WebP Layers):**
   - Renders your home from 4 lightweight bundled WebP assets (`home-base.webp`, `home-solar.webp`, `home-ev.webp`, `home-hp.webp`, served from `/gridiq/assets/` with synchronized cache-busting) so disabled **Solar PV**, **EV + 3D Wallbox**, and **Heat Pump** hardware disappear cleanly with no black cutouts or cropped borders.
   - **Live Animations & Readings:** Animated flow conduits scale speed and direction with live kW; the **3D wall battery** shows live SoC plus a white **48h DP Plan Target** tick; the **EV Wallbox LED** reflects charging, PhaseAssist throttling, or waiting/interlock state; the **Heat Pump fan** spins at power-scaled RPM (pausing cleanly when idle); **Off-Grid Idle Mode** opens a purple grid breaker (`ISLANDED · 0 W`); and **PhaseAssist** highlights the inverter with a pulsing amber shield ring.
-  - **Zero-Scroll Wide & Wall-Tablet Layouts (`fit_viewport` & `kiosk_mode`):** In **`Boxed`** mode on wide cards (`≥ 720 px`), proportional side columns (`clamp(228px, 21%, 320px)`) tuck **Smart Loads** (left) and **Heat Pump** (right) beside a zoomed, tightly framed 3D house (transforming the 4 WebP layers and SVG conduits together with zero drift). **`fit_viewport: auto`** measures remaining viewport height on Panel/top-of-page views so the whole dashboard fits in a single glance without scrolling. On wall tablets (e.g., **Fully Kiosk Browser**), setting **`kiosk_mode: true`** hides the card header/tabs, enforces viewport-fit, and disables tap-through navigation so passers-by cannot accidentally open Controls or trigger overrides. On HA columns and mobile (`< 720 px`), **`Auto`** switches to compact **On-Hardware** perimeter pills (with **Smart Loads** in the top-left corner), or merges all active boxes into a unified zero-gap 2-column grid if **Boxed** is chosen.
+  - **Zero-Scroll Wide & Wall-Tablet Layouts (`fit_viewport` & `kiosk_mode`):** In **`Boxed`** mode on wide cards (`≥ 860 px`), proportional side columns (`clamp(228px, 21%, 320px)`) tuck **Smart Loads** (left) and **Heat Pump** (right) beside a zoomed, tightly framed 3D house (transforming the 4 WebP layers and SVG conduits together with zero drift). **`fit_viewport: auto`** measures remaining viewport height on Panel/top-of-page views so the whole dashboard fits in a single glance without scrolling. On wall tablets (e.g., **Fully Kiosk Browser**), setting **`kiosk_mode: true`** hides the card header/tabs, enforces viewport-fit, and disables tap-through navigation so passers-by cannot accidentally open Controls or trigger overrides. On tablets and unfolded foldables (`640–859 px`), **`Auto`** stays in **Boxed** mode (2-column grid beneath the house, stage capped to `min(360px, 42dvh)` so boxes clear bottom taskbars). On narrow phones (`< 640 px`), **`Auto`** switches to compact **On-Hardware** perimeter pills (with **Smart Loads** in the top-left corner), or merges all active boxes into a unified zero-gap 2-column grid if **Boxed** is chosen.
   - **Forecast Pace, Active Events & Tap-Through:** Shows inline Solar vs. Solcast-to-now deltas, `Load Pace` multiplier vs. your learned baseline, the white **Plan Target** marker, auto-hiding **Shadow Mode / Timed Override / Grid Flexibility (Octoplus & Axle)** banners (including the shrinkable **Opt-In Available** banner for manual Power Up / Happy Hour selection — see **Section 6**), the one-line **Latest Decision** peek bar (suppressing idle startup `EV: Disconnected` entries), and direct tap-through navigation to **Solar**, **Agenda**, **Rates**, and **Controls**.
 - **Classic Mode (Original Cockpit):** Preserves the existing hero battery SoC gauge, dynamic reserve floor & simulated plan markers, performance shimmer tiles, net ledger KPI, and two-step inline **System Control Mode** buttons (**Auto**, **Charge**, **Export**, **Stop**).
 
@@ -700,5 +706,7 @@ On **GridIQ Thermal → Prediction**, GridIQ compares four 48-hour space-heating
 * **Heat-Pump-Only Setups Without a Tariff:** You can skip tariff setup during initial configuration. Standard 48-hour kWh forecasting, weather compensation, and thermal learning keep running normally; the strategy comparison table stays dimmed behind a **Configure Tariff** prompt until you add your electricity tariff in GridIQ settings.
 
 ![GridIQ Coupled Thermal Strategy Advisor & 48-Hour Comparison](images/coupled-thermal-advisor.png)
+
+![GridIQ Coupled Strategy Advisor Controls](images/coupled-thermal-controls.png)
 
 [↑ Back to contents](#contents)

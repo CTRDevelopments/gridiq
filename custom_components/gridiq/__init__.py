@@ -328,6 +328,10 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "dhw_auto_schedule": "dhw_auto_schedule",
     "solar_calibration_armed": "solar_cal_armed",
     "thermal_decay_armed": "decay_cal_armed",
+    "coupled_thermal_execute": "coupled_thermal_execute",
+    "coupled_max_boost_c": "coupled_max_boost_c",
+    "coupled_max_coast_c": "coupled_max_coast_c",
+    "coupled_min_saving_gbp": "coupled_min_saving_gbp",
     # EV Switches
     "ev_automation_enable": "ev_automation_enable",
     "ev_display_control": "ev_display_control",

@@ -235,6 +235,10 @@ export function registerEvCard(shared) {
       return 6;
     }
 
+    getGridOptions() {
+      return { columns: 12, min_columns: 6 };
+    }
+
     setConfig(config) {
       this._userYamlEntities = (config && config.entities) ? { ...config.entities } : {};
       this._config = {

@@ -2,7 +2,7 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-303%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-304%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
 
 > **Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant.**
@@ -48,7 +48,7 @@
 ### 3D Isometric Home View (`Visual | Classic` Live Tab)
 - **Default 3D Landing View (`Visual`):** Opens directly to a dark matte-slate 3D isometric house view built from **4 lightweight bundled WebP layers** (`home-base.webp`, `home-solar.webp`, `home-ev.webp`, `home-hp.webp` — ~`34 KB` combined, served via `StaticPathConfig` under `/gridiq/assets/`). Hardware layers physically appear or disappear to match your setup (**Solar PV**, **EV + 3D Wallbox Charger**, and **Heat Pump**) with no black cutouts or cropped edges.
 - **Live Animated Energy Flows & Hardware State:** Animated conduits scale speed and direction with live kW. The **3D wall-mounted battery** displays its live SoC bar and white **48h DP Plan Target** tick, the **EV Wallbox LED** shifts color for charging/PhaseAssist/interlock states, the **Heat Pump fan** spins at power-scaled RPM (pausing cleanly when idle), **Off-Grid Idle Mode** opens a purple grid breaker (`ISLANDED · 0 W`), and **PhaseAssist** wraps the inverter in an amber shield ring.
-- **Responsive `Auto / Boxed / On-HW`, Dynamic Viewport Auto-Fit & Wall-Tablet `kiosk_mode`:** Defaults to **`Auto`** (3-column proportional **Boxed** view with synchronized house zoom/crop and **Heat Pump** + **Smart Loads** tucked into the side columns on wide desktop/Panel views `≥ 720 px`; compact **On-Hardware** perimeter pills on HA columns and phones `< 720 px`). **`fit_viewport: auto`** dynamically scales the 3D stage to fill available screen height with zero scrolling on Panel views, while optional **`kiosk_mode: true`** (great for **Fully Kiosk Browser** wall tablets) hides the card header/tabs, maximizes the 3D house, and locks out accidental Controls taps. Switch between **`Visual`** (default) and **`Classic`** (original cockpit) or lock **`Boxed` / `On-HW`** anytime.
+- **Responsive `Auto / Boxed / On-HW`, Dynamic Viewport Auto-Fit & Wall-Tablet `kiosk_mode`:** Defaults to **`Auto`** (3-column proportional **Boxed** view with synchronized house zoom/crop and **Heat Pump** + **Smart Loads** tucked into the side columns on wide desktop/Panel views `≥ 860 px`, 2-column **Boxed** view on tablets and unfolded foldables `640–859 px` with viewport-capped stage height, and compact **On-Hardware** perimeter pills on narrow phones `< 640 px`). **`fit_viewport: auto`** dynamically scales the 3D stage to fill available screen height with zero scrolling on Panel views, while optional **`kiosk_mode: true`** (great for **Fully Kiosk Browser** wall tablets) hides the card header/tabs, maximizes the 3D house, and locks out accidental Controls taps. Switch between **`Visual`** (default) and **`Classic`** (original cockpit) or lock **`Boxed` / `On-HW`** anytime.
 - **Wall-Tablet Kiosk Card Suite (All 7 Combinations + Custom Wallboard):** Add standalone or side-by-side kiosk displays straight from Home Assistant's **+ Add Card** picker — **Energy**, **Heat Pump**, **EV**, **Energy + EV**, **Energy + Heat Pump**, **Heat Pump + EV**, **Energy + Heat Pump + EV** (`custom:gridiq-kiosk-all-card`), or a custom `custom:gridiq-kiosk-card` wallboard. Multi-panel kiosk boards automatically align all 3D stages in a matching 4:3 stacked layout and hide duplicate Heat Pump / EV summary boxes on the Energy panel.
 
 ![GridIQ Multi-Panel Wall-Tablet Kiosk Display](docs/images/kiosk-wallboard.png)
@@ -165,7 +165,7 @@ All three planning modes live inside a clean collapsible accordion on the **Rate
 - **European / International Spot Market & Multi-Currency Foundation (`currency.py`, `eu_spot_adapter.py`):** Market Region gating (`United Kingdom` default vs `Europe / International`) hides UK-only DNO/Kraken/Octoplus fields outside the UK, adapts monetary sensors & dashboards to Home Assistant's currency (`GBP`, `EUR`, `SEK`, `NOK`, `DKK`, `PLN`, `CHF`, `AUD`, `USD`), and auto-discovers **Nord Pool**, **EPEX Spot**, **ENTSO-e**, and **Tibber** (15-min / 30-min / 60-min) spot sensors with optional VAT, surcharge, export feed-in fee, and 24-hour DSO transport fee overlays.
 - **Chronological Dynamic Floor, Taper-Aware Negative-Export Soak-Up & Opt-In Zero-Export PV Curtailment:** Chronological hour-by-hour Dynamic Reserve Floor (working backwards from the next charge slot) respects solar timing and pack capacity; overnight planner reserves midday headroom on negative-export days; Smart Loads use GridIQ's learned 7×6 charge-taper curve + BMS CCL to pre-soak excess solar; and opt-in transition-only **Zero-Export PV Curtailment** (Victron Regs `2706–2708`, Sunsynk/Deye `solar_sell`, and universal `export_limit_entity` across all brands) throttles leftover PV surplus with full **24h Decision Timeline** logging.
 - **Opt-In DC-Coupled Solar Clipping Protection:** Hybrid inverters with oversized DC solar arrays on a G98/G99 AC export limit can opt into **DC-Coupled Hybrid** topology in **Configure → Inverter, Battery & Grid** so the 48h DP optimizer automatically reserves morning battery headroom whenever rescuing `0p` clipped midday DC solar beats overnight arbitrage.
-- **Automated Safety Regression Suite:** Backed by **303 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **304 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 
@@ -211,7 +211,7 @@ See the **[Hardware Setup, Capabilities & Quirks Guide](docs/HARDWARE_GUIDE.md)*
 ### Initial Setup
 1. If not launched automatically after Marketplace install, go to **Settings → Devices & Services → Add Integration** and search for **GridIQ Energy Controller**.
 2. Follow the guided multi-step wizard (Inverter & Battery → Tariffs, Forecasts & Flexibility → Off-Peak Periods → optional Heat Pump & EV modules).
-3. Add the auto-registered Lovelace cards to any dashboard:
+3. Add the ready-made **GridIQ Energy** dashboard automatically (**Settings → Dashboards → Add dashboard → Community dashboards → GridIQ Energy** on Home Assistant `2026.5+` — pre-filled with the `gridiq:logo` icon and a checkbox editor for optional tabs), drop **Community sections** (`GridIQ Energy Summary`, `GridIQ Heat Pump & Advisor`, `GridIQ EV & Smart Slots`) into any **Sections** dashboard on Home Assistant `2026.11+`, or add individual cards to your own dashboard:
    - `type: custom:gridiq-card` — Main Energy Controller (**Live**, **Agenda**, **Rates**, **Solar**, **Controls**)
    - `type: custom:gridiq-ev-card` — EV Charging Controller
    - `type: custom:gridiq-thermal-card` — Heat Pump & Thermal Controller
@@ -260,6 +260,7 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 | **Thermal Overview & Calibration** | ![Thermal Card](docs/images/thermal-card.png) |
 | **Thermal 48h Forecast & Strategy Advisor** | ![Coupled Thermal Strategy Advisor](docs/images/coupled-thermal-advisor.png) |
 | **Thermal Learning & SPF Breakdown** | ![Thermal Learning Tab](docs/images/thermal-learning.png) |
+| **Coupled Strategy Advisor Controls** | ![Coupled Strategy Advisor Controls](docs/images/coupled-thermal-controls.png) |
 | **EV Live Charging & Fleet Control** | ![EV Card Live](docs/images/ev-card-live.png) |
 
 [↑ Back to contents](#contents)

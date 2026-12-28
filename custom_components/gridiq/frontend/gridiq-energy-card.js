@@ -89,6 +89,7 @@ export function registerEnergyCard(shared) {
       this._kioskSiblings = [];
       this._fitViewport = 'auto'; // 'auto' | true | false
       this._cardWidthMode = 'wide'; // 'wide' | 'col' | 'mob'
+      this._cardWidthPx = 0;
       this._cardResizeObserver = null;
       this._lastStageFitH = 0;
       this._lastCanvasDims = '';
@@ -2998,6 +2999,7 @@ export function registerEnergyCard(shared) {
           flex-direction: column;
           gap: 10px;
           min-width: 0;
+          padding-bottom: env(safe-area-inset-bottom, 0px);
         }
         .gvis-compact-hero {
           display: none;
@@ -3368,7 +3370,7 @@ export function registerEnergyCard(shared) {
         .gvis-root.gvis-mode-onhw .gvis-nodes { display: block; }
         .gvis-root.gvis-mode-onhw:not(.gvis-fit-vp) .gvis-stage {
           aspect-ratio: 4 / 3.1;
-          max-height: 620px;
+          max-height: min(440px, 48dvh);
         }
 
         /* Responsive node sizing for HA Col & Mobile */
@@ -3401,6 +3403,7 @@ export function registerEnergyCard(shared) {
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-stage {
           grid-column: 1 / -1;
           order: -1;
+          max-height: min(360px, 42dvh);
         }
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-side-col { display: contents; }
         .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-box.gvis-span-full { grid-column: 1 / -1; }
@@ -8983,7 +8986,8 @@ export function registerEnergyCard(shared) {
     }
 
     _isVisualOnHwMode() {
-      return this._visualLayout === 'onhw' || (this._visualLayout === 'auto' && this._cardWidthMode !== 'wide');
+      const autoBoxedTablet = !this._kioskMulti && this._cardWidthPx >= 640;
+      return this._visualLayout === 'onhw' || (this._visualLayout === 'auto' && this._cardWidthMode !== 'wide' && !autoBoxedTablet);
     }
 
     _syncVisualResponsiveClasses() {
@@ -11954,8 +11958,11 @@ export function registerEnergyCard(shared) {
         if (cardEl && typeof ResizeObserver !== 'undefined') {
           const updateWidthMode = (w) => {
             if (!w || w <= 0) return;
+            const prevAutoBoxed = this._cardWidthPx >= 640;
+            this._cardWidthPx = w;
             const next = this._kioskMulti ? (w >= 430 ? 'col' : 'mob') : (w >= 860 ? 'wide' : (w >= 430 ? 'col' : 'mob'));
-            if (next !== this._cardWidthMode) {
+            const autoBoxedChanged = !this._kioskMulti && next === 'col' && (w >= 640) !== prevAutoBoxed;
+            if (next !== this._cardWidthMode || autoBoxedChanged) {
               this._cardWidthMode = next;
               this._syncVisualResponsiveClasses();
             } else {

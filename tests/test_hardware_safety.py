@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.68"
+    assert manifest["version"] == VERSION == "0.8.0-beta.69"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.68"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.69"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.68"
+    assert report.bundle_version == "0.8.0-beta.69"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.68"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.69"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.68"
+    assert wrapped_report.bundle_version == "0.8.0-beta.69"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.68"
+    assert sample_report.bundle_version == "0.8.0-beta.69"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18312,7 +18312,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-303%20passing" in rm_txt
+    assert "pytest-304%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18406,3 +18406,79 @@ async def test_beta67_config_flow_and_options_ev_step_returns_form_and_no_unreac
     assert isinstance(res_opt_ev, dict) and res_opt_ev["type"] == "form" and res_opt_ev["step_id"] == "ev"
     res_opt_extra = await opt.async_step_ev_extra(None)
     assert isinstance(res_opt_extra, dict) and res_opt_extra["type"] == "form" and res_opt_extra["step_id"] == "ev_extra"
+
+
+# =============================================================================
+# BETA.69: COMMUNITY DASHBOARD & SECTION STRATEGIES, FOLD 7 PORTRAIT FIX & DOCS
+# =============================================================================
+
+
+def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
+    """Verify Community Dashboard Strategy (gridiq:logo + checkbox editor), 3 Section Strategies, preserved customCards, Fold 7 portrait Boxed layout, coupled_* WS mappings, and all 44 docs images linked."""
+    import re as _re
+
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+
+    # 1. gridiq-strategies.js defines dashboard + 3 section strategies, gridiq:logo, checkbox editors & HTML escaping
+    strat_txt = (front_dir / "gridiq-strategies.js").read_text(encoding="utf-8")
+    assert "export function registerGridIQStrategies()" in strat_txt
+    assert "strategyType: 'dashboard'" in strat_txt
+    assert "strategyType: 'section'" in strat_txt
+    assert "icon: 'gridiq:logo'" in strat_txt
+    assert "ll-strategy-dashboard-gridiq" in strat_txt
+    assert "gridiq-dashboard-strategy-editor" in strat_txt
+    assert "gridiq-section-strategy-editor" in strat_txt
+    for s_type in ("gridiq-energy-quick", "gridiq-thermal-quick", "gridiq-ev-quick"):
+        assert f"ll-strategy-section-{s_type}" in strat_txt
+        assert f"type: '{s_type}'" in strat_txt
+    assert "static getCreateSuggestions(" in strat_txt
+    assert "static getStubConfig(" in strat_txt
+    assert "static getConfigElement(" in strat_txt
+    assert "_escHtml(" in strat_txt
+    assert "config-changed" in strat_txt
+    assert "include_thermal" in strat_txt and "include_ev" in strat_txt and "include_kiosk" in strat_txt and "include_glance" in strat_txt
+
+    # 2. Loader registers gridiq-strategies.js without removing any of the 11 existing customCards
+    gc_txt = (front_dir / "gridiq-card.js").read_text(encoding="utf-8")
+    assert "['gridiq-strategies.js', 'registerGridIQStrategies']" in gc_txt
+    assert "type: 'gridiq-card'" in gc_txt
+    assert "type: 'gridiq-thermal-card'" in gc_txt
+    assert "type: 'gridiq-ev-card'" in gc_txt
+    assert "type: 'gridiq-kiosk-all-card'" in gc_txt
+
+    # 3. EV card exposes getGridOptions() matching Energy & Thermal cards
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "getGridOptions()" in ev_txt
+
+    # 4. Fold 7 portrait fix present in gridiq-energy-card.js
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "this._cardWidthPx = 0;" in ge_txt
+    assert "const autoBoxedTablet = !this._kioskMulti && this._cardWidthPx >= 640;" in ge_txt
+    assert "max-height: min(360px, 42dvh);" in ge_txt
+    assert "max-height: min(440px, 48dvh);" in ge_txt
+    assert "env(safe-area-inset-bottom, 0px)" in ge_txt
+
+    # 5. __init__.py exposes coupled_* keys inside _NATIVE_KEY_TO_CARD_KEY
+    init_txt = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    for ck in ("coupled_thermal_execute", "coupled_max_boost_c", "coupled_max_coast_c", "coupled_min_saving_gbp"):
+        assert f'"{ck}": "{ck}"' in init_txt
+
+    # 6. Docs updated & all local images linked
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    assert "pytest-304%20passing" in rm_txt
+    assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
+    assert "Community sections" in rm_txt and "Community sections" in ug_txt
+    assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
+    assert "coupled-thermal-controls.png" in rm_txt and "coupled-thermal-controls.png" in ug_txt
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for doc_name in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / doc_name).read_text(encoding="utf-8")
+        for r in _re.findall(r'!\[[^\]]*\]\(([^)]+)\)', dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
