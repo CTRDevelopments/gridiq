@@ -36,6 +36,7 @@ from ..base import (
     InverterTelemetry,
 )
 from ..discovery import (
+    read_float,
     collect_platform_candidates,
     match_best_entity,
     match_three_phase_family,
@@ -547,6 +548,38 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
         ok, _ = await self._async_set_select(hass, mode_eid, option)
         return ok
 
+    def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
+        """Return True if any Victron GX control entity is mapped."""
+        return any(
+            config.get(k)
+            for k in (
+                CONF_GX_GRID_SETPOINT_ENTITY,
+                CONF_GX_MIN_SOC_ENTITY,
+                CONF_GX_VEBUS_MODE_ENTITY,
+            )
+        )
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Read back Victron GX Grid Setpoint and Minimum SoC to confirm restoration."""
+        setpoint_eid = config.get(CONF_GX_GRID_SETPOINT_ENTITY)
+        if setpoint_eid:
+            if not self._is_entity_available(hass, str(setpoint_eid)):
+                return False
+            cur_sp = read_float(hass, str(setpoint_eid))
+            if cur_sp is None or abs(cur_sp - 0.0) > 5.0:
+                return False
+        min_soc_eid = config.get(CONF_GX_MIN_SOC_ENTITY)
+        if intent.target_soc_pct is not None and min_soc_eid:
+            if not self._is_entity_available(hass, str(min_soc_eid)):
+                return False
+            cur_soc = self.read_min_soc(hass, config)
+            expected_soc = float(snap_victron_min_soc(intent.target_soc_pct))
+            if cur_soc is None or abs(cur_soc - expected_soc) > 0.5:
+                return False
+        return True
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -598,13 +631,30 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
             ok_sp = await self.async_write_grid_setpoint(hass, config, 0.0)
             if ok_sp:
                 actions.append("setpoint=0W")
+            ok_soc = True
             if intent.target_soc_pct is not None and config.get(CONF_GX_MIN_SOC_ENTITY):
-                if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
+                ok_soc = await self.async_write_min_soc(hass, config, intent.target_soc_pct)
+                if ok_soc:
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
+            ok_all = bool(ok_sp and ok_soc)
+            if intent.intent == InverterIntentType.SAFE_PARK and ok_all:
+                ok_all = self.verify_restored(hass, config, intent)
             return DispatchOutcome(
-                applied=ok_sp,
-                reason_code="self_use_applied" if ok_sp else "setpoint_write_failed",
-                decision_summary=intent.reason or f"Self-Use ({', '.join(actions)})",
+                applied=ok_all,
+                reason_code=(
+                    "self_use_applied"
+                    if ok_all
+                    else (
+                        "restore_verification_failed"
+                        if (intent.intent == InverterIntentType.SAFE_PARK and ok_sp and ok_soc)
+                        else "setpoint_write_failed"
+                    )
+                ),
+                decision_summary=(
+                    intent.reason or f"Self-Use ({', '.join(actions)})"
+                    if ok_all
+                    else "Victron GX write failed or readback did not match saved state."
+                ),
                 details={"actions": actions},
             )
 

@@ -274,11 +274,63 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
 
         return None
 
+    @staticmethod
+    def _is_entity_available(hass: HomeAssistant, entity_id: str | None) -> bool:
+        """Return True only when entity exists in HA and is not unknown/unavailable."""
+        if not entity_id:
+            return False
+        st = hass.states.get(entity_id)
+        return (
+            st is not None
+            and str(st.state).strip().lower() not in ("unknown", "unavailable", "")
+        )
+
+    @staticmethod
+    def _compute_aligned_number_target(
+        hass: HomeAssistant,
+        entity_id: str,
+        value: float,
+        *,
+        step_override: float | None = None,
+    ) -> float:
+        """Clamp and step-align a numeric target using the entity's min/max/step attributes."""
+        st = hass.states.get(entity_id)
+        attrs = dict(st.attributes) if (st is not None and st.attributes) else {}
+        target = float(value)
+        min_v = attrs.get("min")
+        max_v = attrs.get("max")
+        if min_v is not None:
+            try:
+                target = max(float(min_v), target)
+            except (ValueError, TypeError):
+                pass
+        if max_v is not None:
+            try:
+                target = min(float(max_v), target)
+            except (ValueError, TypeError):
+                pass
+        step = step_override or attrs.get("step")
+        if step is not None:
+            try:
+                step_f = float(step)
+                if step_f > 0:
+                    target = round(target / step_f) * step_f
+                    if step_f >= 1.0:
+                        target = float(int(round(target)))
+                    else:
+                        target = round(target, 3)
+            except (ValueError, TypeError):
+                pass
+        return target
+
     async def _async_set_select(
         self, hass: HomeAssistant, entity_id: str | None, option: str | None
     ) -> tuple[bool, bool]:
         """Set a select entity idempotently. Returns (ok, changed)."""
         if not entity_id or not option:
+            return False, False
+        if not self._is_entity_available(hass, entity_id):
+            _LOGGER.warning("GridIQ cannot set %s to '%s': entity is unavailable", entity_id, option)
             return False, False
         st = hass.states.get(entity_id)
         if st is not None and str(st.state).strip().lower() == option.strip().lower():
@@ -305,6 +357,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
     ) -> tuple[bool, bool]:
         """Toggle a switch entity idempotently. Returns (ok, changed)."""
         if not entity_id:
+            return False, False
+        if not self._is_entity_available(hass, entity_id):
+            _LOGGER.warning("GridIQ cannot toggle %s: entity is unavailable", entity_id)
             return False, False
         st = hass.states.get(entity_id)
         cur_on = bool(st is not None and str(st.state).strip().lower() == "on")
@@ -345,6 +400,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
     ) -> tuple[bool, bool]:
         """Write a clamped, step-aligned number entity idempotently. Returns (ok, changed)."""
         if not entity_id:
+            return False, False
+        if not self._is_entity_available(hass, entity_id):
+            _LOGGER.warning("GridIQ cannot set %s to %s: entity is unavailable", entity_id, value)
             return False, False
         st = hass.states.get(entity_id)
         attrs = dict(st.attributes) if (st is not None and st.attributes) else {}
@@ -455,6 +513,73 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             )
         )
 
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Read back all restored HA inverter entities and confirm they match saved values."""
+        if not self._has_any_control_entity(config):
+            return True
+
+        force_chg_sw = config.get(CONF_FORCE_CHARGE_SWITCH_ENTITY)
+        if force_chg_sw:
+            if not self._is_entity_available(hass, str(force_chg_sw)):
+                return False
+            if str(hass.states.get(str(force_chg_sw)).state).strip().lower() != "off":
+                return False
+
+        force_dis_sw = config.get(CONF_FORCE_DISCHARGE_SWITCH_ENTITY)
+        if force_dis_sw:
+            if not self._is_entity_available(hass, str(force_dis_sw)):
+                return False
+            if str(hass.states.get(str(force_dis_sw)).state).strip().lower() != "off":
+                return False
+
+        chg_pwr_eid = config.get(CONF_CHARGE_POWER_LIMIT_ENTITY)
+        if chg_pwr_eid and intent.restore_charge_limit is not None:
+            if not self._is_entity_available(hass, str(chg_pwr_eid)):
+                return False
+            st = hass.states.get(str(chg_pwr_eid))
+            unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+            tol = 5.0 if unit == "w" else 0.05
+            expected = self._compute_aligned_number_target(hass, str(chg_pwr_eid), float(intent.restore_charge_limit))
+            cur = read_float(hass, str(chg_pwr_eid))
+            if cur is None or abs(cur - expected) > tol:
+                return False
+
+        dis_pwr_eid = config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY)
+        if dis_pwr_eid and intent.restore_discharge_limit is not None:
+            if not self._is_entity_available(hass, str(dis_pwr_eid)):
+                return False
+            st = hass.states.get(str(dis_pwr_eid))
+            unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+            tol = 5.0 if unit == "w" else 0.05
+            expected = self._compute_aligned_number_target(hass, str(dis_pwr_eid), float(intent.restore_discharge_limit))
+            cur = read_float(hass, str(dis_pwr_eid))
+            if cur is None or abs(cur - expected) > tol:
+                return False
+
+        work_mode_eid = config.get(CONF_WORK_MODE_ENTITY)
+        if work_mode_eid and intent.restore_work_mode:
+            if not self._is_entity_available(hass, str(work_mode_eid)):
+                return False
+            cur_wm = str(hass.states.get(str(work_mode_eid)).state).strip().lower()
+            if cur_wm != str(intent.restore_work_mode).strip().lower():
+                return False
+
+        min_soc_eid = config.get(CONF_MIN_SOC_ENTITY)
+        if min_soc_eid and intent.target_soc_pct is not None:
+            if not self._is_entity_available(hass, str(min_soc_eid)):
+                return False
+            step = float(max(1, self.capabilities.min_soc_step_pct))
+            expected_soc = self._compute_aligned_number_target(
+                hass, str(min_soc_eid), float(intent.target_soc_pct), step_override=step
+            )
+            cur_soc = read_float(hass, str(min_soc_eid))
+            if cur_soc is None or abs(cur_soc - expected_soc) > 0.5:
+                return False
+
+        return True
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -537,7 +662,45 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
                 actions.append(f"discharge_limit_restored={intent.restore_discharge_limit:g}")
             return ok
 
-        if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
+        if intent.intent == InverterIntentType.SAFE_PARK:
+            all_ok = True
+            attempted = False
+            if force_chg_sw:
+                attempted = True
+                ok, _ = await self._async_set_switch(hass, force_chg_sw, False)
+                all_ok = all_ok and ok
+            if force_dis_sw:
+                attempted = True
+                ok, _ = await self._async_set_switch(hass, force_dis_sw, False)
+                all_ok = all_ok and ok
+            if chg_pwr_eid and intent.restore_charge_limit is not None:
+                attempted = True
+                all_ok = all_ok and await _restore_charge_limit()
+            if dis_pwr_eid and intent.restore_discharge_limit is not None:
+                attempted = True
+                all_ok = all_ok and await _restore_discharge_limit()
+            if work_mode_eid and intent.restore_work_mode:
+                attempted = True
+                all_ok = all_ok and await _apply_mode(InverterIntentType.SAFE_PARK)
+            if min_soc_eid and intent.target_soc_pct is not None:
+                attempted = True
+                all_ok = all_ok and await _apply_min_soc(intent.target_soc_pct)
+            applied_ok = (all_ok if attempted else True) and self.verify_restored(hass, config, intent)
+            summary = intent.reason or (
+                f"Restored original settings ({', '.join(actions)})" if actions else "Restored original settings"
+            )
+            return DispatchOutcome(
+                applied=applied_ok,
+                reason_code="safe_park_applied" if applied_ok else "restore_verification_failed",
+                decision_summary=(
+                    summary
+                    if applied_ok
+                    else "Inverter restore did not complete or readback did not match saved state."
+                ),
+                details={"actions": actions},
+            )
+
+        if intent.intent == InverterIntentType.SELF_USE:
             if force_chg_sw:
                 ok, _ = await self._async_set_switch(hass, force_chg_sw, False)
                 any_ok = any_ok or ok

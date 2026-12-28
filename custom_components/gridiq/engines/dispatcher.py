@@ -8,6 +8,8 @@ import datetime
 import logging
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.core import callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from ..adapters.base import (
@@ -19,6 +21,8 @@ from ..adapters.tariffs.base_tariff import ResolvedTariffRates
 from ..const import (
     CONF_AGILE_EXPORT_RATES,
     CONF_BATTERY_SOC,
+    CONF_GRID_SWITCH_POSITION,
+    CONF_GX_VEBUS_MODE_ENTITY,
     CONF_EV_POWER,
     CONF_INTELLIGENT_DISPATCHING,
     CONF_OFFPEAK_SCHEDULE,
@@ -476,14 +480,26 @@ async def _dispatch_inverter_intent(
     return outcome
 
 
+_INVERTER_RESTORE_RETRY_DELAY_SEC = 60.0
+
+
+def _cancel_inverter_restore_retry(coordinator: GridIQCoordinator) -> None:
+    """Cancel any scheduled inverter restore retry callback."""
+    prev_unsub = getattr(coordinator, "_inv_restore_retry_unsub", None)
+    if callable(prev_unsub):
+        prev_unsub()
+    coordinator._inv_restore_retry_unsub = None
+
+
 async def async_restore_inverter_baseline(
     coordinator: GridIQCoordinator,
     *,
     reason: str = "GridIQ Stopped — Restored Original Settings",
     clear_baseline: bool = False,
     only_modified: bool = False,
+    schedule_retry: bool = True,
 ) -> DispatchOutcome | None:
-    """Restore original inverter Min SoC, power limits, work mode, and On-Grid state."""
+    """Restore original inverter settings; retain baseline and retry until readback confirms match."""
     baseline = coordinator.storage.get_inverter_baseline()
     has_saved = any(
         baseline.get(k) is not None
@@ -495,10 +511,14 @@ async def async_restore_inverter_baseline(
         )
     )
     modified = coordinator.storage.get_modified_inverter_fields()
-    if (not has_saved and not baseline.get("active_control")) or (
-        only_modified and not modified
-    ):
+    if (
+        not has_saved
+        and not baseline.get("active_control")
+        and not baseline.get("restore_pending")
+    ) or (only_modified and not modified):
+        _cancel_inverter_restore_retry(coordinator)
         baseline["active_control"] = False
+        baseline["restore_pending"] = False
         if clear_baseline:
             coordinator.storage.clear_inverter_baseline()
         return None
@@ -527,24 +547,89 @@ async def async_restore_inverter_baseline(
         else None
     )
 
+    adapter = get_active_inverter_adapter(coordinator)
+    vebus_ok = True
     if not filter_mods or "vebus_mode" in modified:
-        await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+        vebus_ok, _ = await _set_vebus_grid_mode(coordinator, VEBUS_ON_GRID, reason)
+        if vebus_ok and adapter.capabilities.supports_island_mode:
+            has_vebus_readback = bool(
+                coordinator.config.get(CONF_GX_VEBUS_MODE_ENTITY)
+                or coordinator.config.get(CONF_GRID_SWITCH_POSITION)
+            )
+            if has_vebus_readback and read_vebus_mode(coordinator) != VEBUS_ON_GRID:
+                vebus_ok = False
 
+    safe_park_intent = InverterIntent(
+        intent=InverterIntentType.SAFE_PARK,
+        target_power_kw=None,
+        target_soc_pct=restore_soc,
+        restore_charge_limit=restore_chg,
+        restore_discharge_limit=restore_dis,
+        restore_work_mode=restore_wm,
+        reason=reason,
+    )
     outcome = await _dispatch_inverter_intent(
         coordinator,
-        InverterIntent(
-            intent=InverterIntentType.SAFE_PARK,
-            target_power_kw=None,
-            target_soc_pct=restore_soc,
-            restore_charge_limit=restore_chg,
-            restore_discharge_limit=restore_dis,
-            restore_work_mode=restore_wm,
-            reason=reason,
-        ),
+        safe_park_intent,
         signed_export_kw=0.0,
         min_soc_pct=restore_soc,
     )
+
+    if outcome.reason_code == "advisory_only":
+        confirmed = True
+    else:
+        verified = adapter.verify_restored(
+            coordinator.hass, coordinator.config, safe_park_intent
+        )
+        confirmed = bool(vebus_ok and outcome.applied and verified)
+
+    if not confirmed:
+        baseline["restore_pending"] = True
+        await coordinator.storage.async_save()
+        fail_reason = (
+            "vebus_restore_failed"
+            if not vebus_ok
+            else (
+                outcome.reason_code
+                if not outcome.applied
+                else "restore_verification_failed"
+            )
+        )
+        fail_summary = (
+            "Inverter restore could not be confirmed (offline or readback mismatch) — retaining saved baseline for retry."
+        )
+        _LOGGER.warning(
+            "GridIQ inverter baseline restore deferred (%s): %s",
+            adapter.adapter_id,
+            fail_summary,
+        )
+        if schedule_retry:
+            _cancel_inverter_restore_retry(coordinator)
+
+            @callback
+            def _retry_inverter_restore(_now: Any) -> None:
+                coordinator._inv_restore_retry_unsub = None
+                if coordinator.storage.get_inverter_baseline().get("restore_pending") and (
+                    not coordinator.controls.get("dispatcher_enable", True)
+                    or coordinator.controls.get("ess_mode") == "Stop"
+                ):
+                    coordinator.hass.async_create_task(coordinator.async_run_dispatcher())
+
+            coordinator._inv_restore_retry_unsub = async_call_later(
+                coordinator.hass,
+                _INVERTER_RESTORE_RETRY_DELAY_SEC,
+                _retry_inverter_restore,
+            )
+        return DispatchOutcome(
+            applied=False,
+            reason_code=fail_reason,
+            decision_summary=fail_summary,
+            details=outcome.details,
+        )
+
+    _cancel_inverter_restore_retry(coordinator)
     baseline["active_control"] = False
+    baseline["restore_pending"] = False
     if clear_baseline:
         coordinator.storage.clear_inverter_baseline()
     return outcome
@@ -632,10 +717,10 @@ async def _set_vebus_grid_mode(
             )
             await asyncio.sleep(SOFT_STOP_DELAY_SEC)
 
+        if desired_mode != VEBUS_ON_GRID:
+            coordinator.storage.mark_inverter_field_modified("vebus_mode")
         ok = await write_vebus_mode(coordinator, desired_mode)
         if ok:
-            if desired_mode != VEBUS_ON_GRID:
-                coordinator.storage.mark_inverter_field_modified("vebus_mode")
             if current_mode == VEBUS_OFF_GRID and desired_mode == VEBUS_ON_GRID:
                 transitioned_from_offgrid = True
             prev_transition = f"{current_mode} -> {desired_mode} ({mode_label})"
@@ -858,32 +943,45 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         controls["dispatcher_enable"] = False
         controls["ess_mode"] = "Stop"
 
-        if not getattr(coordinator, "_kill_switch_parked", False):
+        baseline = coordinator.storage.get_inverter_baseline()
+        restore_outcome: DispatchOutcome | None = None
+        if not getattr(coordinator, "_kill_switch_parked", False) or baseline.get("restore_pending"):
             coordinator._manual_override_note = ""
-            baseline = coordinator.storage.get_inverter_baseline()
             orig_soc = baseline.get("original_min_soc_pct")
             coordinator._last_restored_soc_pct = orig_soc
             _LOGGER.info(
-                "GridIQ Stopped (%s): Restoring saved baseline (Min SoC=%s%%), clearing snapshot, and halting writes",
+                "GridIQ Stopped (%s): Restoring saved baseline (Min SoC=%s%%) and halting writes",
                 backend,
                 orig_soc if orig_soc is not None else "unchanged",
             )
-            await async_restore_inverter_baseline(
+            restore_outcome = await async_restore_inverter_baseline(
                 coordinator,
                 reason="GridIQ Stopped — Restored Original Settings",
                 clear_baseline=True,
                 only_modified=True,
+                schedule_retry=True,
             )
-            coordinator._kill_switch_parked = True
-            coordinator.storage.update_dispatch_state(
-                dispatcher_enable=False,
-                ess_mode="Stop",
-                kill_switch_parked=True,
-                manual_override_note="",
-            )
+            restore_ok = restore_outcome is None or restore_outcome.applied
+            if restore_ok:
+                coordinator._kill_switch_parked = True
+                coordinator.storage.update_dispatch_state(
+                    dispatcher_enable=False,
+                    ess_mode="Stop",
+                    kill_switch_parked=True,
+                    manual_override_note="",
+                )
+            else:
+                coordinator._kill_switch_parked = False
+                coordinator.storage.update_dispatch_state(
+                    dispatcher_enable=False,
+                    ess_mode="Stop",
+                    kill_switch_parked=False,
+                    manual_override_note="",
+                )
             await coordinator.storage.async_save()
 
         baseline = coordinator.storage.get_inverter_baseline()
+        restore_pending = bool(baseline.get("restore_pending"))
         restored_soc = baseline.get("original_min_soc_pct")
         if restored_soc is None:
             restored_soc = getattr(coordinator, "_last_restored_soc_pct", None)
@@ -893,10 +991,17 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             else str(controls.get("battery_min_soc", f"{int(DEFAULT_HARDWARE_MIN_SOC)}%"))
         )
         override_note = str(getattr(coordinator, "_manual_override_note", "") or "")
-        park_msg = override_note or (
-            f"Stopped — Inverter control halted (Min SoC {active_manual_soc}). "
-            "Tap Auto to resume."
-        )
+        if restore_pending:
+            park_msg = (
+                restore_outcome.decision_summary
+                if restore_outcome is not None and restore_outcome.decision_summary
+                else f"Stopped — Restore pending retry (saved Min SoC {active_manual_soc})."
+            )
+        else:
+            park_msg = override_note or (
+                f"Stopped — Inverter control halted (Min SoC {active_manual_soc}). "
+                "Tap Auto to resume."
+            )
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = {
             "last_calculated": str(now),
@@ -904,14 +1009,22 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "inverter_capabilities": caps.to_dict(),
             "ess_mode": "Stop",
             "active_strategy_mode": active_strategy,
-            "export_mode": "Manual Hardware Override" if override_note else "Stopped (Safe Park)",
+            "export_mode": (
+                "Stopped (Restore Pending)"
+                if restore_pending
+                else ("Manual Hardware Override" if override_note else "Stopped (Safe Park)")
+            ),
             "grid_connection_mode": coordinator.data.get(
                 "grid_switch_debug", "On-Grid (Writes Halted)"
             ),
             "dynamic_reserve_floor_pct": round(user_terminal_floor_pct, 1),
             "terminal_reserve_floor_pct": round(user_terminal_floor_pct, 1),
-            "hardware_applied": True,
-            "decision_reason_code": "manual_vebus_override" if override_note else "kill_switch_parked",
+            "hardware_applied": not restore_pending,
+            "decision_reason_code": (
+                (restore_outcome.reason_code if restore_outcome is not None else "restore_pending")
+                if restore_pending
+                else ("manual_vebus_override" if override_note else "kill_switch_parked")
+            ),
             "decision_summary": park_msg,
             "debug_status": park_msg,
         }
@@ -951,7 +1064,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         }
         return
 
+    _cancel_inverter_restore_retry(coordinator)
     state_changed = False
+    if coordinator.storage.get_inverter_baseline().get("restore_pending"):
+        coordinator.storage.get_inverter_baseline()["restore_pending"] = False
+        state_changed = True
     if coordinator._kill_switch_parked or coordinator._manual_override_note:
         coordinator._kill_switch_parked = False
         coordinator._manual_override_note = ""

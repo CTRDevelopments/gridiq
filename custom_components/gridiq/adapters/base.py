@@ -330,6 +330,12 @@ class BaseInverterAdapter(ABC):
             return round(float(val), 1)
         return None
 
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Verify by reading back hardware state that restored inverter values match."""
+        return True
+
     def format_dispatch_display(
         self, intent: InverterIntent, target_export_w: int
     ) -> str:

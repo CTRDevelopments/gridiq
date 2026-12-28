@@ -7,6 +7,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.core import callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -525,15 +526,43 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
     target_attrs = dict(coordinator.data.get("active_target_attrs", {}))
 
     if not caps.is_advisory_only:
+        hp_modified = coordinator.storage.get_modified_heatpump_fields()
+        if not hp_modified:
+            # Backwards compatibility for pre-0.7.6 baselines without modified_fields
+            if caps.supports_flow_temp_control:
+                hp_modified = {"flow_setpoint"}
+            elif caps.supports_room_temp_control:
+                hp_modified = {"target_temp", "hvac_mode"}
+
+        restore_target = (
+            baseline.get("original_target_temp")
+            if "target_temp" in hp_modified
+            else None
+        )
+        restore_mode = (
+            baseline.get("original_hvac_mode")
+            if "hvac_mode" in hp_modified
+            else None
+        )
+        restore_flow = (
+            baseline.get("original_flow_setpoint")
+            if "flow_setpoint" in hp_modified
+            else None
+        )
+        restore_curve = (
+            baseline.get("original_heating_curve")
+            if "heating_curve" in hp_modified
+            else None
+        )
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
             coordinator.config,
             HeatPumpIntent(
                 intent=HeatPumpIntentType.RESUME_AUTO,
-                target_temp_c=baseline.get("original_target_temp"),
-                restore_hvac_mode=baseline.get("original_hvac_mode"),
-                restore_flow_temp_c=baseline.get("original_flow_setpoint"),
-                restore_heating_curve=baseline.get("original_heating_curve"),
+                target_temp_c=restore_target,
+                restore_hvac_mode=restore_mode,
+                restore_flow_temp_c=restore_flow,
+                restore_heating_curve=restore_curve,
                 reason="MPC switched off — restored saved heat pump settings.",
             ),
         )
@@ -550,6 +579,7 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
             if callable(prev_unsub):
                 prev_unsub()
 
+            @callback
             def _retry_mpc_handback(_now: Any) -> None:
                 coordinator._mpc_handback_retry_unsub = None
                 if (
@@ -711,6 +741,8 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
             if req_w > 0
             else 15.0
         )
+        coordinator.storage.mark_heatpump_field_modified("flow_setpoint")
+        await coordinator.storage.async_save()
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
             coordinator.config,
@@ -722,6 +754,12 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         )
         target_attrs["target_flow_temp_c"] = flow
     elif caps.supports_room_temp_control:
+        coordinator.storage.mark_heatpump_field_modified("target_temp")
+        clim_eid = coordinator.config.get("hp_climate_entity")
+        clim_st = coordinator.hass.states.get(str(clim_eid)) if clim_eid else None
+        if clim_st is not None and str(clim_st.state).strip().lower() == "off":
+            coordinator.storage.mark_heatpump_field_modified("hvac_mode")
+        await coordinator.storage.async_save()
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
             coordinator.config,

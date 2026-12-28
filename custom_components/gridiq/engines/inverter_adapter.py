@@ -1040,13 +1040,14 @@ def read_charger_telemetry(coordinator: GridIQCoordinator) -> ChargerTelemetry:
 async def async_execute_inverter_intent(
     coordinator: GridIQCoordinator, intent: InverterIntent
 ) -> DispatchOutcome:
-    """Execute an abstract InverterIntent via the active inverter adapter and track modified fields."""
+    """Execute an abstract InverterIntent via the active inverter adapter and mark fields before writing."""
     adapter = get_active_inverter_adapter(coordinator)
     _pre_record_inverter_intent(coordinator, adapter, intent)
-    outcome = await adapter.async_execute_intent(
-        coordinator.hass, coordinator.config, intent
+    can_write = not (
+        isinstance(adapter, BaseHAEntityInverterAdapter)
+        and not adapter._has_any_control_entity(coordinator.config)
     )
-    if outcome.applied and intent.intent != InverterIntentType.SAFE_PARK:
+    if can_write and intent.intent != InverterIntentType.SAFE_PARK:
         storage = coordinator.storage
         if intent.target_soc_pct is not None:
             storage.mark_inverter_field_modified("min_soc")
@@ -1065,6 +1066,9 @@ async def async_execute_inverter_intent(
                 storage.mark_inverter_field_modified("charge_limit")
             if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw:
                 storage.mark_inverter_field_modified("discharge_limit")
+    outcome = await adapter.async_execute_intent(
+        coordinator.hass, coordinator.config, intent
+    )
     return outcome
 
 

@@ -1275,3 +1275,296 @@ def test_thermal_sensor_recovery_and_porsche_make_label(fake_hass: Any) -> None:
     coord._handle_thermal_sensor_ready(ev)
     assert len(fake_hass._tasks) == 1
     fake_hass._tasks[0].close()
+
+
+# =============================================================================
+# 6. V0.7.6 RESTORE VERIFICATION, RETRY, UNLOAD CLEAR & MPC MODIFIED-ONLY HANDBACK
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_stop_retains_baseline_and_retries_when_inverter_offline_then_verifies(
+    fake_hass: Any,
+) -> None:
+    """Stop must NOT clear saved baseline when inverter is offline; retries via @callback until readback matches."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "40", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord)
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 40.0
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    # Inverter goes offline when user selects Stop
+    fake_hass.states.set("number.gx_min_soc", "unavailable", {"min": 10, "max": 100})
+    fake_hass.states.set("number.gx_grid_setpoint", "unavailable", {"min": -32000, "max": 32000})
+    coord.controls["dispatcher_enable"] = False
+    coord.controls["ess_mode"] = "Stop"
+
+    scheduled_callbacks: list[Any] = []
+    import custom_components.gridiq.engines.dispatcher as disp_mod
+
+    orig_call_later = disp_mod.async_call_later
+
+    def _capture_call_later(_hass: Any, _delay: float, action: Any) -> Any:
+        scheduled_callbacks.append(action)
+        return lambda: None
+
+    disp_mod.async_call_later = _capture_call_later
+    try:
+        await async_execute_dispatch(coord)
+    finally:
+        disp_mod.async_call_later = orig_call_later
+
+    base_after_fail = coord.storage.get_inverter_baseline()
+    assert base_after_fail["original_min_soc_pct"] == 40.0
+    assert "min_soc" in coord.storage.get_modified_inverter_fields()
+    assert base_after_fail["restore_pending"] is True
+    assert coord._kill_switch_parked is False
+    assert len(scheduled_callbacks) == 1
+    assert getattr(scheduled_callbacks[0], "_hass_callback", False) is True
+
+    # Even if user toggles Auto before restore completes, saved 40% is NOT overwritten by 100%
+    fake_hass.states.set("number.gx_min_soc", "100", {"min": 10, "max": 100})
+    fake_hass.states.set("number.gx_grid_setpoint", "3000", {"min": -32000, "max": 32000})
+    coord.controls["dispatcher_enable"] = True
+    coord.controls["ess_mode"] = "Auto"
+    await async_execute_dispatch(coord)
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 40.0
+
+    # Now user presses Stop while inverter is online -> restores 40% & 0W, confirms readback, clears baseline
+    coord.controls["dispatcher_enable"] = False
+    coord.controls["ess_mode"] = "Stop"
+    await async_execute_dispatch(coord)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 40.0
+    assert float(fake_hass.states.get("number.gx_grid_setpoint").state) == 0.0
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    assert coord.storage.get_inverter_baseline()["restore_pending"] is False
+    assert coord.storage.get_modified_inverter_fields() == set()
+    assert coord._kill_switch_parked is True
+
+
+@pytest.mark.asyncio
+async def test_victron_modbus_partial_failure_marks_fields_before_write_and_verifies_min_soc(
+    fake_hass: Any,
+) -> None:
+    """Fields are marked before writing; Victron Modbus checks both setpoint and Min SoC + readback."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_MODBUS,
+        CONF_MODBUS_HUB: "victron",
+        CONF_GX_SLAVE_ID: 100,
+        CONF_VEBUS_SLAVE_ID: 227,
+        CONF_MIN_SOC_ENTITY: "sensor.victron_ess_min_soc",
+    }
+    fake_hass.states.set("sensor.victron_ess_min_soc", "25", {"unit_of_measurement": "%"})
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 25.0
+
+    def _fail_setpoint(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "modbus" and service == "write_register":
+            if data.get("address") == 2700:
+                raise RuntimeError("setpoint write timeout")
+            if data.get("address") == REG_MIN_SOC:
+                fake_hass.states.set(
+                    "sensor.victron_ess_min_soc",
+                    str(data["value"] / 10.0),
+                    {"unit_of_measurement": "%"},
+                )
+
+    fake_hass.services.on_call = (_fail_setpoint)
+    outcome = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_CHARGE,
+            target_power_kw=3.0,
+            target_soc_pct=100.0,
+        ),
+    )
+    assert outcome.applied is False
+    assert "min_soc" in coord.storage.get_modified_inverter_fields()
+    assert float(fake_hass.states.get("sensor.victron_ess_min_soc").state) == 100.0
+
+    def _fail_min_soc(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "modbus" and service == "write_register":
+            if data.get("address") == REG_MIN_SOC:
+                raise RuntimeError("min_soc write failed")
+
+    fake_hass.services.on_call = (_fail_min_soc)
+    res_fail = await async_restore_inverter_baseline(
+        coord, reason="Stop", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res_fail is not None and res_fail.applied is False
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 25.0
+    assert coord.storage.get_inverter_baseline()["restore_pending"] is True
+
+    def _apply_modbus(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "modbus" and service == "write_register" and data.get("address") == REG_MIN_SOC:
+            fake_hass.states.set(
+                "sensor.victron_ess_min_soc",
+                str(data["value"] / 10.0),
+                {"unit_of_measurement": "%"},
+            )
+
+    fake_hass.services.on_call = (_apply_modbus)
+    res_ok = await async_restore_inverter_baseline(
+        coord, reason="Stop", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res_ok is not None and res_ok.applied is True
+    assert float(fake_hass.states.get("sensor.victron_ess_min_soc").state) == 25.0
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    assert coord.storage.get_modified_inverter_fields() == set()
+
+
+@pytest.mark.asyncio
+async def test_unload_clears_saved_baseline_so_manual_changes_while_disabled_are_preserved(
+    fake_hass: Any,
+) -> None:
+    """Confirmed restore on unload clears saved baseline & modified_fields so later removal/Stop never reverts user's manual change."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode",
+        "on",
+        {"options": ["on", "off", "charger_only", "inverter_only"]},
+    )
+    _install_state_applying_services(fake_hass)
+
+    storage = GridIQStorage(fake_hass)
+    coord1 = _make_coordinator(fake_hass, cfg, storage=storage)
+    coord1.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord1)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    await coord1.async_restore_hardware_on_unload(is_removal=False)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 20.0
+    assert storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    assert storage.get_modified_inverter_fields() == set()
+
+    fake_hass.states.set("number.gx_min_soc", "50", {"min": 10, "max": 100})
+    fake_hass.services.calls.clear()
+
+    coord2 = _make_coordinator(fake_hass, cfg, storage=storage)
+    await coord2.async_restore_hardware_on_unload(is_removal=True)
+    assert fake_hass.services.calls == []
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 50.0
+
+    coord2.controls["dispatcher_enable"] = False
+    coord2.controls["ess_mode"] = "Stop"
+    await async_execute_dispatch(coord2)
+    assert fake_hass.services.calls == []
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 50.0
+
+
+@pytest.mark.asyncio
+async def test_mpc_flow_handback_never_overwrites_untouched_thermostat_or_curve_and_retry_is_callback(
+    fake_hass: Any,
+) -> None:
+    """Flow-control MPC only writes flow setpoint; handback & reload never re-enable a thermostat turned off by user, and retry uses @callback."""
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_GENERIC,
+        CONF_HP_CLIMATE_ENTITY: "climate.hp_zone1",
+        CONF_HP_FLOW_SETPOINT_ENTITY: "number.hp_flow_target",
+        CONF_HP_HEATING_CURVE_ENTITY: "number.hp_curve",
+        CONF_INDOOR_TEMP: "sensor.indoor_temp",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+    }
+    fake_hass.states.set("sensor.indoor_temp", "20.0")
+    fake_hass.states.set("sensor.outdoor_temp", "5.0")
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "heat",
+        {"temperature": 21.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    fake_hass.states.set("number.hp_flow_target", "34.0", {"min": 15.0, "max": 60.0})
+    fake_hass.states.set("number.hp_curve", "0.5", {"min": 0.1, "max": 1.5})
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["mpc_master_switch"] = True
+    await async_run_mpc(coord)
+    assert coord.storage.get_modified_heatpump_fields() == {"flow_setpoint"}
+
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "off",
+        {"temperature": 18.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    fake_hass.states.set("number.hp_curve", "0.4", {"min": 0.1, "max": 1.5})
+    fake_hass.services.calls.clear()
+
+    await coord.async_restore_hardware_on_unload(is_removal=False)
+    called_eids = [c[2].get("entity_id") for c in fake_hass.services.calls]
+    assert "number.hp_flow_target" in called_eids
+    assert "climate.hp_zone1" not in called_eids
+    assert "number.hp_curve" not in called_eids
+    assert fake_hass.states.get("climate.hp_zone1").state == "off"
+    assert float(fake_hass.states.get("number.hp_curve").state) == 0.4
+    assert float(fake_hass.states.get("number.hp_flow_target").state) == 34.0
+
+    coord.controls["mpc_master_switch"] = True
+    await async_run_mpc(coord)
+    fake_hass.states.set("number.hp_flow_target", "unavailable", {"min": 15.0, "max": 60.0})
+    coord.controls["mpc_master_switch"] = False
+
+    mpc_callbacks: list[Any] = []
+    import custom_components.gridiq.engines.thermal_engine as th_mod
+
+    orig_th_call_later = th_mod.async_call_later
+
+    def _capture_th_call_later(_hass: Any, _delay: float, action: Any) -> Any:
+        mpc_callbacks.append(action)
+        return lambda: None
+
+    th_mod.async_call_later = _capture_th_call_later
+    try:
+        await async_handback_mpc(coord)
+    finally:
+        th_mod.async_call_later = orig_th_call_later
+
+    assert len(mpc_callbacks) == 1
+    assert getattr(mpc_callbacks[0], "_hass_callback", False) is True
