@@ -148,6 +148,61 @@ function _tileCard(entity, name, extra = {}) {
   };
 }
 
+const DEFAULT_VIEW_ORDER = ['overview', 'thermal', 'ev', 'all', 'kiosk', 'glance'];
+
+const VIEW_META = {
+  overview: {
+    label: 'Overview Tab',
+    sub: 'Always included — picks your main GridIQ card automatically',
+    toggleKey: null,
+  },
+  thermal: {
+    label: 'Heat Pump Tab',
+    sub: 'Shown automatically when Heat Pump is enabled',
+    toggleKey: 'include_thermal',
+  },
+  ev: {
+    label: 'EV Charging Tab',
+    sub: 'Shown automatically when EV Charging is enabled',
+    toggleKey: 'include_ev',
+  },
+  all: {
+    label: 'All-in-One Board Tab (3-Column Full View)',
+    sub: 'Interactive Energy, Heat Pump & EV cards side by side with all data visible',
+    toggleKey: 'include_all_board',
+  },
+  kiosk: {
+    label: 'Wall Tablet (Kiosk) Tab',
+    sub: 'Header-free combined view for wall displays',
+    toggleKey: 'include_kiosk',
+  },
+  glance: {
+    label: 'At a Glance Tab',
+    sub: 'Phone-friendly Sections view using Community blocks',
+    toggleKey: 'include_glance',
+  },
+};
+
+function _normalizeViewOrder(rawOrder) {
+  const out = [];
+  if (Array.isArray(rawOrder)) {
+    rawOrder.forEach((entry) => {
+      const id = String(entry || '').trim().toLowerCase();
+      if (DEFAULT_VIEW_ORDER.includes(id) && !out.includes(id)) {
+        out.push(id);
+      }
+    });
+  }
+  DEFAULT_VIEW_ORDER.forEach((id) => {
+    if (!out.includes(id)) out.push(id);
+  });
+  return out;
+}
+
+function _isDefaultOrder(order) {
+  return order.length === DEFAULT_VIEW_ORDER.length && order.every((id, idx) => id === DEFAULT_VIEW_ORDER[idx]);
+}
+
 function _editorBaseStyles() {
   return `
     :host { display: block; font-family: var(--paper-font-body1_-_font-family, inherit); color: var(--primary-text-color, #e5e7eb); }
@@ -180,6 +235,73 @@ function _editorBaseStyles() {
     }
     .gq-check input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary-color, #03a9f4); cursor: pointer; flex-shrink: 0; }
     .gq-check-sub { display: block; font-size: 11.5px; color: var(--secondary-text-color, #9ca3af); margin-top: 1px; }
+    .gq-lbl-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .gq-reset-btn {
+      background: none;
+      border: none;
+      padding: 0 2px;
+      color: var(--primary-color, #38bdf8);
+      font-size: 11.5px;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .gq-reset-btn:hover { text-decoration: underline; }
+    .gq-tab-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 9px;
+      border-radius: 10px;
+      border: 1px solid var(--divider-color, rgba(148,163,184,0.22));
+      background: var(--secondary-background-color, rgba(148,163,184,0.06));
+    }
+    .gq-tab-row.is-off { opacity: 0.6; }
+    .gq-tab-lbl {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 1 1 auto;
+      min-width: 0;
+      cursor: pointer;
+      font-size: 13.5px;
+      user-select: none;
+    }
+    .gq-tab-lbl input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--primary-color, #03a9f4); cursor: pointer; flex-shrink: 0; }
+    .gq-tab-lbl input[type="checkbox"]:disabled { cursor: default; }
+    .gq-tab-txt { min-width: 0; flex: 1 1 auto; }
+    .gq-badge-first {
+      display: inline-block;
+      margin-left: 6px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 700;
+      background: rgba(3, 169, 244, 0.16);
+      color: var(--primary-color, #38bdf8);
+      vertical-align: middle;
+    }
+    .gq-order-btns { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+    .gq-ord-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      border: 1px solid var(--divider-color, rgba(148,163,184,0.32));
+      background: var(--card-background-color, rgba(17,24,39,0.55));
+      color: var(--primary-text-color, #f3f4f6);
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1;
+      font-family: inherit;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .gq-ord-btn:hover:not(:disabled) { border-color: var(--primary-color, #03a9f4); color: var(--primary-color, #03a9f4); }
+    .gq-ord-btn:disabled { opacity: 0.28; cursor: default; }
     .gq-note { font-size: 11.5px; color: var(--secondary-text-color, #9ca3af); line-height: 1.4; }
   `;
 }
@@ -220,6 +342,19 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
     _fireConfigChanged(this, next);
   }
 
+  _moveTab(tabId, delta) {
+    const order = _normalizeViewOrder(this._config && this._config.view_order);
+    const idx = order.indexOf(tabId);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= order.length) return;
+    const nextOrder = [...order];
+    const tmp = nextOrder[idx];
+    nextOrder[idx] = nextOrder[targetIdx];
+    nextOrder[targetIdx] = tmp;
+    this._updateField('view_order', nextOrder);
+    this._render();
+  }
+
   _render() {
     const cfg = this._config || {};
     const title = cfg.title !== undefined ? String(cfg.title) : 'GridIQ Energy';
@@ -230,13 +365,38 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
       : [];
     const themeOptions = ['', 'default', ...installedThemes];
     if (curTheme && !themeOptions.includes(curTheme)) themeOptions.push(curTheme);
-    const incAllBoard = cfg.include_all_board !== false;
-    const theme = cfg.theme !== undefined && cfg.theme !== null ? String(cfg.theme).trim() : '';
-    const incAllBoard = cfg.include_all_board !== false;
-    const incThermal = cfg.include_thermal !== false;
-    const incEv = cfg.include_ev !== false;
-    const incKiosk = cfg.include_kiosk !== false;
-    const incGlance = cfg.include_glance !== false;
+
+    const viewOrder = _normalizeViewOrder(cfg.view_order);
+    const isDefaultOrd = _isDefaultOrder(viewOrder);
+    const firstEnabledId = viewOrder.find((id) => {
+      const meta = VIEW_META[id];
+      return meta && (!meta.toggleKey || cfg[meta.toggleKey] !== false);
+    }) || 'overview';
+
+    const tabRowsHtml = viewOrder.map((id, idx) => {
+      const meta = VIEW_META[id];
+      if (!meta) return '';
+      const isEnabled = !meta.toggleKey || cfg[meta.toggleKey] !== false;
+      const isFirst = id === firstEnabledId;
+      const chkAttr = meta.toggleKey
+        ? `data-chk="${_escHtml(meta.toggleKey)}"${isEnabled ? ' checked' : ''}`
+        : 'checked disabled';
+      return `
+        <div class="gq-tab-row${isEnabled ? '' : ' is-off'}">
+          <label class="gq-tab-lbl">
+            <input type="checkbox" ${chkAttr} />
+            <span class="gq-tab-txt">
+              <strong>${_escHtml(meta.label)}</strong>${isFirst ? '<span class="gq-badge-first">Landing</span>' : ''}
+              <span class="gq-check-sub">${_escHtml(meta.sub)}</span>
+            </span>
+          </label>
+          <div class="gq-order-btns">
+            <button type="button" class="gq-ord-btn" data-move-up="${_escHtml(id)}" aria-label="Move ${_escHtml(meta.label)} up" title="Move up"${idx === 0 ? ' disabled' : ''}>&#8593;</button>
+            <button type="button" class="gq-ord-btn" data-move-down="${_escHtml(id)}" aria-label="Move ${_escHtml(meta.label)} down" title="Move down"${idx === viewOrder.length - 1 ? ' disabled' : ''}>&#8595;</button>
+          </div>
+        </div>
+      `;
+    }).join('');
 
     this.shadowRoot.innerHTML = `
       <style>${_editorBaseStyles()}</style>
@@ -262,29 +422,14 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
             <option value="onhw"${layout === 'onhw' ? ' selected' : ''}>On-Hardware (Compact Overlay Pills)</option>
           </select>
         </div>
-        <div class="gq-checks">
-          <label class="gq-check">
-            <input type="checkbox" data-chk="include_all_board"${incAllBoard ? ' checked' : ''} />
-            <span><strong>All-in-One Board Tab (3-Column Full View)</strong><span class="gq-check-sub">Interactive Energy, Heat Pump &amp; EV cards side by side with all data visible</span></span>
-          </label>
-          <label class="gq-check">
-            <input type="checkbox" data-chk="include_thermal"${incThermal ? ' checked' : ''} />
-            <span><strong>Heat Pump Tab</strong><span class="gq-check-sub">Shown automatically when Heat Pump is enabled</span></span>
-          </label>
-          <label class="gq-check">
-            <input type="checkbox" data-chk="include_ev"${incEv ? ' checked' : ''} />
-            <span><strong>EV Charging Tab</strong><span class="gq-check-sub">Shown automatically when EV Charging is enabled</span></span>
-          </label>
-          <label class="gq-check">
-            <input type="checkbox" data-chk="include_kiosk"${incKiosk ? ' checked' : ''} />
-            <span><strong>Wall Tablet (Kiosk) Tab</strong><span class="gq-check-sub">Header-free combined view for wall displays</span></span>
-          </label>
-          <label class="gq-check">
-            <input type="checkbox" data-chk="include_glance"${incGlance ? ' checked' : ''} />
-            <span><strong>At a Glance Tab</strong><span class="gq-check-sub">Phone-friendly Sections view using Community blocks</span></span>
-          </label>
+        <div class="gq-field">
+          <div class="gq-lbl-row">
+            <span class="gq-lbl">Tabs &amp; Order</span>
+            ${isDefaultOrd ? '' : '<button type="button" class="gq-reset-btn" data-reset-order="1">Reset default order</button>'}
+          </div>
+          <div class="gq-checks">${tabRowsHtml}</div>
         </div>
-        <div class="gq-note">The Overview tab is always included and picks your main GridIQ card automatically. All existing cards remain available in <strong>+ Add Card</strong>.</div>
+        <div class="gq-note">Use <strong>&#8593; / &#8595;</strong> to reorder tabs — whichever enabled tab sits first becomes the landing page (for example, move <strong>All-in-One</strong> to the top). Tabs for disabled modules stay hidden automatically, and all existing cards remain available in <strong>+ Add Card</strong>.</div>
       </div>
     `;
 
@@ -301,8 +446,24 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
       lSel.addEventListener('change', (e) => this._updateField('visual_layout', String(e.target.value || 'auto')));
     }
     this.shadowRoot.querySelectorAll('[data-chk]').forEach((el) => {
-      el.addEventListener('change', (e) => this._updateField(el.dataset.chk, Boolean(e.target.checked)));
+      el.addEventListener('change', (e) => {
+        this._updateField(el.dataset.chk, Boolean(e.target.checked));
+        this._render();
+      });
     });
+    this.shadowRoot.querySelectorAll('[data-move-up]').forEach((btn) => {
+      btn.addEventListener('click', () => this._moveTab(btn.dataset.moveUp, -1));
+    });
+    this.shadowRoot.querySelectorAll('[data-move-down]').forEach((btn) => {
+      btn.addEventListener('click', () => this._moveTab(btn.dataset.moveDown, 1));
+    });
+    const resetBtn = this.shadowRoot.querySelector('[data-reset-order]');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        this._updateField('view_order', [...DEFAULT_VIEW_ORDER]);
+        this._render();
+      });
+    }
   }
 }
 
@@ -389,16 +550,19 @@ class GridIQDashboardStrategy extends HTMLElement {
   static async generate(config, hass) {
     const cfg = config || {};
     const title = String(cfg.title || 'GridIQ Energy');
+    const theme = cfg.theme !== undefined && cfg.theme !== null ? String(cfg.theme).trim() : '';
     const visualLayout = ['auto', 'boxed', 'onhw'].includes(cfg.visual_layout) ? cfg.visual_layout : 'auto';
     const meta = await _fetchGridIQMeta(hass);
     const features = _inferFeatures(meta, hass);
 
+    const incAllBoard = cfg.include_all_board !== false;
     const incThermal = cfg.include_thermal !== false;
     const incEv = cfg.include_ev !== false;
     const incKiosk = cfg.include_kiosk !== false;
     const incGlance = cfg.include_glance !== false;
+    const viewOrder = _normalizeViewOrder(cfg.view_order);
 
-    const views = [];
+    const viewsById = {};
     let primaryKind = 'energy';
     if (!features.inverter_battery && features.heat_pump) {
       primaryKind = 'thermal';
@@ -407,7 +571,7 @@ class GridIQDashboardStrategy extends HTMLElement {
     }
 
     if (primaryKind === 'energy') {
-      views.push({
+      viewsById.overview = {
         title: 'Overview',
         path: 'overview',
         icon: 'gridiq:bolt',
@@ -419,9 +583,9 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout,
           },
         ],
-      });
+      };
     } else if (primaryKind === 'thermal') {
-      views.push({
+      viewsById.overview = {
         title: 'Overview',
         path: 'overview',
         icon: 'gridiq:thermal',
@@ -433,9 +597,9 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout,
           },
         ],
-      });
+      };
     } else {
-      views.push({
+      viewsById.overview = {
         title: 'Overview',
         path: 'overview',
         icon: 'gridiq:ev',
@@ -447,11 +611,11 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout,
           },
         ],
-      });
+      };
     }
 
     if (incThermal && features.heat_pump && primaryKind !== 'thermal') {
-      views.push({
+      viewsById.thermal = {
         title: 'Heat Pump',
         path: 'thermal',
         icon: 'gridiq:thermal',
@@ -463,11 +627,11 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout,
           },
         ],
-      });
+      };
     }
 
     if (incEv && features.ev && primaryKind !== 'ev') {
-      views.push({
+      viewsById.ev = {
         title: 'EV Charging',
         path: 'ev',
         icon: 'gridiq:ev',
@@ -479,7 +643,7 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout,
           },
         ],
-      });
+      };
     }
 
     const activeModules = [];
@@ -488,7 +652,7 @@ class GridIQDashboardStrategy extends HTMLElement {
     if (features.ev) activeModules.push('ev');
 
     if (incAllBoard && activeModules.length >= 2) {
-      views.push({
+      viewsById.all = {
         title: 'All-in-One',
         path: 'all',
         icon: 'mdi:view-column-outline',
@@ -500,11 +664,11 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout === 'auto' ? 'boxed' : visualLayout,
           },
         ],
-      });
+      };
     }
 
     if (incKiosk) {
-      views.push({
+      viewsById.kiosk = {
         title: 'Wall Tablet',
         path: 'kiosk',
         icon: 'mdi:tablet-dashboard',
@@ -515,7 +679,7 @@ class GridIQDashboardStrategy extends HTMLElement {
             visual_layout: visualLayout === 'auto' ? 'boxed' : visualLayout,
           },
         ],
-      });
+      };
     }
 
     if (incGlance) {
@@ -549,16 +713,21 @@ class GridIQDashboardStrategy extends HTMLElement {
         });
       }
       if (sections.length) {
-        views.push({
+        viewsById.glance = {
           title: 'At a Glance',
           path: 'glance',
           icon: 'mdi:view-dashboard-outline',
           type: 'sections',
           max_columns: Math.min(3, sections.length),
           sections,
-        });
+        };
       }
     }
+
+    const views = [];
+    viewOrder.forEach((id) => {
+      if (viewsById[id]) views.push(viewsById[id]);
+    });
 
     if (theme) {
       views.forEach((v) => { v.theme = theme; });

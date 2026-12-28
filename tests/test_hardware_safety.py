@@ -18520,3 +18520,14 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
     assert "pytest-305%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
+
+    # Tab reordering (view_order), ↑/↓ controls, and no duplicate const/let declarations in generate()/_render()
+    assert "DEFAULT_VIEW_ORDER" in strat_txt
+    assert "_normalizeViewOrder" in strat_txt
+    assert "data-move-up=" in strat_txt and "data-move-down=" in strat_txt
+    assert "data-reset-order=" in strat_txt
+    assert "viewsById" in strat_txt
+    assert strat_txt.count("const incAllBoard =") == 1, "Duplicate const incAllBoard in gridiq-strategies.js"
+    assert strat_txt.count("const theme =") == 1, "theme must be declared inside generate()"
+    assert "view_order" in strat_txt
+    assert "↑ / ↓" in rm_txt and "↑ / ↓" in ug_txt
