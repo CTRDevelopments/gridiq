@@ -401,6 +401,8 @@ from .const import (
     CONF_SUNSYNK_PROG1_TIME_ENTITY,
     CONF_SUNSYNK_PROG2_TIME_ENTITY,
     CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+    CONF_ANKER_POWER_DIRECTION_ENTITY,
+    CONF_ANKER_POWER_SETPOINT_ENTITY,
     CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_SOLCAST_POLL_INTERVAL,
     CONF_SOLCAST_TODAY,
@@ -434,7 +436,9 @@ from .const import (
     DEFAULT_TARIFF_REGION,
     DOMAIN,
     EV_BACKEND_ADVISORY,
+    EV_BACKEND_ANKER_SOLIX_V1,
     EV_BACKEND_HYPERVOLT,
+    EV_BACKEND_TESLA_WALL_CONNECTOR,
     EV_BACKEND_MYENERGI_ZAPPI,
     EV_BACKEND_OCPP,
     EV_BACKEND_OHME,
@@ -457,6 +461,7 @@ from .const import (
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
+    INVERTER_BACKEND_ANKER_SOLIX,
     INVERTER_BACKEND_DEYE,
     INVERTER_BACKEND_GROWATT,
     INVERTER_BACKEND_SOFAR,
@@ -650,6 +655,16 @@ _SIGEN_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_MIN_SOC_ENTITY,
     CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+)
+
+_ANKER_SOLIX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_ANKER_POWER_DIRECTION_ENTITY,
+    CONF_ANKER_POWER_SETPOINT_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
 )
 
 _GOODWE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
@@ -867,7 +882,7 @@ def _validate_inverter_required_fields(
         has_split_grid = bool(
             config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
         )
-        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS):
+        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS, INVERTER_BACKEND_ANKER_SOLIX):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
@@ -1207,6 +1222,18 @@ def _unified_inverter_schema(
                         min=1.0, max=50.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
                     )
                 ),
+            }
+        )
+    elif backend == INVERTER_BACKEND_ANKER_SOLIX:
+        schema.update(
+            {
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel("select"),
+                _opt(CONF_ANKER_POWER_DIRECTION_ENTITY): _entity_sel("select"),
+                _opt(CONF_ANKER_POWER_SETPOINT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
             }
         )
     elif backend == INVERTER_BACKEND_SIGENERGY:
@@ -2500,7 +2527,7 @@ def _ev_schema(
             }
         )
 
-    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT):
+    if ev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT, EV_BACKEND_ANKER_SOLIX_V1, EV_BACKEND_TESLA_WALL_CONNECTOR):
         schema.update(
             {
                 vol.Optional(
@@ -3686,6 +3713,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_SUNSYNK_DEYE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_GOODWE:
                 visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend == INVERTER_BACKEND_ANKER_SOLIX:
+                visible_optional.extend(_ANKER_SOLIX_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SIGENERGY:
                 visible_optional.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SOLAREDGE:
@@ -4172,7 +4201,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 )
             if prev_backend == EV_BACKEND_HYPERVOLT:
                 visible_optional.append(CONF_EV_ACTIVATION_MODE_ENTITY)
-            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT):
+            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT, EV_BACKEND_ANKER_SOLIX_V1, EV_BACKEND_TESLA_WALL_CONNECTOR):
                 visible_optional.extend(
                     (
                         CONF_EV_CHARGER_CONNECTED_STATES,

@@ -2913,13 +2913,16 @@ export function registerEnergyCard(shared) {
           align-items: center;
           justify-content: space-between;
           gap: 8px;
-          flex-wrap: wrap;
+          flex-wrap: nowrap;
+          min-height: 30px;
+          margin: 0 0 10px;
         }
         .gvis-live-ctrls-right {
           display: inline-flex;
           align-items: center;
           gap: 6px;
           margin-left: auto;
+          flex-shrink: 0;
         }
         .gvis-live-pill {
           display: inline-flex;
@@ -2932,6 +2935,14 @@ export function registerEnergyCard(shared) {
           font-size: 11px;
           font-weight: 700;
           color: var(--giq-ink);
+          white-space: nowrap;
+          min-width: 0;
+          max-width: 100%;
+          overflow: hidden;
+        }
+        .gvis-live-pill-txt {
+          overflow: hidden;
+          text-overflow: ellipsis;
           white-space: nowrap;
         }
         .gvis-live-pill-dot {
@@ -3068,7 +3079,8 @@ export function registerEnergyCard(shared) {
           padding: 10px 12px;
           border-radius: 14px;
         }
-        .card.gvis-kiosk .header {
+        .card.gvis-kiosk .header,
+        .card.gvis-kiosk .gvis-live-ctrls {
           display: none !important;
         }
         .card.gvis-kiosk.gvis-kiosk-multi {
@@ -9000,7 +9012,9 @@ export function registerEnergyCard(shared) {
           const rawState = this._str('dispatcher_sensor', '');
           const cleanModeLabel = (() => {
             if (rawDbg && !/^[-+]?\d+(?:\.\d+)?$/.test(rawDbg)) {
-              return rawDbg.split('(')[0].trim().slice(0, 22) || 'Self-Use';
+              const stripped = rawDbg.split('(')[0].replace(/^on[- ]grid[,:]?\s*/i, '').trim();
+              const base = stripped || rawDbg.split('(')[0].trim() || 'Self-Use';
+              return base.replace(/\b\w/g, (c) => c.toUpperCase());
             }
             if (rawMode && !/^[-+]?\d+(?:\.\d+)?$/.test(rawMode)) {
               return rawMode.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -9012,7 +9026,9 @@ export function registerEnergyCard(shared) {
           const socVal = (socSt && socSt.state !== 'unknown' && socSt.state !== 'unavailable') ? `${this._num('battery_soc', 0).toFixed(0)}% SoC` : '';
           const sh = this._getShadowModeState ? this._getShadowModeState() : null;
           const lblParts = [sh && sh.active ? 'Shadow Mode' : cleanModeLabel, socVal].filter(Boolean);
-          stTxt.textContent = lblParts.join(' · ');
+          const fullPillTxt = lblParts.join(' · ');
+          stTxt.textContent = fullPillTxt;
+          stPill.title = fullPillTxt;
         }
       }
 
@@ -11914,15 +11930,15 @@ export function registerEnergyCard(shared) {
                   ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
                   <button class="tab-btn" data-tab="controls">Controls</button>
                 </div>
-                <div class="gvis-live-ctrls" data-live-ctrls-bar>
-                  <span class="gvis-live-pill" data-live-status-pill style="display:none;"><span class="gvis-live-pill-dot"></span><span data-live-status-txt></span></span>
-                  <div class="gvis-live-ctrls-right">
-                    <button type="button" class="gvis-layout-btn" data-vis-layout-cycle title="Switch Visual layout (Auto / Boxed / On-Hardware)">⊞ Auto</button>
-                    <div class="gvis-view-switch" data-live-view-wrap>
-                      <button type="button" class="gvis-vs-btn" data-live-view="visual">Visual</button>
-                      <button type="button" class="gvis-vs-btn" data-live-view="classic">Classic</button>
-                    </div>
-                  </div>
+              </div>
+            </div>
+            <div class="gvis-live-ctrls" data-live-ctrls-bar>
+              <span class="gvis-live-pill" data-live-status-pill style="display:none;"><span class="gvis-live-pill-dot"></span><span class="gvis-live-pill-txt" data-live-status-txt></span></span>
+              <div class="gvis-live-ctrls-right">
+                <button type="button" class="gvis-layout-btn" data-vis-layout-cycle title="Switch Visual layout (Auto / Boxed / On-Hardware)">⊞ Auto</button>
+                <div class="gvis-view-switch" data-live-view-wrap>
+                  <button type="button" class="gvis-vs-btn" data-live-view="visual">Visual</button>
+                  <button type="button" class="gvis-vs-btn" data-live-view="classic">Classic</button>
                 </div>
               </div>
             </div>

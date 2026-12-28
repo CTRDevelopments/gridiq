@@ -593,7 +593,7 @@ export function registerEvCard(shared) {
       const layLbl = this._evLayoutMode === 'boxed' ? '⊞ Boxed' : (this._evLayoutMode === 'onhw' ? '◎ On-HW' : '⊞ Auto');
       return `
         <div class="evis-subbar">
-          ${statusPillHtml}${displayLockBtnHtml}
+          <div class="evis-subbar-left">${statusPillHtml}${displayLockBtnHtml}</div>
           <div class="evis-subbar-right">
             ${isVis ? `<button type="button" class="evis-sub-btn" data-ev-layout-cycle title="Cycle 3D Layout: Auto / Boxed / On-Hardware">${layLbl}</button>` : ''}
             <div class="seg-group evis-sub-seg">
@@ -842,7 +842,7 @@ export function registerEvCard(shared) {
         <button class="disp-lock-pill ${dispEnabled ? 'disp-unlocked' : 'disp-locked'}"
                 data-toggle="ev_display_control"
                 data-tip="Modbus Reg 5050: Click to ${dispEnabled ? 'lock' : 'unlock'} Victron EVCS touchscreen">
-          ${dispEnabled ? '🔓 Screen Unlocked' : '🔒 Screen Locked'}
+          ${dispEnabled ? '🔓 Unlocked' : '🔒 Locked'}
         </button>
       ` : '';
 
@@ -1547,9 +1547,11 @@ export function registerEvCard(shared) {
           opacity: 0.85;
         }
         /* 3D Isometric EV Visual View (v0.8.0-beta.58) */
-        .evis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:0 0 10px; flex-wrap:wrap; }
-        .evis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
-        .evis-subbar .status-pill, .evis-subbar .disp-lock-pill { padding:4px 10px; border-radius:999px; font-size:11.5px; font-weight:700; white-space:nowrap; }
+        .evis-subbar { display:flex; justify-content:space-between; align-items:center; gap:7px; margin:0 0 10px; min-height:30px; flex-wrap:nowrap; }
+        .evis-subbar-left { display:inline-flex; align-items:center; gap:6px; flex-wrap:nowrap; min-width:0; flex:1 1 auto; overflow:hidden; }
+        .evis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; flex-shrink:0; margin-left:auto; }
+        .evis-subbar .status-pill { padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; flex:0 1 auto; }
+        .evis-subbar .disp-lock-pill { padding:4px 9px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; flex-shrink:0; }
         .evis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }
         .evis-sub-btn:hover { background:var(--giq-surf-3); }
         .evis-sub-seg { border-radius:999px; }

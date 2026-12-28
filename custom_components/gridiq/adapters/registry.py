@@ -31,13 +31,17 @@ from ..const import (
     CONF_SE_CONTROL_MODE_ENTITY,
     CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
     CONF_SUNSYNK_PROG1_SOC_ENTITY,
+    CONF_ANKER_POWER_DIRECTION_ENTITY,
+    CONF_ANKER_POWER_SETPOINT_ENTITY,
     CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_SIGEN_EMS_MODE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
     CONF_SOLAX_PASSIVE_GRID_ENTITY,
     CONF_SOLAX_RC_MODE_ENTITY,
     EV_BACKEND_GENERIC,
+    EV_BACKEND_ANKER_SOLIX_V1,
     EV_BACKEND_HYPERVOLT,
+    EV_BACKEND_TESLA_WALL_CONNECTOR,
     EV_BACKEND_MYENERGI_ZAPPI,
     EV_BACKEND_OCPP,
     EV_BACKEND_OHME,
@@ -46,6 +50,7 @@ from ..const import (
     HEATPUMP_BACKEND_MONITOR,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
+    INVERTER_BACKEND_ANKER_SOLIX,
     INVERTER_BACKEND_DEYE,
     INVERTER_BACKEND_FOXESS,
     INVERTER_BACKEND_GIVENERGY,
@@ -68,7 +73,9 @@ from .base import (
     BaseVehicleAdapter,
 )
 from .chargers.generic_ha import AdvisoryChargerAdapter, GenericHAChargerAdapter
+from .chargers.anker_solix_ev import AnkerSolixV1ChargerAdapter
 from .chargers.hypervolt import HypervoltChargerAdapter
+from .chargers.tesla_wall_connector import TeslaWallConnectorChargerAdapter
 from .chargers.myenergi_zappi import MyenergiZappiChargerAdapter
 from .chargers.ocpp import OCPPChargerAdapter
 from .chargers.ohme import OhmeChargerAdapter
@@ -80,6 +87,7 @@ from .heatpumps.vaillant_ebusd import (
     has_vaillant_ebusd_readonly_sensors,
 )
 from .inverters.generic_ha import GenericHAInverterAdapter
+from .inverters.anker_solix import AnkerSolixInverterAdapter
 from .inverters.foxess import FoxESSInverterAdapter
 from .inverters.givenergy import GivEnergyInverterAdapter
 from .inverters.goodwe import GoodWeInverterAdapter
@@ -125,6 +133,7 @@ _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     LuxPowerInverterAdapter(),
     SunsynkInverterAdapter(),
     DeyeInverterAdapter(),
+    AnkerSolixInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )
@@ -134,6 +143,8 @@ _CHARGER_ADAPTERS: tuple[BaseChargerAdapter, ...] = (
     OhmeChargerAdapter(),
     MyenergiZappiChargerAdapter(),
     HypervoltChargerAdapter(),
+    AnkerSolixV1ChargerAdapter(),
+    TeslaWallConnectorChargerAdapter(),
     OCPPChargerAdapter(),
     GenericHAChargerAdapter(),
     AdvisoryChargerAdapter(),

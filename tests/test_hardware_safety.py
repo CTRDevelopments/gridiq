@@ -11103,7 +11103,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.63"
+    assert manifest["version"] == VERSION == "0.8.0-beta.64"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11271,7 +11271,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.63"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.64"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11302,7 +11302,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.63"
+    assert report.bundle_version == "0.8.0-beta.64"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11312,16 +11312,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.63"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.64"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.63"
+    assert wrapped_report.bundle_version == "0.8.0-beta.64"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.63"
+    assert sample_report.bundle_version == "0.8.0-beta.64"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -17248,3 +17248,165 @@ async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dh
     assert "white-space:normal;overflow-wrap:anywhere;" in gt_txt
     assert "DHW Pattern ·" in gt_txt
     assert "Learned Pattern:" in gt_txt
+
+
+# =============================================================================
+# BETA.64: ANKER SOLIX INVERTER, ANKER SOLIX V1 EV CHARGER, TESLA WALL CONNECTOR, LIVE COP & 3-CARD HEADER ALIGNMENT
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta64_anker_solix_inverter_v1_ev_tesla_wall_connector_and_ui_alignment(
+    fake_hass: Any,
+) -> None:
+    """Verify Anker SOLIX Inverter, Anker SOLIX V1 EV Charger, Tesla Wall Connector, Heat-Pump-Only config flow, Live COP/Today SPF labels, and locked single-row 3-card subbars."""
+    import sys as _sys
+    import types as _types
+    from custom_components.gridiq.adapters.base import (
+        ChargerIntent,
+        ChargerIntentType,
+        ChargerState,
+        InverterIntent,
+        InverterIntentType,
+    )
+    from custom_components.gridiq.adapters.chargers.anker_solix_ev import AnkerSolixV1ChargerAdapter
+    from custom_components.gridiq.adapters.chargers.tesla_wall_connector import TeslaWallConnectorChargerAdapter
+    from custom_components.gridiq.adapters.inverters.anker_solix import AnkerSolixInverterAdapter
+    from custom_components.gridiq.adapters.registry import (
+        get_charger_adapter,
+        get_inverter_adapter,
+    )
+    from custom_components.gridiq.config_flow import GridIQConfigFlow
+    from custom_components.gridiq.const import (
+        CONF_ANKER_POWER_DIRECTION_ENTITY,
+        CONF_ANKER_POWER_SETPOINT_ENTITY,
+        CONF_ENABLE_EV,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY,
+        CONF_EV_STATUS_ENTITY,
+        CONF_MIN_SOC_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        EV_BACKEND_ANKER_SOLIX_V1,
+        EV_BACKEND_TESLA_WALL_CONNECTOR,
+        INVERTER_BACKEND_ANKER_SOLIX,
+    )
+
+    # 1. Registry resolves all 3 new adapters cleanly
+    inv = get_inverter_adapter(INVERTER_BACKEND_ANKER_SOLIX)
+    ev_anker = get_charger_adapter(EV_BACKEND_ANKER_SOLIX_V1)
+    ev_twc = get_charger_adapter(EV_BACKEND_TESLA_WALL_CONNECTOR)
+    assert isinstance(inv, AnkerSolixInverterAdapter)
+    assert isinstance(ev_anker, AnkerSolixV1ChargerAdapter)
+    assert isinstance(ev_twc, TeslaWallConnectorChargerAdapter)
+
+    # 2. Anker SOLIX Official Local Modbus TCP discovery & signed register 10071 writes
+    er_mod = _sys.modules["homeassistant.helpers.entity_registry"]
+    reg = er_mod.async_get(fake_hass)
+
+    def _add(eid: str, state: str, platform: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        reg.entities[eid] = _types.SimpleNamespace(
+            entity_id=eid,
+            domain=eid.split(".")[0],
+            platform=platform,
+            disabled=False,
+            device_id=f"dev_{platform}",
+            unique_id=f"uid_{eid}",
+            original_name=eid.split(".")[1],
+            name=eid.split(".")[1],
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.anker_solarbank_battery_soc", "65", "anker_solix_official", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.anker_solarbank_battery_power", "1200", "anker_solix_official", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.anker_solarbank_total_pv_power", "2400", "anker_solix_official", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.anker_solarbank_main_meter_total_power", "-500", "anker_solix_official", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.anker_solarbank_operating_mode", "Self-Consumption", "anker_solix_official", {"options": ["Self-Consumption", "Third-Party Controlled", "Backup"]})
+    _add("select.anker_solarbank_battery_power_direction", "Standby", "anker_solix_official", {"options": ["Standby", "Charge", "Discharge"]})
+    _add("number.anker_solarbank_battery_power_setpoint", "0", "anker_solix_official", {"min": -3600, "max": 3600, "unit_of_measurement": "W"})
+    _add("number.anker_solarbank_soc_min", "10", "anker_solix_official", {"min": 5, "max": 95, "unit_of_measurement": "%"})
+
+    assert inv.is_available(fake_hass) is True
+    inv_disc = inv.discover(fake_hass)
+    assert inv_disc[CONF_WORK_MODE_ENTITY] == "select.anker_solarbank_operating_mode"
+    assert inv_disc[CONF_ANKER_POWER_SETPOINT_ENTITY] == "number.anker_solarbank_battery_power_setpoint"
+    assert inv_disc[CONF_ANKER_POWER_DIRECTION_ENTITY] == "select.anker_solarbank_battery_power_direction"
+    assert inv_disc[CONF_MIN_SOC_ENTITY] == "number.anker_solarbank_soc_min"
+
+    res_chg = await inv.async_execute_intent(
+        fake_hass, inv_disc, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=2.4)
+    )
+    assert res_chg.applied is True
+    assert any(
+        dom == "number" and svc == "set_value" and data.get("entity_id") == "number.anker_solarbank_battery_power_setpoint" and float(data.get("value", 0)) == -2400.0
+        for dom, svc, data in fake_hass.services.calls
+    )
+
+    # 3. Anker SOLIX V1 EV Charger discovery (ignores Solarbank entities!) & amp control
+    _add("sensor.anker_v1_charging_power", "7.2", "anker_solix_v1", {"device_class": "power", "unit_of_measurement": "kW"})
+    _add("sensor.anker_v1_charging_status", "Charging", "anker_solix_v1")
+    _add("switch.anker_v1_charging", "on", "anker_solix_v1")
+    _add("number.anker_v1_max_current", "16", "anker_solix_v1", {"min": 6, "max": 32, "unit_of_measurement": "A"})
+    assert ev_anker.is_available(fake_hass) is True
+    ev_a_disc = ev_anker.discover(fake_hass)
+    assert ev_a_disc[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.anker_v1_charging"
+    assert ev_a_disc[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.anker_v1_max_current"
+    assert ev_a_disc[CONF_EV_STATUS_ENTITY] == "sensor.anker_v1_charging_status"
+
+    # 4. Tesla Wall Connector: local current*voltage telemetry + read-only fallback + optional Tesla Fleet delegation
+    _add("sensor.tesla_wall_connector_status", "charging", "tesla_wall_connector")
+    _add("binary_sensor.tesla_wall_connector_contactor_closed", "on", "tesla_wall_connector")
+    _add("sensor.tesla_wall_connector_vehicle_current", "32.0", "tesla_wall_connector", {"unit_of_measurement": "A"})
+    _add("sensor.tesla_wall_connector_grid_voltage", "235.0", "tesla_wall_connector", {"unit_of_measurement": "V"})
+    _add("sensor.tesla_wall_connector_session_energy", "14.5", "tesla_wall_connector", {"device_class": "energy", "unit_of_measurement": "kWh"})
+
+    twc_disc_ro = ev_twc.discover(fake_hass)
+    assert twc_disc_ro[CONF_EV_STATUS_ENTITY] == "sensor.tesla_wall_connector_status"
+    assert ev_twc.effective_capabilities(twc_disc_ro).supports_current_modulation is False
+    tel_twc = ev_twc.read_telemetry(fake_hass, twc_disc_ro)
+    assert tel_twc.state == ChargerState.CHARGING
+    assert abs(tel_twc.power_kw - 7.52) < 0.05
+    out_ro = await ev_twc.async_execute_intent(
+        fake_hass, twc_disc_ro, ChargerIntent(intent=ChargerIntentType.START, target_amps=16)
+    )
+    assert out_ro.applied is False and out_ro.reason_code == "telemetry_only"
+
+    _add("switch.model_3_charge", "off", "tesla_fleet")
+    _add("number.model_3_charging_amps", "16", "tesla_fleet", {"min": 5, "max": 32, "unit_of_measurement": "A"})
+    twc_disc_ctrl = ev_twc.discover(fake_hass)
+    assert twc_disc_ctrl[CONF_EV_CHARGE_SWITCH_ENTITY] == "switch.model_3_charge"
+    assert twc_disc_ctrl[CONF_EV_CURRENT_LIMIT_ENTITY] == "number.model_3_charging_amps"
+    assert ev_twc.effective_capabilities(twc_disc_ctrl).supports_current_modulation is True
+
+    # 5. Heat-Pump-Only setup in Config Flow skips inverter step cleanly
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    res_hp_only = await flow.async_step_user(
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_EV: False,
+        }
+    )
+    assert res_hp_only["step_id"] == "tariffs"
+
+    # 6. Frontend Live COP, Today Space/DHW SPF & locked single-row 3-card subbars
+    front_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "frontend"
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "Live COP ${live.liveCop.toFixed(2)}" in gt_txt
+    assert "Live COP ${live.liveCop.toFixed(1)}" in gt_txt
+    assert "const todaySpaceSpf = spf.today && spf.today.space_spf;" in gt_txt
+    assert "Unit Reported: Space" in gt_txt
+    assert ".tvis-subbar { display:flex; justify-content:space-between; align-items:center; gap:7px; margin:0 0 10px; min-height:30px; flex-wrap:nowrap; }" in gt_txt
+    assert ".evis-subbar { display:flex; justify-content:space-between; align-items:center; gap:7px; margin:0 0 10px; min-height:30px; flex-wrap:nowrap; }" in ev_txt
+    assert ".card.gvis-kiosk .gvis-live-ctrls {" in ge_txt
+    assert "flex-wrap: nowrap;" in ge_txt
+    assert "slice(0, 22)" not in ge_txt

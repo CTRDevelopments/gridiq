@@ -988,15 +988,26 @@ export function registerThermalCard(shared) {
         ? `<span class="tvis-sub-inline" data-tip="${live.thermalSource === 'physics_flow_dt' ? 'Calculated live from Flow Rate × (Flow − Return) × 1.163.' : 'Live measured thermal output power.'}"> · ${live.thermalKw.toFixed(2)} kW out${live.thermalSource === 'physics_flow_dt' ? ' (ΔT)' : ''}</span>`
         : '';
       const copTxt = live.liveCop !== null
-        ? `COP ${live.liveCop.toFixed(2)}`
-        : (spfSeasonal ? `SPF ${Number(spfSeasonal).toFixed(2)}` : (copA7W35 ? `Rated ${Number(copA7W35).toFixed(1)}` : 'EN 14511'));
+        ? `Live COP ${live.liveCop.toFixed(2)}`
+        : (spfSeasonal ? `Seasonal SPF ${Number(spfSeasonal).toFixed(2)}` : (copA7W35 ? `Rated ${Number(copA7W35).toFixed(1)}` : 'EN 14511'));
       const htcVal = Number(tl.htc_w_k || this._attr('predicted_hp', 'effective_htc_w_k', this._num('home_htc', 350)));
       const tauVal = Number(tl.tau_hours || (this._wsMeta && this._wsMeta.home_tau) || 94);
-      const spaceSpfVal = (spf.seasonal && spf.seasonal.space_spf) || live.copHc;
-      const dhwSpfVal = (spf.seasonal && spf.seasonal.dhw_spf) || live.copHwc;
-      const spfSplitTxt = (spaceSpfVal || dhwSpfVal)
-        ? ` · Space ${spaceSpfVal ? Number(spaceSpfVal).toFixed(1) : '—'} / DHW ${dhwSpfVal ? Number(dhwSpfVal).toFixed(1) : '—'}`
-        : '';
+      const todaySpaceSpf = spf.today && spf.today.space_spf;
+      const todayDhwSpf = spf.today && spf.today.dhw_spf;
+      const seasSpaceSpf = (spf.seasonal && spf.seasonal.space_spf) || live.copHc;
+      const seasDhwSpf = (spf.seasonal && spf.seasonal.dhw_spf) || live.copHwc;
+      let spfSplitTxt = '';
+      if (spfToday) {
+        if (todaySpaceSpf && todayDhwSpf) {
+          spfSplitTxt = ` (Space ${Number(todaySpaceSpf).toFixed(1)} / DHW ${Number(todayDhwSpf).toFixed(1)})`;
+        } else if (todaySpaceSpf) {
+          spfSplitTxt = ` (Space ${Number(todaySpaceSpf).toFixed(1)})`;
+        } else if (todayDhwSpf) {
+          spfSplitTxt = ` (DHW ${Number(todayDhwSpf).toFixed(1)})`;
+        }
+      } else if (seasSpaceSpf || seasDhwSpf) {
+        spfSplitTxt = ` · Seasonal Space ${seasSpaceSpf ? Number(seasSpaceSpf).toFixed(1) : '—'} / DHW ${seasDhwSpf ? Number(seasDhwSpf).toFixed(1) : '—'}`;
+      }
 
       const boxHp = `
         <div class="tvis-box ac-amber" data-th-nav="overview">
@@ -1297,7 +1308,7 @@ export function registerThermalCard(shared) {
       if (live.hasPowerSensor) {
         statusPillCls = isRunning ? (live.opMode === 'dhw' ? 'pill-cyan' : 'pill-amber') : 'pill-green';
         statusText = isRunning
-          ? `${this._escHtml(opLabel)} · ${live.elecKw.toFixed(2)} kW${live.liveCop !== null ? ` · COP ${live.liveCop.toFixed(1)}` : ''}`
+          ? `${this._escHtml(opLabel)} · ${live.elecKw.toFixed(2)} kW${live.liveCop !== null ? ` · Live COP ${live.liveCop.toFixed(1)}` : ''}`
           : 'Standby';
       } else {
         statusPillCls = 'pill-cyan';
@@ -1313,7 +1324,7 @@ export function registerThermalCard(shared) {
 
       if (live.liveCop !== null) {
         livePerfLabel = 'LIVE MEASURED COP';
-        livePerfVal = `COP ${live.liveCop.toFixed(2)}`;
+        livePerfVal = `Live COP ${live.liveCop.toFixed(2)}`;
         livePerfCls = 'green';
         if (live.thermalKw !== null && isRunning) livePerfSubParts.push(`Heat <strong>${live.thermalKw.toFixed(2)} kW</strong>`);
         if (live.flowTempC !== null) livePerfSubParts.push(`Flow <strong>${live.flowTempC.toFixed(1)}°C</strong>`);
@@ -1929,7 +1940,7 @@ export function registerThermalCard(shared) {
       const spfSpace = spf.seasonal && spf.seasonal.space_spf ? Number(spf.seasonal.space_spf).toFixed(2) : (live.copHc !== null ? live.copHc.toFixed(2) : '—');
       const spfDhw = spf.seasonal && spf.seasonal.dhw_spf ? Number(spf.seasonal.dhw_spf).toFixed(2) : (live.copHwc !== null ? live.copHwc.toFixed(2) : '—');
       const unitCopTxt = (live.copHc !== null || live.copHwc !== null)
-        ? `Unit Space ${live.copHc !== null ? live.copHc.toFixed(2) : '—'} / DHW ${live.copHwc !== null ? live.copHwc.toFixed(2) : '—'}`
+        ? `Unit Reported: Space ${live.copHc !== null ? live.copHc.toFixed(2) : '—'} / DHW ${live.copHwc !== null ? live.copHwc.toFixed(2) : '—'}`
         : 'Rolling GridIQ efficiency';
 
       const allEightCardsHtml = [
@@ -2188,12 +2199,13 @@ export function registerThermalCard(shared) {
         .tvis-strip { display:flex; flex-wrap:wrap; gap:10px 16px; padding:8px 12px; border-radius:12px; background:var(--giq-surf-1); border:1px solid var(--giq-surf-2); font-size:12px; color:var(--giq-text-mid); }
         .tvis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .tvis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-        .tvis-subbar { display:flex; justify-content:flex-end; align-items:center; gap:7px; margin:0 0 10px; flex-wrap:wrap; }
+        .tvis-subbar { display:flex; justify-content:space-between; align-items:center; gap:7px; margin:0 0 10px; min-height:30px; flex-wrap:nowrap; }
         .tcal-cop-tbl { width:100%; border-collapse:separate; border-spacing:3px; font-size:11px; text-align:center; }
         .tcal-cop-tbl th { padding:5px 6px; color:var(--giq-text-mid); font-weight:700; font-size:10.5px; }
         .tcal-cop-tbl td { padding:6px 5px; border-radius:6px; font-variant-numeric:tabular-nums; }
-        .tvis-subbar-left, .tvis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; }
-        .tvis-subbar .status-pill { padding:4px 11px; border-radius:999px; font-size:11.5px; font-weight:700; }
+        .tvis-subbar-left { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; min-width:0; flex:1 1 auto; overflow:hidden; }
+        .tvis-subbar-right { display:inline-flex; align-items:center; gap:7px; flex-wrap:nowrap; flex-shrink:0; margin-left:auto; }
+        .tvis-subbar .status-pill { padding:4px 10px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; min-width:0; }
         .tvis-sub-btn { padding:5px 11px; border-radius:999px; border:1px solid var(--giq-bdr-1); background:var(--giq-surf-2); color:var(--giq-text-hi); font-size:11.5px; font-weight:700; cursor:pointer; font-family:inherit; white-space:nowrap; }
         .tvis-sub-btn:hover { background:var(--giq-surf-3); color:var(--giq-ink); }
         .tvis-sub-seg { margin:0; border-radius:999px; }

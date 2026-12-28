@@ -107,7 +107,9 @@
           "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW \u2014 for % Power Scaling)",
           "enable_neg_export_curtailment": "Enable Zero-Export PV Curtailment on Negative Export Prices",
           "neg_export_curtail_threshold_p": "PV Curtailment & Negative-Export Soak-Up Threshold (p/kWh)",
-          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional \u2014 number/switch/select)"
+          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional \u2014 number/switch/select)",
+          "anker_power_direction_entity": "Anker SOLIX Power Direction Select (Optional \u2014 Local Modbus TCP)",
+          "anker_power_setpoint_entity": "Anker SOLIX Power Setpoint / Output Preset (Optional)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0\u2013100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -182,7 +184,9 @@
           "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
           "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold \u2014 keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
           "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
-          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706\u20132708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM."
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706\u20132708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM.",
+          "anker_power_direction_entity": "Optional Charge / Discharge / Standby direction selector from the Anker SOLIX Official Local Modbus integration.",
+          "anker_power_setpoint_entity": "Optional battery power setpoint (Local Modbus TCP) or system output preset (ha-anker-solix) used for active charge, hold, and export."
         }
       },
       "tariffs": {
@@ -615,7 +619,9 @@
           "fox_rated_power_kw": "FoxESS Rated Inverter Power (kW \u2014 for % Power Scaling)",
           "enable_neg_export_curtailment": "Enable Zero-Export PV Curtailment on Negative Export Prices",
           "neg_export_curtail_threshold_p": "PV Curtailment & Negative-Export Soak-Up Threshold (p/kWh)",
-          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional \u2014 number/switch/select)"
+          "export_limit_entity": "Export Limit / Zero-Export Entity (Optional \u2014 number/switch/select)",
+          "anker_power_direction_entity": "Anker SOLIX Power Direction Select (Optional \u2014 Local Modbus TCP)",
+          "anker_power_setpoint_entity": "Anker SOLIX Power Setpoint / Output Preset (Optional)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -658,7 +664,9 @@
           "fox_rated_power_kw": "Inverter rated AC power in kW (e.g. 5.0 kW for H1-5.0 or 10.0 kW for H3-10.0) used only when charge/discharge power limits are exposed as %.",
           "enable_neg_export_curtailment": "OFF by default. When ON, GridIQ switches the inverter to Zero-Export (transition-only, EEPROM-safe) whenever live export price drops below the threshold \u2014 keeping solar powering house, EV, battery & Smart Loads while throttling surplus export. Always restores your baseline limit on recovery or Stop.",
           "neg_export_curtail_threshold_p": "Default 0.0 p/kWh (negative export only). Raise slightly (e.g. 0.1 p/kWh) to also zero-export during 0.0p Agile Outgoing middays.",
-          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706\u20132708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM."
+          "export_limit_entity": "Optional writable export-limit number (W/%), solar-sell/zero-export switch, or select entity. Victron Modbus uses Regs 2706\u20132708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM.",
+          "anker_power_direction_entity": "Optional Charge / Discharge / Standby direction selector from the Anker SOLIX Official Local Modbus integration.",
+          "anker_power_setpoint_entity": "Optional battery power setpoint (Local Modbus TCP) or system output preset (ha-anker-solix) used for active charge, hold, and export."
         }
       },
       "tariffs": {

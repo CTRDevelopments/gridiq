@@ -327,3 +327,19 @@ When export prices drop below your configured **PV Curtailment Threshold** (defa
 Don't see your inverter, charger, or car listed? Share your Home Assistant entity list from **Developer Tools → States** in **[GitHub Discussions — Hardware Support](https://github.com/CTRDevelopments/gridiq/discussions/categories/hardware-support)** to request an auto-detected adapter!
 
 [↑ Back to contents](#contents)
+
+
+---
+
+## 9. Anker SOLIX Battery / Inverter & EV Chargers (Anker SOLIX V1 & Tesla Wall Connector)
+
+### Anker SOLIX Home Batteries & Hybrid Inverters
+GridIQ auto-detects both the official local Modbus TCP integration (`anker_solix_official` — Solarbank 4, Max AC, Max, XE, and Power Dock) and the community `ha-anker-solix` / SOLIX X1 integrations (`anker_solix`, `anker_solix_x1`).
+* **Local Modbus TCP (Recommended):** Enable **Modbus TCP** under **Three-Party Control Settings** in the Anker app and install **Anker SOLIX Official** in Home Assistant. GridIQ automatically discovers SOC, PV, grid, load, operating mode, power direction, power setpoint, and reserve SOC.
+* **Community Cloud / MQTT (`ha-anker-solix`):** Works cleanly for Solarbank 1/2/2 AC/3, Power Dock, and SOLIX X1, both in Shadow Mode and active control.
+
+### Anker SOLIX V1 Smart EV Charger
+Auto-detected from either the local Modbus TCP integration (`anker_solix_v1`) or `ha-anker-solix` (A5191 EV Charger MQTT), supporting start/stop control and live 6–32 A solar surplus modulation while ignoring Solarbank battery entities on the same account.
+
+### Tesla Wall Connector (Gen 3 / Universal)
+Home Assistant's built-in `tesla_wall_connector` integration polls the wallbox locally over LAN for live plug-in state, contactor state, current, voltage, and session energy (calculating live kW automatically from current × voltage when no power sensor is present). Because Tesla's local Wall Connector API is read-only, GridIQ automatically suggests your Tesla vehicle's charge switch and charging amps entities (`tesla_fleet`, `teslemetry`, or `tessie`) when installed, or runs cleanly in read-only monitoring mode for non-Tesla EVs.

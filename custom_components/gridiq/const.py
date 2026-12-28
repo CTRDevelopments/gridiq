@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.63"
+VERSION = "0.8.0-beta.64"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -27,6 +27,7 @@ INVERTER_BACKEND_GIVENERGY = "givenergy"
 INVERTER_BACKEND_FOXESS = "foxess"
 INVERTER_BACKEND_SUNSYNK = "sunsynk"
 INVERTER_BACKEND_DEYE = "deye"
+INVERTER_BACKEND_ANKER_SOLIX = "anker_solix"
 INVERTER_BACKEND_GENERIC = "generic_manual"
 
 SOLAX_FAMILY_BACKENDS: tuple[str, ...] = (
@@ -102,12 +103,18 @@ CONF_SUNSYNK_MAX_SELL_POWER_ENTITY = "sunsynk_max_sell_power_entity"
 CONF_SUNSYNK_PROG1_TIME_ENTITY = "sunsynk_prog1_time_entity"
 CONF_SUNSYNK_PROG2_TIME_ENTITY = "sunsynk_prog2_time_entity"
 
+# Anker SOLIX (Official Local Modbus TCP `anker_solix_official` & Community `ha-anker-solix` / X1)
+CONF_ANKER_POWER_DIRECTION_ENTITY = "anker_power_direction_entity"
+CONF_ANKER_POWER_SETPOINT_ENTITY = "anker_power_setpoint_entity"
+
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
 EV_BACKEND_OHME = "ohme"
 EV_BACKEND_OCPP = "ocpp"
 EV_BACKEND_MYENERGI_ZAPPI = "myenergi_zappi"
 EV_BACKEND_HYPERVOLT = "hypervolt"
+EV_BACKEND_ANKER_SOLIX_V1 = "anker_solix_v1"
+EV_BACKEND_TESLA_WALL_CONNECTOR = "tesla_wall_connector"
 EV_BACKEND_GENERIC = "generic_ha"
 EV_BACKEND_ADVISORY = "advisory"
 
