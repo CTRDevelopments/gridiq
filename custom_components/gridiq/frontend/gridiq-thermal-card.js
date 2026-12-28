@@ -1455,13 +1455,10 @@ export function registerThermalCard(shared) {
             <thead>
               <tr>
                 <th>Strategy</th>
-                <th>48h Net</th>
-                <th>vs. Current</th>
+                <th>48h Home Net</th>
                 <th>HP kWh</th>
-                <th>Avg COP</th>
-                <th>Temp Band</th>
-                ${showMinSoc ? '<th>Min SoC</th>' : ''}
-                <th>Status</th>
+                <th>COP</th>
+                <th>${showMinSoc ? 'Temp / Min SoC' : 'Temp Band'}</th>
               </tr>
             </thead>
             <tbody>
@@ -1476,17 +1473,28 @@ export function registerThermalCard(shared) {
                   ? `<span class="tco-badge rec">${execOn ? 'Executing' : 'Recommended'}</span>`
                   : (r.within_comfort_band
                     ? '<span class="tco-badge ok">In Band</span>'
-                    : '<span class="tco-badge warn">Outside Band</span>');
+                    : '<span class="tco-badge warn">Outside</span>');
+                const breakdownTip = `Energy ${fmtMoney(r.energy_48h_gbp || r.net_48h_gbp)} · Thermal bank ${Number(r.thermal_bank_adj_gbp || 0) >= 0 ? '+' : ''}${fmtMoney(r.thermal_bank_adj_gbp || 0)}${Number(r.backup_penalty_gbp || 0) > 0 ? ` · Backup ${fmtMoney(r.backup_penalty_gbp)}` : ''}`;
+                const tempTxt = `${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C`;
+                const socSub = showMinSoc && r.min_soc_pct !== null && r.min_soc_pct !== undefined
+                  ? `<div class="tco-sub">Min ${Number(r.min_soc_pct).toFixed(0)}% SoC</div>`
+                  : '';
                 return `
                   <tr class="${isRec ? 'tco-row-rec' : ''}">
-                    <td><strong>${this._escHtml(r.label || r.id)}</strong></td>
-                    <td><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></td>
-                    <td class="tco-${dCls}">${this._escHtml(dTxt)}</td>
+                    <td>
+                      <div class="tco-name">${this._escHtml(r.label || r.id)}</div>
+                      <div class="tco-sub">${badge}</div>
+                    </td>
+                    <td title="${this._escHtml(breakdownTip)}">
+                      <div><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></div>
+                      <div class="tco-sub tco-${dCls}">${this._escHtml(dTxt)}</div>
+                    </td>
                     <td>${Number(r.hp_kwh_48h || 0).toFixed(1)}</td>
                     <td>${r.avg_cop ? Number(r.avg_cop).toFixed(2) : '—'}</td>
-                    <td>${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C</td>
-                    ${showMinSoc ? `<td>${r.min_soc_pct !== null && r.min_soc_pct !== undefined ? `${Number(r.min_soc_pct).toFixed(0)}%` : '—'}</td>` : ''}
-                    <td>${badge}</td>
+                    <td>
+                      <div>${tempTxt}</div>
+                      ${socSub}
+                    </td>
                   </tr>`;
               }).join('')}
             </tbody>
@@ -2470,10 +2478,12 @@ export function registerThermalCard(shared) {
         .tco-title { font-size:14px; font-weight:800; color:var(--giq-ink); }
         .tco-sub-tariff { font-size:11.5px; font-weight:600; color:var(--giq-text-mid); margin-left:6px; }
         .tco-why { font-size:12px; color:var(--giq-text-hi); background:var(--giq-surf-2); border:1px solid var(--giq-bdr-1); border-radius:10px; padding:8px 10px; margin-bottom:10px; line-height:1.45; }
-        .tco-tbl-wrap { overflow-x:auto; }
-        .tco-tbl { width:100%; border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; }
-        .tco-tbl th { text-align:left; padding:6px 8px; color:var(--giq-text-mid); font-weight:700; font-size:10.5px; border-bottom:1px solid var(--giq-bdr-1); white-space:nowrap; }
-        .tco-tbl td { padding:7px 8px; border-bottom:1px solid rgba(148,163,184,0.12); color:var(--giq-text-hi); white-space:nowrap; }
+        .tco-tbl-wrap { width:100%; }
+        .tco-tbl { width:100%; border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; table-layout:auto; }
+        .tco-tbl th { text-align:left; padding:5px 6px; color:var(--giq-text-mid); font-weight:700; font-size:10px; border-bottom:1px solid var(--giq-bdr-1); white-space:nowrap; }
+        .tco-tbl td { padding:6px 6px; border-bottom:1px solid rgba(148,163,184,0.12); color:var(--giq-text-hi); vertical-align:middle; }
+        .tco-name { font-weight:700; color:var(--giq-ink); line-height:1.25; }
+        .tco-sub { font-size:10px; margin-top:2px; color:var(--giq-text-mid); line-height:1.2; white-space:nowrap; }
         .tco-row-rec td { background:rgba(34,197,94,0.08); }
         .tco-green { color:var(--giq-green-txt) !important; font-weight:700; }
         .tco-amber { color:var(--giq-amber-txt) !important; font-weight:700; }

@@ -40,6 +40,7 @@ This guide explains **what to expect for each brand**, any **required settings i
   - [5.0b Opt-In Monthly Capacity-Tariff Peak Shaving (Belgium / Sweden / Norway)](#50b-opt-in-monthly-capacity-tariff-peak-shaving-belgium--sweden--norway)
   - [5.1 Opt-In Zero-Export PV Curtailment & Negative Export Handling](#51-opt-in-zero-export-pv-curtailment--negative-export-handling)
 - [6. Going Live Checklist (From Read-Only / Shadow Mode)](#6-going-live-checklist-from-read-only--shadow-mode)
+- [7. Anker SOLIX Battery / Inverter & EV Chargers (Anker SOLIX V1 & Tesla Wall Connector)](#7-anker-solix-battery--inverter--ev-chargers-anker-solix-v1--tesla-wall-connector)
 
 ---
 
@@ -331,7 +332,7 @@ Don't see your inverter, charger, or car listed? Share your Home Assistant entit
 
 ---
 
-## 9. Anker SOLIX Battery / Inverter & EV Chargers (Anker SOLIX V1 & Tesla Wall Connector)
+## 7. Anker SOLIX Battery / Inverter & EV Chargers (Anker SOLIX V1 & Tesla Wall Connector)
 
 ### Anker SOLIX Home Batteries & Hybrid Inverters
 GridIQ auto-detects both the official local Modbus TCP integration (`anker_solix_official` — Solarbank 4, Max AC, Max, XE, and Power Dock) and the community `ha-anker-solix` / SOLIX X1 integrations (`anker_solix`, `anker_solix_x1`).

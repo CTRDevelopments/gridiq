@@ -338,9 +338,9 @@ def _simulate_candidate_physics(
     dhw_elec_kwh: float,
     dhw_day2_elec_kwh: float,
     dhw_dur_mins: float,
+    penalty_end_dt: datetime.datetime | None = None,
 ) -> dict[str, Any]:
     """Run the 48-hour thermal envelope + dynamic COP model for one candidate target curve."""
-    c_wh = max(1000.0, tau * htc)
     sim_t_in = live_t_in
     hourly_elec: list[float] = []
     hourly_space: list[float] = []
@@ -366,7 +366,9 @@ def _simulate_candidate_physics(
 
         free_heat_w = 400.0 + solar_gain_w
         t_asymp = temp_out + (free_heat_w / max(10.0, htc))
-        coasting_t_in = t_asymp + (sim_t_in - t_asymp) * math.exp(-1.0 / tau)
+        decay = math.exp(-1.0 / tau)
+        gain_per_wh = max(1e-9, (1.0 - decay) / max(10.0, htc))
+        coasting_t_in = t_asymp + (sim_t_in - t_asymp) * decay
 
         avail_frac = max(0.0, 1.0 - (dhw_dur_mins / 60.0)) if hr == dhw_hour else 1.0
         cap_wh = hp_max_kw * 1000.0 * avail_frac
@@ -383,33 +385,38 @@ def _simulate_candidate_physics(
             hourly_flow = max(20.0, flow_req)
             eff = max(1.2, get_profile_cop(profile, temp_out, hourly_flow) * space_cop_trim)
             min_therm_kw = min_comp_kw * eff
-            q_loss_w = htc * (coasting_t_in - temp_out)
-            q_net_w = q_loss_w - free_heat_w
-
             if coasting_t_in < h_target:
-                raw_wh = max(0.0, q_net_w) + c_wh * (h_target - coasting_t_in)
+                raw_wh = (h_target - coasting_t_in) / gain_per_wh
             else:
+                q_loss_w = htc * (coasting_t_in - temp_out)
+                q_net_w = max(0.0, q_loss_w - free_heat_w)
                 dt_nom = max(1.0, base_flow - h_target)
                 dt_act = max(0.0, flow_req - coasting_t_in)
-                raw_wh = max(0.0, q_net_w * min(1.0, dt_act / dt_nom))
+                raw_wh = q_net_w * min(1.0, dt_act / dt_nom)
 
             delivered_wh = min(raw_wh, cap_wh)
-            unmet_wh = max(0.0, raw_wh - cap_wh)
-            if unmet_wh > 200.0 and idx < len(imp_48):
-                backup_penalty_gbp += (unmet_wh / 1000.0) * (max(0.0, imp_48[idx]) / 100.0) * 0.65
-            if hourly_flow > 50.0 and idx < len(imp_48):
+            # Only penalize true steady-state capacity shortfalls (not gradual thermal-mass warm-up)
+            steady_loss_w = max(0.0, htc * (h_target - temp_out) - free_heat_w)
+            if steady_loss_w > (cap_wh + 200.0) and idx < len(imp_48) and (penalty_end_dt is None or slot_dt < penalty_end_dt):
+                short_kwh = (steady_loss_w - cap_wh) / 1000.0
+                backup_penalty_gbp += short_kwh * (max(0.0, imp_48[idx]) / 100.0) * 0.65
+            if hourly_flow > 50.0 and idx < len(imp_48) and (penalty_end_dt is None or slot_dt < penalty_end_dt):
                 backup_penalty_gbp += 0.03
 
             heat_kw = delivered_wh / 1000.0
             if heat_kw >= min_therm_kw:
                 space_kwh = heat_kw / eff
+            elif heat_kw <= 0.01:
+                space_kwh = standby_kw
+                delivered_wh = 0.0
+                heat_kw = 0.0
             else:
                 run_frac = min(1.0, max(0.35, heat_kw / max(0.1, min_therm_kw)))
                 space_kwh = (run_frac * min_comp_kw) + ((1.0 - run_frac) * standby_kw)
                 delivered_wh = run_frac * min_therm_kw * 1000.0
                 heat_kw = delivered_wh / 1000.0
 
-            sim_t_in = coasting_t_in + ((delivered_wh + free_heat_w - q_loss_w) / c_wh)
+            sim_t_in = coasting_t_in + (delivered_wh * gain_per_wh)
             tot_therm_kwh += heat_kw
             tot_space_elec_kwh += space_kwh
         else:
@@ -774,17 +781,16 @@ async def async_evaluate_coupled_thermal(
             dhw_elec_kwh=dhw_elec_kwh,
             dhw_day2_elec_kwh=dhw_day2_elec_kwh,
             dhw_dur_mins=dhw_dur_mins,
+            penalty_end_dt=(dp_ctx["midnight_today"] + datetime.timedelta(hours=48)) if dp_ctx is not None else None,
         )
-        bank_adj_gbp = _compute_thermal_bank_adjustment_gbp(
-            t_standard=t_standard,
-            end_temp_c=phys["end_temp_c"],
-            c_wh=c_wh,
-            avg_cop=phys["avg_cop"],
-            imp_48=imp_48,
-        )
-
+        end_temp_aligned = phys["end_temp_c"]
         min_soc_pct: float | None = None
         if dp_ctx is not None:
+            dp_end_iso = (dp_ctx["midnight_today"] + datetime.timedelta(hours=47)).isoformat()
+            for r_idx, r_slot in enumerate(rolling):
+                if str(r_slot["datetime"]) == dp_end_iso and r_idx < len(phys["hourly_temps"]):
+                    end_temp_aligned = float(phys["hourly_temps"][r_idx])
+                    break
             raw_cost_gbp, min_soc_pct = await coordinator.hass.async_add_executor_job(
                 _score_candidate_dp,
                 dp_ctx,
@@ -792,6 +798,8 @@ async def async_evaluate_coupled_thermal(
                 phys["hourly_elec_kwh"],
             )
             scoring_mode = "coupled_battery_dp"
+            dp_end_dt = dp_ctx["midnight_today"] + datetime.timedelta(hours=48)
+            compared_hours = max(12.0, min(48.0, (dp_end_dt - start_hour_dt).total_seconds() / 3600.0))
         else:
             raw_cost_gbp = _score_candidate_direct(
                 phys["hourly_elec_kwh"],
@@ -801,6 +809,15 @@ async def async_evaluate_coupled_thermal(
                 use_solar_opportunity_cost=(topology == "hp_solar"),
             )
             scoring_mode = "solar_opportunity_cost" if topology == "hp_solar" else "direct_tariff"
+            compared_hours = float(max(12, len(rolling)))
+
+        bank_adj_gbp = _compute_thermal_bank_adjustment_gbp(
+            t_standard=t_standard,
+            end_temp_c=end_temp_aligned,
+            c_wh=c_wh,
+            avg_cop=phys["avg_cop"],
+            imp_48=imp_48,
+        )
 
         net_48h_gbp = round(raw_cost_gbp + bank_adj_gbp + phys["backup_penalty_gbp"], 2)
         within_band = (
@@ -818,7 +835,8 @@ async def async_evaluate_coupled_thermal(
             "avg_cop": phys["avg_cop"],
             "min_temp_c": phys["min_temp_c"],
             "max_temp_c": phys["max_temp_c"],
-            "end_temp_c": round(phys["end_temp_c"], 1),
+            "end_temp_c": round(end_temp_aligned, 1),
+            "compared_hours": round(compared_hours, 1),
             "boost_used_c": boost_used,
             "coast_used_c": coast_used,
             "min_soc_pct": min_soc_pct,
@@ -830,23 +848,24 @@ async def async_evaluate_coupled_thermal(
         candidates_out.append(row)
         raw_by_id[sid] = row
 
+    day_scale = 24.0 / max(12.0, float(candidates_out[0].get("compared_hours", 48.0) if candidates_out else 48.0))
     cur_cost = raw_by_id["current"]["net_48h_gbp"]
     flat_cost = raw_by_id["flat"]["net_48h_gbp"]
     for row in candidates_out:
         row["delta_vs_current_48h_gbp"] = round(row["net_48h_gbp"] - cur_cost, 2)
-        row["saving_vs_current_daily_gbp"] = round((cur_cost - row["net_48h_gbp"]) / 2.0, 2)
+        row["saving_vs_current_daily_gbp"] = round((cur_cost - row["net_48h_gbp"]) * day_scale, 2)
 
     eligible = [r for r in candidates_out if r["within_comfort_band"]]
     best_eligible = min(eligible, key=lambda r: r["net_48h_gbp"])
     best_overall = min(candidates_out, key=lambda r: r["net_48h_gbp"])
 
-    daily_saving_vs_cur = round((cur_cost - best_eligible["net_48h_gbp"]) / 2.0, 2)
-    daily_saving_vs_flat = round((flat_cost - best_eligible["net_48h_gbp"]) / 2.0, 2)
+    daily_saving_vs_cur = round((cur_cost - best_eligible["net_48h_gbp"]) * day_scale, 2)
+    daily_saving_vs_flat = round((flat_cost - best_eligible["net_48h_gbp"]) * day_scale, 2)
 
     if best_eligible["id"] == "current" or daily_saving_vs_cur < min_saving_gbp:
         recommended_id = (
             "flat"
-            if (flat_cost <= cur_cost + 0.02 and (cur_cost - flat_cost) / 2.0 >= min_saving_gbp)
+            if (flat_cost <= cur_cost + 0.02 and (cur_cost - flat_cost) * day_scale >= min_saving_gbp)
             else "current"
         )
         exec_eligible = False
@@ -859,11 +878,11 @@ async def async_evaluate_coupled_thermal(
         if (
             best_overall["id"] != "current"
             and not best_overall["within_comfort_band"]
-            and (cur_cost - best_overall["net_48h_gbp"]) / 2.0 >= min_saving_gbp
+            and (cur_cost - best_overall["net_48h_gbp"]) * day_scale >= min_saving_gbp
         ):
             why = (
                 f"Holding your current schedule within your +{max_boost_c:.1f}/-{max_coast_c:.1f}°C comfort band. "
-                f"{best_overall['label']} could save ~£{(cur_cost - best_overall['net_48h_gbp']) / 2.0:.2f}/day if you widen your comfort limit."
+                f"{best_overall['label']} could save ~£{(cur_cost - best_overall['net_48h_gbp']) * day_scale:.2f}/day if you widen your comfort limit."
             )
         else:
             why = (
@@ -872,7 +891,7 @@ async def async_evaluate_coupled_thermal(
             )
     elif recommended_id == "flat":
         why = (
-            f"Flat Steady ({t_standard:.1f}°C) saves ~£{max(0.0, (cur_cost - flat_cost) / 2.0):.2f}/day over your current schedule "
+            f"Flat Steady ({t_standard:.1f}°C) saves ~£{max(0.0, (cur_cost - flat_cost) * day_scale):.2f}/day over your current schedule "
             "by avoiding higher-flow COP loss and extra heat loss."
         )
     else:

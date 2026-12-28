@@ -536,7 +536,9 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
         free_heat_w = 400.0 + solar_gain_w
         t_asymp = temp_out + (free_heat_w / max(10.0, htc))
-        coasting_t_in = t_asymp + (sim_t_in - t_asymp) * math.exp(-1.0 / tau)
+        decay = math.exp(-1.0 / tau)
+        gain_per_wh = max(1e-9, (1.0 - decay) / max(10.0, htc))
+        coasting_t_in = t_asymp + (sim_t_in - t_asymp) * decay
 
         avail_frac = max(0.0, 1.0 - (dhw_dur_mins / 60.0)) if hr == dhw_hour else 1.0
         cap_wh = hp_max_kw * 1000.0 * avail_frac
@@ -564,34 +566,38 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
 
             eff = max(1.2, get_profile_cop(profile, temp_out, hourly_flow) * space_cop_trim)
             min_therm_kw = min_comp_kw * eff
-            q_loss_w = htc * (coasting_t_in - temp_out)
-            q_net_w = q_loss_w - free_heat_w
-
             if coasting_t_in < h_target:
-                raw_wh = max(0.0, q_net_w) + c_wh * (h_target - coasting_t_in)
+                # Exact 1-hour thermal input to climb from coasting_t_in to h_target (passive loss already included in coasting_t_in)
+                raw_wh = (h_target - coasting_t_in) / gain_per_wh
             else:
+                q_loss_w = htc * (coasting_t_in - temp_out)
+                q_net_w = max(0.0, q_loss_w - free_heat_w)
                 dt_nom = max(1.0, base_flow - h_target)
                 dt_act = max(0.0, flow_req - coasting_t_in)
-                raw_wh = max(0.0, q_net_w * min(1.0, dt_act / dt_nom))
+                raw_wh = q_net_w * min(1.0, dt_act / dt_nom)
 
             delivered_wh = min(raw_wh, cap_wh)
             heat_kw = delivered_wh / 1000.0
 
             if heat_kw >= min_therm_kw:
                 space_kwh = heat_kw / eff
+            elif heat_kw <= 0.01:
+                space_kwh = standby_kw
+                delivered_wh = 0.0
+                heat_kw = 0.0
             else:
                 run_frac = min(1.0, max(0.35, heat_kw / max(0.1, min_therm_kw)))
                 space_kwh = (run_frac * min_comp_kw) + ((1.0 - run_frac) * standby_kw)
                 delivered_wh = run_frac * min_therm_kw * 1000.0
                 heat_kw = delivered_wh / 1000.0
 
-            sim_t_in = coasting_t_in + ((delivered_wh + free_heat_w - q_loss_w) / c_wh)
+            sim_t_in = coasting_t_in + (delivered_wh * gain_per_wh)
         elif cooling_active and coasting_t_in > t_cooling:
             mode = "cooling"
             hourly_flow = flow_cooling
-            removed_wh = min(c_wh * (coasting_t_in - t_cooling), cap_wh)
+            removed_wh = min((coasting_t_in - t_cooling) / gain_per_wh, cap_wh)
             heat_kw = removed_wh / 1000.0
-            sim_t_in = coasting_t_in - (removed_wh / c_wh)
+            sim_t_in = coasting_t_in - (removed_wh * gain_per_wh)
             eff = get_profile_eer(profile, temp_out, hourly_flow) if heat_kw > 0 else 0.0
             min_cool_kw = min_comp_kw * max(1.0, eff)
             if heat_kw >= min_cool_kw:

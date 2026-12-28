@@ -185,6 +185,8 @@ All three cards support `kiosk_mode: true`, and Home Assistant's **+ Add Card** 
 
 When multiple panels sit side by side in a combined Kiosk card, GridIQ automatically aligns all 3D stages in a matching 4:3 stacked layout and hides duplicate Heat Pump and EV summary boxes on the Energy panel so every metric appears once.
 
+![GridIQ Multi-Panel Wall-Tablet Kiosk Display](images/kiosk-wallboard.png)
+
 [↑ Back to contents](#contents)
 
 ---
@@ -463,6 +465,8 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 
 ![GridIQ Thermal Card](images/thermal-card.png)
 
+![GridIQ Thermal Card — Learning Tab](images/thermal-learning.png)
+
 [↑ Back to contents](#contents)
 
 ---
@@ -495,6 +499,8 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 - **Charge-Only Mode (`select.gridiq_control_scope`):** Switch between **`Full Control (Charge & Export)`** and **`Charge-Only (No Forced Export)`** anytime (or use the one-tap **Go Live in Charge-Only Mode** bridge on the scorecard). Charge-Only zeroes forced export inside the 48h DP optimizer, scales down overnight charging to household/heat-pump demand only, and enforces a hard safety rule that downgrades any `FORCE_EXPORT` command to `SELF_USE`.
 
 ![GridIQ 2-Minute Hardware Commissioning Scorecard](images/commissioning-scorecard.png)
+
+![GridIQ EV Charger Commissioning Scorecard](images/commissioning-ev-scorecard.png)
 
 [↑ Back to contents](#contents)
 
