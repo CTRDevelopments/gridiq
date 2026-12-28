@@ -92,6 +92,8 @@ from .const import (
     CONF_DHW_CYLINDER_TEMP,
     CONF_HEAT_PUMP_POWER,
     CONF_HEATPUMP_MODEL,
+    CONF_HP_CONTROL_MODE,
+    HP_CONTROL_MODE_ACTIVE,
     CONF_HOME_POWER,
     CONF_HP_FLOW_TEMP,
     CONF_HP_THERMAL_POWER,
@@ -420,7 +422,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             "flex_export_bonus_p": DEFAULT_FLEX_EXPORT_BONUS_P,
             "hp_quarantine": True,
-            "mpc_master_switch": False,
+            "mpc_master_switch": bool(
+                self.storage.get_persisted_control("mpc_master_switch")
+                if self.storage.has_persisted_control("mpc_master_switch")
+                else (
+                    str({**entry.data, **entry.options}.get(CONF_HP_CONTROL_MODE, "")).strip().lower()
+                    == HP_CONTROL_MODE_ACTIVE
+                )
+            ),
         "thermal_preheat_enabled": DEFAULT_THERMAL_PREHEAT_ENABLED,
             "dhw_auto_schedule": True,
             "solar_cal_armed": True,

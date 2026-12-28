@@ -17140,14 +17140,19 @@ async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dh
         CONF_HP_CONTROL_MODE: HP_CONTROL_MODE_SHADOW,
     }
     ad = resolve_heatpump_adapter(cfg_shadow)
-    assert ad.effective_capabilities(cfg_shadow).is_advisory_only is True
-    cfg_active = {**cfg_shadow, CONF_HP_CONTROL_MODE: HP_CONTROL_MODE_ACTIVE}
-    assert ad.effective_capabilities(cfg_active).is_advisory_only is False
+    # Controllable adapters keep live capabilities so dashboard Shadow <-> GridIQ Control switch stays available;
+    # CONF_HP_CONTROL_MODE sets initial mpc_master_switch default (False = Shadow, True = Active)
+    assert ad.effective_capabilities(cfg_shadow).is_advisory_only is False
+    c_init_shadow = _make_coordinator(fake_hass, cfg_shadow)
+    assert c_init_shadow.controls["mpc_master_switch"] is False
+    c_init_active = _make_coordinator(fake_hass, {**cfg_shadow, CONF_HP_CONTROL_MODE: HP_CONTROL_MODE_ACTIVE})
+    assert c_init_active.controls["mpc_master_switch"] is True
 
     fake_hass.states.set("sensor.heating_ebusd_basv_hc1heatcurve", "0.4")
     fake_hass.states.set("sensor.heating_ebusd_basv_hc1heatcurveadaption", "0.0")
     fake_hass.states.set("sensor.heating_ebusd_basv_hc1summertemplimit", "18")
     fake_hass.states.set("sensor.heating_ebusd_basv_z1actualroomtempdesired", "21")
+    fake_hass.states.set("sensor.heating_ebusd_basv_z1nighttemp", "22.5")
     fake_hass.states.set("sensor.heating_ebusd_basv_hwctempdesired", "55")
     fake_hass.states.set("weather.home", "cloudy", {"temperature": 6.0})
     now_hr = _dt.datetime.now().replace(minute=0, second=0, microsecond=0)
@@ -17166,6 +17171,7 @@ async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dh
     assert eb["heating_curve"] == 0.4
     assert eb["summer_cutoff_c"] == 18.0
     assert eb["room_target_c"] == 21.0
+    assert eb["offpeak_target_c"] == 22.5
     assert eb["dhw_setpoint_c"] == 55.0
 
     c = _make_coordinator(
@@ -17186,6 +17192,7 @@ async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dh
     assert p_attrs["effective_heating_curve"] == 0.4
     assert p_attrs["effective_summer_cutoff_c"] == 18.0
     assert p_attrs["effective_day_target_c"] == 21.0
+    assert p_attrs["effective_offpeak_target_c"] == 22.5
 
     c.controls["hp_curve_auto_sync"] = False
     await async_predict_hp(c)
@@ -17236,5 +17243,8 @@ async def test_beta63_shadow_mode_toggle_direct_ebus_sync_and_weekday_weekend_dh
     gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
     assert "HEAT PUMP CONTROL MODE" in gt_txt
     assert "Confirm GridIQ Control" in gt_txt
+    assert "Confirm Shadow Mode" in gt_txt
+    assert "Time: Learning" in gt_txt
+    assert "white-space:normal;overflow-wrap:anywhere;" in gt_txt
     assert "DHW Pattern ·" in gt_txt
     assert "Learned Pattern:" in gt_txt

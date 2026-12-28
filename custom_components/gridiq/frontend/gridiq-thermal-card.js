@@ -28,7 +28,7 @@ export function registerThermalCard(shared) {
       this._copMapView = '3d';
       this._copYaw = -36;
       this._copPitch = 28;
-      this._confirmHpCtrl = false;
+      this._confirmHpCtrl = '';
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
       this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
@@ -1552,6 +1552,8 @@ export function registerThermalCard(shared) {
       const ebusCurve = ebusCfg.heating_curve != null ? Number(ebusCfg.heating_curve) : NaN;
       const ebusCutoff = ebusCfg.summer_cutoff_c != null ? Number(ebusCfg.summer_cutoff_c) : NaN;
       const ebusRoom = ebusCfg.room_target_c != null ? Number(ebusCfg.room_target_c) : NaN;
+      const ebusOffpeak = ebusCfg.offpeak_target_c != null ? Number(ebusCfg.offpeak_target_c) : NaN;
+      const isShadowNow = caps.is_advisory_only || !mpcOn;
       const effCurveVal = Number(this._attr('predicted_hp', 'effective_heating_curve', NaN));
       const curveSrc = String(this._attr('predicted_hp', 'curve_source', 'manual') || 'manual');
       const autoCurveVal = Number.isFinite(ebusCurve)
@@ -1561,49 +1563,71 @@ export function registerThermalCard(shared) {
           : (curveSrc !== 'manual' && Number.isFinite(effCurveVal) ? effCurveVal : NaN));
       const syncedCurveActive = curveAutoSyncOn && Number.isFinite(autoCurveVal);
       const syncedCutoffActive = curveAutoSyncOn && Number.isFinite(ebusCutoff);
-      const syncedRoomActive = curveAutoSyncOn && caps.is_advisory_only && Number.isFinite(ebusRoom);
+      const syncedRoomActive = curveAutoSyncOn && isShadowNow && Number.isFinite(ebusRoom);
+      const syncedOffpeakActive = curveAutoSyncOn && isShadowNow && Number.isFinite(ebusOffpeak);
       const syncedParts = [];
       if (syncedCurveActive) syncedParts.push(`Curve ${autoCurveVal.toFixed(2)}`);
       if (syncedCutoffActive) syncedParts.push(`Cutoff ${ebusCutoff.toFixed(0)}°C`);
       if (syncedRoomActive) syncedParts.push(`Day ${ebusRoom.toFixed(1)}°C`);
+      if (syncedOffpeakActive) syncedParts.push(`Off-Peak ${ebusOffpeak.toFixed(1)}°C`);
       const autoCurveToggleHtml = hasCurveAutoSync
-        ? `<div class="toggle-card ${curveAutoSyncOn ? 'on-green' : ''}" data-toggle="hp_curve_auto_sync" data-tip="Reads live settings directly from your heat pump controller (Heating Curve, Summer Cutoff, Room &amp; DHW targets) strictly read-only. Turn off to force your manual sliders below."><div><div class="ctrl-title">Auto-Sync Settings from Heat Pump</div><div class="ctrl-sub">${curveAutoSyncOn ? (syncedParts.length ? `Read-only live: ${syncedParts.join(' · ')}` : 'Waiting for controller telemetry') : 'Off — using manual sliders'}</div></div><div class="switch ${curveAutoSyncOn ? 'checked' : ''}"></div></div>`
+        ? `<div class="toggle-card ${curveAutoSyncOn ? 'on-green' : ''}" data-toggle="hp_curve_auto_sync" data-tip="Reads live settings directly from your heat pump controller (Heating Curve, Summer Cutoff, Day/Night Room &amp; DHW targets) strictly read-only. Turn off to force your manual sliders below."><div><div class="ctrl-title">Auto-Sync Settings from Heat Pump</div><div class="ctrl-sub">${curveAutoSyncOn ? (syncedParts.length ? `Read-only live: ${syncedParts.join(' · ')}` : 'Waiting for controller telemetry') : 'Off — using manual sliders'}</div></div><div class="switch ${curveAutoSyncOn ? 'checked' : ''}"></div></div>`
         : '';
+
+      const confirmBannerHtml = this._confirmHpCtrl === 'on'
+        ? `<div class="tcal-plain-box" style="margin-top:10px;border-left-color:#22c55e;">
+            <div style="margin-bottom:8px;"><strong>Switch to GridIQ Control?</strong> GridIQ will actively write heating &amp; hot water setpoints to your heat pump (saving your current controller baseline first so you can revert safely at any time).</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="pill-btn" style="background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.5);color:var(--giq-green-txt);" data-hp-ctrl-confirm="on">Confirm GridIQ Control</button>
+              <button type="button" class="pill-btn" data-hp-ctrl-confirm="cancel">Cancel</button>
+            </div>
+          </div>`
+        : (this._confirmHpCtrl === 'off'
+          ? `<div class="tcal-plain-box" style="margin-top:10px;border-left-color:#38bdf8;">
+              <div style="margin-bottom:8px;"><strong>Return to Shadow / Autonomous Mode?</strong> GridIQ will stop writing to your heat pump and restore your saved controller baseline.</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button type="button" class="pill-btn" style="background:rgba(56,189,248,0.18);border-color:rgba(56,189,248,0.5);color:var(--giq-cyan-txt);" data-hp-ctrl-confirm="off">Confirm Shadow Mode</button>
+                <button type="button" class="pill-btn" data-hp-ctrl-confirm="cancel">Cancel</button>
+              </div>
+            </div>`
+          : '');
 
       const hpCtrlModeCardHtml = canControlMpc
         ? `<div class="tcal-hero-card" style="margin-bottom:10px;padding:12px 14px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div>
+              <div style="flex:1 1 260px;min-width:0;">
                 <div class="stat-label" style="margin-bottom:2px;">HEAT PUMP CONTROL MODE</div>
                 <div style="font-size:13.5px;font-weight:800;color:${mpcOn ? 'var(--giq-green-txt)' : 'var(--giq-ink)'};">${mpcOn ? 'GridIQ Control (Active)' : 'Shadow / Autonomous (Read-Only)'}</div>
-                <div class="cal-sub" style="margin-top:2px;">${mpcOn ? 'GridIQ is actively managing heat pump setpoints &amp; pre-heating. Switching off restores your saved controller baseline.' : 'Your heat pump runs on its native controller. GridIQ forecasts load, learns physics &amp; protects battery runway with zero writes.'}</div>
+                <div style="font-size:11.5px;color:var(--giq-text-mid);margin-top:3px;line-height:1.4;white-space:normal;overflow-wrap:anywhere;">${mpcOn ? 'GridIQ is actively managing heat pump setpoints &amp; pre-heating. Switching back to Shadow Mode restores your saved controller baseline.' : 'Your heat pump runs on its native controller. GridIQ forecasts load, learns physics &amp; protects battery runway with zero hardware writes.'}</div>
               </div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                ${this._confirmHpCtrl && !mpcOn
-                  ? `<button type="button" class="pill-btn" style="background:rgba(34,197,94,0.18);border-color:rgba(34,197,94,0.5);color:var(--giq-green-txt);" data-hp-ctrl-confirm="yes">Confirm GridIQ Control</button><button type="button" class="pill-btn" data-hp-ctrl-confirm="no">Cancel</button>`
-                  : `<button type="button" class="toggle-card ${mpcOn ? 'on-purple' : ''}" style="padding:7px 12px;min-width:168px;" data-hp-ctrl-btn="${mpcOn ? 'off' : 'on'}"><div><div class="ctrl-title" style="font-size:12px;">${mpcOn ? 'GridIQ Control' : 'Shadow Mode'}</div></div><div class="switch ${mpcOn ? 'checked' : ''}"></div></button>`
-                }
-              </div>
+              <button type="button" class="toggle-card ${mpcOn ? 'on-green' : 'on-purple'}" style="padding:8px 12px;min-width:176px;flex:0 0 auto;" data-hp-ctrl-btn="${mpcOn ? 'off' : 'on'}">
+                <div>
+                  <div class="ctrl-title" style="font-size:12px;">${mpcOn ? 'GridIQ Control' : 'Shadow Mode'}</div>
+                  <div class="ctrl-sub">${mpcOn ? 'Active Writes' : 'Read-Only Safe'}</div>
+                </div>
+                <div class="switch ${mpcOn ? 'checked' : ''}"></div>
+              </button>
             </div>
+            ${confirmBannerHtml}
           </div>`
         : `<div class="tcal-hero-card" style="margin-bottom:10px;padding:12px 14px;">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div>
+              <div style="flex:1 1 260px;min-width:0;">
                 <div class="stat-label" style="margin-bottom:2px;">HEAT PUMP CONTROL MODE</div>
                 <div style="font-size:13.5px;font-weight:800;color:var(--giq-ink);">Shadow / Autonomous (Read-Only)</div>
-                <div class="cal-sub" style="margin-top:2px;">Locked to zero hardware writes. Forecasting heat pump load, learning building physics &amp; protecting battery reserve. To enable active control, switch Heat Pump Control Mode to <strong>GridIQ Control</strong> in Integration Configure.</div>
+                <div style="font-size:11.5px;color:var(--giq-text-mid);margin-top:3px;line-height:1.4;white-space:normal;overflow-wrap:anywhere;">Connection is set to <strong>Autonomous / Monitor-Only</strong> (zero hardware writes). Forecasting load, learning physics &amp; protecting battery reserve. To unlock the live <strong>Shadow ↔ GridIQ Control</strong> toggle here, choose <strong>Vaillant Direct Local</strong> or <strong>Home Assistant Entities</strong> in Integration Configure.</div>
               </div>
-              <span class="status-pill pill-cyan">Read-Only Safe</span>
+              <span class="status-pill pill-cyan" style="flex:0 0 auto;">Read-Only Safe</span>
             </div>
           </div>`;
 
       const heatingBody = `
         ${hasCurveAutoSync ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">${autoCurveToggleHtml}</div>` : ''}
         <div class="sliders-grid-3">
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Off-Peak Target (Model)' : 'Off-Peak Pre-Heat Target'}</span><span class="slider-val amber" data-fmt="deg1">${tOffpeak.toFixed(1)}°C</span></div><input type="range" min="16.0" max="24.0" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
-          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Standard Day Temp (Model)' : 'Standard Day Target'}${syncedRoomActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusRoom.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val blue" data-fmt="deg1">${(syncedRoomActive ? ebusRoom : tDay).toFixed(1)}°C</span></div><input type="range" min="16.0" max="23.0" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Off-Peak Target (Model)' : 'Off-Peak Pre-Heat Target'}${syncedOffpeakActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusOffpeak.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val amber" data-fmt="deg1">${(syncedOffpeakActive ? ebusOffpeak : tOffpeak).toFixed(1)}°C</span></div><input type="range" min="16.0" max="24.0" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
+          <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Standard Day Temp (Model)' : 'Standard Day Target'}${syncedRoomActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusRoom.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val blue" data-fmt="deg1">${(syncedRoomActive ? ebusRoom : tDay).toFixed(1)}°C</span></div><input type="range" min="16.0" max="23.0" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
           ${caps.supports_cooling ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="deg1">${tCool.toFixed(1)}°C</span></div><input type="range" min="18.0" max="26.0" step="0.5" value="${tCool}" data-slider="target_temp_cooling" /></div>` : ''}
-          ${showHeatingCurve ? `<div class="ctrl-box" data-tip="${caps.is_advisory_only ? 'Match the weather-compensation heating curve set on your heat pump controller so GridIQ models flow temperatures and COP accurately.' : 'Weather-compensation curve slope written to your heat pump controller.'}"><div class="slider-top"><span class="ctrl-label">${caps.is_advisory_only ? 'Heating Curve (Model)' : 'Heating Curve'}${syncedCurveActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(${Number.isFinite(ebusCurve) ? 'eBUS' : 'Auto'}: ${autoCurveVal.toFixed(2)})</small>` : ''}</span><span class="slider-val purple" data-fmt="eff2">${(syncedCurveActive ? autoCurveVal : curve).toFixed(2)}</span></div><input type="range" min="0.10" max="1.20" step="0.05" value="${curve}" data-slider="hp_heating_curve" /></div>` : ''}
+          ${showHeatingCurve ? `<div class="ctrl-box" data-tip="${isShadowNow ? 'Match the weather-compensation heating curve set on your heat pump controller so GridIQ models flow temperatures and COP accurately.' : 'Weather-compensation curve slope written to your heat pump controller.'}"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Heating Curve (Model)' : 'Heating Curve'}${syncedCurveActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(${Number.isFinite(ebusCurve) ? 'eBUS' : 'Auto'}: ${autoCurveVal.toFixed(2)})</small>` : ''}</span><span class="slider-val purple" data-fmt="eff2">${(syncedCurveActive ? autoCurveVal : curve).toFixed(2)}</span></div><input type="range" min="0.10" max="1.20" step="0.05" value="${curve}" data-slider="hp_heating_curve" /></div>` : ''}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)${syncedCutoffActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusCutoff.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val amber" data-fmt="deg1">${(syncedCutoffActive ? ebusCutoff : cutoff).toFixed(1)}°C</span></div><input type="range" min="12.0" max="22.0" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" /></div>
           ${caps.supports_room_modulation_select ? `<div class="ctrl-box"><label class="ctrl-label">Room Temp Modulation</label><select class="ctrl-select" data-select="hp_room_mod">${modOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === roomMod ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
@@ -1616,7 +1640,7 @@ export function registerThermalCard(shared) {
       const dhwStratN = Number(this._attr('dhw_result', 'dhw_strat_samples', 0) || 0);
       const dhwPat = this._attr('dhw_result', 'dhw_learned_pattern', {}) || {};
       const ctrlDhwSet = this._attr('dhw_result', 'controller_dhw_setpoint_c', null);
-      const hasCtrlDhwSet = curveAutoSyncOn && ctrlDhwSet !== null && Number.isFinite(Number(ctrlDhwSet));
+      const hasCtrlDhwSet = curveAutoSyncOn && isShadowNow && ctrlDhwSet !== null && Number.isFinite(Number(ctrlDhwSet));
       const effDhwSet = hasCtrlDhwSet ? Number(ctrlDhwSet) : dhwSet;
       const dhwCustomHr = this._num('dhw_custom_start_hour', 4.5);
       const dhwCustomHh = Math.floor(dhwCustomHr);
@@ -1664,9 +1688,13 @@ export function registerThermalCard(shared) {
 
       const shortModel = hpModel.replace(/^Vaillant\s+/i, '');
       const sumDay = syncedRoomActive ? ebusRoom : tDay;
+      const sumOffpeak = syncedOffpeakActive ? ebusOffpeak : tOffpeak;
       const sumCurve = syncedCurveActive ? autoCurveVal : curve;
-      const heatSum = `${sumDay.toFixed(1)}° / ${tOffpeak.toFixed(1)}°C${showHeatingCurve ? ` · Curve ${sumCurve.toFixed(2)}` : ''}`;
-      const dhwSum = showDhwSizing ? `${dhwSched.split(' ')[0]} · ${effDhwSet.toFixed(0)}°C · ${dhwVol.toFixed(0)}L` : 'Excluded';
+      const heatSum = `${sumDay.toFixed(1)}° / ${sumOffpeak.toFixed(1)}°C${showHeatingCurve ? ` · Curve ${sumCurve.toFixed(2)}` : ''}`;
+      const dhwTimePill = dhwSched === 'Learned (Controller Pattern)'
+        ? (patParts.length > 0 && dhwSimTime ? `Time: ${dhwSimTime}` : 'Time: Learning')
+        : (dhwSimTime ? `Time: ${dhwSimTime}` : dhwSched.split(' ')[0]);
+      const dhwSum = showDhwSizing ? `${dhwTimePill} · ${effDhwSet.toFixed(0)}°C · ${dhwVol.toFixed(0)}L` : 'Excluded';
       const profSum = `${shortModel} · COP ${copA7W35.toFixed(2)} · ${quarantineOn ? 'Reserve On' : 'Reserve Off'}`;
 
       return `
@@ -2620,18 +2648,15 @@ export function registerThermalCard(shared) {
       }
       bodyEl.querySelectorAll('[data-hp-ctrl-btn]').forEach((btn) => btn.addEventListener('click', () => {
         const dir = btn.dataset.hpCtrlBtn;
-        if (dir === 'on') {
-          this._confirmHpCtrl = true;
+        if (dir === 'on' || dir === 'off') {
+          this._confirmHpCtrl = (this._confirmHpCtrl === dir) ? '' : dir;
           this._render();
-        } else {
-          this._confirmHpCtrl = false;
-          this._toggleEntity('mpc_master_switch');
         }
       }));
       bodyEl.querySelectorAll('[data-hp-ctrl-confirm]').forEach((btn) => btn.addEventListener('click', () => {
         const ans = btn.dataset.hpCtrlConfirm;
-        this._confirmHpCtrl = false;
-        if (ans === 'yes') this._toggleEntity('mpc_master_switch');
+        this._confirmHpCtrl = '';
+        if (ans === 'on' || ans === 'off') this._toggleEntity('mpc_master_switch');
         else this._render();
       }));
       bodyEl.querySelectorAll('[data-ctrl-acc]').forEach((btn) => btn.addEventListener('click', () => {

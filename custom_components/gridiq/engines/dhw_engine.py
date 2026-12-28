@@ -344,7 +344,8 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
             if ctrl_dhw_target_c is None:
                 ctrl_dhw_target_c, ctrl_dhw_target_src = _resolve_controller_dhw_setpoint(coordinator)
 
-    if ctrl_dhw_target_c is not None and controls.get("hp_curve_auto_sync", True) and (caps.is_advisory_only or schedule_mode == "Controller / HA Schedule"):
+    is_shadow_now = caps.is_advisory_only or not bool(controls.get("mpc_master_switch", False))
+    if ctrl_dhw_target_c is not None and controls.get("hp_curve_auto_sync", True) and (is_shadow_now or schedule_mode == "Controller / HA Schedule"):
         target_temp = ctrl_dhw_target_c
         dhw_setpoint_source = ctrl_dhw_target_src
     else:
@@ -576,8 +577,17 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
-    """Trigger immediate DHW cylinder charge via the active heat pump adapter."""
+    """Trigger immediate DHW cylinder charge via the active heat pump adapter (blocked in Shadow Mode)."""
     adapter = resolve_heatpump_adapter(coordinator.config)
+    if not bool(coordinator.controls.get("mpc_master_switch", False)):
+        attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+        attrs["last_boost_applied"] = False
+        attrs["last_boost_reason_code"] = "shadow_mode_active"
+        attrs["last_boost_summary"] = (
+            "Blocked DHW boost — Heat Pump Control Mode is in Shadow / Autonomous (Read-Only)."
+        )
+        coordinator.data["dhw_result_attrs"] = attrs
+        return
     setpoint = float(coordinator.controls.get("dhw_setpoint", 50.0))
 
     outcome = await adapter.async_execute_intent(

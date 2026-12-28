@@ -236,11 +236,60 @@ def read_ebus_controller_settings(hass: Any) -> dict[str, float]:
             out["room_target_c"] = round(val, 1)
         elif "z1daytemp" in compact and 12.0 <= val <= 28.0:
             day_fallback = round(val, 1)
+        elif ("z1nighttemp" in compact or "hc1nighttemp" in compact) and 12.0 <= val <= 28.0:
+            out["offpeak_target_c"] = round(val, 1)
         elif "hwctempdesired" in compact and 35.0 <= val <= 70.0:
             out["dhw_setpoint_c"] = round(val, 1)
     if "room_target_c" not in out and day_fallback is not None:
         out["room_target_c"] = day_fallback
     return out
+
+
+async def _async_maybe_poll_ebusd_night_temp(
+    coordinator: GridIQCoordinator, ebus_settings: dict[str, float], now: datetime.datetime
+) -> None:
+    """If an eBUSd Z1NightTemp sensor exists in HA with state unknown, issue one read-only /get per 12h (never /set)."""
+    if "offpeak_target_c" in ebus_settings:
+        return
+    hass = coordinator.hass
+    if not hass.services.has_service("mqtt", "publish"):
+        return
+    has_unknown_night = False
+    circuit: str | None = None
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith(("sensor.", "number.")) or "ebusd" not in eid:
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if "z1nighttemp" in compact or "hc1nighttemp" in compact:
+            raw = str(getattr(st, "state", "") or "").strip().lower()
+            if raw in ("", "unknown", "unavailable", "none"):
+                has_unknown_night = True
+                m = re.search(r"ebusd_([a-z0-9]+)_", eid)
+                if m:
+                    c = m.group(1)
+                    circuit = "basv" if c.startswith("basv") else c
+                break
+    if not has_unknown_night or not circuit:
+        return
+
+    rt_key = "_ebusd_night_temp_poll_meta"
+    meta = getattr(coordinator, rt_key, None)
+    now_ts = now.timestamp()
+    if isinstance(meta, dict) and (now_ts - float(meta.get("ts", 0))) < 43200.0:
+        return
+    setattr(coordinator, rt_key, {"ts": now_ts})
+
+    prefix = str(coordinator.config.get("ebusd_prefix") or "ebusd").strip().strip("/") or "ebusd"
+    try:
+        await hass.services.async_call(
+            "mqtt",
+            "publish",
+            {"topic": f"{prefix}/{circuit}/Z1NightTemp/get", "payload": ""},
+            blocking=False,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
@@ -334,10 +383,16 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
                 inst_c = (float(telemetry.controller_flow_target_c) - t_standard) / ((t_standard - float(telemetry.outdoor_temp_c)) * 1.15)
                 curve = round(max(0.10, min(1.20, inst_c)), 2)
                 curve_source = "auto_sync"
+        await _async_maybe_poll_ebusd_night_temp(
+            coordinator, ebus_settings, dt_util.now().replace(tzinfo=None)
+        )
+        is_shadow_now = caps.is_advisory_only or not bool(controls.get("mpc_master_switch", False))
         if "summer_cutoff_c" in ebus_settings:
             summer_cutoff = float(ebus_settings["summer_cutoff_c"])
-        if "room_target_c" in ebus_settings and caps.is_advisory_only:
-            t_standard = float(ebus_settings["room_target_c"])
+        if "room_target_c" in ebus_settings and is_shadow_now:
+            t_standard = max(14.0, float(ebus_settings["room_target_c"]) + _hp_off_c)
+        if "offpeak_target_c" in ebus_settings and is_shadow_now:
+            t_offpeak = max(14.0, float(ebus_settings["offpeak_target_c"]) + _hp_off_c)
 
     cop_trim_samples = int(tl_state_pre.get("cop_trim_samples", 0))
     space_cop_trim = (
@@ -651,6 +706,7 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "curve_source": curve_source,
         "effective_summer_cutoff_c": round(summer_cutoff, 1),
         "effective_day_target_c": round(t_standard, 1),
+        "effective_offpeak_target_c": round(t_offpeak, 1),
         "ebus_controller_settings": ebus_settings,
         "space_cop_trim": round(space_cop_trim, 3),
         "sensor_fidelity": fidelity,

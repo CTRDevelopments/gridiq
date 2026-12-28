@@ -462,6 +462,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         self.async_write_ha_state()
 
         if self.entity_description.key == "mpc_master_switch":
+            await self.coordinator.async_optimize_dhw()
+            await self.coordinator.async_predict_heatpump_load()
             await self.coordinator.async_run_mpc_loop()
             return
 
@@ -510,6 +512,8 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
         if self.entity_description.key == "mpc_master_switch":
             if was_on or self.coordinator.storage.get_heatpump_baseline().get("mpc_has_written"):
                 await self.coordinator.async_handback_mpc()
+            await self.coordinator.async_optimize_dhw()
+            await self.coordinator.async_predict_heatpump_load()
             return
 
         if (
