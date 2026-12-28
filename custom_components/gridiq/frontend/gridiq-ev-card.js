@@ -160,11 +160,11 @@ export function registerEvCard(shared) {
       key: 'mini',
       label: 'MINI Cooper Electric',
       asset: EV_ASSET_URLS.mini,
-      // Routes from wallbox neatly along the wall to the MINI's rear-right quarter panel charge port
-      backPath: 'M 674 348 C 656 398, 634 430, 596 418 C 540 400, 474 348, 426 326',
-      frontPath: 'M 674 348 C 662 384, 648 416, 622 424',
-      portX: 426,
-      portY: 326,
+      // Routes cleanly from wallbox down & behind the car along the wall, emerging around the rear bumper into the rear-right charge port flap
+      backPath: 'M 674 348 C 658 402, 644 436, 614 438 C 576 440, 412 346, 208 412',
+      frontPath: 'M 208 412 C 176 416, 174 384, 200 370 C 218 361, 236 363, 249 367',
+      portX: 249,
+      portY: 367,
     },
   };
 
