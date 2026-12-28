@@ -64,6 +64,7 @@ from ..base import (
     InverterTelemetry,
 )
 from ..discovery import (
+    read_float,
     collect_platform_candidates,
     match_best_entity,
     match_three_phase_family,
@@ -893,6 +894,10 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
 
     async def _async_press_button(self, hass: HomeAssistant, entity_id: str) -> bool:
         """Press an HA button entity to commit buffered SolaX / Sofar Modbus writes."""
+        st = hass.states.get(entity_id)
+        if st is not None and str(st.state).strip().lower() == "unavailable":
+            _LOGGER.warning("SolaX Modbus button unavailable (%s)", entity_id)
+            return False
         try:
             await hass.services.async_call(
                 "button",
@@ -921,6 +926,35 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
     # ------------------------------------------------------------------
     # Path A: SolaX Gen4+ Mode 1 Remote Control (RAM-only, zero EEPROM wear)
     # ------------------------------------------------------------------
+    def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
+        """Return True if any SolaX Mode 1, Sofar Passive, or Work Mode control entity is mapped."""
+        return any(
+            config.get(k)
+            for k in (
+                CONF_SOLAX_RC_MODE_ENTITY,
+                CONF_SOLAX_PASSIVE_GRID_ENTITY,
+                CONF_WORK_MODE_ENTITY,
+                CONF_MIN_SOC_ENTITY,
+                CONF_CHARGE_POWER_LIMIT_ENTITY,
+                CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            )
+        )
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Read back restored SolaX / Solis / Growatt / Sofar entities to confirm match."""
+        method = self._effective_control_method(config)
+        if method == SOLAX_CTRL_MODE1:
+            rc_mode_eid = str(config.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
+            if rc_mode_eid:
+                if not self._is_entity_available(hass, rc_mode_eid):
+                    return False
+                dis_opt = resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS["disabled"])
+                if dis_opt and str(hass.states.get(rc_mode_eid).state).strip().lower() != dis_opt.strip().lower():
+                    return False
+        return super().verify_restored(hass, config, intent)
+
     async def _async_execute_mode1(
         self,
         hass: HomeAssistant,
@@ -992,24 +1026,30 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"autorepeat={int(_MODE1_AUTOREPEAT_SECONDS)}s")
         else:
             wm_eid = config.get(CONF_WORK_MODE_ENTITY)
+            ok_wm = True
             if wm_eid:
                 restore_opt = (
                     intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK
                     else resolve_select_option(hass, str(wm_eid), _WORK_MODE_OPTIONS["self_use"])
                 )
                 if restore_opt:
-                    await self._async_set_select(hass, str(wm_eid), restore_opt)
+                    ok_wm, _ = await self._async_set_select(hass, str(wm_eid), restore_opt)
 
         ok_trig = await self._async_press_button(hass, rc_trig_eid)
         if ok_trig:
             actions.append("triggered")
 
+        ok_soc = True
         if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
-            if await self._async_write_min_soc(hass, config, intent.target_soc_pct):
+            ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+            if ok_soc:
                 actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
 
-        applied = bool(ok_mode and ok_trig)
+        if intent.intent == InverterIntentType.SAFE_PARK:
+            applied = bool(ok_mode and ok_trig and ok_wm and ok_soc)
+        else:
+            applied = bool(ok_mode and ok_trig and ok_soc)
         return DispatchOutcome(
             applied=applied,
             reason_code=f"solax_mode1_{desired_key}" if applied else "solax_mode1_failed",
@@ -1045,10 +1085,12 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                     ok, _ = await self._async_set_select(hass, wm_eid, target_opt)
                     if ok:
                         actions.append(f"mode={target_opt}")
+                    ok_soc = True
                     if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
-                        await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                        ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                    ok_all = bool(ok and ok_soc)
                     return DispatchOutcome(
-                        applied=ok,
+                        applied=ok_all,
                         reason_code="sofar_self_use" if ok else "sofar_mode_failed",
                         decision_summary=intent.reason or f"Sofar Self-Use ({', '.join(actions)})",
                         details={"control_method": SOLAX_CTRL_SOFAR_PASSIVE, "actions": actions},
@@ -1124,7 +1166,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         if wm_eid:
             opt = (
                 intent.restore_work_mode
-                if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                if intent.intent == InverterIntentType.SAFE_PARK
                 else resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[mode_key])
             )
             if opt:

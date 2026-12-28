@@ -251,6 +251,22 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             hass, config, vebus_slave, REG_VEBUS_SWITCH, int(desired_mode)
         )
 
+    def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
+        """Victron Modbus TCP writes holding registers directly via modbus.write_register."""
+        return True
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Verify restored Victron Modbus settings via mapped readback sensors."""
+        if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+            cur_soc = self.read_min_soc(hass, config)
+            max_soc = float(max(10, min(100, self.capabilities.max_writable_reserve_soc)))
+            expected_soc = float(snap_victron_min_soc(min(max_soc, float(intent.target_soc_pct))))
+            if cur_soc is None or abs(cur_soc - expected_soc) > 0.5:
+                return False
+        return True
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -293,13 +309,28 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             ok_sp = await self.async_write_grid_setpoint(hass, config, 0.0)
             if ok_sp:
                 actions.append("setpoint=0W")
+            ok_soc = True
             if intent.target_soc_pct is not None:
-                if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
+                ok_soc = await self.async_write_min_soc(hass, config, intent.target_soc_pct)
+                if ok_soc:
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
+            ok_all = bool(ok_sp and ok_soc)
             return DispatchOutcome(
-                applied=ok_sp,
-                reason_code="self_use_applied" if ok_sp else "modbus_write_failed",
-                decision_summary=intent.reason or f"Self-Use ({', '.join(actions)})",
+                applied=ok_all,
+                reason_code=(
+                    "self_use_applied"
+                    if ok_all
+                    else (
+                        "restore_verification_failed"
+                        if (intent.intent == InverterIntentType.SAFE_PARK and ok_sp and ok_soc)
+                        else "modbus_write_failed"
+                    )
+                ),
+                decision_summary=(
+                    intent.reason or f"Self-Use ({', '.join(actions)})"
+                    if ok_all
+                    else "Victron Modbus write failed or readback did not match saved state."
+                ),
                 details={"actions": actions},
             )
 
@@ -328,12 +359,15 @@ class VictronModbusInverterAdapter(BaseHAEntityInverterAdapter):
             ok_sp = await self.async_write_grid_setpoint(hass, config, charge_w)
             if ok_sp:
                 actions.append(f"setpoint=+{int(round(charge_w))}W")
+            ok_soc = True
             if intent.target_soc_pct is not None:
-                if await self.async_write_min_soc(hass, config, intent.target_soc_pct):
+                ok_soc = await self.async_write_min_soc(hass, config, intent.target_soc_pct)
+                if ok_soc:
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
+            ok_all = bool(ok_sp and ok_soc)
             return DispatchOutcome(
-                applied=ok_sp,
-                reason_code="force_charge_applied" if ok_sp else "modbus_write_failed",
+                applied=ok_all,
+                reason_code="force_charge_applied" if ok_all else "modbus_write_failed",
                 decision_summary=intent.reason or f"Force charging ({', '.join(actions)})",
                 details={"actions": actions},
             )

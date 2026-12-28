@@ -371,6 +371,19 @@ class BaseInverterAdapter(ABC):
             return round(float(val), 1)
         return None
 
+    def get_work_mode_entity_id(self, config: dict[str, Any]) -> str | None:
+        """Return the primary work-mode select entity ID used for baseline capture & restore."""
+        from ..const import CONF_WORK_MODE_ENTITY
+
+        val = config.get(CONF_WORK_MODE_ENTITY)
+        return str(val) if val else None
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Verify by reading back hardware state that restored inverter values match."""
+        return True
+
     def format_dispatch_display(
         self, intent: InverterIntent, target_export_w: int
     ) -> str:

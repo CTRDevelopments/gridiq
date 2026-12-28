@@ -202,7 +202,11 @@ def _install_ha_stubs_if_needed() -> None:
 
     core_mod.ServiceCall = ServiceCall
     core_mod.SupportsResponse = SupportsResponse
-    core_mod.callback = lambda fn: fn
+    def _callback(fn: Any) -> Any:
+        setattr(fn, "_hass_callback", True)
+        return fn
+
+    core_mod.callback = _callback
     sys.modules["homeassistant.core"] = core_mod
 
     # homeassistant.exceptions

@@ -40,6 +40,7 @@ def _default_inverter_baseline() -> dict[str, Any]:
         "modified_fields": [],
         "user_min_soc_explicit": False,
         "active_control": False,
+        "restore_pending": False,
         "captured_at": None,
     }
 
@@ -51,6 +52,7 @@ def _default_heatpump_baseline() -> dict[str, Any]:
         "original_target_temp": None,
         "original_flow_setpoint": None,
         "original_heating_curve": None,
+        "modified_fields": [],
         "mpc_has_written": False,
         "handback_pending": False,
         "captured_at": None,
@@ -557,6 +559,22 @@ class GridIQStorage:
         """Clear persisted heat pump baseline after handback/removal."""
         hb = self.data.setdefault("hardware_baselines", {})
         hb["heatpump"] = _default_heatpump_baseline()
+
+    def mark_heatpump_field_modified(self, field_name: str) -> None:
+        """Record that GridIQ MPC modified a specific heat pump setting before writing it."""
+        hp = self.get_heatpump_baseline()
+        mods = hp.get("modified_fields")
+        if not isinstance(mods, list):
+            mods = []
+            hp["modified_fields"] = mods
+        if field_name not in mods:
+            mods.append(field_name)
+
+    def get_modified_heatpump_fields(self) -> set[str]:
+        """Return the set of heat pump settings modified by MPC since baseline capture."""
+        hp = self.get_heatpump_baseline()
+        mods = hp.get("modified_fields")
+        return {str(m) for m in mods} if isinstance(mods, list) else set()
 
     def get_calibration_test(self) -> dict[str, Any]:
         """Return persisted active calibration test metadata and original HVAC state."""

@@ -45,6 +45,7 @@ from ..base import (
     InverterIntentType,
 )
 from ..discovery import (
+    read_float,
     collect_platform_candidates,
     match_best_entity,
 )
@@ -480,10 +481,12 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
                 signed_val = mag_val
             else:
                 signed_val = 0.0
-            return await self._async_set_number(hass, sp_eid, signed_val)
+            ok, _ = await self._async_set_number(hass, sp_eid, signed_val)
+            return ok
 
         target_val = 0.0 if direction == "standby" else mag_val
-        return await self._async_set_number(hass, sp_eid, target_val)
+        ok, _ = await self._async_set_number(hass, sp_eid, target_val)
+        return ok
 
     async def async_execute_intent(
         self,
@@ -514,26 +517,55 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
         target_kw = float(intent.target_power_kw) if intent.target_power_kw is not None else 0.0
         target_w = abs(target_kw) * 1000.0
 
-        async def _set_mode(kind: str) -> bool:
+        async def _set_mode(kind: str, *, explicit: str | None = None) -> bool:
             if not mode_eid:
                 return False
-            opt = resolve_select_option(hass, mode_eid, _ANKER_MODE_OPTIONS.get(kind, ()))
+            opt = explicit or resolve_select_option(hass, mode_eid, _ANKER_MODE_OPTIONS.get(kind, ()))
             if not opt:
                 return False
-            return await self._async_set_select(hass, mode_eid, opt)
+            ok_m, _ = await self._async_set_select(hass, mode_eid, opt)
+            return ok_m
 
+        ok_soc = True
         if intent.target_soc_pct is not None and min_soc_eid and itype in (
             InverterIntentType.SELF_USE,
             InverterIntentType.SAFE_PARK,
             InverterIntentType.HOLD_BATTERY,
         ):
             soc_clamped = max(5.0, min(95.0, float(intent.target_soc_pct)))
-            if await self._async_set_number(hass, min_soc_eid, soc_clamped):
+            ok_soc, _ = await self._async_set_number(hass, min_soc_eid, soc_clamped)
+            if ok_soc:
                 writes += 1
 
-        if itype in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
-            if chg_sw_eid and await self._async_set_switch(hass, chg_sw_eid, False):
-                writes += 1
+        if itype == InverterIntentType.SAFE_PARK:
+            all_ok = ok_soc
+            if chg_sw_eid:
+                ok_sw, _ = await self._async_set_switch(hass, chg_sw_eid, False)
+                all_ok = all_ok and ok_sw
+            if sp_eid:
+                all_ok = all_ok and await self._async_write_anker_setpoint(
+                    hass, config, direction="standby", watts=0.0
+                )
+            if mode_eid and intent.restore_work_mode:
+                all_ok = all_ok and await _set_mode("self_use", explicit=intent.restore_work_mode)
+            elif mode_eid and not intent.restore_work_mode:
+                all_ok = all_ok and await _set_mode("self_use")
+            applied_ok = bool(all_ok)
+            return DispatchOutcome(
+                applied=applied_ok,
+                reason_code="anker_safe_park" if applied_ok else "restore_verification_failed",
+                decision_summary=(
+                    intent.reason or "Anker SOLIX restored to saved settings."
+                    if applied_ok
+                    else "Anker SOLIX restore failed or readback did not match saved state."
+                ),
+            )
+
+        if itype == InverterIntentType.SELF_USE:
+            if chg_sw_eid:
+                ok_sw, _ = await self._async_set_switch(hass, chg_sw_eid, False)
+                if ok_sw:
+                    writes += 1
             if sp_eid and await self._async_write_anker_setpoint(
                 hass, config, direction="standby", watts=0.0
             ):
@@ -541,14 +573,16 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
             if await _set_mode("self_use"):
                 writes += 1
             return DispatchOutcome(
-                applied=True,
-                reason_code="anker_self_use",
+                applied=writes > 0,
+                reason_code="anker_self_use" if writes > 0 else "anker_write_failed",
                 decision_summary=intent.reason or "Anker SOLIX set to Self-Consumption.",
             )
 
         if itype == InverterIntentType.HOLD_BATTERY:
-            if chg_sw_eid and await self._async_set_switch(hass, chg_sw_eid, False):
-                writes += 1
+            if chg_sw_eid:
+                ok_sw, _ = await self._async_set_switch(hass, chg_sw_eid, False)
+                if ok_sw:
+                    writes += 1
             if sp_eid:
                 if await _set_mode("third_party"):
                     writes += 1
@@ -558,8 +592,10 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
                     writes += 1
             elif await _set_mode("backup"):
                 writes += 1
-            elif dis_lim_eid and await self._async_write_power_number(hass, dis_lim_eid, 0.0):
-                writes += 1
+            elif dis_lim_eid:
+                ok_dl, _ = await self._async_write_power_number(hass, dis_lim_eid, 0.0)
+                if ok_dl:
+                    writes += 1
             return DispatchOutcome(
                 applied=writes > 0,
                 reason_code="anker_hold" if writes > 0 else "anker_hold_noop",
@@ -576,9 +612,12 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
                 ):
                     writes += 1
             elif chg_sw_eid:
-                if chg_lim_eid and await self._async_write_power_number(hass, chg_lim_eid, charge_w):
-                    writes += 1
-                if await self._async_set_switch(hass, chg_sw_eid, True):
+                if chg_lim_eid:
+                    ok_cl, _ = await self._async_write_power_number(hass, chg_lim_eid, charge_w)
+                    if ok_cl:
+                        writes += 1
+                ok_sw, _ = await self._async_set_switch(hass, chg_sw_eid, True)
+                if ok_sw:
                     writes += 1
             elif await _set_mode("charge"):
                 writes += 1
@@ -590,8 +629,10 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
 
         if itype == InverterIntentType.FORCE_EXPORT:
             export_w = max(200.0, target_w or (float(intent.max_export_rate_kw or 2.0) * 1000.0))
-            if chg_sw_eid and await self._async_set_switch(hass, chg_sw_eid, False):
-                writes += 1
+            if chg_sw_eid:
+                ok_sw, _ = await self._async_set_switch(hass, chg_sw_eid, False)
+                if ok_sw:
+                    writes += 1
             if sp_eid:
                 if await _set_mode("third_party"):
                     writes += 1
@@ -601,8 +642,10 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
                     writes += 1
             elif await _set_mode("discharge"):
                 writes += 1
-            elif dis_lim_eid and await self._async_write_power_number(hass, dis_lim_eid, export_w):
-                writes += 1
+            elif dis_lim_eid:
+                ok_dl, _ = await self._async_write_power_number(hass, dis_lim_eid, export_w)
+                if ok_dl:
+                    writes += 1
             return DispatchOutcome(
                 applied=writes > 0,
                 reason_code="anker_force_export" if writes > 0 else "anker_export_noop",

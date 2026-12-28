@@ -240,13 +240,7 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
                 changed = True
 
     if baseline.get("original_work_mode") is None:
-        wm_eid = (
-            cfg.get(CONF_GOODWE_EMS_MODE_ENTITY)
-            if adapter.adapter_id == INVERTER_BACKEND_GOODWE
-            and hasattr(adapter, "_effective_control_method")
-            and adapter._effective_control_method(cfg) == GOODWE_CTRL_EMS
-            else cfg.get(CONF_WORK_MODE_ENTITY)
-        )
+        wm_eid = adapter.get_work_mode_entity_id(cfg)
         if wm_eid:
             wm_val = read_str(hass, str(wm_eid))
             if wm_val:
@@ -1718,10 +1712,11 @@ async def async_execute_inverter_intent(
     """Execute an abstract InverterIntent via the active inverter adapter and track modified fields."""
     adapter = get_active_inverter_adapter(coordinator)
     _pre_record_inverter_intent(coordinator, adapter, intent)
-    outcome = await adapter.async_execute_intent(
-        coordinator.hass, coordinator.config, intent
+    can_write = not (
+        isinstance(adapter, BaseHAEntityInverterAdapter)
+        and not adapter._has_any_control_entity(coordinator.config)
     )
-    if outcome.applied and intent.intent != InverterIntentType.SAFE_PARK:
+    if can_write and intent.intent != InverterIntentType.SAFE_PARK:
         storage = coordinator.storage
         if intent.target_soc_pct is not None:
             storage.mark_inverter_field_modified("min_soc")
@@ -1740,6 +1735,9 @@ async def async_execute_inverter_intent(
                 storage.mark_inverter_field_modified("charge_limit")
             if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw:
                 storage.mark_inverter_field_modified("discharge_limit")
+    outcome = await adapter.async_execute_intent(
+        coordinator.hass, coordinator.config, intent
+    )
     return outcome
 
 
@@ -1806,6 +1804,8 @@ async def async_set_pv_curtailment(
         monitor = getattr(coordinator, "conflict_monitor", None)
         if monitor is not None:
             monitor.clear_adapter_expectations("inverter")
+    if enable:
+        coordinator.storage.mark_inverter_field_modified("export_limit")
     outcome = await adapter.async_set_pv_curtailment(
         coordinator.hass,
         coordinator.config,
@@ -1814,8 +1814,6 @@ async def async_set_pv_curtailment(
         reason=reason,
     )
     if outcome.applied:
-        if enable:
-            coordinator.storage.mark_inverter_field_modified("export_limit")
         baseline["pv_curtailment_active"] = bool(enable)
     return outcome
 

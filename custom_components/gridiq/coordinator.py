@@ -1482,16 +1482,21 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self, *, is_removal: bool = False
     ) -> None:
         """Restore saved inverter and heat pump baselines on unload or integration removal."""
-        # Never overwrite a user's manual Stop / storm-prep override during reload or removal
-        if not self._kill_switch_parked:
+        # Never overwrite a user's manual Stop / storm-prep override during reload or removal,
+        # unless a previous Stop restore is still pending confirmation.
+        if (
+            not self._kill_switch_parked
+            or self.storage.get_inverter_baseline().get("restore_pending")
+        ):
             try:
                 from .engines.dispatcher import async_restore_inverter_baseline
 
                 await async_restore_inverter_baseline(
                     self,
                     reason="GridIQ Removed" if is_removal else "GridIQ Unloaded",
-                    clear_baseline=is_removal,
+                    clear_baseline=True,
                     only_modified=True,
+                    schedule_retry=False,
                 )
             except ImportError:
                 _LOGGER.debug("Inverter restore hook not yet installed")
@@ -1869,6 +1874,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._rate_arrival_unsub()
             self._rate_arrival_unsub = None
         self.cancel_calibration_deadline()
+        inv_retry = getattr(self, "_inv_restore_retry_unsub", None)
+        if callable(inv_retry):
+            inv_retry()
+        self._inv_restore_retry_unsub = None
+        mpc_retry = getattr(self, "_mpc_handback_retry_unsub", None)
+        if callable(mpc_retry):
+            mpc_retry()
+        self._mpc_handback_retry_unsub = None
 
     async def async_reapply_adapter(self, adapter: str | None = None) -> None:
         """Immediately re-run dispatch for the specified adapter (or all enabled adapters)."""

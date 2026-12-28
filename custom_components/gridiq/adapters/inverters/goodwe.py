@@ -304,6 +304,30 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
                     pass
         return DEFAULT_GOODWE_RATED_POWER_KW
 
+    def get_work_mode_entity_id(self, config: dict[str, Any]) -> str | None:
+        """Return GoodWe EMS Mode select in EMS mode, otherwise Operation Mode select."""
+        if self._effective_control_method(config) == GOODWE_CTRL_EMS:
+            val = config.get(CONF_GOODWE_EMS_MODE_ENTITY)
+            return str(val) if val else None
+        val = config.get(CONF_WORK_MODE_ENTITY)
+        return str(val) if val else None
+
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Verify GoodWe restored mode, EMS power limit, and inverted DoD / Min SoC."""
+        if not super().verify_restored(hass, config, intent):
+            return False
+        ems_pwr_eid = config.get(CONF_GOODWE_EMS_POWER_ENTITY)
+        if ems_pwr_eid and intent.restore_charge_limit is not None:
+            if not self._is_entity_available(hass, str(ems_pwr_eid)):
+                return False
+            cur = read_float(hass, str(ems_pwr_eid))
+            expected = self._compute_aligned_number_target(hass, str(ems_pwr_eid), float(intent.restore_charge_limit))
+            if cur is None or abs(cur - expected) > 5.0:
+                return False
+        return True
+
     def read_min_soc(
         self, hass: HomeAssistant, config: dict[str, Any]
     ) -> float | None:

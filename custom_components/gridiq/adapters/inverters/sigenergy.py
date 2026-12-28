@@ -184,6 +184,11 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
         )
         return tuple(keys)
 
+    def get_work_mode_entity_id(self, config: dict[str, Any]) -> str | None:
+        """Return Sigenergy Remote EMS control mode select entity."""
+        val = config.get(CONF_SIGEN_EMS_MODE_ENTITY)
+        return str(val) if val else None
+
     def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
         """Return True if any Sigenergy Remote EMS or limit entity is configured."""
         return any(

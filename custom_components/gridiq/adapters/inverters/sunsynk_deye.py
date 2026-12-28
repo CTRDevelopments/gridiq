@@ -756,6 +756,29 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                 pass
         return any_ok
 
+    def verify_restored(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> bool:
+        """Verify Sunsynk / Deye restored Prog1 Grid Charge switch, Prog1/Min SoC, and limits."""
+        if not super().verify_restored(hass, config, intent):
+            return False
+        prog1_sw = config.get(CONF_SUNSYNK_PROG1_CHARGE_ENTITY)
+        if prog1_sw:
+            if not self._is_entity_available(hass, str(prog1_sw)):
+                return False
+            st_val = str(hass.states.get(str(prog1_sw)).state).strip().lower()
+            if st_val in ("on", "true", "1", "enabled", "yes"):
+                return False
+        prog1_soc = config.get(CONF_SUNSYNK_PROG1_SOC_ENTITY)
+        if prog1_soc and intent.target_soc_pct is not None:
+            if not self._is_entity_available(hass, str(prog1_soc)):
+                return False
+            cur_soc = read_float(hass, str(prog1_soc))
+            expected = max(1.0, min(95.0, float(intent.target_soc_pct)))
+            if cur_soc is None or abs(cur_soc - expected) > 1.0:
+                return False
+        return True
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,

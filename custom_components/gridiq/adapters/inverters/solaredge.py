@@ -185,6 +185,11 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
         )
         return tuple(keys)
 
+    def get_work_mode_entity_id(self, config: dict[str, Any]) -> str | None:
+        """Return SolarEdge storage command mode select entity."""
+        val = config.get(CONF_SE_COMMAND_MODE_ENTITY)
+        return str(val) if val else None
+
     def _has_any_control_entity(self, config: dict[str, Any]) -> bool:
         """Return True if any SolarEdge storage mode or limit control entity is configured."""
         return any(
