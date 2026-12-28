@@ -2545,8 +2545,10 @@ export function registerThermalCard(shared) {
         .tvis-box-val { font-size:20px; font-weight:800; color:var(--giq-ink); line-height:1.15; }
         .tvis-sub-inline { font-size:13px; font-weight:600; color:var(--giq-text-lo); }
         .tvis-box-sub { font-size:11px; color:var(--giq-text-mid); margin-top:4px; line-height:1.35; }
-        .tvis-stage { position:relative; border-radius:16px; overflow:hidden; background:#12151B; border:1px solid var(--giq-surf-2); }
-        .tvis-stage-inner { position:relative; width:100%; aspect-ratio:4 / 3; }
+        .tvis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:#12151B; border:1px solid var(--giq-surf-2); }
+        .tvis-stage-inner { position:relative; width:min(100%, calc(min(460px, 50dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; }
+        .tvis-mode-stacked .tvis-stage-inner { width:min(100%, calc(min(300px, 34dvh) * 1.3333)); }
+        .tvis-mode-onhw .tvis-stage-inner { width:min(100%, calc(min(400px, 46dvh) * 1.3333)); }
         .tvis-img-layer { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transition:opacity .25s ease; pointer-events:none; }
         .tvis-img-layer.off { opacity:0; }
         .tvis-svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }

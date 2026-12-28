@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.70"
+    assert manifest["version"] == VERSION == "0.8.0-beta.71"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.70"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.71"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.70"
+    assert report.bundle_version == "0.8.0-beta.71"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.70"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.71"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.70"
+    assert wrapped_report.bundle_version == "0.8.0-beta.71"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.70"
+    assert sample_report.bundle_version == "0.8.0-beta.71"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18312,7 +18312,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-305%20passing" in rm_txt
+    assert "pytest-306%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18467,7 +18467,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-305%20passing" in rm_txt
+    assert "pytest-306%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18517,7 +18517,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-305%20passing" in rm_txt
+    assert "pytest-306%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18531,3 +18531,40 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
     assert strat_txt.count("const theme =") == 1, "theme must be declared inside generate()"
     assert "view_order" in strat_txt
     assert "↑ / ↓" in rm_txt and "↑ / ↓" in ug_txt
+
+
+# =============================================================================
+# BETA.71: EV STAGE HEIGHT CAPS & FOLD 7 COVER / MOBILE RESPONSIVE POLISH
+# =============================================================================
+
+
+def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
+    """Verify EV & Thermal 3D stage height caps (wide & stacked/All-in-One), clean SHADOW MODE badge, multi-line Brain headline, wrapped node sublabels, compact Agenda table at <=480px, and 360px tab fit."""
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert ".evis-grid { display:grid; grid-template-columns:230px minmax(0,1fr) 230px; gap:10px; align-items:center; }" in ev_txt
+    assert "calc(min(430px, 46dvh) * 1.3333)" in ev_txt
+    assert ".evis-mode-stacked .evis-stage-inner" in ev_txt
+    assert "calc(min(270px, 29dvh) * 1.3333)" in ev_txt
+
+    th_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "calc(min(460px, 50dvh) * 1.3333)" in th_txt
+    assert ".tvis-mode-stacked .tvis-stage-inner" in th_txt
+
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "brainTag = 'SHADOW MODE';" in ge_txt
+    assert "-webkit-line-clamp: 3;" in ge_txt
+    assert "white-space: normal; overflow-wrap: break-word; text-align: center; max-width: 100%;" in ge_txt
+    assert "max-width: 118px;" in ge_txt
+    assert "left:76%;top:22%;" in ge_txt
+
+    gb_txt = (front_dir / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "@container (max-width: 480px)" in gb_txt
+    assert ".agenda-table .badge svg { display: none; }" in gb_txt
+    assert "flex: 1 1 auto; min-width: 0;" in gb_txt
+    assert "@container (max-width: 390px)" in gb_txt
+
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "pytest-306%20passing" in rm_txt

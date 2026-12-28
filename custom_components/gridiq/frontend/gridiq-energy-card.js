@@ -2908,6 +2908,8 @@ export function registerEnergyCard(shared) {
           gap: 8px;
           flex-wrap: wrap;
           justify-content: flex-end;
+          min-width: 0;
+          max-width: 100%;
         }
         .gvis-live-ctrls {
           display: flex;
@@ -3003,7 +3005,7 @@ export function registerEnergyCard(shared) {
         }
         .gvis-compact-hero {
           display: none;
-          align-items: center;
+          align-items: flex-start;
           justify-content: space-between;
           gap: 10px;
           padding: 9px 12px;
@@ -3024,16 +3026,25 @@ export function registerEnergyCard(shared) {
           font-size: 13px;
           font-weight: 680;
           color: var(--giq-ink);
-          white-space: nowrap;
+          line-height: 1.3;
+          white-space: normal;
+          overflow-wrap: break-word;
+          display: -webkit-box;
+          -webkit-line-clamp: 3;
+          -webkit-box-orient: vertical;
           overflow: hidden;
-          text-overflow: ellipsis;
         }
         .gvis-ch-sub {
           font-size: 11px;
           color: var(--giq-slate-txt);
-          white-space: nowrap;
+          line-height: 1.3;
+          margin-top: 2px;
+          white-space: normal;
+          overflow-wrap: break-word;
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
           overflow: hidden;
-          text-overflow: ellipsis;
         }
         .gvis-ch-savings {
           text-align: right;
@@ -3157,6 +3168,9 @@ export function registerEnergyCard(shared) {
           background: rgba(56, 189, 248, 0.14);
           color: var(--giq-cyan-txt);
           white-space: nowrap;
+          max-width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
         }
         .gvis-tag.green { background: rgba(34, 197, 94, 0.16); color: var(--giq-green-txt); }
         .gvis-tag.amber { background: rgba(245, 158, 11, 0.18); color: var(--giq-amber-txt); }
@@ -3312,6 +3326,7 @@ export function registerEnergyCard(shared) {
         }
         .gvis-node {
           position: absolute;
+          box-sizing: border-box;
           transform: translate(-50%, -50%);
           background: rgba(15, 21, 31, 0.87);
           border: 1.2px solid rgba(148, 163, 184, 0.24);
@@ -3351,8 +3366,8 @@ export function registerEnergyCard(shared) {
           white-space: nowrap;
         }
         .gvis-hn-dot { width: 5.5px; height: 5.5px; border-radius: 50%; display: inline-block; }
-        .gvis-hn-val { font-size: 13.5px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; margin-top: 2px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-        .gvis-hn-sub { font-size: 10px; color: var(--giq-text-mid); line-height: 1.2; margin-top: 1.5px; white-space: nowrap; }
+        .gvis-hn-val { font-size: 13.5px; font-weight: 800; color: var(--giq-ink); line-height: 1.15; margin-top: 2px; white-space: nowrap; max-width: 100%; font-variant-numeric: tabular-nums; }
+        .gvis-hn-sub { font-size: 10px; color: var(--giq-text-mid); line-height: 1.2; margin-top: 1.5px; white-space: normal; overflow-wrap: break-word; text-align: center; max-width: 100%; }
         .gvis-hn-detail {
           font-size: 9.5px;
           color: var(--giq-slate-txt);
@@ -3377,7 +3392,7 @@ export function registerEnergyCard(shared) {
         .gvis-root.gvis-w-col .gvis-node {
           padding: 4.5px 7.5px;
           min-width: 74px;
-          max-width: 130px;
+          max-width: 152px;
         }
         .gvis-root.gvis-w-col .gvis-hn-val { font-size: 12px; }
         .gvis-root.gvis-w-col .gvis-hn-sub { font-size: 9px; }
@@ -3385,10 +3400,10 @@ export function registerEnergyCard(shared) {
         .gvis-root.gvis-w-mob .gvis-hn-detail { display: none !important; }
 
         .gvis-root.gvis-w-mob .gvis-node {
-          padding: 3px 5.5px;
+          padding: 3.5px 6px;
           border-radius: 9px;
-          min-width: 58px;
-          max-width: 100px;
+          min-width: 62px;
+          max-width: 118px;
         }
         .gvis-root.gvis-w-mob .gvis-hn-lbl { font-size: 7.5px; }
         .gvis-root.gvis-w-mob .gvis-hn-val { font-size: 10.5px; }
@@ -9358,7 +9373,21 @@ export function registerEnergyCard(shared) {
       const runwayHrs = this._attr('dispatcher_sensor', 'runway_hours_remaining', null);
       const runwayTarget = this._attr('dispatcher_sensor', 'runway_horizon_target', '');
       const brain = this._buildBrainSummary(debugStatus, decisionSummary, runwayHrs, runwayTarget);
-      const brainTag = isOffGrid ? 'ISLANDED' : (paTier >= 1 ? `PA TIER ${paTier}` : (String(debugStatus).toUpperCase().slice(0, 14) || 'AUTO'));
+      const _rawDbgStr = String(debugStatus || '').trim();
+      let brainTag = 'AUTO';
+      if (isOffGrid) {
+        brainTag = 'ISLANDED';
+      } else if (paTier >= 1) {
+        brainTag = `PA TIER ${paTier}`;
+      } else if (shadowActive || /^shadow\s*mode/i.test(_rawDbgStr)) {
+        brainTag = 'SHADOW MODE';
+      } else if (_rawDbgStr) {
+        const _strippedDbg = _rawDbgStr.split('(')[0].replace(/^on[- ]grid[,:]?\s*/i, '').trim();
+        const _cleanTag = (_strippedDbg || _rawDbgStr.split('(')[0].trim() || 'AUTO').toUpperCase();
+        brainTag = _cleanTag.length > 18
+          ? ((_cleanTag.slice(0, 18).replace(/\s+\S*$/, '').trim()) || _cleanTag.slice(0, 18))
+          : _cleanTag;
+      }
       const brainTagCls = isOffGrid ? 'purple' : (paTier >= 1 ? 'amber' : (impRateP !== null && impRateP <= 0 ? 'green' : ''));
 
       return {
@@ -9787,13 +9816,13 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-hn-sub" data-gvis="n-solar-sub">${t.pvDaily.toFixed(1)} kWh${t.solDeltaShort ? ` · ${this._escHtml(t.solDeltaShort)}` : ''}</span>
                   <span class="gvis-hn-detail" data-gvis="n-solar-det">${this._escHtml(t.solDetail)}</span>
                 </div>
-                <div class="gvis-node c-battery" data-gvis="node-batt" data-nav="controls" style="left:79%;top:22%;">
+                <div class="gvis-node c-battery" data-gvis="node-batt" data-nav="controls" style="left:76%;top:22%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#22c55e"></span>BATTERY</span>
                   <span class="gvis-hn-val" data-gvis="n-batt-val">${this._escHtml(t.battValTxt)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-batt-sub">${this._escHtml(t.battPlanSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-batt-det">${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%</span>
                 </div>
-                <div class="gvis-node c-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="node-hp" data-nav="controls" style="left:86%;top:50%;">
+                <div class="gvis-node c-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="node-hp" data-nav="controls" style="left:81%;top:50%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#fb923c"></span>HEAT PUMP</span>
                   <span class="gvis-hn-val" data-gvis="n-hp-val">${t.hpKw.toFixed(1)} kW</span>
                   <span class="gvis-hn-sub" data-gvis="n-hp-sub">${this._escHtml(t.hpShortSub)}</span>
@@ -9805,7 +9834,7 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-hn-sub" data-gvis="n-grid-sub">${this._escHtml(gridShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-grid-det">${this._escHtml(t.phaseSub)}</span>
                 </div>
-                <div class="gvis-node c-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="node-ev" data-nav="controls" style="left:16%;top:77%;">
+                <div class="gvis-node c-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="node-ev" data-nav="controls" style="left:20%;top:77%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:${t.wbLed}"></span>EV WALLBOX</span>
                   <span class="gvis-hn-val" data-gvis="n-ev-val">${t.evKw.toFixed(1)} kW</span>
                   <span class="gvis-hn-sub" data-gvis="n-ev-sub">${this._escHtml(t.evShortSub)}</span>

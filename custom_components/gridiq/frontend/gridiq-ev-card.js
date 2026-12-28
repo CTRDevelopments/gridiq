@@ -1567,12 +1567,14 @@ export function registerEvCard(shared) {
         .evis-strip strong { color:var(--giq-ink); }
         .evis-strip-item { display:inline-flex; align-items:center; gap:6px; }
         .evis-dot { width:7px; height:7px; border-radius:50%; display:inline-block; flex-shrink:0; }
-        .evis-grid { display:grid; grid-template-columns:230px minmax(0,1fr) 230px; gap:10px; align-items:stretch; }
+        .evis-grid { display:grid; grid-template-columns:230px minmax(0,1fr) 230px; gap:10px; align-items:center; }
         .evis-mode-onhw .evis-grid, .evis-mode-stacked .evis-grid { grid-template-columns:minmax(0,1fr); }
         .evis-mode-onhw .evis-col, .evis-mode-stacked .evis-col { display:none; }
         .evis-col { display:flex; flex-direction:column; gap:10px; justify-content:space-between; }
-        .evis-stage { position:relative; border-radius:16px; overflow:hidden; background:#0b1017; border:1px solid var(--giq-bdr-1); }
-        .evis-stage-inner { position:relative; width:100%; aspect-ratio:4 / 3; }
+        .evis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:radial-gradient(ellipse at center, #0d131c 0%, #070b11 72%, #050810 100%); border:1px solid var(--giq-bdr-1); }
+        .evis-stage-inner { position:relative; width:min(100%, calc(min(430px, 46dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; }
+        .evis-mode-stacked .evis-stage-inner { width:min(100%, calc(min(270px, 29dvh) * 1.3333)); }
+        .evis-mode-onhw .evis-stage-inner { width:min(100%, calc(min(380px, 44dvh) * 1.3333)); }
         .evis-img-layer, .evis-svg { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; }
         .evis-img-layer { object-fit:contain; }
         .evis-svg-back { z-index:2; }
@@ -1590,7 +1592,7 @@ export function registerEvCard(shared) {
         .evis-node small { font-size:10.5px; color:rgba(241, 245, 249, 0.76); }
         .evis-node-car { left:3.2%; bottom:4.5%; }
         .evis-node-wb { right:3.2%; top:5.5%; cursor:default; }
-        .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; flex:1; }
+        .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; }
         .evis-box[data-tab-jump] { cursor:pointer; }
         .evis-box[data-tab-jump]:hover { background:var(--giq-surf-2); }
         .evis-box.ac-cyan { border-left-color:#38bdf8; }
@@ -1607,7 +1609,11 @@ export function registerEvCard(shared) {
         .evis-tag.cyan { background:rgba(56,189,248,0.18); color:var(--giq-cyan-txt); }
         .evis-tag.amber { background:rgba(245,158,11,0.18); color:var(--giq-amber-txt); }
         .evis-tag.purple { background:rgba(168,85,247,0.18); color:var(--giq-purple-txt); }
-        .evis-stacked-boxes { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:9px; }
+        .evis-root.evis-mode-stacked { gap:7px; }
+        .evis-mode-stacked .evis-box { padding:8px 10px; gap:2px; }
+        .evis-mode-stacked .evis-box-val { font-size:17px; }
+        .evis-mode-stacked .brain-card { padding:8px 11px; }
+        .evis-stacked-boxes { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; }
         @container gridiq-ev-card (max-width: 440px) { .evis-stacked-boxes { grid-template-columns:1fr; } }
         .evis-controls-row { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; align-items:start; }
         @container gridiq-ev-card (max-width: 760px) { .evis-controls-row { grid-template-columns:1fr; } }

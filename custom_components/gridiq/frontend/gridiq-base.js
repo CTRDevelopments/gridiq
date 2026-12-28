@@ -2230,14 +2230,42 @@ export class GridIQBaseElement extends HTMLElement {
       .act-btn.sent { background: rgba(0, 200, 83, 0.2); border-color: rgba(0, 230, 118, 0.6); color: var(--giq-green-txt); }
 
       /* Mobile / Narrow Viewport Safeguards */
+      @container (max-width: 480px) {
+        .agenda-table { font-size: 9.5px; }
+        .agenda-table th { font-size: 8px; padding: 5px 2px; letter-spacing: 0.1px; }
+        .agenda-table td { padding: 5px 2px; }
+        .agenda-table th:first-child, .agenda-table td:first-child { padding-left: 5px; }
+        .agenda-table th:last-child, .agenda-table td:last-child { padding-right: 5px; }
+        .agenda-table td.mono .act-tag,
+        .agenda-table td.mono .hold-tag,
+        .agenda-table td.mono .est-tag {
+          display: block;
+          width: fit-content;
+          margin: 2px 0 0;
+          font-size: 7px;
+          padding: 1px 3px;
+          line-height: 1.1;
+        }
+        .agenda-table .badge { font-size: 8.5px; padding: 1.5px 4px; gap: 2px; }
+        .agenda-table .badge svg { display: none; }
+      }
       @container (max-width: 440px) {
-        .card { padding: 14px 12px; border-radius: 14px; }
-        .tab-btn { padding: 6px 10px; font-size: 12px; }
+        .card { padding: 12px 10px; border-radius: 14px; }
+        .gvis-header-right { width: 100%; justify-content: flex-start; }
+        .tabs { width: 100%; justify-content: space-between; flex-wrap: nowrap; gap: 2px; }
+        .tab-btn { flex: 1 1 auto; min-width: 0; padding: 6px 5px; font-size: 11px; text-align: center; white-space: nowrap; }
         .hero-soc { font-size: 26px; }
         .stats-grid { grid-template-columns: minmax(0, 1fr); }
         .ledger-strip { grid-template-columns: minmax(0, 1fr); }
         .vm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .cal-sub { white-space: normal; word-break: break-word; }
+      }
+      @container (max-width: 390px) {
+        .tab-btn { padding: 6px 3px; font-size: 10.5px; }
+        .agenda-table { font-size: 9px; }
+        .agenda-table th { font-size: 7.5px; padding: 4px 1.5px; }
+        .agenda-table td { padding: 4px 1.5px; }
+        .agenda-table .badge { font-size: 8px; padding: 1px 3px; }
       }
 
       /* Colors */
