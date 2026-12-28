@@ -756,6 +756,8 @@ def _ws_get_config(
                 "floor_area_m2": cfg.get(CONF_HOME_FLOOR_AREA_M2),
             },
             "thermal_learner": get_thermal_learner_payload(coordinator),
+            "tariff_configured": bool(getattr(coordinator, "tariff_configured", True)),
+            "coupled_thermal": coordinator.data.get("coupled_thermal") or None,
             "ev_meta": {
                 "charger_backend": active_charger_id,
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
@@ -2054,6 +2056,47 @@ async def _ws_set_thermal_learning(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/set_coupled_thermal_execute",
+        vol.Required("enabled"): bool,
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_set_coupled_thermal_execute(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Enable or disable opt-in execution of the winning coupled thermal strategy."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    want = bool(msg["enabled"])
+    if want and not getattr(coordinator, "tariff_configured", True):
+        connection.send_result(
+            msg["id"],
+            {
+                "ok": False,
+                "reason": "tariff_not_configured",
+                "coupled_thermal": coordinator.data.get("coupled_thermal"),
+            },
+        )
+        return
+    coordinator.controls["coupled_thermal_execute"] = want
+    coordinator.storage.set_persisted_control("coupled_thermal_execute", want)
+    await coordinator.storage.async_save()
+    await coordinator.async_predict_heatpump_load()
+    if coordinator.controls.get("mpc_master_switch", False):
+        await coordinator.async_run_mpc_loop()
+    connection.send_result(
+        msg["id"],
+        {"ok": True, "coupled_thermal": coordinator.data.get("coupled_thermal")},
+    )
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/log_gen_service",
         vol.Optional("entry_id"): str,
     }
@@ -2127,6 +2170,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/reset_thermal_learner", _ws_reset_thermal_learner),
         ("gridiq/bootstrap_thermal_learner", _ws_bootstrap_thermal_learner),
         ("gridiq/set_thermal_learning", _ws_set_thermal_learning),
+        ("gridiq/set_coupled_thermal_execute", _ws_set_coupled_thermal_execute),
         ("gridiq/log_gen_service", _ws_log_gen_service),
     ):
         if cmd_name not in ws_reg:

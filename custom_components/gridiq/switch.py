@@ -23,6 +23,7 @@ from .const import (
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_PHASE_ASSIST_ALERTS,
     DEFAULT_BATTERY_PREHEAT_ENABLED,
+    DEFAULT_COUPLED_THERMAL_EXECUTE,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SHADOW_MODE,
     DEFAULT_SMART_LOAD_FORECASTER,
@@ -284,6 +285,14 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         requires_hp=True,
         requires_flow_target=True,
     ),
+    GridIQSwitchDescription(
+        key="coupled_thermal_execute",
+        name="Coupled Thermal Auto-Execute",
+        icon="mdi:home-lightning-bolt-outline",
+        control_key="coupled_thermal_execute",
+        default_on=DEFAULT_COUPLED_THERMAL_EXECUTE,
+        requires_hp=True,
+    ),
 )
 
 
@@ -429,6 +438,14 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
+        if (
+            self.entity_description.key == "coupled_thermal_execute"
+            and not getattr(self.coordinator, "tariff_configured", True)
+        ):
+            self._attr_is_on = False
+            self.coordinator.controls["coupled_thermal_execute"] = False
+            self.async_write_ha_state()
+            return
         self._attr_is_on = True
         self.coordinator.controls[self.entity_description.control_key] = True
 
@@ -465,6 +482,12 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await self.coordinator.async_optimize_dhw()
             await self.coordinator.async_predict_heatpump_load()
             await self.coordinator.async_run_mpc_loop()
+            return
+
+        if self.entity_description.key == "coupled_thermal_execute":
+            await self.coordinator.async_predict_heatpump_load()
+            if self.coordinator.controls.get("mpc_master_switch", False):
+                await self.coordinator.async_run_mpc_loop()
             return
 
         if self.entity_description.key == "flex_auto_join_octoplus":
@@ -513,6 +536,11 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             if was_on or self.coordinator.storage.get_heatpump_baseline().get("mpc_has_written"):
                 await self.coordinator.async_handback_mpc()
             await self.coordinator.async_optimize_dhw()
+        elif self.entity_description.key == "coupled_thermal_execute":
+            await self.coordinator.async_predict_heatpump_load()
+            if self.coordinator.controls.get("mpc_master_switch", False):
+                await self.coordinator.async_run_mpc_loop()
+            return
             await self.coordinator.async_predict_heatpump_load()
             return
 

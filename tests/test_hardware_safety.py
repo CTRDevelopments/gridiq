@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.65"
+    assert manifest["version"] == VERSION == "0.8.0-beta.66"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.65"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.66"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.65"
+    assert report.bundle_version == "0.8.0-beta.66"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.65"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.66"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.65"
+    assert wrapped_report.bundle_version == "0.8.0-beta.66"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.65"
+    assert sample_report.bundle_version == "0.8.0-beta.66"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -17812,3 +17812,325 @@ async def test_beta65_cross_brand_verified_restore_goodwe_dod_sigenergy_and_anke
     assert float(fake_hass.states.get("number.anker_soc_min").state) == 10.0
     assert fake_hass.states.get("select.anker_mode").state == "Self-Consumption"
     assert c_ak.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+
+
+# =============================================================================
+# BETA.66: COUPLED THERMAL + BATTERY CO-OPTIMIZATION, TARIFF GATE & READ-ONLY ADVISOR
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta66_coupled_thermal_coopt_all_topologies_tariff_gate_and_read_only_default(
+    fake_hass: Any,
+) -> None:
+    """Verify Heat-Pump-Only optional tariff skip (keeping forecasting active), all 3 scoring topologies, end-of-horizon thermal bank guard, default Read-Only Advisor safety, and UI overlay."""
+    from custom_components.gridiq.config_flow import GridIQConfigFlow
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_HP_CLIMATE_ENTITY,
+        CONF_HP_FLOW_SETPOINT_ENTITY,
+        CONF_INDOOR_TEMP,
+        CONF_OUTDOOR_TEMP,
+        CONF_SKIP_TARIFF_SETUP,
+        CONF_TARIFF_CONFIGURED,
+        CONF_WEATHER_ENTITY,
+        HEATPUMP_BACKEND_GENERIC,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import (
+        _compute_thermal_bank_adjustment_gbp,
+        async_evaluate_coupled_thermal,
+        is_tariff_configured,
+        resolve_thermal_topology,
+    )
+    from custom_components.gridiq.engines.thermal_engine import (
+        _fallback_solar_gain,
+        async_predict_hp,
+        async_run_mpc,
+    )
+    from custom_components.gridiq.number import active_number_descriptions
+    from custom_components.gridiq.switch import active_switch_descriptions
+
+    # 1. Config Flow Heat-Pump-Only with skip_tariff_setup=True sets tariff_configured=False and skips offpeak_periods
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    res_u = await flow.async_step_user(
+        {
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_EV: False,
+        }
+    )
+    assert res_u["step_id"] == "tariffs"
+    res_t = await flow.async_step_tariffs(
+        {
+            CONF_SKIP_TARIFF_SETUP: True,
+            "tariff_region": "B",
+            "active_tariff_pairing": "octopus_cosy__outgoing_fixed",
+        }
+    )
+    assert res_t["step_id"] == "thermal"
+    assert flow._data[CONF_TARIFF_CONFIGURED] is False
+    assert flow._data[CONF_SKIP_TARIFF_SETUP] is True
+
+    # 2. Forecasting & learning still run cleanly without a tariff; coupled comparison is gated
+    start_dt = datetime.datetime(2026, 12, 28, 12, 0, 0)
+    rolling = [
+        {
+            "datetime": (start_dt + datetime.timedelta(hours=h)).isoformat(),
+            "temp_out": 2.0 + 3.0 * (1 if 11 <= (12 + h) % 24 <= 16 else 0),
+            "condition": "cloudy",
+        }
+        for h in range(48)
+    ]
+    fake_hass.states.set("weather.home", "cloudy", {"temperature": 3.0})
+    fake_hass.states.set("sensor.indoor_t", "21.0")
+    fake_hass.states.set("sensor.outdoor_t", "3.0")
+    fake_hass.states.set("number.hp_flow", "34.0", {"min": 15.0, "max": 60.0})
+    fake_hass.states.set("climate.hp_z1", "heat", {"temperature": 21.0, "hvac_modes": ["off", "heat"]})
+
+    orig_call = fake_hass.services.async_call
+
+    async def _wrapped_call(
+        domain: str,
+        service: str,
+        service_data: dict[str, Any] | None = None,
+        blocking: bool = False,
+        return_response: bool = False,
+    ) -> Any:
+        if domain == "weather" and service == "get_forecasts":
+            return {
+                "weather.home": {
+                    "forecast": [
+                        {"datetime": r["datetime"], "temperature": r["temp_out"], "condition": r["condition"]}
+                        for r in rolling
+                    ]
+                }
+            }
+        return await orig_call(domain, service, service_data, blocking=blocking, return_response=return_response)
+
+    fake_hass.services.async_call = _wrapped_call
+
+    hp_no_tariff_cfg = {
+        CONF_ENABLE_INVERTER_BATTERY: False,
+        CONF_ENABLE_SOLAR_PV: False,
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_SKIP_TARIFF_SETUP: True,
+        CONF_TARIFF_CONFIGURED: False,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_GENERIC,
+        CONF_HP_CLIMATE_ENTITY: "climate.hp_z1",
+        CONF_HP_FLOW_SETPOINT_ENTITY: "number.hp_flow",
+        CONF_INDOOR_TEMP: "sensor.indoor_t",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_t",
+        CONF_WEATHER_ENTITY: "weather.home",
+    }
+    c_nt = _make_coordinator(fake_hass, hp_no_tariff_cfg)
+    assert is_tariff_configured(c_nt) is False
+    assert resolve_thermal_topology(c_nt) == "hp_only"
+    assert c_nt.controls["coupled_thermal_execute"] is False
+    assert any(d.key == "coupled_thermal_execute" for d in active_switch_descriptions(c_nt))
+    assert {"coupled_max_boost_c", "coupled_max_coast_c", "coupled_min_saving_gbp"}.issubset(
+        {d.key for d in active_number_descriptions(c_nt)}
+    )
+
+    await async_predict_hp(c_nt)
+    assert c_nt.data["predicted_hp_kwh"] > 0.0
+    assert c_nt.data["coupled_thermal"]["tariff_configured"] is False
+    assert c_nt.data["coupled_thermal"]["available"] is False
+
+    # 3. End-of-horizon thermal bank adjustment penalizes coasting down at hour 48
+    adj_cold = _compute_thermal_bank_adjustment_gbp(
+        t_standard=21.0, end_temp_c=20.0, c_wh=35000.0, avg_cop=3.5, imp_48=[25.0] * 48
+    )
+    adj_warm = _compute_thermal_bank_adjustment_gbp(
+        t_standard=21.0, end_temp_c=22.0, c_wh=35000.0, avg_cop=3.5, imp_48=[25.0] * 48
+    )
+    assert adj_cold > 0.0 and adj_warm < 0.0 and abs(adj_cold) > abs(adj_warm)
+
+    # 4. HP-Only topology with Cosy-like 3-dip tariff (15p / 32p / 49p)
+    imp_96: list[float] = []
+    for s in range(96):
+        hr = (s // 2) % 24
+        if hr in (4, 5, 6, 13, 14, 15, 22, 23):
+            imp_96.append(15.0)
+        elif hr in (16, 17, 18):
+            imp_96.append(49.0)
+        else:
+            imp_96.append(32.0)
+
+    fake_rates = types.SimpleNamespace(
+        pairing_id="octopus_cosy__outgoing_fixed",
+        label="Cosy Octopus Test",
+        short_label="Cosy",
+        supplier="Octopus Energy",
+        region="B",
+        import_p=imp_96,
+        export_p=[15.0] * 96,
+        standing_charge_p=51.0,
+        offpeak_mask=[p <= 16.0 for p in imp_96],
+        confirmed_import_mask=[True] * 96,
+        confirmed_export_mask=[True] * 96,
+        import_source="test",
+        export_source="test",
+        import_is_dynamic=False,
+        export_is_dynamic=False,
+        supports_smart_slots=False,
+        forecast_slots_count=96,
+        slot_minutes=30,
+    )
+    hp_cosy_cfg = dict(hp_no_tariff_cfg)
+    hp_cosy_cfg[CONF_SKIP_TARIFF_SETUP] = False
+    hp_cosy_cfg[CONF_TARIFF_CONFIGURED] = True
+    c_hp = _make_coordinator(fake_hass, hp_cosy_cfg)
+    c_hp.data["active_tariff_rates"] = fake_rates
+    c_hp.controls["target_temp_day"] = 21.0
+    c_hp.controls["target_temp_offpeak"] = 21.0
+    c_hp.controls["coupled_min_saving_gbp"] = 0.05
+
+    res_hp = await async_evaluate_coupled_thermal(
+        c_hp,
+        now=start_dt,
+        start_hour_dt=start_dt,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.0,
+        htc=350.0,
+        tau=60.0,
+        gamma=330.0,
+        curve=0.45,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.4,
+        standby_kw=0.02,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=_fallback_solar_gain,
+        offpeak_windows=[
+            {"start": "04:00", "end": "07:00"},
+            {"start": "13:00", "end": "16:00"},
+            {"start": "22:00", "end": "00:00"},
+        ],
+        dhw_hour=-1,
+        dhw_elec_kwh=0.0,
+        dhw_day2_elec_kwh=0.0,
+        dhw_dur_mins=0.0,
+    )
+    assert res_hp["available"] is True
+    assert res_hp["scoring_mode"] == "direct_tariff"
+    assert len(res_hp["strategies"]) == 4
+    assert res_hp["ledger"]["days_logged"] == 1
+    assert any(s["id"] == "gentle_shift" and s["net_48h_gbp"] <= res_hp["strategies"][0]["net_48h_gbp"] for s in res_hp["strategies"])
+
+    # 5. Solar + HP topology uses export opportunity cost scoring
+    hp_pv_cfg = dict(hp_cosy_cfg)
+    hp_pv_cfg[CONF_ENABLE_SOLAR_PV] = True
+    c_pv = _make_coordinator(fake_hass, hp_pv_cfg)
+    c_pv.data["active_tariff_rates"] = fake_rates
+    assert resolve_thermal_topology(c_pv) == "hp_solar"
+    res_pv = await async_evaluate_coupled_thermal(
+        c_pv,
+        now=start_dt,
+        start_hour_dt=start_dt,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.0,
+        htc=350.0,
+        tau=60.0,
+        gamma=330.0,
+        curve=0.45,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.4,
+        standby_kw=0.02,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=_fallback_solar_gain,
+        offpeak_windows=[],
+        dhw_hour=-1,
+        dhw_elec_kwh=0.0,
+        dhw_day2_elec_kwh=0.0,
+        dhw_dur_mins=0.0,
+    )
+    assert res_pv["scoring_mode"] == "solar_opportunity_cost"
+
+    # 6. Full Coupled topology (Battery + Solar + HP) runs real DP for every candidate
+    full_cfg = dict(hp_pv_cfg)
+    full_cfg[CONF_ENABLE_INVERTER_BATTERY] = True
+    c_full = _make_coordinator(fake_hass, full_cfg)
+    c_full.data["active_tariff_rates"] = fake_rates
+    c_full.controls["battery_capacity"] = 13.5
+    assert resolve_thermal_topology(c_full) == "hp_solar_battery"
+    res_full = await async_evaluate_coupled_thermal(
+        c_full,
+        now=start_dt,
+        start_hour_dt=start_dt,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.0,
+        htc=350.0,
+        tau=60.0,
+        gamma=330.0,
+        curve=0.45,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.4,
+        standby_kw=0.02,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=_fallback_solar_gain,
+        offpeak_windows=[{"start": "04:00", "end": "07:00"}, {"start": "13:00", "end": "16:00"}],
+        dhw_hour=-1,
+        dhw_elec_kwh=0.0,
+        dhw_day2_elec_kwh=0.0,
+        dhw_dur_mins=0.0,
+    )
+    assert res_full["scoring_mode"] == "coupled_battery_dp"
+    assert all(s["min_soc_pct"] is not None for s in res_full["strategies"])
+
+    # 7. Default Read-Only Advisor safety in async_run_mpc (even with mpc_master_switch=True)
+    _install_state_applying_services(fake_hass)
+    c_hp.controls["mpc_master_switch"] = True
+    c_hp.controls["coupled_thermal_execute"] = False
+    c_hp.data["coupled_thermal"] = {
+        "tariff_configured": True,
+        "active_execute_eligible": True,
+        "active_target_c": 21.5,
+        "recommended_label": "Gentle Tariff Shift",
+        "why": "Saves £0.40/day",
+    }
+    await async_run_mpc(c_hp)
+    assert "Coupled:" not in str(c_hp.data["active_target_attrs"].get("active_mode", ""))
+
+    # Opt-in ON -> applies winning target clamped strictly to Comfort Band
+    c_hp.controls["coupled_thermal_execute"] = True
+    c_hp.controls["coupled_max_boost_c"] = 0.5
+    c_hp.data["coupled_thermal"]["active_target_c"] = 23.0
+    await async_run_mpc(c_hp)
+    assert c_hp.data["active_target_attrs"]["active_mode"] == "Coupled: Gentle Tariff Shift"
+    assert float(c_hp.data["active_target_temp"]) == 21.5
+
+    # 8. Frontend JS checks: overlay, Configure Tariff link & Controls accordion present
+    front_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "frontend"
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "Electricity Tariff Required" in gt_txt
+    assert "/config/integrations/integration/gridiq" in gt_txt
+    assert "Coupled Strategy Advisor" in gt_txt
+    assert "data-coupled-confirm" in gt_txt
+    assert "this._resolveEntityId('coupled_thermal_execute')" in gt_txt

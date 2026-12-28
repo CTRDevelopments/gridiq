@@ -1,0 +1,925 @@
+"""Coupled Thermal + Battery Strategy Optimizer & Read-Only Advisor.
+
+Evaluates four comfort-bounded 48-hour space-heating strategies against the active
+electricity tariff, learned building heat loss/mass/solar-gain/COP curves, optional
+rooftop solar PV, and optional home battery DP planner:
+
+1. ``current``       — Existing schedule (active sliders / eBUS targets in Shadow Mode)
+2. ``flat``          — Steady day target throughout (lets battery & afternoon COP do the work)
+3. ``gentle_shift``  — Modest pre-heat in cheap windows / coast in peaks (capped to comfort band)
+4. ``deep_shift``    — Deeper tariff + mild/sunny solar-aware shift (flagged if outside comfort band)
+
+Even when no electricity tariff is configured on a heat-pump-only setup, standard 48-hour
+kWh forecasting and passive learning keep running unaffected; only cost comparison and
+opt-in execution pause until a tariff is configured.
+"""
+
+from __future__ import annotations
+
+import datetime
+import logging
+import math
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.util import dt as dt_util
+
+from ..adapters.tariffs.catalog import (
+    DEFAULT_ACTIVE_TARIFF_PAIRING,
+    TARIFF_PAIRING_MAP,
+)
+from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
+from ..const import (
+    CONF_ACTIVE_TARIFF_PAIRING,
+    CONF_IMPORT_RATE_SENSOR,
+    CONF_OFFPEAK_SCHEDULE,
+    CONF_OFFPEAK_WINDOWS,
+    CONF_SKIP_TARIFF_SETUP,
+    CONF_SOLCAST_TODAY,
+    CONF_SOLCAST_TOMORROW,
+    CONF_TARIFF_CONFIGURED,
+    CONF_TARIFF_REGION,
+    DEFAULT_BATTERY_SIZE_KWH,
+    DEFAULT_BATTERY_WEAR_COST_GBP,
+    DEFAULT_COUPLED_MAX_BOOST_C,
+    DEFAULT_COUPLED_MAX_COAST_C,
+    DEFAULT_COUPLED_MIN_SAVING_GBP,
+    DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
+    DEFAULT_MAX_EXPORT_RATE_KW,
+)
+from .battery_learner import get_effective_split_efficiencies
+from .heatpump_profiles import HeatPumpProfile, get_profile_cop
+from .helpers import (
+    extract_solcast_hourly,
+    is_dt_in_offpeak,
+)
+from .load_forecaster import build_load_forecast_horizon
+from .simulator import _solve_single_pairing_dp
+from .thermal_learner import get_thermal_learner_payload
+
+if TYPE_CHECKING:
+    from ..coordinator import GridIQCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+_STRATEGY_LABELS: dict[str, str] = {
+    "current": "Current Schedule",
+    "flat": "Flat Steady",
+    "gentle_shift": "Gentle Tariff Shift",
+    "deep_shift": "Deep / Solar Shift",
+}
+
+
+def is_tariff_configured(coordinator: GridIQCoordinator) -> bool:
+    """Return True when the user has configured an electricity tariff (or uses inverter/off-grid)."""
+    cfg = coordinator.config
+    if cfg.get(CONF_SKIP_TARIFF_SETUP) is True:
+        return False
+    explicit = cfg.get(CONF_TARIFF_CONFIGURED)
+    if isinstance(explicit, bool):
+        return explicit
+    # Legacy upgrades without explicit flag:
+    if getattr(coordinator, "inverter_battery_enabled", True) or getattr(
+        coordinator, "is_offgrid_mode", False
+    ):
+        return True
+    if cfg.get(CONF_IMPORT_RATE_SENSOR):
+        return True
+    if cfg.get(CONF_OFFPEAK_SCHEDULE):
+        return True
+    windows = cfg.get(CONF_OFFPEAK_WINDOWS)
+    if isinstance(windows, list) and len(windows) > 0:
+        return True
+    raw_pid = str(cfg.get(CONF_ACTIVE_TARIFF_PAIRING) or "").strip()
+    if raw_pid and raw_pid in TARIFF_PAIRING_MAP:
+        return True
+    return False
+
+
+def resolve_thermal_topology(coordinator: GridIQCoordinator) -> str:
+    """Classify the active home energy setup for cost scoring."""
+    has_batt = bool(getattr(coordinator, "inverter_battery_enabled", False))
+    has_pv = bool(getattr(coordinator, "solar_pv_enabled", False))
+    if has_batt and has_pv:
+        return "hp_solar_battery"
+    if has_batt:
+        return "hp_battery"
+    if has_pv:
+        return "hp_solar"
+    return "hp_only"
+
+
+def _percentile(sorted_vals: list[float], frac: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    pos = max(0.0, min(1.0, frac)) * (len(sorted_vals) - 1)
+    lo = int(math.floor(pos))
+    hi = min(len(sorted_vals) - 1, lo + 1)
+    w = pos - lo
+    return sorted_vals[lo] * (1.0 - w) + sorted_vals[hi] * w
+
+
+def _build_hourly_tariff_arrays(
+    coordinator: GridIQCoordinator,
+    start_hour_dt: datetime.datetime,
+    offpeak_windows: list[dict[str, Any]],
+) -> tuple[list[float], list[float], list[bool], str, dict[str, Any] | None]:
+    """Return 48 hourly (import_p, export_p, cheap_mask, pairing_label, dp_rates_spec) aligned to start_hour_dt."""
+    active_rates = coordinator.data.get("active_tariff_rates")
+    midnight_today = start_hour_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    sim_attrs = coordinator.data.get("simulator_attrs") or {}
+    if active_rates is None:
+        raw_pid = str(
+            coordinator.config.get(CONF_ACTIVE_TARIFF_PAIRING)
+            or DEFAULT_ACTIVE_TARIFF_PAIRING
+        ).strip()
+        if raw_pid not in TARIFF_PAIRING_MAP:
+            raw_pid = DEFAULT_ACTIVE_TARIFF_PAIRING
+        region = str(coordinator.config.get(CONF_TARIFF_REGION) or "C")
+        try:
+            active_rates = resolve_pairing_rates(
+                coordinator,
+                raw_pid,
+                midnight_today,
+                region=region,
+                enable_agile_forecast=bool(
+                    coordinator.config.get("enable_agile_forecast", False)
+                ),
+                is_active_pairing=True,
+                num_slots=96,
+                slot_minutes=30,
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Coupled thermal tariff resolution skipped: %s", err)
+            return [], [], [], "", None
+
+    imp_slots = list(getattr(active_rates, "import_p", []) or [])
+    exp_slots = list(getattr(active_rates, "export_p", []) or [])
+    sm = int(getattr(active_rates, "slot_minutes", 30) or 30)
+    slots_per_hr = max(1, 60 // sm)
+    if len(imp_slots) < slots_per_hr * 24:
+        return [], [], [], "", None
+
+    imp_48: list[float] = []
+    exp_48: list[float] = []
+    cheap_48: list[bool] = []
+    offpeak_mask_raw = list(getattr(active_rates, "offpeak_mask", []) or [])
+
+    for h in range(48):
+        dt_h = start_hour_dt + datetime.timedelta(hours=h)
+        offset_min = int((dt_h - midnight_today).total_seconds() // 60)
+        slot_start = max(0, offset_min // sm)
+        if slot_start >= len(imp_slots):
+            slot_start = slot_start % max(1, 1440 // sm)
+        idxs = [min(len(imp_slots) - 1, slot_start + k) for k in range(slots_per_hr)]
+        avg_imp = sum(float(imp_slots[i]) for i in idxs) / len(idxs)
+        avg_exp = (
+            sum(float(exp_slots[i]) for i in idxs) / len(idxs)
+            if len(exp_slots) >= len(imp_slots)
+            else 0.0
+        )
+        imp_48.append(round(avg_imp, 3))
+        exp_48.append(round(avg_exp, 3))
+        is_op = is_dt_in_offpeak(dt_h, offpeak_windows) or any(
+            (i < len(offpeak_mask_raw) and bool(offpeak_mask_raw[i])) for i in idxs
+        )
+        cheap_48.append(is_op)
+
+    sorted_imp = sorted(imp_48)
+    med_p = _percentile(sorted_imp, 0.5)
+    for h in range(48):
+        if med_p > 0.0 and imp_48[h] <= (med_p * 0.72):
+            cheap_48[h] = True
+        elif imp_48[h] <= 0.0:
+            cheap_48[h] = True
+
+    label = str(getattr(active_rates, "label", "") or sim_attrs.get("active_pairing_label") or "Active Tariff")
+    dp_rates_spec: dict[str, Any] = {
+        "pairing_id": str(getattr(active_rates, "pairing_id", "active")),
+        "label": label,
+        "short_label": str(getattr(active_rates, "short_label", label)),
+        "supplier": str(getattr(active_rates, "supplier", "")),
+        "region": str(getattr(active_rates, "region", "")),
+        "import_p": imp_slots,
+        "export_p": exp_slots if len(exp_slots) == len(imp_slots) else [0.0] * len(imp_slots),
+        "standing_charge_p": float(getattr(active_rates, "standing_charge_p", 0.0) or 0.0),
+        "offpeak_mask": offpeak_mask_raw if len(offpeak_mask_raw) == len(imp_slots) else [False] * len(imp_slots),
+        "confirmed_import_mask": list(getattr(active_rates, "confirmed_import_mask", []) or ([True] * len(imp_slots))),
+        "confirmed_export_mask": list(getattr(active_rates, "confirmed_export_mask", []) or ([True] * len(imp_slots))),
+        "import_source": str(getattr(active_rates, "import_source", "")),
+        "export_source": str(getattr(active_rates, "export_source", "")),
+        "import_is_dynamic": bool(getattr(active_rates, "import_is_dynamic", False)),
+        "export_is_dynamic": bool(getattr(active_rates, "export_is_dynamic", False)),
+        "supports_smart_slots": bool(getattr(active_rates, "supports_smart_slots", False)),
+        "forecast_slots_count": int(getattr(active_rates, "forecast_slots_count", len(imp_slots))),
+        "slot_minutes": sm,
+    }
+    return imp_48, exp_48, cheap_48, label, dp_rates_spec
+
+
+def _build_candidate_targets(
+    strategy_id: str,
+    rolling: list[dict[str, Any]],
+    imp_48: list[float],
+    cheap_48: list[bool],
+    *,
+    t_standard: float,
+    t_offpeak: float,
+    max_boost_c: float,
+    max_coast_c: float,
+    offpeak_windows: list[dict[str, Any]],
+    solcast_matrix: dict[str, float],
+    gamma: float,
+) -> tuple[list[float], list[str], float, float]:
+    """Generate 48 hourly room targets, mode tags, max boost used, and max coast used."""
+    sorted_imp = sorted(imp_48)
+    med_p = _percentile(sorted_imp, 0.5)
+    spread_p = (max(imp_48) - min(imp_48)) if imp_48 else 0.0
+    is_flat_tariff = spread_p < 1.0
+
+    oats = [float(slot.get("temp_out") or 10.0) for slot in rolling]
+    oat_spread = (max(oats) - min(oats)) if oats else 0.0
+    oat_70 = _percentile(sorted(oats), 0.70) if oats else 12.0
+
+    targets: list[float] = []
+    modes: list[str] = []
+    boost_used = 0.0
+    coast_used = 0.0
+
+    gentle_boost = min(0.5, max(0.0, max_boost_c))
+    gentle_coast = min(0.5, max(0.0, max_coast_c))
+    deep_boost = max(1.0, max(0.0, max_boost_c))
+    deep_coast = min(0.8, max(0.5, max_coast_c))
+
+    prev_t = t_standard
+    for h, slot in enumerate(rolling):
+        dt_str = str(slot["datetime"])
+        slot_dt = datetime.datetime.fromisoformat(dt_str)
+        op_first = is_dt_in_offpeak(slot_dt, offpeak_windows)
+        op_second = is_dt_in_offpeak(slot_dt + datetime.timedelta(minutes=30), offpeak_windows)
+        p_h = imp_48[h] if h < len(imp_48) else med_p
+        is_cheap = cheap_48[h] if h < len(cheap_48) else (op_first or op_second)
+        is_peak = (not is_flat_tariff) and med_p > 0.0 and p_h >= (med_p * 1.25)
+        is_plunge = p_h <= 2.0 or (med_p > 0.0 and p_h <= med_p * 0.45)
+        solar_w = float(solcast_matrix.get(dt_str, 0.0)) * gamma
+        is_mild_sunny = (oats[h] >= oat_70 and oat_spread >= 4.0) or solar_w >= 800.0
+
+        if strategy_id == "current":
+            if op_first and op_second:
+                tgt, mode_lbl = t_offpeak, "Off-Peak"
+            elif op_first or op_second:
+                tgt, mode_lbl = (t_standard + t_offpeak) / 2.0, "Off-Peak Transition"
+            else:
+                tgt, mode_lbl = t_standard, "Standard Rate"
+        elif strategy_id == "flat":
+            tgt, mode_lbl = t_standard, "Flat Steady"
+        elif strategy_id == "gentle_shift":
+            if is_flat_tariff:
+                if is_mild_sunny and gentle_boost > 0.0:
+                    tgt = t_standard + min(0.3, gentle_boost)
+                    mode_lbl = "Mild-Air COP Boost"
+                else:
+                    tgt = t_standard
+                    mode_lbl = "Flat Steady"
+            elif is_peak and gentle_coast > 0.0:
+                tgt = t_standard - gentle_coast
+                mode_lbl = "Peak Coast"
+            elif is_cheap and gentle_boost > 0.0:
+                tgt = t_standard + gentle_boost
+                mode_lbl = "Off-Peak Pre-Heat"
+            else:
+                tgt = min(t_standard, prev_t + 0.25) if prev_t < t_standard - 0.05 else t_standard
+                mode_lbl = "Soft Recovery" if tgt < t_standard - 0.05 else "Standard Rate"
+        else:  # deep_shift
+            solar_damp = 0.25 if solar_w >= 1400.0 else 0.0
+            if is_peak and deep_coast > 0.0:
+                tgt = t_standard - deep_coast
+                mode_lbl = "Deep Peak Coast"
+            elif (is_plunge or is_cheap) and deep_boost > 0.0:
+                tgt = t_standard + max(0.0, deep_boost - solar_damp)
+                mode_lbl = "Plunge Pre-Heat" if is_plunge else "Deep Pre-Heat"
+            elif is_mild_sunny and deep_boost > 0.0 and (p_h <= med_p * 1.05 or is_flat_tariff):
+                tgt = t_standard + max(0.0, min(0.7, deep_boost) - solar_damp)
+                mode_lbl = "Solar / Mild COP Shift"
+            else:
+                tgt = min(t_standard, prev_t + 0.30) if prev_t < t_standard - 0.05 else t_standard
+                mode_lbl = "Soft Recovery" if tgt < t_standard - 0.05 else "Standard Rate"
+
+        tgt = round(max(14.0, min(26.0, tgt)), 2)
+        targets.append(tgt)
+        modes.append(mode_lbl)
+        boost_used = max(boost_used, max(0.0, tgt - t_standard))
+        coast_used = max(coast_used, max(0.0, t_standard - tgt))
+        prev_t = tgt
+
+    return targets, modes, round(boost_used, 2), round(coast_used, 2)
+
+
+def _simulate_candidate_physics(
+    rolling: list[dict[str, Any]],
+    targets_48: list[float],
+    imp_48: list[float],
+    *,
+    live_t_in: float,
+    htc: float,
+    tau: float,
+    gamma: float,
+    curve: float,
+    summer_cutoff: float,
+    room_mod: str,
+    hp_max_kw: float,
+    min_comp_kw: float,
+    standby_kw: float,
+    space_cop_trim: float,
+    profile: HeatPumpProfile,
+    solcast_matrix: dict[str, float],
+    fallback_solar_fn: Any,
+    now_date: datetime.date,
+    dhw_hour: int,
+    dhw_elec_kwh: float,
+    dhw_day2_elec_kwh: float,
+    dhw_dur_mins: float,
+) -> dict[str, Any]:
+    """Run the 48-hour thermal envelope + dynamic COP model for one candidate target curve."""
+    c_wh = max(1000.0, tau * htc)
+    sim_t_in = live_t_in
+    hourly_elec: list[float] = []
+    hourly_space: list[float] = []
+    hourly_temps: list[float] = []
+    hourly_flows: list[float] = []
+    tot_therm_kwh = 0.0
+    tot_space_elec_kwh = 0.0
+    tot_elec_kwh = 0.0
+    backup_penalty_gbp = 0.0
+
+    for idx, slot in enumerate(rolling):
+        temp_out = float(slot["temp_out"])
+        cond = str(slot["condition"])
+        dt_str = str(slot["datetime"])
+        slot_dt = datetime.datetime.fromisoformat(dt_str)
+        hr = slot_dt.hour
+        h_target = targets_48[idx]
+
+        if dt_str in solcast_matrix:
+            solar_gain_w = min(4500.0, solcast_matrix[dt_str] * gamma)
+        else:
+            solar_gain_w = float(fallback_solar_fn(hr, cond))
+
+        free_heat_w = 400.0 + solar_gain_w
+        t_asymp = temp_out + (free_heat_w / max(10.0, htc))
+        coasting_t_in = t_asymp + (sim_t_in - t_asymp) * math.exp(-1.0 / tau)
+
+        avail_frac = max(0.0, 1.0 - (dhw_dur_mins / 60.0)) if hr == dhw_hour else 1.0
+        cap_wh = hp_max_kw * 1000.0 * avail_frac
+
+        base_flow = h_target + (curve * max(0.0, h_target - temp_out) * 1.15)
+        overshoot = max(-2.0, min(3.0, coasting_t_in - h_target))
+        flow_req = base_flow - (2.8 * overshoot) if room_mod == "Active" else base_flow
+        flow_req = max(15.0, min(round(flow_req, 1), 55.0))
+
+        is_heating = temp_out < summer_cutoff and (
+            coasting_t_in < (h_target + 0.125) if room_mod == "Expanded" else True
+        )
+        if is_heating:
+            hourly_flow = max(20.0, flow_req)
+            eff = max(1.2, get_profile_cop(profile, temp_out, hourly_flow) * space_cop_trim)
+            min_therm_kw = min_comp_kw * eff
+            q_loss_w = htc * (coasting_t_in - temp_out)
+            q_net_w = q_loss_w - free_heat_w
+
+            if coasting_t_in < h_target:
+                raw_wh = max(0.0, q_net_w) + c_wh * (h_target - coasting_t_in)
+            else:
+                dt_nom = max(1.0, base_flow - h_target)
+                dt_act = max(0.0, flow_req - coasting_t_in)
+                raw_wh = max(0.0, q_net_w * min(1.0, dt_act / dt_nom))
+
+            delivered_wh = min(raw_wh, cap_wh)
+            unmet_wh = max(0.0, raw_wh - cap_wh)
+            if unmet_wh > 200.0 and idx < len(imp_48):
+                backup_penalty_gbp += (unmet_wh / 1000.0) * (max(0.0, imp_48[idx]) / 100.0) * 0.65
+            if hourly_flow > 50.0 and idx < len(imp_48):
+                backup_penalty_gbp += 0.03
+
+            heat_kw = delivered_wh / 1000.0
+            if heat_kw >= min_therm_kw:
+                space_kwh = heat_kw / eff
+            else:
+                run_frac = min(1.0, max(0.35, heat_kw / max(0.1, min_therm_kw)))
+                space_kwh = (run_frac * min_comp_kw) + ((1.0 - run_frac) * standby_kw)
+                delivered_wh = run_frac * min_therm_kw * 1000.0
+                heat_kw = delivered_wh / 1000.0
+
+            sim_t_in = coasting_t_in + ((delivered_wh + free_heat_w - q_loss_w) / c_wh)
+            tot_therm_kwh += heat_kw
+            tot_space_elec_kwh += space_kwh
+        else:
+            hourly_flow = 20.0
+            space_kwh = standby_kw
+            sim_t_in = coasting_t_in
+
+        slot_dhw_kwh = (
+            (dhw_elec_kwh if slot_dt.date() == now_date else dhw_day2_elec_kwh)
+            if hr == dhw_hour
+            else 0.0
+        )
+        elec_kwh = space_kwh + slot_dhw_kwh
+        tot_elec_kwh += elec_kwh
+        hourly_elec.append(round(elec_kwh, 4))
+        hourly_space.append(round(space_kwh, 4))
+        hourly_temps.append(round(sim_t_in, 2))
+        hourly_flows.append(round(hourly_flow, 1))
+
+    avg_cop = round(tot_therm_kwh / tot_space_elec_kwh, 2) if tot_space_elec_kwh >= 0.05 else 0.0
+    return {
+        "hourly_elec_kwh": hourly_elec,
+        "hourly_space_kwh": hourly_space,
+        "hourly_temps": hourly_temps,
+        "hourly_flows": hourly_flows,
+        "total_elec_kwh": round(tot_elec_kwh, 2),
+        "total_therm_kwh": round(tot_therm_kwh, 2),
+        "avg_cop": avg_cop,
+        "min_temp_c": round(min(hourly_temps) if hourly_temps else live_t_in, 1),
+        "max_temp_c": round(max(hourly_temps) if hourly_temps else live_t_in, 1),
+        "end_temp_c": round(hourly_temps[-1] if hourly_temps else live_t_in, 2),
+        "backup_penalty_gbp": round(backup_penalty_gbp, 4),
+    }
+
+
+def _compute_thermal_bank_adjustment_gbp(
+    *,
+    t_standard: float,
+    end_temp_c: float,
+    c_wh: float,
+    avg_cop: float,
+    imp_48: list[float],
+) -> float:
+    """Price end-of-horizon indoor temperature delta so coasting at hour 48 cannot cheat."""
+    if not imp_48:
+        return 0.0
+    sorted_imp = sorted(imp_48)
+    p_med = max(0.0, _percentile(sorted_imp, 0.5))
+    p_low = max(0.0, _percentile(sorted_imp, 0.25))
+    cop_eff = max(2.0, avg_cop if avg_cop > 1.2 else 3.5)
+    delta_t = t_standard - end_temp_c
+    equiv_elec_kwh = ((c_wh / 1000.0) * delta_t) / cop_eff
+    if equiv_elec_kwh >= 0.0:
+        return round(equiv_elec_kwh * (p_med / 100.0), 4)
+    return round(equiv_elec_kwh * ((p_low * 0.70) / 100.0), 4)
+
+
+def _score_candidate_direct(
+    hourly_elec: list[float],
+    imp_48: list[float],
+    exp_48: list[float],
+    pv_48: list[float],
+    *,
+    use_solar_opportunity_cost: bool,
+) -> float:
+    """Direct 48h electricity cost for HP-only or Solar+HP topologies (in GBP)."""
+    cost_p = 0.0
+    for h, hp_kwh in enumerate(hourly_elec):
+        imp_p = imp_48[h] if h < len(imp_48) else 0.0
+        exp_p = max(0.0, exp_48[h]) if h < len(exp_48) else 0.0
+        if use_solar_opportunity_cost and h < len(pv_48) and pv_48[h] > 0.0:
+            from_pv = min(hp_kwh, pv_48[h])
+            from_grid = max(0.0, hp_kwh - from_pv)
+            cost_p += (from_pv * exp_p) + (from_grid * imp_p)
+        else:
+            cost_p += hp_kwh * imp_p
+    return round(cost_p / 100.0, 4)
+
+
+def _build_coupled_dp_kwargs(
+    coordinator: GridIQCoordinator,
+    dp_rates_spec: dict[str, Any],
+    start_hour_dt: datetime.datetime,
+    master_cache: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Prepare shared battery DP arguments for apples-to-apples candidate scoring."""
+    sim_attrs = coordinator.data.get("simulator_attrs") or {}
+    controls = coordinator.controls
+    midnight_today = start_hour_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    sm = int(dp_rates_spec.get("slot_minutes") or 30)
+    sm = 15 if sm <= 15 else 30
+    slots_per_hr = 60 // sm
+    slots_per_day = 1440 // sm
+    num_slots = slots_per_day * 2
+
+    batt_cap_kwh, inv_eff, dc_rte = get_effective_split_efficiencies(coordinator)
+    if batt_cap_kwh <= 0.5:
+        batt_cap_kwh = float(controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH) or 0.0)
+    if batt_cap_kwh <= 0.5:
+        return None
+    efficiency = round((inv_eff * inv_eff) * dc_rte, 4)
+
+    floor_pct = float(controls.get("min_target_soc", 20.0))
+    floor_kwh = (floor_pct / 100.0) * batt_cap_kwh
+    max_grid_soc = max(min(100.0, floor_pct + 5.0), min(100.0, float(controls.get("max_grid_charge_soc", 95.0))))
+    max_grid_charge_kwh = (max_grid_soc / 100.0) * batt_cap_kwh
+
+    live_soc_pct = float(
+        sim_attrs.get("midnight_start_soc_pct")
+        if sim_attrs.get("midnight_start_soc_pct") is not None
+        else max(floor_pct, 50.0)
+    )
+    start_kwh = max(floor_kwh, min(batt_cap_kwh, (live_soc_pct / 100.0) * batt_cap_kwh))
+
+    now = dt_util.now().replace(tzinfo=None)
+    house_48, _ = build_load_forecast_horizon(coordinator, midnight_today, hours=48, now=now)
+    if getattr(coordinator, "solar_pv_enabled", True):
+        pv_today = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+        pv_tom = extract_solcast_hourly(coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True)
+        if sum(pv_tom) == 0.0:
+            pv_tom = list(pv_today)
+        pv_48 = (pv_today + pv_tom)[:48]
+    else:
+        pv_48 = []
+    if len(pv_48) < 48:
+        pv_48.extend([0.0] * (48 - len(pv_48)))
+
+    solar_horizon = [pv_48[min(47, i // slots_per_hr)] / float(slots_per_hr) for i in range(num_slots)]
+    base_load_hourly = [float(house_48[h]) if h < len(house_48) else 0.5 for h in range(48)]
+
+    wear_raw = float(controls.get("battery_wear_cost", DEFAULT_BATTERY_WEAR_COST_GBP))
+    wear_p = wear_raw * 100.0 if wear_raw < 1.0 else wear_raw
+
+    return {
+        "dp_rates_spec": dp_rates_spec,
+        "midnight_today": midnight_today,
+        "start_hour_dt": start_hour_dt,
+        "sm": sm,
+        "slots_per_hr": slots_per_hr,
+        "num_slots": num_slots,
+        "start_kwh": start_kwh,
+        "batt_cap_kwh": batt_cap_kwh,
+        "floor_kwh": floor_kwh,
+        "max_grid_charge_kwh": max_grid_charge_kwh,
+        "max_charge_kw": float(controls.get("max_charge_rate", 10.0) or 10.0),
+        "max_export_kw": max(0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW) or 0.0)),
+        "efficiency": efficiency,
+        "inv_eff": inv_eff,
+        "dc_rte": dc_rte,
+        "arbitrage_margin_pct": float(controls.get("arbitrage_margin", 10.0) or 10.0),
+        "wear_p": wear_p,
+        "high_soc_dwell_penalty_p": max(0.0, float(controls.get("high_soc_dwell_penalty", DEFAULT_HIGH_SOC_DWELL_PENALTY_P) or 0.0)),
+        "peak_arbitrage_enabled": bool(controls.get("peak_arbitrage_topup", False)),
+        "base_load_hourly": base_load_hourly,
+        "solar_horizon": solar_horizon,
+        "master_cache": {k: float(v.get("elec_demand_kwh", 0.0)) for k, v in master_cache.items()},
+    }
+
+
+def _score_candidate_dp(
+    dp_ctx: dict[str, Any],
+    rolling: list[dict[str, Any]],
+    cand_hourly_elec: list[float],
+) -> tuple[float, float]:
+    """Run the 48h battery DP for one thermal candidate. Returns (total_48h_net_gbp, min_soc_pct)."""
+    midnight_today: datetime.datetime = dp_ctx["midnight_today"]
+    sm: int = dp_ctx["sm"]
+    slots_per_hr: int = dp_ctx["slots_per_hr"]
+    num_slots: int = dp_ctx["num_slots"]
+    cand_map: dict[str, float] = dict(dp_ctx["master_cache"])
+    for idx, slot in enumerate(rolling):
+        cand_map[str(slot["datetime"])] = float(cand_hourly_elec[idx])
+
+    load_horizon: list[float] = [0.0] * num_slots
+    for idx in range(num_slots):
+        slot_dt = midnight_today + datetime.timedelta(minutes=sm * idx)
+        hr_idx = min(47, idx // slots_per_hr)
+        base_slot = dp_ctx["base_load_hourly"][hr_idx] / float(slots_per_hr)
+        hp_hr_kwh = cand_map.get(slot_dt.replace(minute=0, second=0, microsecond=0).isoformat(), 0.0)
+        load_horizon[idx] = base_slot + (hp_hr_kwh / float(slots_per_hr))
+
+    res = _solve_single_pairing_dp(
+        dp_ctx["dp_rates_spec"],
+        start_sim_dt=midnight_today,
+        midnight_start_kwh=dp_ctx["start_kwh"],
+        live_start_kwh=dp_ctx["start_kwh"],
+        battery_capacity_kwh=dp_ctx["batt_cap_kwh"],
+        floor_kwh=dp_ctx["floor_kwh"],
+        max_grid_charge_kwh=dp_ctx["max_grid_charge_kwh"],
+        max_charge_rate_kw=dp_ctx["max_charge_kw"],
+        max_export_rate_kw=dp_ctx["max_export_kw"],
+        efficiency_loss=dp_ctx["efficiency"],
+        arbitrage_margin_pct=dp_ctx["arbitrage_margin_pct"],
+        wear_cost_p=dp_ctx["wear_p"],
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=dp_ctx["peak_arbitrage_enabled"],
+        weekly_balance_needed=False,
+        load_horizon=load_horizon,
+        solar_horizon=dp_ctx["solar_horizon"],
+        free_session_horizon=[False] * num_slots,
+        free_overlap_hrs_horizon=[0.0] * num_slots,
+        free_cap_import_kwh_horizon=[0.0] * num_slots,
+        intelligent_slot_horizon=[False] * num_slots,
+        t_now=0,
+        t_now_rem_hrs=sm / 60.0,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+        inverter_eff=dp_ctx["inv_eff"],
+        battery_dc_rte=dp_ctx["dc_rte"],
+        high_soc_dwell_penalty_p=dp_ctx["high_soc_dwell_penalty_p"],
+        slot_minutes=sm,
+    )
+    soc_series = [
+        float(s[1]) if isinstance(s, (list, tuple)) and len(s) >= 2 else float(s)
+        for s in (res.get("soc") or [])
+        if s is not None and (not isinstance(s, (list, tuple)) or (len(s) >= 2 and s[1] is not None))
+    ]
+    min_soc = round(min(soc_series), 1) if soc_series else round(float(res.get("min_soc_today_pct", 0.0)), 1)
+    return float(res.get("total_48h_net_gbp", 0.0)), min_soc
+
+
+async def async_evaluate_coupled_thermal(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime,
+    start_hour_dt: datetime.datetime,
+    rolling: list[dict[str, Any]],
+    master_cache: dict[str, dict[str, Any]],
+    live_t_in: float,
+    t_standard: float,
+    t_offpeak: float,
+    htc: float,
+    tau: float,
+    gamma: float,
+    curve: float,
+    summer_cutoff: float,
+    room_mod: str,
+    hp_max_kw: float,
+    min_comp_kw: float,
+    standby_kw: float,
+    space_cop_trim: float,
+    profile: HeatPumpProfile,
+    solcast_matrix: dict[str, float],
+    fallback_solar_fn: Any,
+    offpeak_windows: list[dict[str, Any]],
+    dhw_hour: int,
+    dhw_elec_kwh: float,
+    dhw_day2_elec_kwh: float,
+    dhw_dur_mins: float,
+) -> dict[str, Any]:
+    """Compare 4 comfort-bounded thermal strategies across the active home topology."""
+    topology = resolve_thermal_topology(coordinator)
+    controls = coordinator.controls
+    execute_enabled = bool(controls.get("coupled_thermal_execute", False))
+    max_boost_c = max(0.0, min(1.5, float(controls.get("coupled_max_boost_c", DEFAULT_COUPLED_MAX_BOOST_C))))
+    max_coast_c = max(0.0, min(1.0, float(controls.get("coupled_max_coast_c", DEFAULT_COUPLED_MAX_COAST_C))))
+    min_saving_gbp = max(0.0, min(2.0, float(controls.get("coupled_min_saving_gbp", DEFAULT_COUPLED_MIN_SAVING_GBP))))
+    ledger = coordinator.storage.get_coupled_thermal_ledger()
+    tl_meta = get_thermal_learner_payload(coordinator, now=now)
+    readiness = {
+        "confidence_pct": int(tl_meta.get("confidence_pct", 0) or 0),
+        "mae_24h_c": (tl_meta.get("accuracy") or {}).get("mae_24h_c"),
+        "kwh_mae_24h": (tl_meta.get("accuracy") or {}).get("kwh_mae_24h"),
+    }
+
+    if not is_tariff_configured(coordinator):
+        return {
+            "available": False,
+            "tariff_configured": False,
+            "reason": "tariff_not_configured",
+            "topology": topology,
+            "execute_enabled": False,
+            "active_execute_eligible": False,
+            "max_boost_c": round(max_boost_c, 1),
+            "max_coast_c": round(max_coast_c, 1),
+            "min_saving_gbp": round(min_saving_gbp, 2),
+            "readiness": readiness,
+            "ledger": ledger,
+            "strategies": [],
+            "why": "Configure your electricity tariff in GridIQ settings to compare heating strategy costs.",
+        }
+
+    imp_48, exp_48, cheap_48, tariff_label, dp_rates_spec = _build_hourly_tariff_arrays(
+        coordinator, start_hour_dt, offpeak_windows
+    )
+    if len(imp_48) < 24 or dp_rates_spec is None:
+        return {
+            "available": False,
+            "tariff_configured": True,
+            "reason": "rates_unavailable",
+            "topology": topology,
+            "execute_enabled": execute_enabled,
+            "active_execute_eligible": False,
+            "max_boost_c": round(max_boost_c, 1),
+            "max_coast_c": round(max_coast_c, 1),
+            "min_saving_gbp": round(min_saving_gbp, 2),
+            "readiness": readiness,
+            "ledger": ledger,
+            "strategies": [],
+            "why": "Waiting for 48-hour tariff rate data before comparing heating strategies.",
+        }
+
+    pv_48: list[float] = []
+    if topology in ("hp_solar", "hp_solar_battery"):
+        pv_t = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+        pv_tm = extract_solcast_hourly(coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True)
+        if sum(pv_tm) == 0.0:
+            pv_tm = list(pv_t)
+        all_pv = pv_t + pv_tm
+        midnight = start_hour_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+        for h in range(len(rolling)):
+            hr_off = int(((start_hour_dt + datetime.timedelta(hours=h)) - midnight).total_seconds() // 3600)
+            pv_48.append(float(all_pv[hr_off]) if 0 <= hr_off < len(all_pv) else 0.0)
+    else:
+        pv_48 = [0.0] * len(rolling)
+
+    dp_ctx: dict[str, Any] | None = None
+    if topology in ("hp_solar_battery", "hp_battery"):
+        dp_ctx = _build_coupled_dp_kwargs(coordinator, dp_rates_spec, start_hour_dt, master_cache)
+
+    c_wh = max(1000.0, tau * htc)
+    candidates_out: list[dict[str, Any]] = []
+    raw_by_id: dict[str, dict[str, Any]] = {}
+
+    for sid in ("current", "flat", "gentle_shift", "deep_shift"):
+        targets, modes, boost_used, coast_used = _build_candidate_targets(
+            sid,
+            rolling,
+            imp_48,
+            cheap_48,
+            t_standard=t_standard,
+            t_offpeak=t_offpeak,
+            max_boost_c=max_boost_c,
+            max_coast_c=max_coast_c,
+            offpeak_windows=offpeak_windows,
+            solcast_matrix=solcast_matrix,
+            gamma=gamma,
+        )
+        phys = _simulate_candidate_physics(
+            rolling,
+            targets,
+            imp_48,
+            live_t_in=live_t_in,
+            htc=htc,
+            tau=tau,
+            gamma=gamma,
+            curve=curve,
+            summer_cutoff=summer_cutoff,
+            room_mod=room_mod,
+            hp_max_kw=hp_max_kw,
+            min_comp_kw=min_comp_kw,
+            standby_kw=standby_kw,
+            space_cop_trim=space_cop_trim,
+            profile=profile,
+            solcast_matrix=solcast_matrix,
+            fallback_solar_fn=fallback_solar_fn,
+            now_date=now.date(),
+            dhw_hour=dhw_hour,
+            dhw_elec_kwh=dhw_elec_kwh,
+            dhw_day2_elec_kwh=dhw_day2_elec_kwh,
+            dhw_dur_mins=dhw_dur_mins,
+        )
+        bank_adj_gbp = _compute_thermal_bank_adjustment_gbp(
+            t_standard=t_standard,
+            end_temp_c=phys["end_temp_c"],
+            c_wh=c_wh,
+            avg_cop=phys["avg_cop"],
+            imp_48=imp_48,
+        )
+
+        min_soc_pct: float | None = None
+        if dp_ctx is not None:
+            raw_cost_gbp, min_soc_pct = await coordinator.hass.async_add_executor_job(
+                _score_candidate_dp,
+                dp_ctx,
+                rolling,
+                phys["hourly_elec_kwh"],
+            )
+            scoring_mode = "coupled_battery_dp"
+        else:
+            raw_cost_gbp = _score_candidate_direct(
+                phys["hourly_elec_kwh"],
+                imp_48,
+                exp_48,
+                pv_48,
+                use_solar_opportunity_cost=(topology == "hp_solar"),
+            )
+            scoring_mode = "solar_opportunity_cost" if topology == "hp_solar" else "direct_tariff"
+
+        net_48h_gbp = round(raw_cost_gbp + bank_adj_gbp + phys["backup_penalty_gbp"], 2)
+        within_band = (
+            sid in ("current", "flat")
+            or (boost_used <= max_boost_c + 1e-6 and coast_used <= max_coast_c + 1e-6)
+        )
+        row = {
+            "id": sid,
+            "label": _STRATEGY_LABELS[sid],
+            "net_48h_gbp": net_48h_gbp,
+            "energy_48h_gbp": round(raw_cost_gbp, 2),
+            "thermal_bank_adj_gbp": round(bank_adj_gbp, 2),
+            "backup_penalty_gbp": round(phys["backup_penalty_gbp"], 2),
+            "hp_kwh_48h": phys["total_elec_kwh"],
+            "avg_cop": phys["avg_cop"],
+            "min_temp_c": phys["min_temp_c"],
+            "max_temp_c": phys["max_temp_c"],
+            "end_temp_c": round(phys["end_temp_c"], 1),
+            "boost_used_c": boost_used,
+            "coast_used_c": coast_used,
+            "min_soc_pct": min_soc_pct,
+            "within_comfort_band": bool(within_band),
+            "active_target_c": round(targets[0], 1) if targets else round(t_standard, 1),
+            "active_mode": modes[0] if modes else "Standard Rate",
+            "scoring_mode": scoring_mode,
+        }
+        candidates_out.append(row)
+        raw_by_id[sid] = row
+
+    cur_cost = raw_by_id["current"]["net_48h_gbp"]
+    flat_cost = raw_by_id["flat"]["net_48h_gbp"]
+    for row in candidates_out:
+        row["delta_vs_current_48h_gbp"] = round(row["net_48h_gbp"] - cur_cost, 2)
+        row["saving_vs_current_daily_gbp"] = round((cur_cost - row["net_48h_gbp"]) / 2.0, 2)
+
+    eligible = [r for r in candidates_out if r["within_comfort_band"]]
+    best_eligible = min(eligible, key=lambda r: r["net_48h_gbp"])
+    best_overall = min(candidates_out, key=lambda r: r["net_48h_gbp"])
+
+    daily_saving_vs_cur = round((cur_cost - best_eligible["net_48h_gbp"]) / 2.0, 2)
+    daily_saving_vs_flat = round((flat_cost - best_eligible["net_48h_gbp"]) / 2.0, 2)
+
+    if best_eligible["id"] == "current" or daily_saving_vs_cur < min_saving_gbp:
+        recommended_id = (
+            "flat"
+            if (flat_cost <= cur_cost + 0.02 and (cur_cost - flat_cost) / 2.0 >= min_saving_gbp)
+            else "current"
+        )
+        exec_eligible = False
+    else:
+        recommended_id = best_eligible["id"]
+        exec_eligible = True
+
+    rec_row = raw_by_id[recommended_id]
+    if recommended_id == "current":
+        if (
+            best_overall["id"] != "current"
+            and not best_overall["within_comfort_band"]
+            and (cur_cost - best_overall["net_48h_gbp"]) / 2.0 >= min_saving_gbp
+        ):
+            why = (
+                f"Holding your current schedule within your +{max_boost_c:.1f}/-{max_coast_c:.1f}°C comfort band. "
+                f"{best_overall['label']} could save ~£{(cur_cost - best_overall['net_48h_gbp']) / 2.0:.2f}/day if you widen your comfort limit."
+            )
+        else:
+            why = (
+                f"Current Schedule stays competitive — best shift saves ~£{max(0.0, daily_saving_vs_cur):.2f}/day "
+                f"(below your £{min_saving_gbp:.2f}/day minimum threshold)."
+            )
+    elif recommended_id == "flat":
+        why = (
+            f"Flat Steady ({t_standard:.1f}°C) saves ~£{max(0.0, (cur_cost - flat_cost) / 2.0):.2f}/day over your current schedule "
+            "by avoiding higher-flow COP loss and extra heat loss."
+        )
+    else:
+        batt_note = (
+            f" (battery floor {rec_row['min_soc_pct']:.0f}% SoC)"
+            if rec_row["min_soc_pct"] is not None
+            else ""
+        )
+        why = (
+            f"{rec_row['label']} saves ~£{daily_saving_vs_cur:.2f}/day vs. Current "
+            f"(~£{max(0.0, daily_saving_vs_flat):.2f}/day vs. Flat Steady){batt_note} "
+            f"within your +{max_boost_c:.1f}/-{max_coast_c:.1f}°C comfort band."
+        )
+
+    today_str = now.strftime("%Y-%m-%d")
+    coordinator.storage.record_coupled_thermal_day(
+        today_str,
+        {
+            "recommended_id": recommended_id,
+            "recommended_label": rec_row["label"],
+            "daily_saving_gbp": max(0.0, round(daily_saving_vs_cur, 2)),
+            "topology": topology,
+            "confidence_pct": readiness["confidence_pct"],
+        },
+    )
+    await coordinator.storage.async_save()
+    ledger = coordinator.storage.get_coupled_thermal_ledger()
+
+    return {
+        "available": True,
+        "tariff_configured": True,
+        "tariff_label": tariff_label,
+        "topology": topology,
+        "scoring_mode": rec_row["scoring_mode"],
+        "execute_enabled": execute_enabled,
+        "active_execute_eligible": bool(exec_eligible),
+        "recommended_id": recommended_id,
+        "recommended_label": rec_row["label"],
+        "best_overall_id": best_overall["id"],
+        "daily_saving_gbp": max(0.0, round(daily_saving_vs_cur, 2)),
+        "active_target_c": rec_row["active_target_c"],
+        "active_mode": rec_row["active_mode"],
+        "max_boost_c": round(max_boost_c, 1),
+        "max_coast_c": round(max_coast_c, 1),
+        "min_saving_gbp": round(min_saving_gbp, 2),
+        "readiness": readiness,
+        "ledger": ledger,
+        "why": why,
+        "strategies": candidates_out,
+    }

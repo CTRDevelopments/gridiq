@@ -262,7 +262,8 @@
           "gen_service_interval_hours": "Service / Oil Change Interval (hours, 0 = Off)",
           "gen_exercise_interval_days": "Summer Exercise Run Interval (days, 0 = Off)",
           "gen_exercise_duration_min": "Exercise Run Duration (min)",
-          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs"
+          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs",
+          "skip_tariff_setup": "Skip tariff setup for now (forecasting & learning only)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -315,7 +316,8 @@
           "gen_service_interval_hours": "Shows an amber reminder and Health Alert when generator runtime reaches your service interval. Tap Mark Service Done in Controls to reset.",
           "gen_exercise_interval_days": "If the generator has not run for this many days, GridIQ starts a short exercise run strictly during Favourable Hours to keep the engine healthy.",
           "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
-          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling."
+          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling.",
+          "skip_tariff_setup": "Leave electricity pricing blank for now. Heat pump forecasting, weather compensation, and thermal learning keep running; cost comparisons stay paused until you add a tariff."
         }
       },
       "offpeak_periods": {
@@ -743,7 +745,8 @@
           "gen_service_interval_hours": "Service / Oil Change Interval (hours, 0 = Off)",
           "gen_exercise_interval_days": "Summer Exercise Run Interval (days, 0 = Off)",
           "gen_exercise_duration_min": "Exercise Run Duration (min)",
-          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs"
+          "gen_coheat_enabled": "Co-Heat Hot Water / Immersion While Generator Runs",
+          "skip_tariff_setup": "Skip tariff setup for now (forecasting & learning only)"
         },
         "data_description": {
           "tariff_postcode": "Optional UK postcode (e.g. DE65 6BP). GridIQ resolves your DNO Grid Supply Point region automatically via the public Kraken API (no API key needed) and fetches regional rates for Octopus, EDF, and E.ON Next.",
@@ -796,7 +799,8 @@
           "gen_service_interval_hours": "Shows an amber reminder and Health Alert when generator runtime reaches your service interval. Tap Mark Service Done in Controls to reset.",
           "gen_exercise_interval_days": "If the generator has not run for this many days, GridIQ starts a short exercise run strictly during Favourable Hours to keep the engine healthy.",
           "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
-          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling."
+          "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling.",
+          "skip_tariff_setup": "Leave electricity pricing blank for now. Heat pump forecasting, weather compensation, and thermal learning keep running; cost comparisons stay paused until you add a tariff."
         }
       },
       "offpeak_periods": {

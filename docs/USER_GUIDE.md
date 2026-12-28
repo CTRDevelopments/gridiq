@@ -675,3 +675,19 @@ GridIQ exposes `kWh` sensors that survive restarts and work across brands (`stat
 - **Bug Reports:** Open a structured report on [GitHub Issues](https://github.com/CTRDevelopments/gridiq/issues/new/choose).
 
 [↑ Back to contents](#contents)
+
+
+---
+
+## 15. Coupled Thermal + Battery Strategy Advisor
+
+On **GridIQ Thermal → Prediction**, GridIQ compares four 48-hour space-heating strategies against your active electricity tariff, rooftop solar forecast, and optional home battery:
+
+* **Current Schedule:** Your existing sliders (or your heat pump's own schedule in read-only mode).
+* **Flat Steady:** Holds your standard day target continuously so your battery and milder afternoon outdoor temperatures handle the load.
+* **Gentle Tariff Shift:** Gently warms up during cheaper windows and coasts down modestly during peak hours, staying strictly inside your comfort limits.
+* **Deep / Solar Shift:** Shifts more heat into cheap dips or sunny, mild hours (clearly marked if it goes beyond your comfort limit).
+
+### Default Read-Only Mode & Optional Tariff Setup
+* **Read-Only by Default:** Strategy comparisons run in advisory mode by default even when active heat pump control is turned on. Flip **Auto-Execute Coupled Strategy** inside **Controls → Coupled Strategy Advisor** only after you are happy with your model confidence and 24-hour forecast accuracy.
+* **Heat-Pump-Only Setups Without a Tariff:** You can skip tariff setup during initial configuration. Standard 48-hour kWh forecasting, weather compensation, and thermal learning keep running normally; the strategy comparison table stays dimmed behind a **Configure Tariff** prompt until you add your electricity tariff in GridIQ settings.

@@ -29,9 +29,11 @@ export function registerThermalCard(shared) {
       this._copYaw = -36;
       this._copPitch = 28;
       this._confirmHpCtrl = '';
+      this._confirmCoupled = '';
+      this._coupledBusy = false;
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
-      this._ctrlAccOpen = { heating: true, dhw: true, profile: false };
+      this._ctrlAccOpen = { heating: true, coupled: true, dhw: true, profile: false };
       this._predHorizon = '48h'; // '24h' | '48h'
       this._resizeObs = null;
       this._actualOutdoorPts = [];
@@ -1420,6 +1422,160 @@ export function registerThermalCard(shared) {
         </div>
       `;
     }
+    _getCoupledThermalMeta() {
+      const fromAttr = this._attr('predicted_hp', 'coupled_thermal', null);
+      if (fromAttr && typeof fromAttr === 'object') return fromAttr;
+      if (this._wsMeta && this._wsMeta.coupled_thermal && typeof this._wsMeta.coupled_thermal === 'object') {
+        return this._wsMeta.coupled_thermal;
+      }
+      return null;
+    }
+
+    _isTariffConfigured() {
+      const attrVal = this._attr('predicted_hp', 'tariff_configured', null);
+      if (typeof attrVal === 'boolean') return attrVal;
+      const ct = this._getCoupledThermalMeta();
+      if (ct && typeof ct.tariff_configured === 'boolean') return ct.tariff_configured;
+      if (this._wsMeta && typeof this._wsMeta.tariff_configured === 'boolean') return this._wsMeta.tariff_configured;
+      return true;
+    }
+
+    _renderCoupledStrategyCard() {
+      const ct = this._getCoupledThermalMeta();
+      const tariffOk = this._isTariffConfigured();
+      const showBatteryCol = Boolean(
+        ct && (ct.topology === 'hp_solar_battery' || ct.topology === 'hp_battery')
+      );
+      const currSym = (this._getCurrency && this._getCurrency().symbol) || '£';
+      const fmtMoney = (v) => `${v < 0 ? '-' : ''}${currSym}${Math.abs(Number(v) || 0).toFixed(2)}`;
+
+      const renderTableHtml = (rows, recId, execOn, showMinSoc) => `
+        <div class="tco-tbl-wrap">
+          <table class="tco-tbl">
+            <thead>
+              <tr>
+                <th>Strategy</th>
+                <th>48h Net</th>
+                <th>vs. Current</th>
+                <th>HP kWh</th>
+                <th>Avg COP</th>
+                <th>Temp Band</th>
+                ${showMinSoc ? '<th>Min SoC</th>' : ''}
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map((r) => {
+                const isRec = r.id === recId;
+                const dVal = Number(r.delta_vs_current_48h_gbp || 0);
+                const dCls = dVal < -0.02 ? 'green' : (dVal > 0.02 ? 'amber' : 'muted');
+                const dTxt = r.id === 'current'
+                  ? 'Baseline'
+                  : `${dVal <= 0 ? 'Save ' : '+'}${fmtMoney(Math.abs(dVal))}`;
+                const badge = isRec
+                  ? `<span class="tco-badge rec">${execOn ? 'Executing' : 'Recommended'}</span>`
+                  : (r.within_comfort_band
+                    ? '<span class="tco-badge ok">In Band</span>'
+                    : '<span class="tco-badge warn">Outside Band</span>');
+                return `
+                  <tr class="${isRec ? 'tco-row-rec' : ''}">
+                    <td><strong>${this._escHtml(r.label || r.id)}</strong></td>
+                    <td><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></td>
+                    <td class="tco-${dCls}">${this._escHtml(dTxt)}</td>
+                    <td>${Number(r.hp_kwh_48h || 0).toFixed(1)}</td>
+                    <td>${r.avg_cop ? Number(r.avg_cop).toFixed(2) : '—'}</td>
+                    <td>${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C</td>
+                    ${showMinSoc ? `<td>${r.min_soc_pct !== null && r.min_soc_pct !== undefined ? `${Number(r.min_soc_pct).toFixed(0)}%` : '—'}</td>` : ''}
+                    <td>${badge}</td>
+                  </tr>`;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+
+      if (!tariffOk) {
+        const previewRows = [
+          { id: 'current', label: 'Current Schedule', net_48h_gbp: 0, delta_vs_current_48h_gbp: 0, hp_kwh_48h: 18.4, avg_cop: 4.10, min_temp_c: 20.5, max_temp_c: 21.5, within_comfort_band: true },
+          { id: 'flat', label: 'Flat Steady', net_48h_gbp: 0, delta_vs_current_48h_gbp: 0, hp_kwh_48h: 17.9, avg_cop: 4.35, min_temp_c: 20.9, max_temp_c: 21.1, within_comfort_band: true },
+          { id: 'gentle_shift', label: 'Gentle Tariff Shift', net_48h_gbp: 0, delta_vs_current_48h_gbp: 0, hp_kwh_48h: 18.2, avg_cop: 4.22, min_temp_c: 20.5, max_temp_c: 21.5, within_comfort_band: true },
+          { id: 'deep_shift', label: 'Deep / Solar Shift', net_48h_gbp: 0, delta_vs_current_48h_gbp: 0, hp_kwh_48h: 18.9, avg_cop: 4.05, min_temp_c: 20.2, max_temp_c: 22.0, within_comfort_band: false },
+        ];
+        return `
+          <div class="tco-card tco-locked">
+            <div class="tco-head">
+              <div>
+                <div class="stat-label" style="margin-bottom:2px;">COUPLED THERMAL STRATEGY ADVISOR</div>
+                <div class="tco-title">48-Hour Strategy Comparison</div>
+              </div>
+              <span class="status-pill pill-amber">Tariff Needed</span>
+            </div>
+            <div class="tco-blur-wrap">
+              <div class="tco-blur-bg">
+                ${renderTableHtml(previewRows, 'gentle_shift', false, false)}
+              </div>
+              <div class="tco-overlay">
+                <div class="tco-overlay-box">
+                  <div class="tco-overlay-title">Electricity Tariff Required</div>
+                  <div class="tco-overlay-txt">Standard 48-hour kWh forecasting and thermal learning remain active. Add your electricity tariff in GridIQ settings to compare heating strategy costs and enable coupled optimization.</div>
+                  <button type="button" class="pill-btn tco-cfg-btn" data-open-gridiq-cfg="1">Configure Tariff</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      if (!ct || !ct.available || !Array.isArray(ct.strategies) || !ct.strategies.length) {
+        const msg = (ct && ct.why) ? ct.why : 'Run Predict HP to evaluate competing 48-hour thermal strategies against your active tariff.';
+        return `
+          <div class="tco-card">
+            <div class="tco-head">
+              <div>
+                <div class="stat-label" style="margin-bottom:2px;">COUPLED THERMAL STRATEGY ADVISOR</div>
+                <div class="tco-title">48-Hour Strategy Comparison</div>
+              </div>
+              <span class="status-pill pill-cyan">Read-Only Advisor</span>
+            </div>
+            <div class="tco-why">${this._escHtml(msg)}</div>
+          </div>
+        `;
+      }
+
+      const topoLabels = {
+        hp_solar_battery: 'Full Coupled (Battery DP)',
+        hp_battery: 'Battery + Heat Pump (DP)',
+        hp_solar: 'Solar + Heat Pump',
+        hp_only: 'Heat Pump Only (Tariff)',
+      };
+      const topoBadge = topoLabels[ct.topology] || 'Tariff Model';
+      const execOn = Boolean(this._isOn('coupled_thermal_execute') && ct.execute_enabled !== false);
+      const ledger = ct.ledger || {};
+      const d7 = ledger.days_7 || {};
+      const d30 = ledger.days_30 || {};
+      const modePill = execOn
+        ? '<span class="status-pill pill-green">Auto-Execute ON</span>'
+        : '<span class="status-pill pill-cyan">Read-Only Advisor</span>';
+
+      return `
+        <div class="tco-card">
+          <div class="tco-head">
+            <div>
+              <div class="stat-label" style="margin-bottom:2px;">COUPLED THERMAL STRATEGY ADVISOR · ${this._escHtml(topoBadge.toUpperCase())}</div>
+              <div class="tco-title">48-Hour Strategy Comparison${ct.tariff_label ? ` <span class="tco-sub-tariff">${this._escHtml(ct.tariff_label)}</span>` : ''}</div>
+            </div>
+            ${modePill}
+          </div>
+          ${ct.why ? `<div class="tco-why">${this._escHtml(ct.why)}</div>` : ''}
+          ${renderTableHtml(ct.strategies, ct.recommended_id, execOn, showBatteryCol)}
+          <div class="tco-ledger">
+            <span><strong>7d Opportunity:</strong> ${this._escHtml(fmtMoney(d7.saving_gbp || 0))} (${Number(d7.shift_wins || 0)} shift / ${Number(d7.flat_wins || 0)} flat / ${Number(d7.current_wins || 0)} current)</span>
+            <span><strong>30d Opportunity:</strong> ${this._escHtml(fmtMoney(d30.saving_gbp || 0))} across ${Number(d30.days || 0)}d logged</span>
+          </div>
+        </div>
+      `;
+    }
+
     _renderPredictionTab() {
       const { caps } = this._getHeatPumpMeta();
       const hourlyAll = this._attr('predicted_hp', 'hourly_data', []) || [];
@@ -1458,6 +1614,8 @@ export function registerThermalCard(shared) {
         <div class="thermal-charts-stack">
           ${this._buildThermalChartsSvg(caps)}
         </div>
+
+        ${this._renderCoupledStrategyCard()}
 
         <div class="actions-row-5" style="margin-top:12px;">
           ${predActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
@@ -1707,11 +1865,69 @@ export function registerThermalCard(shared) {
         : (dhwSimTime ? `Time: ${dhwSimTime}` : dhwSched.split(' ')[0]);
       const dhwSum = showDhwSizing ? `${dhwTimePill} · ${effDhwSet.toFixed(0)}°C · ${dhwVol.toFixed(0)}L` : 'Excluded';
       const profSum = `${shortModel} · COP ${copA7W35.toFixed(2)} · ${quarantineOn ? 'Reserve On' : 'Reserve Off'}`;
+      const ctMeta = this._getCoupledThermalMeta() || {};
+      const tariffOk = this._isTariffConfigured();
+      const ctExecOn = tariffOk && this._isOn('coupled_thermal_execute');
+      const ctBoost = this._num('coupled_max_boost_c', Number(ctMeta.max_boost_c ?? 0.5));
+      const ctCoast = this._num('coupled_max_coast_c', Number(ctMeta.max_coast_c ?? 0.5));
+      const ctMinSav = this._num('coupled_min_saving_gbp', Number(ctMeta.min_saving_gbp ?? 0.15));
+      const ctCurr = (this._getCurrency && this._getCurrency().symbol) || '£';
+      const tlRead = ctMeta.readiness || {};
+      const tlConf = Number(tlRead.confidence_pct ?? (this._getThermalLearnerMeta()?.confidence_pct || 0));
+      const tlMaeC = tlRead.mae_24h_c;
+      const tlMaeKwh = tlRead.kwh_mae_24h;
+      const coupledSum = !tariffOk
+        ? 'Tariff Needed'
+        : `${ctExecOn ? 'Auto-Execute ON' : 'Read-Only Advisor'} · +${ctBoost.toFixed(1)}/-${ctCoast.toFixed(1)}°C`;
+      const ctConfirmHtml = this._confirmCoupled === 'on'
+        ? `<div class="alert alert-amber" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span><strong>Enable Coupled Auto-Execute?</strong> GridIQ will automatically apply the winning strategy within <strong>+${ctBoost.toFixed(1)}°C / -${ctCoast.toFixed(1)}°C</strong> when savings reach <strong>${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/day</strong>. Model confidence is <strong>${tlConf}%</strong>.</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="pill-btn" style="background:rgba(34,197,94,0.2);border-color:rgba(34,197,94,0.5);color:var(--giq-green-txt);" data-coupled-confirm="on">Confirm Enable</button>
+              <button type="button" class="pill-btn" data-coupled-confirm="cancel">Cancel</button>
+            </div>
+          </div>`
+        : (this._confirmCoupled === 'off'
+          ? `<div class="alert alert-cyan" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <span><strong>Return to Read-Only Advisor?</strong> Strategy comparisons will keep updating without overriding your heating targets.</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="pill-btn" data-coupled-confirm="off">Switch to Advisor</button>
+                <button type="button" class="pill-btn" data-coupled-confirm="cancel">Cancel</button>
+              </div>
+            </div>`
+          : '');
+      const coupledBody = !tariffOk
+        ? `<div class="tco-ctrl-locked">
+            <div style="font-size:12px;color:var(--giq-text-mid);line-height:1.45;">Electricity tariff is not configured yet. Standard heat pump forecasting and learning remain active; add your tariff in GridIQ settings to unlock Coupled Strategy comparison and auto-execution.</div>
+            <button type="button" class="pill-btn tco-cfg-btn" style="margin-top:8px;" data-open-gridiq-cfg="1">Configure Tariff</button>
+          </div>`
+        : `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <div style="flex:1 1 240px;min-width:0;">
+              <div style="font-size:12.5px;font-weight:700;color:var(--giq-ink);">Model Readiness: ${tlConf}% confidence${tlMaeC !== null && tlMaeC !== undefined ? ` · 24h Temp MAE ${Number(tlMaeC).toFixed(2)}°C` : ''}${tlMaeKwh !== null && tlMaeKwh !== undefined ? ` · Energy MAE ${Number(tlMaeKwh).toFixed(2)} kWh` : ''}</div>
+              <div style="font-size:11.5px;color:var(--giq-text-mid);margin-top:2px;">Defaults to Read-Only Advisor even when GridIQ Control is active. Enable only once model accuracy matches your home.</div>
+            </div>
+            <button type="button" class="toggle-card ${ctExecOn ? 'on-green' : 'on-purple'}" style="padding:8px 12px;min-width:176px;flex:0 0 auto;" ${this._coupledBusy ? 'disabled' : ''} data-coupled-btn="${ctExecOn ? 'off' : 'on'}">
+              <div>
+                <div class="ctrl-title" style="font-size:12px;">${ctExecOn ? 'Auto-Execute ON' : 'Read-Only Advisor'}</div>
+                <div class="ctrl-sub">${ctExecOn ? 'Applying Winner' : 'Compare Only'}</div>
+              </div>
+              <div class="switch ${ctExecOn ? 'checked' : ''}"></div>
+            </button>
+          </div>
+          ${ctConfirmHtml}
+          <div class="sliders-grid-3" style="margin-top:10px;">
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C</span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C</span></div><input type="range" min="0" max="1.0" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Daily Saving</span><span class="slider-val green">${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/d</span></div><input type="range" min="0" max="2.0" step="0.05" value="${ctMinSav.toFixed(2)}" data-slider="coupled_min_saving_gbp"></div>
+          </div>
+        `;
 
       return `
         ${hpCtrlModeCardHtml}
         <div class="tcal-stack">
           ${wrapCtrlAcc('heating', 'Space Heating &amp; Weather Curve', heatSum, heatingBody, (canControlMpc && mpcOn) || syncedCurveActive ? 'ok' : '')}
+          ${wrapCtrlAcc('coupled', 'Coupled Strategy Advisor &amp; Auto-Execute', coupledSum, coupledBody, ctExecOn ? 'ok' : (!tariffOk ? 'warn' : ''))}
           ${wrapCtrlAcc('dhw', 'Hot Water (DHW) &amp; Solar Diverter', dhwSum, dhwBody, dhwAutoOn || divGuardOn ? 'ok' : '')}
           ${wrapCtrlAcc('profile', 'Heat Pump Profile &amp; Battery Reserve', profSum, profileBody, quarantineOn ? 'ok' : '')}
         </div>
@@ -2249,6 +2465,32 @@ export function registerThermalCard(shared) {
         .tcal-plain-box { padding:10px 12px; border-radius:11px; background:var(--giq-surf-2); border-left:3px solid #22c55e; font-size:12px; line-height:1.45; color:var(--giq-text-mid); margin-bottom:12px; }
         .tcal-plain-box strong { color:var(--giq-ink); }
         .tcal-param-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px; margin-bottom:10px; }
+        .tco-card { margin-top:12px; padding:12px 14px; border-radius:14px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); }
+        .tco-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+        .tco-title { font-size:14px; font-weight:800; color:var(--giq-ink); }
+        .tco-sub-tariff { font-size:11.5px; font-weight:600; color:var(--giq-text-mid); margin-left:6px; }
+        .tco-why { font-size:12px; color:var(--giq-text-hi); background:var(--giq-surf-2); border:1px solid var(--giq-bdr-1); border-radius:10px; padding:8px 10px; margin-bottom:10px; line-height:1.45; }
+        .tco-tbl-wrap { overflow-x:auto; }
+        .tco-tbl { width:100%; border-collapse:collapse; font-size:11.5px; font-variant-numeric:tabular-nums; }
+        .tco-tbl th { text-align:left; padding:6px 8px; color:var(--giq-text-mid); font-weight:700; font-size:10.5px; border-bottom:1px solid var(--giq-bdr-1); white-space:nowrap; }
+        .tco-tbl td { padding:7px 8px; border-bottom:1px solid rgba(148,163,184,0.12); color:var(--giq-text-hi); white-space:nowrap; }
+        .tco-row-rec td { background:rgba(34,197,94,0.08); }
+        .tco-green { color:var(--giq-green-txt) !important; font-weight:700; }
+        .tco-amber { color:var(--giq-amber-txt) !important; font-weight:700; }
+        .tco-muted { color:var(--giq-text-mid) !important; }
+        .tco-badge { display:inline-block; padding:2px 7px; border-radius:999px; font-size:10px; font-weight:700; }
+        .tco-badge.rec { background:rgba(34,197,94,0.18); color:var(--giq-green-txt); border:1px solid rgba(34,197,94,0.38); }
+        .tco-badge.ok { background:rgba(56,189,248,0.14); color:var(--giq-cyan-txt); border:1px solid rgba(56,189,248,0.30); }
+        .tco-badge.warn { background:rgba(245,158,11,0.16); color:var(--giq-amber-txt); border:1px solid rgba(245,158,11,0.34); }
+        .tco-ledger { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:9px; font-size:11.5px; color:var(--giq-text-mid); }
+        .tco-blur-wrap { position:relative; border-radius:12px; overflow:hidden; min-height:165px; }
+        .tco-blur-bg { filter:blur(3px); opacity:0.32; pointer-events:none; user-select:none; }
+        .tco-overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:12px; background:rgba(15,23,42,0.55); }
+        .tco-overlay-box { max-width:390px; text-align:center; padding:14px 16px; border-radius:12px; background:var(--giq-surf-2); border:1px solid var(--giq-bdr-1); box-shadow:0 8px 24px rgba(0,0,0,0.35); }
+        .tco-overlay-title { font-size:13.5px; font-weight:800; color:var(--giq-ink); margin-bottom:5px; }
+        .tco-overlay-txt { font-size:11.5px; color:var(--giq-text-mid); line-height:1.45; margin-bottom:10px; }
+        .tco-cfg-btn { background:rgba(56,189,248,0.18); border-color:rgba(56,189,248,0.48); color:var(--giq-cyan-txt); font-weight:700; cursor:pointer; }
+        .tco-ctrl-locked { padding:10px 12px; border-radius:10px; background:var(--giq-surf-2); border:1px dashed var(--giq-bdr-1); }
         .tcal-param-card { padding:10px 11px; border-radius:12px; background:var(--giq-surf-2); border:1px solid var(--giq-bdr-1); }
         .tcal-param-top { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:3px; }
         .tcal-param-cnt { font-size:10px; font-weight:700; color:var(--giq-text-lo); font-variant-numeric:tabular-nums; }
@@ -2658,6 +2900,41 @@ export function registerThermalCard(shared) {
         copSvg.addEventListener('pointerup', endDrag);
         copSvg.addEventListener('pointercancel', endDrag);
       }
+      bodyEl.querySelectorAll('[data-open-gridiq-cfg]').forEach((btn) => btn.addEventListener('click', () => {
+        window.history.pushState(null, '', '/config/integrations/integration/gridiq');
+        window.dispatchEvent(new Event('location-changed', { bubbles: true, composed: true }));
+      }));
+      bodyEl.querySelectorAll('[data-coupled-btn]').forEach((btn) => btn.addEventListener('click', () => {
+        const dir = btn.dataset.coupledBtn;
+        if (dir === 'on' || dir === 'off') {
+          this._confirmCoupled = (this._confirmCoupled === dir) ? '' : dir;
+          this._render();
+        }
+      }));
+      bodyEl.querySelectorAll('[data-coupled-confirm]').forEach((btn) => btn.addEventListener('click', async () => {
+        const ans = btn.dataset.coupledConfirm;
+        this._confirmCoupled = '';
+        if (ans !== 'on' && ans !== 'off') { this._render(); return; }
+        if (!this._hass) { this._render(); return; }
+        this._coupledBusy = true; this._render();
+        try {
+          const want = ans === 'on';
+          if (this._resolveEntityId && this._resolveEntityId('coupled_thermal_execute')) {
+            this._toggleEntity('coupled_thermal_execute');
+          } else {
+            const res = await this._hass.callWS({ type: 'gridiq/set_coupled_thermal_execute', enabled: want });
+            if (res && res.coupled_thermal && this._wsMeta) this._wsMeta.coupled_thermal = res.coupled_thermal;
+          }
+        } catch (_) {
+          try {
+            const res = await this._hass.callWS({ type: 'gridiq/set_coupled_thermal_execute', enabled: ans === 'on' });
+            if (res && res.coupled_thermal && this._wsMeta) this._wsMeta.coupled_thermal = res.coupled_thermal;
+          } catch (__) {}
+        } finally {
+          this._coupledBusy = false;
+          this._render();
+        }
+      }));
       bodyEl.querySelectorAll('[data-hp-ctrl-btn]').forEach((btn) => btn.addEventListener('click', () => {
         const dir = btn.dataset.hpCtrlBtn;
         if (dir === 'on' || dir === 'off') {

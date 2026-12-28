@@ -114,7 +114,9 @@ from .const import (
     DEFAULT_SOLAR_FORECAST_BACKEND,
     DEFAULT_FORECAST_SOLAR_SHIFT_BACK_1H,
     CONF_SOLAR_FORECAST_ENTITIES,
+    CONF_SKIP_TARIFF_SETUP,
     CONF_SOLAR_FORECAST_BACKEND,
+    CONF_TARIFF_CONFIGURED,
     CONF_FORECAST_SOLAR_SHIFT_BACK_1H,
     CONF_FORECAST_SOLAR_ENTRY_IDS,
     DEFAULT_ENABLE_CAPACITY_TARIFF,
@@ -1665,6 +1667,13 @@ def _tariffs_schema(
             }
         )
     elif is_eu:
+        if not bool(defaults.get(CONF_ENABLE_INVERTER_BATTERY, True)):
+            schema[
+                vol.Optional(
+                    CONF_SKIP_TARIFF_SETUP,
+                    default=bool(defaults.get(CONF_SKIP_TARIFF_SETUP, False)),
+                )
+            ] = selector.BooleanSelector()
         schema.update(
             {
                 vol.Optional(
@@ -1788,6 +1797,13 @@ def _tariffs_schema(
             }
         )
     else:
+        if not bool(defaults.get(CONF_ENABLE_INVERTER_BATTERY, True)):
+            schema[
+                vol.Optional(
+                    CONF_SKIP_TARIFF_SETUP,
+                    default=bool(defaults.get(CONF_SKIP_TARIFF_SETUP, False)),
+                )
+            ] = selector.BooleanSelector()
         schema.update(
             {
                 vol.Optional(
@@ -3222,6 +3238,22 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     },
                 )
 
+            skip_tariff = bool(self._data.get(CONF_SKIP_TARIFF_SETUP, False)) and not bool(
+                self._data.get(CONF_ENABLE_INVERTER_BATTERY, True)
+            )
+            if skip_tariff:
+                self._data[CONF_SKIP_TARIFF_SETUP] = True
+                self._data[CONF_TARIFF_CONFIGURED] = False
+                for k in _CUSTOM_ONLY_TARIFF_KEYS:
+                    self._data.pop(k, None)
+                if self._data.get(CONF_ENABLE_HEAT_PUMP):
+                    return await self.async_step_thermal()
+                if self._data.get(CONF_ENABLE_EV):
+                    return await self.async_step_ev()
+                return self._create_gridiq_entry()
+
+            self._data[CONF_SKIP_TARIFF_SETUP] = False
+            self._data[CONF_TARIFF_CONFIGURED] = True
             if not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
                     self._data.pop(k, None)
@@ -3886,7 +3918,12 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     user_input.get(CONF_FORECAST_SOLAR_ENTRY_IDS) or []
                 )
 
-            if not new_is_custom:
+            opt_skip_tariff = bool(
+                user_input.get(CONF_SKIP_TARIFF_SETUP, False)
+            ) and not bool(self._current_config().get(CONF_ENABLE_INVERTER_BATTERY, True))
+            self._updated[CONF_SKIP_TARIFF_SETUP] = opt_skip_tariff
+            self._updated[CONF_TARIFF_CONFIGURED] = not opt_skip_tariff
+            if opt_skip_tariff or not new_is_custom:
                 for k in _CUSTOM_ONLY_TARIFF_KEYS:
                     self._updated[k] = None
             if not new_is_octopus:

@@ -715,6 +715,53 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "today_offpeak_kwh": round(offpeak_kwh, 1),
         "hourly_data": timeline,
     }
+    try:
+        from .thermal_coopt import async_evaluate_coupled_thermal
+
+        coupled = await async_evaluate_coupled_thermal(
+            coordinator,
+            now=now,
+            start_hour_dt=start_hour_dt,
+            rolling=rolling,
+            master_cache=master_cache,
+            live_t_in=live_t_in,
+            t_standard=t_standard,
+            t_offpeak=t_offpeak,
+            htc=htc,
+            tau=tau,
+            gamma=gamma,
+            curve=curve,
+            summer_cutoff=summer_cutoff,
+            room_mod=room_mod,
+            hp_max_kw=hp_max_kw,
+            min_comp_kw=min_comp_kw,
+            standby_kw=standby_kw,
+            space_cop_trim=space_cop_trim,
+            profile=profile,
+            solcast_matrix=solcast_matrix,
+            fallback_solar_fn=_fallback_solar_gain,
+            offpeak_windows=offpeak_windows,
+            dhw_hour=dhw_hour,
+            dhw_elec_kwh=dhw_elec_kwh,
+            dhw_day2_elec_kwh=dhw_day2_elec_kwh,
+            dhw_dur_mins=dhw_dur_mins,
+        )
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("GridIQ coupled thermal strategy evaluation skipped: %s", err)
+        coupled = {
+            "available": False,
+            "tariff_configured": bool(getattr(coordinator, "tariff_configured", False)),
+            "reason": "evaluation_error",
+            "execute_enabled": bool(controls.get("coupled_thermal_execute", False)),
+            "active_execute_eligible": False,
+            "strategies": [],
+        }
+    coordinator.data["coupled_thermal"] = coupled
+    coordinator.data["tariff_configured"] = bool(coupled.get("tariff_configured", False))
+    coordinator.data["predicted_hp_attrs"]["coupled_thermal"] = coupled
+    coordinator.data["predicted_hp_attrs"]["tariff_configured"] = bool(
+        coupled.get("tariff_configured", False)
+    )
 
 
 async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
@@ -935,6 +982,19 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         t_day=t_day,
         t_in=live_t_in_pre,
     )
+    coupled_snap = coordinator.data.get("coupled_thermal") or {}
+    if (
+        bool(controls.get("coupled_thermal_execute", False))
+        and bool(coupled_snap.get("tariff_configured", False))
+        and bool(coupled_snap.get("active_execute_eligible", False))
+        and coupled_snap.get("active_target_c") is not None
+    ):
+        max_b = max(0.0, min(1.5, float(controls.get("coupled_max_boost_c", 0.5))))
+        max_c = max(0.0, min(1.0, float(controls.get("coupled_max_coast_c", 0.5))))
+        cand_t = float(coupled_snap["active_target_c"])
+        t_target = round(max(t_day - max_c, min(t_day + max_b, cand_t)), 1)
+        active_mode = f"Coupled: {coupled_snap.get('recommended_label', 'Optimal')}"
+        preheat_note = str(coupled_snap.get("why") or preheat_note)
 
     target_attrs: dict[str, Any] = {
         "preheat_note": preheat_note,

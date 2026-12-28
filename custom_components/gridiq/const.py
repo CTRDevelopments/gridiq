@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.65"
+VERSION = "0.8.0-beta.66"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -278,6 +278,14 @@ DEFAULT_GEN_COHEAT_ENABLED = False
 CONF_HOME_FLOOR_AREA_M2 = "home_floor_area_m2"
 DEFAULT_THERMAL_PASSIVE_LEARNING = True
 DEFAULT_THERMAL_PREHEAT_ENABLED = True
+
+# Coupled Thermal + Battery Co-Optimization (Default Read-Only Advisor)
+CONF_TARIFF_CONFIGURED = "tariff_configured"
+CONF_SKIP_TARIFF_SETUP = "skip_tariff_setup"
+DEFAULT_COUPLED_THERMAL_EXECUTE = False
+DEFAULT_COUPLED_MAX_BOOST_C = 0.5
+DEFAULT_COUPLED_MAX_COAST_C = 0.5
+DEFAULT_COUPLED_MIN_SAVING_GBP = 0.15
 THERMAL_MIN_DELTA_T_C = 5.0
 THERMAL_COP_MIN_VALID = 0.8
 THERMAL_COP_MAX_VALID = 8.0

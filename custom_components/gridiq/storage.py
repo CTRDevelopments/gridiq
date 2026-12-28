@@ -560,6 +560,71 @@ class GridIQStorage:
         hb = self.data.setdefault("hardware_baselines", {})
         hb["heatpump"] = _default_heatpump_baseline()
 
+    def record_coupled_thermal_day(
+        self, date_str: str, entry: dict[str, Any], *, max_days: int = 30
+    ) -> None:
+        """Persist daily coupled thermal strategy comparison snapshot (rolling 30 days)."""
+        hist = self.data.setdefault("coupled_thermal_history", {})
+        if not isinstance(hist, dict):
+            hist = {}
+            self.data["coupled_thermal_history"] = hist
+        hist[str(date_str)] = dict(entry)
+        if len(hist) > max(7, int(max_days)):
+            for old_k in sorted(hist.keys())[:-int(max_days)]:
+                hist.pop(old_k, None)
+
+    def get_coupled_thermal_ledger(self) -> dict[str, Any]:
+        """Return 7-day and 30-day summary of potential savings from coupled strategy comparisons."""
+        hist = self.data.get("coupled_thermal_history")
+        if not isinstance(hist, dict) or not hist:
+            return {
+                "days_logged": 0,
+                "days_7": {"days": 0, "saving_gbp": 0.0, "shift_wins": 0, "flat_wins": 0, "current_wins": 0},
+                "days_30": {"days": 0, "saving_gbp": 0.0, "shift_wins": 0, "flat_wins": 0, "current_wins": 0},
+                "recent": [],
+            }
+        sorted_dates = sorted(hist.keys())
+        last_30 = sorted_dates[-30:]
+        last_7 = sorted_dates[-7:]
+
+        def _agg(dates: list[str]) -> dict[str, Any]:
+            saving = 0.0
+            shift_w = 0
+            flat_w = 0
+            cur_w = 0
+            for d in dates:
+                row = hist.get(d)
+                if not isinstance(row, dict):
+                    continue
+                saving += max(0.0, float(row.get("daily_saving_gbp") or 0.0))
+                rec = str(row.get("recommended_id") or "current")
+                if rec in ("gentle_shift", "deep_shift"):
+                    shift_w += 1
+                elif rec == "flat":
+                    flat_w += 1
+                else:
+                    cur_w += 1
+            return {
+                "days": len(dates),
+                "saving_gbp": round(saving, 2),
+                "shift_wins": shift_w,
+                "flat_wins": flat_w,
+                "current_wins": cur_w,
+            }
+
+        recent = []
+        for d in reversed(last_7):
+            row = hist.get(d)
+            if isinstance(row, dict):
+                recent.append({"date": d, **row})
+
+        return {
+            "days_logged": len(last_30),
+            "days_7": _agg(last_7),
+            "days_30": _agg(last_30),
+            "recent": recent,
+        }
+
     def mark_heatpump_field_modified(self, field_name: str) -> None:
         """Record that GridIQ MPC modified a specific heat pump setting before writing it."""
         hp = self.get_heatpump_baseline()

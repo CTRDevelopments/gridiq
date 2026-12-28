@@ -35,6 +35,10 @@ from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
     CONF_ENABLE_SOLAR_PV,
     CONF_ENABLE_INVERTER_BATTERY,
+    DEFAULT_COUPLED_MAX_BOOST_C,
+    DEFAULT_COUPLED_MAX_COAST_C,
+    DEFAULT_COUPLED_MIN_SAVING_GBP,
+    DEFAULT_COUPLED_THERMAL_EXECUTE,
     DEFAULT_THERMAL_PREHEAT_ENABLED,
     OFFGRID_SCENE_HOME,
     OFFGRID_SCENE_CAMPERVAN,
@@ -430,7 +434,27 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     == HP_CONTROL_MODE_ACTIVE
                 )
             ),
-        "thermal_preheat_enabled": DEFAULT_THERMAL_PREHEAT_ENABLED,
+            "thermal_preheat_enabled": DEFAULT_THERMAL_PREHEAT_ENABLED,
+            "coupled_thermal_execute": bool(
+                self.storage.get_persisted_control("coupled_thermal_execute")
+                if self.storage.has_persisted_control("coupled_thermal_execute")
+                else DEFAULT_COUPLED_THERMAL_EXECUTE
+            ),
+            "coupled_max_boost_c": float(
+                self.storage.get_persisted_control("coupled_max_boost_c")
+                if self.storage.has_persisted_control("coupled_max_boost_c")
+                else DEFAULT_COUPLED_MAX_BOOST_C
+            ),
+            "coupled_max_coast_c": float(
+                self.storage.get_persisted_control("coupled_max_coast_c")
+                if self.storage.has_persisted_control("coupled_max_coast_c")
+                else DEFAULT_COUPLED_MAX_COAST_C
+            ),
+            "coupled_min_saving_gbp": float(
+                self.storage.get_persisted_control("coupled_min_saving_gbp")
+                if self.storage.has_persisted_control("coupled_min_saving_gbp")
+                else DEFAULT_COUPLED_MIN_SAVING_GBP
+            ),
             "dhw_auto_schedule": True,
             "solar_cal_armed": True,
             "decay_cal_armed": False,
@@ -747,6 +771,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def heat_pump_enabled(self) -> bool:
         """Return True if heat pump & thermal modeling module is enabled."""
         return bool(self.config.get(CONF_ENABLE_HEAT_PUMP, False))
+
+    @property
+    def tariff_configured(self) -> bool:
+        """Return True when an electricity tariff is configured (or inverter/off-grid mode is active)."""
+        from .engines.thermal_coopt import is_tariff_configured
+
+        return is_tariff_configured(self)
 
     @property
     def ev_enabled(self) -> bool:
