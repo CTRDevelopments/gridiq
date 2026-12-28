@@ -292,7 +292,7 @@ export function registerEnergyCard(shared) {
       const yamlLayout = (config.visual_layout === 'auto' || config.visual_layout === 'boxed' || config.visual_layout === 'onhw')
         ? config.visual_layout
         : null;
-      this._visualLayout = this._kioskMode
+      this._visualLayout = (this._kioskMode || config.force_visual_layout)
         ? (yamlLayout || 'auto')
         : (savedLayout || yamlLayout || 'auto');
 
@@ -3517,7 +3517,8 @@ export function registerEnergyCard(shared) {
         .gvis-box-val { color: var(--giq-ink); }
         .gvis-box-title { color: var(--giq-text-mid); }
         .gvis-box-sub { color: var(--giq-text-mid); }
-        .gvis-strip { background: var(--giq-surf-1); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
+        .gvis-strip, .gvis-daily-strip { background: var(--giq-surf-1); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
+        .gvis-compact-hero { background: var(--giq-surf-1); border-color: var(--giq-bdr-1); color: var(--giq-ink); }
         .gvis-strip strong { color: var(--giq-ink); }
         .gvis-mode-btn { background: var(--giq-surf-2); border-color: var(--giq-bdr-1); color: var(--giq-text-mid); }
         .gvis-mode-btn.active { background: var(--giq-surf-3); color: var(--giq-ink); border-color: var(--giq-bdr-2); }

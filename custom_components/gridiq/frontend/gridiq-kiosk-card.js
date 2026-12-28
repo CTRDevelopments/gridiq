@@ -212,4 +212,133 @@ export function registerKioskCards(_shared) {
     }
     customElements.define(preset.type, PresetKioskCard);
   });
+
+  // Full interactive multi-column board (headers, tabs, subbars, alerts & full data cards visible)
+  if (!customElements.get('gridiq-all-card')) {
+    class GridIQAllBoardCard extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: 'open' });
+        this._defaultModules = ['energy', 'thermal', 'ev'];
+        this._config = { modules: ['energy', 'thermal', 'ev'], visual_layout: 'boxed' };
+        this._hass = null;
+        this._children = [];
+        this._builtKey = '';
+      }
+
+      setConfig(config) {
+        const cfg = config || {};
+        const modules = _normalizeModules(cfg.modules, this._defaultModules);
+        this._config = {
+          ...cfg,
+          modules,
+          visual_layout: ['auto', 'boxed', 'onhw'].includes(cfg.visual_layout) ? cfg.visual_layout : 'boxed',
+          columns: cfg.columns ? Number(cfg.columns) : null,
+        };
+        this._buildBoard(true);
+      }
+
+      set hass(hass) {
+        this._hass = hass;
+        if (!this._children.length) {
+          this._buildBoard(false);
+        }
+        this._children.forEach((el) => {
+          try { el.hass = hass; } catch (_e) {}
+        });
+      }
+
+      getCardSize() {
+        return 12;
+      }
+
+      getGridOptions() {
+        return { columns: 12, min_columns: 6 };
+      }
+
+      static getStubConfig() {
+        return { type: 'custom:gridiq-all-card', modules: ['energy', 'thermal', 'ev'], visual_layout: 'boxed' };
+      }
+
+      _buildBoard(force) {
+        const mods = (this._config && this._config.modules) || this._defaultModules;
+        const cols = Math.max(1, Math.min(3, this._config.columns || mods.length));
+        const lay = this._config.visual_layout || 'boxed';
+        const key = `${mods.join(',')}|${cols}|${lay}|${this._config.entry_id || ''}`;
+        if (!force && this._builtKey === key && this._children.length) return;
+        this._builtKey = key;
+
+        this.shadowRoot.innerHTML = `
+          <style>
+            :host { display: block; width: 100%; box-sizing: border-box; }
+            .giq-all-board {
+              display: grid;
+              grid-template-columns: repeat(${cols}, minmax(0, 1fr));
+              gap: 12px;
+              align-items: start;
+              width: 100%;
+              box-sizing: border-box;
+            }
+            @media (max-width: 1180px) {
+              .giq-all-board.cols-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            }
+            @media (max-width: 760px) {
+              .giq-all-board.cols-2, .giq-all-board.cols-3 { grid-template-columns: minmax(0, 1fr); }
+            }
+            .giq-all-slot {
+              min-width: 0;
+              width: 100%;
+              display: flex;
+              flex-direction: column;
+            }
+            .giq-all-slot > * {
+              width: 100%;
+              margin-bottom: 0;
+            }
+          </style>
+          <div class="giq-all-board cols-${cols}"></div>
+        `;
+
+        const board = this.shadowRoot.querySelector('.giq-all-board');
+        this._children = [];
+        mods.forEach((modKey) => {
+          const meta = MODULE_CARD_MAP[modKey];
+          if (!meta) return;
+          const slot = document.createElement('div');
+          slot.className = 'giq-all-slot';
+          const el = document.createElement(meta.tag);
+          const childCfg = {
+            type: `custom:${meta.tag}`,
+            title: modKey === 'energy' ? 'GridIQ' : (modKey === 'thermal' ? 'GridIQ Thermal' : 'GridIQ EV'),
+            kiosk_mode: false,
+            kiosk_multi: true,
+            kiosk_siblings: [],
+            visual_layout: lay,
+            force_visual_layout: true,
+            default_live_view: 'visual',
+          };
+          if (modKey === 'energy') {
+            childCfg.fit_viewport = false;
+          }
+          if (this._config.entry_id) childCfg.entry_id = this._config.entry_id;
+          if (this._config.entities) childCfg.entities = this._config.entities;
+          if (typeof el.setConfig === 'function') {
+            el.setConfig(childCfg);
+          } else {
+            customElements.whenDefined(meta.tag).then(() => {
+              if (typeof el.setConfig === 'function') el.setConfig(childCfg);
+              if (this._hass) el.hass = this._hass;
+            });
+          }
+          if (this._hass) {
+            try { el.hass = this._hass; } catch (_e) {}
+          }
+          slot.appendChild(el);
+          board.appendChild(slot);
+          this._children.push(el);
+        });
+      }
+    }
+    customElements.define('gridiq-all-card', GridIQAllBoardCard);
+  }
 }

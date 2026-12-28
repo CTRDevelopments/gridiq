@@ -156,7 +156,7 @@ Every section can be revisited at any time via **Settings → Devices & Services
 ## 3. Adding the Lovelace Dashboard Cards
 
 ### One-Click GridIQ Dashboard & Community Sections
-On **Home Assistant `2026.5+`**, open **Settings → Dashboards → Add dashboard → Community dashboards** and select **GridIQ Energy** (pre-filled with the **`gridiq:logo`** icon and a built-in checkbox editor to toggle optional **Heat Pump**, **EV Charging**, **Wall Tablet (Kiosk)**, and **At a Glance** tabs). GridIQ adapts the generated tabs automatically to your enabled hardware modules.
+On **Home Assistant `2026.5+`**, open **Settings → Dashboards → Add dashboard → Community dashboards** and select **GridIQ Energy** (pre-filled with the **`gridiq:logo`** icon and a built-in **Dashboard Theme** dropdown (picking any installed Home Assistant theme such as **Google Dark Theme** and applying it to every generated tab) plus checkboxes to toggle optional **All-in-One Board (3-Column Full View)**, **Heat Pump**, **EV Charging**, **Wall Tablet (Kiosk)**, and **At a Glance** tabs). GridIQ adapts the generated tabs automatically to your enabled hardware modules.
 
 On **Home Assistant `2026.11+`**, you can also add compact **GridIQ** blocks inside any **Sections** view under **Create section → Automatic section → Community sections**: **GridIQ Energy Summary**, **GridIQ Heat Pump & Advisor**, and **GridIQ EV & Smart Slots** (each with live previews and a simple heading/toggle editor, using only built-in Home Assistant tiles).
 
@@ -187,7 +187,8 @@ title: GridIQ Thermal
 All three cards support `kiosk_mode: true`, and Home Assistant's **+ Add Card** picker includes **8 ready-to-use Kiosk cards** with headers, tabs, and controls hidden for clean wall displays:
 - **Single-panel Kiosk:** `custom:gridiq-kiosk-energy-card`, `custom:gridiq-kiosk-thermal-card`, `custom:gridiq-kiosk-ev-card`
 - **Combined 2-panel Kiosk:** `custom:gridiq-kiosk-energy-ev-card`, `custom:gridiq-kiosk-energy-thermal-card`, `custom:gridiq-kiosk-thermal-ev-card`
-- **Full 3-panel Kiosk:** `custom:gridiq-kiosk-all-card` (Energy + Heat Pump + EV side by side)
+- **Full 3-panel Kiosk:** `custom:gridiq-kiosk-all-card` (headerless Energy + Heat Pump + EV side by side)
+- **Interactive 3-panel Board:** `custom:gridiq-all-card` (full interactive Energy, Heat Pump, and EV cards side by side with all headers, tabs, room temps, hydraulics, controls, and schedules visible)
 - **Custom Multi-Module Kiosk:** `custom:gridiq-kiosk-card` with `modules: [energy, thermal, ev]`, `visual_layout: boxed | onhw`, and optional `columns: 1–3`
 
 When multiple panels sit side by side in a combined Kiosk card, GridIQ automatically aligns all 3D stages in a matching 4:3 stacked layout and hides duplicate Heat Pump and EV summary boxes on the Energy panel so every metric appears once.

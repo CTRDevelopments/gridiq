@@ -67,6 +67,12 @@ const GRIDIQ_CARD_DEFS = [
     preview: true,
   },
   {
+    type: 'gridiq-all-card',
+    name: 'GridIQ All-in-One Board (Interactive)',
+    description: 'Full interactive 3-column board placing Energy, Heat Pump, and EV cards side by side with all tabs, alerts, and data visible.',
+    preview: true,
+  },
+  {
     type: 'gridiq-kiosk-card',
     name: 'GridIQ Kiosk Wallboard (Custom Modules)',
     description: 'Configurable wall-tablet kiosk for any combination of Energy, Heat Pump, and EV.',

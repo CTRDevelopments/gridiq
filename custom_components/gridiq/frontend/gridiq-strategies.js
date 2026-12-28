@@ -196,7 +196,17 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
   }
 
   set hass(hass) {
+    const prevThemesKey = this._themesKey || '';
     this._hass = hass;
+    const nextThemesKey = hass && hass.themes && hass.themes.themes
+      ? Object.keys(hass.themes.themes).sort().join('|')
+      : '';
+    if (nextThemesKey !== prevThemesKey) {
+      this._themesKey = nextThemesKey;
+      if (this.shadowRoot && this.shadowRoot.querySelector('.gq-ed')) {
+        this._render();
+      }
+    }
   }
 
   setConfig(config) {
@@ -214,6 +224,15 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
     const cfg = this._config || {};
     const title = cfg.title !== undefined ? String(cfg.title) : 'GridIQ Energy';
     const layout = ['auto', 'boxed', 'onhw'].includes(cfg.visual_layout) ? cfg.visual_layout : 'auto';
+    const curTheme = cfg.theme !== undefined && cfg.theme !== null ? String(cfg.theme) : '';
+    const installedThemes = (this._hass && this._hass.themes && this._hass.themes.themes)
+      ? Object.keys(this._hass.themes.themes).sort((a, b) => a.localeCompare(b))
+      : [];
+    const themeOptions = ['', 'default', ...installedThemes];
+    if (curTheme && !themeOptions.includes(curTheme)) themeOptions.push(curTheme);
+    const incAllBoard = cfg.include_all_board !== false;
+    const theme = cfg.theme !== undefined && cfg.theme !== null ? String(cfg.theme).trim() : '';
+    const incAllBoard = cfg.include_all_board !== false;
     const incThermal = cfg.include_thermal !== false;
     const incEv = cfg.include_ev !== false;
     const incKiosk = cfg.include_kiosk !== false;
@@ -227,6 +246,15 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
           <input id="gq-dash-title" class="gq-inp" type="text" value="${_escHtml(title)}" data-k="title" />
         </div>
         <div class="gq-field">
+          <label class="gq-lbl" for="gq-dash-theme">Dashboard Theme</label>
+          <select id="gq-dash-theme" class="gq-sel" data-k="theme">
+            ${themeOptions.map((t) => {
+              const lbl = t === '' ? 'Use Home Assistant default' : (t === 'default' ? 'Home Assistant Default' : t);
+              return `<option value="${_escHtml(t)}"${curTheme === t ? ' selected' : ''}>${_escHtml(lbl)}</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <div class="gq-field">
           <label class="gq-lbl" for="gq-dash-layout">Default 3D Layout</label>
           <select id="gq-dash-layout" class="gq-sel" data-k="visual_layout">
             <option value="auto"${layout === 'auto' ? ' selected' : ''}>Auto (Boxed on Desktop/Foldable, On-HW on Phones)</option>
@@ -235,6 +263,10 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
           </select>
         </div>
         <div class="gq-checks">
+          <label class="gq-check">
+            <input type="checkbox" data-chk="include_all_board"${incAllBoard ? ' checked' : ''} />
+            <span><strong>All-in-One Board Tab (3-Column Full View)</strong><span class="gq-check-sub">Interactive Energy, Heat Pump &amp; EV cards side by side with all data visible</span></span>
+          </label>
           <label class="gq-check">
             <input type="checkbox" data-chk="include_thermal"${incThermal ? ' checked' : ''} />
             <span><strong>Heat Pump Tab</strong><span class="gq-check-sub">Shown automatically when Heat Pump is enabled</span></span>
@@ -259,6 +291,10 @@ class GridIQDashboardStrategyEditor extends HTMLElement {
     const tInp = this.shadowRoot.querySelector('[data-k="title"]');
     if (tInp) {
       tInp.addEventListener('change', (e) => this._updateField('title', String(e.target.value || '').trim() || 'GridIQ Energy'));
+    }
+    const thSel = this.shadowRoot.querySelector('[data-k="theme"]');
+    if (thSel) {
+      thSel.addEventListener('change', (e) => this._updateField('theme', String(e.target.value || '')));
     }
     const lSel = this.shadowRoot.querySelector('[data-k="visual_layout"]');
     if (lSel) {
@@ -446,6 +482,27 @@ class GridIQDashboardStrategy extends HTMLElement {
       });
     }
 
+    const activeModules = [];
+    if (features.inverter_battery) activeModules.push('energy');
+    if (features.heat_pump) activeModules.push('thermal');
+    if (features.ev) activeModules.push('ev');
+
+    if (incAllBoard && activeModules.length >= 2) {
+      views.push({
+        title: 'All-in-One',
+        path: 'all',
+        icon: 'mdi:view-column-outline',
+        panel: true,
+        cards: [
+          {
+            type: 'custom:gridiq-all-card',
+            modules: activeModules,
+            visual_layout: visualLayout === 'auto' ? 'boxed' : visualLayout,
+          },
+        ],
+      });
+    }
+
     if (incKiosk) {
       views.push({
         title: 'Wall Tablet',
@@ -501,6 +558,10 @@ class GridIQDashboardStrategy extends HTMLElement {
           sections,
         });
       }
+    }
+
+    if (theme) {
+      views.forEach((v) => { v.theme = theme; });
     }
 
     return {
