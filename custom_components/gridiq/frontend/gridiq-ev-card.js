@@ -730,6 +730,7 @@ export function registerEvCard(shared) {
                   </div>
                 </div>
               </div>
+              <div class="evis-vignette" aria-hidden="true"></div>
             </div>
 
             <div class="evis-col evis-col-right">${boxSession}${boxSchedule}</div>
@@ -1571,10 +1572,18 @@ export function registerEvCard(shared) {
         .evis-mode-onhw .evis-grid, .evis-mode-stacked .evis-grid { grid-template-columns:minmax(0,1fr); }
         .evis-mode-onhw .evis-col, .evis-mode-stacked .evis-col { display:none; }
         .evis-col { display:flex; flex-direction:column; gap:10px; justify-content:space-between; }
-        .evis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:radial-gradient(ellipse at center, #0d131c 0%, #070b11 72%, #050810 100%); border:1px solid var(--giq-bdr-1); }
-        .evis-stage-inner { position:relative; width:min(100%, calc(min(430px, 46dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; }
+        .evis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:#060a0f; border:1px solid var(--giq-bdr-1); }
+        .evis-stage-inner { position:relative; width:min(100%, calc(min(430px, 46dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; transform-origin:50% 50%; transition:transform 0.24s ease; }
+        .evis-mode-boxed .evis-stage-inner, .evis-mode-stacked .evis-stage-inner { transform:scale(1.04) translate(0%, -0.5%); }
         .evis-mode-stacked .evis-stage-inner { width:min(100%, calc(min(270px, 29dvh) * 1.3333)); }
-        .evis-mode-onhw .evis-stage-inner { width:min(100%, calc(min(380px, 44dvh) * 1.3333)); }
+        .evis-mode-onhw .evis-stage-inner { width:min(100%, calc(min(380px, 44dvh) * 1.3333)); transform:none; }
+        .evis-vignette { position:absolute; inset:0; pointer-events:none; z-index:5; background:radial-gradient(ellipse at center, transparent 62%, #060a0f 100%); }
+        .evis-mode-onhw .evis-vignette { display:none; }
+        .card.evis-multi .evis-strip { min-height:var(--giq-multi-strip-h, 46px); align-items:center; align-content:center; padding:5px 10px; font-size:11px; gap:3px 10px; }
+        .card.evis-multi:not(.evis-kiosk) .evis-stage { height:var(--giq-multi-stage-h, min(280px, 30dvh)); max-height:var(--giq-multi-stage-h, min(280px, 30dvh)); }
+        .card.evis-multi:not(.evis-kiosk) .evis-stage-inner { height:100%; max-height:100%; width:auto; max-width:100%; aspect-ratio:4 / 3; }
+        .card.evis-kiosk.evis-multi .evis-stage { aspect-ratio:4 / 3; width:100%; height:auto; max-height:none; }
+        .card.evis-kiosk.evis-multi .evis-stage-inner { width:100%; max-width:100%; }
         .evis-img-layer, .evis-svg { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; }
         .evis-img-layer { object-fit:contain; }
         .evis-svg-back { z-index:2; }
@@ -1621,7 +1630,7 @@ export function registerEvCard(shared) {
     }
 
     _ensureShell() {
-      const wantKey = `${this._config.title || 'GridIQ EV'}|${this._kioskMode ? 1 : 0}`;
+      const wantKey = `${this._config.title || 'GridIQ EV'}|${this._kioskMode ? 1 : 0}|${this._kioskMulti ? 1 : 0}`;
       if (this._shellKey === wantKey && this.shadowRoot.getElementById('ev-body')) {
         this.shadowRoot.querySelectorAll('.tab-btn[data-tab]').forEach((btn) => {
           btn.classList.toggle('active', btn.dataset.tab === this._activeTab);
@@ -1631,7 +1640,7 @@ export function registerEvCard(shared) {
       this._shellKey = wantKey;
       this.shadowRoot.innerHTML = `
         <style>${this._sharedStyles()}${this._evStyles()}</style>
-        <div class="card${this._kioskMode ? ' evis-kiosk' : ''}">
+        <div class="card${this._kioskMode ? ' evis-kiosk' : ''}${this._kioskMulti ? ' evis-multi' : ''}">
           <div class="header">
             <div class="brand">
               <div class="brand-badge brand-badge-ev">EV</div>

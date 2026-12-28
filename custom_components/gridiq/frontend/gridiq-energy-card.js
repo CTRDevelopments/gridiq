@@ -3432,6 +3432,26 @@ export function registerEnergyCard(shared) {
         }
         .gvis-root.gvis-w-mob.gvis-mode-boxed .gvis-side-col { display: contents; }
 
+        /* Synchronized multi-panel boards (All-in-One + Wall Tablet) */
+        .card.gvis-kiosk-multi .gvis-daily-strip {
+          min-height: var(--giq-multi-strip-h, 46px);
+          align-items: center;
+          align-content: center;
+          padding: 5px 10px;
+          font-size: 11px;
+          gap: 3px 10px;
+        }
+        .card.gvis-kiosk-multi:not(.gvis-kiosk) .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-stage {
+          height: var(--giq-multi-stage-h, min(280px, 30dvh));
+          max-height: var(--giq-multi-stage-h, min(280px, 30dvh));
+          aspect-ratio: auto;
+        }
+        .card.gvis-kiosk.gvis-kiosk-multi .gvis-root .gvis-stage {
+          aspect-ratio: 4 / 3;
+          height: auto;
+          max-height: none;
+        }
+
         /* Diagnostics Health Check & Debug Bundle panel (Controls → System Actions) */
         .diag-panel {
           margin-top: 10px;
@@ -11955,7 +11975,7 @@ export function registerEnergyCard(shared) {
           <style>${this._sharedStyles()}${this._demandTileStyles()}${this._visualHomeStyles()}</style>
           <div class="card${this._kioskMode ? ' gvis-kiosk' : ''}${this._kioskMulti ? ' gvis-kiosk-multi' : ''}">
             <div class="header">
-              <div class="brand"><div class="brand-badge">IQ</div><span>${this._escHtml(title)}</span></div>
+              <div class="brand"><div class="brand-badge">EN</div><span>${this._escHtml(title)}</span></div>
               <div class="gvis-header-right">
                 <div class="tabs">
                   <button class="tab-btn" data-tab="live">Live</button>

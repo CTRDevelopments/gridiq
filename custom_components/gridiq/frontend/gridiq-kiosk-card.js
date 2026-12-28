@@ -130,6 +130,7 @@ export function registerKioskCards(_shared) {
         <style>
           :host { display: block; width: 100%; box-sizing: border-box; }
           .giq-kiosk-board {
+            --giq-multi-strip-h: 46px;
             display: grid;
             grid-template-columns: repeat(${Math.max(1, Math.min(3, cols))}, minmax(0, 1fr));
             gap: 12px;
@@ -262,6 +263,7 @@ export function registerKioskCards(_shared) {
 
       _buildBoard(force) {
         const mods = (this._config && this._config.modules) || this._defaultModules;
+        const isMulti = mods.length > 1;
         const cols = Math.max(1, Math.min(3, this._config.columns || mods.length));
         const lay = this._config.visual_layout || 'boxed';
         const key = `${mods.join(',')}|${cols}|${lay}|${this._config.entry_id || ''}`;
@@ -272,6 +274,8 @@ export function registerKioskCards(_shared) {
           <style>
             :host { display: block; width: 100%; box-sizing: border-box; }
             .giq-all-board {
+              --giq-multi-stage-h: min(280px, 30dvh);
+              --giq-multi-strip-h: 46px;
               display: grid;
               grid-template-columns: repeat(${cols}, minmax(0, 1fr));
               gap: 12px;
@@ -311,7 +315,7 @@ export function registerKioskCards(_shared) {
             type: `custom:${meta.tag}`,
             title: modKey === 'energy' ? 'GridIQ' : (modKey === 'thermal' ? 'GridIQ Thermal' : 'GridIQ EV'),
             kiosk_mode: false,
-            kiosk_multi: true,
+            kiosk_multi: isMulti,
             kiosk_siblings: [],
             visual_layout: lay,
             force_visual_layout: true,

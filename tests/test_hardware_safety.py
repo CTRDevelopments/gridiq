@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.71"
+    assert manifest["version"] == VERSION == "0.8.0-beta.72"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.71"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.72"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.71"
+    assert report.bundle_version == "0.8.0-beta.72"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.71"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.72"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.71"
+    assert wrapped_report.bundle_version == "0.8.0-beta.72"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.71"
+    assert sample_report.bundle_version == "0.8.0-beta.72"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18312,7 +18312,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-306%20passing" in rm_txt
+    assert "pytest-307%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18467,7 +18467,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-306%20passing" in rm_txt
+    assert "pytest-307%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18517,7 +18517,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-306%20passing" in rm_txt
+    assert "pytest-307%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18567,4 +18567,62 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-306%20passing" in rm_txt
+    assert "pytest-307%20passing" in rm_txt
+
+
+# =============================================================================
+# BETA.72: MULTI-PANEL 3D STAGE ALIGNMENT, SEAMLESS VIGNETTES & UNIFORM ZOOM
+# =============================================================================
+
+
+def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
+    """Verify synchronized --giq-multi-stage-h / --giq-multi-strip-h on All-in-One & Wall Tablet, seamless Thermal (#0c0f16) & EV (#060a0f) corner bg + vignettes, uniform zoom, and Wall Tablet specificity."""
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+
+    gk_txt = (front_dir / "gridiq-kiosk-card.js").read_text(encoding="utf-8")
+    assert "--giq-multi-stage-h: min(280px, 30dvh);" in gk_txt
+    assert gk_txt.count("--giq-multi-strip-h: 46px;") == 2
+    assert "kiosk_multi: isMulti," in gk_txt
+
+    ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert ".card.gvis-kiosk-multi .gvis-daily-strip" in ge_txt
+    assert ".card.gvis-kiosk-multi:not(.gvis-kiosk) .gvis-root.gvis-w-col.gvis-mode-boxed .gvis-stage" in ge_txt
+    assert ".card.gvis-kiosk.gvis-kiosk-multi .gvis-root .gvis-stage" in ge_txt
+
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "background:#0c0f16;" in gt_txt
+    assert 'class="tvis-vignette"' in gt_txt
+    assert "transform:scale(1.24) translate(0%, -4.5%);" in gt_txt
+    assert "tvis-multi" in gt_txt
+
+    ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "background:#060a0f;" in ev_txt
+    assert 'class="evis-vignette"' in ev_txt
+    assert "transform:scale(1.04) translate(0%, -0.5%);" in ev_txt
+    assert "evis-multi" in ev_txt
+
+    # M1 monogram card badges (EN / HP / EV) & unified Option A custom icons (incl. fixed EV cutout)
+    assert '<div class="brand-badge">EN</div>' in ge_txt
+    assert '<div class="brand-badge brand-badge-thermal">HP</div>' in gt_txt
+    assert '<div class="brand-badge brand-badge-ev">EV</div>' in ev_txt
+
+    gc_txt = (front_dir / "gridiq-card.js").read_text(encoding="utf-8")
+    for icon_name in ("logo", "energy", "thermal", "ev", "all", "kiosk", "glance", "bolt"):
+        assert f"  {icon_name}:" in gc_txt, f"Missing {icon_name} in GRIDIQ_CUSTOM_ICONS"
+        assert f"name: '{icon_name}'" in gc_txt, f"Missing {icon_name} in getIconList"
+
+    gs_txt = (front_dir / "gridiq-strategies.js").read_text(encoding="utf-8")
+    assert "icon: 'gridiq:logo'" in gs_txt
+    for used_ic in ("gridiq:energy", "gridiq:thermal", "gridiq:ev", "gridiq:all", "gridiq:kiosk", "gridiq:glance"):
+        assert used_ic in gs_txt, f"Missing {used_ic} in gridiq-strategies.js"
+    assert "gridiq:bolt" not in gs_txt
+    assert "mdi:view-column-outline" not in gs_txt
+    assert "mdi:tablet-dashboard" not in gs_txt
+    assert "mdi:view-dashboard-outline" not in gs_txt
+
+    gb_txt = (front_dir / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "letter-spacing: -0.3px;" in gb_txt
+
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "pytest-307%20passing" in rm_txt

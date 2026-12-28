@@ -1173,9 +1173,9 @@ export class GridIQBaseElement extends HTMLElement {
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 800;
-        color: var(--giq-ink);
+        letter-spacing: -0.3px;
         flex-shrink: 0;
       }
       .brand-badge-thermal {

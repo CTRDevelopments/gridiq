@@ -1179,6 +1179,7 @@ export function registerThermalCard(shared) {
                   <small>${spfSeasonal ? `SPF ${Number(spfSeasonal).toFixed(2)}` : `${Number(tl.confidence_pct || 0)}% learned`}</small>
                 </div>
               </div>
+              <div class="tvis-vignette" aria-hidden="true"></div>
             </div>
 
             <div class="tvis-col tvis-col-right">${boxDhw}${boxFc}</div>
@@ -2545,10 +2546,18 @@ export function registerThermalCard(shared) {
         .tvis-box-val { font-size:20px; font-weight:800; color:var(--giq-ink); line-height:1.15; }
         .tvis-sub-inline { font-size:13px; font-weight:600; color:var(--giq-text-lo); }
         .tvis-box-sub { font-size:11px; color:var(--giq-text-mid); margin-top:4px; line-height:1.35; }
-        .tvis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:#12151B; border:1px solid var(--giq-surf-2); }
-        .tvis-stage-inner { position:relative; width:min(100%, calc(min(460px, 50dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; }
+        .tvis-stage { position:relative; display:flex; align-items:center; justify-content:center; border-radius:16px; overflow:hidden; background:#0c0f16; border:1px solid var(--giq-surf-2); }
+        .tvis-stage-inner { position:relative; width:min(100%, calc(min(460px, 50dvh) * 1.3333)); max-width:100%; aspect-ratio:4 / 3; flex-shrink:0; transform-origin:50% 50%; transition:transform 0.24s ease; }
+        .tvis-mode-boxed .tvis-stage-inner, .tvis-mode-stacked .tvis-stage-inner { transform:scale(1.24) translate(0%, -4.5%); }
         .tvis-mode-stacked .tvis-stage-inner { width:min(100%, calc(min(300px, 34dvh) * 1.3333)); }
-        .tvis-mode-onhw .tvis-stage-inner { width:min(100%, calc(min(400px, 46dvh) * 1.3333)); }
+        .tvis-mode-onhw .tvis-stage-inner { width:min(100%, calc(min(400px, 46dvh) * 1.3333)); transform:none; }
+        .tvis-vignette { position:absolute; inset:0; pointer-events:none; z-index:3; background:radial-gradient(ellipse at center, transparent 60%, #0c0f16 100%); }
+        .tvis-mode-onhw .tvis-vignette { display:none; }
+        .card.tvis-multi .tvis-strip { min-height:var(--giq-multi-strip-h, 46px); align-items:center; align-content:center; padding:5px 10px; font-size:11px; gap:3px 10px; }
+        .card.tvis-multi:not(.tvis-kiosk) .tvis-stage { height:var(--giq-multi-stage-h, min(280px, 30dvh)); max-height:var(--giq-multi-stage-h, min(280px, 30dvh)); }
+        .card.tvis-multi:not(.tvis-kiosk) .tvis-stage-inner { height:100%; max-height:100%; width:auto; max-width:100%; aspect-ratio:4 / 3; }
+        .card.tvis-kiosk.tvis-multi .tvis-stage { aspect-ratio:4 / 3; width:100%; height:auto; max-height:none; }
+        .card.tvis-kiosk.tvis-multi .tvis-stage-inner { width:100%; max-width:100%; }
         .tvis-img-layer { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; transition:opacity .25s ease; pointer-events:none; }
         .tvis-img-layer.off { opacity:0; }
         .tvis-svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
@@ -2784,14 +2793,14 @@ export function registerThermalCard(shared) {
 
     _ensureShell(forceShell = false) {
       const title = this._config.title || 'GridIQ Thermal';
-      const wantKey = `${title}|${this._kioskMode ? 1 : 0}`;
+      const wantKey = `${title}|${this._kioskMode ? 1 : 0}|${this._kioskMulti ? 1 : 0}`;
       if (forceShell || this._shellKey !== wantKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = wantKey;
         this.shadowRoot.innerHTML = `
           <style>${this._sharedStyles()}${this._thermalStyles()}</style>
-          <div class="card${this._kioskMode ? ' tvis-kiosk' : ''}">
+          <div class="card${this._kioskMode ? ' tvis-kiosk' : ''}${this._kioskMulti ? ' tvis-multi' : ''}">
             <div class="header">
-              <div class="brand"><div class="brand-badge brand-badge-thermal">IQ</div><span>${this._escHtml(title)}</span></div>
+              <div class="brand"><div class="brand-badge brand-badge-thermal">HP</div><span>${this._escHtml(title)}</span></div>
               <div class="tabs">
                 <button class="tab-btn" data-thermal-sub="overview">Overview</button>
                 <button class="tab-btn" data-thermal-sub="prediction">Prediction</button>

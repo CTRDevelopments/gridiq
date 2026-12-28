@@ -574,7 +574,7 @@ class GridIQDashboardStrategy extends HTMLElement {
       viewsById.overview = {
         title: 'Overview',
         path: 'overview',
-        icon: 'gridiq:bolt',
+        icon: 'gridiq:energy',
         panel: true,
         cards: [
           {
@@ -655,7 +655,7 @@ class GridIQDashboardStrategy extends HTMLElement {
       viewsById.all = {
         title: 'All-in-One',
         path: 'all',
-        icon: 'mdi:view-column-outline',
+        icon: 'gridiq:all',
         panel: true,
         cards: [
           {
@@ -671,7 +671,7 @@ class GridIQDashboardStrategy extends HTMLElement {
       viewsById.kiosk = {
         title: 'Wall Tablet',
         path: 'kiosk',
-        icon: 'mdi:tablet-dashboard',
+        icon: 'gridiq:kiosk',
         panel: true,
         cards: [
           {
@@ -716,7 +716,7 @@ class GridIQDashboardStrategy extends HTMLElement {
         viewsById.glance = {
           title: 'At a Glance',
           path: 'glance',
-          icon: 'mdi:view-dashboard-outline',
+          icon: 'gridiq:glance',
           type: 'sections',
           max_columns: Math.min(3, sections.length),
           sections,
@@ -762,7 +762,7 @@ class GridIQEnergySectionStrategy extends HTMLElement {
     const incControls = cfg.include_controls !== false;
     const meta = await _fetchGridIQMeta(hass);
     const features = _inferFeatures(meta, hass);
-    const cards = [{ type: 'heading', heading: title, icon: 'gridiq:bolt' }];
+    const cards = [{ type: 'heading', heading: title, icon: 'gridiq:energy' }];
 
     const addIf = (key, name, extra = {}) => {
       const eid = _resolveEntity(key, meta, hass);
