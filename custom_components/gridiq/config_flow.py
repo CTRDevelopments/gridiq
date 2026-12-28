@@ -2746,7 +2746,7 @@ def _ev_extra_schema(slot_num: int, hass: HomeAssistant | None = None) -> vol.Sc
     return vol.Schema(
         {
             vol.Optional(CONF_VEHICLE_ADAPTER, default=VEHICLE_ADAPTER_GENERIC): selector.SelectSelector(
-                selector.SelectSelectorConfig(options=get_vehicle_select_options(hass), mode=selector.SelectSelectorMode.DROPDOWN)
+                selector.SelectSelectorConfig(options=get_vehicle_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
             ),
             vol.Optional(CONF_VEHICLE_NAME, default=f"Vehicle {slot_num}"): selector.TextSelector(),
             vol.Optional(CONF_VEHICLE_CONTROL, default=EV_CONTROL_GRIDIQ): selector.SelectSelector(
@@ -3536,6 +3536,33 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 return await self.async_step_ev_extra()
             return self._create_gridiq_entry()
 
+        if self._ev_detected_count == 0:
+            default_charger = str(
+                self._data.get(CONF_EV_CHARGER_BACKEND)
+                or detect_default_charger_adapter_id(self.hass)
+            )
+            self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
+            charger_found = discover_charger_entities(self.hass, default_charger)
+            veh_found = discover_ev_vehicles(self.hass)
+            merged_found = {**charger_found, **veh_found}
+            self._ev_detected_count = len(merged_found)
+            for k, v in merged_found.items():
+                if not self._data.get(k):
+                    self._data[k] = v
+
+        ev_hint = (
+            f"Auto-detected {self._ev_detected_count} EV charger & vehicle entities. "
+            "Confirm your charger wiring position (AC-Out vs AC-In) and connected vehicle profiles below."
+            if self._ev_detected_count > 0
+            else "Select your EV charger, wiring position, and connected vehicle make(s) below."
+        )
+
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(self._data, is_options=False, hass=self.hass),
+            description_placeholders={"ev_hint": ev_hint},
+        )
+
     async def async_step_ev_extra(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -3572,33 +3599,6 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="ev_extra",
             data_schema=_ev_extra_schema(slot_num, hass=self.hass),
             description_placeholders={"slot_num": str(slot_num)},
-        )
-
-        if self._ev_detected_count == 0:
-            default_charger = str(
-                self._data.get(CONF_EV_CHARGER_BACKEND)
-                or detect_default_charger_adapter_id(self.hass)
-            )
-            self._data.setdefault(CONF_EV_CHARGER_BACKEND, default_charger)
-            charger_found = discover_charger_entities(self.hass, default_charger)
-            veh_found = discover_ev_vehicles(self.hass)
-            merged_found = {**charger_found, **veh_found}
-            self._ev_detected_count = len(merged_found)
-            for k, v in merged_found.items():
-                if not self._data.get(k):
-                    self._data[k] = v
-
-        ev_hint = (
-            f"Auto-detected {self._ev_detected_count} EV charger & vehicle entities. "
-            "Confirm your charger wiring position (AC-Out vs AC-In) and connected vehicle profiles below."
-            if self._ev_detected_count > 0
-            else "Select your EV charger, wiring position, and connected vehicle make(s) below."
-        )
-
-        return self.async_show_form(
-            step_id="ev",
-            data_schema=_ev_schema(self._data, is_options=False, hass=self.hass),
-            description_placeholders={"ev_hint": ev_hint},
         )
 
     def _create_gridiq_entry(self) -> FlowResult:
@@ -4302,6 +4302,11 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 return await self.async_step_ev_extra()
             return await self.async_step_section_saved()
 
+        return self.async_show_form(
+            step_id="ev",
+            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
+        )
+
     async def async_step_ev_extra(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -4339,11 +4344,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="ev_extra",
             data_schema=_ev_extra_schema(slot_num, hass=self.hass),
             description_placeholders={"slot_num": str(slot_num)},
-        )
-
-        return self.async_show_form(
-            step_id="ev",
-            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
         )
 
     async def async_step_smart_loads(

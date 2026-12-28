@@ -18315,3 +18315,94 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "pytest-302%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
+
+
+# =============================================================================
+# BETA.67 CONFIG FLOW HOTFIX: ASYNC_STEP_EV FORM RETURN IN CONFIGFLOW & OPTIONSFLOW
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta67_config_flow_and_options_ev_step_returns_form_and_no_unreachable_steps(
+    fake_hass: Any,
+) -> None:
+    """Ensure ConfigFlow and OptionsFlow async_step_ev return the EV form (never None), including tariffs->ev with notifications enabled and empty targets, plus thermal->ev and ev_extra."""
+    import ast as _ast
+    from custom_components.gridiq.config_flow import (
+        GridIQConfigFlow,
+        GridIQOptionsFlowHandler,
+    )
+    from custom_components.gridiq.const import (
+        CONF_ACTIVE_TARIFF_PAIRING,
+        CONF_ENABLE_EV,
+        CONF_ENABLE_FLEX_NOTIFICATIONS,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_FLEX_NOTIFY_TARGETS,
+        CONF_MARKET_REGION,
+        CONF_TARIFF_REGION,
+        MARKET_REGION_UK,
+    )
+
+    # 1. Static check: every async_step_* method ends with return and has no dead code after top-level return
+    cf_path = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "config_flow.py"
+    cf_tree = _ast.parse(cf_path.read_text(encoding="utf-8"))
+    for node in cf_tree.body:
+        if isinstance(node, _ast.ClassDef):
+            for method in node.body:
+                if isinstance(method, (_ast.AsyncFunctionDef, _ast.FunctionDef)) and method.name.startswith("async_step_"):
+                    assert isinstance(method.body[-1], _ast.Return), f"{node.name}.{method.name} missing trailing return"
+                    assert not any(isinstance(st, _ast.Return) for st in method.body[:-1]), (
+                        f"{node.name}.{method.name} has unreachable code after return"
+                    )
+
+    # 2. ConfigFlow: Inverter + Solar + EV (no HP), notifications ON with empty targets -> advances to EV form
+    flow = GridIQConfigFlow()
+    flow.hass = fake_hass
+    flow.async_show_form = lambda **kw: {"type": "form", **kw}
+    flow.async_create_entry = lambda **kw: {"type": "create_entry", **kw}
+    flow._data = {
+        CONF_ENABLE_INVERTER_BATTERY: True,
+        CONF_ENABLE_SOLAR_PV: True,
+        CONF_ENABLE_HEAT_PUMP: False,
+        CONF_ENABLE_EV: True,
+        CONF_MARKET_REGION: MARKET_REGION_UK,
+        CONF_TARIFF_REGION: "C",
+        CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+        CONF_ENABLE_FLEX_NOTIFICATIONS: True,
+    }
+    res_ev = await flow.async_step_tariffs(
+        {
+            CONF_MARKET_REGION: MARKET_REGION_UK,
+            CONF_TARIFF_REGION: "C",
+            CONF_ACTIVE_TARIFF_PAIRING: "edf_goelectric__export_12m",
+            CONF_ENABLE_FLEX_NOTIFICATIONS: True,
+            CONF_FLEX_NOTIFY_TARGETS: [],
+        }
+    )
+    assert isinstance(res_ev, dict) and res_ev["type"] == "form" and res_ev["step_id"] == "ev"
+    assert "ev_hint" in res_ev["description_placeholders"]
+
+    # 3. ConfigFlow: Thermal -> EV handoff when both HP and EV are enabled
+    flow_both = GridIQConfigFlow()
+    flow_both.hass = fake_hass
+    flow_both.async_show_form = lambda **kw: {"type": "form", **kw}
+    flow_both.async_create_entry = lambda **kw: {"type": "create_entry", **kw}
+    flow_both._data = {CONF_ENABLE_HEAT_PUMP: True, CONF_ENABLE_EV: True}
+    res_th_ev = await flow_both.async_step_thermal({"heatpump_backend": "generic_ha"})
+    assert isinstance(res_th_ev, dict) and res_th_ev["type"] == "form" and res_th_ev["step_id"] == "ev"
+
+    # 4. ConfigFlow: ev_extra form still works cleanly
+    res_extra = await flow.async_step_ev_extra(None)
+    assert isinstance(res_extra, dict) and res_extra["type"] == "form" and res_extra["step_id"] == "ev_extra"
+
+    # 5. OptionsFlow: async_step_ev(None) & async_step_ev_extra(None) return their forms cleanly
+    opt = GridIQOptionsFlowHandler()
+    opt.hass = fake_hass
+    opt.config_entry = ConfigEntry(entry_id="opt_ev_test", data=dict(flow._data), options={})
+    opt.async_show_form = lambda **kw: {"type": "form", **kw}
+    res_opt_ev = await opt.async_step_ev(None)
+    assert isinstance(res_opt_ev, dict) and res_opt_ev["type"] == "form" and res_opt_ev["step_id"] == "ev"
+    res_opt_extra = await opt.async_step_ev_extra(None)
+    assert isinstance(res_opt_extra, dict) and res_opt_extra["type"] == "form" and res_opt_extra["step_id"] == "ev_extra"
