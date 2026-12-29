@@ -152,7 +152,28 @@ export function registerCompactCard(shared) {
       this._wsLoaded = false;
       this._wsRetries = 0;
       this._lastWatchedSig = '';
-      this._render(true);
+      if (this._hass) this._render(true);
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      if (!this._wsLoaded && !this._wsLoading) {
+        this._fetchIntegrationConfig();
+      }
+      this._fetchAdapterEvents(false, null, 'dispatcher_sensor');
+      if (this._isSliding || this._isPointerDown || this._isEditingInput()) {
+        this._pendingHassRender = true;
+        return;
+      }
+      const wc = this._getWatchConfig();
+      const acSig = this._getAdapterHealthSig('dispatcher_sensor');
+      const watchKeys = [...(wc.structuralKeys || []), ...(wc.fastKeys || [])];
+      const sig = `${wc.extra || ''}|ac:${acSig}|${this._computeWatchedSignature(watchKeys, wc.rawIds || [])}`;
+      if (sig === this._lastWatchedSig && this.shadowRoot && this.shadowRoot.querySelector('.gc-wrap')) {
+        return;
+      }
+      this._lastWatchedSig = sig;
+      this._render();
     }
 
     disconnectedCallback() {

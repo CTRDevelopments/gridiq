@@ -307,6 +307,18 @@ def read_ebus_controller_settings(hass: Any) -> dict[str, float]:
             out["offpeak_target_c"] = round(val, 1)
         elif "hwctempdesired" in compact and 35.0 <= val <= 70.0:
             out["dhw_setpoint_c"] = round(val, 1)
+        elif (
+            ("z1coolingtemp" in compact or "z1cooltempdesired" in compact or "hc1coolingtemp" in compact)
+            and "timer" not in compact
+            and "opmode" not in compact
+            and "manual" not in compact
+            and 15.0 <= val <= 30.0
+        ):
+            out["cooling_target_c"] = round(val, 1)
+        elif "hc1minflowtempdesired" in compact and 7.0 <= val <= 25.0:
+            out["min_flow_temp_c"] = round(val, 1)
+        elif "yieldcoolday" in compact and 0.0 <= val <= 200.0:
+            out["yield_cool_day_kwh"] = round(val, 2)
     if "room_target_c" not in out and day_fallback is not None:
         out["room_target_c"] = day_fallback
     return out
@@ -353,6 +365,53 @@ async def _async_maybe_poll_ebusd_night_temp(
             "mqtt",
             "publish",
             {"topic": f"{prefix}/{circuit}/Z1NightTemp/get", "payload": ""},
+            blocking=False,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+
+async def _async_maybe_poll_ebusd_cooling_temp(
+    coordinator: GridIQCoordinator, ebus_settings: dict[str, float], now: datetime.datetime
+) -> None:
+    """If an eBUSd Z1CoolingTemp sensor exists in HA with state unknown, issue one read-only /get per 12h (never /set)."""
+    if "cooling_target_c" in ebus_settings:
+        return
+    hass = coordinator.hass
+    if not hass.services.has_service("mqtt", "publish"):
+        return
+    has_unknown_cool = False
+    circuit: str | None = None
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if not eid.startswith(("sensor.", "number.")) or "ebusd" not in eid:
+            continue
+        compact = re.sub(r"[^a-z0-9]+", "", eid)
+        if "z1coolingtemp" in compact and "timer" not in compact and "opmode" not in compact:
+            raw = str(getattr(st, "state", "") or "").strip().lower()
+            if raw in ("", "unknown", "unavailable", "none"):
+                has_unknown_cool = True
+                m = re.search(r"ebusd_([a-z0-9]+)_", eid)
+                if m:
+                    c = m.group(1)
+                    circuit = "basv" if c.startswith("basv") else c
+                break
+    if not has_unknown_cool or not circuit:
+        return
+
+    rt_key = "_ebusd_cool_temp_poll_meta"
+    meta = getattr(coordinator, rt_key, None)
+    now_ts = now.timestamp()
+    if isinstance(meta, dict) and (now_ts - float(meta.get("ts", 0))) < 43200.0:
+        return
+    setattr(coordinator, rt_key, {"ts": now_ts})
+
+    prefix = str(coordinator.config.get("ebusd_prefix") or "ebusd").strip().strip("/") or "ebusd"
+    try:
+        await hass.services.async_call(
+            "mqtt",
+            "publish",
+            {"topic": f"{prefix}/{circuit}/Z1CoolingTemp/get", "payload": ""},
             blocking=False,
         )
     except Exception:  # noqa: BLE001
@@ -450,9 +509,9 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
                 inst_c = (float(telemetry.controller_flow_target_c) - t_standard) / ((t_standard - float(telemetry.outdoor_temp_c)) * 1.15)
                 curve = round(max(0.10, min(1.20, inst_c)), 2)
                 curve_source = "auto_sync"
-        await _async_maybe_poll_ebusd_night_temp(
-            coordinator, ebus_settings, dt_util.now().replace(tzinfo=None)
-        )
+        now_poll_dt = dt_util.now().replace(tzinfo=None)
+        await _async_maybe_poll_ebusd_night_temp(coordinator, ebus_settings, now_poll_dt)
+        await _async_maybe_poll_ebusd_cooling_temp(coordinator, ebus_settings, now_poll_dt)
         is_shadow_now = caps.is_advisory_only or not bool(controls.get("mpc_master_switch", False))
         if "summer_cutoff_c" in ebus_settings:
             summer_cutoff = float(ebus_settings["summer_cutoff_c"])
@@ -460,6 +519,8 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
             t_standard = max(14.0, float(ebus_settings["room_target_c"]) + _hp_off_c)
         if "offpeak_target_c" in ebus_settings and is_shadow_now:
             t_offpeak = max(14.0, float(ebus_settings["offpeak_target_c"]) + _hp_off_c)
+        if "cooling_target_c" in ebus_settings and is_shadow_now:
+            t_cooling = float(ebus_settings["cooling_target_c"])
 
     cop_trim_samples = int(tl_state_pre.get("cop_trim_samples", 0))
     space_cop_trim = (
@@ -780,6 +841,8 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
         "effective_summer_cutoff_c": round(summer_cutoff, 1),
         "effective_day_target_c": round(t_standard, 1),
         "effective_offpeak_target_c": round(t_offpeak, 1),
+        "effective_cooling_target_c": round(t_cooling, 1),
+        "effective_cooling_flow_c": round(flow_cooling, 1),
         "ebus_controller_settings": ebus_settings,
         "space_cop_trim": round(space_cop_trim, 3),
         "sensor_fidelity": fidelity,

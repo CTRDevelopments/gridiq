@@ -343,6 +343,28 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             or (not has_comp_sensor and (elec_kw >= 0.15 or (flow_rate_l_h is not None and flow_rate_l_h > 100.0)))
         )
 
+        mode, raw_status = infer_operating_mode(hass, config, elec_kw)
+        # Strict defrost detection: reversed ΔT outside legitimate cooling, or cold outdoor air misreported as cooling
+        if (
+            mode != HeatPumpOperatingMode.COOLING
+            and mode != HeatPumpOperatingMode.DEFROST
+            and flow_c is not None
+            and return_c is not None
+            and elec_kw >= 0.20
+            and flow_c < (return_c - 0.5)
+        ):
+            mode = HeatPumpOperatingMode.DEFROST
+            if "defrost" not in raw_status.lower():
+                raw_status = f"{raw_status} (defrost)"
+        elif (
+            mode == HeatPumpOperatingMode.COOLING
+            and outdoor_c is not None
+            and outdoor_c < 12.0
+        ):
+            mode = HeatPumpOperatingMode.DEFROST
+            if "defrost" not in raw_status.lower():
+                raw_status = f"{raw_status} (defrost)"
+
         skipped_zero_yield = bool(
             is_current_yield
             and therm_raw is not None
@@ -352,11 +374,24 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
 
         therm_kw: float | None = None
         thermal_source: str | None = None
-        if therm_raw is not None and not skipped_zero_yield:
+        if mode == HeatPumpOperatingMode.DEFROST:
+            thermal_source = "defrost_excluded"
+        elif therm_raw is not None and not skipped_zero_yield:
             therm_kw = max(0.0, therm_raw)
             thermal_source = "sensor"
         elif (
-            flow_rate_l_h is not None
+            mode == HeatPumpOperatingMode.COOLING
+            and flow_rate_l_h is not None
+            and flow_rate_l_h > 0.0
+            and flow_c is not None
+            and return_c is not None
+            and return_c > flow_c
+        ):
+            therm_kw = max(0.0, (flow_rate_l_h * (return_c - flow_c) * 1.163) / 1000.0)
+            thermal_source = "physics_flow_dt"
+        elif (
+            mode != HeatPumpOperatingMode.COOLING
+            and flow_rate_l_h is not None
             and flow_rate_l_h > 0.0
             and flow_c is not None
             and return_c is not None
@@ -373,7 +408,13 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             if has_comp_sensor
             else (elec_kw >= 0.15)
         )
-        if therm_kw is not None and therm_kw > 0.05 and elec_kw >= 0.05 and cop_gate:
+        if (
+            mode != HeatPumpOperatingMode.DEFROST
+            and therm_kw is not None
+            and therm_kw > 0.05
+            and elec_kw >= 0.05
+            and cop_gate
+        ):
             ratio = therm_kw / elec_kw
             if 0.5 <= ratio <= 10.0:
                 live_cop = round(ratio, 2)
@@ -402,8 +443,6 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             diagnostics["compressor_hours"] = round(ch, 1)
         if cs is not None:
             diagnostics["compressor_starts"] = int(round(cs))
-
-        mode, raw_status = infer_operating_mode(hass, config, elec_kw)
 
         return HeatPumpTelemetry(
             elec_power_kw=round(elec_kw, 3),

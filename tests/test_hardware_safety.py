@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.73"
+    assert manifest["version"] == VERSION == "0.8.0-beta.74"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.73"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.74"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.73"
+    assert report.bundle_version == "0.8.0-beta.74"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.73"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.74"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.73"
+    assert wrapped_report.bundle_version == "0.8.0-beta.74"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.73"
+    assert sample_report.bundle_version == "0.8.0-beta.74"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -17404,8 +17404,8 @@ async def test_beta64_anker_solix_inverter_v1_ev_tesla_wall_connector_and_ui_ali
     gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
     ge_txt = (front_dir / "gridiq-energy-card.js").read_text(encoding="utf-8")
     ev_txt = (front_dir / "gridiq-ev-card.js").read_text(encoding="utf-8")
-    assert "Live COP ${live.liveCop.toFixed(2)}" in gt_txt
-    assert "Live COP ${live.liveCop.toFixed(1)}" in gt_txt
+    assert "Live ${isCoolNow ? 'EER' : 'COP'} ${live.liveCop.toFixed(2)}" in gt_txt
+    assert "Live ${live.opMode === 'cooling' ? 'EER' : 'COP'} ${live.liveCop.toFixed(1)}" in gt_txt
     assert "const todaySpaceSpf = spf.today && spf.today.space_spf;" in gt_txt
     assert "Unit Reported: Space" in gt_txt
     assert ".tvis-subbar { display:flex; justify-content:space-between; align-items:center; gap:7px; margin:0 0 10px; min-height:30px; flex-wrap:nowrap; }" in gt_txt
@@ -18313,7 +18313,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-317%20passing" in rm_txt
+    assert "pytest-321%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18468,7 +18468,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-317%20passing" in rm_txt
+    assert "pytest-321%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18518,7 +18518,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-317%20passing" in rm_txt
+    assert "pytest-321%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18568,7 +18568,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-317%20passing" in rm_txt
+    assert "pytest-321%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18626,7 +18626,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-317%20passing" in rm_txt
+    assert "pytest-321%20passing" in rm_txt
 
 
 # =============================================================================
@@ -19222,6 +19222,206 @@ def test_beta73_compact_card_frontend_sign_fix_and_strategy() -> None:
 
 
 def test_beta73_docs_images_and_badge_match() -> None:
+    """Confirm all 44 dev docs images remain linked and README pytest badge equals actual test count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.74: VAILLANT COOLING EBUS SYNC, DEFROST EXCLUSION, SEPARATE EER & COMPACT CARD FIX
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta74_ebusd_cooling_settings_and_readonly_poll(fake_hass: Any) -> None:
+    """read_ebus_controller_settings ingests Z1CoolingTemp, Hc1MinFlowTempDesired, and YieldCoolDay read-only."""
+    from custom_components.gridiq.engines.thermal_engine import (
+        _async_maybe_poll_ebusd_cooling_temp,
+        read_ebus_controller_settings,
+    )
+    import datetime as _dt
+
+    fake_hass.states.set("sensor.heating_ebusd_basv_z1coolingtemp", "23")
+    fake_hass.states.set("sensor.heating_ebusd_basv_z2coolingtemp", "24")
+    fake_hass.states.set("sensor.heating_ebusd_basv_z3coolingtemp", "24")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hc1minflowtempdesired", "15")
+    fake_hass.states.set("sensor.heating_ebusd_hmux0_yieldcoolday", "0.0")
+    fake_hass.states.set("sensor.heating_ebusd_basv_hc1heatcurve", "0.4")
+
+    eb = read_ebus_controller_settings(fake_hass)
+    assert eb["cooling_target_c"] == 23.0
+    assert eb["min_flow_temp_c"] == 15.0
+    assert eb["yield_cool_day_kwh"] == 0.0
+    assert eb["heating_curve"] == 0.4
+
+    fake_hass.states.set("sensor.heating_ebusd_basv_z1coolingtemp", "unknown")
+    if hasattr(fake_hass.services, "async_register"):
+        fake_hass.services.async_register("mqtt", "publish", lambda *_a, **_kw: None)
+    coord = _make_coordinator(fake_hass, {"ebusd_prefix": "ebusd"})
+    eb_unk = read_ebus_controller_settings(fake_hass)
+    assert "cooling_target_c" not in eb_unk
+    await _async_maybe_poll_ebusd_cooling_temp(coord, eb_unk, _dt.datetime(2026, 12, 29, 10, 0, 0))
+    mqtt_calls = [c[2] for c in fake_hass.services.calls if c[0] == "mqtt" and c[1] == "publish"]
+    assert any(c["topic"].endswith("/basv/Z1CoolingTemp/get") for c in mqtt_calls)
+    assert not any("/set" in c["topic"] for c in mqtt_calls)
+
+
+def test_beta74_defrost_excluded_from_both_heating_and_cooling_and_separate_eer(fake_hass: Any) -> None:
+    """Defrost never pollutes heating SPF or cooling EER; cooling tracks separate EER with return-flow ΔT."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
+    from custom_components.gridiq.const import (
+        CONF_HEAT_PUMP_POWER,
+        CONF_HP_FLOW_RATE,
+        CONF_HP_FLOW_TEMP,
+        CONF_HP_OPERATING_STATE,
+        CONF_HP_RETURN_TEMP,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_learner import (
+        compute_spf_summary,
+        update_passive_thermal_learner,
+        validate_energy_balance,
+    )
+
+    profile = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+
+    ok_hd, r_hd, _, _ = validate_energy_balance(
+        elec_kw=1.5, thermal_kw=None, flow_temp_c=20.0, return_temp_c=26.0,
+        operating_mode=HeatPumpOperatingMode.HEATING, profile=profile, outdoor_temp_c=1.0,
+    )
+    assert not ok_hd and "defrost" in r_hd
+
+    ok_cd, r_cd, _, _ = validate_energy_balance(
+        elec_kw=1.4, thermal_kw=3.0, flow_temp_c=16.0, return_temp_c=20.0,
+        operating_mode=HeatPumpOperatingMode.COOLING, profile=profile, outdoor_temp_c=3.0,
+    )
+    assert not ok_cd and "defrost" in r_cd
+
+    ok_c, r_c, th_c, eer_c = validate_energy_balance(
+        elec_kw=1.0, thermal_kw=None, flow_temp_c=16.0, return_temp_c=20.0,
+        operating_mode=HeatPumpOperatingMode.COOLING, profile=profile, outdoor_temp_c=28.0,
+    )
+    assert ok_c and r_c == "estimated_en14511_eer" and th_c > 0 and eer_c is not None
+
+    ok_sd, r_sd, _, _ = validate_energy_balance(
+        elec_kw=1.0, thermal_kw=3.5, flow_temp_c=14.0, return_temp_c=19.0,
+        operating_mode=HeatPumpOperatingMode.COOLING, profile=profile, outdoor_temp_c=28.0,
+        prev_flow_temp_c=21.0,
+    )
+    assert not ok_sd and "defrost" in r_sd
+
+    ok_inv, r_inv, _, _ = validate_energy_balance(
+        elec_kw=1.0, thermal_kw=3.0, flow_temp_c=24.0, return_temp_c=20.0,
+        operating_mode=HeatPumpOperatingMode.COOLING, profile=profile, outdoor_temp_c=28.0,
+    )
+    assert not ok_inv and "cooling" in r_inv
+
+    adapter = VaillantEBUSDHeatPumpAdapter()
+    cfg = {
+        CONF_HEAT_PUMP_POWER: "sensor.hp_elec",
+        CONF_HP_FLOW_TEMP: "sensor.hp_flow",
+        CONF_HP_RETURN_TEMP: "sensor.hp_ret",
+        CONF_HP_FLOW_RATE: "sensor.hp_rate",
+        CONF_HP_OPERATING_STATE: "sensor.hp_state",
+        CONF_OUTDOOR_TEMP: "sensor.hp_oat",
+        CONF_INDOOR_TEMP: "sensor.hp_in",
+    }
+    fake_hass.states.set("sensor.hp_elec", "1.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.hp_flow", "16.0")
+    fake_hass.states.set("sensor.hp_ret", "20.0")
+    fake_hass.states.set("sensor.hp_rate", "860", {"unit_of_measurement": "l/h"})
+    fake_hass.states.set("sensor.hp_state", "cooling")
+    fake_hass.states.set("sensor.hp_oat", "28.0")
+    fake_hass.states.set("sensor.hp_in", "24.0")
+    tel_cool = adapter.read_telemetry(fake_hass, cfg)
+    assert tel_cool.operating_mode == HeatPumpOperatingMode.COOLING
+    assert tel_cool.thermal_output_kw is not None and abs(tel_cool.thermal_output_kw - 4.0) < 0.05
+    assert tel_cool.live_cop is not None and abs(tel_cool.live_cop - 4.0) < 0.1
+
+    fake_hass.states.set("sensor.hp_oat", "2.0")
+    tel_def = adapter.read_telemetry(fake_hass, cfg)
+    assert tel_def.operating_mode == HeatPumpOperatingMode.DEFROST
+    assert tel_def.thermal_output_kw is None and tel_def.live_cop is None
+
+    coord = _make_coordinator(fake_hass, cfg)
+    t0 = _dt.datetime(2026, 7, 15, 13, 0, 0)
+    t1 = _dt.datetime(2026, 7, 15, 13, 30, 0)
+    t2 = _dt.datetime(2026, 7, 15, 14, 0, 0)
+    update_passive_thermal_learner(
+        coord,
+        HeatPumpTelemetry(elec_power_kw=1.0, thermal_output_kw=4.0, flow_temp_c=16.0, return_temp_c=20.0, indoor_temp_c=24.0, outdoor_temp_c=29.0, operating_mode=HeatPumpOperatingMode.COOLING),
+        profile, now=t0,
+    )
+    update_passive_thermal_learner(
+        coord,
+        HeatPumpTelemetry(elec_power_kw=1.0, thermal_output_kw=4.0, flow_temp_c=16.0, return_temp_c=20.0, indoor_temp_c=23.8, outdoor_temp_c=29.5, operating_mode=HeatPumpOperatingMode.COOLING),
+        profile, now=t1,
+    )
+    spf_cool_only = compute_spf_summary(coord, now=t1)
+    assert spf_cool_only["today"]["cooling_eer"] == 4.0
+    assert spf_cool_only["today"]["spf"] is None
+    assert spf_cool_only["today"]["space_spf"] is None
+
+    update_passive_thermal_learner(
+        coord,
+        HeatPumpTelemetry(elec_power_kw=1.5, thermal_output_kw=None, flow_temp_c=18.0, return_temp_c=25.0, indoor_temp_c=23.5, outdoor_temp_c=2.0, operating_mode=HeatPumpOperatingMode.DEFROST),
+        profile, now=t2,
+    )
+    spf_after_def = compute_spf_summary(coord, now=t2)
+    assert spf_after_def["today"]["cooling_eer"] == 4.0
+    assert spf_after_def["today"]["spf"] is None
+
+
+def test_beta74_compact_card_hass_setter_and_thermal_cooling_ui() -> None:
+    """Verify gridiq-compact-card defines set hass(hass) and thermal card uses cyan->peach cooling, Live EER, Cooling Room Target/Flow & days_7 fix."""
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+
+    gc_txt = (front_dir / "gridiq-compact-card.js").read_text(encoding="utf-8")
+    class_idx = gc_txt.index("class GridIQCompactCard extends GridIQBaseElement")
+    compact_body = gc_txt[class_idx:]
+    assert "set hass(hass)" in compact_body
+    assert "this._fetchIntegrationConfig();" in compact_body
+    assert "this._fetchAdapterEvents(false, null, 'dispatcher_sensor');" in compact_body
+
+    gt_txt = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "const flowColor = isCooling ? '#38bdf8' : '#fb923c';" in gt_txt
+    assert "const retColor = isCooling ? '#f5a97f' : '#38bdf8';" in gt_txt
+    assert "Cooling Room Target (Model)" in gt_txt
+    assert "Cooling Flow Temp (Model)" in gt_txt
+    assert 'data-slider="target_flow_cooling"' in gt_txt
+    assert "ebusCfg.cooling_target_c" in gt_txt
+    assert "spf.days_7 && spf.days_7.spf" in gt_txt
+    assert "spf.last_7d" not in gt_txt
+    assert "COOLING EER (TODAY / 7D / SEASONAL)" in gt_txt
+    assert "Live ${isCoolNow ? 'EER' : 'COP'}" in gt_txt
+
+    num_txt = (root_dir / "custom_components" / "gridiq" / "number.py").read_text(encoding="utf-8")
+    assert 'key="target_flow_cooling"' in num_txt
+    assert 'name="Cooling Room Target Temperature"' in num_txt
+
+    init_txt = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    assert '"target_flow_cooling": "target_flow_cooling"' in init_txt
+
+
+def test_beta74_docs_images_and_badge_match() -> None:
     """Confirm all 44 dev docs images remain linked and README pytest badge equals actual test count."""
     import re
     root_dir = Path(__file__).resolve().parents[1]

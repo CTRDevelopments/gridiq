@@ -41,7 +41,7 @@ from ..const import (
     THERMAL_COP_MIN_VALID,
     THERMAL_MIN_DELTA_T_C,
 )
-from .heatpump_profiles import HeatPumpProfile, get_heatpump_profile, get_profile_cop
+from .heatpump_profiles import HeatPumpProfile, get_heatpump_profile, get_profile_cop, get_profile_eer
 from .helpers import extract_solcast_matrix, parse_local_naive
 
 if TYPE_CHECKING:
@@ -129,7 +129,18 @@ def validate_energy_balance(
         return False, "negative_elec_power", 0.0, None
     if operating_mode == HeatPumpOperatingMode.DEFROST:
         return False, "defrost_active", 0.0, None
-    if (
+    is_cooling = operating_mode == HeatPumpOperatingMode.COOLING
+    if is_cooling:
+        if outdoor_temp_c is not None and outdoor_temp_c < 12.0:
+            return False, "cold_outdoor_defrost_guard", 0.0, None
+        if (
+            flow_temp_c is not None
+            and return_temp_c is not None
+            and elec_kw >= 0.20
+            and flow_temp_c > (return_temp_c + 0.5)
+        ):
+            return False, "flow_above_return_cooling", 0.0, None
+    elif (
         flow_temp_c is not None
         and return_temp_c is not None
         and elec_kw >= 0.20
@@ -150,10 +161,23 @@ def validate_energy_balance(
     if thermal_kw is not None and thermal_kw > 0.0:
         cop = thermal_kw / max(0.05, elec_kw)
         if cop < THERMAL_COP_MIN_VALID or cop > THERMAL_COP_MAX_VALID:
-            return False, f"implausible_cop_{cop:.2f}", 0.0, None
+            return False, f"implausible_{'eer' if is_cooling else 'cop'}_{cop:.2f}", 0.0, None
         if thermal_kw > max(5.0, float(profile.max_output_kw) * 1.45):
             return False, "thermal_exceeds_rated_max", 0.0, None
-        return True, "measured_heat_meter", round(float(thermal_kw), 3), round(float(cop), 2)
+        return (
+            True,
+            "measured_cooling_meter" if is_cooling else "measured_heat_meter",
+            round(float(thermal_kw), 3),
+            round(float(cop), 2),
+        )
+
+    if is_cooling:
+        eff_flow = float(flow_temp_c) if flow_temp_c is not None else 15.0
+        model_eer = float(get_profile_eer(profile, outdoor_temp_c, eff_flow))
+        if model_eer < THERMAL_COP_MIN_VALID or model_eer > THERMAL_COP_MAX_VALID:
+            return False, "invalid_model_eer", 0.0, None
+        est_cool = elec_kw * model_eer
+        return True, "estimated_en14511_eer", round(est_cool, 3), round(model_eer, 2)
 
     eff_flow = float(flow_temp_c) if flow_temp_c is not None else 35.0
     model_cop = float(get_profile_cop(profile, outdoor_temp_c, eff_flow))
@@ -202,7 +226,7 @@ def compute_spf_summary(
     daily: dict[str, Any] = tl.get("spf_daily") or {}
 
     def _agg(max_days: int | None) -> dict[str, Any]:
-        e_tot = t_tot = e_sp = t_sp = e_dhw = t_dhw = 0.0
+        e_tot = t_tot = e_sp = t_sp = e_dhw = t_dhw = e_cool = t_cool = 0.0
         v_cnt = r_cnt = 0
         for d_str, row in daily.items():
             if not isinstance(row, dict):
@@ -220,12 +244,17 @@ def compute_spf_summary(
             t_sp += float(row.get("space_therm_kwh") or 0.0)
             e_dhw += float(row.get("dhw_elec_kwh") or 0.0)
             t_dhw += float(row.get("dhw_therm_kwh") or 0.0)
+            e_cool += float(row.get("cool_elec_kwh") or 0.0)
+            t_cool += float(row.get("cool_therm_kwh") or 0.0)
             v_cnt += int(row.get("valid_samples") or 0)
             r_cnt += int(row.get("rejected_samples") or 0)
         return {
             "spf": round(t_tot / e_tot, 2) if e_tot >= 0.05 else None,
             "space_spf": round(t_sp / e_sp, 2) if e_sp >= 0.05 else None,
             "dhw_spf": round(t_dhw / e_dhw, 2) if e_dhw >= 0.05 else None,
+            "cooling_eer": round(t_cool / e_cool, 2) if e_cool >= 0.05 else None,
+            "cool_elec_kwh": round(e_cool, 2),
+            "cool_therm_kwh": round(t_cool, 2),
             "elec_kwh": round(e_tot, 2),
             "therm_kwh": round(t_tot, 2),
             "valid_samples": v_cnt,
@@ -520,6 +549,8 @@ def update_passive_thermal_learner(
             "space_therm_kwh": 0.0,
             "dhw_elec_kwh": 0.0,
             "dhw_therm_kwh": 0.0,
+            "cool_elec_kwh": 0.0,
+            "cool_therm_kwh": 0.0,
             "valid_samples": 0,
             "rejected_samples": 0,
         },
@@ -528,15 +559,21 @@ def update_passive_thermal_learner(
         if is_valid and eff_therm_kw > 0.0:
             de = elec_kw * dt_hrs
             dth = eff_therm_kw * dt_hrs
-            d_row["elec_kwh"] = round(float(d_row.get("elec_kwh", 0.0)) + de, 4)
-            d_row["therm_kwh"] = round(float(d_row.get("therm_kwh", 0.0)) + dth, 4)
-            if telemetry.operating_mode == HeatPumpOperatingMode.DHW:
-                d_row["dhw_elec_kwh"] = round(float(d_row.get("dhw_elec_kwh", 0.0)) + de, 4)
-                d_row["dhw_therm_kwh"] = round(float(d_row.get("dhw_therm_kwh", 0.0)) + dth, 4)
-            else:
-                d_row["space_elec_kwh"] = round(float(d_row.get("space_elec_kwh", 0.0)) + de, 4)
-                d_row["space_therm_kwh"] = round(float(d_row.get("space_therm_kwh", 0.0)) + dth, 4)
-            d_row["valid_samples"] = int(d_row.get("valid_samples", 0)) + 1
+            if telemetry.operating_mode == HeatPumpOperatingMode.COOLING:
+                # Keep cooling EER completely separate from heating/DHW SPF
+                d_row["cool_elec_kwh"] = round(float(d_row.get("cool_elec_kwh", 0.0)) + de, 4)
+                d_row["cool_therm_kwh"] = round(float(d_row.get("cool_therm_kwh", 0.0)) + dth, 4)
+                d_row["valid_samples"] = int(d_row.get("valid_samples", 0)) + 1
+            elif telemetry.operating_mode != HeatPumpOperatingMode.DEFROST:
+                d_row["elec_kwh"] = round(float(d_row.get("elec_kwh", 0.0)) + de, 4)
+                d_row["therm_kwh"] = round(float(d_row.get("therm_kwh", 0.0)) + dth, 4)
+                if telemetry.operating_mode == HeatPumpOperatingMode.DHW:
+                    d_row["dhw_elec_kwh"] = round(float(d_row.get("dhw_elec_kwh", 0.0)) + de, 4)
+                    d_row["dhw_therm_kwh"] = round(float(d_row.get("dhw_therm_kwh", 0.0)) + dth, 4)
+                else:
+                    d_row["space_elec_kwh"] = round(float(d_row.get("space_elec_kwh", 0.0)) + de, 4)
+                    d_row["space_therm_kwh"] = round(float(d_row.get("space_therm_kwh", 0.0)) + dth, 4)
+                d_row["valid_samples"] = int(d_row.get("valid_samples", 0)) + 1
         elif not is_valid:
             d_row["rejected_samples"] = int(d_row.get("rejected_samples", 0)) + 1
 
@@ -558,7 +595,7 @@ def update_passive_thermal_learner(
         telemetry.flow_rate_l_h is not None
         and telemetry.flow_rate_l_h >= 250.0
         and elec_kw >= 0.45
-        and telemetry.operating_mode != HeatPumpOperatingMode.DEFROST
+        and telemetry.operating_mode not in (HeatPumpOperatingMode.DEFROST, HeatPumpOperatingMode.COOLING)
     ):
         prev_fr = tl.get("normal_flow_rate_l_h")
         tl["normal_flow_rate_l_h"] = round(
@@ -572,7 +609,7 @@ def update_passive_thermal_learner(
         telemetry.controller_flow_target_c is not None
         and float(telemetry.controller_flow_target_c) > 18.0
         and t_out is not None
-        and telemetry.operating_mode != HeatPumpOperatingMode.DHW
+        and telemetry.operating_mode not in (HeatPumpOperatingMode.DHW, HeatPumpOperatingMode.COOLING, HeatPumpOperatingMode.DEFROST)
     ):
         h_ref = float(coordinator.controls.get("target_temp_day", 20.5))
         if (h_ref - float(t_out)) >= 4.0 and float(telemetry.controller_flow_target_c) > h_ref + 1.0:
@@ -613,6 +650,13 @@ def update_passive_thermal_learner(
         tl["idle_start_iso"] = None
         tl["cold_start_iso"] = None
         tl["last_status"] = "Paused (DHW / Defrost active)"
+        return get_thermal_learner_payload(coordinator, now=now_dt)
+
+    if telemetry.operating_mode == HeatPumpOperatingMode.COOLING:
+        tl["disturbance_reason"] = "Cooling cycle active"
+        tl["idle_start_iso"] = None
+        tl["cold_start_iso"] = None
+        tl["last_status"] = "Paused (Cooling active — EER tracked separately)"
         return get_thermal_learner_payload(coordinator, now=now_dt)
 
     if prev_t_in is not None and dt_hrs >= 0.05:

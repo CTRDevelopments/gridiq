@@ -371,6 +371,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "target_temp_offpeak": "target_temp_offpeak",
     "target_temp_day": "target_temp_day",
     "target_temp_cooling": "target_temp_cooling",
+    "target_flow_cooling": "target_flow_cooling",
     "hp_heating_curve": "hp_heating_curve",
     "hp_summer_cutoff": "hp_summer_cutoff",
     "hp_max_output": "hp_max_output",

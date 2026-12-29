@@ -285,7 +285,7 @@ export function registerThermalCard(shared) {
 
       const flowTempC = this._readOptionalNum('hp_flow_temp', 'live_flow_temp_c');
       const returnTempC = this._readOptionalNum('hp_return_temp', 'live_return_temp_c');
-      const deltaTC = (flowTempC !== null && returnTempC !== null) ? (flowTempC - returnTempC) : null;
+      const outdoorLiveC = this._readOptionalNum('outdoor_temp', 'live_outdoor_temp_c');
       let flowRateLh = this._readOptionalNum('hp_flow_rate', 'live_flow_rate_l_h');
       if (flowRateLh !== null && this._hasValidEntity('hp_flow_rate')) {
         const frU = String((this._st('hp_flow_rate')?.attributes?.unit_of_measurement) || '').trim().toLowerCase();
@@ -302,51 +302,6 @@ export function registerThermalCard(shared) {
       const flowTargetC = this._readOptionalNum('hp_flow_target_baseline', 'controller_flow_target_c');
       const copHc = this._readOptionalNum('hp_cop_hc', 'seasonal_cop_hc');
       const copHwc = this._readOptionalNum('hp_cop_hwc', 'seasonal_cop_hwc');
-
-      const hasThermalEntity = this._hasValidEntity('hp_thermal_power');
-      const thermEid = String((this._config && this._config.entities && this._config.entities.hp_thermal_power) || '').toLowerCase();
-      const isCurrentYield = thermEid.replace(/[^a-z0-9]/g, '').includes('currentyieldpower');
-      const rawSensorThermKw = hasThermalEntity ? Math.max(0, this._readKw('hp_thermal_power')) : null;
-      const skipZeroYield = Boolean(
-        isCurrentYield && rawSensorThermKw !== null && rawSensorThermKw <= 0.001 &&
-        (elecKw >= 0.15 || (compUtilPct !== null && compUtilPct > 0) || (flowRateLh !== null && flowRateLh > 100))
-      );
-
-      let thermalKw = null;
-      let thermalSource = this._attr('active_target_temp', 'thermal_output_source', null) ??
-        this._attr('predicted_hp', 'thermal_output_source', null);
-      if (rawSensorThermKw !== null && !skipZeroYield) {
-        thermalKw = rawSensorThermKw;
-        thermalSource = 'sensor';
-      } else if (flowRateLh !== null && flowRateLh > 0 && flowTempC !== null && returnTempC !== null && flowTempC > returnTempC) {
-        thermalKw = Math.max(0, (flowRateLh * (flowTempC - returnTempC) * 1.163) / 1000.0);
-        thermalSource = 'physics_flow_dt';
-      } else {
-        const attrThermal =
-          this._attr('active_target_temp', 'live_thermal_kw', null) ??
-          this._attr('predicted_hp', 'live_thermal_kw', null);
-        if (attrThermal !== null && Number.isFinite(Number(attrThermal))) {
-          thermalKw = Math.max(0, Number(attrThermal));
-        }
-      }
-
-      const hasCompSensor = compUtilPct !== null || compSpeedRps !== null;
-      const compActive = hasCompSensor
-        ? ((compUtilPct !== null && compUtilPct > 0) || (compSpeedRps !== null && compSpeedRps > 0))
-        : (elecKw >= 0.15);
-
-      let liveCop = null;
-      if (thermalKw !== null && elecKw >= 0.05 && thermalKw > 0.05 && compActive) {
-        const ratio = thermalKw / elecKw;
-        if (ratio >= 0.5 && ratio <= 10.0) liveCop = ratio;
-      } else {
-        const attrCop =
-          this._attr('active_target_temp', 'live_cop', null) ??
-          this._attr('predicted_hp', 'live_cop', null);
-        if (attrCop !== null && Number.isFinite(Number(attrCop)) && compActive) {
-          liveCop = Number(attrCop);
-        }
-      }
 
       const attrDiag =
         this._attr('active_target_temp', 'vaillant_diagnostics', null) ||
@@ -405,12 +360,79 @@ export function registerThermalCard(shared) {
         return '';
       })();
 
-      const opMode = String(
+      let opMode = String(
         parsedLiveOp ||
         this._attr('active_target_temp', 'operating_mode', '') ||
         this._attr('predicted_hp', 'operating_mode', '') ||
         (elecKw >= 0.12 ? 'heating' : 'standby')
       );
+      if (
+        opMode !== 'cooling' && opMode !== 'defrost' &&
+        flowTempC !== null && returnTempC !== null &&
+        elecKw >= 0.20 && flowTempC < (returnTempC - 0.5)
+      ) {
+        opMode = 'defrost';
+      } else if (opMode === 'cooling' && outdoorLiveC !== null && outdoorLiveC < 12.0) {
+        opMode = 'defrost';
+      }
+
+      const isCoolOp = opMode === 'cooling';
+      const isDefrostOp = opMode === 'defrost';
+      const deltaTC = (flowTempC !== null && returnTempC !== null)
+        ? (isCoolOp ? (returnTempC - flowTempC) : (flowTempC - returnTempC))
+        : null;
+
+      const hasThermalEntity = this._hasValidEntity('hp_thermal_power');
+      const thermEid = String((this._config && this._config.entities && this._config.entities.hp_thermal_power) || '').toLowerCase();
+      const isCurrentYield = thermEid.replace(/[^a-z0-9]/g, '').includes('currentyieldpower');
+      const rawSensorThermKw = hasThermalEntity ? Math.max(0, this._readKw('hp_thermal_power')) : null;
+      const skipZeroYield = Boolean(
+        isCurrentYield && rawSensorThermKw !== null && rawSensorThermKw <= 0.001 &&
+        (elecKw >= 0.15 || (compUtilPct !== null && compUtilPct > 0) || (flowRateLh !== null && flowRateLh > 100))
+      );
+
+      let thermalKw = null;
+      let thermalSource = this._attr('active_target_temp', 'thermal_output_source', null) ??
+        this._attr('predicted_hp', 'thermal_output_source', null);
+      if (isDefrostOp) {
+        thermalSource = 'defrost_excluded';
+      } else if (rawSensorThermKw !== null && !skipZeroYield) {
+        thermalKw = rawSensorThermKw;
+        thermalSource = 'sensor';
+      } else if (isCoolOp && flowRateLh !== null && flowRateLh > 0 && flowTempC !== null && returnTempC !== null && returnTempC > flowTempC) {
+        thermalKw = Math.max(0, (flowRateLh * (returnTempC - flowTempC) * 1.163) / 1000.0);
+        thermalSource = 'physics_flow_dt';
+      } else if (!isCoolOp && flowRateLh !== null && flowRateLh > 0 && flowTempC !== null && returnTempC !== null && flowTempC > returnTempC) {
+        thermalKw = Math.max(0, (flowRateLh * (flowTempC - returnTempC) * 1.163) / 1000.0);
+        thermalSource = 'physics_flow_dt';
+      } else {
+        const attrThermal =
+          this._attr('active_target_temp', 'live_thermal_kw', null) ??
+          this._attr('predicted_hp', 'live_thermal_kw', null);
+        if (attrThermal !== null && Number.isFinite(Number(attrThermal))) {
+          thermalKw = Math.max(0, Number(attrThermal));
+        }
+      }
+
+      const hasCompSensor = compUtilPct !== null || compSpeedRps !== null;
+      const compActive = hasCompSensor
+        ? ((compUtilPct !== null && compUtilPct > 0) || (compSpeedRps !== null && compSpeedRps > 0))
+        : (elecKw >= 0.15);
+
+      let liveCop = null;
+      if (!isDefrostOp) {
+        if (thermalKw !== null && elecKw >= 0.05 && thermalKw > 0.05 && compActive) {
+          const ratio = thermalKw / elecKw;
+          if (ratio >= 0.5 && ratio <= 10.0) liveCop = ratio;
+        } else {
+          const attrCop =
+            this._attr('active_target_temp', 'live_cop', null) ??
+            this._attr('predicted_hp', 'live_cop', null);
+          if (attrCop !== null && Number.isFinite(Number(attrCop)) && compActive) {
+            liveCop = Number(attrCop);
+          }
+        }
+      }
 
       return {
         hasPowerSensor,
@@ -504,7 +526,7 @@ export function registerThermalCard(shared) {
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule',
           'hp_room_mod', 'hp_dhw_schedule', 'dhw_custom_start_hour', 'hp_curve_auto_sync', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
-          'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling',
+          'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling', 'target_flow_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
           'dhw_setpoint', 'dhw_volume',
         ];
@@ -978,7 +1000,7 @@ export function registerThermalCard(shared) {
 
       const fanDur = !isRunning ? '0s' : (live.elecKw > 2.2 ? '0.65s' : (live.elecKw > 1.0 ? '1.15s' : '1.9s'));
       const flowColor = isCooling ? '#38bdf8' : '#fb923c';
-      const retColor = isCooling ? '#0284c7' : '#38bdf8';
+      const retColor = isCooling ? '#f5a97f' : '#38bdf8';
       const ufhGlowColor = !isRunning || isDhwActive ? 'rgba(251,146,60,0)' : (isCooling ? 'rgba(56,189,248,0.20)' : 'rgba(251,146,60,0.22)');
       const cylFrac = hasCylinderSensor ? Math.max(0.05, Math.min(1.0, (dhwCylTemp - 18) / 47)) : 0.62;
       const cylFillH = (84 * cylFrac).toFixed(1);
@@ -986,12 +1008,16 @@ export function registerThermalCard(shared) {
       const cylColor = dhwCylTemp >= (dhwSet - 3) ? '#f97316' : (dhwCylTemp >= 38 ? '#f59e0b' : '#38bdf8');
 
       const hpValTxt = isRunning ? `${live.elecKw.toFixed(2)} kW` : 'Standby';
+      const effLbl = isCooling ? 'EER' : 'COP';
       const heatOutInline = isRunning && live.thermalKw !== null && live.thermalKw > 0.05
-        ? `<span class="tvis-sub-inline" data-tip="${live.thermalSource === 'physics_flow_dt' ? 'Calculated live from Flow Rate × (Flow − Return) × 1.163.' : 'Live measured thermal output power.'}"> · ${live.thermalKw.toFixed(2)} kW out${live.thermalSource === 'physics_flow_dt' ? ' (ΔT)' : ''}</span>`
+        ? `<span class="tvis-sub-inline" data-tip="${live.thermalSource === 'physics_flow_dt' ? (isCooling ? 'Calculated live from Flow Rate × (Return − Flow) × 1.163.' : 'Calculated live from Flow Rate × (Flow − Return) × 1.163.') : (isCooling ? 'Live measured cooling output power.' : 'Live measured thermal output power.')}"> · ${live.thermalKw.toFixed(2)} kW ${isCooling ? 'cool' : 'out'}${live.thermalSource === 'physics_flow_dt' ? ' (ΔT)' : ''}</span>`
         : '';
+      const coolEerSeas = spf.seasonal && spf.seasonal.cooling_eer;
       const copTxt = live.liveCop !== null
-        ? `Live COP ${live.liveCop.toFixed(2)}`
-        : (spfSeasonal ? `Seasonal SPF ${Number(spfSeasonal).toFixed(2)}` : (copA7W35 ? `Rated ${Number(copA7W35).toFixed(1)}` : 'EN 14511'));
+        ? `Live ${effLbl} ${live.liveCop.toFixed(2)}`
+        : (isCooling && coolEerSeas
+          ? `Seasonal EER ${Number(coolEerSeas).toFixed(2)}`
+          : (spfSeasonal ? `Seasonal SPF ${Number(spfSeasonal).toFixed(2)}` : (copA7W35 ? `Rated ${Number(copA7W35).toFixed(1)}` : 'EN 14511')));
       const htcVal = Number(tl.htc_w_k || this._attr('predicted_hp', 'effective_htc_w_k', this._num('home_htc', 350)));
       const tauVal = Number(tl.tau_hours || (this._wsMeta && this._wsMeta.home_tau) || 94);
       const todaySpaceSpf = spf.today && spf.today.space_spf;
@@ -1053,7 +1079,7 @@ export function registerThermalCard(shared) {
         ${tAlerts.length ? `<div class="alerts-stack">${tAlerts.join('')}</div>` : ''}
         <div class="tvis-root ${modeCls}">
           <div class="tvis-strip">
-            <div class="tvis-strip-item"><span class="tvis-dot" style="background:#fb923c"></span>Mode: <strong>${this._escHtml(activeMode)}</strong></div>
+            <div class="tvis-strip-item"><span class="tvis-dot" style="background:${isCooling ? '#38bdf8' : (live.opMode === 'defrost' ? '#a855f7' : '#fb923c')}"></span>Mode: <strong>${this._escHtml(activeMode)}</strong></div>
             <div class="tvis-strip-item"><span class="tvis-dot" style="background:#38bdf8"></span>Outdoor: <strong>${outdoorTemp.toFixed(1)}°C</strong>${hasLiveOutdoor ? '' : ' (Weather)'}</div>
             ${live.flowTempC !== null && live.returnTempC !== null
               ? `<div class="tvis-strip-item"><span class="tvis-dot" style="background:#f59e0b"></span>Flow / Ret: <strong>${live.flowTempC.toFixed(1)}° / ${live.returnTempC.toFixed(1)}°C</strong>${live.deltaTC !== null ? ` (ΔT ${live.deltaTC.toFixed(1)}°)` : ''}</div>`
@@ -1101,7 +1127,7 @@ export function registerThermalCard(shared) {
                       <path d="M 0 -7 C 13 -12, 22 -30, 14 -45 C 4 -50, -14 -46, -18 -34 C -20 -22, -10 -10, 0 -7 Z" transform="rotate(120)" fill="url(#tvisBladeGrad)" stroke="rgba(148,163,184,0.22)" stroke-width="0.9"/>
                       <path d="M 0 -7 C 13 -12, 22 -30, 14 -45 C 4 -50, -14 -46, -18 -34 C -20 -22, -10 -10, 0 -7 Z" transform="rotate(240)" fill="url(#tvisBladeGrad)" stroke="rgba(148,163,184,0.22)" stroke-width="0.9"/>
                       <circle cx="0" cy="0" r="11.5" fill="url(#tvisHubGrad)" stroke="rgba(148,163,184,0.38)" stroke-width="1.2"/>
-                      <circle cx="0" cy="0" r="3.2" fill="${isRunning ? '#fb923c' : '#64748b'}"/>
+                      <circle cx="0" cy="0" r="3.2" fill="${isRunning ? (isCooling ? '#38bdf8' : (live.opMode === 'defrost' ? '#a855f7' : '#fb923c')) : '#64748b'}"/>
                     </g>
                     <g class="tvis-fan-grille" fill="none" stroke="rgba(100,116,139,0.52)" stroke-width="1.05">
                       <circle cx="0" cy="0" r="13"/>
@@ -1309,9 +1335,9 @@ export function registerThermalCard(shared) {
       let statusPillCls = 'pill-green';
       let statusText = 'Standby';
       if (live.hasPowerSensor) {
-        statusPillCls = isRunning ? (live.opMode === 'dhw' ? 'pill-cyan' : 'pill-amber') : 'pill-green';
+        statusPillCls = isRunning ? ((live.opMode === 'dhw' || live.opMode === 'cooling') ? 'pill-cyan' : (live.opMode === 'defrost' ? 'pill-purple' : 'pill-amber')) : 'pill-green';
         statusText = isRunning
-          ? `${this._escHtml(opLabel)} · ${live.elecKw.toFixed(2)} kW${live.liveCop !== null ? ` · Live COP ${live.liveCop.toFixed(1)}` : ''}`
+          ? `${this._escHtml(opLabel)} · ${live.elecKw.toFixed(2)} kW${live.liveCop !== null ? ` · Live ${live.opMode === 'cooling' ? 'EER' : 'COP'} ${live.liveCop.toFixed(1)}` : ''}`
           : 'Standby';
       } else {
         statusPillCls = 'pill-cyan';
@@ -1326,10 +1352,11 @@ export function registerThermalCard(shared) {
       const livePerfSubParts = [];
 
       if (live.liveCop !== null) {
-        livePerfLabel = 'LIVE MEASURED COP';
-        livePerfVal = `Live COP ${live.liveCop.toFixed(2)}`;
-        livePerfCls = 'green';
-        if (live.thermalKw !== null && isRunning) livePerfSubParts.push(`Heat <strong>${live.thermalKw.toFixed(2)} kW</strong>`);
+        const isCoolNow = live.opMode === 'cooling';
+        livePerfLabel = isCoolNow ? 'LIVE MEASURED EER' : 'LIVE MEASURED COP';
+        livePerfVal = `Live ${isCoolNow ? 'EER' : 'COP'} ${live.liveCop.toFixed(2)}`;
+        livePerfCls = isCoolNow ? 'cyan' : 'green';
+        if (live.thermalKw !== null && isRunning) livePerfSubParts.push(`${isCoolNow ? 'Cooling' : 'Heat'} <strong>${live.thermalKw.toFixed(2)} kW</strong>`);
         if (live.flowTempC !== null) livePerfSubParts.push(`Flow <strong>${live.flowTempC.toFixed(1)}°C</strong>`);
       } else if (live.hasPowerSensor) {
         livePerfVal = isRunning ? `${live.elecKw.toFixed(2)} kW` : 'Standby';
@@ -1415,7 +1442,7 @@ export function registerThermalCard(shared) {
           <div class="stats-grid">
             <div class="stat-tile" data-tip="Predicted electrical energy required by the heat pump today across off-peak and peak windows."><div class="stat-label">TODAY HP FORECAST</div><div class="stat-val amber">${predTotalKwh.toFixed(1)} kWh</div><div class="stat-sub">Off-Peak <strong>${Number(predOffpeak).toFixed(1)}</strong> · Peak <strong>${Number(predPeak).toFixed(1)} kWh</strong></div></div>
             <div class="stat-tile" data-tip="Daily domestic hot water cost and timing (autonomous schedule or GridIQ optimizer)."><div class="dhw-head-row"><span class="stat-label">HOT WATER (DHW)</span>${dhwQuickBoostHtml}</div><div class="stat-val blue">${dhwScheduleMode === 'None / Separate' ? 'Excluded' : this._escHtml(dhwCost)}</div><div class="stat-sub">${dhwSub}</div></div>
-            <div class="stat-tile" data-tip="${live.liveCop !== null ? 'Live measured COP calculated from thermal heat output ÷ electrical power.' : 'Live heat pump power and efficiency telemetry. Adding Flow Temp or Thermal Output sensors in Options improves COP accuracy.'}"><div class="stat-label">${livePerfLabel}</div><div class="stat-val ${livePerfCls}">${livePerfVal}</div><div class="stat-sub">${livePerfSubParts.join(' · ')}</div></div>
+            <div class="stat-tile" data-tip="${live.liveCop !== null ? (live.opMode === 'cooling' ? 'Live measured EER calculated from cooling output ÷ electrical power.' : 'Live measured COP calculated from thermal heat output ÷ electrical power.') : 'Live heat pump power and efficiency telemetry. Adding Flow Temp or Thermal Output sensors in Options improves COP/EER accuracy.'}"><div class="stat-label">${livePerfLabel}</div><div class="stat-val ${livePerfCls}">${livePerfVal}</div><div class="stat-sub">${livePerfSubParts.join(' · ')}</div></div>
             <div class="stat-tile"${decisionSummary ? ` data-tip="${this._escHtml(decisionSummary)}"` : ''}><div class="stat-label">CONTROL & RESERVE</div><div class="stat-val ${ctrlStateCls}">${ctrlStateLabel}</div><div class="stat-sub">${ctrlSub}</div></div>
           </div>
           ${roomPills ? `<div class="room-strip">${roomPills}</div>` : ''}
@@ -1679,7 +1706,7 @@ export function registerThermalCard(shared) {
       ];
       const diverterTarget = this._str('diverter_boost_target', 'Heater 1'), diverterOpts = (this._st('diverter_boost_target')?.attributes?.options) || ['Heater 1', 'Heater 2'];
 
-      const tOffpeak = this._num('target_temp_offpeak', 21.5), tDay = this._num('target_temp_day', 21.0), tCool = this._num('target_temp_cooling', 23.0);
+      const tOffpeak = this._num('target_temp_offpeak', 21.5), tDay = this._num('target_temp_day', 21.0), tCool = this._num('target_temp_cooling', 23.0), flowCool = this._num('target_flow_cooling', 15.0);
       const curve = this._num('hp_heating_curve', 0.4), cutoff = this._num('hp_summer_cutoff', 17.0), maxOut = this._num('hp_max_output', 7.0);
       const dhwSet = this._num('dhw_setpoint', 50.0), dhwVol = this._num('dhw_volume', 300);
 
@@ -1731,6 +1758,8 @@ export function registerThermalCard(shared) {
       const ebusCutoff = ebusCfg.summer_cutoff_c != null ? Number(ebusCfg.summer_cutoff_c) : NaN;
       const ebusRoom = ebusCfg.room_target_c != null ? Number(ebusCfg.room_target_c) : NaN;
       const ebusOffpeak = ebusCfg.offpeak_target_c != null ? Number(ebusCfg.offpeak_target_c) : NaN;
+      const ebusCooling = ebusCfg.cooling_target_c != null ? Number(ebusCfg.cooling_target_c) : NaN;
+      const ebusMinFlow = ebusCfg.min_flow_temp_c != null ? Number(ebusCfg.min_flow_temp_c) : NaN;
       const isShadowNow = caps.is_advisory_only || !mpcOn;
       const effCurveVal = Number(this._attr('predicted_hp', 'effective_heating_curve', NaN));
       const curveSrc = String(this._attr('predicted_hp', 'curve_source', 'manual') || 'manual');
@@ -1743,11 +1772,13 @@ export function registerThermalCard(shared) {
       const syncedCutoffActive = curveAutoSyncOn && Number.isFinite(ebusCutoff);
       const syncedRoomActive = curveAutoSyncOn && isShadowNow && Number.isFinite(ebusRoom);
       const syncedOffpeakActive = curveAutoSyncOn && isShadowNow && Number.isFinite(ebusOffpeak);
+      const syncedCoolingActive = curveAutoSyncOn && isShadowNow && Number.isFinite(ebusCooling);
       const syncedParts = [];
       if (syncedCurveActive) syncedParts.push(`Curve ${autoCurveVal.toFixed(2)}`);
       if (syncedCutoffActive) syncedParts.push(`Cutoff ${ebusCutoff.toFixed(0)}°C`);
       if (syncedRoomActive) syncedParts.push(`Day ${ebusRoom.toFixed(1)}°C`);
       if (syncedOffpeakActive) syncedParts.push(`Off-Peak ${ebusOffpeak.toFixed(1)}°C`);
+      if (syncedCoolingActive) syncedParts.push(`Cool ${ebusCooling.toFixed(1)}°C`);
       const autoCurveToggleHtml = hasCurveAutoSync
         ? `<div class="toggle-card ${curveAutoSyncOn ? 'on-green' : ''}" data-toggle="hp_curve_auto_sync" data-tip="Reads live settings directly from your heat pump controller (Heating Curve, Summer Cutoff, Day/Night Room &amp; DHW targets) strictly read-only. Turn off to force your manual sliders below."><div><div class="ctrl-title">Auto-Sync Settings from Heat Pump</div><div class="ctrl-sub">${curveAutoSyncOn ? (syncedParts.length ? `Read-only live: ${syncedParts.join(' · ')}` : 'Waiting for controller telemetry') : 'Off — using manual sliders'}</div></div><div class="switch ${curveAutoSyncOn ? 'checked' : ''}"></div></div>`
         : '';
@@ -1804,7 +1835,7 @@ export function registerThermalCard(shared) {
         <div class="sliders-grid-3">
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Off-Peak Target (Model)' : 'Off-Peak Pre-Heat Target'}${syncedOffpeakActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusOffpeak.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val amber" data-fmt="deg1">${(syncedOffpeakActive ? ebusOffpeak : tOffpeak).toFixed(1)}°C</span></div><input type="range" min="16.0" max="24.0" step="0.5" value="${tOffpeak}" data-slider="target_temp_offpeak" /></div>
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Standard Day Temp (Model)' : 'Standard Day Target'}${syncedRoomActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusRoom.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val blue" data-fmt="deg1">${(syncedRoomActive ? ebusRoom : tDay).toFixed(1)}°C</span></div><input type="range" min="16.0" max="23.0" step="0.5" value="${tDay}" data-slider="target_temp_day" /></div>
-          ${caps.supports_cooling ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cooling Target Temp</span><span class="slider-val cyan" data-fmt="deg1">${tCool.toFixed(1)}°C</span></div><input type="range" min="18.0" max="26.0" step="0.5" value="${tCool}" data-slider="target_temp_cooling" /></div>` : ''}
+          ${caps.supports_cooling ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Cooling Room Target (Model)' : 'Cooling Room Target'}${syncedCoolingActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusCooling.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val cyan" data-fmt="deg1">${(syncedCoolingActive ? ebusCooling : tCool).toFixed(1)}°C</span></div><input type="range" min="18.0" max="27.0" step="0.5" value="${tCool}" data-slider="target_temp_cooling" /></div><div class="ctrl-box" data-tip="${Number.isFinite(ebusMinFlow) ? `Flow water temperature used to model cooling EER. Vaillant circuit min flow is currently ${ebusMinFlow.toFixed(1)}°C (Hc1MinFlowTempDesired); keep above indoor dew point on UFH.` : 'Flow water temperature used to model cooling EER. Keep above indoor dew point on underfloor heating.'}"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Cooling Flow Temp (Model)' : 'Cooling Flow Temp'}</span><span class="slider-val cyan" data-fmt="deg1">${flowCool.toFixed(1)}°C</span></div><input type="range" min="12.0" max="22.0" step="0.5" value="${flowCool}" data-slider="target_flow_cooling" /></div>` : ''}
           ${showHeatingCurve ? `<div class="ctrl-box" data-tip="${isShadowNow ? 'Match the weather-compensation heating curve set on your heat pump controller so GridIQ models flow temperatures and COP accurately.' : 'Weather-compensation curve slope written to your heat pump controller.'}"><div class="slider-top"><span class="ctrl-label">${isShadowNow ? 'Heating Curve (Model)' : 'Heating Curve'}${syncedCurveActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(${Number.isFinite(ebusCurve) ? 'eBUS' : 'Auto'}: ${autoCurveVal.toFixed(2)})</small>` : ''}</span><span class="slider-val purple" data-fmt="eff2">${(syncedCurveActive ? autoCurveVal : curve).toFixed(2)}</span></div><input type="range" min="0.10" max="1.20" step="0.05" value="${curve}" data-slider="hp_heating_curve" /></div>` : ''}
           <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Summer Cutoff (OT)${syncedCutoffActive ? ` <small style="color:var(--giq-green-txt);font-weight:700;">(eBUS: ${ebusCutoff.toFixed(1)}°C)</small>` : ''}</span><span class="slider-val amber" data-fmt="deg1">${(syncedCutoffActive ? ebusCutoff : cutoff).toFixed(1)}°C</span></div><input type="range" min="12.0" max="22.0" step="0.5" value="${cutoff}" data-slider="hp_summer_cutoff" /></div>
           ${caps.supports_room_modulation_select ? `<div class="ctrl-box"><label class="ctrl-label">Room Temp Modulation</label><select class="ctrl-select" data-select="hp_room_mod">${modOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === roomMod ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
@@ -2160,7 +2191,12 @@ export function registerThermalCard(shared) {
       ];
 
       const spfToday = spf.today && spf.today.spf ? Number(spf.today.spf).toFixed(2) : '—';
-      const spf7d = spf.last_7d && spf.last_7d.spf ? Number(spf.last_7d.spf).toFixed(2) : '—';
+      const spf7d = spf.days_7 && spf.days_7.spf ? Number(spf.days_7.spf).toFixed(2) : '—';
+      const eerToday = spf.today && spf.today.cooling_eer ? Number(spf.today.cooling_eer).toFixed(2) : '—';
+      const eer7d = spf.days_7 && spf.days_7.cooling_eer ? Number(spf.days_7.cooling_eer).toFixed(2) : '—';
+      const eerSeas = spf.seasonal && spf.seasonal.cooling_eer ? Number(spf.seasonal.cooling_eer).toFixed(2) : '—';
+      const ebusYieldCool = (this._attr('predicted_hp', 'ebus_controller_settings', {}) || {}).yield_cool_day_kwh;
+      const coolSubTxt = ebusYieldCool != null ? `Tracked separately from heating SPF · eBUS cooling yield today: ${Number(ebusYieldCool).toFixed(1)} kWh` : 'Tracked separately from heating &amp; DHW SPF (defrost excluded)';
       const spfSeas = spf.seasonal && spf.seasonal.spf ? Number(spf.seasonal.spf).toFixed(2) : '—';
       const spfSpace = spf.seasonal && spf.seasonal.space_spf ? Number(spf.seasonal.space_spf).toFixed(2) : (live.copHc !== null ? live.copHc.toFixed(2) : '—');
       const spfDhw = spf.seasonal && spf.seasonal.dhw_spf ? Number(spf.seasonal.dhw_spf).toFixed(2) : (live.copHwc !== null ? live.copHwc.toFixed(2) : '—');
@@ -2204,6 +2240,13 @@ export function registerThermalCard(shared) {
             <div class="tcal-param-sub">24h Temp ${acc24h} · Energy ${kwh24h}</div>
           </div>
         `,
+        caps.supports_cooling ? `
+          <div class="tcal-param-card" style="grid-column:1 / -1;" data-tip="Rolling Cooling Energy Efficiency Ratio (Cooling Output ÷ Electricity). Stored separately from heating SPF and defrost-protected.">
+            <div class="tcal-param-top"><span class="stat-label">COOLING EER (TODAY / 7D / SEASONAL)</span><span class="tcal-kind-pill measured">Measured</span></div>
+            <div class="tcal-param-val blue">${eerToday} <span class="tvis-sub-inline">/ ${eer7d} / ${eerSeas}</span></div>
+            <div class="tcal-param-sub">${coolSubTxt}</div>
+          </div>
+        ` : '',
       ].join('');
 
       // Plain-English explanation of what Passive Learning is doing, waiting for, or ignoring right now
