@@ -343,6 +343,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev_automation_enable": "ev_automation_enable",
     "ev_display_control": "ev_display_control",
     "ev_allow_smart_tariff_solar": "ev_allow_smart_tariff_solar",
+    "ev_pause_supplier_for_export": "ev_pause_supplier_for_export",
     # Numbers
     "battery_size": "battery_capacity",
     "battery_preheat_target_temp": "battery_preheat_target_temp",

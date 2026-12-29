@@ -24,6 +24,7 @@ const EV_WATCHED_KEYS = [
   'ev_automation_enable',
   'ev_display_control',
   'ev_allow_smart_tariff_solar',
+  'ev_pause_supplier_for_export',
   'ev_mode',
   'ev_vehicle_override',
   'ev_boost_amps',
@@ -1003,6 +1004,8 @@ export function registerEvCard(shared) {
       const evPhases = this._getEvPhases(attrs);
       const dispEnabled = this._isDisplayControlEnabled(attrs);
       const allowSmartSolar = this._isOn('ev_allow_smart_tariff_solar');
+      const pauseForExport = this._isOn('ev_pause_supplier_for_export');
+      const hasSmartSwitch = Boolean(this._resolveEntityId('smart_charge_switch') || this._resolveEntityId('ev_pause_supplier_for_export'));
 
       const boostAmps = Math.round(this._num('ev_boost_amps', 16));
       const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
@@ -1093,6 +1096,16 @@ export function registerEvCard(shared) {
             </div>
             <div class="switch ${allowSmartSolar ? 'checked' : ''}"></div>
           </div>
+
+          ${hasSmartSwitch ? `
+            <div class="toggle-card ${pauseForExport ? 'on-amber' : ''}" role="switch" aria-checked="${pauseForExport}" data-toggle="ev_pause_supplier_for_export" data-tip="Optional (off by default): pauses your Octopus / EDF Smart Charge switch during sunny daytime surplus when exporting direct solar beats overnight off-peak by your Minimum Profit Margin. Works in Monitor-Only mode too — test your charger once manually first to confirm it pauses instead of peak-charging.">
+              <div>
+                <div class="ctrl-title">Pause Supplier Charge for High Export <small style="opacity:0.75;font-weight:600;">(Optional)</small></div>
+                <div class="ctrl-sub">Opt-in: pauses Octopus / EDF Smart Charge during surplus solar when export beats off-peak by your profit margin (test charger manually first)</div>
+              </div>
+              <div class="switch ${pauseForExport ? 'checked' : ''}"></div>
+            </div>
+          ` : ''}
         </div>
 
         <div class="sec-head">Connected Fleet Profiles</div>

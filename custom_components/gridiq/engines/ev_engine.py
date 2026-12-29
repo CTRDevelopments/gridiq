@@ -173,6 +173,7 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "session_cost_gbp": 0.0,
             "solar_active": False,
             "smart_charge_paused": False,
+        "smart_charge_pause_reason": "",
             "last_smart_window_id": None,
             "smart_used_seconds": 0.0,
             "last_smart_slot_active": None,
@@ -559,33 +560,44 @@ def _detect_vehicle(
 
 
 async def _sync_supplier_smart_charge_switch(
-    coordinator: GridIQCoordinator, pause_for_solar: bool
+    coordinator: GridIQCoordinator,
+    should_pause: bool,
+    *,
+    pause_reason: str = "solar_excess",
 ) -> None:
-    """Pause optional supplier Smart Charge switch during profitable solar excess and restore afterward."""
+    """Pause optional supplier Smart Charge switch (Octopus / EDF) when requested and restore afterward."""
     rt = _get_runtime(coordinator)
     sw_eid = coordinator.get_entity_id(CONF_SMART_CHARGE_SWITCH)
     if not sw_eid:
         rt["smart_charge_paused"] = False
+        rt["smart_charge_pause_reason"] = ""
         return
 
     st = coordinator.hass.states.get(sw_eid)
     if st is None:
         return
-    is_on = str(st.state).strip().lower() == "on"
+    raw_st = str(st.state).strip().lower()
+    if raw_st in ("unknown", "unavailable", ""):
+        return
+    is_on = raw_st == "on"
 
-    if pause_for_solar:
+    if should_pause:
         if is_on and coordinator.hass.services.has_service("switch", "turn_off"):
             try:
                 await coordinator.hass.services.async_call(
                     "switch", "turn_off", {"entity_id": sw_eid}, blocking=True
                 )
                 rt["smart_charge_paused"] = True
+                rt["smart_charge_pause_reason"] = pause_reason
                 _LOGGER.info(
-                    "GridIQ EV: paused supplier Smart Charge (%s) for profitable solar excess",
+                    "GridIQ EV: paused supplier Smart Charge (%s) for %s",
                     sw_eid,
+                    pause_reason,
                 )
             except Exception as err:
                 _LOGGER.warning("GridIQ failed pausing supplier Smart Charge %s: %s", sw_eid, err)
+        elif rt.get("smart_charge_paused"):
+            rt["smart_charge_pause_reason"] = pause_reason
     elif rt.get("smart_charge_paused"):
         if not is_on and coordinator.hass.services.has_service("switch", "turn_on"):
             try:
@@ -596,6 +608,7 @@ async def _sync_supplier_smart_charge_switch(
             except Exception as err:
                 _LOGGER.warning("GridIQ failed restoring supplier Smart Charge %s: %s", sw_eid, err)
         rt["smart_charge_paused"] = False
+        rt["smart_charge_pause_reason"] = ""
 
 
 
@@ -757,6 +770,7 @@ async def async_run_ev_controller(
 
     ev_auto_enabled = bool(coordinator.controls.get("ev_automation_enable", True))
     allow_supplier_solar = bool(coordinator.controls.get("ev_allow_smart_tariff_solar", True))
+    pause_supplier_for_export_opt = bool(coordinator.controls.get("ev_pause_supplier_for_export", False))
     ev_mode = str(coordinator.controls.get("ev_mode") or "Auto")
     vehicle_override = str(coordinator.controls.get("ev_vehicle_override") or "Auto-Detect")
 
@@ -1054,9 +1068,46 @@ async def async_run_ev_controller(
     desired_amps = 0
     manage_mode_manual = True
     pause_supplier_for_solar = False
+    pause_supplier_for_export = False
     passive_standby = False
     status_label = "Disconnected"
     reason = "No vehicle connected to EV charger."
+
+    # Optional (opt-in): pause Octopus / EDF Smart Charge switch during sunny daytime surplus
+    # when exporting direct solar beats overnight off-peak by the user's configured profit margin.
+    # Direct PV -> Grid now vs Grid -> EV tonight never cycles the house battery (inverter & EV
+    # charger efficiencies cancel on both sides), so break-even is purely R_export > R_offpeak,
+    # gated by the user's arbitrage_margin % (min 0.2p anti-flap deadband) and genuine surplus PV.
+    has_smart_switch = bool(coordinator.get_entity_id(CONF_SMART_CHARGE_SWITCH))
+    already_export_paused = bool(
+        rt.get("smart_charge_paused") and rt.get("smart_charge_pause_reason") == "solar_export"
+    )
+    margin_pct = max(0.0, float(coordinator.controls.get("arbitrage_margin", 10.0) or 0.0))
+    export_hurdle_p = (
+        offpeak_buy_rate_p
+        if already_export_paused
+        else (offpeak_buy_rate_p + max(0.2, abs(offpeak_buy_rate_p) * (margin_pct / 100.0)))
+    )
+    export_beats_offpeak = (
+        not solar_profitable
+        and current_export_rate_p > export_hurdle_p
+    )
+    pv_export_active = surplus_solar_kw >= (0.2 if already_export_paused else 0.5)
+    export_pause_eligible = bool(
+        pause_supplier_for_export_opt
+        and ev_auto_enabled
+        and has_smart_switch
+        and ev_mode == "Auto"
+        and not in_offpeak
+        and not free_energy_active
+        and export_beats_offpeak
+        and pv_export_active
+        and (
+            sensor_slot_active
+            or already_export_paused
+            or (charger_charging and (is_supplier_managed_veh or ev_backend == EV_BACKEND_ADVISORY))
+        )
+    )
 
     if not ev_auto_enabled:
         status_label = "Manual (Paused)"
@@ -1118,6 +1169,15 @@ async def async_run_ev_controller(
                 desired_amps = veh_max_amps
                 status_label = "Free Energy Charging"
                 reason = "Free Energy session active."
+            elif export_pause_eligible:
+                should_charge = False
+                pause_supplier_for_export = True
+                status_label = "Export Priority (Smart Charge Paused)"
+                reason = (
+                    f"Opt-in high-export pause: export ({current_export_rate_p:.1f}p) > "
+                    f"off-peak hurdle ({export_hurdle_p:.1f}p) with {surplus_solar_kw:.1f} kW surplus PV — "
+                    "pausing supplier Smart Charge until export/surplus drops or off-peak begins."
+                )
             elif sensor_slot_active and not smart_cap_reached:
                 should_charge = True
                 desired_amps = veh_max_amps
@@ -1344,6 +1404,8 @@ async def async_run_ev_controller(
             hs_skip_reason = f"EV Mode is {ev_mode}"
         elif should_charge:
             hs_skip_reason = f"Charging immediately ({status_label})"
+        elif pause_supplier_for_export:
+            hs_skip_reason = "Paused for high-value solar export"
         elif smart_cap_reached or free_cap_reached:
             hs_skip_reason = "Daily/session allowance cap reached"
         elif throttled_by_phase_guard or (phase_guard_max_amps is not None and phase_guard_max_amps < charger_min_amps):
@@ -1354,6 +1416,7 @@ async def async_run_ev_controller(
         and ev_backend not in (EV_BACKEND_ADVISORY, EV_BACKEND_OHME, EV_BACKEND_MYENERGI_ZAPPI)
         and charger_connected
         and not should_charge
+        and not pause_supplier_for_export
         and ev_mode == "Auto"
         and not smart_cap_reached
         and not free_cap_reached
@@ -1486,7 +1549,11 @@ async def async_run_ev_controller(
             else "Plug-In Handshake"
         )
     elif ev_auto_enabled and ev_backend != EV_BACKEND_ADVISORY:
-        await _sync_supplier_smart_charge_switch(coordinator, pause_supplier_for_solar)
+        want_pause_sw = bool(pause_supplier_for_solar or pause_supplier_for_export)
+        sw_reason = "solar_export" if pause_supplier_for_export else "solar_excess"
+        await _sync_supplier_smart_charge_switch(
+            coordinator, want_pause_sw, pause_reason=sw_reason
+        )
         intent = ChargerIntent(
             intent=ChargerIntentType.START if should_charge else ChargerIntentType.STOP,
             target_amps=target_amps if should_charge else 0,
@@ -1495,6 +1562,23 @@ async def async_run_ev_controller(
         )
         outcome = await async_execute_charger_intent(coordinator, intent)
         charger_outcome_code = outcome.reason_code
+    elif ev_auto_enabled and ev_backend == EV_BACKEND_ADVISORY:
+        # In Monitor-Only / Advisory mode, never touch wallbox hardware; only toggle the mapped
+        # Octopus / EDF Smart Charge switch when the user explicitly opts into high-export pause.
+        if export_pause_eligible:
+            pause_supplier_for_export = True
+            status_label = "Export Priority (Smart Charge Paused)"
+            reason = (
+                f"Opt-in high-export pause: export ({current_export_rate_p:.1f}p) > "
+                f"off-peak hurdle ({export_hurdle_p:.1f}p) with {surplus_solar_kw:.1f} kW surplus PV — "
+                "pausing supplier Smart Charge until export/surplus drops or off-peak begins."
+            )
+        await _sync_supplier_smart_charge_switch(
+            coordinator, pause_supplier_for_export, pause_reason="solar_export"
+        )
+        charger_outcome_code = (
+            "smart_charge_paused_for_export" if pause_supplier_for_export else "advisory_only"
+        )
     else:
         await _sync_supplier_smart_charge_switch(coordinator, False)
         if ev_backend == EV_BACKEND_ADVISORY:
@@ -1567,6 +1651,7 @@ async def async_run_ev_controller(
         "smart_slot_cap_hours": smart_slot_cap_hours,
         "smart_slot_cap_reached": smart_cap_reached,
         "smart_slot_paused_by_gridiq": bool(rt.get("smart_charge_paused", False)),
+        "smart_slot_pause_reason": str(rt.get("smart_charge_pause_reason") or ""),
         "planned_dispatches": planned_dispatches,
         "completed_dispatches": completed_dispatches,
         "current_export_rate_p": current_export_rate_p,

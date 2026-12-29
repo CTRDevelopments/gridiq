@@ -305,12 +305,35 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             discovered[CONF_BMS_DISCHARGE_LIMIT_ENTITY] = bms_dcl_eid
 
         # 2. Solar PV telemetry
+        # Prefer combined plant PV (includes any third-party inverter on a meter, e.g.
+        # `sensor.sigen_plant_pv_power`) over Sigenergy-only (`sigen_pv_power`) or `third_party_pv_power`.
         pv_pwr_eid = match_best_entity(
             candidates,
             domain="sensor",
             include_any=("plant_pv_power", "pv_power", "photovoltaic_power"),
+            prefer=("plant_pv_power", "plant", "pv_power"),
+            exclude=(
+                "sigen_pv_power",
+                "third_party",
+                "pv1",
+                "pv2",
+                "pv3",
+                "pv4",
+                "string",
+                "daily",
+                "total",
+                "energy",
+                "limit",
+                *_EV_EXCLUDE,
+            ),
+            device_classes=("power",),
+            require_power=True,
+        ) or match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("plant_pv_power", "pv_power", "photovoltaic_power"),
             prefer=("plant", "pv_power"),
-            exclude=("pv1", "pv2", "pv3", "pv4", "string", "daily", "total", "energy", "limit", *_EV_EXCLUDE),
+            exclude=("third_party", "pv1", "pv2", "pv3", "pv4", "string", "daily", "total", "energy", "limit", *_EV_EXCLUDE),
             device_classes=("power",),
             require_power=True,
         )
@@ -321,8 +344,16 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             candidates,
             domain="sensor",
             include_any=("daily_pv_energy", "pv_daily_energy", "daily_solar"),
+            prefer=("plant_daily_pv_energy", "plant", "daily_pv_energy"),
+            exclude=("sigen_pv", "third_party", "total", "lifetime", "accumulated", "power", *_EV_EXCLUDE),
+            device_classes=("energy",),
+            require_energy=True,
+        ) or match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("daily_pv_energy", "pv_daily_energy", "daily_solar"),
             prefer=("plant", "daily_pv_energy"),
-            exclude=("total", "lifetime", "accumulated", "power", *_EV_EXCLUDE),
+            exclude=("third_party", "total", "lifetime", "accumulated", "power", *_EV_EXCLUDE),
             device_classes=("energy",),
             require_energy=True,
         )

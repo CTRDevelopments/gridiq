@@ -226,6 +226,15 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         requires_ev=True,
         trigger_ev=True,
     ),
+    GridIQSwitchDescription(
+        key="ev_pause_supplier_for_export",
+        name="EV Pause Supplier Charge for High Export",
+        icon="mdi:transmission-tower-export",
+        control_key="ev_pause_supplier_for_export",
+        default_on=False,
+        requires_ev=True,
+        trigger_ev=True,
+    ),
     # Conditional Heat Pump & Thermal Switches
     GridIQSwitchDescription(
         key="hp_battery_quarantine",

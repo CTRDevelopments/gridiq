@@ -464,6 +464,7 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "ev_automation_enable": True,
             "ev_display_control": True,
             "ev_allow_smart_tariff_solar": True,
+            "ev_pause_supplier_for_export": False,
             "ev_mode": EV_MODES[0],
             "ev_vehicle_override": "Auto-Detect",
             "ev_boost_amps": float(DEFAULT_EV_BOOST_AMPS),

@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.74"
+    assert manifest["version"] == VERSION == "0.8.0-beta.75"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.74"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.75"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.74"
+    assert report.bundle_version == "0.8.0-beta.75"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.74"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.75"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.74"
+    assert wrapped_report.bundle_version == "0.8.0-beta.75"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.74"
+    assert sample_report.bundle_version == "0.8.0-beta.75"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18313,7 +18313,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-321%20passing" in rm_txt
+    assert "pytest-324%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18468,7 +18468,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-321%20passing" in rm_txt
+    assert "pytest-324%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18518,7 +18518,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-321%20passing" in rm_txt
+    assert "pytest-324%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18568,7 +18568,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-321%20passing" in rm_txt
+    assert "pytest-324%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18626,7 +18626,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-321%20passing" in rm_txt
+    assert "pytest-324%20passing" in rm_txt
 
 
 # =============================================================================
@@ -19434,6 +19434,179 @@ def test_beta74_docs_images_and_badge_match() -> None:
             if not r.startswith("http"):
                 refs.add(Path(r).name)
     assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.75: SIGENERGY COMBINED PV DISCOVERY & OPT-IN HIGH-EXPORT SMART-CHARGE PAUSE
+# =============================================================================
+
+
+def test_beta75_sigenergy_prefers_combined_plant_pv_over_sigen_only_and_third_party(fake_hass: Any) -> None:
+    """Sigenergy auto-discovery prefers sensor.sigen_plant_pv_power over sigen_pv_power and third_party_pv_power."""
+    from custom_components.gridiq.adapters.inverters.sigenergy import SigenergyInverterAdapter
+
+    def _add(eid: str, state: str, attrs: dict[str, Any]) -> None:
+        fake_hass.states.set(eid, state, attrs)
+        fake_hass._entity_registry.entities[eid] = RegistryEntry(
+            entity_id=eid, platform="sigen", unique_id=eid,
+            original_name=eid.split(".")[1], name=eid.split(".")[1],
+            original_device_class=attrs.get("device_class"),
+            unit_of_measurement=attrs.get("unit_of_measurement"),
+        )
+
+    _add("sensor.sigen_plant_sigen_pv_power", "2.1", {"device_class": "power", "unit_of_measurement": "kW"})
+    _add("sensor.sigen_plant_third_party_pv_power", "1.8", {"device_class": "power", "unit_of_measurement": "kW"})
+    _add("sensor.sigen_plant_pv_power", "3.9", {"device_class": "power", "unit_of_measurement": "kW"})
+    _add("sensor.sigen_plant_sigen_pv_daily_energy", "8.0", {"device_class": "energy", "unit_of_measurement": "kWh"})
+    _add("sensor.sigen_plant_daily_pv_energy", "15.2", {"device_class": "energy", "unit_of_measurement": "kWh"})
+
+    inv = SigenergyInverterAdapter()
+    disc = inv.discover(fake_hass)
+    assert disc[CONF_PV_POWER] == "sensor.sigen_plant_pv_power"
+    assert disc[CONF_PV_DAILY] == "sensor.sigen_plant_daily_pv_energy"
+
+    fake_hass._entity_registry.entities.pop("sensor.sigen_plant_pv_power")
+    disc_fb = inv.discover(fake_hass)
+    assert disc_fb[CONF_PV_POWER] == "sensor.sigen_plant_sigen_pv_power"
+
+
+@pytest.mark.asyncio
+async def test_beta75_opt_in_pause_supplier_smart_charge_for_high_export_octopus_and_edf(fake_hass: Any) -> None:
+    """Opt-in ev_pause_supplier_for_export uses arbitrage_margin & surplus PV, skips handshake, works for EDF (Advisory) & Octopus (active), and restores cleanly."""
+    from custom_components.gridiq.const import (
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_POWER,
+        CONF_SMART_CHARGE_SWITCH,
+        CONF_SMART_SLOT_SENSOR,
+        EV_BACKEND_ADVISORY,
+        EV_BACKEND_GENERIC,
+        EV_CONTROL_SUPPLIER_SMART,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    # 1. Monitor-Only / Advisory mode with Steve Kirtley EDF Energy UK switch
+    cfg_edf = {
+        CONF_ENABLE_EV: True,
+        CONF_EV_CHARGER_BACKEND: EV_BACKEND_ADVISORY,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_SMART_SLOT_SENSOR: "binary_sensor.edfenergy_uk_smart_charging_dispatching",
+        CONF_SMART_CHARGE_SWITCH: "switch.edfenergy_uk_smart_charge",
+    }
+    fake_hass.states.set("sensor.batt_soc", "85")
+    fake_hass.states.set("sensor.pv_pwr", "3.8", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.home_pwr", "0.6", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.grid_pwr", "-3.2", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("binary_sensor.edfenergy_uk_smart_charging_dispatching", "on", {"planned_dispatches": []})
+    fake_hass.states.set("switch.edfenergy_uk_smart_charge", "on")
+
+    def _apply_sw(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "switch" and data.get("entity_id"):
+            fake_hass.states.set(data["entity_id"], "on" if service == "turn_on" else "off")
+
+    fake_hass.services.on_call = _apply_sw
+
+    coord = _make_coordinator(fake_hass, cfg_edf)
+    coord.controls["flat_export_price"] = 0.15  # 15p export
+    coord.controls["offpeak_buy_price"] = 0.07  # 7p off-peak (hurdle @ 10% margin = 7.7p)
+    assert coord.controls["ev_pause_supplier_for_export"] is False
+
+    # Default OFF -> does NOT turn off EDF switch
+    await async_run_ev_controller(coord)
+    assert fake_hass.states.get("switch.edfenergy_uk_smart_charge").state == "on"
+    assert coord.data["ev_status_attrs"]["smart_slot_paused_by_gridiq"] is False
+
+    # Opt-in ON, but NO surplus solar (house load > PV) -> must NOT pause whole-house slot!
+    coord.controls["ev_pause_supplier_for_export"] = True
+    fake_hass.states.set("sensor.home_pwr", "4.2", {"unit_of_measurement": "kW"})
+    await async_run_ev_controller(coord)
+    assert fake_hass.states.get("switch.edfenergy_uk_smart_charge").state == "on"
+
+    # Opt-in ON with genuine surplus solar (3.8 kW PV - 0.6 kW house = 3.2 kW surplus) -> pauses EDF switch
+    fake_hass.states.set("sensor.home_pwr", "0.6", {"unit_of_measurement": "kW"})
+    await async_run_ev_controller(coord)
+    assert fake_hass.states.get("switch.edfenergy_uk_smart_charge").state == "off"
+    assert coord.data["ev_status_attrs"]["smart_slot_paused_by_gridiq"] is True
+    assert coord.data["ev_status_attrs"]["smart_slot_pause_reason"] == "solar_export"
+    assert "Export Priority" in coord.data["ev_status"]
+
+    # Cloud / evening drop -> restores EDF switch back ON
+    fake_hass.states.set("sensor.pv_pwr", "0.1", {"unit_of_measurement": "kW"})
+    await async_run_ev_controller(coord)
+    assert fake_hass.states.get("switch.edfenergy_uk_smart_charge").state == "on"
+    assert coord.data["ev_status_attrs"]["smart_slot_paused_by_gridiq"] is False
+
+    # 2. Active charger mode with BottlecapDave Octopus Energy switch (must NOT trigger handshake pulse!)
+    cfg_oct = {
+        CONF_ENABLE_EV: True,
+        CONF_EV_CHARGER_BACKEND: EV_BACKEND_GENERIC,
+        CONF_EV_POWER: "sensor.ev_pwr",
+        CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_charge",
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_SMART_SLOT_SENSOR: "binary_sensor.octopus_energy_a_intelligent_dispatching",
+        CONF_SMART_CHARGE_SWITCH: "switch.octopus_energy_a_intelligent_smart_charge",
+        CONF_EV1_NAME: "Model 3",
+        CONF_EV1_CONTROL: EV_CONTROL_SUPPLIER_SMART,
+        CONF_EV1_PLUGGED_ENTITY: "binary_sensor.model_3_plugged_in",
+    }
+    fake_hass.states.set("sensor.pv_pwr", "4.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.home_pwr", "7.5", {"unit_of_measurement": "kW"})  # AC-Out includes 7.0 kW EV -> 0.5 kW house -> 3.5 kW surplus
+    fake_hass.states.set("sensor.ev_pwr", "7.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("switch.ev_charge", "on")
+    fake_hass.states.set("binary_sensor.model_3_plugged_in", "on")
+    fake_hass.states.set("binary_sensor.octopus_energy_a_intelligent_dispatching", "on", {"planned_dispatches": []})
+    fake_hass.states.set("switch.octopus_energy_a_intelligent_smart_charge", "on")
+
+    coord_oct = _make_coordinator(fake_hass, cfg_oct)
+    coord_oct.controls["flat_export_price"] = 0.15
+    coord_oct.controls["offpeak_buy_price"] = 0.07
+    coord_oct.controls["arbitrage_margin"] = 10.0
+    coord_oct.controls["ev_pause_supplier_for_export"] = True
+    await async_run_ev_controller(coord_oct)
+    assert coord_oct.data["ev_status_attrs"]["plugin_handshake_in_progress"] is False
+    assert fake_hass.states.get("switch.octopus_energy_a_intelligent_smart_charge").state == "off"
+    assert coord_oct.data["ev_status_attrs"]["smart_slot_paused_by_gridiq"] is True
+    assert coord_oct.data["ev_status_attrs"]["smart_slot_pause_reason"] == "solar_export"
+
+    # Turning opt-in switch OFF immediately restores Octopus Smart Charge ON
+    coord_oct.controls["ev_pause_supplier_for_export"] = False
+    await async_run_ev_controller(coord_oct)
+    assert fake_hass.states.get("switch.octopus_energy_a_intelligent_smart_charge").state == "on"
+    assert coord_oct.data["ev_status_attrs"]["smart_slot_paused_by_gridiq"] is False
+
+
+def test_beta75_ev_card_toggle_docs_and_badge_match() -> None:
+    """Verify opt-in high-export switch is wired in switch.py, frontend EV card, and docs/badge."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert 'data-toggle="ev_pause_supplier_for_export"' in ev_js
+    assert "Pause Supplier Charge for High Export" in ev_js
+    assert "test charger manually first" in ev_js
+
+    gb_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "ev_pause_supplier_for_export:" in gb_js
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
