@@ -261,6 +261,10 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             "original_heating_curve": round(curve_val, 2) if curve_val is not None else None,
         }
 
+    def restore_service_available(self, hass: HomeAssistant) -> bool:
+        """Return True when MQTT publish is registered for eBUSd handback."""
+        return hass.services.has_service("mqtt", "publish")
+
     def _restore_targets_available(
         self, hass: HomeAssistant, config: dict[str, Any], intent: HeatPumpIntent
     ) -> bool:
@@ -307,21 +311,21 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         )
         if intent.target_temp_c is not None and room_eid:
             cur_room = read_entity_float(hass, room_eid)
-            if cur_room is None or abs(cur_room - float(intent.target_temp_c)) > 0.5:
+            if cur_room is None or abs(cur_room - float(intent.target_temp_c)) > 0.15:
                 return False
         flow_eid = self._find_readback_entity(
             hass, config, CONF_HP_FLOW_SETPOINT_ENTITY, ("flowtempdesired", "hc1flowtempdesired")
         )
         if intent.restore_flow_temp_c is not None and flow_eid:
             cur_flow = read_entity_float(hass, flow_eid)
-            if cur_flow is None or abs(cur_flow - float(intent.restore_flow_temp_c)) > 0.5:
+            if cur_flow is None or abs(cur_flow - float(intent.restore_flow_temp_c)) > 0.15:
                 return False
         curve_eid = self._find_readback_entity(
             hass, config, CONF_HP_HEATING_CURVE_ENTITY, ("hc1heatcurve", "heatcurve")
         )
         if intent.restore_heating_curve is not None and curve_eid:
             cur_curve = read_entity_float(hass, curve_eid)
-            if cur_curve is None or abs(cur_curve - float(intent.restore_heating_curve)) > 0.05:
+            if cur_curve is None or abs(cur_curve - float(intent.restore_heating_curve)) > 0.02:
                 return False
         return True
 
@@ -408,7 +412,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     await self._async_mqtt_publish(
                         hass, f"{prefix}/720/Hc1HeatCurve/set", f"{curve_val:.2f}"
                     )
-                if not self.verify_restored(hass, config, intent):
+                if intent.verify_after_write and not self.verify_restored(hass, config, intent):
                     return DispatchOutcome(
                         applied=False,
                         reason_code="restore_verification_failed",

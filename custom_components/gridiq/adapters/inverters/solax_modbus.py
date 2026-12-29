@@ -788,29 +788,31 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
             if cur is None or abs(cur - expected) > 0.5:
                 return False
 
-        chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "")
-        if chg_eid and intent.restore_charge_limit is not None:
-            if not self._is_entity_available(hass, chg_eid):
-                return False
-            st = hass.states.get(chg_eid)
-            unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
-            tol = 5.0 if unit == "w" else 0.05
-            expected = self._compute_aligned_number_target(hass, chg_eid, float(intent.restore_charge_limit))
-            cur = read_float(hass, chg_eid)
-            if cur is None or abs(cur - expected) > tol:
-                return False
+        # Mode 1 RAM and Sofar Passive never write charge/discharge limit entities
+        if method not in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE):
+            chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "")
+            if chg_eid and intent.restore_charge_limit is not None:
+                if not self._is_entity_available(hass, chg_eid):
+                    return False
+                st = hass.states.get(chg_eid)
+                unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+                tol = 5.0 if unit == "w" else 0.05
+                expected = self._compute_aligned_number_target(hass, chg_eid, float(intent.restore_charge_limit))
+                cur = read_float(hass, chg_eid)
+                if cur is None or abs(cur - expected) > tol:
+                    return False
 
-        dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "")
-        if dis_eid and intent.restore_discharge_limit is not None:
-            if not self._is_entity_available(hass, dis_eid):
-                return False
-            st = hass.states.get(dis_eid)
-            unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
-            tol = 5.0 if unit == "w" else 0.05
-            expected = self._compute_aligned_number_target(hass, dis_eid, float(intent.restore_discharge_limit))
-            cur = read_float(hass, dis_eid)
-            if cur is None or abs(cur - expected) > tol:
-                return False
+            dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "")
+            if dis_eid and intent.restore_discharge_limit is not None:
+                if not self._is_entity_available(hass, dis_eid):
+                    return False
+                st = hass.states.get(dis_eid)
+                unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+                tol = 5.0 if unit == "w" else 0.05
+                expected = self._compute_aligned_number_target(hass, dis_eid, float(intent.restore_discharge_limit))
+                cur = read_float(hass, dis_eid)
+                if cur is None or abs(cur - expected) > tol:
+                    return False
 
         return True
 
@@ -906,7 +908,8 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 actions.append(f"min_soc={int(round(intent.target_soc_pct))}%")
 
         if intent.intent == InverterIntentType.SAFE_PARK:
-            applied = bool(ok_mode and ok_trig and ok_wm and ok_soc and self.verify_restored(hass, config, intent))
+            verified = self.verify_restored(hass, config, intent) if intent.verify_after_write else True
+            applied = bool(ok_mode and ok_trig and ok_wm and ok_soc and verified)
         else:
             applied = bool(ok_mode and ok_trig and ok_soc)
         return DispatchOutcome(
@@ -934,21 +937,24 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         actions: list[str] = []
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
-            if wm_eid:
-                target_opt = (
-                    intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
-                    else resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
-                )
+            if wm_eid or intent.intent == InverterIntentType.SAFE_PARK:
+                target_opt = None
+                if wm_eid:
+                    if intent.intent == InverterIntentType.SAFE_PARK:
+                        target_opt = intent.restore_work_mode or None
+                    else:
+                        target_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+                ok = True
                 if target_opt:
                     ok, _ = await self._async_set_select(hass, wm_eid, target_opt)
                     if ok:
                         actions.append(f"mode={target_opt}")
-                    ok_soc = True
-                    if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
-                        ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                ok_soc = True
+                if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+                    ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                if target_opt or intent.intent == InverterIntentType.SAFE_PARK:
                     ok_all = bool(ok and ok_soc)
-                    if intent.intent == InverterIntentType.SAFE_PARK and ok_all:
+                    if intent.intent == InverterIntentType.SAFE_PARK and ok_all and intent.verify_after_write:
                         ok_all = self.verify_restored(hass, config, intent)
                     return DispatchOutcome(
                         applied=ok_all,
@@ -1106,7 +1112,7 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                         actions.append(f"dis_limit_restored={intent.restore_discharge_limit:g}")
 
         if intent.intent == InverterIntentType.SAFE_PARK:
-            applied = self.verify_restored(hass, config, intent)
+            applied = self.verify_restored(hass, config, intent) if intent.verify_after_write else applied
         return DispatchOutcome(
             applied=applied,
             reason_code=f"solax_workmode_{mode_key}" if applied else "solax_workmode_failed",

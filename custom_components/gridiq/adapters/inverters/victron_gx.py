@@ -637,7 +637,7 @@ class VictronGXInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok_soc:
                     actions.append(f"min_soc={snap_victron_min_soc(intent.target_soc_pct)}%")
             ok_all = bool(ok_sp and ok_soc)
-            if intent.intent == InverterIntentType.SAFE_PARK and ok_all:
+            if intent.intent == InverterIntentType.SAFE_PARK and ok_all and intent.verify_after_write:
                 ok_all = self.verify_restored(hass, config, intent)
             return DispatchOutcome(
                 applied=ok_all,

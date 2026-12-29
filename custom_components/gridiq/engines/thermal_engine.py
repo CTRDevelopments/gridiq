@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import math
@@ -12,6 +13,7 @@ from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
 from ..adapters.base import (
+    DispatchOutcome,
     HeatPumpCapabilities,
     HeatPumpIntent,
     HeatPumpIntentType,
@@ -38,6 +40,7 @@ from .helpers import (
     get_offpeak_windows,
     is_dt_in_offpeak,
     parse_local_naive,
+    reconcile_baseline_field,
 )
 
 if TYPE_CHECKING:
@@ -50,6 +53,69 @@ _DECAY_TEST_DEFAULT_HOURS = 8.0
 _STEP_TEST_DURATION_HOURS = 2.0
 _EMITTER_TEST_DURATION_HOURS = 2.0
 _RESTORE_RETRY_DELAY_SEC = 60.0
+_RESTORE_VERIFY_TIMEOUT_SEC = 20.0
+_RESTORE_VERIFY_POLL_SEC = 1.0
+
+_HP_FIELD_SPECS: tuple[tuple[str, str, float, bool], ...] = (
+    ("flow_setpoint", "original_flow_setpoint", 0.15, False),
+    ("target_temp", "original_target_temp", 0.15, False),
+    ("hvac_mode", "original_hvac_mode", 0.0, True),
+    ("heating_curve", "original_heating_curve", 0.02, False),
+)
+
+
+def _cancel_mpc_handback_retry(coordinator: GridIQCoordinator) -> None:
+    """Cancel any scheduled MPC handback retry callback."""
+    prev_unsub = getattr(coordinator, "_mpc_handback_retry_unsub", None)
+    if callable(prev_unsub):
+        prev_unsub()
+    coordinator._mpc_handback_retry_unsub = None
+
+
+def _reconcile_hp_state(
+    adapter: Any,
+    hass: Any,
+    config: dict[str, Any],
+    fields: set[str],
+    originals: dict[str, Any],
+    last_written: dict[str, Any],
+) -> tuple[set[str], set[str], set[str]]:
+    """Classify heat pump fields as (to_rewrite, offline, resolved_to_clear)."""
+    live = adapter.read_baseline(hass, config)
+    to_rewrite: set[str] = set()
+    offline: set[str] = set()
+    resolved: set[str] = set()
+    transport_ok = (
+        adapter.restore_service_available(hass)
+        if hasattr(adapter, "restore_service_available")
+        else True
+    )
+    for f_name, orig_key, tol, is_str in _HP_FIELD_SPECS:
+        if f_name not in fields:
+            continue
+        orig_val = originals.get(orig_key)
+        if orig_val is None:
+            resolved.add(f_name)
+            continue
+        if not transport_ok:
+            offline.add(f_name)
+            continue
+        cur_val = live.get(orig_key)
+        lw_val = last_written.get(f_name) if isinstance(last_written, dict) else None
+        status = reconcile_baseline_field(cur_val, orig_val, lw_val, tol=tol, is_str=is_str)
+        if status in ("clear_ok", "clear_user_changed"):
+            if status == "clear_user_changed":
+                _LOGGER.info(
+                    "GridIQ heat pump restore (%s): leaving '%s' untouched because user changed it",
+                    getattr(adapter, "adapter_id", "unknown"),
+                    f_name,
+                )
+            resolved.add(f_name)
+        elif status == "offline":
+            offline.add(f_name)
+        else:
+            to_rewrite.add(f_name)
+    return to_rewrite, offline, resolved
 
 
 def _fallback_solar_gain(hour: int, condition: str) -> float:
@@ -515,10 +581,14 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     }
 
 
-async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
-    """Restore saved heat pump settings when MPC is turned off; retain and retry if unverified."""
-    baseline = coordinator.storage.get_heatpump_baseline()
-    if not baseline.get("mpc_has_written"):
+async def async_handback_mpc(
+    coordinator: GridIQCoordinator, *, schedule_retry: bool = True
+) -> None:
+    """Restore saved heat pump settings with 3-way user-change check, settle polling, and safe retry."""
+    storage = coordinator.storage
+    baseline = storage.get_heatpump_baseline()
+    if not baseline.get("mpc_has_written") and not baseline.get("handback_pending"):
+        _cancel_mpc_handback_retry(coordinator)
         return
 
     adapter = resolve_heatpump_adapter(coordinator.config)
@@ -526,85 +596,118 @@ async def async_handback_mpc(coordinator: GridIQCoordinator) -> None:
     target_attrs = dict(coordinator.data.get("active_target_attrs", {}))
 
     if not caps.is_advisory_only:
-        hp_modified = coordinator.storage.get_modified_heatpump_fields()
+        hp_modified = storage.get_modified_heatpump_fields()
         if not hp_modified:
-            # Backwards compatibility for pre-0.7.6 baselines without modified_fields
             if caps.supports_flow_temp_control:
                 hp_modified = {"flow_setpoint"}
             elif caps.supports_room_temp_control:
                 hp_modified = {"target_temp", "hvac_mode"}
 
-        restore_target = (
-            baseline.get("original_target_temp")
-            if "target_temp" in hp_modified
-            else None
+        lw_map = baseline.get("last_written") if isinstance(baseline.get("last_written"), dict) else {}
+        to_rewrite, offline, resolved = _reconcile_hp_state(
+            adapter, coordinator.hass, coordinator.config, hp_modified, baseline, lw_map
         )
-        restore_mode = (
-            baseline.get("original_hvac_mode")
-            if "hvac_mode" in hp_modified
-            else None
-        )
-        restore_flow = (
-            baseline.get("original_flow_setpoint")
-            if "flow_setpoint" in hp_modified
-            else None
-        )
-        restore_curve = (
-            baseline.get("original_heating_curve")
-            if "heating_curve" in hp_modified
-            else None
-        )
-        outcome = await adapter.async_execute_intent(
-            coordinator.hass,
-            coordinator.config,
-            HeatPumpIntent(
-                intent=HeatPumpIntentType.RESUME_AUTO,
-                target_temp_c=restore_target,
-                restore_hvac_mode=restore_mode,
-                restore_flow_temp_c=restore_flow,
-                restore_heating_curve=restore_curve,
-                reason="MPC switched off — restored saved heat pump settings.",
-            ),
-        )
-        if not outcome.applied:
-            baseline["handback_pending"] = True
-            await coordinator.storage.async_save()
-            _LOGGER.warning(
-                "GridIQ MPC handback deferred (%s): %s — retrying in %.0fs",
+        for f_name in resolved:
+            storage.clear_heatpump_field(f_name)
+        if resolved:
+            await storage.async_save()
+
+        if to_rewrite or offline:
+            restore_target = baseline.get("original_target_temp") if "target_temp" in to_rewrite else None
+            restore_mode = baseline.get("original_hvac_mode") if "hvac_mode" in to_rewrite else None
+            restore_flow = baseline.get("original_flow_setpoint") if "flow_setpoint" in to_rewrite else None
+            restore_curve = baseline.get("original_heating_curve") if "heating_curve" in to_rewrite else None
+
+            if to_rewrite:
+                outcome = await adapter.async_execute_intent(
+                    coordinator.hass,
+                    coordinator.config,
+                    HeatPumpIntent(
+                        intent=HeatPumpIntentType.RESUME_AUTO,
+                        target_temp_c=restore_target,
+                        restore_hvac_mode=restore_mode,
+                        restore_flow_temp_c=restore_flow,
+                        restore_heating_curve=restore_curve,
+                        reason="MPC switched off — restored saved heat pump settings.",
+                        verify_after_write=False,
+                    ),
+                )
+            else:
+                outcome = DispatchOutcome(
+                    applied=False,
+                    reason_code="restore_target_unavailable",
+                    decision_summary="Heat pump restore target unavailable; retaining baseline for retry.",
+                )
+
+            rem_fields = set(to_rewrite) | set(offline)
+            if outcome.applied:
+                lw_map = baseline.get("last_written") if isinstance(baseline.get("last_written"), dict) else {}
+                rem_rw, rem_off, step_res = _reconcile_hp_state(
+                    adapter, coordinator.hass, coordinator.config, rem_fields, baseline, lw_map
+                )
+                for f_name in step_res:
+                    storage.clear_heatpump_field(f_name)
+                if rem_rw and not rem_off and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + _RESTORE_VERIFY_TIMEOUT_SEC
+                    while rem_rw and not rem_off:
+                        remaining_s = deadline - loop.time()
+                        if remaining_s <= 0:
+                            break
+                        await asyncio.sleep(min(_RESTORE_VERIFY_POLL_SEC, remaining_s))
+                        lw_map = baseline.get("last_written") if isinstance(baseline.get("last_written"), dict) else {}
+                        rem_rw, rem_off, step_res = _reconcile_hp_state(
+                            adapter, coordinator.hass, coordinator.config, rem_rw | rem_off, baseline, lw_map
+                        )
+                        for f_name in step_res:
+                            storage.clear_heatpump_field(f_name)
+                rem_fields = rem_rw | rem_off
+
+            if not outcome.applied or rem_fields:
+                baseline["handback_pending"] = True
+                await storage.async_save()
+                _LOGGER.warning(
+                    "GridIQ MPC handback deferred (%s): %s (pending=%s)",
+                    adapter.adapter_id,
+                    outcome.decision_summary,
+                    sorted(rem_fields),
+                )
+                if schedule_retry:
+                    _cancel_mpc_handback_retry(coordinator)
+
+                    @callback
+                    def _retry_mpc_handback(_now: Any) -> None:
+                        coordinator._mpc_handback_retry_unsub = None
+                        if (
+                            not coordinator.controls.get("mpc_master_switch", False)
+                            and storage.get_heatpump_baseline().get("handback_pending")
+                        ):
+                            coordinator.hass.async_create_task(coordinator.async_handback_mpc())
+
+                    coordinator._mpc_handback_retry_unsub = async_call_later(
+                        coordinator.hass, _RESTORE_RETRY_DELAY_SEC, _retry_mpc_handback
+                    )
+                target_attrs["hardware_applied"] = False
+                target_attrs["decision_reason_code"] = (
+                    outcome.reason_code if not outcome.applied else "restore_verification_failed"
+                )
+                target_attrs["decision_summary"] = (
+                    outcome.decision_summary
+                    if not outcome.applied
+                    else "Heat pump restore could not be confirmed yet — retaining saved baseline for retry."
+                )
+                coordinator.data["active_target_attrs"] = target_attrs
+                return
+
+            _LOGGER.info(
+                "GridIQ MPC handback complete (%s): %s",
                 adapter.adapter_id,
                 outcome.decision_summary,
-                _RESTORE_RETRY_DELAY_SEC,
             )
-            prev_unsub = getattr(coordinator, "_mpc_handback_retry_unsub", None)
-            if callable(prev_unsub):
-                prev_unsub()
 
-            @callback
-            def _retry_mpc_handback(_now: Any) -> None:
-                coordinator._mpc_handback_retry_unsub = None
-                if (
-                    not coordinator.controls.get("mpc_master_switch", False)
-                    and coordinator.storage.get_heatpump_baseline().get("handback_pending")
-                ):
-                    coordinator.hass.async_create_task(coordinator.async_handback_mpc())
-
-            coordinator._mpc_handback_retry_unsub = async_call_later(
-                coordinator.hass, _RESTORE_RETRY_DELAY_SEC, _retry_mpc_handback
-            )
-            target_attrs["hardware_applied"] = False
-            target_attrs["decision_reason_code"] = outcome.reason_code
-            target_attrs["decision_summary"] = outcome.decision_summary
-            coordinator.data["active_target_attrs"] = target_attrs
-            return
-
-        _LOGGER.info(
-            "GridIQ MPC handback complete (%s): %s",
-            adapter.adapter_id,
-            outcome.decision_summary,
-        )
-
-    coordinator.storage.clear_heatpump_baseline()
-    await coordinator.storage.async_save()
+    _cancel_mpc_handback_retry(coordinator)
+    storage.clear_heatpump_baseline()
+    await storage.async_save()
 
     target_attrs["hardware_applied"] = False
     target_attrs["decision_reason_code"] = "mpc_disabled"
@@ -742,6 +845,7 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
             else 15.0
         )
         coordinator.storage.mark_heatpump_field_modified("flow_setpoint")
+        coordinator.storage.record_heatpump_last_written("flow_setpoint", flow)
         await coordinator.storage.async_save()
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
@@ -755,10 +859,12 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         target_attrs["target_flow_temp_c"] = flow
     elif caps.supports_room_temp_control:
         coordinator.storage.mark_heatpump_field_modified("target_temp")
+        coordinator.storage.record_heatpump_last_written("target_temp", t_target)
         clim_eid = coordinator.config.get("hp_climate_entity")
         clim_st = coordinator.hass.states.get(str(clim_eid)) if clim_eid else None
         if clim_st is not None and str(clim_st.state).strip().lower() == "off":
             coordinator.storage.mark_heatpump_field_modified("hvac_mode")
+            coordinator.storage.record_heatpump_last_written("hvac_mode", "heat")
         await coordinator.storage.async_save()
         outcome = await adapter.async_execute_intent(
             coordinator.hass,
@@ -788,42 +894,99 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
 # PERSISTENT, DEADLINE-GUARDED THERMAL CALIBRATION TESTS (DECAY, STEP, EMITTER)
 # -----------------------------------------------------------------------------
 async def _async_restore_calibration_hvac(
-    coordinator: GridIQCoordinator, cal_state: dict[str, Any], reason: str
+    coordinator: GridIQCoordinator,
+    cal_state: dict[str, Any],
+    reason: str,
+    *,
+    schedule_retry: bool = True,
 ) -> None:
-    """Restore exact pre-test HVAC settings; retain snapshot and retry until verified."""
+    """Restore exact pre-test HVAC settings with 3-way user-change check and settle polling."""
     adapter = resolve_heatpump_adapter(coordinator.config)
     caps = adapter.effective_capabilities(coordinator.config)
 
     if not caps.is_advisory_only:
-        outcome = await adapter.async_execute_intent(
-            coordinator.hass,
-            coordinator.config,
-            HeatPumpIntent(
-                intent=HeatPumpIntentType.RESUME_AUTO,
-                target_temp_c=cal_state.get("original_target_temp"),
-                restore_hvac_mode=cal_state.get("original_hvac_mode"),
-                restore_flow_temp_c=cal_state.get("original_flow_setpoint"),
-                restore_heating_curve=cal_state.get("original_heating_curve"),
-                reason=reason,
-            ),
+        cal_fields = set(cal_state.get("modified_fields") or [])
+        if not cal_fields:
+            cal_fields = {
+                f_name
+                for f_name, orig_key, _, _ in _HP_FIELD_SPECS
+                if cal_state.get(orig_key) is not None
+            }
+        lw_map = cal_state.get("last_written") if isinstance(cal_state.get("last_written"), dict) else {}
+        to_rewrite, offline, resolved = _reconcile_hp_state(
+            adapter, coordinator.hass, coordinator.config, cal_fields, cal_state, lw_map
         )
-        if not outcome.applied:
-            now = dt_util.now().replace(tzinfo=None, microsecond=0)
-            cal = coordinator.storage.get_calibration_test()
-            cal.update(cal_state)
-            cal["active"] = True
-            cal["restore_pending"] = True
-            cal["ends_at"] = now.isoformat()
-            coordinator.controls["cal_test_active"] = True
-            await coordinator.storage.async_save()
-            coordinator.schedule_calibration_deadline(_RESTORE_RETRY_DELAY_SEC)
-            _LOGGER.warning(
-                "GridIQ calibration HVAC restore deferred (%s): %s — retrying in %.0fs",
-                adapter.adapter_id,
-                outcome.decision_summary,
-                _RESTORE_RETRY_DELAY_SEC,
-            )
-            return
+        cal_state = dict(cal_state)
+        for f_name in resolved:
+            cal_fields.discard(f_name)
+            for fn_k, orig_k, _, _ in _HP_FIELD_SPECS:
+                if fn_k == f_name:
+                    cal_state[orig_k] = None
+        cal_state["modified_fields"] = sorted(cal_fields)
+
+        if to_rewrite or offline:
+            if to_rewrite:
+                outcome = await adapter.async_execute_intent(
+                    coordinator.hass,
+                    coordinator.config,
+                    HeatPumpIntent(
+                        intent=HeatPumpIntentType.RESUME_AUTO,
+                        target_temp_c=cal_state.get("original_target_temp") if "target_temp" in to_rewrite else None,
+                        restore_hvac_mode=cal_state.get("original_hvac_mode") if "hvac_mode" in to_rewrite else None,
+                        restore_flow_temp_c=cal_state.get("original_flow_setpoint") if "flow_setpoint" in to_rewrite else None,
+                        restore_heating_curve=cal_state.get("original_heating_curve") if "heating_curve" in to_rewrite else None,
+                        reason=reason,
+                        verify_after_write=False,
+                    ),
+                )
+            else:
+                outcome = DispatchOutcome(
+                    applied=False,
+                    reason_code="restore_target_unavailable",
+                    decision_summary="Calibration restore target unavailable; retaining snapshot for retry.",
+                )
+
+            rem_fields = set(to_rewrite) | set(offline)
+            if outcome.applied:
+                rem_rw, rem_off, step_res = _reconcile_hp_state(
+                    adapter, coordinator.hass, coordinator.config, rem_fields, cal_state, lw_map
+                )
+                for f_name in step_res:
+                    cal_fields.discard(f_name)
+                if rem_rw and not rem_off and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
+                    loop = asyncio.get_running_loop()
+                    deadline = loop.time() + _RESTORE_VERIFY_TIMEOUT_SEC
+                    while rem_rw and not rem_off:
+                        remaining_s = deadline - loop.time()
+                        if remaining_s <= 0:
+                            break
+                        await asyncio.sleep(min(_RESTORE_VERIFY_POLL_SEC, remaining_s))
+                        rem_rw, rem_off, step_res = _reconcile_hp_state(
+                            adapter, coordinator.hass, coordinator.config, rem_rw | rem_off, cal_state, lw_map
+                        )
+                        for f_name in step_res:
+                            cal_fields.discard(f_name)
+                rem_fields = rem_rw | rem_off
+                cal_state["modified_fields"] = sorted(cal_fields)
+
+            if not outcome.applied or rem_fields:
+                now = dt_util.now().replace(tzinfo=None, microsecond=0)
+                cal = coordinator.storage.get_calibration_test()
+                cal.update(cal_state)
+                cal["active"] = True
+                cal["restore_pending"] = True
+                cal["ends_at"] = now.isoformat()
+                coordinator.controls["cal_test_active"] = True
+                await coordinator.storage.async_save()
+                if schedule_retry:
+                    coordinator.schedule_calibration_deadline(_RESTORE_RETRY_DELAY_SEC)
+                _LOGGER.warning(
+                    "GridIQ calibration HVAC restore deferred (%s): %s (pending=%s)",
+                    adapter.adapter_id,
+                    outcome.decision_summary,
+                    sorted(rem_fields),
+                )
+                return
 
     coordinator.cancel_calibration_deadline()
     coordinator.storage.clear_calibration_test()
@@ -912,6 +1075,8 @@ async def async_begin_decay_test(
             "ends_at": ends_at.isoformat(),
             "start_indoor_temp": round(float(start_in), 2),
             "start_outdoor_temp": round(float(start_out), 2),
+            "modified_fields": ["target_temp", "hvac_mode"],
+            "last_written": {"target_temp": 5.0},
             **snap,
         }
     )
@@ -1053,6 +1218,8 @@ async def async_step_response_test(coordinator: GridIQCoordinator) -> None:
             "ends_at": ends_at.isoformat(),
             "start_indoor_temp": telemetry.indoor_temp_c,
             "start_outdoor_temp": telemetry.outdoor_temp_c,
+            "modified_fields": ["target_temp"],
+            "last_written": {"target_temp": 30.0},
             **snap,
         }
     )
@@ -1117,6 +1284,8 @@ async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
             "ends_at": ends_at.isoformat(),
             "start_indoor_temp": telemetry.indoor_temp_c,
             "start_outdoor_temp": telemetry.outdoor_temp_c,
+            "modified_fields": ["flow_setpoint"],
+            "last_written": {"flow_setpoint": 35.0},
             **snap,
         }
     )
@@ -1162,7 +1331,10 @@ async def async_complete_active_calibration_test(coordinator: GridIQCoordinator)
 
 
 async def async_cancel_calibration_test(
-    coordinator: GridIQCoordinator, reason: str = "cancelled"
+    coordinator: GridIQCoordinator,
+    reason: str = "cancelled",
+    *,
+    schedule_retry: bool = True,
 ) -> None:
     """Cancel an active calibration test immediately and restore saved pre-test heating settings."""
     cal = coordinator.storage.get_calibration_test()
@@ -1182,6 +1354,7 @@ async def async_cancel_calibration_test(
         coordinator,
         saved,
         reason=f"{test_type.title()} test {reason} — restored original pre-test heating settings.",
+        schedule_retry=schedule_retry,
     )
 
 

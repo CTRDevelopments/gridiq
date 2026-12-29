@@ -563,3 +563,43 @@ def extract_free_energy_sessions(
                 _ingest_list(comp_st.attributes.get("sessions"))
 
     return sorted(seen, key=lambda span: span[0])
+
+
+def values_match(
+    a: Any, b: Any, *, tol: float = 0.0, is_str: bool = False
+) -> bool:
+    """Compare two hardware values with numeric tolerance or case-insensitive string equality."""
+    if a is None or b is None:
+        return False
+    if is_str:
+        return str(a).strip().lower() == str(b).strip().lower()
+    try:
+        return abs(float(a) - float(b)) <= tol
+    except (ValueError, TypeError):
+        return str(a).strip().lower() == str(b).strip().lower()
+
+
+def reconcile_baseline_field(
+    current: Any,
+    original: Any,
+    last_written: Any,
+    *,
+    tol: float = 0.0,
+    is_str: bool = False,
+) -> str:
+    """Classify a pending baseline field as 'offline', 'clear_ok', 'clear_user_changed', or 'rewrite'.
+
+    - current is None -> 'offline' (device unavailable/unknown; retain baseline and retry)
+    - current == original -> 'clear_ok' (restore confirmed; clear saved field)
+    - last_written is known and current != last_written -> 'clear_user_changed' (user edited it; leave untouched & clear)
+    - otherwise -> 'rewrite' (still at GridIQ's last written value, or legacy baseline without last_written)
+    """
+    if current is None:
+        return "offline"
+    if original is not None and values_match(current, original, tol=tol, is_str=is_str):
+        return "clear_ok"
+    if last_written is not None and not values_match(
+        current, last_written, tol=tol, is_str=is_str
+    ):
+        return "clear_user_changed"
+    return "rewrite"

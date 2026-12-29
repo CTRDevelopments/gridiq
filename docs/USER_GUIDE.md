@@ -97,7 +97,7 @@ Displays your live battery SoC bar, dynamic reserve floor, real-time PV/Grid/Hom
 
 ### 4.2 Agenda Tab
 Switches between **Today**, **Tomorrow**, and **48h** views:
-- **SoC & Export Trajectory Chart:** Plots planned vs. actual battery SoC and export power, with an auto-scaling right-hand kW axis matched to your configured **Max Battery Export Rate**.
+- **SoC & Export Trajectory Chart:** Plots planned vs. actual battery SoC and export power.
 - **Daily Energy Pace:** Compares cumulative actual vs. forecast household load, solar PV, and heat pump usage through the day.
 - **Half-Hourly Action Table:** Click any row to inspect the exact tariff price, DP action (`📥` Charge, `📤` Export, `─` Hold), target SoC limit, and decision reason.
 
@@ -122,10 +122,8 @@ Switches between **Today**, **Tomorrow**, and **48h** views:
 | **Battery Capacity** | `10–150 kWh` | Nominal usable battery pack capacity. |
 | **End-of-Day Min SoC** | `10–50%` (default `20%`) | Hard reserve floor GridIQ protects at end of day and during exports. |
 | **Max Grid Charge SoC** | `80–100%` (default `95%`) | Normal grid-charge ceiling. Free sessions, negative/plunge prices (`≤0p`), and Weekly 100% Balance unlock `100%` automatically. |
-| **Max Battery Charge Rate** | `1.0–30.0 kW` (`0.5 kW` step) | Maximum AC/DC battery charging ceiling used by the DP solver and gentle ramp. |
-| **Max Battery Export Rate** | `0.0–30.0 kW` (`0.1 kW` step) | Maximum voluntary battery export/discharge ceiling (e.g. `3.6 kW` for UK G98 or your G99 DNO limit). Set to **`0.0 kW`** to disable all voluntary battery exports. |
-| **Inverter AC↔DC Efficiency** | `0.80–1.00` (default `0.96`) | Single-leg AC↔DC inverter efficiency. Applied once on AC grid charge and once on AC discharge/export; bypassed on DC-coupled solar PV charging. |
-| **Battery DC Efficiency** | `0.50–1.00` (default `0.92`) | Battery electrochemical DC round-trip efficiency (~96% one-way at `0.92`). Combined AC-to-AC round-trip efficiency is $\eta_{\text{inv}}^2 \times \eta_{\text{dc}}$ (~84.8% default). |
+| **Max Battery Charge Rate** | `1.0–30.0 kW` (`0.5 kW` step) | Maximum battery charging ceiling used by the DP solver and gentle ramp. |
+| **Round-Trip Efficiency** | `0.50–1.00` (default `0.90`) | Effective AC-to-AC battery round-trip efficiency used by the planner and 48h DP solver. |
 | **Battery Wear Cost** | `0–25 p/kWh` (default `2.0 p`) | Cycle degradation cost factored into arbitrage break-even hurdles. |
 | **Minimum Profit Margin** | `0–50%` (default `10%`) | Extra spread hurdle required above break-even before cycling the battery for export arbitrage. |
 | **Gentle Off-Peak Charging** | Switch (default ON) | Spreads bulk charging across the off-peak window to finish 1 hour early for cell balancing; automatically switches to full rate if cold temperatures or high-SoC taper make remaining time tight. |
@@ -133,34 +131,12 @@ Switches between **Today**, **Tomorrow**, and **48h** views:
 
 ---
 
-## 5. Battery Health, 7×6 Rate Curves & Pack Thermal Learner
+## 5. Battery Health & Learning
 
-Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles for **Learned Usable Capacity**, **Learned Round-Trip Efficiency**, and the **Apply Learned Battery Stats** toggle (off = Shadow Mode read-only; on = feeds learned capacity, split efficiencies, and 7×6 curves into the planner and 48h DP solver).
+Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles for **Learned Usable Capacity**, **Learned Round-Trip Efficiency**, and the **Apply Learned Battery Stats** toggle (off = observe only; on = feeds learned capacity and round-trip efficiency into the planner and 48h DP solver).
 
-Directly below the tiles is the collapsible **Battery Learning Logbook & 3D Rate Curves** drawer with four tabs:
-
-![GridIQ 3D Battery Rate Surface](images/battery-learning-3d.png)
-
-### 5.1 Rate Surface (3D Mesh & 2D Heatmap)
-- **7 SoC × 6 Temp Grid:** Captures both high-SoC absorption taper (`85–90%`, `90–95%`, `95–100%`) and cold-temperature BMS throttling (`<0 °C` LFP charge cutoff, `0–5 °C`, `5–10 °C`, `10–15 °C`, `15–20 °C`, `≥20 °C`).
-- **Interactive Controls:** Switch between **Charge Curve** and **Discharge Curve**, toggle **3D Surface** (drag to orbit, click **Reset** to re-center) vs. **2D Heatmap** (exact kW numbers and sample counts per cell).
-- **Visual Cues:**
-  - **Glowing yellow dot:** Live battery operating point `(SoC %, Temp °C → effective kW)`.
-  - **Solid white borders:** Cells backed by real learned observations (`≥3` unthrottled or BMS-limit samples).
-  - **Dashed borders:** Conservative default LFP/NMC BMS taper curves scaled to your configured charge/export limits.
-- **Bias-Free Learning:** Throttled gentle off-peak charging never drags down your learned charge ceiling. If BMS CCL/DCL limits are mapped, GridIQ records true BMS limits continuously (even while idle, including `0 A` freeze cutoffs).
-
-![GridIQ 2D Rate Heatmap & Thermal Model](images/battery-learning-heatmap.png)
-
-### 5.2 Thermal Model Tab
-When a **Battery / Min Cell Temperature** sensor is mapped, GridIQ passively fits a single-node pack thermal model from normal daily operation:
-- **Enclosure Coupling ($c_0, c_{\text{out}}$):** Fitted from rested idle samples (`≥3 h` idle across `≥4 °C` outdoor swing) to classify your battery as *Indoor / Heated Room*, *Semi-Sheltered / Garage*, or *Outdoor / Unheated*.
-- **Cooling Time Constant ($\tau_{\text{batt}}$):** Learned from natural idle cooling runs (`2–24 h`).
-- **Joule Self-Heating ($k_{\text{heat}}$):** Learned from sustained high-power runs (`≥1.5 kW` for `≥45 min`) using $\int P_{\text{dc}}^2\,dt$ after subtracting ambient drift. Starts at `0.0` (zero assumed heating) until `≥3` runs are confirmed, then applies a conservative `0.85×` multiplier (capped at `+10 °C` above ambient) inside a conditional **2-pass cold-weather DP solve**.
-
-### 5.3 Capacity & RTE Logbook Tabs
-- **Capacity Log:** Records contiguous `≥25%` SoC charge/discharge segments (rejecting `±15%` outliers) with DC kWh, raw estimate, and EWMA smoothed usable kWh.
-- **RTE Log:** Records closed-loop `≥25%` SoC cycles returning within `±1%` of starting SoC, logging AC-in, AC-out, **AC RTE %**, and (when DC battery power is measured) decomposed **Battery DC RTE %** and **Inverter Leg Efficiency %**.
+- **Capacity Learning:** Records contiguous `≥25%` SoC charge/discharge segments (filtering sudden BMS SoC jumps and outliers) to estimate real usable pack capacity (kWh).
+- **Round-Trip Efficiency (RTE):** Tracks closed-loop cycles returning close to starting SoC to refine effective AC round-trip efficiency over time.
 
 ---
 
@@ -190,9 +166,9 @@ When a **Battery / Min Cell Temperature** sensor is mapped, GridIQ passively fit
 GridIQ is engineered so it never leaves your hardware in an unexpected state:
 
 1. **Read-Before-Write Minimum SoC:** GridIQ will not write Minimum SoC to any inverter until your pre-existing reserve has been read and saved. Your original reserve is never silently lowered below its pre-GridIQ value unless you explicitly adjust **End-of-Day Min SoC**.
-2. **Stop, Reload & Removal Protection:** Switching to **Stop** (or applying a manual grid-relay override) hands control back, restores only fields GridIQ actually modified, and clears the saved baseline. Manual settings you apply while stopped (such as an 80% storm-prep reserve or VE.Bus Off) survive Home Assistant restarts, reloads, and integration removal untouched. Re-enabling **Auto** captures a fresh baseline from your hardware.
+2. **Stop, Reload & Removal Protection:** GridIQ records each field's `last_written` value alongside its saved original. When restoring on **Stop**, reload, or removal, GridIQ waits briefly for MQTT / polled Modbus readback confirmation, and before every retry (or after reload/re-enable/removal) compares the live value against both `original` and `last_written`: if it matches `original`, it clears; if it matches `last_written`, it rewrites `original`; if it is `unavailable`/`unknown`, it waits and retries; if it is anything else, it leaves your manual change untouched (such as an 80% storm-prep reserve or VE.Bus Off) and clears the saved field. Changing **Battery Minimum Reserve SoC** manually in GridIQ also clears and cancels the pending restore for `min_soc`.
 3. **Unavailable Telemetry Guards:** If `battery_soc` is `unknown` or `unavailable`, the dispatcher skips execution with zero inverter writes. The moment a valid SoC arrives after boot, GridIQ triggers a one-shot cold-start refresh (`overnight_planner` → `simulator` → `dispatcher`).
-4. **Verified Heat Pump Restores:** Both Vaillant eBUSd and Generic HA heat pump adapters verify target availability and readback values after restoring from MPC or calibration tests. If an entity is offline during startup recovery, GridIQ keeps the restore pending in storage and retries every 60 seconds until confirmed.
+4. **Verified Heat Pump Restores:** Both Vaillant eBUSd and Generic HA heat pump adapters wait briefly for readback confirmation after restoring from MPC or calibration tests and use the same `original` / `last_written` 3-way check so manual changes made after handback are never overwritten. Unloads do not schedule dangling retry timers.
 5. **Strict BMS Reserve Ceiling:** Adapters with `max_writable_reserve_soc < 100` (e.g. `98%`) automatically clamp reserve writes to the hardware ceiling to prevent write-verification conflicts.
 6. **Adapter Health & 24h Conflict Monitor:** Every card includes a collapsible **Adapter Health** log flagging unexpected external writes or unverified hardware commands with one-click **Re-Apply** and **Dismiss**.
 
@@ -225,8 +201,7 @@ Restricted to Home Assistant administrators with strict input validation:
 ## 10. Troubleshooting
 
 - **Thermal card shows missing sensors right after restart:** GridIQ now listens for indoor, outdoor, flow, cylinder, and thermal power sensors to come online and refreshes automatically. If a card still shows cached data after an upgrade, hard-refresh your browser (`Ctrl+F5`).
-- **Battery Learning Logbook says *"Pack thermal learning is auto-disabled"*:** Map a **Battery / Min Cell Temperature** sensor under **Configure → Inverter, Battery & Grid** and submit.
-- **3D Rate Surface shows dashed borders everywhere:** Dashed quads indicate conservative default BMS curves. Once GridIQ collects `≥3` unthrottled samples (or `≥3` readings from mapped BMS CCL/DCL sensors) in a `(Temp, SoC)` cell, its border switches to solid white; turn on **Apply Learned Battery Stats** to activate learned curves in the 48h DP solver.
+- **Learned battery stats stay unchanged:** GridIQ requires contiguous `≥25%` SoC charge/discharge segments (and closed-loop cycles for RTE) before updating learned values; toggle **Apply Learned Battery Stats** on once you want learned values fed into the 48h DP solver.
 - **Running the automated test suite locally:**
   ```bash
   pytest tests/test_hardware_safety.py

@@ -218,14 +218,14 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 else st_f.state
             )
             try:
-                if raw_f is None or abs(float(raw_f) - float(intent.restore_flow_temp_c)) > 0.5:
+                if raw_f is None or abs(float(raw_f) - float(intent.restore_flow_temp_c)) > 0.15:
                     return False
             except (ValueError, TypeError):
                 return False
 
         if curve_eid and intent.restore_heating_curve is not None:
             val_c = read_entity_float(hass, curve_eid)
-            if val_c is None or abs(val_c - float(intent.restore_heating_curve)) > 0.05:
+            if val_c is None or abs(val_c - float(intent.restore_heating_curve)) > 0.02:
                 return False
 
         if clim_eid and (intent.target_temp_c is not None or intent.restore_hvac_mode):
@@ -239,7 +239,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 raw_t = st_c.attributes.get("temperature")
                 if raw_t is not None:
                     try:
-                        if abs(float(raw_t) - float(intent.target_temp_c)) > 0.5:
+                        if abs(float(raw_t) - float(intent.target_temp_c)) > 0.15:
                             return False
                     except (ValueError, TypeError):
                         return False
@@ -627,7 +627,7 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                         reason_code="no_restore_target",
                         decision_summary="No saved heat pump settings to restore.",
                     )
-                if not self.verify_restored(hass, config, intent):
+                if intent.verify_after_write and not self.verify_restored(hass, config, intent):
                     return DispatchOutcome(
                         applied=False,
                         reason_code="restore_verification_failed",

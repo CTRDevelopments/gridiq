@@ -1568,3 +1568,609 @@ async def test_mpc_flow_handback_never_overwrites_untouched_thermostat_or_curve_
 
     assert len(mpc_callbacks) == 1
     assert getattr(mpc_callbacks[0], "_hass_callback", False) is True
+
+
+# =============================================================================
+# 7. V0.7.7 DELAYED READBACK, 3-WAY LAST-WRITTEN CHECK, MANUAL CANCEL & SOLAX FIX
+# =============================================================================
+
+
+def _install_delayed_state_services(
+    hass: Any, *, apply_on_poll: int = 2
+) -> tuple[list[tuple[str, str, dict[str, Any]]], list[dict[str, Any]]]:
+    """Record service calls WITHOUT updating hass.states immediately; flush pending updates via returned queue."""
+    pending: list[dict[str, Any]] = []
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def _record(domain: str, service: str, data: dict[str, Any]) -> None:
+        calls.append((domain, service, dict(data)))
+        pending.append({"domain": domain, "service": service, "data": dict(data), "remaining": apply_on_poll})
+
+    hass.services.on_call = _record
+    return calls, pending
+
+
+def _flush_pending_once(hass: Any, pending: list[dict[str, Any]]) -> None:
+    """Decrement delay ticks on pending simulated device replies and apply those reaching 0."""
+    still: list[dict[str, Any]] = []
+    for item in pending:
+        item["remaining"] -= 1
+        if item["remaining"] > 0:
+            still.append(item)
+            continue
+        data = item["data"]
+        service = item["service"]
+        domain = item["domain"]
+        if domain == "modbus" and service == "write_register":
+            if data.get("address") == REG_MIN_SOC:
+                st = hass.states.get("sensor.victron_ess_min_soc")
+                attrs = dict(st.attributes) if st else {}
+                val = data["value"] / 10.0 if attrs.get("unit_of_measurement") == "%" else data["value"]
+                hass.states.set("sensor.victron_ess_min_soc", str(val), attrs)
+            continue
+        eid = data.get("entity_id")
+        if not eid:
+            continue
+        st = hass.states.get(eid)
+        attrs = dict(st.attributes) if st else {}
+        if service == "set_value":
+            hass.states.set(eid, str(data["value"]), attrs)
+        elif service == "select_option":
+            hass.states.set(eid, str(data["option"]), attrs)
+        elif service == "set_temperature":
+            attrs["temperature"] = data["temperature"]
+            hass.states.set(eid, st.state if st else "heat", attrs)
+        elif service == "set_hvac_mode":
+            hass.states.set(eid, str(data["hvac_mode"]), attrs)
+    pending[:] = still
+
+
+@pytest.mark.asyncio
+async def test_victron_gx_delayed_readback_confirms_within_settle_window(
+    fake_hass: Any,
+) -> None:
+    """GX MQTT reply arriving after 2 polls confirms cleanly on Stop with zero retry timer scheduled."""
+    import custom_components.gridiq.engines.dispatcher as disp_mod
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode", "on", {"options": ["on", "off", "charger_only", "inverter_only"]}
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord)
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 20.0
+    assert coord.storage.get_inverter_last_written("min_soc") == 100.0
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    # Switch to delayed-reply service behavior (simulates GX MQTT round-trip)
+    _calls, pending = _install_delayed_state_services(fake_hass, apply_on_poll=2)
+    scheduled: list[Any] = []
+    orig_sleep = disp_mod.asyncio.sleep
+    orig_call_later = disp_mod.async_call_later
+    orig_timeout = disp_mod._RESTORE_VERIFY_TIMEOUT_SEC
+    orig_poll = disp_mod._RESTORE_VERIFY_POLL_SEC
+
+    async def _fast_sleep(_sec: float) -> None:
+        _flush_pending_once(fake_hass, pending)
+
+    disp_mod.asyncio.sleep = _fast_sleep
+    disp_mod.async_call_later = lambda _h, _d, cb: (scheduled.append(cb) or (lambda: None))
+    disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = 5.0
+    disp_mod._RESTORE_VERIFY_POLL_SEC = 0.1
+    try:
+        coord.controls["dispatcher_enable"] = False
+        coord.controls["ess_mode"] = "Stop"
+        await async_execute_dispatch(coord)
+    finally:
+        disp_mod.asyncio.sleep = orig_sleep
+        disp_mod.async_call_later = orig_call_later
+        disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_timeout
+        disp_mod._RESTORE_VERIFY_POLL_SEC = orig_poll
+
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 20.0
+    assert float(fake_hass.states.get("number.gx_grid_setpoint").state) == 0.0
+    assert coord.storage.get_inverter_baseline()["restore_pending"] is False
+    assert coord.storage.get_modified_inverter_fields() == set()
+    assert coord._kill_switch_parked is True
+    assert scheduled == []
+
+
+@pytest.mark.asyncio
+async def test_victron_modbus_delayed_sensor_2901_readback_confirms_within_settle_window(
+    fake_hass: Any,
+) -> None:
+    """Victron Modbus 15s-polled sensor 2901 updating after write settles cleanly with zero pending state."""
+    import custom_components.gridiq.engines.dispatcher as disp_mod
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_MODBUS,
+        CONF_MODBUS_HUB: "victron",
+        CONF_GX_SLAVE_ID: 100,
+        CONF_VEBUS_SLAVE_ID: 227,
+        CONF_MIN_SOC_ENTITY: "sensor.victron_ess_min_soc",
+    }
+    fake_hass.states.set("sensor.victron_ess_min_soc", "25", {"unit_of_measurement": "%"})
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+
+    def _apply_now(domain: str, service: str, data: dict[str, Any]) -> None:
+        if domain == "modbus" and service == "write_register" and data.get("address") == REG_MIN_SOC:
+            fake_hass.states.set(
+                "sensor.victron_ess_min_soc", str(data["value"] / 10.0), {"unit_of_measurement": "%"}
+            )
+
+    fake_hass.services.on_call = _apply_now
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, target_soc_pct=100.0),
+    )
+    assert coord.storage.get_inverter_last_written("min_soc") == 100.0
+
+    _calls, pending = _install_delayed_state_services(fake_hass, apply_on_poll=2)
+    orig_sleep = disp_mod.asyncio.sleep
+    orig_timeout = disp_mod._RESTORE_VERIFY_TIMEOUT_SEC
+    orig_poll = disp_mod._RESTORE_VERIFY_POLL_SEC
+
+    async def _fast_sleep(_sec: float) -> None:
+        _flush_pending_once(fake_hass, pending)
+
+    disp_mod.asyncio.sleep = _fast_sleep
+    disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = 5.0
+    disp_mod._RESTORE_VERIFY_POLL_SEC = 0.1
+    try:
+        res = await async_restore_inverter_baseline(
+            coord, reason="Stop", clear_baseline=True, only_modified=True, schedule_retry=False
+        )
+    finally:
+        disp_mod.asyncio.sleep = orig_sleep
+        disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_timeout
+        disp_mod._RESTORE_VERIFY_POLL_SEC = orig_poll
+
+    assert res is not None and res.applied is True
+    assert float(fake_hass.states.get("sensor.victron_ess_min_soc").state) == 25.0
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    assert coord.storage.get_modified_inverter_fields() == set()
+
+
+@pytest.mark.asyncio
+async def test_unload_timeout_then_user_sets_50_pct_preserved_on_removal_and_reenable(
+    fake_hass: Any,
+) -> None:
+    """If unload readback never updates before timeout, user later setting 50% is NEVER overwritten on removal or re-enable."""
+    import custom_components.gridiq.engines.dispatcher as disp_mod
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode", "on", {"options": ["on", "off", "charger_only", "inverter_only"]}
+    )
+    _install_state_applying_services(fake_hass)
+
+    storage = GridIQStorage(fake_hass)
+    coord1 = _make_coordinator(fake_hass, cfg, storage=storage)
+    coord1.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord1)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 100.0
+
+    _install_delayed_state_services(fake_hass, apply_on_poll=99)
+    orig_timeout = disp_mod._RESTORE_VERIFY_TIMEOUT_SEC
+    disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = 0.0
+    try:
+        await coord1.async_restore_hardware_on_unload(is_removal=False)
+    finally:
+        disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_timeout
+
+    assert storage.get_inverter_baseline()["restore_pending"] is True
+    assert storage.get_inverter_baseline()["original_min_soc_pct"] == 20.0
+    assert storage.get_inverter_last_written("min_soc") == 100.0
+
+    # User sets reserve to 50% on inverter while GridIQ is disabled
+    fake_hass.states.set("number.gx_min_soc", "50", {"min": 10, "max": 100})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.services.calls.clear()
+
+    coord2 = _make_coordinator(fake_hass, cfg, storage=storage)
+    await coord2.async_restore_hardware_on_unload(is_removal=True)
+    min_soc_writes = [
+        c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.gx_min_soc"
+    ]
+    assert min_soc_writes == []
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 50.0
+    assert storage.get_inverter_baseline()["original_min_soc_pct"] is None
+
+    # Repeat for re-enable (Auto) -> fresh baseline captures 50%!
+    storage2 = GridIQStorage(fake_hass)
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    c_a = _make_coordinator(fake_hass, cfg, storage=storage2)
+    c_a.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(c_a)
+    _install_delayed_state_services(fake_hass, apply_on_poll=99)
+    disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = 0.0
+    try:
+        await c_a.async_restore_hardware_on_unload(is_removal=False)
+    finally:
+        disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_timeout
+
+    fake_hass.states.set("number.gx_min_soc", "50", {"min": 10, "max": 100})
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    _install_state_applying_services(fake_hass)
+    c_b = _make_coordinator(fake_hass, cfg, storage=storage2)
+    c_b.controls["dispatcher_enable"] = True
+    c_b.controls["ess_mode"] = "Auto"
+    await async_execute_dispatch(c_b)
+    assert c_b.storage.get_inverter_baseline()["original_min_soc_pct"] == 50.0
+
+
+@pytest.mark.asyncio
+async def test_stop_retry_preserves_user_80_pct_storm_reserve_and_manual_select_cancels_retry(
+    fake_hass: Any,
+) -> None:
+    """Stop retry leaves external 80% storm reserve alone; async_write_manual_min_soc clears min_soc & cancels retry."""
+    import custom_components.gridiq.engines.dispatcher as disp_mod
+    from custom_components.gridiq.engines.dispatcher import async_write_manual_min_soc
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode", "on", {"options": ["on", "off", "charger_only", "inverter_only"]}
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord)
+
+    _install_delayed_state_services(fake_hass, apply_on_poll=99)
+    orig_timeout = disp_mod._RESTORE_VERIFY_TIMEOUT_SEC
+    orig_call_later = disp_mod.async_call_later
+    cancelled = []
+    disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = 0.0
+    disp_mod.async_call_later = lambda _h, _d, _cb: (lambda: cancelled.append(True))
+    try:
+        coord.controls["dispatcher_enable"] = False
+        coord.controls["ess_mode"] = "Stop"
+        await async_execute_dispatch(coord)
+        assert coord.storage.get_inverter_baseline()["restore_pending"] is True
+
+        fake_hass.states.set("number.gx_min_soc", "80", {"min": 10, "max": 100})
+        fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+        fake_hass.services.calls.clear()
+
+        await async_execute_dispatch(coord)
+        assert [c for c in fake_hass.services.calls if c[2].get("entity_id") == "number.gx_min_soc"] == []
+        assert float(fake_hass.states.get("number.gx_min_soc").state) == 80.0
+        assert coord.storage.get_inverter_baseline()["restore_pending"] is False
+        assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    finally:
+        disp_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_timeout
+        disp_mod.async_call_later = orig_call_later
+
+    # (b) GridIQ's own Battery Minimum Reserve SoC select cancels pending min_soc restore & retry
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    coord2 = _make_coordinator(fake_hass, cfg)
+    coord2.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord2)
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "unavailable", {"min": 10, "max": 100})
+
+    cancelled2 = []
+    disp_mod.async_call_later = lambda _h, _d, _cb: (lambda: cancelled2.append(True))
+    try:
+        coord2.controls["dispatcher_enable"] = False
+        coord2.controls["ess_mode"] = "Stop"
+        await async_execute_dispatch(coord2)
+        assert coord2.storage.get_inverter_baseline()["restore_pending"] is True
+        assert coord2.storage.get_modified_inverter_fields() == {"min_soc"}
+
+        _install_state_applying_services(fake_hass)
+        fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+        await async_write_manual_min_soc(coord2, 80.0)
+        assert float(fake_hass.states.get("number.gx_min_soc").state) == 80.0
+        assert coord2.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+        assert coord2.storage.get_modified_inverter_fields() == set()
+        assert coord2.storage.get_inverter_baseline()["restore_pending"] is False
+        assert len(cancelled2) == 1
+    finally:
+        disp_mod.async_call_later = orig_call_later
+
+
+@pytest.mark.asyncio
+async def test_offline_inverter_still_at_last_written_rewrites_original_on_retry(
+    fake_hass: Any,
+) -> None:
+    """Offline entity is NOT mistaken for a user edit; when it returns at last_written (100%), retry restores original (20%)."""
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+        CONF_BATTERY_SOC: "sensor.batt_soc",
+        CONF_BATTERY_POWER: "sensor.batt_pwr",
+        CONF_PV_POWER: "sensor.pv_pwr",
+        CONF_PV_DAILY: "sensor.pv_daily",
+        CONF_GRID_POWER: "sensor.grid_pwr",
+        CONF_HOME_POWER: "sensor.home_pwr",
+        CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_grid_setpoint",
+        CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+        CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+    }
+    fake_hass.states.set("sensor.batt_soc", "60")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "500")
+    fake_hass.states.set("number.gx_grid_setpoint", "0", {"min": -32000, "max": 32000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set(
+        "select.gx_vebus_mode", "on", {"options": ["on", "off", "charger_only", "inverter_only"]}
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["ess_mode"] = "Force Charge"
+    await async_execute_dispatch(coord)
+
+    fake_hass.states.set("number.gx_min_soc", "unavailable", {"min": 10, "max": 100})
+    coord.controls["dispatcher_enable"] = False
+    coord.controls["ess_mode"] = "Stop"
+    await async_execute_dispatch(coord)
+    assert coord.storage.get_inverter_baseline()["restore_pending"] is True
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] == 20.0
+
+    fake_hass.states.set("number.gx_min_soc", "100", {"min": 10, "max": 100})
+    await async_execute_dispatch(coord)
+    assert float(fake_hass.states.get("number.gx_min_soc").state) == 20.0
+    assert coord.storage.get_inverter_baseline()["restore_pending"] is False
+    assert coord.storage.get_modified_inverter_fields() == set()
+
+
+@pytest.mark.asyncio
+async def test_heat_pump_delayed_handback_on_unload_no_dangling_timer_and_user_edit_preserved(
+    fake_hass: Any,
+) -> None:
+    """HP handback waits for delayed readback, schedules no timer on unload, and preserves user-edited flow setpoint."""
+    import custom_components.gridiq.engines.thermal_engine as th_mod
+
+    cfg = {
+        CONF_ENABLE_HEAT_PUMP: True,
+        CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_GENERIC,
+        CONF_HP_CLIMATE_ENTITY: "climate.hp_zone1",
+        CONF_HP_FLOW_SETPOINT_ENTITY: "number.hp_flow_target",
+        CONF_INDOOR_TEMP: "sensor.indoor_temp",
+        CONF_OUTDOOR_TEMP: "sensor.outdoor_temp",
+    }
+    fake_hass.states.set("sensor.indoor_temp", "20.0")
+    fake_hass.states.set("sensor.outdoor_temp", "5.0")
+    fake_hass.states.set(
+        "climate.hp_zone1",
+        "heat",
+        {"temperature": 21.0, "hvac_modes": ["off", "heat"], "min_temp": 5.0, "max_temp": 30.0},
+    )
+    fake_hass.states.set("number.hp_flow_target", "34.0", {"min": 15.0, "max": 60.0})
+    _install_state_applying_services(fake_hass)
+
+    storage = GridIQStorage(fake_hass)
+    coord = _make_coordinator(fake_hass, cfg, storage=storage)
+    coord.controls["mpc_master_switch"] = True
+    await async_run_mpc(coord)
+    assert storage.get_heatpump_last_written("flow_setpoint") is not None
+
+    _calls, pending = _install_delayed_state_services(fake_hass, apply_on_poll=2)
+    timers: list[Any] = []
+    orig_sleep = th_mod.asyncio.sleep
+    orig_cl = th_mod.async_call_later
+    orig_to = th_mod._RESTORE_VERIFY_TIMEOUT_SEC
+    orig_poll = th_mod._RESTORE_VERIFY_POLL_SEC
+
+    async def _fast_sleep(_sec: float) -> None:
+        _flush_pending_once(fake_hass, pending)
+
+    th_mod.asyncio.sleep = _fast_sleep
+    th_mod.async_call_later = lambda _h, _d, cb: (timers.append(cb) or (lambda: None))
+    th_mod._RESTORE_VERIFY_TIMEOUT_SEC = 5.0
+    th_mod._RESTORE_VERIFY_POLL_SEC = 0.1
+    try:
+        await coord.async_restore_hardware_on_unload(is_removal=False)
+    finally:
+        th_mod.asyncio.sleep = orig_sleep
+        th_mod.async_call_later = orig_cl
+        th_mod._RESTORE_VERIFY_TIMEOUT_SEC = orig_to
+        th_mod._RESTORE_VERIFY_POLL_SEC = orig_poll
+
+    assert float(fake_hass.states.get("number.hp_flow_target").state) == 34.0
+    assert storage.get_heatpump_baseline()["handback_pending"] is False
+    assert timers == []
+
+    # (b) Unload while HP target is offline -> keeps handback_pending=True, ZERO dangling timer!
+    _install_state_applying_services(fake_hass)
+    coord.controls["mpc_master_switch"] = True
+    await async_run_mpc(coord)
+    fake_hass.states.set("number.hp_flow_target", "unavailable", {"min": 15.0, "max": 60.0})
+    timers2: list[Any] = []
+    th_mod.async_call_later = lambda _h, _d, cb: (timers2.append(cb) or (lambda: None))
+    try:
+        await coord.async_restore_hardware_on_unload(is_removal=False)
+    finally:
+        th_mod.async_call_later = orig_cl
+
+    assert storage.get_heatpump_baseline()["handback_pending"] is True
+    assert timers2 == []
+
+    # (c) User edits flow target to 40.0 while disabled -> next handback leaves 40.0 untouched & clears!
+    fake_hass.states.set("number.hp_flow_target", "40.0", {"min": 15.0, "max": 60.0})
+    fake_hass.services.calls.clear()
+    await async_handback_mpc(coord, schedule_retry=False)
+    assert fake_hass.services.calls == []
+    assert float(fake_hass.states.get("number.hp_flow_target").state) == 40.0
+    assert storage.get_heatpump_baseline()["handback_pending"] is False
+
+
+@pytest.mark.asyncio
+async def test_solax_mode1_and_sofar_passive_stop_ignore_unwritten_charge_discharge_limits(
+    fake_hass: Any,
+) -> None:
+    """SolaX Mode 1 and Sofar Passive never write/check mapped charge/discharge limits during Stop."""
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_SOLAX_CONTROL_METHOD,
+        CONF_SOLAX_PASSIVE_GRID_ENTITY,
+        CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY,
+        CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY,
+        CONF_SOLAX_PASSIVE_UPDATE_ENTITY,
+        CONF_SOLAX_RC_DURATION_ENTITY,
+        CONF_SOLAX_RC_MODE_ENTITY,
+        CONF_SOLAX_RC_POWER_ENTITY,
+        CONF_SOLAX_RC_TRIGGER_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+        SOLAX_CTRL_MODE1,
+        SOLAX_CTRL_SOFAR_PASSIVE,
+    )
+
+    for method in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE):
+        cfg = {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAX_MODBUS,
+            CONF_SOLAX_CONTROL_METHOD: method,
+            CONF_WORK_MODE_ENTITY: "select.solax_work_mode",
+            CONF_MIN_SOC_ENTITY: "number.solax_min_soc",
+            CONF_CHARGE_POWER_LIMIT_ENTITY: "number.solax_chg_limit",
+            CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.solax_dis_limit",
+            CONF_SOLAX_RC_MODE_ENTITY: "select.solax_rc_mode",
+            CONF_SOLAX_RC_POWER_ENTITY: "number.solax_rc_power",
+            CONF_SOLAX_RC_DURATION_ENTITY: "number.solax_rc_duration",
+            CONF_SOLAX_RC_TRIGGER_ENTITY: "button.solax_rc_trigger",
+            CONF_SOLAX_PASSIVE_GRID_ENTITY: "number.sofar_grid",
+            CONF_SOLAX_PASSIVE_MAX_BATT_ENTITY: "number.sofar_max_batt",
+            CONF_SOLAX_PASSIVE_MIN_BATT_ENTITY: "number.sofar_min_batt",
+            CONF_SOLAX_PASSIVE_UPDATE_ENTITY: "button.sofar_commit",
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_PV_DAILY: "sensor.pv_daily",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+        }
+        fake_hass.states.set("sensor.batt_soc", "50")
+        fake_hass.states.set("sensor.batt_pwr", "0")
+        fake_hass.states.set("sensor.pv_pwr", "0")
+        fake_hass.states.set("sensor.pv_daily", "0")
+        fake_hass.states.set("sensor.grid_pwr", "0")
+        fake_hass.states.set("sensor.home_pwr", "400")
+        fake_hass.states.set("select.solax_work_mode", "Self Use", {"options": ["Self Use", "Passive", "Manual"]})
+        fake_hass.states.set("select.solax_rc_mode", "Disabled", {"options": ["Disabled", "Enabled Battery Control", "Enabled Grid Control", "Enabled No Discharge"]})
+        fake_hass.states.set("number.solax_rc_power", "0", {"min": -10000, "max": 10000})
+        fake_hass.states.set("number.solax_rc_duration", "600", {"min": 60, "max": 3600})
+        fake_hass.states.set("number.sofar_grid", "0", {"min": -10000, "max": 10000})
+        fake_hass.states.set("number.sofar_max_batt", "0", {"min": -10000, "max": 10000})
+        fake_hass.states.set("number.sofar_min_batt", "0", {"min": -10000, "max": 10000})
+        fake_hass.states.set("number.solax_min_soc", "20", {"min": 10, "max": 100})
+        fake_hass.states.set("number.solax_chg_limit", "3000", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+        fake_hass.states.set("number.solax_dis_limit", "3000", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+        _install_state_applying_services(fake_hass)
+
+        coord = _make_coordinator(fake_hass, cfg)
+        coord.controls["ess_mode"] = "Force Charge"
+        await async_execute_dispatch(coord)
+
+        mods = coord.storage.get_modified_inverter_fields()
+        assert "charge_limit" not in mods, f"{method} must not mark charge_limit modified"
+        assert "discharge_limit" not in mods, f"{method} must not mark discharge_limit modified"
+
+        fake_hass.states.set("number.solax_chg_limit", "1500", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+        fake_hass.states.set("number.solax_dis_limit", "2000", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+
+        coord.controls["dispatcher_enable"] = False
+        coord.controls["ess_mode"] = "Stop"
+        await async_execute_dispatch(coord)
+
+        assert coord.storage.get_inverter_baseline()["restore_pending"] is False
+        assert coord._kill_switch_parked is True
+        assert float(fake_hass.states.get("number.solax_chg_limit").state) == 1500.0
+        assert float(fake_hass.states.get("number.solax_dis_limit").state) == 2000.0
+
+
+def test_v077_docs_images_exist_and_version_badge_matches() -> None:
+    """Ensure manifest/VERSION == 0.7.7, zero broken doc images, no dev-only battery-learning refs on main, and accurate pytest badge."""
+    import json
+    import re
+    from pathlib import Path
+    from custom_components.gridiq.const import VERSION
+
+    root_dir = Path(__file__).resolve().parents[1]
+    manifest = json.loads((root_dir / "custom_components" / "gridiq" / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["version"] == VERSION == "0.7.7"
+
+    imgs_dir = root_dir / "docs" / "images"
+    actual_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    for doc_rel in ("README.md", "docs/USER_GUIDE.md"):
+        dtxt = (root_dir / doc_rel).read_text(encoding="utf-8")
+        assert "battery-learning-3d.png" not in dtxt
+        assert "battery-learning-heatmap.png" not in dtxt
+        for ref in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not ref.startswith("http"):
+                assert Path(ref).name in actual_imgs, f"Missing image {ref} in {doc_rel}"
+
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    total_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{total_tests}%20passing" in rm_txt
+    assert f"**{total_tests} `pytest` tests**" in rm_txt

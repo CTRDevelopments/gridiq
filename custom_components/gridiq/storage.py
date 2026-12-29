@@ -30,6 +30,7 @@ def _default_inverter_baseline() -> dict[str, Any]:
         "original_discharge_limit": None,
         "original_work_mode": None,
         "modified_fields": [],
+        "last_written": {},
         "user_min_soc_explicit": False,
         "active_control": False,
         "restore_pending": False,
@@ -45,6 +46,7 @@ def _default_heatpump_baseline() -> dict[str, Any]:
         "original_flow_setpoint": None,
         "original_heating_curve": None,
         "modified_fields": [],
+        "last_written": {},
         "mpc_has_written": False,
         "handback_pending": False,
         "captured_at": None,
@@ -76,6 +78,8 @@ def _default_calibration_test() -> dict[str, Any]:
         "original_target_temp": None,
         "original_flow_setpoint": None,
         "original_heating_curve": None,
+        "modified_fields": [],
+        "last_written": {},
     }
 
 
@@ -242,6 +246,42 @@ class GridIQStorage:
         mods = inv.get("modified_fields")
         return {str(m) for m in mods} if isinstance(mods, list) else set()
 
+    def record_inverter_last_written(self, field_name: str, value: Any) -> None:
+        """Persist the last value GridIQ actively wrote for an inverter field."""
+        if value is None:
+            return
+        inv = self.get_inverter_baseline()
+        lw = inv.get("last_written")
+        if not isinstance(lw, dict):
+            lw = {}
+            inv["last_written"] = lw
+        lw[field_name] = value
+
+    def get_inverter_last_written(self, field_name: str) -> Any:
+        """Return the last value GridIQ actively wrote for an inverter field, if known."""
+        inv = self.get_inverter_baseline()
+        lw = inv.get("last_written")
+        return lw.get(field_name) if isinstance(lw, dict) else None
+
+    def clear_inverter_field(self, field_name: str) -> None:
+        """Clear saved baseline, modified flag, and last_written value for one inverter field."""
+        inv = self.get_inverter_baseline()
+        orig_map = {
+            "min_soc": "original_min_soc_pct",
+            "charge_limit": "original_charge_limit",
+            "discharge_limit": "original_discharge_limit",
+            "work_mode": "original_work_mode",
+        }
+        orig_key = orig_map.get(field_name)
+        if orig_key:
+            inv[orig_key] = None
+        mods = inv.get("modified_fields")
+        if isinstance(mods, list) and field_name in mods:
+            inv["modified_fields"] = [m for m in mods if m != field_name]
+        lw = inv.get("last_written")
+        if isinstance(lw, dict):
+            lw.pop(field_name, None)
+
     def get_heatpump_baseline(self) -> dict[str, Any]:
         """Return persisted original heat pump MPC snapshot."""
         hb = self.data.setdefault("hardware_baselines", {})
@@ -271,6 +311,42 @@ class GridIQStorage:
         hp = self.get_heatpump_baseline()
         mods = hp.get("modified_fields")
         return {str(m) for m in mods} if isinstance(mods, list) else set()
+
+    def record_heatpump_last_written(self, field_name: str, value: Any) -> None:
+        """Persist the last value GridIQ actively wrote for a heat pump field."""
+        if value is None:
+            return
+        hp = self.get_heatpump_baseline()
+        lw = hp.get("last_written")
+        if not isinstance(lw, dict):
+            lw = {}
+            hp["last_written"] = lw
+        lw[field_name] = value
+
+    def get_heatpump_last_written(self, field_name: str) -> Any:
+        """Return the last value GridIQ actively wrote for a heat pump field, if known."""
+        hp = self.get_heatpump_baseline()
+        lw = hp.get("last_written")
+        return lw.get(field_name) if isinstance(lw, dict) else None
+
+    def clear_heatpump_field(self, field_name: str) -> None:
+        """Clear saved baseline, modified flag, and last_written value for one heat pump field."""
+        hp = self.get_heatpump_baseline()
+        orig_map = {
+            "hvac_mode": "original_hvac_mode",
+            "target_temp": "original_target_temp",
+            "flow_setpoint": "original_flow_setpoint",
+            "heating_curve": "original_heating_curve",
+        }
+        orig_key = orig_map.get(field_name)
+        if orig_key:
+            hp[orig_key] = None
+        mods = hp.get("modified_fields")
+        if isinstance(mods, list) and field_name in mods:
+            hp["modified_fields"] = [m for m in mods if m != field_name]
+        lw = hp.get("last_written")
+        if isinstance(lw, dict):
+            lw.pop(field_name, None)
 
     def get_calibration_test(self) -> dict[str, Any]:
         """Return persisted active calibration test metadata and original HVAC state."""

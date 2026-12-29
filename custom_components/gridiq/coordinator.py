@@ -1087,10 +1087,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if self.heat_pump_enabled:
             if self.storage.get_calibration_test().get("active"):
                 await self.async_cancel_calibration_test(
-                    reason="removed" if is_removal else "unloaded"
+                    reason="removed" if is_removal else "unloaded",
+                    schedule_retry=False,
                 )
-            if self.storage.get_heatpump_baseline().get("mpc_has_written"):
-                await self.async_handback_mpc()
+            if (
+                self.storage.get_heatpump_baseline().get("mpc_has_written")
+                or self.storage.get_heatpump_baseline().get("handback_pending")
+            ):
+                await self.async_handback_mpc(schedule_retry=False)
 
         await self.storage.async_save()
 
@@ -2015,14 +2019,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("GridIQ MPC controller module not yet installed")
         self.async_set_updated_data(self.data)
 
-    async def async_handback_mpc(self) -> None:
+    async def async_handback_mpc(self, *, schedule_retry: bool = True) -> None:
         """One-shot handback to the heat pump's saved settings when MPC is switched off."""
         if not self.heat_pump_enabled:
             return
         try:
             from .engines.thermal_engine import async_handback_mpc as hp_handback
 
-            await hp_handback(self)
+            await hp_handback(self, schedule_retry=schedule_retry)
         except ImportError:
             _LOGGER.debug("GridIQ MPC handback helper not yet installed")
         self.async_set_updated_data(self.data)
@@ -2087,14 +2091,16 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await self.async_finish_decay_test()
         self.async_set_updated_data(self.data)
 
-    async def async_cancel_calibration_test(self, reason: str = "cancelled") -> None:
+    async def async_cancel_calibration_test(
+        self, reason: str = "cancelled", *, schedule_retry: bool = True
+    ) -> None:
         """Abort an active thermal calibration test and restore original HVAC state."""
         if not self.heat_pump_enabled:
             return
         try:
             from .engines.thermal_engine import async_cancel_calibration_test as cancel_cal
 
-            await cancel_cal(self, reason=reason)
+            await cancel_cal(self, reason=reason, schedule_retry=schedule_retry)
         except ImportError:
             self.cancel_calibration_deadline()
             self.storage.clear_calibration_test()

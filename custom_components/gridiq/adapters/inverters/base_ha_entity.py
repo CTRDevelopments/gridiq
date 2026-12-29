@@ -685,7 +685,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             if min_soc_eid and intent.target_soc_pct is not None:
                 attempted = True
                 all_ok = all_ok and await _apply_min_soc(intent.target_soc_pct)
-            applied_ok = (all_ok if attempted else True) and self.verify_restored(hass, config, intent)
+            applied_ok = (all_ok if attempted else True) and (
+                self.verify_restored(hass, config, intent) if intent.verify_after_write else True
+            )
             summary = intent.reason or (
                 f"Restored original settings ({', '.join(actions)})" if actions else "Restored original settings"
             )
