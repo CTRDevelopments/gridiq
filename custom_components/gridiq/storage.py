@@ -141,6 +141,8 @@ def _default_data() -> dict[str, Any]:
         "tau_runs": [],
         "solar_gain_runs": [],
         "daily_billing": {},
+        # Last-known EV vehicle telemetry cache (preserves SoC display while car is asleep after HA restart)
+        "ev_vehicle_cache": {},
         # Verified Daily Savings & End-of-Day Hindsight Score Ledger (rolling 365 days)
         "savings_ledger": [],
         # Native HA Energy Dashboard daily battery & whole-home kWh integrators
@@ -719,6 +721,35 @@ class GridIQStorage:
         lw = hp.get("last_written")
         if isinstance(lw, dict):
             lw.pop(field_name, None)
+
+    def get_vehicle_cache(self, vehicle_id: str) -> dict[str, Any] | None:
+        """Return cached last-known SoC entry for a vehicle ID, if persisted."""
+        cache = self.data.get("ev_vehicle_cache")
+        if not isinstance(cache, dict):
+            return None
+        row = cache.get(str(vehicle_id))
+        return dict(row) if isinstance(row, dict) else None
+
+    def update_vehicle_soc_cache(
+        self, vehicle_id: str, soc_pct: float, updated_at: str
+    ) -> bool:
+        """Persist last-known live EV SoC (% + timestamp); returns True if changed meaningfully."""
+        vid = str(vehicle_id or "").strip()
+        if not vid:
+            return False
+        cache = self.data.setdefault("ev_vehicle_cache", {})
+        if not isinstance(cache, dict):
+            cache = {}
+            self.data["ev_vehicle_cache"] = cache
+        soc_r = round(max(0.0, min(100.0, float(soc_pct))), 1)
+        prev = cache.get(vid) if isinstance(cache.get(vid), dict) else None
+        changed = (
+            prev is None
+            or prev.get("soc_pct") != soc_r
+            or str(prev.get("updated_at") or "")[:16] != str(updated_at)[:16]
+        )
+        cache[vid] = {"soc_pct": soc_r, "updated_at": str(updated_at)}
+        return changed
 
     def get_calibration_test(self) -> dict[str, Any]:
         """Return persisted active calibration test metadata and original HVAC state."""

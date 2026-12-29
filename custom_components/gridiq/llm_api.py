@@ -265,7 +265,7 @@ def build_system_status_payload(coordinator: Any) -> dict[str, Any]:
     data = coordinator.data if isinstance(getattr(coordinator, "data", None), dict) else {}
     controls = coordinator.controls if isinstance(getattr(coordinator, "controls", None), dict) else {}
     cfg = coordinator.config if isinstance(getattr(coordinator, "config", None), dict) else {}
-    disp = data.get("dispatcher_attrs") if isinstance(data.get("dispatcher_attrs"), dict) else {}
+    disp = data.get("target_export_attrs") if isinstance(data.get("target_export_attrs"), dict) else (data.get("dispatcher_attrs") if isinstance(data.get("dispatcher_attrs"), dict) else {})
     sim = data.get("simulator_attrs") if isinstance(data.get("simulator_attrs"), dict) else {}
     ev_attrs = data.get("ev_status_attrs") if isinstance(data.get("ev_status_attrs"), dict) else {}
 
@@ -297,6 +297,8 @@ def build_system_status_payload(coordinator: Any) -> dict[str, Any]:
         "operating_mode": str(controls.get("ess_mode", "Auto")),
         "dispatcher_enabled": bool(controls.get("dispatcher_enable", True)),
         "shadow_mode_active": bool(disp.get("shadow_mode_active", controls.get("shadow_mode", False))),
+        "export_mode": str(disp.get("export_mode") or ""),
+        "grid_connection_mode": str(disp.get("grid_connection_mode") or ""),
         "debug_status": str(disp.get("debug_status") or data.get("debug_status") or "Standing By"),
         "decision_summary": str(disp.get("decision_summary") or ""),
         "decision_reason_code": str(disp.get("decision_reason_code") or ""),
@@ -326,7 +328,28 @@ def build_system_status_payload(coordinator: Any) -> dict[str, Any]:
             "clipped_solar_48h_kwh": sim.get("clipped_solar_48h_kwh"),
             "ev_enabled": bool(getattr(coordinator, "ev_enabled", False)),
             "ev_status": data.get("ev_status") if getattr(coordinator, "ev_enabled", False) else None,
-            "ev_power_kw": ev_attrs.get("power_kw") if getattr(coordinator, "ev_enabled", False) else None,
+            "ev_power_kw": (
+                ev_attrs.get("ev_power_kw")
+                if ev_attrs.get("ev_power_kw") is not None
+                else ev_attrs.get("power_kw")
+            ) if getattr(coordinator, "ev_enabled", False) else None,
+            "ev_vehicles": [
+                {
+                    "name": v.get("name"),
+                    "plugged_in": v.get("plugged_in"),
+                    "soc_pct": v.get("soc_pct"),
+                    "cached_soc_pct": v.get("cached_soc_pct"),
+                    "soc_is_cached": bool(v.get("soc_is_cached", False)),
+                    "soc_updated_at": v.get("soc_updated_at"),
+                }
+                for v in (ev_attrs.get("vehicles") or [])
+                if isinstance(v, dict)
+            ] if getattr(coordinator, "ev_enabled", False) else None,
+            "smart_slot_verification": (
+                disp.get("smart_slot_verification")
+                or data.get("smart_slot_verification")
+                or ev_attrs.get("smart_slot_verification")
+            ),
             "heat_pump_enabled": bool(getattr(coordinator, "heat_pump_enabled", False)),
             "predicted_hp_kwh": data.get("predicted_hp_kwh") if getattr(coordinator, "heat_pump_enabled", False) else None,
             "phase_assist_status": data.get("phase_assist_status"),

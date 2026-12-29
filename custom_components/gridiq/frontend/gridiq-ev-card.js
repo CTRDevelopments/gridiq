@@ -613,7 +613,7 @@ export function registerEvCard(shared) {
     _renderVisualLiveTab(ctx) {
       const {
         attrs, evAutoOn, isAdvisory, evPowerKw, evPhases, wiringLbl, statusStr,
-        connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, targetSoc,
+        connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, vehSocIsCached, targetSoc,
         targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionGridPct,
         sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, solarProf, expP, offP,
         statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
@@ -657,7 +657,7 @@ export function registerEvCard(shared) {
       `;
 
       const socDisplay = vehSoc !== null
-        ? `${vehSoc.toFixed(0)}% <span class="evis-sub-inline">/ ${targetSoc.toFixed(0)}%</span>`
+        ? `${vehSocIsCached ? '~' : ''}${vehSoc.toFixed(0)}% <span class="evis-sub-inline">${vehSocIsCached ? '(asleep) · ' : ''}/ ${targetSoc.toFixed(0)}%</span>`
         : (connected ? (charging ? `${evPowerKw.toFixed(2)} kW` : 'Connected') : 'Empty Bay');
       const ampStr = actualLimitA !== null ? `${actualLimitA.toFixed(0)}A` : (targetAmps > 0 ? `${targetAmps}A` : '—');
       const modelSub = carProfile ? carProfile.label : 'Unplugged · Ready';
@@ -771,7 +771,10 @@ export function registerEvCard(shared) {
 
       const vehName = attrs.detected_vehicle_name || this._str('ev_detected_vehicle', 'Disconnected');
       const vehCtrl = attrs.detected_vehicle_control;
-      const vehSoc = attrs.vehicle_soc_pct != null ? Number(attrs.vehicle_soc_pct) : null;
+      const vehSocLive = attrs.vehicle_soc_pct != null ? Number(attrs.vehicle_soc_pct) : null;
+      const vehSocCached = attrs.vehicle_cached_soc_pct != null ? Number(attrs.vehicle_cached_soc_pct) : null;
+      const vehSocIsCached = vehSocLive === null && vehSocCached !== null;
+      const vehSoc = vehSocLive !== null ? vehSocLive : vehSocCached;
       const targetSoc = Number(attrs.vehicle_target_soc_pct || 80);
       const targetAmps = Number(attrs.target_amps || 0);
       const actualLimitA = attrs.actual_current_limit_a != null ? Number(attrs.actual_current_limit_a) : null;
@@ -885,7 +888,7 @@ export function registerEvCard(shared) {
       if (this._evViewMode === 'visual') {
         return this._renderVisualLiveTab({
           attrs, evAutoOn, isAdvisory, evPowerKw, evPhases, wiringLbl, statusStr,
-          connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, targetSoc,
+          connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, vehSocIsCached, targetSoc,
           targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionGridPct,
           sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, solarProf, expP, offP,
           statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
@@ -907,7 +910,7 @@ export function registerEvCard(shared) {
                   </div>
                   <div class="hero-soc ${charging ? 'green' : ''}">
                     ${vehSoc !== null
-                      ? `${vehSoc.toFixed(0)}% <span class="hero-kwh">${charging ? `· ${evPowerKw.toFixed(2)} kW` : `· Target ${targetSoc.toFixed(0)}%`}</span>`
+                      ? `${vehSocIsCached ? '~' : ''}${vehSoc.toFixed(0)}% <span class="hero-kwh">${vehSocIsCached ? '(asleep) ' : ''}${charging ? `· ${evPowerKw.toFixed(2)} kW` : `· Target ${targetSoc.toFixed(0)}%`}</span>`
                       : `${evPowerKw.toFixed(2)} <span class="hero-kwh">kW</span>`}
                   </div>
                 </div>
@@ -1018,7 +1021,18 @@ export function registerEvCard(shared) {
             const isSupplier = v.control === 'supplier_smart' || v.control === 'octopus_iog';
             const targetKey = (v.id && /^ev\d+$/i.test(String(v.id))) ? `${String(v.id).toLowerCase()}_target_soc` : 'ev1_target_soc';
             const targetSoc = Math.round(this._num(targetKey, Number(v.target_soc_pct || 80)));
-            const soc = v.soc_pct != null ? Number(v.soc_pct) : null;
+            const liveSoc = v.soc_pct != null ? Number(v.soc_pct) : null;
+            const cachedSoc = v.cached_soc_pct != null ? Number(v.cached_soc_pct) : null;
+            const isCachedSoc = liveSoc === null && cachedSoc !== null;
+            const soc = liveSoc !== null ? liveSoc : cachedSoc;
+            const socTimeTxt = v.soc_updated_at ? String(v.soc_updated_at).slice(11, 16) : '';
+            const socPillHtml = liveSoc !== null
+              ? `<span class="var-pill var-neutral">${liveSoc.toFixed(0)}% SoC</span>`
+              : (isCachedSoc
+                  ? `<span class="var-pill var-neutral" style="opacity:0.78;border-style:dashed;" data-tip="Vehicle sensor is currently sleeping/unavailable; showing last known SoC recorded at ${escHtml(socTimeTxt || 'earlier')}. Live reading resumes when car wakes.">${cachedSoc.toFixed(0)}% SoC (asleep${socTimeTxt ? ` · ${escHtml(socTimeTxt)}` : ''})</span>`
+                  : (v.has_soc_entity
+                      ? `<span class="var-pill var-neutral" style="opacity:0.68;" data-tip="Configured SoC sensor is currently ${escHtml(v.raw_soc_state || 'unknown')} (vehicle likely asleep after HA restart).">SoC Asleep</span>`
+                      : ''));
             const isActive = attrs.detected_vehicle_id === v.id;
             const plugLabel = v.plugged_in === true
               ? 'Plugged In'
@@ -1040,11 +1054,11 @@ export function registerEvCard(shared) {
                 <div class="ev-veh-pills">
                   ${plugBadge}
                   ${v.home !== null && v.home !== undefined ? `<span class="var-pill ${v.home ? 'var-cyan' : 'var-amber'}">${v.home ? 'Home' : 'Away'}</span>` : ''}
-                  ${soc !== null ? `<span class="var-pill var-neutral">${soc.toFixed(0)}% SoC</span>` : ''}
+                  ${socPillHtml}
                 </div>
                 ${soc !== null ? `
                   <div class="bar-track" style="margin:10px 0 8px 0">
-                    <div class="bar-fill" style="width:${Math.max(0, Math.min(100, soc)).toFixed(1)}%"></div>
+                    <div class="bar-fill" style="width:${Math.max(0, Math.min(100, soc)).toFixed(1)}%;${isCachedSoc ? 'opacity:0.48;' : ''}"></div>
                     <div class="bar-marker" style="left:${Math.max(2, Math.min(98, targetSoc))}%"></div>
                   </div>
                 ` : ''}

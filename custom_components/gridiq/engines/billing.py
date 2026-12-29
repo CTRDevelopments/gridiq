@@ -38,6 +38,7 @@ from ..const import (
     EV_WIRING_AC_OUT,
 )
 from .helpers import (
+    is_smart_slot_verified_for_billing,
     extract_free_energy_sessions,
     extract_rates_lookup,
     get_offpeak_windows,
@@ -248,9 +249,12 @@ def _resolve_active_rates(
             is_in_free_window = True
             break
 
-    is_intelligent_slot = bool(
+    raw_intelligent_slot = bool(
         coordinator.is_on(CONF_SMART_SLOT_SENSOR)
         or coordinator.data.get("smart_slot_active", False)
+    )
+    is_intelligent_slot = bool(
+        raw_intelligent_slot and is_smart_slot_verified_for_billing(coordinator, now_naive)
     )
 
     # Path 1: Multi-supplier catalog pairing (with BottlecapDave / Manual Override support)

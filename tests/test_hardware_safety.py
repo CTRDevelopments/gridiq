@@ -11105,7 +11105,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.75"
+    assert manifest["version"] == VERSION == "0.8.0-beta.76"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11273,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.75"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.76"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11304,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.75"
+    assert report.bundle_version == "0.8.0-beta.76"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11314,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.75"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.76"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.75"
+    assert wrapped_report.bundle_version == "0.8.0-beta.76"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.75"
+    assert sample_report.bundle_version == "0.8.0-beta.76"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18313,7 +18313,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-324%20passing" in rm_txt
+    assert "pytest-329%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18468,7 +18468,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-324%20passing" in rm_txt
+    assert "pytest-329%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18518,7 +18518,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-324%20passing" in rm_txt
+    assert "pytest-329%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18568,7 +18568,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-324%20passing" in rm_txt
+    assert "pytest-329%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18626,7 +18626,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-324%20passing" in rm_txt
+    assert "pytest-329%20passing" in rm_txt
 
 
 # =============================================================================
@@ -19597,6 +19597,279 @@ def test_beta75_ev_card_toggle_docs_and_badge_match() -> None:
 
     gb_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
     assert "ev_pause_supplier_for_export:" in gb_js
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.76: DYNAMIC SMART-SLOT VERIFICATION, OFF-GRID PRECONNECT, LLM FIX & CACHED EV SOC
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta76_smart_slot_verification_waits_confirms_latches_and_resets_at_half_hour(fake_hass: Any) -> None:
+    """Daytime smart slot stays On-Grid Hold until >=0.5kW EV draw sustains 60s, latches until :30, and resets at :30."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_EV_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_SMART_SLOT_SENSOR,
+        CONF_SMART_SLOT_VERIFY_EV_DRAW,
+        CONF_SMART_SLOT_WHOLE_HOUSE,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.billing import is_smart_slot_verified_for_billing
+    from custom_components.gridiq.engines.helpers import evaluate_smart_slot_verification
+
+    fake_hass.states.set("sensor.ev_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("binary_sensor.iog_slot", "on")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+            CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+            CONF_EV_POWER: "sensor.ev_pwr",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_SMART_SLOT_WHOLE_HOUSE: True,
+            CONF_SMART_SLOT_VERIFY_EV_DRAW: True,
+        },
+    )
+
+    t0 = _dt.datetime(2026, 12, 29, 14, 1, 0)
+    v0 = evaluate_smart_slot_verification(
+        coord, t0, ev_power_kw=0.0, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v0["status"] == "waiting"
+    assert v0["can_charge_battery"] is False
+    assert v0["slot_window"] == "14:00–14:30"
+    assert is_smart_slot_verified_for_billing(coord, t0) is False
+
+    v_hs = evaluate_smart_slot_verification(
+        coord, t0 + _dt.timedelta(seconds=5), ev_power_kw=7.0, smart_slot_active=True,
+        is_scheduled_offpeak=False, handshake_active=True,
+    )
+    assert v_hs["status"] == "waiting" and v_hs["handshake_ignored"] is True
+    assert v_hs["can_charge_battery"] is False
+
+    t1 = _dt.datetime(2026, 12, 29, 14, 2, 0)
+    v1 = evaluate_smart_slot_verification(
+        coord, t1, ev_power_kw=7.2, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v1["status"] == "confirming" and v1["can_charge_battery"] is False and v1["confirm_seconds_remaining"] == 60
+
+    v2 = evaluate_smart_slot_verification(
+        coord, t1 + _dt.timedelta(seconds=30), ev_power_kw=7.2, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v2["status"] == "confirming" and v2["confirm_seconds_remaining"] == 30
+
+    t_ver = t1 + _dt.timedelta(seconds=60)
+    v3 = evaluate_smart_slot_verification(
+        coord, t_ver, ev_power_kw=7.2, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v3["status"] == "verified" and v3["can_charge_battery"] is True and v3["verified_until"] == "14:30"
+    assert is_smart_slot_verified_for_billing(coord, t_ver) is True
+
+    t_stop = _dt.datetime(2026, 12, 29, 14, 15, 0)
+    v4 = evaluate_smart_slot_verification(
+        coord, t_stop, ev_power_kw=0.0, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v4["status"] == "verified" and v4["can_charge_battery"] is True
+    assert is_smart_slot_verified_for_billing(coord, t_stop) is True
+
+    t_next = _dt.datetime(2026, 12, 29, 14, 30, 5)
+    v5 = evaluate_smart_slot_verification(
+        coord, t_next, ev_power_kw=0.0, smart_slot_active=True, is_scheduled_offpeak=False
+    )
+    assert v5["status"] == "waiting" and v5["boundary_reset"] is True
+    assert v5["can_charge_battery"] is False
+    assert is_smart_slot_verified_for_billing(coord, t_next) is False
+
+
+@pytest.mark.asyncio
+async def test_beta76_offgrid_preconnect_planned_dispatch_and_stays_ongrid_hold_while_waiting(fake_hass: Any) -> None:
+    """Off-grid inverter pre-connects 90s before planned_dispatches and stays On-Grid in HOLD_BATTERY while waiting for EV draw."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_EV_POWER,
+        CONF_GX_GRID_SETPOINT_ENTITY,
+        CONF_GX_MIN_SOC_ENTITY,
+        CONF_GX_VEBUS_MODE_ENTITY,
+        CONF_SMART_SLOT_SENSOR,
+        CONF_SMART_SLOT_WHOLE_HOUSE,
+        INVERTER_BACKEND_VICTRON_GX,
+    )
+    from custom_components.gridiq.engines.dispatcher import (
+        _get_upcoming_on_grid_reason,
+        async_execute_dispatch,
+    )
+
+    fake_hass.states.set("sensor.batt_soc", "55")
+    fake_hass.states.set("sensor.batt_pwr", "0")
+    fake_hass.states.set("sensor.pv_pwr", "0")
+    fake_hass.states.set("sensor.pv_daily", "0")
+    fake_hass.states.set("sensor.grid_pwr", "0")
+    fake_hass.states.set("sensor.home_pwr", "600")
+    fake_hass.states.set("sensor.ev_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("number.gx_sp", "0", {"min": -20000, "max": 20000})
+    fake_hass.states.set("number.gx_min_soc", "20", {"min": 10, "max": 100})
+    fake_hass.states.set("select.gx_vebus_mode", "inverter_only", {"options": ["on", "off", "charger_only", "inverter_only"]})
+    fake_hass.states.set(
+        "binary_sensor.iog_slot",
+        "off",
+        {
+            "planned_dispatches": [
+                {"start": "2026-12-14T14:00:00", "end": "2026-12-14T14:30:00", "source": "smart-charge"}
+            ]
+        },
+    )
+    _install_state_applying_services(fake_hass)
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_BATTERY_POWER: "sensor.batt_pwr",
+            CONF_PV_POWER: "sensor.pv_pwr",
+            CONF_PV_DAILY: "sensor.pv_daily",
+            CONF_GRID_POWER: "sensor.grid_pwr",
+            CONF_HOME_POWER: "sensor.home_pwr",
+            CONF_EV_POWER: "sensor.ev_pwr",
+            CONF_GX_GRID_SETPOINT_ENTITY: "number.gx_sp",
+            CONF_GX_MIN_SOC_ENTITY: "number.gx_min_soc",
+            CONF_GX_VEBUS_MODE_ENTITY: "select.gx_vebus_mode",
+            CONF_SMART_SLOT_SENSOR: "binary_sensor.iog_slot",
+            CONF_SMART_SLOT_WHOLE_HOUSE: True,
+        },
+    )
+    coord.controls["off_grid_idle_enable"] = True
+    coord.controls["flat_export_price"] = 0.15
+    coord.controls["offpeak_buy_price"] = 0.07
+
+    pre_reason = _get_upcoming_on_grid_reason(coord, _dt.datetime(2026, 12, 14, 13, 59, 0), 90)
+    assert "upcoming supplier smart slot (14:00)" in pre_reason
+
+    fake_hass.states.set("binary_sensor.iog_slot", "on", fake_hass.states.get("binary_sensor.iog_slot").attributes)
+    await async_execute_dispatch(coord)
+    attrs = coord.data["target_export_attrs"]
+    assert attrs["grid_connection_mode"] == "On-Grid"
+    assert attrs["export_mode"] == "Smart Slot Waiting for EV"
+    assert "waiting for confirmed EV draw" in attrs["decision_summary"]
+    assert attrs["smart_slot_verification"]["status"] == "waiting"
+    assert float(fake_hass.states.get("number.gx_min_soc").state) < 100.0
+    assert fake_hass.states.get("select.gx_vebus_mode").state == "on"
+
+
+@pytest.mark.asyncio
+async def test_beta76_llm_api_reads_live_target_export_attrs_and_smart_slot_verification(fake_hass: Any) -> None:
+    """build_system_status_payload reads target_export_attrs (not stale Standing By) and exposes smart_slot_verification."""
+    from custom_components.gridiq.llm_api import build_system_status_payload
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    coord.data["target_export_attrs"] = {
+        "export_mode": "Smart Slot Waiting for EV",
+        "grid_connection_mode": "On-Grid",
+        "debug_status": "On-Grid, holding battery at 55% — waiting for confirmed EV draw.",
+        "decision_summary": "On-Grid, holding battery at 55% — waiting for confirmed EV draw.",
+        "decision_reason_code": "smart_slot_waiting_ev",
+        "smart_slot_verification": {
+            "status": "waiting",
+            "slot_window": "14:00–14:30",
+            "ev_power_kw": 0.0,
+            "confirm_seconds_remaining": 60,
+        },
+    }
+    payload = build_system_status_payload(coord)
+    assert payload["export_mode"] == "Smart Slot Waiting for EV"
+    assert payload["grid_connection_mode"] == "On-Grid"
+    assert "waiting for confirmed EV draw" in payload["decision_summary"]
+    assert payload["modules"]["smart_slot_verification"]["status"] == "waiting"
+    assert payload["modules"]["smart_slot_verification"]["slot_window"] == "14:00–14:30"
+
+
+@pytest.mark.asyncio
+async def test_beta76_cached_asleep_ev_soc_persists_across_restart_without_triggering_soc_reached(fake_hass: Any) -> None:
+    """Sleeping Tesla with unknown SoC displays cached SoC across restart while keeping soc_reached strictly live-only."""
+    from custom_components.gridiq.const import (
+        CONF_EV1_SOC_ENTITY,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_POWER,
+        EV_BACKEND_GENERIC,
+        EV_CONTROL_GRIDIQ,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    cfg = {
+        CONF_ENABLE_EV: True,
+        CONF_EV_CHARGER_BACKEND: EV_BACKEND_GENERIC,
+        CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+        CONF_EV_POWER: "sensor.ev_pwr",
+        CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev_chg",
+        CONF_EV1_NAME: "Model 3",
+        CONF_EV1_CONTROL: EV_CONTROL_GRIDIQ,
+        CONF_EV1_PLUGGED_ENTITY: "binary_sensor.model_3_plugged",
+        CONF_EV1_SOC_ENTITY: "sensor.model_3_battery_level",
+    }
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_pwr", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("switch.ev_chg", "off")
+    fake_hass.states.set("binary_sensor.model_3_plugged", "on")
+    fake_hass.states.set("sensor.model_3_battery_level", "88")
+
+    storage = GridIQStorage(fake_hass)
+    coord1 = _make_coordinator(fake_hass, cfg, storage=storage)
+    coord1.controls["ev1_target_soc"] = 80.0
+    attrs1 = await async_run_ev_controller(coord1, trigger_dispatcher_on_slot_change=False)
+    assert attrs1["vehicles"][0]["soc_pct"] == 88.0
+    assert attrs1["vehicles"][0]["soc_is_cached"] is False
+    assert storage.get_vehicle_cache("ev1")["soc_pct"] == 88.0
+
+    fake_hass.states.set("sensor.model_3_battery_level", "unknown")
+    coord2 = _make_coordinator(fake_hass, cfg, storage=storage)
+    coord2.controls["ev1_target_soc"] = 80.0
+    attrs2 = await async_run_ev_controller(coord2, trigger_dispatcher_on_slot_change=False)
+    v2 = attrs2["vehicles"][0]
+    assert v2["soc_pct"] is None
+    assert v2["cached_soc_pct"] == 88.0
+    assert v2["soc_is_cached"] is True
+    assert v2["has_soc_entity"] is True
+    assert attrs2["vehicle_cached_soc_pct"] == 88.0
+    assert attrs2["vehicle_soc_is_cached"] is True
+    assert coord2.data["ev_status"] != "Target SoC Reached"
+
+
+def test_beta76_frontend_asleep_soc_config_flow_and_badge_match() -> None:
+    """Verify EV card renders cached asleep SoC pill, Config Flow exposes smart_slot_verify_ev_draw, and docs/badge match."""
+    import json as _json
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "v.cached_soc_pct" in ev_js
+    assert "(asleep" in ev_js
+    assert "SoC Asleep" in ev_js
+
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "smart_slot_verify_ev_draw" in en["config"]["step"]["tariffs"]["data"]
+    assert "smart_slot_verify_ev_draw" in en["options"]["step"]["tariffs"]["data"]
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}

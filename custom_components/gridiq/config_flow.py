@@ -370,6 +370,7 @@ from .const import (
     CONF_ROOM_TEMP_SENSORS,
     CONF_SMART_SLOT_CAP_HOURS,
     CONF_SMART_SLOT_PASSIVE_WALLBOX,
+    CONF_SMART_SLOT_VERIFY_EV_DRAW,
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_LUX_AC_CHARGE_END1,
     CONF_LUX_AC_CHARGE_SOC_ENTITY,
@@ -436,6 +437,7 @@ from .const import (
     DEFAULT_OFFPEAK_WINDOWS,
     DEFAULT_SMART_SLOT_CAP_HOURS,
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+    DEFAULT_SMART_SLOT_VERIFY_EV_DRAW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     DEFAULT_TARIFF_REGION,
     DOMAIN,
@@ -2025,6 +2027,14 @@ def _tariffs_schema(
                 default=bool(
                     defaults.get(
                         CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE
+                    )
+                ),
+            ): selector.BooleanSelector(),
+            vol.Optional(
+                CONF_SMART_SLOT_VERIFY_EV_DRAW,
+                default=bool(
+                    defaults.get(
+                        CONF_SMART_SLOT_VERIFY_EV_DRAW, DEFAULT_SMART_SLOT_VERIFY_EV_DRAW
                     )
                 ),
             ): selector.BooleanSelector(),

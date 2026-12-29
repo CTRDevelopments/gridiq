@@ -88,7 +88,7 @@ from ..const import (
     WEEKDAY_KEYS,
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
-from .helpers import get_offpeak_windows, normalize_hhmm
+from .helpers import evaluate_smart_slot_verification, get_offpeak_windows, normalize_hhmm
 from .decision_timeline import record_decision_event, record_ev_transition
 from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
 from .inverter_adapter import (
@@ -319,8 +319,10 @@ def _build_vehicle_slot_configs(coordinator: GridIQCoordinator) -> list[dict[str
 
 
 def read_vehicle_profiles(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
-    """Read live state of configured EV profiles via their resolved vehicle adapters."""
+    """Read live state of configured EV profiles and cache last-known SoC for sleeping vehicles."""
     vehicles: list[dict[str, Any]] = []
+    now_iso = dt_util.now().replace(microsecond=0).isoformat()
+    cache_dirty = False
 
     for veh_cfg in _build_vehicle_slot_configs(coordinator):
         adapter = resolve_vehicle_adapter(veh_cfg, coordinator.hass)
@@ -344,6 +346,30 @@ def read_vehicle_profiles(coordinator: GridIQCoordinator) -> list[dict[str, Any]
         else:
             home_bool = None
 
+        soc_eid = veh_cfg.get(CONF_VEHICLE_SOC_ENTITY)
+        raw_soc_st = coordinator.hass.states.get(soc_eid) if soc_eid else None
+        raw_soc_state = str(raw_soc_st.state).strip() if raw_soc_st is not None else None
+        cached_soc_pct: float | None = None
+        soc_updated_at: str | None = None
+        soc_is_cached = False
+
+        if tel.soc_pct is not None:
+            cached_soc_pct = tel.soc_pct
+            soc_updated_at = now_iso
+            if coordinator.storage.update_vehicle_soc_cache(
+                tel.vehicle_id, tel.soc_pct, now_iso
+            ):
+                cache_dirty = True
+        else:
+            cached = coordinator.storage.get_vehicle_cache(tel.vehicle_id)
+            if cached and cached.get("soc_pct") is not None:
+                try:
+                    cached_soc_pct = round(float(cached["soc_pct"]), 1)
+                    soc_updated_at = str(cached.get("updated_at") or "") or None
+                    soc_is_cached = True
+                except (TypeError, ValueError):
+                    cached_soc_pct = None
+
         vehicles.append(
             {
                 "id": tel.vehicle_id,
@@ -358,6 +384,11 @@ def read_vehicle_profiles(coordinator: GridIQCoordinator) -> list[dict[str, Any]
                 "home": home_bool,
                 "stale_away_veto": tel.stale_away_veto,
                 "soc_pct": tel.soc_pct,
+                "cached_soc_pct": cached_soc_pct,
+                "soc_is_cached": soc_is_cached,
+                "soc_updated_at": soc_updated_at,
+                "has_soc_entity": bool(soc_eid),
+                "raw_soc_state": raw_soc_state,
                 "target_soc_pct": tel.target_soc_pct,
                 "wake_entity": veh_cfg.get(CONF_VEHICLE_WAKE_ENTITY),
                 "refresh_entity": veh_cfg.get(CONF_VEHICLE_REFRESH_ENTITY),
@@ -366,6 +397,8 @@ def read_vehicle_profiles(coordinator: GridIQCoordinator) -> list[dict[str, Any]
             }
         )
 
+    if cache_dirty:
+        coordinator._ev_soc_cache_dirty = True  # type: ignore[attr-defined]
     return vehicles
 
 
@@ -1635,6 +1668,15 @@ async def async_run_ev_controller(
         ),
         "detection_pending": detection_pending,
         "vehicle_soc_pct": veh_soc,
+        "vehicle_cached_soc_pct": (
+            detected_veh.get("cached_soc_pct") if detected_veh else None
+        ),
+        "vehicle_soc_is_cached": bool(
+            detected_veh.get("soc_is_cached", False) if detected_veh else False
+        ),
+        "vehicle_soc_updated_at": (
+            detected_veh.get("soc_updated_at") if detected_veh else None
+        ),
         "vehicle_target_soc_pct": veh_target_soc,
         "target_amps": target_amps if should_charge else 0,
         "actual_current_limit_a": actual_limit_a,
@@ -1691,6 +1733,11 @@ async def async_run_ev_controller(
                 "home": v["home"],
                 "stale_away_veto": v["stale_away_veto"],
                 "soc_pct": v["soc_pct"],
+                "cached_soc_pct": v.get("cached_soc_pct"),
+                "soc_is_cached": bool(v.get("soc_is_cached", False)),
+                "soc_updated_at": v.get("soc_updated_at"),
+                "has_soc_entity": bool(v.get("has_soc_entity", False)),
+                "raw_soc_state": v.get("raw_soc_state"),
                 "target_soc_pct": v["target_soc_pct"],
                 "has_refresh": bool(v.get("wake_entity") or v.get("refresh_entity")),
             }
@@ -1719,23 +1766,47 @@ async def async_run_ev_controller(
     coordinator.data["ev_detected_vehicle"] = detected_name
     coordinator.data["ev_session_cost_gbp"] = round(rt["session_cost_gbp"], 2)
     coordinator.data["ev_smart_slot_hours"] = smart_used_hours
+    if getattr(coordinator, "_ev_soc_cache_dirty", False):
+        coordinator._ev_soc_cache_dirty = False  # type: ignore[attr-defined]
+        await coordinator.storage.async_save()
+
+    ss_ver_ev = evaluate_smart_slot_verification(
+        coordinator,
+        now_local.replace(tzinfo=None),
+        ev_power_kw=ev_power_kw,
+        smart_slot_active=smart_slot_active,
+        is_scheduled_offpeak=in_offpeak,
+        handshake_active=is_ev_handshake_active(coordinator),
+        smart_cap_reached=smart_cap_reached,
+    )
+    attrs["smart_slot_verification"] = ss_ver_ev
+    prev_ss_verified = rt.get("last_smart_slot_verified")
+    curr_ss_verified = bool(ss_ver_ev["can_charge_battery"])
+    rt["last_smart_slot_verified"] = curr_ss_verified
+
     prev_smart_slot = rt.get("last_smart_slot_active")
     rt["last_smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_whole_house"] = smart_slot_whole_house
     coordinator.data["ev_grid_funded_ac_out"] = ev_grid_funded_ac_out
 
+    slot_flipped = prev_smart_slot is not None and prev_smart_slot != smart_slot_active
+    verify_flipped = (
+        prev_ss_verified is not None
+        and prev_ss_verified != curr_ss_verified
+        and smart_slot_active
+        and smart_slot_whole_house
+    )
     if (
         trigger_dispatcher_on_slot_change
-        and prev_smart_slot is not None
-        and prev_smart_slot != smart_slot_active
+        and (slot_flipped or verify_flipped)
         and coordinator.controls.get("dispatcher_enable", True)
         and not getattr(coordinator, "commissioning_active", False)
     ):
         _LOGGER.info(
-            "GridIQ EV: smart_slot_active transitioned %s -> %s; immediately dispatching inverter",
-            prev_smart_slot,
+            "GridIQ EV: smart slot state changed (active=%s, verified=%s); immediately dispatching inverter",
             smart_slot_active,
+            curr_ss_verified,
         )
         coordinator.hass.async_create_task(coordinator.async_run_dispatcher())
     return attrs

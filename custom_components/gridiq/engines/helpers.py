@@ -683,3 +683,286 @@ def reconcile_baseline_field(
     ):
         return "clear_user_changed"
     return "rewrite"
+
+
+def extract_upcoming_smart_slot_starts(
+    coordinator: Any,
+) -> list[tuple[datetime.datetime, datetime.datetime]]:
+    """Return sorted local-naive (start_dt, end_dt) spans from CONF_SMART_SLOT_SENSOR attributes."""
+    from ..const import CONF_SMART_SLOT_SENSOR
+
+    eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
+    if not eid:
+        return []
+    st = coordinator.hass.states.get(eid)
+    if st is None or not isinstance(st.attributes, dict):
+        return []
+    attrs = st.attributes
+    seen: set[tuple[datetime.datetime, datetime.datetime]] = set()
+
+    raw_list = attrs.get("planned_dispatches") or attrs.get("plannedDispatches")
+    if isinstance(raw_list, list):
+        for item in raw_list:
+            if not isinstance(item, dict):
+                continue
+            s_dt = parse_local_naive(item.get("start"))
+            e_dt = parse_local_naive(item.get("end"))
+            if s_dt and e_dt and s_dt < e_dt:
+                seen.add((s_dt, e_dt))
+
+    ns = parse_local_naive(attrs.get("next_start"))
+    ne = parse_local_naive(attrs.get("next_end"))
+    if ns and ne and ns < ne:
+        seen.add((ns, ne))
+
+    return sorted(seen, key=lambda span: span[0])
+
+
+def _get_smart_slot_verify_rt(coordinator: Any) -> dict[str, Any]:
+    rt = getattr(coordinator, "_smart_slot_verify_rt", None)
+    if not isinstance(rt, dict):
+        rt = {
+            "slot_id": "",
+            "verified_slot_id": "",
+            "verified_until": "",
+            "draw_started_ts": None,
+            "last_status": "idle",
+        }
+        coordinator._smart_slot_verify_rt = rt
+    return rt
+
+
+def evaluate_smart_slot_verification(
+    coordinator: Any,
+    now: datetime.datetime,
+    *,
+    ev_power_kw: float,
+    smart_slot_active: bool,
+    is_scheduled_offpeak: bool,
+    handshake_active: bool = False,
+    smart_cap_reached: bool = False,
+) -> dict[str, Any]:
+    """Verify real EV charging draw (>= 0.5 kW for 60s) inside each 30-min daytime smart slot."""
+    from ..const import (
+        CONF_EV_POWER,
+        CONF_SMART_SLOT_VERIFY_EV_DRAW,
+        DEFAULT_SMART_SLOT_VERIFY_EV_DRAW,
+        SMART_SLOT_VERIFY_DURATION_SEC,
+        SMART_SLOT_VERIFY_MIN_EV_KW,
+    )
+
+    now_naive = now.replace(tzinfo=None) if now.tzinfo is not None else now
+    slot_start = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
+    slot_end = slot_start + datetime.timedelta(minutes=30)
+    slot_id = slot_start.strftime("%Y-%m-%d %H:%M")
+    slot_window = f"{slot_start.strftime('%H:%M')}–{slot_end.strftime('%H:%M')}"
+    verified_until = slot_end.strftime("%H:%M")
+
+    rt = _get_smart_slot_verify_rt(coordinator)
+    prev_slot_id = str(rt.get("slot_id") or "")
+    prev_verified_id = str(rt.get("verified_slot_id") or "")
+    prev_status = str(rt.get("last_status") or "idle")
+    boundary_reset = False
+
+    if prev_slot_id and prev_slot_id != slot_id:
+        rt["draw_started_ts"] = None
+        if prev_verified_id and prev_verified_id != slot_id:
+            rt["verified_slot_id"] = ""
+            rt["verified_until"] = ""
+            boundary_reset = True
+    rt["slot_id"] = slot_id
+
+    verify_cfg = bool(
+        coordinator.config.get(
+            CONF_SMART_SLOT_VERIFY_EV_DRAW, DEFAULT_SMART_SLOT_VERIFY_EV_DRAW
+        )
+    )
+    has_ev_power_sensor = bool(coordinator.get_entity_id(CONF_EV_POWER))
+    verify_active = bool(verify_cfg and has_ev_power_sensor)
+    ev_kw = round(max(0.0, float(ev_power_kw or 0.0)), 2)
+
+    def _finish(
+        *,
+        status: str,
+        verified: bool,
+        can_charge_battery: bool,
+        confirm_remaining: int,
+        reason: str,
+        handshake_ignored: bool = False,
+        latched_until: str | None = None,
+    ) -> dict[str, Any]:
+        status_changed = status != prev_status
+        rt["last_status"] = status
+        payload = {
+            "status": status,
+            "verified": verified,
+            "can_charge_battery": can_charge_battery,
+            "verify_enabled": verify_active,
+            "verify_setting": verify_cfg,
+            "has_ev_power_sensor": has_ev_power_sensor,
+            "slot_id": slot_id,
+            "slot_window": slot_window,
+            "verified_until": latched_until,
+            "ev_power_kw": ev_kw,
+            "min_ev_kw": SMART_SLOT_VERIFY_MIN_EV_KW,
+            "confirm_duration_sec": int(SMART_SLOT_VERIFY_DURATION_SEC),
+            "confirm_seconds_remaining": int(max(0, confirm_remaining)),
+            "handshake_ignored": handshake_ignored,
+            "boundary_reset": boundary_reset,
+            "status_changed": status_changed,
+            "reason": reason,
+        }
+        coordinator.data["smart_slot_verification"] = payload
+        return payload
+
+    if is_scheduled_offpeak or not smart_slot_active:
+        rt["draw_started_ts"] = None
+        latched_here = str(rt.get("verified_slot_id") or "") == slot_id
+        return _finish(
+            status="idle",
+            verified=latched_here,
+            can_charge_battery=False,
+            confirm_remaining=0,
+            latched_until=verified_until if latched_here else None,
+            reason=(
+                "Standard scheduled off-peak window active."
+                if is_scheduled_offpeak
+                else "No daytime supplier smart slot active."
+            ),
+        )
+
+    if smart_cap_reached:
+        rt["draw_started_ts"] = None
+        return _finish(
+            status="cap_reached",
+            verified=False,
+            can_charge_battery=False,
+            confirm_remaining=0,
+            reason=(
+                f"Supplier smart-slot allowance cap reached during {slot_window} — "
+                "peak rate applies; holding house battery instead of grid-charging."
+            ),
+        )
+
+    if not verify_active:
+        return _finish(
+            status="trusted",
+            verified=True,
+            can_charge_battery=True,
+            confirm_remaining=0,
+            latched_until=verified_until,
+            reason=(
+                f"Supplier smart slot {slot_window} trusted directly "
+                f"({'EV draw verification disabled' if not verify_cfg else 'no EV power sensor configured'})."
+            ),
+        )
+
+    if str(rt.get("verified_slot_id") or "") == slot_id:
+        return _finish(
+            status="verified",
+            verified=True,
+            can_charge_battery=True,
+            confirm_remaining=0,
+            latched_until=verified_until,
+            reason=(
+                f"Supplier smart slot verified for {slot_window} "
+                f"(EV draw confirmed; cheap off-peak rate locked until {verified_until})."
+            ),
+        )
+
+    if handshake_active:
+        rt["draw_started_ts"] = None
+        return _finish(
+            status="waiting",
+            verified=False,
+            can_charge_battery=False,
+            confirm_remaining=int(SMART_SLOT_VERIFY_DURATION_SEC),
+            handshake_ignored=True,
+            reason=(
+                f"Supplier smart slot active ({slot_window}), ignoring 8s EV plug-in wake pulse — "
+                f"waiting for sustained EV draw (>= {SMART_SLOT_VERIFY_MIN_EV_KW:.1f} kW for "
+                f"{int(SMART_SLOT_VERIFY_DURATION_SEC)}s) before charging house battery."
+            ),
+        )
+
+    if ev_kw >= SMART_SLOT_VERIFY_MIN_EV_KW:
+        now_ts = now_naive.timestamp()
+        if rt.get("draw_started_ts") is None:
+            rt["draw_started_ts"] = now_ts
+        elapsed = max(0.0, now_ts - float(rt["draw_started_ts"]))
+        if elapsed >= SMART_SLOT_VERIFY_DURATION_SEC:
+            rt["verified_slot_id"] = slot_id
+            rt["verified_until"] = verified_until
+            return _finish(
+                status="verified",
+                verified=True,
+                can_charge_battery=True,
+                confirm_remaining=0,
+                latched_until=verified_until,
+                reason=(
+                    f"Supplier smart slot verified for {slot_window} "
+                    f"(EV drawing {ev_kw:.1f} kW confirmed for {int(SMART_SLOT_VERIFY_DURATION_SEC)}s; "
+                    f"cheap off-peak rate locked until {verified_until})."
+                ),
+            )
+        rem = max(1, int(round(SMART_SLOT_VERIFY_DURATION_SEC - elapsed)))
+        return _finish(
+            status="confirming",
+            verified=False,
+            can_charge_battery=False,
+            confirm_remaining=rem,
+            reason=(
+                f"Supplier smart slot active ({slot_window}), EV drawing {ev_kw:.1f} kW — "
+                f"staying On-Grid and confirming for {rem}s more before charging house battery."
+            ),
+        )
+
+    rt["draw_started_ts"] = None
+    reset_prefix = (
+        f"New 30-min slot {slot_window} started — "
+        if boundary_reset
+        else f"Supplier smart slot active ({slot_window}) — "
+    )
+    return _finish(
+        status="waiting",
+        verified=False,
+        can_charge_battery=False,
+        confirm_remaining=int(SMART_SLOT_VERIFY_DURATION_SEC),
+        reason=(
+            f"{reset_prefix}staying On-Grid and waiting for confirmed EV draw "
+            f"(>= {SMART_SLOT_VERIFY_MIN_EV_KW:.1f} kW for {int(SMART_SLOT_VERIFY_DURATION_SEC)}s) "
+            "before charging house battery."
+        ),
+    )
+
+
+def is_smart_slot_verified_for_billing(
+    coordinator: Any, now: datetime.datetime
+) -> bool:
+    """Return True if a daytime smart slot should be billed at off-peak in this 30-min block."""
+    from ..const import (
+        CONF_EV_POWER,
+        CONF_SMART_SLOT_VERIFY_EV_DRAW,
+        DEFAULT_SMART_SLOT_VERIFY_EV_DRAW,
+    )
+
+    ev_attrs = coordinator.data.get("ev_status_attrs")
+    if isinstance(ev_attrs, dict) and ev_attrs.get("smart_slot_cap_reached"):
+        return False
+
+    verify_cfg = bool(
+        coordinator.config.get(
+            CONF_SMART_SLOT_VERIFY_EV_DRAW, DEFAULT_SMART_SLOT_VERIFY_EV_DRAW
+        )
+    )
+    has_ev_power_sensor = bool(coordinator.get_entity_id(CONF_EV_POWER))
+    if not verify_cfg or not has_ev_power_sensor:
+        return True
+
+    now_naive = now.replace(tzinfo=None) if now.tzinfo is not None else now
+    slot_start = now_naive.replace(minute=(now_naive.minute // 30) * 30, second=0, microsecond=0)
+    slot_id = slot_start.strftime("%Y-%m-%d %H:%M")
+    rt = getattr(coordinator, "_smart_slot_verify_rt", None)
+    if isinstance(rt, dict) and str(rt.get("verified_slot_id") or "") == slot_id:
+        return True
+    return False

@@ -120,6 +120,7 @@ from .const import (
     CONF_ROOM_TEMP_SENSORS,
     CONF_SMART_SLOT_CAP_HOURS,
     CONF_SMART_SLOT_PASSIVE_WALLBOX,
+    CONF_SMART_SLOT_VERIFY_EV_DRAW,
     CONF_SMART_SLOT_WHOLE_HOUSE,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
@@ -131,6 +132,7 @@ from .const import (
     DEFAULT_HEATPUMP_MODEL,
     DEFAULT_SMART_SLOT_CAP_HOURS,
     DEFAULT_SMART_SLOT_PASSIVE_WALLBOX,
+    DEFAULT_SMART_SLOT_VERIFY_EV_DRAW,
     DEFAULT_SMART_SLOT_WHOLE_HOUSE,
     DEFAULT_TARIFF_REGION,
     DOMAIN,
@@ -797,6 +799,9 @@ def _ws_get_config(
                 ),
                 "whole_house": bool(
                     cfg.get(CONF_SMART_SLOT_WHOLE_HOUSE, DEFAULT_SMART_SLOT_WHOLE_HOUSE)
+                ),
+                "verify_ev_draw": bool(
+                    cfg.get(CONF_SMART_SLOT_VERIFY_EV_DRAW, DEFAULT_SMART_SLOT_VERIFY_EV_DRAW)
                 ),
                 "passive_wallbox": bool(
                     cfg.get(

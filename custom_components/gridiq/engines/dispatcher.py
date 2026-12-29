@@ -81,9 +81,11 @@ from .load_forecaster import (
     predict_hourly_load_kwh,
 )
 from .helpers import (
+    evaluate_smart_slot_verification,
     extract_free_energy_sessions,
     extract_rates_lookup,
     extract_solcast_hourly,
+    extract_upcoming_smart_slot_starts,
     get_active_offpeak_span,
     get_next_offpeak_start,
     get_offpeak_windows,
@@ -374,6 +376,14 @@ def _get_upcoming_on_grid_reason(
         if now < st_dt <= next_slot_dt and next_slot_dt < et_dt:
             return "Pre-Connect: Free Energy Slot Starting"
 
+    # 1B. Upcoming Supplier Smart Slot (e.g. Octopus IOG / EDF planned_dispatches) starting within lookahead window
+    for st_dt, et_dt in extract_upcoming_smart_slot_starts(coordinator):
+        if now < st_dt <= next_slot_dt and next_slot_dt < et_dt:
+            return (
+                f"Pre-Connect: Switching On-Grid ahead of upcoming supplier smart slot "
+                f"({st_dt.strftime('%H:%M')}) — waiting for EV draw before charging house battery."
+            )
+
     sm = _resolve_dispatch_slot_minutes(coordinator)
     slot_ms = sm * 60000
     current_slot_floor = now.replace(minute=(now.minute // sm) * sm, second=0, microsecond=0)
@@ -637,6 +647,34 @@ def _cancel_inverter_restore_retry(coordinator: GridIQCoordinator) -> None:
     if callable(prev_unsub):
         prev_unsub()
     coordinator._inv_restore_retry_unsub = None
+
+
+def _cancel_smart_slot_verify_timer(coordinator: GridIQCoordinator) -> None:
+    """Cancel any pending one-shot smart-slot verification confirmation callback."""
+    prev_unsub = getattr(coordinator, "_smart_slot_verify_unsub", None)
+    if callable(prev_unsub):
+        prev_unsub()
+    coordinator._smart_slot_verify_unsub = None
+
+
+def _schedule_smart_slot_verify_timer(
+    coordinator: GridIQCoordinator, delay_sec: float
+) -> None:
+    """Schedule a one-shot dispatcher re-run when EV draw confirmation finishes."""
+    _cancel_smart_slot_verify_timer(coordinator)
+    wait_s = max(2.0, min(65.0, float(delay_sec)))
+
+    @callback
+    def _on_verify_ready(_now: Any) -> None:
+        coordinator._smart_slot_verify_unsub = None
+        if coordinator.controls.get("dispatcher_enable", True) and not getattr(
+            coordinator, "commissioning_active", False
+        ):
+            coordinator.hass.async_create_task(coordinator.async_run_dispatcher())
+
+    coordinator._smart_slot_verify_unsub = async_call_later(
+        coordinator.hass, wait_s, _on_verify_ready
+    )
 
 
 async def async_restore_inverter_baseline(
@@ -1144,6 +1182,22 @@ async def async_preconnect_grid(coordinator: GridIQCoordinator) -> None:
             ),
             signed_export_kw=0.0,
             min_soc_pct=hw_min_soc_pct,
+        )
+        t_attrs = dict(coordinator.data.get("target_export_attrs") or {})
+        t_attrs["grid_connection_mode"] = "On-Grid"
+        t_attrs["export_mode"] = "Pre-Connect (On-Grid)"
+        t_attrs["decision_reason_code"] = "preconnect_upcoming_slot"
+        t_attrs["decision_summary"] = reason
+        t_attrs["debug_status"] = reason
+        coordinator.data["target_export_attrs"] = t_attrs
+        record_decision_event(
+            coordinator,
+            category="inverter",
+            title="Pre-Connect On-Grid for Upcoming Slot",
+            detail=reason,
+            severity="info",
+            dedupe_key="preconnect_slot",
+            signature=reason,
         )
 
 
@@ -2513,16 +2567,76 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     margin_multiplier = 1.0 + (margin_pct / 100.0)
     arbitrage_profitable = sell_price_p > (buy_price_p * margin_multiplier)
 
+    ev_status_attrs = coordinator.data.get("ev_status_attrs")
+    smart_cap_reached_now = bool(
+        isinstance(ev_status_attrs, dict) and ev_status_attrs.get("smart_slot_cap_reached", False)
+    )
+    ss_ver = evaluate_smart_slot_verification(
+        coordinator,
+        now,
+        ev_power_kw=ev_power_kw,
+        smart_slot_active=smart_slot_active,
+        is_scheduled_offpeak=is_scheduled_offpeak,
+        handshake_active=is_ev_handshake_active(coordinator),
+        smart_cap_reached=smart_cap_reached_now,
+    )
+    if ss_ver["status"] == "confirming" and ss_ver["confirm_seconds_remaining"] > 0:
+        _schedule_smart_slot_verify_timer(
+            coordinator, ss_ver["confirm_seconds_remaining"] + 1.0
+        )
+    else:
+        _cancel_smart_slot_verify_timer(coordinator)
+
+    if smart_slot_active and (not is_scheduled_offpeak) and smart_slot_whole_house and (
+        ss_ver["status_changed"] or ss_ver["boundary_reset"]
+    ):
+        tl_title_map = {
+            "verified": f"Smart Slot Verified ({ss_ver['slot_window']})",
+            "confirming": f"Smart Slot Confirming EV Draw ({ss_ver['slot_window']})",
+            "waiting": f"Smart Slot Waiting On-Grid ({ss_ver['slot_window']})",
+            "cap_reached": f"Smart Slot Allowance Cap Reached ({ss_ver['slot_window']})",
+            "trusted": f"Smart Slot Active ({ss_ver['slot_window']})",
+        }
+        tl_sev_map = {
+            "verified": "ok",
+            "confirming": "info",
+            "waiting": "warn",
+            "cap_reached": "warn",
+            "trusted": "info",
+        }
+        record_decision_event(
+            coordinator,
+            category="inverter",
+            title=tl_title_map.get(ss_ver["status"], "Supplier Smart Slot Update"),
+            detail=ss_ver["reason"],
+            severity=tl_sev_map.get(ss_ver["status"], "info"),
+            dedupe_key="smart_slot_verify",
+            signature=f"{ss_ver['slot_id']}|{ss_ver['status']}",
+            telemetry={
+                "slot_window": ss_ver["slot_window"],
+                "ev_power_kw": ss_ver["ev_power_kw"],
+                "verified_until": ss_ver["verified_until"],
+            },
+        )
+
     is_smart_slot_charge = bool(
         (not is_scheduled_offpeak)
         and smart_slot_active
         and smart_slot_whole_house
         and arbitrage_profitable
+        and ss_ver["can_charge_battery"]
+    )
+    is_smart_slot_waiting_verify = bool(
+        (not is_scheduled_offpeak)
+        and smart_slot_active
+        and smart_slot_whole_house
+        and (not ss_ver["can_charge_battery"])
     )
     is_smart_slot_ev_hold = bool(
         (not is_scheduled_offpeak)
         and smart_slot_active
         and smart_slot_whole_house
+        and ss_ver["can_charge_battery"]
         and (not arbitrage_profitable)
         and (is_ev_actively_charging or ev_grid_funded_ac_out)
     )
@@ -3086,8 +3200,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             coordinator.schedule_post_connect_dispatch(POST_CONNECT_REASSERT_SEC)
         return
 
-    # 1C: Dynamic Supplier Smart Slot (Octopus IOG or E.ON Next Drive Smart Passive Slot)
-    if is_smart_slot_charge or is_smart_slot_ev_hold:
+    # 1C: Dynamic Supplier Smart Slot (Octopus IOG / EDF Smart Charge / Passive Slot)
+    if is_smart_slot_charge or is_smart_slot_waiting_verify or is_smart_slot_ev_hold:
         grid_relay_ok, from_offgrid = await _set_grid_connection_mode(
             coordinator, GRID_MODE_ON_GRID, "Dynamic Supplier Smart Slot"
         )
@@ -3098,7 +3212,16 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
 
         if is_smart_slot_charge:
-            summary = "On-Grid, forced charging to 100% during supplier smart slot."
+            if ss_ver["status"] == "verified":
+                summary = (
+                    f"On-Grid, forced charging to 100% — supplier smart slot verified for "
+                    f"{ss_ver['slot_window']} (EV draw confirmed; cheap off-peak rate locked until "
+                    f"{ss_ver['verified_until']})."
+                )
+            else:
+                summary = (
+                    f"On-Grid, forced charging to 100% during supplier smart slot ({ss_ver['slot_window']})."
+                )
             intent = InverterIntent(
                 intent=InverterIntentType.FORCE_CHARGE,
                 target_power_kw=None,
@@ -3108,11 +3231,53 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             )
             hold_soc = 100.0
             export_mode_lbl = "Dynamic Smart Charge"
+            ss_reason_code = (
+                "smart_slot_verified_charge"
+                if ss_ver["status"] == "verified"
+                else "smart_slot_trusted_charge"
+            )
+        elif is_smart_slot_waiting_verify:
+            hold_soc = float(_snap_soc(max(terminal_floor_pct, current_soc_pct), step_pct=soc_step))
+            if ss_ver["status"] == "cap_reached":
+                summary = (
+                    f"On-Grid, holding battery at {int(round(hold_soc))}% — "
+                    f"daily supplier smart-slot allowance reached during {ss_ver['slot_window']}; "
+                    "peak rate applies (not grid-charging house battery)."
+                )
+                export_mode_lbl = "Smart Slot Cap Reached (Hold)"
+                ss_reason_code = "smart_slot_cap_reached_hold"
+            elif ss_ver["status"] == "confirming":
+                summary = (
+                    f"On-Grid, holding battery at {int(round(hold_soc))}% — "
+                    f"supplier smart slot active ({ss_ver['slot_window']}), EV drawing {ev_power_kw:.1f} kW; "
+                    f"confirming for {ss_ver['confirm_seconds_remaining']}s before charging house battery."
+                )
+                export_mode_lbl = "Smart Slot Confirming EV"
+                ss_reason_code = "smart_slot_confirming_ev"
+            else:
+                summary = (
+                    f"On-Grid, holding battery at {int(round(hold_soc))}% — "
+                    f"{ss_ver['reason']}"
+                )
+                export_mode_lbl = "Smart Slot Waiting for EV"
+                ss_reason_code = "smart_slot_waiting_ev"
+            intent = InverterIntent(
+                intent=InverterIntentType.HOLD_BATTERY,
+                target_power_kw=None,
+                target_soc_pct=hold_soc,
+                reason=summary,
+                **restore_kw,
+            )
         else:
             hold_soc = float(_snap_soc(max(terminal_floor_pct, current_soc_pct), step_pct=soc_step))
+            ver_suffix = (
+                f" (cheap rate locked until {ss_ver['verified_until']})"
+                if ss_ver["status"] == "verified" and ss_ver["verified_until"]
+                else ""
+            )
             summary = (
                 f"On-Grid, holding battery at {int(round(hold_soc))}% "
-                f"while EV charges in supplier smart slot ({ev_power_kw:.1f} kW)."
+                f"while EV charges in supplier smart slot ({ev_power_kw:.1f} kW){ver_suffix}."
             )
             intent = InverterIntent(
                 intent=InverterIntentType.HOLD_BATTERY,
@@ -3122,6 +3287,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                 **restore_kw,
             )
             export_mode_lbl = "Smart Slot Battery Hold"
+            ss_reason_code = "smart_slot_ev_hold"
 
         outcome = await _dispatch_inverter_intent(
             coordinator,
@@ -3140,6 +3306,8 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             "grid_connection_mode": "On-Grid",
             "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
             "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "smart_slot_verification": ss_ver,
+            "decision_reason_code": ss_reason_code,
         }
         coordinator.data["target_export_kw"] = 0.0
         coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
