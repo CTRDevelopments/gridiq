@@ -64,6 +64,7 @@ from .flexibility import (
 )
 from .load_forecaster import build_load_forecast_horizon
 from .helpers import (
+    get_supplier_smart_slots,
     extract_free_energy_sessions,
     extract_solcast_hourly,
     parse_local_naive,
@@ -187,22 +188,16 @@ def _extract_intelligent_dispatch_horizon(
     if not st:
         return horizon
 
-    if str(st.state).strip().lower() == "on" and 0 <= clock_slot < num_slots:
+    _, smart_active, planned_smart, completed_slots, _ = get_supplier_smart_slots(coordinator)
+    if smart_active and 0 <= clock_slot < num_slots:
         horizon[clock_slot] = True
 
-    attrs = st.attributes or {}
     windows: list[tuple[datetime.datetime, datetime.datetime]] = []
-    for attr_key in ("planned_dispatches", "completed_dispatches", "dispatches"):
-        items = attrs.get(attr_key)
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            s_dt = parse_local_naive(item.get("start") or item.get("valid_from"))
-            e_dt = parse_local_naive(item.get("end") or item.get("valid_to"))
-            if s_dt and e_dt and e_dt > s_dt:
-                windows.append((s_dt, e_dt))
+    for item in (*planned_smart, *completed_slots):
+        s_dt = parse_local_naive(item.get("start") or item.get("valid_from"))
+        e_dt = parse_local_naive(item.get("end") or item.get("valid_to"))
+        if s_dt and e_dt and e_dt > s_dt:
+            windows.append((s_dt, e_dt))
 
     if windows:
         for idx in range(num_slots):

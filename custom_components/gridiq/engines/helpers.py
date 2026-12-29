@@ -511,6 +511,7 @@ def _parse_rates_from_state(state_obj: Any) -> dict[datetime.datetime, float]:
         if not isinstance(slot, dict):
             continue
         start_raw = slot.get("start") or slot.get("valid_from") or slot.get("from")
+        end_raw = slot.get("end") or slot.get("valid_to") or slot.get("to")
         val_raw = slot.get("value_inc_vat")
         if val_raw is None:
             val_raw = slot.get("value")
@@ -526,7 +527,18 @@ def _parse_rates_from_state(state_obj: Any) -> dict[datetime.datetime, float]:
         except (ValueError, TypeError):
             continue
         key = dt_obj.replace(minute=(dt_obj.minute // 30) * 30, second=0, microsecond=0)
-        parsed_pairs.append((key, num_val))
+        end_dt = parse_local_naive(end_raw) if end_raw else None
+        # Expand multi-hour ToU rate windows (e.g. E.ON Next Home 00:00-06:00 / 06:00-00:00)
+        # into individual 30-minute slots while leaving standard 30-min Octopus/EDF entries unchanged.
+        if end_dt is not None and end_dt > (key + datetime.timedelta(minutes=30)):
+            cur = key
+            steps = 0
+            while cur < end_dt and steps < 96:
+                parsed_pairs.append((cur, num_val))
+                cur += datetime.timedelta(minutes=30)
+                steps += 1
+        else:
+            parsed_pairs.append((key, num_val))
 
     if not parsed_pairs:
         return lookup
@@ -685,10 +697,186 @@ def reconcile_baseline_field(
     return "rewrite"
 
 
+def is_boost_dispatch_source(source: Any) -> bool:
+    """Return True if a Kraken dispatch source represents full-rate Boost/Bump or Test charging."""
+    low = str(source or "").strip().lower()
+    if not low:
+        return False
+    return any(tok in low for tok in ("bump", "boost", "test-charge", "test_charge"))
+
+
+def _find_eon_next_companion_states(
+    hass: Any, slot_eid: str
+) -> tuple[Any | None, Any | None]:
+    """Locate companion E.ON Next Home `next_dispatch_start` (slots) & `cheap_rate` entities."""
+    low_slot = str(slot_eid or "").lower()
+    slot_is_eon = "eon_next" in low_slot or "e_on_next" in low_slot or "slot_active" in low_slot
+    ent_reg = None
+    try:
+        from homeassistant.helpers import entity_registry as er
+
+        ent_reg = er.async_get(hass)
+        if ent_reg is not None:
+            slot_ent = ent_reg.async_get(slot_eid)
+            if slot_ent is not None and getattr(slot_ent, "platform", None) == "eon_next_home":
+                slot_is_eon = True
+    except Exception:  # noqa: BLE001
+        ent_reg = None
+
+    if not slot_is_eon:
+        return None, None
+
+    window_start_st = None
+    cheap_rate_st = None
+
+    if ent_reg is not None:
+        for entry in ent_reg.entities.values():
+            if getattr(entry, "platform", None) != "eon_next_home":
+                continue
+            uid = str(getattr(entry, "unique_id", "") or "").lower()
+            eid = str(getattr(entry, "entity_id", "") or "")
+            if entry.domain == "sensor" and uid.endswith("_next_dispatch_start") and "fleet_" not in uid:
+                st = hass.states.get(eid)
+                if st is not None:
+                    window_start_st = st
+            elif entry.domain == "binary_sensor" and uid.endswith("_electricity_cheap_rate"):
+                st = hass.states.get(eid)
+                if st is not None:
+                    cheap_rate_st = st
+
+    if window_start_st is None:
+        for st in hass.states.async_all("sensor"):
+            eid_l = str(st.entity_id).lower()
+            attrs = st.attributes if isinstance(st.attributes, dict) else {}
+            if isinstance(attrs.get("slots"), list) and (
+                "smart_charge_window_start" in eid_l
+                or "next_dispatch_start" in eid_l
+                or (("eon_next" in eid_l or "e_on_next" in eid_l) and "slot_count" in attrs)
+            ):
+                window_start_st = st
+                break
+
+    if cheap_rate_st is None:
+        for st in hass.states.async_all("binary_sensor"):
+            eid_l = str(st.entity_id).lower()
+            attrs = st.attributes if isinstance(st.attributes, dict) else {}
+            if eid_l.endswith("_cheap_rate") and "reason" in attrs and (
+                "eon_next" in eid_l or "e_on_next" in eid_l
+            ):
+                cheap_rate_st = st
+                break
+
+    return window_start_st, cheap_rate_st
+
+
+def get_supplier_smart_slots(
+    coordinator: Any,
+    now: datetime.datetime | None = None,
+) -> tuple[bool, bool, list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Read supplier smart-slot telemetry across Octopus, EDF, and E.ON Next Home.
+
+    - Merges companion E.ON Next Home `smart_charge_window_start` (`slots` attribute) when the
+      mapped binary sensor only exposes `current_slot_end` / `next_slot_start`.
+    - Excludes full-rate Boost / Bump / Test dispatches (`source` containing `bump`/`boost`/`test-charge`)
+      and honors E.ON Next Home's `cheap_rate` sensor so a manual Boost never triggers cheap-rate
+      house-battery charging or billing.
+
+    Returns (has_sensor, smart_slot_active, planned_smart_slots, completed_slots, is_boost_only).
+    """
+    from ..const import CONF_SMART_SLOT_SENSOR
+
+    eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
+    if not eid:
+        return False, False, [], [], False
+    st = coordinator.hass.states.get(eid)
+    if st is None:
+        return True, False, [], [], False
+
+    raw_on = str(st.state).strip().lower() == "on"
+    attrs = st.attributes if isinstance(st.attributes, dict) else {}
+    now_naive = (
+        now.replace(tzinfo=None)
+        if now is not None
+        else dt_util.now().replace(tzinfo=None)
+    )
+
+    def _clean(raw: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            start = item.get("start") or item.get("valid_from")
+            end = item.get("end") or item.get("valid_to")
+            if start and end:
+                out.append(
+                    {
+                        "start": start.isoformat() if isinstance(start, datetime.datetime) else str(start),
+                        "end": end.isoformat() if isinstance(end, datetime.datetime) else str(end),
+                        "source": str(item.get("source") or "smart-charge"),
+                    }
+                )
+        return out
+
+    raw_planned = _clean(
+        attrs.get("planned_dispatches")
+        or attrs.get("plannedDispatches")
+        or attrs.get("slots")
+        or attrs.get("dispatches")
+    )
+    completed = _clean(
+        attrs.get("completed_dispatches") or attrs.get("completedDispatches")
+    )
+
+    win_start_st, cheap_rate_st = _find_eon_next_companion_states(coordinator.hass, eid)
+    if not raw_planned and win_start_st is not None and isinstance(win_start_st.attributes, dict):
+        raw_planned = _clean(win_start_st.attributes.get("slots"))
+
+    planned_smart = [s for s in raw_planned if not is_boost_dispatch_source(s.get("source"))]
+
+    smart_slot_active = raw_on
+    is_boost_only = False
+
+    if raw_on:
+        # 1. Companion E.ON Next Home `cheap_rate` sensor is OFF during full-rate Boost slots
+        if cheap_rate_st is not None:
+            cr_state = str(cheap_rate_st.state).strip().lower()
+            if cr_state == "off":
+                smart_slot_active = False
+                is_boost_only = True
+
+        # 2. Explicit slot source check: if slots cover `now` and ALL covering slots are Boost/Bump/Test
+        if smart_slot_active and raw_planned:
+            covering_smart = False
+            covering_boost = False
+            for slot in raw_planned:
+                s_dt = parse_local_naive(slot.get("start"))
+                e_dt = parse_local_naive(slot.get("end"))
+                if s_dt and e_dt and s_dt <= now_naive < e_dt:
+                    if is_boost_dispatch_source(slot.get("source")):
+                        covering_boost = True
+                    else:
+                        covering_smart = True
+            if covering_boost and not covering_smart:
+                smart_slot_active = False
+                is_boost_only = True
+
+    return True, smart_slot_active, planned_smart, completed, is_boost_only
+
+
+def is_supplier_smart_slot_sensor_on(
+    coordinator: Any, now: datetime.datetime | None = None
+) -> bool:
+    """Return True if CONF_SMART_SLOT_SENSOR is ON for a genuine cheap smart slot (never Boost)."""
+    has_s, active, _, _, _ = get_supplier_smart_slots(coordinator, now=now)
+    return bool(has_s and active)
+
+
 def extract_upcoming_smart_slot_starts(
     coordinator: Any,
 ) -> list[tuple[datetime.datetime, datetime.datetime]]:
-    """Return sorted local-naive (start_dt, end_dt) spans from CONF_SMART_SLOT_SENSOR attributes."""
+    """Return sorted local-naive (start_dt, end_dt) smart-slot spans (Boost slots excluded)."""
     from ..const import CONF_SMART_SLOT_SENSOR
 
     eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
@@ -700,20 +888,32 @@ def extract_upcoming_smart_slot_starts(
     attrs = st.attributes
     seen: set[tuple[datetime.datetime, datetime.datetime]] = set()
 
-    raw_list = attrs.get("planned_dispatches") or attrs.get("plannedDispatches")
-    if isinstance(raw_list, list):
-        for item in raw_list:
-            if not isinstance(item, dict):
-                continue
-            s_dt = parse_local_naive(item.get("start"))
-            e_dt = parse_local_naive(item.get("end"))
-            if s_dt and e_dt and s_dt < e_dt:
-                seen.add((s_dt, e_dt))
+    _, _, planned_smart, _, _ = get_supplier_smart_slots(coordinator)
+    for item in planned_smart:
+        s_dt = parse_local_naive(item.get("start"))
+        e_dt = parse_local_naive(item.get("end"))
+        if s_dt and e_dt and s_dt < e_dt:
+            seen.add((s_dt, e_dt))
 
-    ns = parse_local_naive(attrs.get("next_start"))
-    ne = parse_local_naive(attrs.get("next_end"))
-    if ns and ne and ns < ne:
-        seen.add((ns, ne))
+    if not seen:
+        ns = parse_local_naive(attrs.get("next_start"))
+        ne = parse_local_naive(attrs.get("next_end"))
+        if ns and ne and ns < ne:
+            seen.add((ns, ne))
+        else:
+            # E.ON Next Home `EonNextSlotActiveBinarySensor` exposes `next_slot_start`
+            ns_eon = parse_local_naive(attrs.get("next_slot_start"))
+            if ns_eon is not None:
+                # Only use bare `next_slot_start` fallback when companion slots did not mark it as Boost
+                win_start_st, _ = _find_eon_next_companion_states(coordinator.hass, eid)
+                has_explicit_slots = bool(
+                    win_start_st is not None
+                    and isinstance(win_start_st.attributes, dict)
+                    and isinstance(win_start_st.attributes.get("slots"), list)
+                    and len(win_start_st.attributes.get("slots") or []) > 0
+                )
+                if not has_explicit_slots:
+                    seen.add((ns_eon, ns_eon + datetime.timedelta(minutes=30)))
 
     return sorted(seen, key=lambda span: span[0])
 

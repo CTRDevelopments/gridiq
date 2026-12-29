@@ -506,6 +506,7 @@ from .engines.inverter_adapter import (
     discover_supplier_energy_entities,
     discover_vehicle_entities_for_adapter,
     has_edf_energy_integration,
+    has_eon_next_integration,
     has_octopus_energy_integration,
     has_supplier_energy_integration,
 )
@@ -824,16 +825,21 @@ def _get_notify_target_options(hass: HomeAssistant | None) -> list[dict[str, str
 def _discover_standing_charge_entity(
     hass: HomeAssistant, *, preferred_supplier: str | None = None
 ) -> str | None:
-    """Find BottlecapDave Octopus or stevekirtley EDF Energy UK electricity standing charge sensor."""
-    prefixes = (
-        ("edfenergy_uk_electricity_", "edf_energy_electricity_")
-        if preferred_supplier == "EDF Energy"
-        else (
-            ("octopus_energy_electricity_",)
-            if preferred_supplier == "Octopus Energy"
-            else ("octopus_energy_electricity_", "edfenergy_uk_electricity_", "edf_energy_electricity_")
+    """Find Octopus Energy, EDF Energy UK, or E.ON Next Home electricity standing charge sensor."""
+    if preferred_supplier == "EDF Energy":
+        prefixes: tuple[str, ...] = ("edfenergy_uk_electricity_", "edf_energy_electricity_")
+    elif preferred_supplier == "E.ON Next":
+        prefixes = ("eon_next_electricity", "e_on_next_electricity")
+    elif preferred_supplier == "Octopus Energy":
+        prefixes = ("octopus_energy_electricity_",)
+    else:
+        prefixes = (
+            "octopus_energy_electricity_",
+            "edfenergy_uk_electricity_",
+            "edf_energy_electricity_",
+            "eon_next_electricity",
+            "e_on_next_electricity",
         )
-    )
     for eid in sorted(hass.states.async_entity_ids("sensor")):
         low = eid.lower()
         if (
@@ -1491,7 +1497,7 @@ def _tariffs_schema(
     active_pairing = get_pairing(active_pid)
     is_custom_tariff = (not is_offgrid) and active_pairing.is_custom
     is_octopus_tariff = (not is_eu) and (not is_offgrid) and active_pairing.supplier == "Octopus Energy"
-    is_supplier_api_tariff = (not is_offgrid) and (is_eu or active_pairing.supplier in ("Octopus Energy", "EDF Energy"))
+    is_supplier_api_tariff = (not is_offgrid) and (is_eu or active_pairing.supplier in ("Octopus Energy", "EDF Energy", "E.ON Next"))
     default_compare = defaults.get(CONF_COMPARE_TARIFF_PAIRINGS)
     if default_compare is None:
         default_compare = [] if (is_eu or is_offgrid) else list(DEFAULT_COMPARE_TARIFF_PAIRINGS)
@@ -3295,6 +3301,13 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             and not has_octopus_energy_integration(self.hass)
         ):
             self._data[CONF_ACTIVE_TARIFF_PAIRING] = "edf_goelectric__export_12m"
+        elif (
+            not self._data.get(CONF_ACTIVE_TARIFF_PAIRING)
+            and has_eon_next_integration(self.hass)
+            and not has_octopus_energy_integration(self.hass)
+            and not has_edf_energy_integration(self.hass)
+        ):
+            self._data[CONF_ACTIVE_TARIFF_PAIRING] = "eon_next_drive_smart__flex_export"
 
         active_pairing_obj = get_pairing(
             str(
@@ -3305,7 +3318,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         active_is_custom = active_pairing_obj.is_custom
         preferred_sup = (
             active_pairing_obj.supplier
-            if active_pairing_obj.supplier in ("Octopus Energy", "EDF Energy")
+            if active_pairing_obj.supplier in ("Octopus Energy", "EDF Energy", "E.ON Next")
             else None
         )
         if self._octopus_detected_count == 0 and has_supplier_energy_integration(self.hass):
@@ -4007,7 +4020,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             if rediscover_octo:
                 pref_sup = (
                     new_pairing.supplier
-                    if new_pairing.supplier in ("Octopus Energy", "EDF Energy")
+                    if new_pairing.supplier in ("Octopus Energy", "EDF Energy", "E.ON Next")
                     else None
                 )
                 sup_ents = discover_supplier_energy_entities(

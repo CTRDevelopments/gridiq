@@ -161,7 +161,12 @@ _LOGGER = logging.getLogger(__name__)
 _VICTRON_PLATFORMS: tuple[str, ...] = ("victron_gx", "victron_mqtt")
 _OCTOPUS_PLATFORMS: tuple[str, ...] = ("octopus_energy",)
 _EDF_PLATFORMS: tuple[str, ...] = ("edfenergy_uk", "edf_energy")
-_SUPPLIER_ENERGY_PLATFORMS: tuple[str, ...] = (*_OCTOPUS_PLATFORMS, *_EDF_PLATFORMS)
+_EON_PLATFORMS: tuple[str, ...] = ("eon_next_home",)
+_SUPPLIER_ENERGY_PLATFORMS: tuple[str, ...] = (
+    *_OCTOPUS_PLATFORMS,
+    *_EDF_PLATFORMS,
+    *_EON_PLATFORMS,
+)
 _EV_EXCLUDE: tuple[str, ...] = (
     "ev",
     "evcs",
@@ -1293,8 +1298,13 @@ def has_edf_energy_integration(hass: HomeAssistant) -> bool:
     return has_any_platform(hass, _EDF_PLATFORMS)
 
 
+def has_eon_next_integration(hass: HomeAssistant) -> bool:
+    """Return True if Home Assistant has an active E.ON Next Home integration (`eon_next_home`)."""
+    return has_any_platform(hass, _EON_PLATFORMS)
+
+
 def has_supplier_energy_integration(hass: HomeAssistant) -> bool:
-    """Return True if either BottlecapDave Octopus Energy or EDF Energy (UK) is installed."""
+    """Return True if Octopus Energy, EDF Energy (UK), or E.ON Next Home is installed."""
     return has_any_platform(hass, _SUPPLIER_ENERGY_PLATFORMS)
 
 
@@ -1376,10 +1386,12 @@ def discover_vehicle_entities_for_adapter(
 def discover_smart_charge_switch(
     hass: HomeAssistant, *, preferred_supplier: str | None = None
 ) -> str | None:
-    """Return supplier smart-charge pause switch if exposed (Octopus Energy or EDF Energy UK)."""
+    """Return supplier smart-charge pause switch if exposed (Octopus Energy, EDF Energy UK, or E.ON Next Home)."""
     platforms = _SUPPLIER_ENERGY_PLATFORMS
     if preferred_supplier == "EDF Energy":
         platforms = _EDF_PLATFORMS
+    elif preferred_supplier == "E.ON Next":
+        platforms = _EON_PLATFORMS
     elif preferred_supplier == "Octopus Energy":
         platforms = _OCTOPUS_PLATFORMS
     candidates = collect_platform_candidates(hass, platforms)
@@ -1392,11 +1404,12 @@ def discover_smart_charge_switch(
         domain="switch",
         include_any=(
             "intelligent_smart_charge",
+            "smart_control",
             "smart_charging",
             "smart_charge",
         ),
-        prefer=("intelligent", "smart_charge", "smart_charging", "octopus", "edf"),
-        exclude=("bump", "auto", "enrol"),
+        prefer=("intelligent", "smart_control", "smart_charge", "smart_charging", "octopus", "edf", "eon"),
+        exclude=("bump", "boost", "auto", "enrol", "fleet"),
     )
 
 
@@ -1409,11 +1422,14 @@ def discover_supplier_energy_entities(
 ) -> dict[str, str]:
     """Scan HA for account rate, standing charge, smart-slot & free-energy calendar entities.
 
-    Supports both BottlecapDave Octopus Energy (`octopus_energy`) and stevekirtley EDF Energy UK
-    (`edfenergy_uk`, plus legacy `edf_energy`), scoping to `preferred_supplier` when both exist.
+    Supports BottlecapDave Octopus Energy (`octopus_energy`), stevekirtley EDF Energy UK
+    (`edfenergy_uk`, plus legacy `edf_energy`), and callumeveratt E.ON Next Home
+    (`eon_next_home`), scoping to `preferred_supplier` when multiple exist.
     """
     if preferred_supplier == "EDF Energy":
         target_platforms = _EDF_PLATFORMS
+    elif preferred_supplier == "E.ON Next":
+        target_platforms = _EON_PLATFORMS
     elif preferred_supplier == "Octopus Energy":
         target_platforms = _OCTOPUS_PLATFORMS
     else:
@@ -1428,17 +1444,31 @@ def discover_supplier_energy_entities(
         and any(c.get("platform") in _EDF_PLATFORMS for c in candidates)
         and not any(c.get("platform") in _OCTOPUS_PLATFORMS for c in candidates)
     )
+    is_eon_target = preferred_supplier == "E.ON Next" or (
+        preferred_supplier is None
+        and any(c.get("platform") in _EON_PLATFORMS for c in candidates)
+        and not any(c.get("platform") in (*_OCTOPUS_PLATFORMS, *_EDF_PLATFORMS) for c in candidates)
+    )
     discovered: dict[str, str] = {}
+
+    # Note: Do NOT exclude bare token "next" because E.ON Next Home entity IDs/names contain "next"
+    # (e.g. `sensor.e_on_next_electricity_meter_current_rate`). Exclude specific Octopus next_* tokens instead.
+    _rate_exclude_tokens = (
+        "export",
+        "gas",
+        "standing",
+        "previous",
+        "next_day",
+        "next_rate",
+        "effective_rate",
+    )
 
     if candidates:
         import_rate_candidates = [
             c
             for c in candidates
             if c["domain"] in ("sensor", "event")
-            and not any(
-                has_token(c["blob"], bad)
-                for bad in ("export", "gas", "standing", "previous", "next")
-            )
+            and not any(has_token(c["blob"], bad) for bad in _rate_exclude_tokens)
             and (
                 "rates" in c["attributes"]
                 or "all_rates" in c["attributes"]
@@ -1475,7 +1505,7 @@ def discover_supplier_energy_entities(
             and has_token(c["blob"], "export")
             and not any(
                 has_token(c["blob"], bad)
-                for bad in ("gas", "standing", "previous", "next")
+                for bad in ("gas", "standing", "previous", "next_day", "next_rate", "effective_rate")
             )
             and (
                 "rates" in c["attributes"]
@@ -1509,7 +1539,7 @@ def discover_supplier_energy_entities(
             domain="sensor",
             include_any=("current_standing_charge", "standing_charge"),
             prefer=("electricity", "current_standing_charge"),
-            exclude=("gas", "export", "previous", "next"),
+            exclude=("gas", "export", "previous", "next_standing", "next_day"),
         )
         if standing_eid:
             discovered[CONF_STANDING_CHARGE_SENSOR] = standing_eid
@@ -1522,13 +1552,19 @@ def discover_supplier_energy_entities(
                 "smart_charging_dispatching",
                 "smart_dispatching",
                 "dispatching",
+                "slot_active",
+                "smart_charge_slot_active",
             ),
             prefer=(
-                ("smart", "edf", "dispatching")
-                if is_edf_target
-                else ("intelligent", "octopus", "dispatching")
+                ("slot_active", "smart_charge_slot", "eon")
+                if is_eon_target
+                else (
+                    ("smart", "edf", "dispatching")
+                    if is_edf_target
+                    else ("intelligent", "octopus", "dispatching")
+                )
             ),
-            exclude=("off_peak",),
+            exclude=("off_peak", "cheap_rate", "plan_late", "no_plan", "scheduled", "ready"),
         )
         if smart_dispatch:
             discovered[CONF_SMART_SLOT_SENSOR] = smart_dispatch

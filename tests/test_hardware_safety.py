@@ -2785,7 +2785,9 @@ async def test_non_octopus_tariff_gates_octoplus_config_entities_and_payload(
             is_options=True,
         ).schema
     }
-    assert "rediscover_supplier" not in eon_keys
+    assert "rediscover_supplier" in eon_keys
+    assert CONF_POWER_DOWN_CALENDAR not in eon_keys
+    assert CONF_OCTOPLUS_POINTS_ENTITY not in eon_keys
 
     # 2. Even if BottlecapDave entities exist in HA, non-Octopus tariff ignores them completely
     fake_hass.states.set("sensor.octopus_energy_a_123_octoplus_points", "9999")
@@ -11105,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.76"
+    assert manifest["version"] == VERSION == "0.8.0-beta.77"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11273,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.76"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.77"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11304,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.76"
+    assert report.bundle_version == "0.8.0-beta.77"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11314,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.76"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.77"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.76"
+    assert wrapped_report.bundle_version == "0.8.0-beta.77"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.76"
+    assert sample_report.bundle_version == "0.8.0-beta.77"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18313,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-329%20passing" in rm_txt
+    assert "pytest-333%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18468,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-329%20passing" in rm_txt
+    assert "pytest-333%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18518,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-329%20passing" in rm_txt
+    assert "pytest-333%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18568,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-329%20passing" in rm_txt
+    assert "pytest-333%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18626,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-329%20passing" in rm_txt
+    assert "pytest-333%20passing" in rm_txt
 
 
 # =============================================================================
@@ -19870,6 +19872,247 @@ def test_beta76_frontend_asleep_soc_config_flow_and_badge_match() -> None:
     en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
     assert "smart_slot_verify_ev_draw" in en["config"]["step"]["tariffs"]["data"]
     assert "smart_slot_verify_ev_draw" in en["options"]["step"]["tariffs"]["data"]
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.77: NATIVE E.ON NEXT HOME (eon_next_home) DISCOVERY, TOU EXPANSION & BOOST EXCLUSION
+# =============================================================================
+
+
+def test_beta77_eon_next_home_auto_discovery_without_next_token_collision(fake_hass: Any) -> None:
+    """discover_supplier_energy_entities and discover_smart_charge_switch discover eon_next_home entities cleanly."""
+    from custom_components.gridiq.const import (
+        CONF_IMPORT_RATE_SENSOR,
+        CONF_SMART_CHARGE_SWITCH,
+        CONF_SMART_SLOT_SENSOR,
+        CONF_STANDING_CHARGE_SENSOR,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import (
+        discover_smart_charge_switch,
+        discover_supplier_energy_entities,
+        has_eon_next_integration,
+    )
+
+    def _reg(eid: str, uid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        fake_hass._entity_registry.entities[eid] = RegistryEntry(
+            entity_id=eid,
+            platform="eon_next_home",
+            unique_id=uid,
+            original_name=eid.split(".")[1],
+            name=eid.split(".")[1],
+        )
+
+    _reg(
+        "sensor.e_on_next_electricity_meter_current_rate",
+        "A-1234_electricity_current_rate",
+        "0.258",
+        {
+            "unit_of_measurement": "GBP/kWh",
+            "rates": [
+                {"start": "2026-12-29T00:00:00+00:00", "end": "2026-12-29T06:00:00+00:00", "rate": 0.067},
+                {"start": "2026-12-29T06:00:00+00:00", "end": "2026-12-30T00:00:00+00:00", "rate": 0.258},
+            ],
+        },
+    )
+    _reg(
+        "sensor.e_on_next_electricity_meter_effective_rate",
+        "A-1234_electricity_effective_rate",
+        "0.258",
+        {"unit_of_measurement": "GBP/kWh", "reason": None},
+    )
+    _reg(
+        "sensor.e_on_next_gas_meter_current_rate",
+        "A-1234_gas_current_rate",
+        "0.062",
+        {"unit_of_measurement": "GBP/kWh"},
+    )
+    _reg(
+        "sensor.e_on_next_electricity_meter_standing_charge",
+        "A-1234_electricity_standing_charge",
+        "0.612",
+        {"unit_of_measurement": "GBP/day"},
+    )
+    _reg(
+        "sensor.e_on_next_gas_meter_standing_charge",
+        "A-1234_gas_standing_charge",
+        "0.315",
+        {"unit_of_measurement": "GBP/day"},
+    )
+    _reg(
+        "binary_sensor.e_on_next_smart_charge_slot_active",
+        "A-1234_slot_active",
+        "off",
+        {"current_slot_end": None, "next_slot_start": "2026-12-29T14:00:00+00:00"},
+    )
+    _reg(
+        "binary_sensor.e_on_next_electricity_meter_off_peak",
+        "A-1234_electricity_off_peak",
+        "off",
+    )
+    _reg(
+        "binary_sensor.e_on_next_electricity_meter_cheap_rate",
+        "A-1234_electricity_cheap_rate",
+        "off",
+        {"reason": None},
+    )
+    _reg("switch.e_on_next_boost_charge", "A-1234_boost_charge", "off")
+    _reg("switch.e_on_next_smart_charging", "A-1234_smart_control", "on")
+
+    assert has_eon_next_integration(fake_hass) is True
+
+    disc = discover_supplier_energy_entities(fake_hass, preferred_supplier="E.ON Next")
+    assert disc[CONF_IMPORT_RATE_SENSOR] == "sensor.e_on_next_electricity_meter_current_rate"
+    assert disc[CONF_STANDING_CHARGE_SENSOR] == "sensor.e_on_next_electricity_meter_standing_charge"
+    assert disc[CONF_SMART_SLOT_SENSOR] == "binary_sensor.e_on_next_smart_charge_slot_active"
+
+    sw = discover_smart_charge_switch(fake_hass, preferred_supplier="E.ON Next")
+    assert sw == "switch.e_on_next_smart_charging"
+
+
+def test_beta77_multi_hour_tou_rate_window_expansion_fills_all_48_half_hours(fake_hass: Any) -> None:
+    """Multi-hour ToU windows (E.ON Next Home 00:00-06:00 & 06:00-00:00) expand into all 48 half-hour slots in pence."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_IMPORT_RATE_SENSOR
+    from custom_components.gridiq.engines.helpers import extract_rates_lookup
+
+    fake_hass.states.set(
+        "sensor.e_on_next_electricity_meter_current_rate",
+        "0.258",
+        {
+            "unit_of_measurement": "GBP/kWh",
+            "rates": [
+                {"start": "2026-12-29T00:00:00", "end": "2026-12-29T06:00:00", "rate": 0.067},
+                {"start": "2026-12-29T06:00:00", "end": "2026-12-30T00:00:00", "rate": 0.258},
+            ],
+        },
+    )
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_IMPORT_RATE_SENSOR: "sensor.e_on_next_electricity_meter_current_rate"},
+    )
+    lookup = extract_rates_lookup(coord, CONF_IMPORT_RATE_SENSOR)
+    assert len(lookup) == 48
+    assert lookup[_dt.datetime(2026, 12, 29, 0, 0)] == 6.7
+    assert lookup[_dt.datetime(2026, 12, 29, 3, 30)] == 6.7
+    assert lookup[_dt.datetime(2026, 12, 29, 5, 30)] == 6.7
+    assert lookup[_dt.datetime(2026, 12, 29, 6, 0)] == 25.8
+    assert lookup[_dt.datetime(2026, 12, 29, 17, 30)] == 25.8
+    assert lookup[_dt.datetime(2026, 12, 29, 23, 30)] == 25.8
+
+
+def test_beta77_eon_companion_slots_boost_exclusion_preconnect_and_simulator_horizon(fake_hass: Any) -> None:
+    """E.ON companion slots feed pre-connect & simulator horizon while full-rate Boost slots are strictly excluded."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_SMART_SLOT_SENSOR
+    from custom_components.gridiq.engines.dispatcher import _get_upcoming_on_grid_reason
+    from custom_components.gridiq.engines.helpers import (
+        extract_upcoming_smart_slot_starts,
+        get_supplier_smart_slots,
+        is_supplier_smart_slot_sensor_on,
+    )
+    from custom_components.gridiq.engines.simulator import _extract_intelligent_dispatch_horizon
+
+    def _reg(eid: str, uid: str, state: str, attrs: dict[str, Any]) -> None:
+        fake_hass.states.set(eid, state, attrs)
+        fake_hass._entity_registry.entities[eid] = RegistryEntry(
+            entity_id=eid, platform="eon_next_home", unique_id=uid,
+            original_name=eid.split(".")[1], name=eid.split(".")[1],
+        )
+
+    # 1. Companion smart_charge_window_start has one Boost slot (11:00-11:30) and one Smart slot (14:00-14:30)
+    _reg(
+        "binary_sensor.e_on_next_smart_charge_slot_active",
+        "A-1234_slot_active",
+        "on",
+        {"current_slot_end": "2026-12-29T11:30:00", "next_slot_start": "2026-12-29T14:00:00"},
+    )
+    _reg(
+        "sensor.e_on_next_smart_charge_window_start",
+        "A-1234_next_dispatch_start",
+        "2026-12-29T11:00:00",
+        {
+            "slot_count": 2,
+            "slots": [
+                {"start": "2026-12-29T11:00:00", "end": "2026-12-29T11:30:00", "energy_kwh": 3.5, "source": "bump-charge"},
+                {"start": "2026-12-29T14:00:00", "end": "2026-12-29T14:30:00", "energy_kwh": 3.5, "source": "smart-charge"},
+            ],
+        },
+    )
+    _reg(
+        "binary_sensor.e_on_next_electricity_meter_cheap_rate",
+        "A-1234_electricity_cheap_rate",
+        "off",  # OFF because 11:00 is a full-rate Boost!
+        {"reason": None},
+    )
+
+    coord = _make_coordinator(
+        fake_hass,
+        {CONF_SMART_SLOT_SENSOR: "binary_sensor.e_on_next_smart_charge_slot_active"},
+    )
+
+    # During Boost at 11:10 -> MUST NOT count as cheap smart slot!
+    now_boost = _dt.datetime(2026, 12, 29, 11, 10, 0)
+    has_s, active_boost, planned_smart, _, is_boost = get_supplier_smart_slots(coord, now=now_boost)
+    assert has_s is True
+    assert active_boost is False
+    assert is_boost is True
+    assert len(planned_smart) == 1
+    assert planned_smart[0]["start"] == "2026-12-29T14:00:00"
+    assert is_supplier_smart_slot_sensor_on(coord, now=now_boost) is False
+
+    # Upcoming starts MUST only include 14:00 smart slot (never 11:00 Boost!)
+    starts = extract_upcoming_smart_slot_starts(coord)
+    assert starts == [(_dt.datetime(2026, 12, 29, 14, 0), _dt.datetime(2026, 12, 29, 14, 30))]
+
+    # 90s before 14:00 -> Off-Grid Pre-Connect triggers cleanly from companion E.ON slot!
+    pre_reason = _get_upcoming_on_grid_reason(coord, _dt.datetime(2026, 12, 29, 13, 59, 0), 90)
+    assert "upcoming supplier smart slot (14:00)" in pre_reason
+
+    # Simulator 48h horizon marks 14:00 (slot 28) True, and leaves 11:00 Boost (slot 22) False!
+    horizon = _extract_intelligent_dispatch_horizon(coord, _dt.datetime(2026, 12, 29, 0, 0), 22)
+    assert horizon[22] is False
+    assert horizon[28] is True
+
+    # During genuine smart slot at 14:10 with cheap_rate ON -> active True!
+    fake_hass.states.set(
+        "binary_sensor.e_on_next_electricity_meter_cheap_rate",
+        "on",
+        {"reason": "smart_charge_slot"},
+    )
+    now_smart = _dt.datetime(2026, 12, 29, 14, 10, 0)
+    assert is_supplier_smart_slot_sensor_on(coord, now=now_smart) is True
+
+
+def test_beta77_eon_config_flow_translations_and_badge_match() -> None:
+    """Verify E.ON Next labels appear in translations, config_flow auto-selects E.ON Next Drive Smart, and docs/badge match."""
+    import json as _json
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    cf_txt = (root_dir / "custom_components" / "gridiq" / "config_flow.py").read_text(encoding="utf-8")
+    assert "has_eon_next_integration" in cf_txt
+    assert '"eon_next_drive_smart__flex_export"' in cf_txt
+    assert '("Octopus Energy", "EDF Energy", "E.ON Next")' in cf_txt
+
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "E.ON Next" in en["config"]["step"]["tariffs"]["data"]["import_rate_sensor"]
+    assert "E.ON Next" in en["options"]["step"]["tariffs"]["data"]["import_rate_sensor"]
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}

@@ -89,6 +89,7 @@ from .helpers import (
     get_active_offpeak_span,
     get_next_offpeak_start,
     get_offpeak_windows,
+    is_supplier_smart_slot_sensor_on,
     parse_local_naive,
     resolve_offpeak_charge_mode,
 )
@@ -2555,7 +2556,7 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
         )
     )
     has_smart_slot_sensor = bool(coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR))
-    supplier_slot_sensor_on = coordinator.is_on(CONF_SMART_SLOT_SENSOR)
+    supplier_slot_sensor_on = is_supplier_smart_slot_sensor_on(coordinator, now)
     # When a dedicated supplier slot sensor is configured, trust its live state directly
     # so a stale cached EV flag can never keep charging the battery after the slot ends.
     smart_slot_active = (

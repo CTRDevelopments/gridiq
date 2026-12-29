@@ -205,8 +205,8 @@
           "solcast_today": "Solcast PV Forecast Today (Optional)",
           "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
           "solcast_poll_interval": "Solcast Forecast Polling Schedule",
-          "import_rate_sensor": "Active Account Import Rates Sensor (Optional \u2014 BottlecapDave Octopus / EDF Energy UK)",
-          "export_rate_sensor": "Active Account Export Rates Sensor (Optional \u2014 BottlecapDave Octopus / EDF Energy UK)",
+          "import_rate_sensor": "Active Account Import Rates Sensor (Optional \u2014 Octopus / EDF / E.ON Next)",
+          "export_rate_sensor": "Active Account Export Rates Sensor (Optional \u2014 Octopus / EDF / E.ON Next)",
           "standing_charge_sensor": "Active Account Standing Charge Sensor (Optional)",
           "offpeak_schedule": "External Off-Peak Binary Sensor Override (Custom Tariff)",
           "smart_slot_sensor": "Supplier Smart Charging Slot Sensor (Optional)",
@@ -323,7 +323,7 @@
           "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
           "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling.",
           "skip_tariff_setup": "Leave electricity pricing blank for now. Heat pump forecasting, weather compensation, and thermal learning keep running; cost comparisons stay paused until you add a tariff.",
-          "smart_slot_verify_ev_draw": "Recommended for Octopus Intelligent Go / EDF Smart Charge: wait for >= 0.5 kW EV draw for 60s inside each 30-min daytime slot before grid-charging the house battery, then lock that 30-min block as verified off-peak. Turn OFF only on tariffs that bill scheduled slots cheaply without EV draw."
+          "smart_slot_verify_ev_draw": "Recommended for Octopus Intelligent Go / EDF Smart Charge / E.ON Next Drive Smart: wait for >= 0.5 kW EV draw for 60s inside each 30-min daytime slot before grid-charging the house battery, then lock that 30-min block as verified off-peak. Turn OFF only on tariffs that bill scheduled slots cheaply without EV draw."
         }
       },
       "offpeak_periods": {
@@ -692,8 +692,8 @@
           "solcast_today": "Solcast PV Forecast Today (Optional)",
           "solcast_tomorrow": "Solcast PV Forecast Tomorrow (Optional)",
           "solcast_poll_interval": "Solcast Forecast Polling Schedule",
-          "import_rate_sensor": "Active Account Import Rates Sensor (Optional \u2014 BottlecapDave Octopus / EDF Energy UK)",
-          "export_rate_sensor": "Active Account Export Rates Sensor (Optional \u2014 BottlecapDave Octopus / EDF Energy UK)",
+          "import_rate_sensor": "Active Account Import Rates Sensor (Optional \u2014 Octopus / EDF / E.ON Next)",
+          "export_rate_sensor": "Active Account Export Rates Sensor (Optional \u2014 Octopus / EDF / E.ON Next)",
           "standing_charge_sensor": "Active Account Standing Charge Sensor (Optional)",
           "offpeak_schedule": "External Off-Peak Binary Sensor Override (Custom Tariff)",
           "smart_slot_sensor": "Supplier Smart Charging Slot Sensor (Optional)",
@@ -810,7 +810,7 @@
           "gen_exercise_duration_min": "How long each scheduled summer exercise run lasts before stopping automatically.",
           "gen_coheat_enabled": "Turns on your mapped hot-water diverter or immersion Smart Load while the generator is warm and under 75% load to improve efficiency and reduce short-cycling.",
           "skip_tariff_setup": "Leave electricity pricing blank for now. Heat pump forecasting, weather compensation, and thermal learning keep running; cost comparisons stay paused until you add a tariff.",
-          "smart_slot_verify_ev_draw": "Recommended for Octopus Intelligent Go / EDF Smart Charge: wait for >= 0.5 kW EV draw for 60s inside each 30-min daytime slot before grid-charging the house battery, then lock that 30-min block as verified off-peak. Turn OFF only on tariffs that bill scheduled slots cheaply without EV draw."
+          "smart_slot_verify_ev_draw": "Recommended for Octopus Intelligent Go / EDF Smart Charge / E.ON Next Drive Smart: wait for >= 0.5 kW EV draw for 60s inside each 30-min daytime slot before grid-charging the house battery, then lock that 30-min block as verified off-peak. Turn OFF only on tariffs that bill scheduled slots cheaply without EV draw."
         }
       },
       "offpeak_periods": {

@@ -39,6 +39,7 @@ from ..const import (
 )
 from .helpers import (
     is_smart_slot_verified_for_billing,
+    is_supplier_smart_slot_sensor_on,
     extract_free_energy_sessions,
     extract_rates_lookup,
     get_offpeak_windows,
@@ -250,7 +251,7 @@ def _resolve_active_rates(
             break
 
     raw_intelligent_slot = bool(
-        coordinator.is_on(CONF_SMART_SLOT_SENSOR)
+        is_supplier_smart_slot_sensor_on(coordinator, now_naive)
         or coordinator.data.get("smart_slot_active", False)
     )
     is_intelligent_slot = bool(

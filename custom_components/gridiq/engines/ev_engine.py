@@ -88,7 +88,7 @@ from ..const import (
     WEEKDAY_KEYS,
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
-from .helpers import evaluate_smart_slot_verification, get_offpeak_windows, normalize_hhmm
+from .helpers import evaluate_smart_slot_verification, get_offpeak_windows, get_supplier_smart_slots, normalize_hhmm
 from .decision_timeline import record_decision_event, record_ev_transition
 from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
 from .inverter_adapter import (
@@ -447,42 +447,12 @@ async def async_refresh_ev_vehicles(
 def _parse_supplier_dispatches(
     coordinator: GridIQCoordinator,
 ) -> tuple[bool, bool, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Read optional supplier smart-slot sensor (e.g. Octopus IOG or custom Kraken/Ohme sensor).
+    """Read optional supplier smart-slot sensor (Octopus IOG, EDF Smart Charge, or E.ON Next Home).
 
-    Returns (has_sensor, slot_active, planned_dispatches, completed_dispatches).
+    Returns (has_sensor, slot_active, planned_dispatches, completed_dispatches), excluding Boost slots.
     """
-    eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
-    if not eid:
-        return False, False, [], []
-    st = coordinator.hass.states.get(eid)
-    if st is None:
-        return True, False, [], []
-
-    slot_active = str(st.state).strip().lower() == "on"
-    attrs = st.attributes or {}
-
-    def _clean_slots(raw: Any) -> list[dict[str, Any]]:
-        if not isinstance(raw, list):
-            return []
-        out: list[dict[str, Any]] = []
-        for item in raw:
-            if not isinstance(item, dict):
-                continue
-            start = item.get("start")
-            end = item.get("end")
-            if start and end:
-                out.append(
-                    {
-                        "start": start.isoformat() if isinstance(start, datetime) else str(start),
-                        "end": end.isoformat() if isinstance(end, datetime) else str(end),
-                        "source": str(item.get("source") or "smart-charge"),
-                    }
-                )
-        return out
-
-    planned = _clean_slots(attrs.get("planned_dispatches") or attrs.get("plannedDispatches"))
-    completed = _clean_slots(attrs.get("completed_dispatches") or attrs.get("completedDispatches"))
-    return True, slot_active, planned, completed
+    has_s, active, planned, completed, _ = get_supplier_smart_slots(coordinator)
+    return has_s, active, planned, completed
 
 
 def _count_upcoming_supplier_dispatches(
@@ -520,7 +490,7 @@ def _count_upcoming_supplier_dispatches(
     eid = coordinator.get_entity_id(CONF_SMART_SLOT_SENSOR)
     st = coordinator.hass.states.get(eid) if eid else None
     attrs = (st.attributes or {}) if st is not None else {}
-    for key in ("next_end", "next_start"):
+    for key in ("next_end", "next_start", "next_slot_start"):
         raw_ts = attrs.get(key)
         if not raw_ts:
             continue
