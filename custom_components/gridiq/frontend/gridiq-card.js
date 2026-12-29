@@ -67,6 +67,12 @@ const GRIDIQ_CARD_DEFS = [
     preview: true,
   },
   {
+    type: 'gridiq-compact-card',
+    name: 'GridIQ Simple Energy Card',
+    description: 'Compact mobile-first Energy & Battery card with 2-tap safety pills, system health, minor-unit tariff, and SoC ring.',
+    preview: true,
+  },
+  {
     type: 'gridiq-all-card',
     name: 'GridIQ All-in-One Board (Interactive)',
     description: 'Full interactive 3-column board placing Energy, Heat Pump, and EV cards side by side with all tabs, alerts, and data visible.',
@@ -122,6 +128,13 @@ const GRIDIQ_CUSTOM_ICONS = {
     'M 12.0 9.4 A 0.4 0.4 0 0 0 11.6 9.8 V 10.8 A 0.4 0.4 0 0 0 12.0 11.2 H 16.4 A 0.4 0.4 0 0 0 16.8 10.8 V 9.8 A 0.4 0.4 0 0 0 16.4 9.4 Z ' +
     'M 12.0 11.8 A 0.4 0.4 0 0 0 11.6 12.2 V 12.8 A 0.4 0.4 0 0 0 12.0 13.2 H 16.4 A 0.4 0.4 0 0 0 16.8 12.8 V 12.2 A 0.4 0.4 0 0 0 16.4 11.8 Z ' +
     'M 10.25 14.3 A 0.45 0.45 0 0 0 9.8 14.75 V 14.75 A 0.45 0.45 0 0 0 10.25 15.2 H 13.75 A 0.45 0.45 0 0 0 14.2 14.75 V 14.75 A 0.45 0.45 0 0 0 13.75 14.3 Z',
+  simple:
+    GRIDIQ_ICON_BADGE +
+    'M 6.4 5.4 A 1.0 1.0 0 0 0 5.4 6.4 V 8.8 A 1.0 1.0 0 0 0 6.4 9.8 H 10.2 A 1.0 1.0 0 0 0 11.2 8.8 V 6.4 A 1.0 1.0 0 0 0 10.2 5.4 Z ' +
+    'M 13.8 5.4 A 1.0 1.0 0 0 0 12.8 6.4 V 8.8 A 1.0 1.0 0 0 0 13.8 9.8 H 17.6 A 1.0 1.0 0 0 0 18.6 8.8 V 6.4 A 1.0 1.0 0 0 0 17.6 5.4 Z ' +
+    'M 6.4 11.2 A 1.0 1.0 0 0 0 5.4 12.2 V 14.6 A 1.0 1.0 0 0 0 6.4 15.6 H 10.2 A 1.0 1.0 0 0 0 11.2 14.6 V 12.2 A 1.0 1.0 0 0 0 10.2 11.2 Z ' +
+    'M 13.8 11.2 A 1.0 1.0 0 0 0 12.8 12.2 V 14.6 A 1.0 1.0 0 0 0 13.8 15.6 H 17.6 A 1.0 1.0 0 0 0 18.6 14.6 V 12.2 A 1.0 1.0 0 0 0 17.6 11.2 Z ' +
+    'M 6.2 16.9 A 0.8 0.8 0 0 0 5.4 17.7 V 18.0 A 0.8 0.8 0 0 0 6.2 18.8 H 17.8 A 0.8 0.8 0 0 0 18.6 18.0 V 17.7 A 0.8 0.8 0 0 0 17.8 16.9 Z',
   glance:
     GRIDIQ_ICON_BADGE +
     'M 6.4 6.0 A 1.0 1.0 0 0 0 5.4 7.0 V 17.0 A 1.0 1.0 0 0 0 6.4 18.0 H 10.4 A 1.0 1.0 0 0 0 11.4 17.0 V 7.0 A 1.0 1.0 0 0 0 10.4 6.0 Z ' +
@@ -145,6 +158,7 @@ window.customIcons.gridiq = {
     { name: 'ev', keywords: ['gridiq', 'ev', 'car', 'charger'] },
     { name: 'all', keywords: ['gridiq', 'all', 'columns', 'board'] },
     { name: 'kiosk', keywords: ['gridiq', 'kiosk', 'tablet', 'wall'] },
+    { name: 'simple', keywords: ['gridiq', 'simple', 'compact', 'mobile', 'phone'] },
     { name: 'glance', keywords: ['gridiq', 'glance', 'sections', 'summary'] },
     { name: 'bolt', keywords: ['gridiq', 'power', 'battery', 'grid'] },
   ],
@@ -163,6 +177,7 @@ window.customIcons.gridiq = {
       ['gridiq-thermal-card.js', 'registerThermalCard'],
       ['gridiq-ev-card.js', 'registerEvCard'],
       ['gridiq-kiosk-card.js', 'registerKioskCards'],
+      ['gridiq-compact-card.js', 'registerCompactCard'],
       ['gridiq-strategies.js', 'registerGridIQStrategies'],
     ];
     const results = await Promise.allSettled(modules.map(([f]) => loadModule(f)));

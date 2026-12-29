@@ -98,10 +98,12 @@ from .inverter_adapter import (
     async_set_pv_curtailment,
     capture_inverter_baseline,
     get_active_inverter_adapter,
+    has_grid_setpoint_readback,
     read_charger_telemetry,
     read_inverter_telemetry,
     read_grid_connection_mode,
     read_grid_connection_raw_state,
+    reconcile_inverter_baseline,
     write_ess_min_soc,
     write_grid_connection_mode,
 )
@@ -625,6 +627,8 @@ async def _dispatch_inverter_intent(
 
 
 _INVERTER_RESTORE_RETRY_DELAY_SEC = 60.0
+_RESTORE_VERIFY_TIMEOUT_SEC = 20.0
+_RESTORE_VERIFY_POLL_SEC = 1.0
 
 
 def _cancel_inverter_restore_retry(coordinator: GridIQCoordinator) -> None:
@@ -643,8 +647,9 @@ async def async_restore_inverter_baseline(
     only_modified: bool = False,
     schedule_retry: bool = True,
 ) -> DispatchOutcome | None:
-    """Restore original inverter settings; retain baseline and retry until readback confirms match."""
-    baseline = coordinator.storage.get_inverter_baseline()
+    """Restore original inverter settings with 3-way user-change check, settle polling, and safe retry."""
+    storage = coordinator.storage
+    baseline = storage.get_inverter_baseline()
     has_saved = any(
         baseline.get(k) is not None
         for k in (
@@ -655,7 +660,7 @@ async def async_restore_inverter_baseline(
             "original_export_limit",
         )
     ) or bool(baseline.get("pv_curtailment_active"))
-    modified = coordinator.storage.get_modified_inverter_fields()
+    modified = storage.get_modified_inverter_fields()
     if (
         not has_saved
         and not baseline.get("active_control")
@@ -665,46 +670,47 @@ async def async_restore_inverter_baseline(
         baseline["active_control"] = False
         baseline["restore_pending"] = False
         if clear_baseline:
-            coordinator.storage.clear_inverter_baseline()
+            storage.clear_inverter_baseline()
         return None
 
-    filter_mods = bool(only_modified and modified)
-
-    orig_min_soc = (
-        baseline.get("original_min_soc_pct")
-        if (not filter_mods or "min_soc" in modified)
-        else None
-    )
-    restore_soc = float(orig_min_soc) if orig_min_soc is not None else None
-    restore_chg = (
-        baseline.get("original_charge_limit")
-        if (not filter_mods or "charge_limit" in modified)
-        else None
-    )
-    restore_dis = (
-        baseline.get("original_discharge_limit")
-        if (not filter_mods or "discharge_limit" in modified)
-        else None
-    )
-    restore_wm = (
-        baseline.get("original_work_mode")
-        if (not filter_mods or "work_mode" in modified)
-        else None
-    )
-
     adapter = get_active_inverter_adapter(coordinator)
+
+    to_rewrite, offline, rec_changed = reconcile_inverter_baseline(
+        coordinator, only_modified=only_modified, clear_resolved=True
+    )
+    if rec_changed:
+        await storage.async_save()
+
+    curt_pending = bool(baseline.get("pv_curtailment_active"))
+    if not to_rewrite and not offline and not curt_pending:
+        await async_restore_battery_preheat(coordinator, reason=reason)
+        _cancel_inverter_restore_retry(coordinator)
+        if hasattr(coordinator, "_preheat_runtime"):
+            coordinator._preheat_runtime["active"] = False
+            coordinator._preheat_runtime["started_at"] = None
+        baseline["active_control"] = False
+        baseline["restore_pending"] = False
+        if clear_baseline:
+            storage.clear_inverter_baseline()
+        await storage.async_save()
+        return None
+
+    restore_soc = (
+        float(baseline["original_min_soc_pct"])
+        if "min_soc" in to_rewrite and baseline.get("original_min_soc_pct") is not None
+        else None
+    )
+    restore_chg = baseline.get("original_charge_limit") if "charge_limit" in to_rewrite else None
+    restore_dis = baseline.get("original_discharge_limit") if "discharge_limit" in to_rewrite else None
+    restore_wm = baseline.get("original_work_mode") if "work_mode" in to_rewrite else None
+
     grid_relay_ok = True
-    if not filter_mods or "grid_mode" in modified or "vebus_mode" in modified:
+    if "grid_mode" in to_rewrite or "vebus_mode" in to_rewrite:
         grid_relay_ok, _ = await _set_grid_connection_mode(
             coordinator, GRID_MODE_ON_GRID, reason, allow_during_shadow_handback=True
         )
-        if grid_relay_ok and adapter.capabilities.supports_island_mode:
-            has_relay_readback = bool(
-                coordinator.config.get(CONF_GX_VEBUS_MODE_ENTITY)
-                or coordinator.config.get(CONF_GRID_SWITCH_POSITION)
-            )
-            if has_relay_readback and read_grid_connection_mode(coordinator) != GRID_MODE_ON_GRID:
-                grid_relay_ok = False
+    elif "grid_mode" in offline or "vebus_mode" in offline:
+        grid_relay_ok = False
 
     safe_park_intent = InverterIntent(
         intent=InverterIntentType.SAFE_PARK,
@@ -714,30 +720,74 @@ async def async_restore_inverter_baseline(
         restore_discharge_limit=restore_dis,
         restore_work_mode=restore_wm,
         reason=reason,
+        verify_after_write=False,
     )
-    outcome = await _dispatch_inverter_intent(
-        coordinator,
-        safe_park_intent,
-        signed_export_kw=0.0,
-        min_soc_pct=restore_soc,
-    )
+
+    non_relay_rw = to_rewrite - {"grid_mode", "vebus_mode"}
+    if non_relay_rw:
+        outcome = await _dispatch_inverter_intent(
+            coordinator,
+            safe_park_intent,
+            signed_export_kw=0.0,
+            min_soc_pct=restore_soc,
+        )
+    elif offline:
+        outcome = DispatchOutcome(
+            applied=False,
+            reason_code="restore_target_unavailable",
+            decision_summary="Inverter restore target unavailable; retaining baseline for retry.",
+        )
+    else:
+        outcome = DispatchOutcome(
+            applied=grid_relay_ok,
+            reason_code="safe_park_applied" if grid_relay_ok else "grid_relay_restore_failed",
+            decision_summary=reason,
+        )
+
     await async_restore_battery_preheat(coordinator, reason=reason)
     curt_ok = True
-    if baseline.get("pv_curtailment_active"):
+    if curt_pending:
         curt_out = await async_restore_pv_curtailment(coordinator, reason=reason)
         curt_ok = bool(curt_out.applied)
 
     if outcome.reason_code == "advisory_only":
         confirmed = bool(curt_ok)
+        rem_rewrite: set[str] = set()
+        rem_offline: set[str] = set()
     else:
-        verified = adapter.verify_restored(
-            coordinator.hass, coordinator.config, safe_park_intent
+        write_ok = bool(grid_relay_ok and outcome.applied and curt_ok)
+        sp_has_rb = has_grid_setpoint_readback(coordinator)
+        if write_ok and "grid_setpoint" in to_rewrite and not sp_has_rb:
+            storage.clear_inverter_field("grid_setpoint")
+
+        rem_rewrite, rem_offline, poll_changed = reconcile_inverter_baseline(
+            coordinator, only_modified=only_modified, clear_resolved=True
         )
-        confirmed = bool(grid_relay_ok and outcome.applied and verified and curt_ok)
+        if write_ok and rem_rewrite and not rem_offline and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + _RESTORE_VERIFY_TIMEOUT_SEC
+            while rem_rewrite and not rem_offline:
+                remaining_s = deadline - loop.time()
+                if remaining_s <= 0:
+                    break
+                await asyncio.sleep(min(_RESTORE_VERIFY_POLL_SEC, remaining_s))
+                rem_rewrite, rem_offline, step_changed = reconcile_inverter_baseline(
+                    coordinator, only_modified=only_modified, clear_resolved=True
+                )
+                poll_changed = poll_changed or step_changed
+
+        if write_ok and "grid_setpoint" in rem_rewrite and not sp_has_rb:
+            storage.clear_inverter_field("grid_setpoint")
+            rem_rewrite.discard("grid_setpoint")
+            poll_changed = True
+
+        confirmed = bool(write_ok and not rem_rewrite and not rem_offline)
+        if poll_changed:
+            await storage.async_save()
 
     if not confirmed:
         baseline["restore_pending"] = True
-        await coordinator.storage.async_save()
+        await storage.async_save()
         fail_reason = (
             "grid_relay_restore_failed"
             if not grid_relay_ok
@@ -755,9 +805,11 @@ async def async_restore_inverter_baseline(
             "Inverter restore could not be confirmed (offline or readback mismatch) — retaining saved baseline for retry."
         )
         _LOGGER.warning(
-            "GridIQ inverter baseline restore deferred (%s): %s",
+            "GridIQ inverter baseline restore deferred (%s): %s (pending=%s offline=%s)",
             adapter.adapter_id,
             fail_summary,
+            sorted(rem_rewrite),
+            sorted(rem_offline),
         )
         if schedule_retry:
             _cancel_inverter_restore_retry(coordinator)
@@ -765,7 +817,7 @@ async def async_restore_inverter_baseline(
             @callback
             def _retry_inverter_restore(_now: Any) -> None:
                 coordinator._inv_restore_retry_unsub = None
-                if coordinator.storage.get_inverter_baseline().get("restore_pending") and (
+                if storage.get_inverter_baseline().get("restore_pending") and (
                     not coordinator.controls.get("dispatcher_enable", True)
                     or coordinator.controls.get("ess_mode") == "Stop"
                     or get_shadow_mode_status(coordinator)["active"]
@@ -791,7 +843,8 @@ async def async_restore_inverter_baseline(
     baseline["active_control"] = False
     baseline["restore_pending"] = False
     if clear_baseline:
-        coordinator.storage.clear_inverter_baseline()
+        storage.clear_inverter_baseline()
+    await storage.async_save()
     return outcome
 
 
@@ -969,6 +1022,7 @@ async def async_write_manual_grid_mode(
         coordinator.controls["ess_mode"] = "Stop"
         coordinator._kill_switch_parked = True
         coordinator._manual_override_note = msg
+        _cancel_inverter_restore_retry(coordinator)
         coordinator.storage.clear_inverter_baseline()
         coordinator.storage.update_dispatch_state(
             dispatcher_enable=False,
@@ -1011,9 +1065,19 @@ async def async_write_manual_min_soc(
             backend,
             snapped_soc_pct,
         )
-        ok = await write_ess_min_soc(coordinator, snapped_soc_pct)
+        ok = await write_ess_min_soc(
+            coordinator, snapped_soc_pct, record_last_written=False
+        )
         if 10 <= snapped_soc_pct <= 100 and (snapped_soc_pct % 5 == 0):
             coordinator.controls["battery_min_soc"] = f"{snapped_soc_pct}%"
+
+        coordinator.storage.clear_inverter_field("min_soc")
+        remaining_mods = coordinator.storage.get_modified_inverter_fields()
+        inv_base = coordinator.storage.get_inverter_baseline()
+        if not remaining_mods and not inv_base.get("pv_curtailment_active"):
+            inv_base["restore_pending"] = False
+            _cancel_inverter_restore_retry(coordinator)
+        await coordinator.storage.async_save()
 
         reg_attrs = dict(coordinator.data.get("inverter_dispatch_attrs", {}))
         reg_attrs["inverter_backend"] = backend
@@ -1746,8 +1810,11 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     if not shadow_info["active"]:
         _cancel_inverter_restore_retry(coordinator)
         if coordinator.storage.get_inverter_baseline().get("restore_pending"):
+            _, _, rec_ch = reconcile_inverter_baseline(
+                coordinator, only_modified=True, clear_resolved=True
+            )
             coordinator.storage.get_inverter_baseline()["restore_pending"] = False
-            state_changed = True
+            state_changed = True or rec_ch
     if coordinator._kill_switch_parked or coordinator._manual_override_note:
         coordinator._kill_switch_parked = False
         coordinator._manual_override_note = ""

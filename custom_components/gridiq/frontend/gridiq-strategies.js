@@ -148,13 +148,18 @@ function _tileCard(entity, name, extra = {}) {
   };
 }
 
-const DEFAULT_VIEW_ORDER = ['overview', 'thermal', 'ev', 'all', 'kiosk', 'glance'];
+const DEFAULT_VIEW_ORDER = ['overview', 'simple', 'thermal', 'ev', 'all', 'kiosk', 'glance'];
 
 const VIEW_META = {
   overview: {
     label: 'Overview Tab',
     sub: 'Always included — picks your main GridIQ card automatically',
     toggleKey: null,
+  },
+  simple: {
+    label: 'Simple Energy Tab',
+    sub: 'Mobile-friendly Energy & Battery card with 2-tap safety pills and System Health',
+    toggleKey: 'include_simple',
   },
   thermal: {
     label: 'Heat Pump Tab',
@@ -555,6 +560,7 @@ class GridIQDashboardStrategy extends HTMLElement {
     const meta = await _fetchGridIQMeta(hass);
     const features = _inferFeatures(meta, hass);
 
+    const incSimple = cfg.include_simple !== false;
     const incAllBoard = cfg.include_all_board !== false;
     const incThermal = cfg.include_thermal !== false;
     const incEv = cfg.include_ev !== false;
@@ -609,6 +615,21 @@ class GridIQDashboardStrategy extends HTMLElement {
             type: 'custom:gridiq-ev-card',
             title: 'GridIQ EV',
             visual_layout: visualLayout,
+          },
+        ],
+      };
+    }
+
+    if (incSimple && features.inverter_battery) {
+      viewsById.simple = {
+        title: 'Simple',
+        path: 'simple',
+        icon: 'gridiq:simple',
+        cards: [
+          {
+            type: 'custom:gridiq-compact-card',
+            title: 'Home Battery',
+            tile_4: 'health',
           },
         ],
       };

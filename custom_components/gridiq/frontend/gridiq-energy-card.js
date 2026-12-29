@@ -645,7 +645,7 @@ export function registerEnergyCard(shared) {
             'ev_status_sensor',
           ],
           fastKeys: [
-            'battery_soc', 'battery_power', 'pv_power', 'pv_daily', 'solar_damping_status',
+            'battery_soc', 'battery_power', 'battery_charge_power', 'battery_discharge_power', 'pv_power', 'pv_daily', 'solar_damping_status',
             'home_power', 'heat_pump_power', 'ev_power', 'diverter_power', 'grid_power',
             'grid_import_daily', 'grid_export_daily',
             'net_cost_today', 'actual_spend_today', 'actual_rebate_today', 'verified_30d_savings',
@@ -4178,7 +4178,7 @@ export function registerEnergyCard(shared) {
       const gridPos = this._getGridModeInt();
       const isOffGrid = supportsIsland && gridPos === 2;
       const pvKw = Math.max(0, this._readKw('pv_power'));
-      const battKw = this._readKw('battery_power');
+      const battKw = this._readBatteryPowerKw();
       const gridKw = this._readKw('grid_power');
       const gridFlow = this._formatGridFlow(gridKw);
       const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;
@@ -9218,7 +9218,7 @@ export function registerEnergyCard(shared) {
 
       // Live power flows (signed conventions match Classic Live tab)
       const pvKw = Math.max(0, this._readKw('pv_power'));
-      const battKw = this._readKw('battery_power'); // >0 charging, <0 discharging
+      const battKw = this._readBatteryPowerKw(); // >0 charging, <0 discharging
       const gridKw = this._readKw('grid_power');    // <0 export, >0 import
       const evKw = Math.max(0, this._readKw('ev_power'));
       const hpKw = Math.max(0, this._readKw('heat_pump_power'));
@@ -10209,7 +10209,7 @@ export function registerEnergyCard(shared) {
 
       const pvKw = Math.max(0, this._readKw('pv_power'));
       const solar = this._getSolarBreakdown();
-      const battKw = this._readKw('battery_power');
+      const battKw = this._readBatteryPowerKw();
       const gridKw = this._readKw('grid_power');
       const gridFlow = this._formatGridFlow(gridKw);
       const exportDaily = this._st('grid_export_daily') ? this._num('grid_export_daily', 0) : Number(this._attr('actual_rebate_today', 'export_kwh', 0)) || 0;

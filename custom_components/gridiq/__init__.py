@@ -44,8 +44,13 @@ from .const import (
     CONF_ACTUAL_SPEND_TODAY,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
+    CONF_INVERT_BATTERY_POWER,
+    CONF_LUX_BATTERY_CHARGE_POWER,
+    CONF_LUX_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_TEMP,
     CONF_COMPARE_TARIFF_PAIRINGS,
     CONF_DHW_CYLINDER_TEMP,
@@ -202,6 +207,8 @@ _LEGACY_HOUR_HELPER_NAMES: tuple[str, ...] = (
 _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_BATTERY_SOC: "battery_soc",
     CONF_BATTERY_POWER: "battery_power",
+    CONF_BATTERY_CHARGE_POWER: "battery_charge_power",
+    CONF_BATTERY_DISCHARGE_POWER: "battery_discharge_power",
     CONF_BATTERY_TEMP: "battery_temperature",
     CONF_PV_POWER: "pv_power",
     CONF_PV_DAILY: "pv_daily",
@@ -652,6 +659,10 @@ def _ws_get_config(
                 entities[suffix] = reg_entry.entity_id
 
     cfg = coordinator.config
+    if not entities.get("battery_charge_power") and cfg.get(CONF_LUX_BATTERY_CHARGE_POWER):
+        entities["battery_charge_power"] = str(cfg[CONF_LUX_BATTERY_CHARGE_POWER])
+    if not entities.get("battery_discharge_power") and cfg.get(CONF_LUX_BATTERY_DISCHARGE_POWER):
+        entities["battery_discharge_power"] = str(cfg[CONF_LUX_BATTERY_DISCHARGE_POWER])
     skip_raw_totals: set[str] = set()
     if coordinator.is_three_phase:
         skip_raw_totals.update((CONF_HOME_POWER, CONF_GRID_POWER))
@@ -725,6 +736,16 @@ def _ws_get_config(
             "entities": entities,
             "rooms": rooms,
             "inverter_backend": coordinator.inverter_backend,
+            "battery_telemetry": {
+                "invert_battery_power": bool(cfg.get(CONF_INVERT_BATTERY_POWER, False)),
+                "has_single_battery_power": bool(cfg.get(CONF_BATTERY_POWER)),
+                "has_split_battery_power": bool(
+                    cfg.get(CONF_BATTERY_CHARGE_POWER)
+                    or cfg.get(CONF_BATTERY_DISCHARGE_POWER)
+                    or cfg.get(CONF_LUX_BATTERY_CHARGE_POWER)
+                    or cfg.get(CONF_LUX_BATTERY_DISCHARGE_POWER)
+                ),
+            },
             "hardware_capabilities": get_active_capabilities(hass, cfg),
             "adapter_health": coordinator.conflict_monitor.get_payload(),
             "battery_learning": get_battery_learning_payload(coordinator),

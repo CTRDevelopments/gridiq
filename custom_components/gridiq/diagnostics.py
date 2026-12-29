@@ -33,6 +33,8 @@ except ImportError:  # pragma: no cover - defensive fallback for minimal runtime
 from .adapters.registry import resolve_charger_adapter, resolve_inverter_adapter
 from .const import (
     CONF_AXLE_API_TOKEN,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_EV_POWER,
@@ -398,6 +400,8 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
         active_checks.extend(
             [
                 ("Battery Power", CONF_BATTERY_POWER),
+                ("Battery Charge Power", CONF_BATTERY_CHARGE_POWER),
+                ("Battery Discharge Power", CONF_BATTERY_DISCHARGE_POWER),
                 ("Solar PV", CONF_PV_POWER),
                 ("EV Power", CONF_EV_POWER),
                 ("Heat Pump", CONF_HEAT_PUMP_POWER),
@@ -450,7 +454,11 @@ def run_health_checks(coordinator: GridIQCoordinator) -> dict[str, Any]:
             or _is_entity_live(hass, coordinator.get_entity_id(CONF_GRID_POWER))
         )
     )
-    batt_ready = _is_entity_live(hass, coordinator.get_entity_id(CONF_BATTERY_POWER))
+    batt_ready = (
+        _is_entity_live(hass, coordinator.get_entity_id(CONF_BATTERY_POWER))
+        or _is_entity_live(hass, coordinator.get_entity_id(CONF_BATTERY_CHARGE_POWER))
+        or _is_entity_live(hass, coordinator.get_entity_id(CONF_BATTERY_DISCHARGE_POWER))
+    )
     home_ready = (
         all(
             _is_entity_live(hass, coordinator.get_entity_id(k))

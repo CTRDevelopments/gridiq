@@ -161,6 +161,8 @@ from .const import (
     CONF_ACTUAL_SPEND_TODAY,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -872,6 +874,9 @@ def _validate_inverter_required_fields(
         if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_LUXPOWER:
             if config.get(CONF_LUX_BATTERY_CHARGE_POWER) or config.get(CONF_LUX_BATTERY_DISCHARGE_POWER):
                 continue
+        if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_ANKER_SOLIX:
+            if config.get(CONF_BATTERY_CHARGE_POWER) or config.get(CONF_BATTERY_DISCHARGE_POWER):
+                continue
         if not config.get(req_key):
             errors[req_key] = "required_entity"
 
@@ -969,6 +974,7 @@ def _unified_inverter_schema(
     is_sigen = backend == INVERTER_BACKEND_SIGENERGY
     is_solaredge = backend == INVERTER_BACKEND_SOLAREDGE
     is_luxpower = backend == INVERTER_BACKEND_LUXPOWER
+    is_anker_solix = backend == INVERTER_BACKEND_ANKER_SOLIX
     is_givenergy = backend == INVERTER_BACKEND_GIVENERGY
     is_foxess = backend == INVERTER_BACKEND_FOXESS
     is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
@@ -1002,7 +1008,7 @@ def _unified_inverter_schema(
     schema.update(
         {
             _req_or_opt(CONF_BATTERY_SOC): _entity_sel("sensor", "battery"),
-            (_opt(CONF_BATTERY_POWER) if is_luxpower else _req_or_opt(CONF_BATTERY_POWER)): _entity_sel("sensor", "power"),
+            (_opt(CONF_BATTERY_POWER) if (is_luxpower or is_anker_solix) else _req_or_opt(CONF_BATTERY_POWER)): _entity_sel("sensor", "power"),
         }
     )
     if is_luxpower:
@@ -1010,6 +1016,13 @@ def _unified_inverter_schema(
             {
                 _opt(CONF_LUX_BATTERY_CHARGE_POWER): _entity_sel("sensor", "power"),
                 _opt(CONF_LUX_BATTERY_DISCHARGE_POWER): _entity_sel("sensor", "power"),
+            }
+        )
+    elif is_anker_solix:
+        schema.update(
+            {
+                _opt(CONF_BATTERY_CHARGE_POWER): _entity_sel("sensor", "power"),
+                _opt(CONF_BATTERY_DISCHARGE_POWER): _entity_sel("sensor", "power"),
             }
         )
     if show_polarity:
@@ -3710,6 +3723,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             visible_optional: list[str] = [
                 CONF_BATTERY_SOC,
                 CONF_BATTERY_POWER,
+                CONF_BATTERY_CHARGE_POWER,
+                CONF_BATTERY_DISCHARGE_POWER,
                 CONF_BATTERY_TEMP,
                 CONF_BATTERY_VOLTAGE_ENTITY,
                 CONF_BMS_CHARGE_LIMIT_ENTITY,

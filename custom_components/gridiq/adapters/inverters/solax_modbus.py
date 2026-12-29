@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import logging
 from typing import Any
 
@@ -953,7 +954,12 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
                 dis_opt = resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS["disabled"])
                 if dis_opt and str(hass.states.get(rc_mode_eid).state).strip().lower() != dis_opt.strip().lower():
                     return False
-        return super().verify_restored(hass, config, intent)
+        check_intent = (
+            replace(intent, restore_charge_limit=None, restore_discharge_limit=None)
+            if method in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE)
+            else intent
+        )
+        return super().verify_restored(hass, config, check_intent)
 
     async def _async_execute_mode1(
         self,
@@ -1075,19 +1081,22 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         actions: list[str] = []
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
-            if wm_eid:
-                target_opt = (
-                    intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
-                    else resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
-                )
+            if wm_eid or intent.intent == InverterIntentType.SAFE_PARK:
+                target_opt = None
+                if wm_eid:
+                    if intent.intent == InverterIntentType.SAFE_PARK:
+                        target_opt = intent.restore_work_mode or None
+                    else:
+                        target_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+                ok = True
                 if target_opt:
                     ok, _ = await self._async_set_select(hass, wm_eid, target_opt)
                     if ok:
                         actions.append(f"mode={target_opt}")
-                    ok_soc = True
-                    if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
-                        ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                ok_soc = True
+                if intent.target_soc_pct is not None and config.get(CONF_MIN_SOC_ENTITY):
+                    ok_soc = await self._async_write_min_soc(hass, config, intent.target_soc_pct)
+                if target_opt or intent.intent == InverterIntentType.SAFE_PARK:
                     ok_all = bool(ok and ok_soc)
                     return DispatchOutcome(
                         applied=ok_all,

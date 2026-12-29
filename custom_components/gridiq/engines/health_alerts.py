@@ -33,6 +33,8 @@ from ..const import (
     CONF_PHASE_MODE,
     CONF_GRID_POWER_L3,
     CONF_GRID_POWER_L2,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_ENABLE_HEALTH_ALERTS,
@@ -119,6 +121,10 @@ def _check_inverter_offline(
     core_keys: list[str] = [CONF_BATTERY_SOC]
     if coordinator.get_entity_id(CONF_BATTERY_POWER):
         core_keys.append(CONF_BATTERY_POWER)
+    else:
+        for bk in (CONF_BATTERY_CHARGE_POWER, CONF_BATTERY_DISCHARGE_POWER):
+            if coordinator.get_entity_id(bk):
+                core_keys.append(bk)
     is_three = bool(getattr(coordinator, "is_three_phase", False)) or (
         str(coordinator.config.get(CONF_PHASE_MODE) or "").strip().lower() == PHASE_THREE
     )

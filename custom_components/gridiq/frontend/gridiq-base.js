@@ -10,6 +10,8 @@ export const GRIDIQ_DEFAULTS = {
     // Core Battery, Solar & Grid Telemetry
     battery_soc: '',
     battery_power: '',
+    battery_charge_power: '',
+    battery_discharge_power: '',
     battery_temperature: '',
     battery_capacity: '',
     learned_battery_capacity: '',
@@ -835,6 +837,45 @@ export class GridIQBaseElement extends HTMLElement {
     if (unit === 'kw') return raw;
     if (unit === 'w') return raw / 1000;
     return Math.abs(raw) > 50 ? raw / 1000 : raw;
+  }
+
+  _readBatteryPowerKw() {
+    // Returns GridIQ internal sign convention: >0 charging, <0 discharging.
+    const bt = (this._wsMeta && this._wsMeta.battery_telemetry) || {};
+    const invertBatt = Boolean(bt.invert_battery_power);
+    const hasSingleCfg = Boolean(
+      bt.has_single_battery_power
+      || (this._config && this._config.entities && this._config.entities.battery_power)
+    );
+    const chgEid = this._resolveEntityId('battery_charge_power');
+    const disEid = this._resolveEntityId('battery_discharge_power');
+    if (!bt.has_single_battery_power && (chgEid || disEid)) {
+      const chgKw = chgEid ? Math.abs(this._readKw('battery_charge_power')) : 0;
+      const disKw = disEid ? Math.abs(this._readKw('battery_discharge_power')) : 0;
+      const netKw = invertBatt ? (disKw - chgKw) : (chgKw - disKw);
+      return Math.round(netKw * 1000) / 1000;
+    }
+    if (hasSingleCfg) {
+      const rawKw = this._readKw('battery_power');
+      const signed = invertBatt ? -rawKw : rawKw;
+      return signed === 0 ? 0 : Math.round(signed * 1000) / 1000;
+    }
+    if (this._hass && this._hass.states) {
+      const allIds = Object.keys(this._hass.states);
+      const nativeId = allIds.find((id) => id.startsWith('sensor.') && id.includes('gridiq') && id.endsWith('_battery_power'));
+      if (nativeId) {
+        const s = this._hass.states[nativeId];
+        if (s && s.state !== 'unknown' && s.state !== 'unavailable') {
+          const val = parseFloat(String(s.state));
+          if (Number.isFinite(val)) {
+            const unit = String((s.attributes && s.attributes.unit_of_measurement) || '').trim().toLowerCase();
+            const kw = unit === 'w' ? val / 1000 : (unit === 'kw' ? val : (Math.abs(val) > 50 ? val / 1000 : val));
+            return -kw === 0 ? 0 : Math.round(-kw * 1000) / 1000;
+          }
+        }
+      }
+    }
+    return 0;
   }
 
   _str(key, fallback = '') {

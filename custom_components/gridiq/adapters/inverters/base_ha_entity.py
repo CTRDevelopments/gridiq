@@ -9,6 +9,8 @@ from homeassistant.core import HomeAssistant
 
 from ...const import (
     CONF_EXPORT_LIMIT_ENTITY,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -193,9 +195,19 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
         battery_soc_pct = (
             max(0.0, min(100.0, soc_val)) if soc_val is not None else None
         )
-        battery_power_kw = read_power_kw(
-            hass, config.get(CONF_BATTERY_POWER), default=0.0, invert=invert_batt
-        )
+        if not config.get(CONF_BATTERY_POWER) and (
+            config.get(CONF_BATTERY_CHARGE_POWER) or config.get(CONF_BATTERY_DISCHARGE_POWER)
+        ):
+            chg_eid = config.get(CONF_BATTERY_CHARGE_POWER)
+            dis_eid = config.get(CONF_BATTERY_DISCHARGE_POWER)
+            chg_kw = abs(read_power_kw(hass, str(chg_eid), default=0.0)) if chg_eid else 0.0
+            dis_kw = abs(read_power_kw(hass, str(dis_eid), default=0.0)) if dis_eid else 0.0
+            net_kw = (dis_kw - chg_kw) if invert_batt else (chg_kw - dis_kw)
+            battery_power_kw = round(net_kw, 3)
+        else:
+            battery_power_kw = read_power_kw(
+                hass, config.get(CONF_BATTERY_POWER), default=0.0, invert=invert_batt
+            )
         battery_temp_c: float | None = None
         temp_eid = config.get(CONF_BATTERY_TEMP)
         if temp_eid:

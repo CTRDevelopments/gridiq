@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.72"
+VERSION = "0.8.0-beta.73"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -167,6 +167,8 @@ SOLCAST_POLL_4H_DAYLIGHT = "240m_daylight"
 CONF_INVERTER_BACKEND = "inverter_backend"
 CONF_BATTERY_SOC = "battery_soc"
 CONF_BATTERY_POWER = "battery_power"
+CONF_BATTERY_CHARGE_POWER = "battery_charge_power"
+CONF_BATTERY_DISCHARGE_POWER = "battery_discharge_power"
 CONF_BATTERY_TEMP = "battery_temperature"
 CONF_BATTERY_VOLTAGE_ENTITY = "battery_voltage_entity"
 CONF_BMS_CHARGE_LIMIT_ENTITY = "bms_charge_limit_entity"

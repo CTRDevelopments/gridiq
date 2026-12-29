@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 from ...const import (
     CONF_ANKER_POWER_DIRECTION_ENTITY,
     CONF_ANKER_POWER_SETPOINT_ENTITY,
+    CONF_BATTERY_CHARGE_POWER,
+    CONF_BATTERY_DISCHARGE_POWER,
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_BATTERY_TEMP,
@@ -176,6 +178,8 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
         keys: list[str] = [
             CONF_BATTERY_SOC,
             CONF_BATTERY_POWER,
+            CONF_BATTERY_CHARGE_POWER,
+            CONF_BATTERY_DISCHARGE_POWER,
             CONF_INVERT_BATTERY_POWER,
             CONF_BATTERY_TEMP,
             CONF_BATTERY_VOLTAGE_ENTITY,
@@ -275,17 +279,59 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
         if soc_eid:
             discovered[CONF_BATTERY_SOC] = soc_eid
 
-        batt_p_eid = match_best_entity(
+        batt_chg_eid = match_best_entity(
             candidates,
             domain="sensor",
-            include_any=("battery_power", "charging_power", "solarbank_power", "ess_power"),
-            prefer=("battery_power", "solarbank_power", "charging_power"),
-            exclude=("max", "limit", "setpoint", "pv", "solar", "grid", "home", "load", "meter"),
+            include_any=("battery_charging_power", "battery_charge_power", "charging_power", "charge_power"),
+            prefer=("battery_charging_power", "battery_charge_power", "charging_power"),
+            exclude=("discharge", "discharging", "max", "limit", "setpoint", "pv", "solar", "grid", "home", "load", "meter", "ev"),
             device_classes=("power",),
             require_power=True,
         )
-        if batt_p_eid:
+        batt_dis_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("battery_discharging_power", "battery_discharge_power", "discharging_power", "discharge_power"),
+            prefer=("battery_discharging_power", "battery_discharge_power", "discharging_power"),
+            exclude=("charging", "charge_power", "max", "limit", "setpoint", "pv", "solar", "grid", "home", "load", "meter", "ev"),
+            device_classes=("power",),
+            require_power=True,
+        )
+        batt_p_eid = match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=("battery_power", "solarbank_power", "ess_power"),
+            prefer=("battery_power", "solarbank_power", "ess_power"),
+            exclude=(
+                "charging_power",
+                "charge_power",
+                "discharging_power",
+                "discharge_power",
+                "max",
+                "limit",
+                "setpoint",
+                "pv",
+                "solar",
+                "grid",
+                "home",
+                "load",
+                "meter",
+            ),
+            device_classes=("power",),
+            require_power=True,
+        )
+        if batt_chg_eid and batt_dis_eid:
+            # Official local Modbus TCP exposes separate positive charge & discharge sensors
+            discovered[CONF_BATTERY_CHARGE_POWER] = batt_chg_eid
+            discovered[CONF_BATTERY_DISCHARGE_POWER] = batt_dis_eid
+        elif batt_p_eid:
+            # Community ha-anker-solix exposes a single signed battery_power sensor
             discovered[CONF_BATTERY_POWER] = batt_p_eid
+        else:
+            if batt_chg_eid:
+                discovered[CONF_BATTERY_CHARGE_POWER] = batt_chg_eid
+            if batt_dis_eid:
+                discovered[CONF_BATTERY_DISCHARGE_POWER] = batt_dis_eid
 
         pv_eid = match_best_entity(
             candidates,

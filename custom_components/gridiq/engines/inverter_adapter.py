@@ -59,6 +59,7 @@ from ..adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_TRACKER_ENTITY,
     CONF_VEHICLE_WAKE_ENTITY,
 )
+from .helpers import reconcile_baseline_field
 from ..const import (
     CONF_EXPORT_LIMIT_ENTITY,
     CONF_EXPORT_RATE_SENSOR,
@@ -140,6 +141,11 @@ from ..const import (
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_SOLAX_MODBUS,
+    CONF_ANKER_POWER_DIRECTION_ENTITY,
+    CONF_ANKER_POWER_SETPOINT_ENTITY,
+    GRID_MODE_ON_GRID,
+    INVERTER_BACKEND_ANKER_SOLIX,
+    INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     SOLAX_FAMILY_BACKENDS,
     SUNSYNK_DEYE_BACKENDS,
@@ -1706,6 +1712,414 @@ def read_charger_telemetry(coordinator: GridIQCoordinator) -> ChargerTelemetry:
     return adapter.read_telemetry(coordinator.hass, coordinator.config)
 
 
+def _read_avail_state_str(hass: HomeAssistant, entity_id: str | None) -> str | None:
+    """Return stripped entity state string, or None when missing/unknown/unavailable."""
+    if not entity_id:
+        return None
+    st = hass.states.get(str(entity_id))
+    if st is None:
+        return None
+    raw = str(st.state).strip()
+    if raw.lower() in ("unknown", "unavailable", ""):
+        return None
+    return raw
+
+
+def _expected_limit_target(
+    adapter: BaseInverterAdapter, hass: HomeAssistant, eid: str, raw_orig: Any
+) -> tuple[float, float]:
+    """Return (aligned_expected_value, tolerance) for a numeric charge/discharge limit entity."""
+    st = hass.states.get(str(eid))
+    unit = str((st.attributes if st else {}).get("unit_of_measurement") or "").strip().lower()
+    tol = 5.0 if unit == "w" else (1.0 if unit in ("a", "%") else 0.05)
+    expected = float(raw_orig)
+    if hasattr(adapter, "_compute_aligned_number_target"):
+        expected = float(adapter._compute_aligned_number_target(hass, str(eid), expected))
+    return expected, tol
+
+
+def has_grid_setpoint_readback(coordinator: GridIQCoordinator) -> bool:
+    """Return True when active inverter exposes a readable setpoint entity."""
+    adapter = get_active_inverter_adapter(coordinator)
+    cfg = coordinator.config
+    if adapter.adapter_id == INVERTER_BACKEND_VICTRON_GX and cfg.get(CONF_GX_GRID_SETPOINT_ENTITY):
+        return True
+    if adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX and cfg.get(CONF_ANKER_POWER_SETPOINT_ENTITY):
+        return True
+    return False
+
+
+def _record_inverter_intent_writes(
+    coordinator: GridIQCoordinator, adapter: BaseInverterAdapter, intent: InverterIntent
+) -> None:
+    """Mark fields modified and persist last_written values before an active inverter write."""
+    storage = coordinator.storage
+    cfg = coordinator.config
+    hass = coordinator.hass
+    solax_method = (
+        adapter._effective_control_method(cfg)
+        if hasattr(adapter, "_effective_control_method")
+        else ""
+    )
+    anker_sp_eid = str(cfg.get(CONF_ANKER_POWER_SETPOINT_ENTITY) or "").strip()
+    anker_custom = (
+        adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX
+        and bool(
+            anker_sp_eid
+            or cfg.get(CONF_FORCE_CHARGE_SWITCH_ENTITY)
+            or cfg.get(CONF_ANKER_POWER_DIRECTION_ENTITY)
+        )
+    )
+    skip_min_soc = anker_custom and intent.intent not in (
+        InverterIntentType.SELF_USE,
+        InverterIntentType.SAFE_PARK,
+        InverterIntentType.HOLD_BATTERY,
+    )
+
+    if intent.target_soc_pct is not None and not skip_min_soc:
+        storage.mark_inverter_field_modified("min_soc")
+        if adapter.adapter_id in (INVERTER_BACKEND_VICTRON_GX, INVERTER_BACKEND_MODBUS):
+            storage.record_inverter_last_written(
+                "min_soc", float(snap_victron_min_soc(float(intent.target_soc_pct)))
+            )
+        elif cfg.get(CONF_MIN_SOC_ENTITY) and hasattr(adapter, "_compute_aligned_number_target"):
+            step = float(max(1, adapter.capabilities.min_soc_step_pct))
+            max_soc = float(max(10, min(100, adapter.capabilities.max_writable_reserve_soc)))
+            clamped = (
+                float(max(10, min(int(round(max_soc)), int(round(float(intent.target_soc_pct))))))
+                if solax_method
+                else float(min(max_soc, float(intent.target_soc_pct)))
+            )
+            if hasattr(adapter, "convert_min_soc_to_hw"):
+                storage.record_inverter_last_written("min_soc", round(clamped, 1))
+            else:
+                aligned = adapter._compute_aligned_number_target(
+                    hass, str(cfg[CONF_MIN_SOC_ENTITY]), clamped, step_override=step
+                )
+                storage.record_inverter_last_written("min_soc", float(aligned))
+        else:
+            storage.record_inverter_last_written("min_soc", float(intent.target_soc_pct))
+
+    if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
+        storage.mark_inverter_field_modified("grid_mode")
+        storage.record_inverter_last_written("grid_mode", 2)
+        storage.mark_inverter_field_modified("grid_setpoint")
+        storage.record_inverter_last_written("grid_setpoint", 0.0)
+        return
+
+    if intent.intent not in (
+        InverterIntentType.FORCE_CHARGE,
+        InverterIntentType.FORCE_EXPORT,
+        InverterIntentType.HOLD_BATTERY,
+        InverterIntentType.SELF_USE,
+    ):
+        return
+
+    storage.mark_inverter_field_modified("grid_setpoint")
+    if intent.intent == InverterIntentType.FORCE_CHARGE:
+        sp_w = max(0.0, float(intent.target_power_kw) * 1000.0) if intent.target_power_kw is not None else 0.0
+    elif intent.intent == InverterIntentType.FORCE_EXPORT:
+        sp_w = -max(0.0, float(intent.target_power_kw) * 1000.0) if intent.target_power_kw is not None else 0.0
+    else:
+        sp_w = 0.0
+    if adapter.adapter_id in (INVERTER_BACKEND_VICTRON_GX, INVERTER_BACKEND_MODBUS):
+        storage.record_inverter_last_written("grid_setpoint", float(int(round(sp_w))))
+    elif adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX and anker_sp_eid:
+        st_sp = hass.states.get(anker_sp_eid)
+        attrs_sp = (st_sp.attributes or {}) if st_sp is not None else {}
+        unit_sp = str(attrs_sp.get("unit_of_measurement") or "W").strip().lower()
+        try:
+            is_signed = float(attrs_sp.get("min", 0.0)) < 0.0
+        except (ValueError, TypeError):
+            is_signed = False
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            ak_w = max(200.0, abs(float(intent.target_power_kw or 0.0)) * 1000.0 or (float(intent.max_charge_rate_kw or 2.0) * 1000.0))
+            mag_sp = (ak_w / 1000.0) if unit_sp == "kw" else ak_w
+            storage.record_inverter_last_written("grid_setpoint", float(-mag_sp if is_signed else mag_sp))
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            ak_w = max(200.0, abs(float(intent.target_power_kw or 0.0)) * 1000.0 or (float(intent.max_export_rate_kw or 2.0) * 1000.0))
+            mag_sp = (ak_w / 1000.0) if unit_sp == "kw" else ak_w
+            storage.record_inverter_last_written("grid_setpoint", float(mag_sp))
+        else:
+            storage.record_inverter_last_written("grid_setpoint", 0.0)
+
+    if solax_method == SOLAX_CTRL_MODE1:
+        rc_mode_eid = str(cfg.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
+        if rc_mode_eid:
+            if intent.intent == InverterIntentType.SELF_USE:
+                desired_key = "disabled"
+            elif intent.intent == InverterIntentType.HOLD_BATTERY:
+                desired_key = (
+                    "no_discharge"
+                    if resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS["no_discharge"])
+                    else "battery_control"
+                )
+            elif intent.intent == InverterIntentType.FORCE_CHARGE:
+                desired_key = "battery_control"
+            else:
+                desired_key = "grid_control"
+            opt = resolve_select_option(hass, rc_mode_eid, _MODE1_OPTIONS[desired_key])
+            storage.mark_inverter_field_modified("rc_mode")
+            if opt:
+                storage.record_inverter_last_written("rc_mode", opt)
+        if intent.intent == InverterIntentType.SELF_USE and cfg.get(CONF_WORK_MODE_ENTITY):
+            wm_opt = resolve_select_option(
+                hass, str(cfg[CONF_WORK_MODE_ENTITY]), _WORK_MODE_OPTIONS["self_use"]
+            )
+            storage.mark_inverter_field_modified("work_mode")
+            if wm_opt:
+                storage.record_inverter_last_written("work_mode", wm_opt)
+        return
+
+    if solax_method == SOLAX_CTRL_SOFAR_PASSIVE:
+        wm_eid = str(cfg.get(CONF_WORK_MODE_ENTITY) or "")
+        if wm_eid:
+            opt_key = "self_use" if intent.intent == InverterIntentType.SELF_USE else "passive"
+            wm_opt = resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS[opt_key])
+            storage.mark_inverter_field_modified("work_mode")
+            if wm_opt:
+                storage.record_inverter_last_written("work_mode", wm_opt)
+        return
+
+    # Standard Work Mode / Generic HA / other brand adapters
+    storage.mark_inverter_field_modified("work_mode")
+    wm_eid = adapter.get_work_mode_entity_id(cfg)
+    if wm_eid:
+        wm_opt = None
+        if hasattr(adapter, "_resolve_mode_option") and not solax_method:
+            wm_opt = adapter._resolve_mode_option(hass, cfg, str(wm_eid), intent.intent)
+        elif solax_method:
+            key_map = {
+                InverterIntentType.SELF_USE: "self_use",
+                InverterIntentType.HOLD_BATTERY: "hold",
+                InverterIntentType.FORCE_CHARGE: "force_charge",
+                InverterIntentType.FORCE_EXPORT: "force_export",
+            }
+            wm_opt = resolve_select_option(
+                hass, str(wm_eid), _WORK_MODE_OPTIONS[key_map.get(intent.intent, "self_use")]
+            )
+        if wm_opt:
+            storage.record_inverter_last_written("work_mode", wm_opt)
+
+    # Anker setpoint mode never writes charge/discharge power limit entities
+    if anker_custom and anker_sp_eid:
+        return
+
+    if intent.intent == InverterIntentType.FORCE_CHARGE and intent.target_power_kw:
+        chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or cfg.get(CONF_GOODWE_EMS_POWER_ENTITY)
+        if chg_eid:
+            chg_eid_s = str(chg_eid)
+            chg_st = hass.states.get(chg_eid_s)
+            unit = str((chg_st.attributes if chg_st else {}).get("unit_of_measurement", "")).strip().lower()
+            raw_val = None
+            if unit == "w":
+                raw_val = float(round(abs(intent.target_power_kw) * 1000.0))
+            elif unit == "kw":
+                raw_val = float(round(abs(intent.target_power_kw), 2))
+            if raw_val is not None and hasattr(adapter, "_compute_aligned_number_target"):
+                raw_val = float(adapter._compute_aligned_number_target(hass, chg_eid_s, raw_val))
+            storage.mark_inverter_field_modified("charge_limit")
+            if raw_val is not None:
+                storage.record_inverter_last_written("charge_limit", raw_val)
+
+    if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+        dis_eid_s = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+        dis_st = hass.states.get(dis_eid_s)
+        unit = str((dis_st.attributes if dis_st else {}).get("unit_of_measurement", "")).strip().lower()
+        raw_val = None
+        if unit == "w":
+            raw_val = float(round(abs(intent.target_power_kw) * 1000.0))
+        elif unit == "kw":
+            raw_val = float(round(abs(intent.target_power_kw), 2))
+        if raw_val is not None and hasattr(adapter, "_compute_aligned_number_target"):
+            raw_val = float(adapter._compute_aligned_number_target(hass, dis_eid_s, raw_val))
+        storage.mark_inverter_field_modified("discharge_limit")
+        if raw_val is not None:
+            storage.record_inverter_last_written("discharge_limit", raw_val)
+
+
+def reconcile_inverter_baseline(
+    coordinator: GridIQCoordinator,
+    *,
+    only_modified: bool = True,
+    clear_resolved: bool = True,
+) -> tuple[set[str], set[str], bool]:
+    """Compare each tracked inverter field against original and last_written values.
+
+    Returns (fields_to_rewrite, fields_offline, storage_changed).
+    Clears fields that already match original or were manually changed by the user.
+    """
+    hass = coordinator.hass
+    cfg = coordinator.config
+    storage = coordinator.storage
+    baseline = storage.get_inverter_baseline()
+    adapter = get_active_inverter_adapter(coordinator)
+    solax_method = (
+        adapter._effective_control_method(cfg)
+        if hasattr(adapter, "_effective_control_method")
+        else ""
+    )
+    modified = storage.get_modified_inverter_fields()
+    changed = False
+
+    # SolaX Mode 1 RAM and Sofar Passive never write charge/discharge limits; drop any stale flags
+    if solax_method in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE):
+        for unused_lim in ("charge_limit", "discharge_limit"):
+            if unused_lim in modified:
+                storage.clear_inverter_field(unused_lim)
+                modified.discard(unused_lim)
+                changed = True
+
+    def _tracked(field_name: str, orig_val: Any) -> bool:
+        if only_modified:
+            return field_name in modified
+        return field_name in modified or orig_val is not None
+
+    to_rewrite: set[str] = set()
+    offline: set[str] = set()
+
+    def _handle(field_name: str, status: str) -> None:
+        nonlocal changed
+        if status in ("clear_ok", "clear_user_changed"):
+            if status == "clear_user_changed":
+                _LOGGER.info(
+                    "GridIQ restore (%s): leaving '%s' untouched because user changed it",
+                    adapter.adapter_id,
+                    field_name,
+                )
+            if clear_resolved:
+                storage.clear_inverter_field(field_name)
+                changed = True
+        elif status == "offline":
+            offline.add(field_name)
+        else:
+            to_rewrite.add(field_name)
+
+    # 1. Minimum SoC (uses adapter.read_min_soc so GoodWe DoD & custom scaling match cleanly)
+    orig_soc = baseline.get("original_min_soc_pct")
+    min_soc_eid = (
+        cfg.get(CONF_GX_MIN_SOC_ENTITY)
+        if adapter.adapter_id == INVERTER_BACKEND_VICTRON_GX
+        else cfg.get(CONF_MIN_SOC_ENTITY)
+    )
+    if _tracked("min_soc", orig_soc):
+        if orig_soc is None or not min_soc_eid:
+            if clear_resolved and "min_soc" in modified:
+                storage.clear_inverter_field("min_soc")
+                changed = True
+        else:
+            if adapter.adapter_id in (INVERTER_BACKEND_VICTRON_GX, INVERTER_BACKEND_MODBUS):
+                exp_soc = float(snap_victron_min_soc(float(orig_soc)))
+                cur_soc = adapter.read_min_soc(hass, cfg)
+            elif hasattr(adapter, "convert_min_soc_to_hw"):
+                max_soc = float(max(10, min(100, adapter.capabilities.max_writable_reserve_soc)))
+                exp_soc = min(max_soc, float(orig_soc))
+                cur_soc = adapter.read_min_soc(hass, cfg)
+            elif solax_method:
+                clamped = float(max(10, min(100, int(round(float(orig_soc))))))
+                exp_soc = float(
+                    adapter._compute_aligned_number_target(
+                        hass, str(min_soc_eid), clamped, step_override=1.0
+                    )
+                )
+                cur_soc = read_float(hass, str(min_soc_eid))
+            else:
+                step = float(max(1, adapter.capabilities.min_soc_step_pct))
+                max_soc = float(max(10, min(100, adapter.capabilities.max_writable_reserve_soc)))
+                exp_soc = float(
+                    adapter._compute_aligned_number_target(
+                        hass, str(min_soc_eid), min(max_soc, float(orig_soc)), step_override=step
+                    )
+                )
+                cur_soc = read_float(hass, str(min_soc_eid))
+            lw_soc = storage.get_inverter_last_written("min_soc")
+            _handle("min_soc", reconcile_baseline_field(cur_soc, exp_soc, lw_soc, tol=0.5))
+
+    # 2. Charge & Discharge Power Limits (skipped on SolaX Mode 1 / Sofar Passive)
+    if solax_method not in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE):
+        for f_name, orig_key, conf_eid in (
+            ("charge_limit", "original_charge_limit", cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or cfg.get(CONF_GOODWE_EMS_POWER_ENTITY)),
+            ("discharge_limit", "original_discharge_limit", cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY)),
+        ):
+            orig_lim = baseline.get(orig_key)
+            if _tracked(f_name, orig_lim):
+                if orig_lim is None or not conf_eid:
+                    if clear_resolved and f_name in modified:
+                        storage.clear_inverter_field(f_name)
+                        changed = True
+                else:
+                    exp_lim, tol = _expected_limit_target(adapter, hass, str(conf_eid), orig_lim)
+                    cur_lim = read_float(hass, str(conf_eid))
+                    lw_lim = storage.get_inverter_last_written(f_name)
+                    _handle(f_name, reconcile_baseline_field(cur_lim, exp_lim, lw_lim, tol=tol))
+
+    # 3. Work Mode (respects brand-specific get_work_mode_entity_id)
+    orig_wm = baseline.get("original_work_mode")
+    wm_eid = adapter.get_work_mode_entity_id(cfg)
+    if _tracked("work_mode", orig_wm):
+        if orig_wm is None or not wm_eid:
+            if clear_resolved and "work_mode" in modified:
+                storage.clear_inverter_field("work_mode")
+                changed = True
+        else:
+            cur_wm = _read_avail_state_str(hass, str(wm_eid))
+            lw_wm = storage.get_inverter_last_written("work_mode")
+            _handle("work_mode", reconcile_baseline_field(cur_wm, orig_wm, lw_wm, is_str=True))
+
+    # 4. SolaX Mode 1 Remote Control Mode
+    if solax_method == SOLAX_CTRL_MODE1 and "rc_mode" in modified:
+        rc_eid = str(cfg.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
+        dis_opt = resolve_select_option(hass, rc_eid, _MODE1_OPTIONS["disabled"]) if rc_eid else None
+        if not rc_eid or not dis_opt:
+            if clear_resolved:
+                storage.clear_inverter_field("rc_mode")
+                changed = True
+        else:
+            cur_rc = _read_avail_state_str(hass, rc_eid)
+            lw_rc = storage.get_inverter_last_written("rc_mode")
+            _handle(
+                "rc_mode",
+                reconcile_baseline_field(cur_rc, dis_opt, lw_rc, is_str=True),
+            )
+
+    # 5. Grid / Anker Power Setpoint (verifiable on Victron GX and Anker SOLIX setpoint entity)
+    if "grid_setpoint" in modified:
+        if has_grid_setpoint_readback(coordinator):
+            if adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX:
+                sp_eid = cfg.get(CONF_ANKER_POWER_SETPOINT_ENTITY)
+                st_sp = hass.states.get(str(sp_eid)) if sp_eid else None
+                u_sp = str((st_sp.attributes if st_sp else {}).get("unit_of_measurement") or "W").strip().lower()
+                sp_tol = 0.05 if u_sp == "kw" else 5.0
+            else:
+                sp_eid = cfg.get(CONF_GX_GRID_SETPOINT_ENTITY)
+                sp_tol = 5.0
+            cur_sp = read_float(hass, str(sp_eid))
+            lw_sp = storage.get_inverter_last_written("grid_setpoint")
+            _handle("grid_setpoint", reconcile_baseline_field(cur_sp, 0.0, lw_sp, tol=sp_tol))
+        else:
+            to_rewrite.add("grid_setpoint")
+
+    # 6. Grid Relay / VE.Bus Mode (handles both `grid_mode` and legacy `vebus_mode`)
+    for gm_key in ("grid_mode", "vebus_mode"):
+        if gm_key in modified:
+            has_gm_rb = bool(
+                adapter.capabilities.supports_island_mode
+                and (cfg.get(CONF_GX_VEBUS_MODE_ENTITY) or cfg.get(CONF_GRID_SWITCH_POSITION))
+            )
+            if has_gm_rb:
+                cur_gm = read_grid_connection_mode(coordinator)
+                lw_gm = storage.get_inverter_last_written(gm_key) or storage.get_inverter_last_written("grid_mode")
+                _handle(
+                    gm_key,
+                    reconcile_baseline_field(cur_gm, GRID_MODE_ON_GRID, lw_gm, tol=0.1),
+                )
+            elif clear_resolved:
+                storage.clear_inverter_field(gm_key)
+                changed = True
+
+    return to_rewrite, offline, changed
+
+
 async def async_execute_inverter_intent(
     coordinator: GridIQCoordinator, intent: InverterIntent
 ) -> DispatchOutcome:
@@ -1717,24 +2131,7 @@ async def async_execute_inverter_intent(
         and not adapter._has_any_control_entity(coordinator.config)
     )
     if can_write and intent.intent != InverterIntentType.SAFE_PARK:
-        storage = coordinator.storage
-        if intent.target_soc_pct is not None:
-            storage.mark_inverter_field_modified("min_soc")
-        if intent.intent == InverterIntentType.ISLAND_OFF_GRID:
-            storage.mark_inverter_field_modified("grid_mode")
-            storage.mark_inverter_field_modified("grid_setpoint")
-        elif intent.intent in (
-            InverterIntentType.FORCE_CHARGE,
-            InverterIntentType.FORCE_EXPORT,
-            InverterIntentType.HOLD_BATTERY,
-            InverterIntentType.SELF_USE,
-        ):
-            storage.mark_inverter_field_modified("grid_setpoint")
-            storage.mark_inverter_field_modified("work_mode")
-            if intent.intent == InverterIntentType.FORCE_CHARGE and intent.target_power_kw:
-                storage.mark_inverter_field_modified("charge_limit")
-            if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw:
-                storage.mark_inverter_field_modified("discharge_limit")
+        _record_inverter_intent_writes(coordinator, adapter, intent)
     outcome = await adapter.async_execute_intent(
         coordinator.hass, coordinator.config, intent
     )
@@ -1967,12 +2364,18 @@ async def write_ess_grid_setpoint(
 
 
 async def write_ess_min_soc(
-    coordinator: GridIQCoordinator, snapped_soc_pct: int
+    coordinator: GridIQCoordinator,
+    snapped_soc_pct: int,
+    *,
+    record_last_written: bool = True,
 ) -> bool:
     """Write ESS Minimum SoC (%) via active inverter adapter."""
     adapter = get_active_inverter_adapter(coordinator)
     if hasattr(adapter, "async_write_min_soc"):
         expected_soc = float(snap_victron_min_soc(float(snapped_soc_pct)))
+        if record_last_written:
+            coordinator.storage.mark_inverter_field_modified("min_soc")
+            coordinator.storage.record_inverter_last_written("min_soc", expected_soc)
         _record_expected_write(
             coordinator, CONF_GX_MIN_SOC_ENTITY, expected_soc, adapter="inverter"
         )
@@ -1988,6 +2391,9 @@ async def write_ess_min_soc(
         if hasattr(adapter, "convert_min_soc_to_hw")
         else float(snapped_soc_pct)
     )
+    if record_last_written:
+        coordinator.storage.mark_inverter_field_modified("min_soc")
+        coordinator.storage.record_inverter_last_written("min_soc", float(snapped_soc_pct))
     _record_expected_write(
         coordinator, CONF_MIN_SOC_ENTITY, float(hw_val), adapter="inverter"
     )
@@ -2001,13 +2407,19 @@ async def write_ess_min_soc(
 
 
 async def write_grid_connection_mode(
-    coordinator: GridIQCoordinator, desired_mode: int
+    coordinator: GridIQCoordinator,
+    desired_mode: int,
+    *,
+    record_last_written: bool = True,
 ) -> bool:
     """Switch VE.Bus inverter mode (1=Charger, 2=Inverter, 3=On, 4=Off) when supported."""
     adapter = get_active_inverter_adapter(coordinator)
     if not adapter.capabilities.supports_island_mode:
         return True
     if hasattr(adapter, "async_write_vebus_mode"):
+        if record_last_written and int(desired_mode) != GRID_MODE_ON_GRID:
+            coordinator.storage.mark_inverter_field_modified("grid_mode")
+            coordinator.storage.record_inverter_last_written("grid_mode", int(desired_mode))
         _record_grid_mode_expected(coordinator, int(desired_mode))
         return await adapter.async_write_vebus_mode(
             coordinator.hass, coordinator.config, int(desired_mode)

@@ -270,6 +270,7 @@ class InverterIntent:
     restore_discharge_limit: float | None = None
     restore_work_mode: str | None = None
     reason: str = ""
+    verify_after_write: bool = True
 
 
 @dataclass(frozen=True)
@@ -299,6 +300,7 @@ class HeatPumpIntent:
     restore_flow_temp_c: float | None = None
     restore_heating_curve: float | None = None
     reason: str = ""
+    verify_after_write: bool = True
 
 
 @dataclass(frozen=True)
@@ -554,6 +556,10 @@ class BaseHeatPumpAdapter(ABC):
     def effective_capabilities(self, config: dict[str, Any]) -> HeatPumpCapabilities:
         """Return runtime capabilities refined by the entities mapped in config."""
         return self.capabilities
+
+    def restore_service_available(self, hass: HomeAssistant) -> bool:
+        """Return True when the underlying transport service required for handback is available."""
+        return True
 
     def read_baseline(
         self, hass: HomeAssistant, config: dict[str, Any]
