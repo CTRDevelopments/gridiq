@@ -1943,6 +1943,7 @@ def _prune_stale_entities(
     if not hasattr(ent_reg, "async_remove") or not hasattr(er, "async_entries_for_config_entry"):
         return []
 
+    from .binary_sensor import active_binary_sensor_descriptions
     from .button import active_button_descriptions
     from .number import active_number_descriptions
     from .select import active_select_descriptions
@@ -1953,6 +1954,7 @@ def _prune_stale_entities(
     expected: set[tuple[str, str]] = set()
     for domain_name, descs in (
         ("sensor", active_sensor_descriptions(coordinator)),
+        ("binary_sensor", active_binary_sensor_descriptions(coordinator)),
         ("number", active_number_descriptions(coordinator)),
         ("switch", active_switch_descriptions(coordinator)),
         ("select", active_select_descriptions(coordinator)),

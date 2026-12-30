@@ -4332,6 +4332,18 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 if self._updated.get(int_key) is not None:
                     self._updated[int_key] = int(self._updated[int_key])
 
+            # If user changed an EV model profile without manually editing kWh, update capacity to the new trim's usable kWh
+            for prof_k, cap_k, name_k in (
+                (CONF_EV1_PROFILE, CONF_EV1_CAPACITY_KWH, CONF_EV1_NAME),
+                (CONF_EV2_PROFILE, CONF_EV2_CAPACITY_KWH, CONF_EV2_NAME),
+            ):
+                prev_prof = str(current.get(prof_k) or guess_ev_profile_id_from_name(current.get(name_k)) or EV_PROFILE_CUSTOM)
+                new_prof = str(user_input.get(prof_k) or prev_prof)
+                prev_cap = float(current.get(cap_k) or get_ev_profile(prev_prof).usable_kwh)
+                new_cap_in = float(user_input.get(cap_k) or prev_cap)
+                if new_prof != prev_prof and new_prof != EV_PROFILE_CUSTOM and abs(new_cap_in - prev_cap) < 0.05:
+                    self._updated[cap_k] = get_ev_profile(new_prof).usable_kwh
+
             if rediscover_ev:
                 self._updated.update(discover_charger_entities(self.hass, new_backend))
                 self._updated.update(discover_ev_vehicles(self.hass))

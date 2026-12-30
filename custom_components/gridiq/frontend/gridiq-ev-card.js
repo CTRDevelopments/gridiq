@@ -175,7 +175,11 @@ export function registerEvCard(shared) {
       super();
       this._adapterScope = 'ev';
       this._activeTab = 'live';
-      this._evAcc = { limits: false, actions: false };
+      this._evAcc = { limits: false, actions: false, learning: false };
+      this._evLearnYaw = -0.68;
+      this._evLearnPitch = 0.56;
+      this._evLearnVehId = null;
+      this._evLearnView3d = true;
       this._evViewMode = 'visual';
       this._evLayoutMode = 'auto';
       this._kioskMode = false;
@@ -1088,7 +1092,21 @@ export function registerEvCard(shared) {
       `;
     }
 
-    _renderEv5x5SurfaceSvg(learn, view3d) {
+    _getSelectedLearnVehicle(attrs) {
+      const vehicles = Array.isArray(attrs && attrs.vehicles) ? attrs.vehicles : [];
+      if (!vehicles.length) return null;
+      if (this._evLearnVehId) {
+        const picked = vehicles.find((v) => String(v.id) === String(this._evLearnVehId));
+        if (picked) return picked;
+      }
+      if (attrs && attrs.detected_vehicle_id) {
+        const active = vehicles.find((v) => String(v.id) === String(attrs.detected_vehicle_id));
+        if (active) return active;
+      }
+      return vehicles[0];
+    }
+
+    _renderEv5x5SurfaceSvg(learn, view3d, innerOnly = false) {
       if (!learn || !Array.isArray(learn.grid_5x5)) return '';
       const grid = learn.grid_5x5;
       const counts = Array.isArray(learn.counts_5x5) ? learn.counts_5x5 : [];
@@ -1113,41 +1131,108 @@ export function registerEvCard(shared) {
             const cnt = Number((counts[r] && counts[r][c]) || 0);
             const x = padL + c * cellW; const y = padT + r * cellH;
             cells.push(`
-              <rect x="${x + 2}" y="${y + 2}" width="${cellW - 4}" height="${cellH - 4}" rx="5" fill="${colorFor(v)}" fill-opacity="${cnt > 0 ? '0.45' : '0.18'}" stroke="${colorFor(v)}" stroke-width="${cnt > 0 ? '1.3' : '0.7'}" stroke-dasharray="${cnt > 0 ? '' : '3,2'}"/>
-              <text x="${x + cellW / 2}" y="${y + 18}" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">${Math.round(v * 100)}%${cnt > 0 ? '●' : ''}</text>
+              <rect x="${x + 2}" y="${y + 2}" width="${cellW - 4}" height="${cellH - 4}" rx="5" fill="${colorFor(v)}" fill-opacity="${cnt > 0 ? '0.48' : '0.18'}" stroke="${colorFor(v)}" stroke-width="${cnt > 0 ? '1.3' : '0.7'}" stroke-dasharray="${cnt > 0 ? '' : '3,2'}">
+                <title>Temp ${escHtml(tLabels[r])} · SoC ${escHtml(sLabels[c])}: ${Math.round(v * 100)}% acceptance (${cnt > 0 ? `${cnt} measured` : 'physics prior'})</title>
+              </rect>
+              <text x="${x + cellW / 2}" y="${y + 18}" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700" pointer-events="none">${Math.round(v * 100)}%${cnt > 0 ? '●' : ''}</text>
             `);
           }
         }
         const headers = sLabels.map((lbl, c) => `<text x="${padL + c * cellW + cellW / 2}" y="15" text-anchor="middle" fill="rgba(255,255,255,0.68)" font-size="9.5" font-weight="600">${escHtml(lbl)}</text>`).join('');
-        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:210px;display:block;">${headers}${cells.join('')}</svg>`;
+        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:220px;display:block;">${headers}${cells.join('')}</svg>`;
       }
 
-      const W = 420; const H = 215; const ox = 210; const oy = 148;
-      const sx = 34; const sy = 15; const sz = 92;
-      const proj = (r, c, z) => {
-        const px = ox + (c - r) * sx;
-        const py = oy + (c + r) * sy - ((z - 0.35) * sz);
-        return [px, py];
+      // Interactive Drag-to-Orbit 3D Acceptance Surface (matching Energy Card 3D Sky Map)
+      const W = 480; const H = 255; const cx = W * 0.50; const cy = H * 0.58; const scale = 138;
+      const yaw = Number.isFinite(this._evLearnYaw) ? this._evLearnYaw : -0.68;
+      const pitch = Number.isFinite(this._evLearnPitch) ? this._evLearnPitch : 0.56;
+      const cosY = Math.cos(yaw); const sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch); const sinP = Math.sin(pitch);
+
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.30;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return { px: cx + x1 * scale, py: cy - z2 * scale, depth: y2 };
       };
+
+      const zNorm = (v) => Math.max(0.05, Math.min(1.0, (Number(v || 0.8) - 0.30) / 0.72)) * 0.68;
+
+      const floorCorners = [
+        project(-0.5, -0.5, 0),
+        project(0.5, -0.5, 0),
+        project(0.5, 0.5, 0),
+        project(-0.5, 0.5, 0),
+      ];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+      const zTop = project(-0.5, -0.5, 0.68);
+      const zBot = floorCorners[0];
+      const socLblPt = project(0.0, -0.68, 0);
+      const tempLblPt = project(-0.70, 0.0, 0);
+      const topLblPt = project(-0.56, -0.56, 0.74);
+
       const quads = [];
       for (let r = 0; r < 4; r += 1) {
         for (let c = 0; c < 4; c += 1) {
-          const z00 = Number(grid[r][c] || 0.8);
-          const z01 = Number(grid[r][c + 1] || 0.8);
-          const z11 = Number(grid[r + 1][c + 1] || 0.8);
-          const z10 = Number(grid[r + 1][c] || 0.8);
-          const avg = (z00 + z01 + z11 + z10) / 4;
-          const cntSum = Number((counts[r] && counts[r][c]) || 0) + Number((counts[r] && counts[r][c + 1]) || 0) + Number((counts[r + 1] && counts[r + 1][c + 1]) || 0) + Number((counts[r + 1] && counts[r + 1][c]) || 0);
-          const pts = [proj(r, c, z00), proj(r, c + 1, z01), proj(r + 1, c + 1, z11), proj(r + 1, c, z10)]
-            .map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
-          quads.push(`<polygon points="${pts}" fill="${colorFor(avg)}" fill-opacity="${cntSum > 0 ? '0.62' : '0.32'}" stroke="rgba(255,255,255,0.45)" stroke-width="0.9"/>`);
+          const z00 = Number((grid[r] && grid[r][c]) || 0.8);
+          const z01 = Number((grid[r] && grid[r][c + 1]) || 0.8);
+          const z11 = Number((grid[r + 1] && grid[r + 1][c + 1]) || 0.8);
+          const z10 = Number((grid[r + 1] && grid[r + 1][c]) || 0.8);
+          const pts = [
+            project(c / 4 - 0.5, r / 4 - 0.5, zNorm(z00)),
+            project((c + 1) / 4 - 0.5, r / 4 - 0.5, zNorm(z01)),
+            project((c + 1) / 4 - 0.5, (r + 1) / 4 - 0.5, zNorm(z11)),
+            project(c / 4 - 0.5, (r + 1) / 4 - 0.5, zNorm(z10)),
+          ];
+          const avgDepth = (pts[0].depth + pts[1].depth + pts[2].depth + pts[3].depth) * 0.25;
+          const avgV = (z00 + z01 + z11 + z10) * 0.25;
+          const cntSum =
+            Number((counts[r] && counts[r][c]) || 0)
+            + Number((counts[r] && counts[r][c + 1]) || 0)
+            + Number((counts[r + 1] && counts[r + 1][c + 1]) || 0)
+            + Number((counts[r + 1] && counts[r + 1][c]) || 0);
+          quads.push({
+            pts,
+            avgDepth,
+            avgV,
+            isObs: cntSum > 0,
+            tip: `Temp ${tLabels[r]} · SoC ${sLabels[c]}: ${Math.round(avgV * 100)}% acceptance (${cntSum > 0 ? 'Measured' : 'Physics prior'})`,
+          });
         }
       }
-      const lbls = [
-        `<text x="58" y="198" fill="rgba(255,255,255,0.62)" font-size="9.5" font-weight="600">Temp: ${escHtml(tLabels[0])} → ${escHtml(tLabels[4])}</text>`,
-        `<text x="362" y="198" text-anchor="end" fill="rgba(255,255,255,0.62)" font-size="9.5" font-weight="600">SoC: ${escHtml(sLabels[0])} → ${escHtml(sLabels[4])}</text>`,
-      ];
-      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:220px;display:block;">${quads.join('')}${lbls.join('')}</svg>`;
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      const quadsSvg = quads.map((q) => {
+        const poly = q.pts.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+        const fill = colorFor(q.avgV);
+        const stroke = q.isObs ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.34)';
+        const dash = q.isObs ? '' : ' stroke-dasharray="2.5 2"';
+        return `<polygon points="${poly}" fill="${fill}" fill-opacity="${q.isObs ? '0.88' : '0.52'}" stroke="${stroke}" stroke-width="${q.isObs ? '1.15' : '0.78'}"${dash}><title>${escHtml(q.tip)}</title></polygon>`;
+      }).join('');
+
+      const svgInner = `
+        <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+        <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
+        ${quadsSvg}
+        <text x="${topLblPt.px.toFixed(1)}" y="${topLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">100% Rate</text>
+        <text x="${socLblPt.px.toFixed(1)}" y="${socLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">SoC (${escHtml(sLabels[0])} → ${escHtml(sLabels[4])})</text>
+        <text x="${tempLblPt.px.toFixed(1)}" y="${tempLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.68)" font-size="9.5" text-anchor="middle">Temp (${escHtml(tLabels[0])} → ${escHtml(tLabels[4])})</text>
+      `;
+      if (innerOnly) return svgInner;
+
+      return `
+        <div class="ev-surf-wrap" data-ev-surf-drag>
+          <svg viewBox="0 0 ${W} ${H}" class="ev-surf-svg" aria-label="3D EV Acceptance Surface">
+            ${svgInner}
+          </svg>
+          <div class="ev-surf-caption">
+            <span>Drag to orbit · ${Number(learn.measured_cells || 0)}/${Number(learn.total_cells || 25)} cells measured (Solid = Measured · Dashed = Prior)</span>
+            <span>${escHtml(learn.vehicle_name || 'EV')}</span>
+          </div>
+        </div>
+      `;
     }
 
     async _sendEvPlanUpdate(vehicleId, patch) {
@@ -1336,7 +1421,7 @@ export function registerEvCard(shared) {
           return `
             ${(() => {
               const learnOpen = Boolean(this._evAcc && this._evAcc.learning);
-              const learnVeh = vehicles.find((v) => v.id === attrs.detected_vehicle_id) || vehicles[0] || null;
+              const learnVeh = this._getSelectedLearnVehicle(attrs);
               const learn = learnVeh && learnVeh.learning ? learnVeh.learning : null;
               const cal = (attrs.ev_calibration && typeof attrs.ev_calibration === 'object') ? attrs.ev_calibration : { state: 'idle' };
               const calRunning = ['armed', 'warmup', 'step_high', 'step_mid', 'step_low'].includes(String(cal.state || 'idle'));
@@ -1344,6 +1429,9 @@ export function registerEvCard(shared) {
               const learnSummary = learn
                 ? `${Number(learn.usable_kwh).toFixed(1)} kWh · Eff ${Number(learn.ref_eff_pct).toFixed(0)}% · Awake ${Number(learn.p_awake_kw).toFixed(2)} kW (${learn.sessions_learned} sess)`
                 : 'Map an EV to learn efficiency';
+              const vehTabsHtml = vehicles.length > 1
+                ? `<div class="ev-day-chips" style="margin-bottom:8px;">${vehicles.map((vv) => `<button type="button" class="ev-day-chip ${String(vv.id) === String(learnVeh.id) ? 'active' : ''}" data-ev-learn-veh="${escHtml(vv.id)}">${escHtml(vv.name)}${vv.usable_kwh ? ` (${Number(vv.usable_kwh).toFixed(0)} kWh)` : ''}</button>`).join('')}</div>`
+                : '';
               return learn ? `
                 <div class="ev-acc ${learnOpen ? 'open' : ''}">
                   <button type="button" class="ev-acc-head" data-ev-acc="learning" aria-expanded="${learnOpen ? 'true' : 'false'}">
@@ -1355,11 +1443,13 @@ export function registerEvCard(shared) {
                   </button>
                   ${learnOpen ? `
                     <div class="ev-acc-body">
+                      ${vehTabsHtml}
                       <div class="ev-plan-row" style="margin-bottom:8px;">
                         <span class="ctrl-sub">5×5 Temp × SoC Acceptance (${learn.measured_cells}/${learn.total_cells} measured · dashed = prior)</span>
                         <div style="display:flex;gap:4px;">
                           <button type="button" class="ev-day-chip ${view3d ? 'active' : ''}" data-ev-learn-view="3d">3D Surface</button>
                           <button type="button" class="ev-day-chip ${!view3d ? 'active' : ''}" data-ev-learn-view="2d">2D Grid</button>
+                          ${view3d ? '<button type="button" class="ev-day-chip" data-ev-surf-reset title="Reset 3D camera angle">↺</button>' : ''}
                         </div>
                       </div>
                       ${this._renderEv5x5SurfaceSvg(learn, view3d)}
@@ -1734,6 +1824,10 @@ export function registerEvCard(shared) {
         .ev-day-chip.warn { background:rgba(255,179,0,0.18); color:#ffd54f; border-color:rgba(255,179,0,0.50); }
         .ev-plan-confirm { font-size:11px; color:rgba(255,255,255,0.62); margin-top:5px; }
         .ev-eff-pills { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+        .ev-surf-wrap { position:relative; border-radius:10px; background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.08); padding:6px 8px 8px 8px; cursor:grab; touch-action:none; user-select:none; }
+        .ev-surf-wrap:active { cursor:grabbing; }
+        .ev-surf-svg { width:100%; max-height:260px; display:block; overflow:visible; }
+        .ev-surf-caption { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px; font-size:10.5px; color:rgba(255,255,255,0.58); }
         .ev-veh-card {
           background: var(--giq-surf-1);
           border: 1px solid var(--giq-surf-2);
@@ -2126,12 +2220,60 @@ export function registerEvCard(shared) {
           this._sendEvPlanUpdate(inp.dataset.evPlanAddKwh, { add_kwh: Number(inp.value) });
         });
       });
+      bodyEl.querySelectorAll('[data-ev-learn-veh]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._evLearnVehId = btn.dataset.evLearnVeh || null;
+          this._lastWatchedSig = '';
+          this._render(true);
+        });
+      });
       bodyEl.querySelectorAll('[data-ev-learn-view]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._evLearnView3d = btn.dataset.evLearnView === '3d';
           this._lastWatchedSig = '';
           this._render(true);
         });
+      });
+      bodyEl.querySelectorAll('[data-ev-surf-reset]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._evLearnYaw = -0.68;
+          this._evLearnPitch = 0.56;
+          this._lastWatchedSig = '';
+          this._render(true);
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-surf-drag]').forEach((el) => {
+        let dragging = false; let lastX = 0; let lastY = 0; let rafPending = false;
+        const redrawEvSurf = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.ev-surf-svg');
+          if (!svgEl) return;
+          const stNow = this._st('ev_status_sensor');
+          const attrsNow = (stNow && stNow.attributes) || {};
+          const vehNow = this._getSelectedLearnVehicle(attrsNow);
+          if (!vehNow || !vehNow.learning) return;
+          svgEl.innerHTML = this._renderEv5x5SurfaceSvg(vehNow.learning, true, true);
+        };
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true; this._isPointerDown = true; lastX = e.clientX; lastY = e.clientY;
+          e.preventDefault();
+          if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX; const dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          this._evLearnYaw = (Number.isFinite(this._evLearnYaw) ? this._evLearnYaw : -0.68) + dx * 0.012;
+          this._evLearnPitch = Math.max(0.15, Math.min(1.25, (Number.isFinite(this._evLearnPitch) ? this._evLearnPitch : 0.56) + dy * 0.01));
+          if (!rafPending) { rafPending = true; requestAnimationFrame(redrawEvSurf); }
+        });
+        const stopDrag = (e) => {
+          if (!dragging) return;
+          dragging = false; this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) { try { el.releasePointerCapture(e.pointerId); } catch (_) {} }
+        };
+        el.addEventListener('pointerup', stopDrag);
+        el.addEventListener('pointercancel', stopDrag);
       });
       bodyEl.querySelectorAll('[data-ev-cal-act]').forEach((btn) => {
         btn.addEventListener('click', () => {

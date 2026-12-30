@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.78"
+    assert manifest["version"] == VERSION == "0.8.0-beta.79"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.78"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.79"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.78"
+    assert report.bundle_version == "0.8.0-beta.79"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.78"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.79"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.78"
+    assert wrapped_report.bundle_version == "0.8.0-beta.79"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.78"
+    assert sample_report.bundle_version == "0.8.0-beta.79"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-339%20passing" in rm_txt
+    assert "pytest-342%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-339%20passing" in rm_txt
+    assert "pytest-342%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-339%20passing" in rm_txt
+    assert "pytest-342%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-339%20passing" in rm_txt
+    assert "pytest-342%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-339%20passing" in rm_txt
+    assert "pytest-342%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20410,6 +20410,85 @@ def test_beta78_frontend_ev_planner_3d_map_services_and_badge_match() -> None:
     en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
     assert "ev1_profile" in en["config"]["step"]["ev"]["data"]
     assert "ev1_capacity_kwh" in en["options"]["step"]["ev"]["data"]
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.79: BINARY SENSOR PRUNE FIX, EV PROFILE CAPACITY AUTO-SYNC & 3D ORBIT EV MAP
+# =============================================================================
+
+
+def test_beta79_prune_stale_entities_preserves_ev_binary_sensor_when_enabled_and_prunes_when_disabled(
+    fake_hass: Any,
+) -> None:
+    """_prune_stale_entities MUST keep binary_sensor.*_ev_planned_charge_slot_active when EV is enabled, and prune when disabled."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq import _prune_stale_entities
+    from custom_components.gridiq.binary_sensor import active_binary_sensor_descriptions
+    from custom_components.gridiq.const import DOMAIN
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    entry = coord.entry
+    eid = "binary_sensor.gridiq_ev_planned_charge_slot_active"
+    uid = f"{entry.entry_id}_ev_planned_charge_slot_active"
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    reg.entities[eid] = er.RegistryEntry(
+        entity_id=eid,
+        platform=DOMAIN,
+        unique_id=uid,
+        config_entry_id=entry.entry_id,
+    )
+
+    assert coord.ev_enabled is True
+    assert len(active_binary_sensor_descriptions(coord)) == 1
+    pruned_on = _prune_stale_entities(fake_hass, entry, coord)
+    assert eid not in pruned_on
+    assert eid in reg.entities
+
+    # Disabling EV module in the config entry cleanly prunes the binary sensor
+    entry.data[CONF_ENABLE_EV] = False
+    assert coord.ev_enabled is False
+    assert len(active_binary_sensor_descriptions(coord)) == 0
+    pruned_off = _prune_stale_entities(fake_hass, entry, coord)
+    assert eid in pruned_off
+    assert eid not in reg.entities
+
+
+def test_beta79_config_flow_ev_profile_change_syncs_usable_capacity() -> None:
+    """Verify config_flow auto-syncs EV usable kWh when switching EV database profile."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cf_txt = (root_dir / "custom_components" / "gridiq" / "config_flow.py").read_text(encoding="utf-8")
+    assert "CONF_EV1_PROFILE, CONF_EV1_CAPACITY_KWH" in cf_txt
+    assert "get_ev_profile(new_prof).usable_kwh" in cf_txt
+
+
+def test_beta79_ev_card_drag_to_orbit_3d_map_vehicle_switcher_and_badge_match() -> None:
+    """Verify EV card has drag-to-orbit 3D surface, reset camera button, multi-vehicle switcher, and matching README badge."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "data-ev-surf-drag" in ev_js
+    assert "data-ev-surf-reset" in ev_js
+    assert "data-ev-learn-veh" in ev_js
+    assert "_getSelectedLearnVehicle" in ev_js
+    assert "this._evLearnYaw" in ev_js and "this._evLearnPitch" in ev_js
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
