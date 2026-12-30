@@ -1,7 +1,7 @@
 /**
  * GridIQ Standalone Thermal & Heat Pump Card (custom:gridiq-thermal-card)
- * Tabs: Overview | Prediction | Controls | Learning
- * Includes Thermal-scoped Adapter Conflict banner and 24-hour Adapter Health Log.
+ * Tabs: Live | Prediction | Settings | Learning
+ * Includes Thermal-scoped Adapter Conflict banner and 24h / 90d Adapter Health Log.
  */
 
 export function registerThermalCard(shared) {

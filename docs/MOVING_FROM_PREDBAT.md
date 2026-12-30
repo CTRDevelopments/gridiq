@@ -1,13 +1,13 @@
 # Moving from Predbat to GridIQ
 
-> **Last updated for:** GridIQ `v0.8.0-beta.87`  
+> **Last updated for:** GridIQ `v0.8.0-beta.88`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.
 
 ---
 
-## 1. Where GridIQ Goes Further
+## 1. Where GridIQ Goes Further (In Plain English)
 
 Both tools aim to cut your electricity bill, but they are built on very different design philosophies. Here is where we believe GridIQ offers a meaningfully better day-to-day experience:
 
@@ -21,10 +21,18 @@ Both tools aim to cut your electricity bill, but they are built on very differen
   * Your EV's **2-parameter efficiency model** (`K_pack` + `P_awake`) and **5×5 Outdoor Temp × Vehicle SoC** charging surface.
 * **True Whole-Home Hardware Control & Protection:** Beyond battery arbitrage and load forecasting, GridIQ actively coordinates your whole electrical panel in one place:
   * **Direct Heat Pump Control & Thermal Modeling:** Weather-curve tuning, DHW scheduling, solar diverter coordination, home thermal mass (`HTC` / `Tau`), and a real-world **3D Space COP Map**.
-  * **4-Tier Main Fuse PhaseAssist:** Brand-agnostic soft peak-shaving across battery charge rate, sheddable Smart Loads, EV wallbox amps, and battery discharge assist to protect your main cut-out fuse or EU capacity tariff ceiling.
+  * **4-Tier Main Fuse PhaseAssist:** Universal soft peak-shaving across battery charge rate, sheddable Smart Loads, EV wallbox amps, and battery discharge assist to protect your main cut-out fuse or EU capacity tariff ceiling.
   * **Sub-Second Grid Outage Protection & 90-Day Backup Ledger:** Auto-discovers your gateway/inverter grid status or grid-side voltage sensor, immediately holds clean `SELF_USE`, pauses EV charging during a blackout, flashes a Live alert banner, and logs exact duration, backed-up kWh, and SoC drop for 90 days.
   * **Per-String Solar (MPPT) Comparison:** Auto-discovers up to 8 MPPT strings (Victron MPPT RS, Sigenergy, SolaX, FoxESS, GoodWe, etc.) to contrast East/South/West performance in `Total (kW)`, `Per Panel (W/p)`, or `% Rated`.
   * **Off-Grid Solar + Generator Mode:** Purpose-built generator scheduling, quiet-hours guardrails, bulk SoC cutoff, and maintenance tracking for off-grid homes, narrowboats, and campervans.
+![GridIQ Energy Learning Tab — Battery, Load & 3D Sky Map](images/energy-learning-tab.png)
+
+![Per-String Solar (MPPT) Comparison](images/solar-pv-strings.png)
+
+![EV 3D Efficiency Learning Surface](images/ev-learning-3d.png)
+
+![Grid Outages 90-Day Backup Record & Adapter Health Log](images/grid-outage-log.png)
+
 * **Built-In Hardware Safety Guardrails:** Starts in read-only **Shadow Mode**, includes a guided **2-Minute Hardware Commissioning Scorecard** to verify every inverter command before going live, watches continuously for external apps fighting your inverter (**Adapter Health & 90-Day Log**), requires two-step confirmation on risky overrides, and auto-expires **Timed Plan Overrides** (`Storm Prep`, `Guests`, `Holiday`, `Hold`, `Timed Boost`) so nothing gets left stuck on.
 
 ---
@@ -60,7 +68,7 @@ GridIQ is safe to install and run while Predbat stays in full control of your in
 | **`charge_low_power` / gentle charging** | **Off-Peak Charge Mode (`Gentle` / `Just-In-Time` / `Full Rate`)** | Spreads overnight charging gently or starts just-in-time while preserving Weekly 100% LFP Cell Balance windows. |
 | **`calculate_export_on_import` / `inverter_limit`** | **Max Charge Rate**, **Max Export Rate**, & **DC-Coupled Solar Clipping** | Models DNO G98/G99 export caps, DC-coupled clipping headroom, and negative-export PV curtailment directly inside the DP. |
 | **Manual hourly PV shading / scaling** | **3D Sky Obstruction Map** (Altitude × Azimuth) + **24h Local Damping** | Learns seasonal obstructions by real sun position, with optional write-back to Solcast. |
-| **`car_charging_energy` / `car_charging_planned`** | **Joint 48h EV Planner** (EV Card → Fleet & Controls) | Curated local EV database, 2-parameter efficiency learner (`K_pack` + `P_awake`), 5×5 Temp × SoC surface, Daily/one-shot Ready-By targets, and `Strict` vs. `Must Reach Target` price caps. |
+| **`car_charging_energy` / `car_charging_planned`** | **Joint 48h EV Planner** (EV Card → Fleet & Controls) | Curated local EV database, 2-parameter efficiency learner (`K_pack` + `P_awake`), 5×5 Temp × SoC surface, Daily or single-date Ready-By targets, and `Strict` vs. `Must Reach Target` price caps. |
 | **`binary_sensor.predbat_car_charging_slot`** | **`binary_sensor.<entry>_ev_planned_charge_slot_active`** | Drop-in binary sensor for external EV wallbox automations (plus native wallbox control for Victron EVCS, Anker SOLIX V1, Tesla Wall Connector, Sync Energy, Ohme, Zappi, Wallbox, Easee, and OCPP). |
 | **Electric heating load forecast (`Predheat`)** | **Coupled Heat Pump & Thermal Card** | Goes beyond forecasting load to actively optimize weather curves, DHW timing, solar diverters, and 3D Space COP learning. |
 | **Flexible appliance window scheduling** | **PhaseAssist Smart Loads** (Sheddable & Surplus Dump) | Sheds overload switches before throttling EV charging and opportunistically dumps free/negative/clipped surplus below stored-energy replacement cost. |

@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.87"
+    assert manifest["version"] == VERSION == "0.8.0-beta.88"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.87"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.88"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.87"
+    assert report.bundle_version == "0.8.0-beta.88"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.87"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.88"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.87"
+    assert wrapped_report.bundle_version == "0.8.0-beta.88"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.87"
+    assert sample_report.bundle_version == "0.8.0-beta.88"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16426,7 +16426,7 @@ def test_beta56_thermal_card_redesign_clean_fan_extended_telemetry_and_ws_mappin
         'id="tvisHubGrad"',
         'class="tvis-fan-grille"',
         ">Prediction</button>",
-        ">Controls</button>",
+        ">Settings</button>",
         ">Learning</button>",
         "HYDRAULICS &amp; UNIT HEALTH",
         "tcal-hero-card",
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-373%20passing" in rm_txt
+    assert "pytest-374%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-373%20passing" in rm_txt
+    assert "pytest-374%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-373%20passing" in rm_txt
+    assert "pytest-374%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-373%20passing" in rm_txt
+    assert "pytest-374%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-373%20passing" in rm_txt
+    assert "pytest-374%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21368,5 +21368,54 @@ def test_beta87_energy_savings_deeplink_and_thermal_tab_alignment() -> None:
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.88: FINAL DOCS SWEEP, NEW FLAGSHIP SCREENSHOTS & THERMAL TAB CI FIX
+# =============================================================================
+
+
+def test_beta88_final_docs_sweep_new_screenshots_and_jargon_free_predbat_guide() -> None:
+    """Verify all 4 new flagship screenshots are linked in README & Predbat guide, jargon stays clean, and badge matches."""
+    import re
+
+    root_dir = Path(__file__).resolve().parents[1]
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+
+    for img in (
+        "solar-pv-strings.png",
+        "energy-learning-tab.png",
+        "ev-learning-3d.png",
+        "grid-outage-log.png",
+    ):
+        assert f"docs/images/{img}" in rm_txt, f"README.md missing docs/images/{img}"
+        assert f"images/{img}" in mv_txt, f"docs/MOVING_FROM_PREDBAT.md missing images/{img}"
+
+    # Verify updated tab terminology in README
+    assert "**Settings → Dispatch & Strategy Controls**" in rm_txt
+    assert "**Learning → Household Load Learning**" in rm_txt
+    assert "**Settings → System Actions & Adapter Health**" in rm_txt
+    assert "**Live**, **Prediction** (24h/48h), **Settings**, and **Learning**" in rm_txt
+
+    # Ensure docs/MOVING_FROM_PREDBAT.md stays free of banned developer jargon
+    for pat in (r"\bbrand-agnostic\b", r"\bone-shot\b", r"\bsentinel\b", r"\bdebounc(?:e|ed|es|ing)\b"):
+        assert not re.search(pat, mv_txt, re.I), f"Banned jargon {pat} found in docs/MOVING_FROM_PREDBAT.md"
+
+    # Full docs/images parity & README test badge match
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_txt
     assert f"**{actual_tests} `pytest` tests**" in rm_txt
