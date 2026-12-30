@@ -74,12 +74,19 @@ _OUTAGE_STATES = frozenset(
         "blackout",
         "no_grid",
         "no grid",
+        "normal(off-grid)",
+        "normal (off-grid)",
+        "eps mode",
+        "open",
     }
 )
 
 _ONLINE_STATES = frozenset(
     {
         "on_grid",
+        "normal(on-grid)",
+        "normal (on-grid)",
+        "closed",
         "on-grid",
         "on grid",
         "connected",
@@ -445,9 +452,9 @@ _ADAPTER_OUTAGE_PLATFORMS: dict[str, tuple[str, ...]] = {
     "givenergy": ("givenergy_local", "mqtt"),
     "foxess": ("foxess_modbus",),
     "solax_modbus": ("solax_modbus",),
-    "solis": ("solax_modbus", "solis_modbus", "solarman"),
-    "growatt": ("solax_modbus", "growatt_server", "solarman"),
-    "sofar": ("solax_modbus", "solarman"),
+    "solis_modbus": ("solax_modbus", "solis_modbus", "solarman"),
+    "growatt_modbus": ("solax_modbus", "growatt_server", "solarman"),
+    "sofar_modbus": ("solax_modbus", "solarman"),
     "sunsynk": ("sunsynk", "solarman", "esphome", "mqtt", "modbus"),
     "deye": ("sunsynk", "solarman", "esphome", "mqtt", "modbus"),
     "luxpower": ("luxpower", "luxpower_modbus", "luxpower_sna", "eg4_web_monitor", "solarman"),
@@ -462,6 +469,8 @@ _OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (
     "grid_status",
     "on_grid_status",
     "grid_connected",
+    "grid_relay_status",
+    "grid_relay",
     "grid_state",
     "eps_mode",
     "eps_status",
@@ -472,6 +481,13 @@ _OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (
     "grid_failure",
     "grid_fault",
     "grid_alarm",
+)
+
+_BINARY_OUTAGE_EXTRA_INCLUDE: tuple[str, ...] = (
+    "grid_power",
+    "grid_available",
+    "grid_ok",
+    "mains_power",
 )
 
 _OUTAGE_STATUS_EXCLUDE: tuple[str, ...] = (
@@ -509,6 +525,11 @@ _GRID_VOLTAGE_INCLUDE: tuple[str, ...] = (
     "grid_l1_voltage",
     "grid_voltage_l1",
     "grid_voltage",
+    "on_grid_voltage",
+    "vgrid",
+    "r_volt",
+    "rvolt",
+    "ac_voltage_an",
     "ac_input_voltage_l1",
     "ac_in_voltage_l1",
     "ac_input_l1_voltage",
@@ -612,26 +633,42 @@ def discover_grid_outage_sensor(
         return None
 
     def _find_status() -> str | None:
-        # Prefer binary_sensor alarms first, then text grid_status sensors
-        for dom in ("binary_sensor", "sensor"):
-            hit = match_best_entity(
-                candidates,
-                domain=dom,
-                include_any=_OUTAGE_STATUS_INCLUDE,
-                prefer=(
-                    "plant_grid_status",
-                    "grid_lost",
-                    "grid_status",
-                    "on_grid_status",
-                    "grid_connected",
-                    "eps_mode",
-                    "eps_status",
-                ),
-                exclude=_OUTAGE_STATUS_EXCLUDE,
-            )
-            if hit:
-                return hit
-        return None
+        # Prefer binary_sensor alarms/indicators first (allowing SolarEdge binary_sensor.*_grid_power),
+        # then text grid_status / relay sensors (excluding numeric power sensors).
+        bin_exclude = tuple(tok for tok in _OUTAGE_STATUS_EXCLUDE if tok != "power")
+        hit_bin = match_best_entity(
+            candidates,
+            domain="binary_sensor",
+            include_any=(*_OUTAGE_STATUS_INCLUDE, *_BINARY_OUTAGE_EXTRA_INCLUDE),
+            prefer=(
+                "grid_lost",
+                "grid_status",
+                "grid_connected",
+                "grid_power",
+                "grid_relay_status",
+                "eps_mode",
+                "eps_status",
+            ),
+            exclude=bin_exclude,
+        )
+        if hit_bin:
+            return hit_bin
+        return match_best_entity(
+            candidates,
+            domain="sensor",
+            include_any=_OUTAGE_STATUS_INCLUDE,
+            prefer=(
+                "plant_grid_status",
+                "grid_lost",
+                "grid_status",
+                "on_grid_status",
+                "grid_connected",
+                "grid_relay_status",
+                "eps_mode",
+                "eps_status",
+            ),
+            exclude=_OUTAGE_STATUS_EXCLUDE,
+        )
 
     def _find_grid_voltage() -> str | None:
         # Only match genuine voltage sensors (unit V or device_class voltage) on the grid/AC-in side
@@ -654,6 +691,11 @@ def discover_grid_outage_sensor(
                 "grid_voltage",
                 "grid_l1_voltage",
                 "grid_voltage_l1",
+                "on_grid_voltage",
+                "vgrid",
+                "r_volt",
+                "rvolt",
+                "ac_voltage_an",
                 "ac_input_voltage_l1",
                 "ac_in_voltage_l1",
                 "ac_input_voltage",

@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.82"
+    assert manifest["version"] == VERSION == "0.8.0-beta.83"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.82"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.83"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.82"
+    assert report.bundle_version == "0.8.0-beta.83"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.82"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.83"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.82"
+    assert wrapped_report.bundle_version == "0.8.0-beta.83"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.82"
+    assert sample_report.bundle_version == "0.8.0-beta.83"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-356%20passing" in rm_txt
+    assert "pytest-360%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-356%20passing" in rm_txt
+    assert "pytest-360%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-356%20passing" in rm_txt
+    assert "pytest-360%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-356%20passing" in rm_txt
+    assert "pytest-360%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-356%20passing" in rm_txt
+    assert "pytest-360%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20966,6 +20966,94 @@ def test_beta82_discover_inverter_entities_populates_grid_outage_sensor_and_badg
     cf_txt = (root_dir / "custom_components" / "gridiq" / "config_flow.py").read_text(encoding="utf-8")
     assert "discover_grid_outage_sensor" in cf_txt
 
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.83: FULL INVERTER FLEET OUTAGE SENSOR AUTO-DISCOVERY COVERAGE
+# =============================================================================
+
+
+def test_beta83_all_non_generic_inverter_backends_registered_in_outage_platform_map() -> None:
+    """Every non-generic INVERTER_BACKEND_* ID in registry.py has an exact matching key in _ADAPTER_OUTAGE_PLATFORMS."""
+    from custom_components.gridiq.adapters.registry import list_inverter_adapters
+    from custom_components.gridiq.const import INVERTER_BACKEND_GENERIC
+    from custom_components.gridiq.engines.grid_outage import _ADAPTER_OUTAGE_PLATFORMS
+
+    for adapter in list_inverter_adapters():
+        if adapter.adapter_id == INVERTER_BACKEND_GENERIC:
+            continue
+        assert adapter.adapter_id in _ADAPTER_OUTAGE_PLATFORMS, (
+            f"Missing outage discovery platform map entry for {adapter.adapter_id}"
+        )
+
+
+def test_beta83_foxess_solaredge_goodwe_and_sunsynk_outage_sensor_discovery(fake_hass: Any) -> None:
+    """Brand-specific FoxESS (r_volt), SolarEdge (binary grid_power / ac_voltage_an), GoodWe (on_grid_voltage/vgrid, never on_grid_mode), and Sunsynk (grid_relay_status) discover cleanly."""
+    from custom_components.gridiq.engines.grid_outage import (
+        classify_grid_outage_state,
+        discover_grid_outage_sensor,
+    )
+
+    # 1. FoxESS r_volt (ignoring eps_rvolt backup output!)
+    fake_hass.states.set("sensor.foxess_eps_rvolt", "230.0", {"device_class": "voltage", "unit_of_measurement": "V"})
+    fake_hass.states.set("sensor.foxess_r_volt", "241.2", {"device_class": "voltage", "unit_of_measurement": "V"})
+    assert discover_grid_outage_sensor(fake_hass, "foxess") == "sensor.foxess_r_volt"
+
+    # 2. SolarEdge binary_sensor grid_power (must NOT be blocked by sensor 'power' exclusion)
+    fake_hass2 = type(fake_hass)()
+    fake_hass2.states.set("sensor.solaredge_grid_power", "1250", {"device_class": "power", "unit_of_measurement": "W"})
+    fake_hass2.states.set("binary_sensor.solaredge_grid_power", "on", {"friendly_name": "SolarEdge Grid Power"})
+    assert discover_grid_outage_sensor(fake_hass2, "solaredge") == "binary_sensor.solaredge_grid_power"
+    assert classify_grid_outage_state("binary_sensor.solaredge_grid_power", "on")[0] is False
+    assert classify_grid_outage_state("binary_sensor.solaredge_grid_power", "off")[0] is True
+
+    # 3. SolarEdge AC_Voltage_AN fallback when no binary_sensor exists
+    fake_hass3 = type(fake_hass)()
+    fake_hass3.states.set("sensor.solaredge_ac_voltage_an", "238.4", {"device_class": "voltage", "unit_of_measurement": "V"})
+    assert discover_grid_outage_sensor(fake_hass3, "solaredge") == "sensor.solaredge_ac_voltage_an"
+
+    # 4. GoodWe skips Importing/Exporting on_grid_mode and picks on_grid_voltage / vgrid
+    fake_hass4 = type(fake_hass)()
+    fake_hass4.states.set("sensor.goodwe_on_grid_mode", "Importing")
+    fake_hass4.states.set("sensor.goodwe_on_grid_voltage", "236.5", {"device_class": "voltage", "unit_of_measurement": "V"})
+    assert discover_grid_outage_sensor(fake_hass4, "goodwe") == "sensor.goodwe_on_grid_voltage"
+
+    # 5. Sunsynk / Deye grid_relay_status (Open = Outage, Closed = Online)
+    fake_hass5 = type(fake_hass)()
+    fake_hass5.states.set("sensor.sunsynk_grid_relay_status", "Closed")
+    assert discover_grid_outage_sensor(fake_hass5, "sunsynk") == "sensor.sunsynk_grid_relay_status"
+    assert classify_grid_outage_state("sensor.sunsynk_grid_relay_status", "Closed")[0] is False
+    assert classify_grid_outage_state("sensor.sunsynk_grid_relay_status", "Open")[0] is True
+
+
+def test_beta83_goodwe_work_mode_and_solax_eps_state_classification() -> None:
+    """GoodWe Normal(Off-Grid)/Normal(On-Grid) and SolaX EPS Mode classify cleanly."""
+    from custom_components.gridiq.engines.grid_outage import classify_grid_outage_state
+
+    assert classify_grid_outage_state("sensor.goodwe_energy_mode_label", "Normal(Off-Grid)")[0] is True
+    assert classify_grid_outage_state("sensor.goodwe_energy_mode_label", "Normal(On-Grid)")[0] is False
+    assert classify_grid_outage_state("sensor.solax_run_mode", "EPS Mode")[0] is True
+
+
+def test_beta83_readme_badge_and_images_match() -> None:
+    """Verify README test count badge matches actual pytest count and all docs images are linked."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
     refs = set()
