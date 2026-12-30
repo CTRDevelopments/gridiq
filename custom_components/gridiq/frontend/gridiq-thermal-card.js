@@ -2005,7 +2005,7 @@ export function registerThermalCard(shared) {
       if (!grid.length || !grid[0] || !grid[0].length) return '';
 
       const W = 580;
-      const H = 270;
+      const H = 305;
       const yaw = (this._copYaw || -36) * Math.PI / 180;
       const pitch = (this._copPitch || 28) * Math.PI / 180;
       const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
@@ -2018,15 +2018,15 @@ export function registerThermalCard(shared) {
       const nR = oats.length;
       const nC = flows.length;
       const project = (r, c, zVal) => {
-        const nx = (c / Math.max(1, nC - 1) - 0.5) * 2.15;
-        const ny = (r / Math.max(1, nR - 1) - 0.5) * 1.65;
-        const nz = ((zVal - minV) / (maxV - minV) - 0.35) * 1.15;
+        const nx = (c / Math.max(1, nC - 1) - 0.5) * 2.05;
+        const ny = (r / Math.max(1, nR - 1) - 0.5) * 1.55;
+        const nz = ((zVal - minV) / (maxV - minV) - 0.35) * 1.08;
         const x1 = nx * cosY - ny * sinY;
         const y1 = nx * sinY + ny * cosY;
         const y2 = y1 * cosP - nz * sinP;
         const z2 = y1 * sinP + nz * cosP;
-        const sc = 152 / (3.4 + z2 * 0.45);
-        return { x: W * 0.52 + x1 * sc * 3.1, y: H * 0.57 + y2 * sc * 2.65, depth: z2 };
+        const sc = 146 / (3.4 + z2 * 0.45);
+        return { x: W * 0.52 + x1 * sc * 3.0, y: H * 0.49 + y2 * sc * 2.45, depth: z2 };
       };
 
       const quads = [];
@@ -2055,22 +2055,28 @@ export function registerThermalCard(shared) {
       }
 
       const labels = [];
+      // Color-coded Flow Temp axis (amber) & Outdoor Temp axis (cyan) with explicit titles
       for (let c = 0; c < nC; c += 2) {
-        const p = project(nR - 1, c, minV - 0.15);
-        labels.push(`<text x="${p.x.toFixed(1)}" y="${(p.y + 13).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="middle">${flows[c]}°C</text>`);
+        const p = project(nR - 1, c, minV - 0.18);
+        labels.push(`<text x="${(p.x + 4).toFixed(1)}" y="${(p.y + 13).toFixed(1)}" fill="#fcd34d" font-size="9.5" font-weight="600" text-anchor="middle">${flows[c]}°C</text>`);
       }
+      const flowMid = project(nR - 1 + 0.65, (nC - 1) * 0.55, minV - 0.22);
+      labels.push(`<text x="${Math.min(W - 64, Math.max(84, flowMid.x + 12)).toFixed(1)}" y="${Math.min(H - 26, flowMid.y + 16).toFixed(1)}" fill="#fbbf24" font-size="10.5" font-weight="700" text-anchor="middle">Flow Temp (°C) →</text>`);
+
       for (let r = 0; r < nR; r += 2) {
-        const p = project(r, 0, minV - 0.15);
-        labels.push(`<text x="${(p.x - 16).toFixed(1)}" y="${(p.y + 3).toFixed(1)}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">${oats[r]}°C</text>`);
+        const p = project(r, 0, minV - 0.18);
+        labels.push(`<text x="${(p.x - 12).toFixed(1)}" y="${(p.y + 4).toFixed(1)}" fill="#7dd3fc" font-size="9.5" font-weight="600" text-anchor="end">${oats[r]}°C</text>`);
       }
+      const oatMid = project((nR - 1) * 0.52, -0.78, minV - 0.22);
+      labels.push(`<text x="${Math.min(W - 84, Math.max(72, oatMid.x - 14)).toFixed(1)}" y="${Math.min(H - 26, oatMid.y + 14).toFixed(1)}" fill="#38bdf8" font-size="10.5" font-weight="700" text-anchor="middle">← Outdoor Temp (°C)</text>`);
 
       const inner = `
         <rect x="0" y="0" width="${W}" height="${H}" rx="10" fill="rgba(15,23,42,0.28)"/>
         ${quads.map((q) => q.svg).join('')}
         ${dsWire}
         ${labels.join('')}
-        <text x="12" y="18" fill="var(--giq-text-mid)" font-size="10" font-weight="700">Drag to rotate · Outdoor Temp (°C) × Flow Temp (°C) → Effective COP (${minV.toFixed(1)}–${maxV.toFixed(1)})</text>
-        <text x="${W - 12}" y="${H - 10}" fill="var(--giq-text-lo)" font-size="9.5" text-anchor="end">Dashed line = EN 14511 datasheet · Brighter cells = live measured</text>
+        <text x="12" y="18" fill="var(--giq-text-mid)" font-size="10" font-weight="700">Drag to rotate · <tspan fill="#38bdf8">Outdoor Temp (°C)</tspan> × <tspan fill="#fbbf24">Flow Temp (°C)</tspan> → Effective COP (${minV.toFixed(1)}–${maxV.toFixed(1)})</text>
+        <text x="${W - 12}" y="${H - 8}" fill="var(--giq-text-lo)" font-size="9" text-anchor="end">Dashed line = EN 14511 datasheet · Brighter cells = live measured</text>
       `;
       if (innerOnly) return inner;
       return `<svg class="tcal-cop-svg" data-cop-3d-svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;cursor:grab;user-select:none;touch-action:none;">${inner}</svg>`;

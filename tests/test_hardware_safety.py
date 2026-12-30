@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.84"
+    assert manifest["version"] == VERSION == "0.8.0-beta.85"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.84"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.85"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.84"
+    assert report.bundle_version == "0.8.0-beta.85"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.84"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.85"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.84"
+    assert wrapped_report.bundle_version == "0.8.0-beta.85"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.84"
+    assert sample_report.bundle_version == "0.8.0-beta.85"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -15793,7 +15793,7 @@ def test_beta52_offgrid_phaseassist_generator_limit_and_config_flow_assets_ui(
     assert "_getOffGridMeta()" in ge_txt
     assert "Generator Short-Cycle Advisory" in ge_txt
     assert "Off-Grid Generator Control &amp; Guardrails" in ge_txt
-    assert "offGridEnabled ? '' : '<button class=\"tab-btn\" data-tab=\"rates\">Rates</button>'" in ge_txt
+    assert "this._getOffGridMeta().enabled ? '' : this._renderRatesTab(true)" in ge_txt
 
 
 # =============================================================================
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-366%20passing" in rm_txt
+    assert "pytest-370%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-366%20passing" in rm_txt
+    assert "pytest-370%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-366%20passing" in rm_txt
+    assert "pytest-370%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-366%20passing" in rm_txt
+    assert "pytest-370%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-366%20passing" in rm_txt
+    assert "pytest-370%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21202,7 +21202,7 @@ def test_beta84_frontend_pv_strings_boxed_chips_solar_card_translations_and_badg
     root_dir = Path(__file__).resolve().parents[1]
     en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
     assert "_renderBoxedPvStringsChipsHtml" in en_js
-    assert "_renderSolarStringsComparisonCard" in en_js
+    assert "_renderSolarStringsComparisonBody" in en_js
     assert "data-pv-str-metric" in en_js
     assert "Per Panel (W/p)" in en_js and "% Rated" in en_js
     assert "r.panels > 0 && r.panelWp > 0" in en_js
@@ -21212,6 +21212,78 @@ def test_beta84_frontend_pv_strings_boxed_chips_solar_card_translations_and_badg
     assert "pv_str_1_panels" in en["options"]["step"]["pv_strings"]["data"]
     assert "pv_str_8_wp" in en["options"]["step"]["pv_strings"]["data"]
 
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.85: PV STRING BAR SCALES, 5-TAB ENERGY LAYOUT (LEARNING/SETTINGS) & COP 3D AXES
+# =============================================================================
+
+
+def test_beta85_pv_string_comparison_absolute_bar_scales_and_ticks() -> None:
+    """PV string bars use sharePct for Total (kW), W/p vs maxPanelWp for Per Panel, and true 0-100% with 25/50/75 ticks for % Rated."""
+    root_dir = Path(__file__).resolve().parents[1]
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "rawPct = r.pctRated;" in en_js
+    assert "rawPct = (r.wPerPanel / Math.max(50, maxPanelWp)) * 100;" in en_js
+    assert "rawPct = r.sharePct;" in en_js
+    assert "left:25%" in en_js and "left:50%" in en_js and "left:75%" in en_js
+    assert "Bar scale: % share of live total PV" in en_js
+
+
+def test_beta85_energy_card_five_tab_reorg_agenda_rates_solar_accordions_and_learning_tab() -> None:
+    """Energy card exposes Live | Agenda | Solar | Learning | Settings, folds Rates into Agenda, and moves 3D Sky Map into Learning."""
+    root_dir = Path(__file__).resolve().parents[1]
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert '<button class="tab-btn" data-tab="live">Live</button>' in en_js
+    assert '<button class="tab-btn" data-tab="agenda">Agenda</button>' in en_js
+    assert '<button class="tab-btn" data-tab="solar">Solar</button>' in en_js
+    assert '<button class="tab-btn" data-tab="learning">Learning</button>' in en_js
+    assert '<button class="tab-btn" data-tab="controls">Settings</button>' in en_js
+    assert 'data-tab="rates"' not in en_js
+
+    lrn_sec = en_js.split("_renderLearningTab() {", 1)[1].split("_ensureShell(", 1)[0]
+    assert "Battery Health &amp; Learning" in lrn_sec
+    assert "Household Load Learning" in lrn_sec
+    assert "Solar Shading &amp; 3D Sky Map" in lrn_sec
+    assert "if (this._isSolcastEnabled())" in lrn_sec
+
+    ctrl_sec = en_js.split("_renderControlsTab() {", 1)[1].split("_renderLearningTab(", 1)[0]
+    assert "wrapAcc('learning'" not in ctrl_sec
+    assert "wrapAcc('load'" not in ctrl_sec
+
+    assert "data-sol-sec=" in en_js
+    assert "Import &amp; Export Rates Curve" in en_js
+
+
+def test_beta85_thermal_card_cop_3d_surface_explicit_outdoor_and_flow_axis_labels() -> None:
+    """Real-World Space COP 3D map explicitly labels Outdoor Temp (°C) and Flow Temp (°C) axes with H=305 non-overlapping framing."""
+    root_dir = Path(__file__).resolve().parents[1]
+    th_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    cop_sec = th_js.split("_buildCopSurface3DSvg(", 1)[1].split("_buildCopHeatmap2D(", 1)[0]
+    assert "const H = 305;" in cop_sec
+    assert "Flow Temp (°C) →" in cop_sec
+    assert "← Outdoor Temp (°C)" in cop_sec
+
+
+def test_beta85_readme_badge_and_docs_images_match() -> None:
+    """Verify README test count badge matches actual pytest count and all docs images remain linked."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
     refs = set()

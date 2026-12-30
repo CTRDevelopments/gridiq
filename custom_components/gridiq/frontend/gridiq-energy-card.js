@@ -126,7 +126,7 @@ export function registerEnergyCard(shared) {
         flexibility: false,
         tariffs: false,
         system: false,
-      };
+      , solar_sky: true };
       this._battLearnOpen = false;
       this._battLearnTab = 'surface'; // 'surface' | 'thermal' | 'capacity' | 'rte'
       this._curveDir = 'charge'; // 'charge' | 'discharge'
@@ -151,7 +151,8 @@ export function registerEnergyCard(shared) {
       this._skySurfPitch = 0.50;
 
       // Rates Accordions, 48h What-If Simulator & Daily Strategy Auto-Optimizer state
-      this._ratesSections = { ledger: false, whatif: false, schedule: false };
+      this._ratesSections = { curve: false, ledger: false, whatif: false, schedule: false };
+      this._solarSections = { strings: true, outlook: true, controls: false };
       this._ledgerData = null;
       this._ledgerFetching = false;
       this._ledgerView = 'chart'; // 'chart' | 'log'
@@ -678,7 +679,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexPendingLeaveId}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
+          extra: `${this._agendaHorizon}|${this._selectedPairingId}|${this._agendaSelectedIdx}|rm:${this._ratesMode}:${this._ratesHorizon}:${this._ratesFilter}|rs:${this._ratesSections.curve ? 1 : 0}${this._ratesSections.ledger ? 1 : 0}${this._ratesSections.whatif ? 1 : 0}${this._ratesSections.schedule ? 1 : 0}|lg:${this._ledgerView}:${this._ledgerPeriod}:${this._ledgerData ? this._ledgerData.total_days_logged : 0}|wi:${this._wiMode}:${this._wiParamTab}:${this._wiRunning ? 1 : 0}:${this._wiConfirmApply ? 1 : 0}:${this._optRunning ? 1 : 0}:${this._optConfirmApply ? 1 : 0}|an:${this._annRunning ? 1 : 0}:${this._annActiveTask}:${this._annView}:${this._ann2dMode}:${this._ann3dMetric}:${this._annPbConfirm ? 1 : 0}:${this._annYaw.toFixed(2)}:${this._annPitch.toFixed(2)}|pa:${this._paceDrawerOpen ? 1 : 0}|fx:${this._flexDrawerOpen}:${this._flexLastFetchMs}:${this._flexPendingLeaveId}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|m:${minuteBucket}|ac:${acSig}|ov:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -712,7 +713,24 @@ export function registerEnergyCard(shared) {
             ...this._getPvStringWatchedIds(),
           ],
           fastRawIds: [],
-          extra: `ac:${acSig}|pvsm:${this._pvStringMetric}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
+          extra: `ac:${acSig}|pvsm:${this._pvStringMetric}|ss:${this._solarSections.strings ? 1 : 0}${this._solarSections.outlook ? 1 : 0}${this._solarSections.controls ? 1 : 0}:${this._solarAdvOpen ? 1 : 0}`,
+        };
+      }
+
+      if (tab === 'learning') {
+        const csL = this._ctrlSections || {};
+        return {
+          structuralKeys: [
+            'dispatcher_sensor', 'battery_capacity', 'round_trip_efficiency',
+            'apply_learned_battery', 'learned_battery_capacity', 'learned_battery_rte',
+            'battery_preheat_enable', 'battery_preheat_target_temp', 'battery_preheat_lead_min',
+            'smart_load_forecaster', 'load_forecast_scaling', 'load_drift_cap', 'daily_usage_hourly',
+            'solar_damping_status', 'damping_write_enable',
+          ],
+          fastKeys: [],
+          rawIds: [],
+          fastRawIds: [],
+          extra: `ac:${acSig}|lrn:${csL.learning ? 1 : 0}${csL.load ? 1 : 0}${csL.solar_sky ? 1 : 0}|bl:${this._battLearnTab}:${this._battLearnView}:${this._battSurfYaw.toFixed(2)}:${this._battSurfPitch.toFixed(2)}|ll:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
         };
       }
 
@@ -3089,7 +3107,9 @@ export function registerEnergyCard(shared) {
         .pvs-name { font-size:12px; font-weight:700; color:#f1f5f9; }
         .pvs-meta { font-size:10.5px; color:rgba(255,255,255,0.58); }
         .pvs-val { font-size:12px; font-weight:700; color:#fcd34d; }
-        .pvs-bar-bg { height:7px; border-radius:999px; background:rgba(255,255,255,0.07); overflow:hidden; }
+        .pvs-bar-bg { position:relative; height:8px; border-radius:999px; background:rgba(255,255,255,0.07); overflow:hidden; }
+        .pvs-bar-tick { position:absolute; top:0; bottom:0; width:1px; background:rgba(255,255,255,0.18); pointer-events:none; }
+        .pvs-scale-note { font-size:10px; color:rgba(255,255,255,0.52); margin-bottom:6px; }
         .pvs-bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg, #f59e0b, #fbbf24); transition:width 0.3s ease; }
         .gvis-daily-strip {
           display: flex;
@@ -7033,7 +7053,7 @@ export function registerEnergyCard(shared) {
       `;
     }
 
-	_renderRatesTab() {
+    _renderRatesTab(embedded = false) {
       const mode = this._ratesMode;
       const horizon = this._ratesHorizon;
       const isToday = horizon === 'Today';
@@ -7117,7 +7137,7 @@ export function registerEnergyCard(shared) {
         `
         : `<div class="rates-pairing-bar"><span class="var-pill var-neutral">${this._escHtml(selectedPlan.label)}</span><span class="var-pill var-neutral">Region ${this._escHtml(regionCode)} · ${this._escHtml(regionName)}</span></div>`;
 
-      return `
+      const curveInnerHtml = `
         ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
         ${forecastCount > 0 && !testReplay ? `<div class="alerts-stack"><div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${confirmedCount} Confirmed · ${forecastCount} Forecast / Unconfirmed Slots</div><div class="alert-sub">${selectedPlan.forecast_slots_count > 0 ? 'Unconfirmed Agile slots are stitched from agileforecast.co.uk (dashed bars).' : 'Next-day dynamic rates publish around 16:00 UK time; dashed bars show fallback estimates.'}</div></div></div></div>` : ''}
 
@@ -7144,39 +7164,40 @@ export function registerEnergyCard(shared) {
         </div>
 
         ${this._buildRatesBarChartSvg(slots, mode, triggerP, currentSlotIdx, horizon)}
-
-        ${(() => {
-          const rs = this._ratesSections || {};
-          const wrapRateAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
-            <div class="ctrl-acc ${isOpen ? 'open' : ''}" style="margin-top:10px;">
-              <button type="button" class="ctrl-acc-head" data-rate-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
-                <div class="ctrl-acc-left">
-                  <span class="ctrl-acc-title">${title}</span>
-                  <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
-                </div>
-                <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
-              </button>
-              ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
+      `;
+      const rs = this._ratesSections || {};
+      const wrapRateAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
+        <div class="ctrl-acc ${isOpen ? 'open' : ''}" style="margin-top:10px;">
+          <button type="button" class="ctrl-acc-head" data-rate-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">${title}</span>
+              <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
             </div>
-          `;
-          const _annSnap = this._getAnnualState().sim;
-          const wiPill = this._wiResult
-            ? `48h: ${this._fmtVsLiveDiff(this._wiResult.what_if.total_48h_net_gbp, this._wiResult.live.total_48h_net_gbp)}`
-            : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : (_annSnap && _annSnap.annual ? `Annual: ${this._fmtGbp(_annSnap.annual.gridiq_gbp)}/yr` : '48h Sandbox, KPI & 12m ROI'));
-          const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
-          const _lg = this._getSavingsLedgerState();
-          const _lgY = _lg.yesterday;
-          const lgPill = _lgY
-            ? (_lgY.operating_mode === 'shadow'
-              ? `Shadow Potential: +£${Number(_lgY.shadow_potential_gbp || 0).toFixed(2)} (${_lg.total_days_logged}d)`
-              : `Yesterday: ${Number(_lgY.score_pct || 0).toFixed(0)}% (${_lgY.grade || ''}) · £${Number(_lgY.regret_gbp || 0).toFixed(2)} from Oracle`)
-            : 'Awaiting 1st Midnight Rollover';
-          const lgCls = _lgY && _lgY.operating_mode !== 'shadow' && Number(_lgY.score_pct || 0) >= 85 ? 'ok' : '';
-          const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
-          return [
-            wrapRateAcc('ledger', 'Verified Savings &amp; Daily Score Ledger', lgPill, Boolean(rs.ledger), this._renderSavingsLedgerBody(), lgCls),
-            wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
-            wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `
+            <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+          </button>
+          ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
+        </div>
+      `;
+      const _annSnap = this._getAnnualState().sim;
+      const wiPill = this._wiResult
+        ? `48h: ${this._fmtVsLiveDiff(this._wiResult.what_if.total_48h_net_gbp, this._wiResult.live.total_48h_net_gbp)}`
+        : (this._optResult ? `Suggested: ${this._optResult.recommended_profile}` : (_annSnap && _annSnap.annual ? `Annual: ${this._fmtGbp(_annSnap.annual.gridiq_gbp)}/yr` : '48h Sandbox, KPI & 12m ROI'));
+      const wiCls = this._wiResult && Number(this._wiResult.delta.total_48h_gbp) < -0.05 ? 'ok' : '';
+      const _lg = this._getSavingsLedgerState();
+      const _lgY = _lg.yesterday;
+      const lgPill = _lgY
+        ? (_lgY.operating_mode === 'shadow'
+          ? `Shadow Potential: +£${Number(_lgY.shadow_potential_gbp || 0).toFixed(2)} (${_lg.total_days_logged}d)`
+          : `Yesterday: ${Number(_lgY.score_pct || 0).toFixed(0)}% (${_lgY.grade || ''}) · £${Number(_lgY.regret_gbp || 0).toFixed(2)} from Oracle`)
+        : 'Awaiting 1st Midnight Rollover';
+      const lgCls = _lgY && _lgY.operating_mode !== 'shadow' && Number(_lgY.score_pct || 0) >= 85 ? 'ok' : '';
+      const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
+      const curvePill = `${mode === 'export' ? 'Export' : 'Import'} ${currentSlot && currentSlot.rateP !== null ? this._formatRateMinor(currentSlot.rateP, 1) : '—'} · Best ${bestSlot ? this._formatRateMinor(bestSlot.rateP, 1) : '—'}`;
+      const accsHtml = [
+        embedded ? wrapRateAcc('curve', 'Import &amp; Export Rates Curve', curvePill, Boolean(rs.curve), curveInnerHtml, '') : '',
+        wrapRateAcc('ledger', 'Verified Savings &amp; Daily Score Ledger', lgPill, Boolean(rs.ledger), this._renderSavingsLedgerBody(), lgCls),
+        wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
+        wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `
               <div class="diag-strip" style="margin-top:0;margin-bottom:10px;padding-top:0;border-top:none;">
                 <span class="rates-legend-inline">
                   <span class="rate-leg-item"><span class="rate-act-tag rate-act-exp">${RATE_BADGE_SVGS.export}</span>Export</span>
@@ -7187,9 +7208,8 @@ export function registerEnergyCard(shared) {
               </div>
               <div class="rates-cols">${visibleSlots.map(renderPillRow).join('')}</div>
             `),
-          ].join('');
-        })()}
-      `;
+      ].join('');
+      return embedded ? accsHtml : `${curveInnerHtml}${accsHtml}`;
     }
 
     async _fetchSolarDamping(force = false) {
@@ -7781,19 +7801,24 @@ export function registerEnergyCard(shared) {
       }).join('');
     }
 
-    _renderSolarStringsComparisonCard() {
+    _renderSolarStringsComparisonBody() {
       const info = this._getPvStringsLive();
       if (!info.count) return '';
       const mode = this._resolvePvStringDisplayMode(info);
-      const metricFor = (r) => {
-        if (mode === 'w_per_panel' && r.wPerPanel !== null) return r.wPerPanel;
-        if (mode === 'pct_rated' && r.pctRated !== null) return r.pctRated;
-        return r.kw;
-      };
-      const maxVal = Math.max(0.05, ...info.strings.map(metricFor));
+      const maxPanelWp = Math.max(0, ...info.strings.map((r) => Number(r.panelWp || 0))) || 400;
+      const showTicks = mode === 'pct_rated' || mode === 'w_per_panel';
+      const ticksHtml = showTicks
+        ? '<span class="pvs-bar-tick" style="left:25%"></span><span class="pvs-bar-tick" style="left:50%"></span><span class="pvs-bar-tick" style="left:75%"></span>'
+        : '';
+      const scaleNote = mode === 'pct_rated'
+        ? 'Bar scale: 0% → 100% of each string’s rated peak (ticks at 25 / 50 / 75%)'
+        : (mode === 'w_per_panel'
+            ? `Bar scale: 0 → ${maxPanelWp} W per panel (ticks at 25 / 50 / 75%)`
+            : 'Bar scale: % share of live total PV across strings');
+
       const pillsHtml = (info.hasPanels || info.hasRatedWp)
         ? `
-          <div class="pvs-pills">
+          <div class="pvs-pills" style="margin-bottom:8px;">
             <button type="button" class="pvs-pill ${mode === 'kw' ? 'active' : ''}" data-pv-str-metric="kw">Total (kW)</button>
             ${info.hasPanels ? `<button type="button" class="pvs-pill ${mode === 'w_per_panel' ? 'active' : ''}" data-pv-str-metric="w_per_panel">Per Panel (W/p)</button>` : ''}
             ${info.hasRatedWp ? `<button type="button" class="pvs-pill ${mode === 'pct_rated' ? 'active' : ''}" data-pv-str-metric="pct_rated">% Rated</button>` : ''}
@@ -7801,7 +7826,15 @@ export function registerEnergyCard(shared) {
         : '';
 
       const rowsHtml = info.strings.map((r) => {
-        const barPct = Math.max(r.kw > 0.005 ? 3 : 0, Math.min(100, (metricFor(r) / maxVal) * 100));
+        let rawPct = 0;
+        if (mode === 'pct_rated' && r.pctRated !== null) {
+          rawPct = r.pctRated;
+        } else if (mode === 'w_per_panel' && r.wPerPanel !== null) {
+          rawPct = (r.wPerPanel / Math.max(50, maxPanelWp)) * 100;
+        } else {
+          rawPct = r.sharePct;
+        }
+        const barPct = Math.max(r.kw > 0.005 ? 2 : 0, Math.min(100, rawPct));
         const panelBadge = r.panels > 0
           ? (r.panelWp > 0 ? `${r.panels}×${r.panelWp}W (${r.ratedKw.toFixed(2)} kWp)` : `${r.panels} panels`)
           : 'No panel count';
@@ -7818,19 +7851,15 @@ export function registerEnergyCard(shared) {
               <div><span class="pvs-name">${this._escHtml(r.name)}</span> <span class="pvs-meta">· ${this._escHtml(panelBadge)}</span></div>
               <div><span class="pvs-val">${this._escHtml(pri)}</span> <span class="pvs-meta">· ${this._escHtml(altParts.join(' · '))}</span></div>
             </div>
-            <div class="pvs-bar-bg"><div class="pvs-bar-fill" style="width:${barPct.toFixed(1)}%"></div></div>
+            <div class="pvs-bar-bg">${ticksHtml}<div class="pvs-bar-fill" style="width:${barPct.toFixed(1)}%"></div></div>
           </div>
         `;
       }).join('');
 
       return `
-        <div class="pvs-card">
-          <div class="pvs-head">
-            <div class="pvs-title">PV String Comparison <span class="var-pill var-amber">${info.totalKw.toFixed(2)} kW · ${info.totalDailyKwh.toFixed(1)} kWh today</span></div>
-            ${pillsHtml}
-          </div>
-          <div class="pvs-rows">${rowsHtml}</div>
-        </div>
+        ${pillsHtml}
+        <div class="pvs-scale-note">${this._escHtml(scaleNote)}</div>
+        <div class="pvs-rows">${rowsHtml}</div>
       `;
     }
 
@@ -7883,54 +7912,90 @@ export function registerEnergyCard(shared) {
               </div>`
         : '';
 
-      return `
-        ${this._renderSolarStringsComparisonCard()}
-        ${this._buildSolcastOutlookSvg()}
-        <div class="live-layout">
-          <div class="live-left">
-            <div class="hero-card">
-              <div class="hero-top">
-                <div><div class="hero-eyebrow">${this._escHtml(provLbl.toUpperCase())} ADAPTIVE DAMPING</div><div class="hero-soc" style="font-size:24px;">${this._escHtml(dampingStatus)}</div></div>
-                <div class="hero-pills">${pillHtml}</div>
-              </div>
-              <div class="hero-footer" style="margin-top:12px;">${footerLeft}${completedDays !== null ? `<span>History: <strong>${this._escHtml(completedDays)}d</strong></span>` : ''}</div>
+      const ss = this._solarSections || { strings: true, outlook: true, controls: false };
+      const wrapSolAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
+        <div class="ctrl-acc ${isOpen ? 'open' : ''}" style="margin-bottom:10px;">
+          <button type="button" class="ctrl-acc-head" data-sol-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">${title}</span>
+              <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
             </div>
-
-            <div class="stats-grid">
-              <div class="stat-tile"><div class="stat-label">TODAY SOLAR VS FORECAST</div><div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div><div class="stat-sub">${this._escHtml(provLbl)} Today: <strong>${forecastToday.toFixed(1)} kWh</strong></div></div>
-              <div class="stat-tile"><div class="stat-label">PEAK SHADING FACTOR</div><div class="stat-val cyan">${minFactor.toFixed(3)}</div><div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'}</div></div>
-            </div>
-
-            <div class="sec-head">${this._escHtml(provLbl)} Forecast &amp; Damping Controls</div>
-            <div class="solar-controls-stack">
-              ${estimateControlHtml}
-              ${apiWriteToggleHtml}
-              <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="${this._escHtml(tuneBtnLabel)}" data-tip="Recalculates 24-hour local shading damping factors and backfills 3D Sky Map cells from completed PV history immediately.">
-                <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
-                <span class="act-lbl">${this._escHtml(tuneBtnLabel)}</span>
-              </button>
-              <div class="ctrl-acc ${this._solarAdvOpen ? 'open' : ''}" style="margin-top:2px;">
-                <button type="button" class="ctrl-acc-head" data-sd-adv-toggle aria-expanded="${this._solarAdvOpen ? 'true' : 'false'}">
-                  <div class="ctrl-acc-left">
-                    <span class="ctrl-acc-title">Advanced Damping Tuning</span>
-                    <span class="ctrl-acc-summary">${dampHist.toFixed(0)}d · ${dampScale.toFixed(2)} scale</span>
-                  </div>
-                  <span class="ctrl-acc-chev">${this._solarAdvOpen ? '▴' : '▾'}</span>
-                </button>
-                ${this._solarAdvOpen ? `
-                  <div class="ctrl-acc-body">
-                    <div class="solar-controls-stack">
-                      <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly shading damping factors (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
-                      <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly shading damping factors each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Step Speed</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
-                    </div>
-                  </div>
-                ` : ''}
-              </div>
-            </div>
-            ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${this._escHtml(lastUpdated)}</strong></span></div>` : ''}
-          </div>
-          <div class="live-right">${this._renderSolarDampingCard()}</div>
+            <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+          </button>
+          ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
         </div>
+      `;
+      const pvInfo = this._getPvStringsLive();
+      const stringsAccHtml = pvInfo.count
+        ? wrapSolAcc(
+            'strings',
+            'PV String Comparison',
+            `${pvInfo.totalKw.toFixed(2)} kW · ${pvInfo.totalDailyKwh.toFixed(1)} kWh today`,
+            Boolean(ss.strings),
+            this._renderSolarStringsComparisonBody(),
+            pvInfo.totalKw > 0.05 ? 'ok' : ''
+          )
+        : '';
+      const hasSolarFc = this._isSolcastEnabled();
+      const outlookAccHtml = hasSolarFc
+        ? wrapSolAcc(
+            'outlook',
+            `${this._escHtml(provLbl)} 7-Day Solar Outlook`,
+            `Today ${pvDaily.toFixed(1)} / ${forecastToday.toFixed(1)} kWh`,
+            Boolean(ss.outlook),
+            this._buildSolcastOutlookSvg(),
+            ''
+          )
+        : '';
+      const controlsBody = `
+        <div class="solar-controls-stack">
+          ${estimateControlHtml}
+          ${apiWriteToggleHtml}
+          <button class="act-btn" data-btn-key="btn_tune_solcast" data-svc="gridiq.tune_solcast" data-label="${this._escHtml(tuneBtnLabel)}" data-tip="Recalculates 24-hour local shading damping factors and backfills 3D Sky Map cells from completed PV history immediately.">
+            <span class="act-icon" style="color:#FFC107"><svg viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0-5h-1v3h2V2zm0 17h-1v3h2v-3zM2 11v2h3v-2zm17 0v2h3v-2zM4.22 5.64l1.42-1.42 2.12 2.12-1.42 1.42zm12.02 12.02l1.42-1.42 2.12 2.12-1.42 1.42zM18.36 4.22l1.42 1.42-2.12 2.12-1.42-1.42zM6.34 16.24l1.42 1.42-2.12 2.12-1.42-1.42z"/></svg></span>
+            <span class="act-lbl">${this._escHtml(tuneBtnLabel)}</span>
+          </button>
+          <div class="ctrl-acc ${this._solarAdvOpen ? 'open' : ''}" style="margin-top:2px;">
+            <button type="button" class="ctrl-acc-head" data-sd-adv-toggle aria-expanded="${this._solarAdvOpen ? 'true' : 'false'}">
+              <div class="ctrl-acc-left">
+                <span class="ctrl-acc-title">Advanced Damping Tuning</span>
+                <span class="ctrl-acc-summary">${dampHist.toFixed(0)}d · ${dampScale.toFixed(2)} scale</span>
+              </div>
+              <span class="ctrl-acc-chev">${this._solarAdvOpen ? '▴' : '▾'}</span>
+            </button>
+            ${this._solarAdvOpen ? `
+              <div class="ctrl-acc-body">
+                <div class="solar-controls-stack">
+                  <div class="ctrl-box" data-tip="Rolling window of completed days used to calculate the 24 hourly shading damping factors (default 10d)."><div class="slider-top"><span class="ctrl-label">Damping History (Days)</span><span class="slider-val blue" data-fmt="days">${dampHist.toFixed(0)} d</span></div><input type="range" min="1" max="30" step="1" value="${dampHist}" data-slider="damping_history" /></div>
+                  <div class="ctrl-box no-mb" data-tip="Learning rate / smoothing step applied to hourly shading damping factors each night (default 0.33)."><div class="slider-top"><span class="ctrl-label">Damping Step Speed</span><span class="slider-val teal" data-fmt="eff2">${dampScale.toFixed(2)}</span></div><input type="range" min="0" max="1" step="0.01" value="${dampScale}" data-slider="damping_delta_scale" /></div>
+                </div>
+              </div>
+            ` : ''}
+          </div>
+          ${lastUpdated ? `<div class="diag-strip"><span>Last Tuned: <strong>${this._escHtml(lastUpdated)}</strong> · 3D Sky Map &amp; Shading live under <strong>Learning</strong></span></div>` : ''}
+        </div>
+      `;
+      const controlsAccHtml = hasSolarFc
+        ? wrapSolAcc(
+            'controls',
+            `${this._escHtml(provLbl)} Forecast &amp; Damping Controls`,
+            `${solarEst.current || 'Auto'} · ${dampingStatus}`,
+            Boolean(ss.controls),
+            controlsBody,
+            ''
+          )
+        : '';
+
+      return `
+        ${hasSolarFc ? `
+          <div class="stats-grid" style="margin-bottom:10px;">
+            <div class="stat-tile"><div class="stat-label">TODAY SOLAR VS FORECAST</div><div class="stat-val amber">${pvDaily.toFixed(1)} kWh</div><div class="stat-sub">${this._escHtml(provLbl)} Today: <strong>${forecastToday.toFixed(1)} kWh</strong></div></div>
+            <div class="stat-tile"><div class="stat-label">PEAK SHADING FACTOR</div><div class="stat-val cyan">${minFactor.toFixed(3)}</div><div class="stat-sub">${minFactor < 0.995 ? `Lowest at ${String(minFactorHr).padStart(2, '0')}:00` : 'No hourly attenuation'} · <span style="cursor:pointer;text-decoration:underline;" data-nav="learning">3D Sky Map →</span></div></div>
+          </div>
+        ` : ''}
+        ${stringsAccHtml}
+        ${outlookAccHtml}
+        ${controlsAccHtml}
       `;
     }
 
@@ -10156,7 +10221,7 @@ export function registerEnergyCard(shared) {
               </div>
 
               ${ogOn ? `
-              <div class="gvis-box ac-solar" data-gvis="box-savings" data-nav="agenda">
+              <div class="gvis-box ac-solar" data-gvis="box-savings" data-nav="savings">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Generator Schedule</span>
                   <span class="gvis-tag ${ogGen.in_favourable_hours === false ? 'purple' : 'green'}" data-gvis="sav-lbl">${ogGen.in_favourable_hours === false ? 'QUIET' : 'FAVOURABLE'}</span>
@@ -10815,6 +10880,7 @@ export function registerEnergyCard(shared) {
           </table>
         </div>
 
+        ${this._getOffGridMeta().enabled ? '' : this._renderRatesTab(true)}
         ${this._renderDecisionTimelineDrawer()}
         ${this._renderFlexibilityDrawer()}
         ${this._renderEnergyPaceDrawer()}
@@ -12226,8 +12292,6 @@ export function registerEnergyCard(shared) {
             offGridAccHtml,
             wrapAcc('commissioning', 'Hardware Commissioning &amp; Scorecard', _cmMeta.pillTxt, commOpen, this._renderCommissioningBody(), _cmMeta.pillCls),
             wrapAcc('hardware', 'Hardware &amp; Limits', hwSummary, Boolean(cs.hardware), hwBody),
-            wrapAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
-            wrapAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
             wrapAcc('economics', 'Battery Economics', econSummary, Boolean(cs.economics), econBody),
             showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
             _ogCtrl.enabled ? '' : wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
@@ -12237,14 +12301,168 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _renderLearningTab() {
+      const cs = this._ctrlSections || {};
+      const battCap = this._num('battery_capacity', 77);
+      const rte = this._num('round_trip_efficiency', 0.92);
+      const learnedCapSt = this._st('learned_battery_capacity');
+      const learnedCapRaw = learnedCapSt ? parseFloat(learnedCapSt.state) : NaN;
+      const hasLearnedCap = Boolean(
+        learnedCapSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedCapSt.state)) &&
+        Number.isFinite(learnedCapRaw)
+      );
+      const capSamples = Number(this._attr('learned_battery_capacity', 'samples_count', 0)) || 0;
+      const segDir = String(this._attr('learned_battery_capacity', 'active_segment_direction', 'idle'));
+      const learnedRteSt = this._st('learned_battery_rte');
+      const learnedRteRaw = learnedRteSt ? parseFloat(learnedRteSt.state) : NaN;
+      const hasLearnedRte = Boolean(
+        learnedRteSt &&
+        !['unknown', 'unavailable', 'None', ''].includes(String(learnedRteSt.state)) &&
+        Number.isFinite(learnedRteRaw)
+      );
+      const rteSamples = Number(this._attr('learned_battery_rte', 'samples_count', 0)) || 0;
+      const loopTracking = Boolean(this._attr('learned_battery_rte', 'closed_loop_tracking', false));
+      const applyLearnedState = this._st('apply_learned_battery');
+      const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
+      const applyLearnedOn = this._isOn('apply_learned_battery');
+      const preheatSwSt = this._st('battery_preheat_enable');
+      const hasBatteryPreheat = Boolean(preheatSwSt && preheatSwSt.state !== 'unavailable');
+      const preheatOn = this._isOn('battery_preheat_enable');
+      const preheatTargetC = this._num('battery_preheat_target_temp', 12);
+      const preheatLeadMin = this._num('battery_preheat_lead_min', 60);
+      const preheatActive = Boolean(this._attr('dispatcher_sensor', 'battery_preheat_active', false));
+      const preheatStatusTxt = String(this._attr('dispatcher_sensor', 'battery_preheat_status', preheatOn ? 'Armed (Standby)' : 'Disabled'));
+
+      const learnSummary = `${hasLearnedCap ? `${learnedCapRaw.toFixed(1)} kWh` : `${battCap.toFixed(0)} kWh nom`} · ${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}% RTE` : 'Learning…'}${applyLearnedOn ? ' · Active' : ''}`;
+
+      const loadSnap = this._getLoadLearningSnapshot();
+      const hasSmartLoad = Boolean(this._st('smart_load_forecaster'));
+      const smartLoadOn = hasSmartLoad ? this._isOn('smart_load_forecaster') : Boolean(loadSnap.smart_enabled);
+      const hasLoadScale = Boolean(this._st('load_forecast_scaling'));
+      const loadScalePct = this._num('load_forecast_scaling', Number(loadSnap.scaling_pct || 100));
+      const hasLoadDrift = Boolean(this._st('load_drift_cap'));
+      const loadDriftCapPct = this._num('load_drift_cap', Number(loadSnap.drift_cap_pct ?? 25));
+      const lTherm = loadSnap.thermal || {};
+      const lHeatSlope = Number(lTherm.heat_slope_avg || 0);
+      const lCoolSlope = Number(lTherm.cool_slope_avg || 0);
+      const lDrift = loadSnap.drift || {};
+      const lDriftFac = Number(lDrift.factor || 1.0);
+      const lDayBadge = loadSnap.is_holiday ? 'Holiday (Weekend)' : (loadSnap.active_day_type === 'weekend' ? 'Weekend' : 'Weekday');
+      const lSlopePill = lTherm.active
+        ? (lHeatSlope >= lCoolSlope ? `+${lHeatSlope.toFixed(2)} kW/°C` : `+${lCoolSlope.toFixed(2)} kW/°C cool`)
+        : 'Flat';
+      const p10BufLbl = loadSnap.p10_load_buffer_pct != null ? ` · P10 +${Number(loadSnap.p10_load_buffer_pct).toFixed(0)}%` : '';
+      const loadSummary = `${smartLoadOn ? '' : 'Shadow · '}Wk ${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} · We ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh · ${lSlopePill} · ${lDriftFac.toFixed(2)}×${p10BufLbl}`;
+
+      const wrapLearnAcc = (key, title, summary, isOpen, bodyHtml, pillCls = '') => `
+        <div class="ctrl-acc ${isOpen ? 'open' : ''}">
+          <button type="button" class="ctrl-acc-head" data-ctrl-sec="${key}" aria-expanded="${isOpen ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">${title}</span>
+              <span class="ctrl-acc-summary ${pillCls}">${this._escHtml(summary)}</span>
+            </div>
+            <span class="ctrl-acc-chev">${isOpen ? '▴' : '▾'}</span>
+          </button>
+          ${isOpen ? `<div class="ctrl-acc-body">${bodyHtml}</div>` : ''}
+        </div>
+      `;
+
+      const learnBody = `
+        <div class="ctrl-grid-3">
+          <div class="stat-tile" data-tip="Passively learned usable capacity from contiguous ≥25% SoC charge/discharge runs (rejecting ±15% outliers).">
+            <div class="stat-label">LEARNED USABLE CAPACITY</div>
+            <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
+            <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+            <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
+            <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
+            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+          </div>
+          ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
+            <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
+            <div class="switch ${applyLearnedOn ? 'checked' : ''}"></div>
+          </div>` : ''}
+        </div>
+        ${hasBatteryPreheat ? `
+          <div class="ctrl-grid-3" style="margin-top:10px;">
+            <div class="toggle-card ${preheatActive ? 'on-amber' : (preheatOn ? 'on-green' : '')}" data-toggle="battery_preheat_enable" data-tip="Automatically enables your inverter's native battery pack heater ahead of scheduled heavy charge/export windows when cold, with a 2-hour max runtime safety cutoff and automatic schedule restore.">
+              <div><div class="ctrl-title">Battery Preheating</div><div class="ctrl-sub">${this._escHtml(preheatStatusTxt)}</div></div>
+              <div class="switch ${preheatOn ? 'checked' : ''}"></div>
+            </div>
+            <div class="ctrl-box no-mb" data-tip="Target internal battery temperature (°C) where GridIQ stops preheating so your pack avoids cold BMS derating."><div class="slider-top"><span class="ctrl-label">Preheat Target Temp</span><span class="slider-val amber" data-fmt="temp">${preheatTargetC.toFixed(1)}°C</span></div><input type="range" min="5" max="20" step="1" value="${preheatTargetC}" data-slider="battery_preheat_target_temp" /></div>
+            <div class="ctrl-box no-mb" data-tip="How many minutes before a scheduled ≥2 kW Charge, Export, or Off-Peak window GridIQ starts preheating a cold battery."><div class="slider-top"><span class="ctrl-label">Preheat Lead Time</span><span class="slider-val cyan" data-fmt="mins">${preheatLeadMin.toFixed(0)} min</span></div><input type="range" min="15" max="120" step="15" value="${preheatLeadMin}" data-slider="battery_preheat_lead_min" /></div>
+          </div>
+        ` : ''}
+        ${this._renderBatteryLearningDrawer(true)}
+      `;
+
+      const loadBody = `
+        <div class="ctrl-grid-3">
+          <div class="stat-tile" data-tip="35-day recency-weighted Weekday vs. Weekend residual household load (with symmetric outlier rejection and automatic HA Workday holiday detection).">
+            <div class="stat-label">WEEKDAY VS. WEEKEND</div>
+            <div class="stat-val cyan">${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} / ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh</div>
+            <div class="stat-sub">${Number(loadSnap.weekday_days || 0)} wk · ${Number(loadSnap.weekend_days || 0)} we · Today: <strong>${this._escHtml(lDayBadge)}</strong>${loadSnap.tomorrow_day_type && loadSnap.tomorrow_day_type !== loadSnap.active_day_type ? ` → ${loadSnap.tomorrow_day_type === 'weekend' ? 'We' : 'Wk'}` : ''}</div>
+          </div>
+          <div class="stat-tile" data-tip="Piecewise Heating (&lt;15.5°C) / Cooling (&gt;22.0°C) degree-day regression on residual household load (excludes heat pump, EV, and diverter). Auto-gates to Flat when correlation or temp span is low.">
+            <div class="stat-label">RESIDUAL THERMAL SLOPE</div>
+            <div class="stat-val ${lTherm.active ? 'amber' : 'green'}">${lTherm.active ? (lHeatSlope >= lCoolSlope ? `+${lHeatSlope.toFixed(2)} kW/°C` : `+${lCoolSlope.toFixed(2)} kW/°C`) : (loadSnap.heat_pump_separated ? 'Flat (HP Sep.)' : (Number(lTherm.temp_samples || 0) >= 18 ? 'Flat' : 'Learning…'))}</div>
+            <div class="stat-sub">${Number(lTherm.temp_samples || 0)} temp hrs (${Number(lTherm.temp_span_c || 0).toFixed(1)}°C span) · ${lTherm.active ? (lHeatSlope >= lCoolSlope ? '&lt;15.5°C HDD' : '&gt;22.0°C CDD') : 'Zero double-count'}</div>
+          </div>
+          <div class="stat-tile" data-tip="Bounded same-day drift multiplier from today's completed hours (requires ≥3 hrs). Linearly decays back to 1.00× over the next 8 hours without altering tomorrow.">
+            <div class="stat-label">LIVE INTRADAY DRIFT</div>
+            <div class="stat-val ${lDrift.active ? (lDriftFac > 1 ? 'amber' : 'cyan') : 'green'}">${lDriftFac.toFixed(2)}×</div>
+            <div class="stat-sub">${lDrift.active ? `${Number(lDrift.completed_hours || 0)}h obs · decays over 8h` : (loadDriftCapPct <= 0 ? 'Drift disabled (0%)' : `${Number(lDrift.completed_hours || 0)}h obs · Neutral`)}</div>
+          </div>
+        </div>
+        <div class="sliders-grid-3" style="margin-top:10px;">
+          ${hasSmartLoad ? `<div class="toggle-card ${smartLoadOn ? 'on-green' : ''}" data-toggle="smart_load_forecaster" data-tip="Feeds the Weekday/Weekend + Thermal HDD/CDD + Live Drift model into the 48h Plan simulator, overnight planner, and dynamic reserve floor. Switch OFF for legacy flat rolling average.">
+            <div><div class="ctrl-title">Smart Load Forecaster</div><div class="ctrl-sub">${smartLoadOn ? 'Active in DP &amp; Runway Floor' : 'Shadow Mode (Legacy Flat)'}</div></div>
+            <div class="switch ${smartLoadOn ? 'checked' : ''}"></div>
+          </div>` : ''}
+          ${hasLoadScale ? `<div class="ctrl-box" data-tip="Global multiplier on household residual load forecast (e.g. 110% for extra winter buffer, or 85% while away) without altering learned history."><div class="slider-top"><span class="ctrl-label">Load Forecast Scaling</span><span class="slider-val cyan" data-fmt="pct">${loadScalePct.toFixed(0)}%</span></div><input type="range" min="80" max="130" step="5" value="${loadScalePct}" data-slider="load_forecast_scaling" /></div>` : ''}
+          ${hasLoadDrift ? `<div class="ctrl-box" data-tip="Maximum ±% adjustment allowed for live same-day occupancy drift (guests, holidays, working from home). Set to 0% to disable intraday drift."><div class="slider-top"><span class="ctrl-label">Live Load Drift Cap</span><span class="slider-val amber" data-fmt="driftcap">${loadDriftCapPct > 0 ? `±${loadDriftCapPct.toFixed(0)}%` : 'Off'}</span></div><input type="range" min="0" max="40" step="5" value="${loadDriftCapPct}" data-slider="load_drift_cap" /></div>` : ''}
+        </div>
+        ${this._renderLoadLearningVisual(loadSnap)}
+      `;
+
+      let skyAccHtml = '';
+      if (this._isSolcastEnabled()) {
+        const snap = this._getSolarDampingSnapshot();
+        const sky = (snap && snap.sky_map) || {};
+        const obsCells = Number(sky.observed_cells || 0);
+        const totCells = Number(sky.total_cells || 84);
+        const factors = snap.factors || new Array(24).fill(1.0);
+        const avgF = factors.reduce((a, b) => a + Number(b || 1), 0) / Math.max(1, factors.length);
+        const skySum = `${obsCells}/${totCells} sky cells · avg ${avgF.toFixed(2)}×`;
+        skyAccHtml = wrapLearnAcc(
+          'solar_sky',
+          'Solar Shading &amp; 3D Sky Map',
+          skySum,
+          Boolean(cs.solar_sky),
+          this._renderSolarDampingCard(),
+          obsCells > 0 ? 'ok' : ''
+        );
+      }
+
+      return [
+        wrapLearnAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
+        wrapLearnAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
+        skyAccHtml,
+      ].join('');
+    }
+
     _ensureShell(forceShell = false) {
       const title = this._config.title || 'GridIQ';
       const solcastEnabled = this._isSolcastEnabled();
+      const hasPvStrings = this._getPvStringsLive().count > 0;
+      const showSolarTab = solcastEnabled || hasPvStrings;
       const offGridEnabled = this._getOffGridMeta().enabled;
-      if (!solcastEnabled && this._activeTab === 'solar') this._activeTab = 'live';
-      if (offGridEnabled && this._activeTab === 'rates') this._activeTab = 'live';
+      if (!showSolarTab && this._activeTab === 'solar') this._activeTab = 'live';
+      if (this._activeTab === 'rates') this._activeTab = 'agenda';
 
-      const nextKey = `${title}|${solcastEnabled ? 1 : 0}|${offGridEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}|${this._kioskMulti ? 1 : 0}`;
+      const nextKey = `${title}|${showSolarTab ? 1 : 0}|${offGridEnabled ? 1 : 0}|${this._kioskMode ? 1 : 0}|${this._kioskMulti ? 1 : 0}`;
       if (forceShell || this._shellKey !== nextKey || !this.shadowRoot.querySelector('.card-body')) {
         this._shellKey = nextKey;
         this.shadowRoot.innerHTML = `
@@ -12256,9 +12474,9 @@ export function registerEnergyCard(shared) {
                 <div class="tabs">
                   <button class="tab-btn" data-tab="live">Live</button>
                   <button class="tab-btn" data-tab="agenda">Agenda</button>
-                  ${offGridEnabled ? '' : '<button class="tab-btn" data-tab="rates">Rates</button>'}
-                  ${solcastEnabled ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
-                  <button class="tab-btn" data-tab="controls">Controls</button>
+                  ${showSolarTab ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
+                  <button class="tab-btn" data-tab="learning">Learning</button>
+                  <button class="tab-btn" data-tab="controls">Settings</button>
                 </div>
               </div>
             </div>
@@ -12308,8 +12526,13 @@ export function registerEnergyCard(shared) {
             this._activeTab = btn.dataset.tab;
             this._lastWatchedSig = '';
             this._lastLiveFastSig = '';
-            if (this._activeTab === 'agenda' || this._activeTab === 'rates') {
+            if (this._activeTab === 'agenda') {
               this._fetchTariffPlans();
+            }
+            if (this._activeTab === 'learning') {
+              this._fetchBatteryLearning(false);
+              this._fetchLoadLearning(false);
+              if (this._isSolcastEnabled()) this._fetchSolarDamping(false);
             }
             if (this._activeTab === 'controls') {
               this._fetchAdapterEvents(false, null, 'dispatcher_sensor');
@@ -12356,8 +12579,8 @@ export function registerEnergyCard(shared) {
       let bodyHtml = '';
       if (this._activeTab === 'live') bodyHtml = this._renderLiveTab();
       else if (this._activeTab === 'agenda') bodyHtml = this._renderAgendaTab();
-      else if (this._activeTab === 'rates') bodyHtml = this._renderRatesTab();
       else if (this._activeTab === 'solar') bodyHtml = this._renderSolarTab();
+      else if (this._activeTab === 'learning') bodyHtml = this._renderLearningTab();
       else bodyHtml = this._renderControlsTab();
 
       bodyEl.innerHTML = `${this._renderAdapterWarningBanner(null)}${bodyHtml}${this._renderFlexibilityModal()}`;
@@ -12394,11 +12617,25 @@ export function registerEnergyCard(shared) {
         if (this._kioskMode) return;
         this._pendingGridMode = null;
         this._pendingEssMode = null;
-        this._activeTab = el.dataset.nav;
+        const target = el.dataset.nav;
+        if (target === 'rates') {
+          this._activeTab = 'agenda';
+          if (this._ratesSections) this._ratesSections.curve = true;
+        } else if (target === 'savings') {
+          this._activeTab = 'agenda';
+          if (this._ratesSections) this._ratesSections.ledger = true;
+          this._fetchSavingsLedger(false);
+        } else {
+          this._activeTab = target;
+        }
         this._lastWatchedSig = '';
         this._lastLiveFastSig = '';
-        if (this._activeTab === 'agenda' || this._activeTab === 'rates') {
+        if (this._activeTab === 'agenda') {
           this._fetchTariffPlans();
+        } else if (this._activeTab === 'learning') {
+          this._fetchBatteryLearning(false);
+          this._fetchLoadLearning(false);
+          if (this._isSolcastEnabled()) this._fetchSolarDamping(false);
         }
         this._render();
       }));
@@ -12542,6 +12779,7 @@ export function registerEnergyCard(shared) {
         this._ctrlSections[k] = !this._ctrlSections[k];
         if (k === 'learning' && this._ctrlSections[k]) this._fetchBatteryLearning(true);
         if (k === 'load' && this._ctrlSections[k]) this._fetchLoadLearning(true);
+        if (k === 'solar_sky' && this._ctrlSections[k]) this._fetchSolarDamping(true);
         if (k === 'flexibility' && this._ctrlSections[k]) this._fetchFlexibility(false);
         this._lastWatchedSig = '';
         this._render();
@@ -12748,6 +12986,12 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-sd-zoom]').forEach((btn) => btn.addEventListener('click', () => {
         this._solarDampZoom = btn.dataset.sdZoom;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-sol-sec]').forEach((btn) => btn.addEventListener('click', () => {
+        const k = btn.dataset.solSec;
+        if (this._solarSections && k) this._solarSections[k] = !this._solarSections[k];
         this._lastWatchedSig = '';
         this._render();
       }));
