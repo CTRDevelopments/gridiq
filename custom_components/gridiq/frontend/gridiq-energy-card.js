@@ -226,6 +226,7 @@ export function registerEnergyCard(shared) {
       this._tariffPlansLastFetchMs = 0;
 
       this._solarHourlyArr = new Array(24).fill(0);
+      this._pvStringMetric = this._readPvStringMetricPref();
       this._solarLastFetchMs = 0;
       this._solarFetchedHour = -1;
       this._solarFetching = false;
@@ -639,6 +640,7 @@ export function registerEnergyCard(shared) {
         const minuteBucket = Math.floor(Date.now() / 60000);
         const extraLoadIds = this._getExtraLoadDefs().map((d) => d.entity);
         const solcastRemIds = this._isSolcastEnabled() ? this._getSolcastRemainingEntityIds() : [];
+        const pvStrIds = this._getPvStringWatchedIds();
         return {
           structuralKeys: [
             'dispatcher_enable', 'shadow_mode', 'ess_mode', 'control_scope', 'free_energy_calendar', 'power_down_calendar', 'octoplus_points_entity', 'axle_event_entity', 'smart_slot_sensor', 'free_energy_cap',
@@ -658,8 +660,8 @@ export function registerEnergyCard(shared) {
             'dhw_cylinder_temp', 'indoor_temp', 'active_target_temp',
           ],
           rawIds: [],
-          fastRawIds: [...extraLoadIds, ...solcastRemIds],
-          extra: `lv:${this._liveView}|vl:${this._visualLayout}|hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}:${this._flexModalOpen ? 1 : 0}:${this._flexPendingLeaveId}:${this._flexBannerShrunkSig}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
+          fastRawIds: [...extraLoadIds, ...solcastRemIds, ...pvStrIds],
+          extra: `pvsm:${this._pvStringMetric}|lv:${this._liveView}|vl:${this._visualLayout}|hp:${highPhaseFlag}|pe:${this._pendingEssMode || ''}|m:${minuteBucket}|cal:${this._calEvents.length}|fx:${this._flexLastFetchMs}:${this._flexModalOpen ? 1 : 0}:${this._flexPendingLeaveId}:${this._flexBannerShrunkSig}:${this._flexJoinMsg}|tp:${this._tariffPlansLastFetchMs}|ac:${acSig}|ov:${this._ovDrawerOpen ? 1 : 0}:${this._ovPreset}:${this._ovDuration}:${this._ovBoostAction}:${this._ovTargetSoc}:${this._ovReserveSoc}:${this._ovBusy ? 1 : 0}:${this._ovActiveCache ? this._ovActiveCache.expires_at : ''}|sh:${this._shadowBusy ? 1 : 0}:${this._shadowConfirmLive ? 1 : 0}:${this._shadowCache ? `${this._shadowCache.active}:${this._shadowCache.forced}` : ''}|cm:${this._commBusy ? 1 : 0}:${this._commDrawerOpen ? 1 : 0}:${this._commShadowUnlockAsk ? 1 : 0}:${(this._commData && this._commData.session) ? `${this._commData.session.state}:${(this._commData.session.steps || []).map((s) => s.status).join(',')}` : ''}:${this._commStatusMsg}`,
         };
       }
 
@@ -707,9 +709,10 @@ export function registerEnergyCard(shared) {
           rawIds: [
             `${prefix}_remaining_today`,
             `${prefix}_day_3`, `${prefix}_day_4`, `${prefix}_day_5`, `${prefix}_day_6`, `${prefix}_day_7`,
+            ...this._getPvStringWatchedIds(),
           ],
           fastRawIds: [],
-          extra: `ac:${acSig}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
+          extra: `ac:${acSig}|pvsm:${this._pvStringMetric}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
         };
       }
 
@@ -3072,6 +3075,22 @@ export function registerEnergyCard(shared) {
         .gvis-pace-chip.ontrack { background: rgba(56, 189, 248, 0.14); color: var(--giq-cyan-txt); border: 1px solid rgba(56, 189, 248, 0.32); }
         .gvis-pace-chip.behind { background: rgba(245, 158, 11, 0.18); color: var(--giq-amber-txt); border: 1px solid rgba(245, 158, 11, 0.4); }
 
+        .gvis-str-strip { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.07); }
+        .gvis-str-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border-radius:6px; background:rgba(245,158,11,0.10); border:1px solid rgba(245,158,11,0.24); font-size:10px; line-height:1.25; color:#e2e8f0; white-space:nowrap; }
+        .gvis-str-chip strong { color:#fde68a; font-weight:700; }
+        .pvs-card { background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:14px; padding:12px 14px; margin-bottom:12px; }
+        .pvs-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+        .pvs-title { font-size:13px; font-weight:700; color:#f8fafc; display:flex; align-items:center; gap:8px; }
+        .pvs-pills { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+        .pvs-pill { background:rgba(255,255,255,0.06); color:#cbd5e1; border:1px solid rgba(255,255,255,0.14); border-radius:7px; padding:3px 8px; font-size:10.5px; font-weight:600; cursor:pointer; }
+        .pvs-pill.active { background:rgba(245,158,11,0.22); color:#fde68a; border-color:rgba(245,158,11,0.55); }
+        .pvs-rows { display:flex; flex-direction:column; gap:8px; }
+        .pvs-row-top { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:3px; }
+        .pvs-name { font-size:12px; font-weight:700; color:#f1f5f9; }
+        .pvs-meta { font-size:10.5px; color:rgba(255,255,255,0.58); }
+        .pvs-val { font-size:12px; font-weight:700; color:#fcd34d; }
+        .pvs-bar-bg { height:7px; border-radius:999px; background:rgba(255,255,255,0.07); overflow:hidden; }
+        .pvs-bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg, #f59e0b, #fbbf24); transition:width 0.3s ease; }
         .gvis-daily-strip {
           display: flex;
           justify-content: center;
@@ -7632,6 +7651,189 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _readPvStringMetricPref() {
+      try {
+        const v = window.localStorage.getItem('gridiq_pv_str_metric');
+        if (v === 'kw' || v === 'w_per_panel' || v === 'pct_rated') return v;
+      } catch (_e) {}
+      return 'kw';
+    }
+
+    _setPvStringMetricPref(mode) {
+      const clean = (mode === 'w_per_panel' || mode === 'pct_rated') ? mode : 'kw';
+      this._pvStringMetric = clean;
+      try { window.localStorage.setItem('gridiq_pv_str_metric', clean); } catch (_e) {}
+    }
+
+    _getPvStringWatchedIds() {
+      const cfgs = (this._wsMeta && Array.isArray(this._wsMeta.pv_string_configs)) ? this._wsMeta.pv_string_configs : [];
+      const ids = [];
+      for (const s of cfgs) {
+        if (s && s.power_entity) ids.push(s.power_entity);
+        if (s && s.daily_entity) ids.push(s.daily_entity);
+      }
+      return ids;
+    }
+
+    _getPvStringsLive() {
+      const cfgs = (this._wsMeta && Array.isArray(this._wsMeta.pv_string_configs)) ? this._wsMeta.pv_string_configs : [];
+      const wsSnap = (this._solarDampingData && this._solarDampingData.pv_strings)
+        || (this._wsMeta && this._wsMeta.pv_strings)
+        || null;
+      const wsMap = {};
+      if (wsSnap && Array.isArray(wsSnap.strings)) {
+        for (const r of wsSnap.strings) {
+          if (r && r.power_entity) wsMap[r.power_entity] = r;
+        }
+      }
+      if (!cfgs.length) {
+        return { count: 0, totalKw: 0, totalDailyKwh: 0, hasPanels: false, hasRatedWp: false, strings: [] };
+      }
+
+      const readKw = (eid) => {
+        const st = this._hass && this._hass.states && this._hass.states[eid];
+        if (!st || st.state === 'unknown' || st.state === 'unavailable') return 0;
+        const v = Number(st.state);
+        if (!Number.isFinite(v) || v < 0) return 0;
+        const u = String((st.attributes && st.attributes.unit_of_measurement) || 'W').trim().toLowerCase();
+        const kw = u === 'kw' ? v : (v / 1000);
+        return kw > 60 ? 0 : kw;
+      };
+      const readKwh = (eid) => {
+        if (!eid) return null;
+        const st = this._hass && this._hass.states && this._hass.states[eid];
+        if (!st || st.state === 'unknown' || st.state === 'unavailable') return null;
+        const v = Number(st.state);
+        if (!Number.isFinite(v) || v < 0) return null;
+        const u = String((st.attributes && st.attributes.unit_of_measurement) || 'kWh').trim().toLowerCase();
+        if (u === 'wh') return v / 1000;
+        if (u === 'mwh') return v * 1000;
+        return v;
+      };
+
+      const rows = [];
+      let totalKw = 0;
+      let totalDaily = 0;
+      for (const s of cfgs) {
+        if (!s || !s.power_entity) continue;
+        const kw = readKw(s.power_entity);
+        const w = kw * 1000;
+        const dailyFromSt = readKwh(s.daily_entity);
+        const fb = wsMap[s.power_entity];
+        const dailyKwh = dailyFromSt !== null ? dailyFromSt : Number((fb && fb.daily_kwh) || 0);
+        const panels = Math.max(0, Number(s.panels || 0));
+        const panelWp = Math.max(0, Number(s.panel_wp || 0));
+        const ratedKw = (panels > 0 && panelWp > 0) ? (panels * panelWp) / 1000 : 0;
+        const wPerPanel = panels > 0 ? (w / panels) : null;
+        const pctRated = (panels > 0 && panelWp > 0) ? Math.min(130, (w / (panels * panelWp)) * 100) : null;
+        totalKw += kw;
+        totalDaily += dailyKwh;
+        rows.push({
+          id: s.id || s.power_entity,
+          name: String(s.name || 'String'),
+          panels,
+          panelWp,
+          ratedKw,
+          kw,
+          w,
+          dailyKwh,
+          wPerPanel,
+          pctRated,
+        });
+      }
+      for (const r of rows) {
+        r.sharePct = totalKw > 0.01 ? (r.kw / totalKw) * 100 : 0;
+      }
+      return {
+        count: rows.length,
+        totalKw,
+        totalDailyKwh: totalDaily,
+        hasPanels: rows.some((r) => r.panels > 0),
+        hasRatedWp: rows.some((r) => r.panels > 0 && r.panelWp > 0),
+        strings: rows,
+      };
+    }
+
+    _resolvePvStringDisplayMode(info) {
+      let m = this._pvStringMetric || 'kw';
+      if (m === 'pct_rated' && !info.hasRatedWp) m = info.hasPanels ? 'w_per_panel' : 'kw';
+      if (m === 'w_per_panel' && !info.hasPanels) m = 'kw';
+      return m;
+    }
+
+    _formatPvStringPrimaryVal(r, mode) {
+      if (mode === 'w_per_panel' && r.wPerPanel !== null) return `${Math.round(r.wPerPanel)} W/p`;
+      if (mode === 'pct_rated' && r.pctRated !== null) return `${r.pctRated.toFixed(0)}%`;
+      return r.kw >= 1 ? `${r.kw.toFixed(2)} kW` : `${Math.round(r.w)} W`;
+    }
+
+    _renderBoxedPvStringsChipsHtml() {
+      const info = this._getPvStringsLive();
+      if (!info.count) return '';
+      const mode = this._resolvePvStringDisplayMode(info);
+      return info.strings.map((r) => {
+        const valTxt = this._formatPvStringPrimaryVal(r, mode);
+        const pInfo = r.panels > 0 ? ` · ${r.panels}p${r.panelWp > 0 ? `×${r.panelWp}W` : ''}` : '';
+        const wppTip = r.wPerPanel !== null ? ` · ${Math.round(r.wPerPanel)} W/panel` : '';
+        const pctTip = r.pctRated !== null ? ` · ${r.pctRated.toFixed(0)}% rated` : '';
+        const tip = `${r.name}${pInfo}: ${r.kw.toFixed(2)} kW${wppTip}${pctTip} · Today ${r.dailyKwh.toFixed(2)} kWh`;
+        return `<span class="gvis-str-chip" title="${this._escHtml(tip)}"><span>${this._escHtml(r.name)}</span><strong>${this._escHtml(valTxt)}</strong></span>`;
+      }).join('');
+    }
+
+    _renderSolarStringsComparisonCard() {
+      const info = this._getPvStringsLive();
+      if (!info.count) return '';
+      const mode = this._resolvePvStringDisplayMode(info);
+      const metricFor = (r) => {
+        if (mode === 'w_per_panel' && r.wPerPanel !== null) return r.wPerPanel;
+        if (mode === 'pct_rated' && r.pctRated !== null) return r.pctRated;
+        return r.kw;
+      };
+      const maxVal = Math.max(0.05, ...info.strings.map(metricFor));
+      const pillsHtml = (info.hasPanels || info.hasRatedWp)
+        ? `
+          <div class="pvs-pills">
+            <button type="button" class="pvs-pill ${mode === 'kw' ? 'active' : ''}" data-pv-str-metric="kw">Total (kW)</button>
+            ${info.hasPanels ? `<button type="button" class="pvs-pill ${mode === 'w_per_panel' ? 'active' : ''}" data-pv-str-metric="w_per_panel">Per Panel (W/p)</button>` : ''}
+            ${info.hasRatedWp ? `<button type="button" class="pvs-pill ${mode === 'pct_rated' ? 'active' : ''}" data-pv-str-metric="pct_rated">% Rated</button>` : ''}
+          </div>`
+        : '';
+
+      const rowsHtml = info.strings.map((r) => {
+        const barPct = Math.max(r.kw > 0.005 ? 3 : 0, Math.min(100, (metricFor(r) / maxVal) * 100));
+        const panelBadge = r.panels > 0
+          ? (r.panelWp > 0 ? `${r.panels}×${r.panelWp}W (${r.ratedKw.toFixed(2)} kWp)` : `${r.panels} panels`)
+          : 'No panel count';
+        const pri = this._formatPvStringPrimaryVal(r, mode);
+        const altParts = [];
+        if (mode !== 'kw') altParts.push(`${r.kw.toFixed(2)} kW`);
+        if (mode !== 'w_per_panel' && r.wPerPanel !== null) altParts.push(`${Math.round(r.wPerPanel)} W/p`);
+        if (mode !== 'pct_rated' && r.pctRated !== null) altParts.push(`${r.pctRated.toFixed(0)}%`);
+        altParts.push(`${r.sharePct.toFixed(0)}% share`);
+        altParts.push(`Today ${r.dailyKwh.toFixed(2)} kWh`);
+        return `
+          <div>
+            <div class="pvs-row-top">
+              <div><span class="pvs-name">${this._escHtml(r.name)}</span> <span class="pvs-meta">· ${this._escHtml(panelBadge)}</span></div>
+              <div><span class="pvs-val">${this._escHtml(pri)}</span> <span class="pvs-meta">· ${this._escHtml(altParts.join(' · '))}</span></div>
+            </div>
+            <div class="pvs-bar-bg"><div class="pvs-bar-fill" style="width:${barPct.toFixed(1)}%"></div></div>
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div class="pvs-card">
+          <div class="pvs-head">
+            <div class="pvs-title">PV String Comparison <span class="var-pill var-amber">${info.totalKw.toFixed(2)} kW · ${info.totalDailyKwh.toFixed(1)} kWh today</span></div>
+            ${pillsHtml}
+          </div>
+          <div class="pvs-rows">${rowsHtml}</div>
+        </div>
+      `;
+    }
+
     _renderSolarTab() {
       const { factors, deltas } = this._getDampingTelemetry();
       const sfMeta = this._getSolarForecastMeta();
@@ -7682,6 +7884,7 @@ export function registerEnergyCard(shared) {
         : '';
 
       return `
+        ${this._renderSolarStringsComparisonCard()}
         ${this._buildSolcastOutlookSvg()}
         <div class="live-layout">
           <div class="live-left">
@@ -9661,6 +9864,10 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-pace-chip ${t.solPaceCls}" data-gvis="solar-pace" style="${t.solPaceTxt ? '' : 'display:none;'}">${this._escHtml(t.solPaceTxt)}</span>
                 </div>
                 <div class="gvis-box-sub" data-gvis="solar-sub">${this._escHtml(t.solDetail)}</div>
+                ${(() => {
+                  const sChips = this._renderBoxedPvStringsChipsHtml();
+                  return `<div class="gvis-str-strip" data-gvis="solar-strings" style="${sChips ? '' : 'display:none;'}">${sChips}</div>`;
+                })()}
               </div>
             </div>
 
@@ -10078,6 +10285,12 @@ export function registerEnergyCard(shared) {
       setTxt('solar-tag', t.solTag);
       setTxt('solar-val', this._formatPower(t.pvKw, 'kW'));
       setTxt('solar-sub', t.solDetail);
+      const solStrEl = g('solar-strings');
+      if (solStrEl) {
+        const sChipsNow = this._renderBoxedPvStringsChipsHtml();
+        solStrEl.style.display = sChipsNow ? '' : 'none';
+        if (sChipsNow) solStrEl.innerHTML = sChipsNow;
+      }
       const spc = g('solar-pace'); if (spc) { spc.style.display = t.solPaceTxt ? '' : 'none'; spc.className = `gvis-pace-chip ${t.solPaceCls}`; spc.textContent = t.solPaceTxt; }
       setTxt('n-solar-val', this._formatPower(t.pvKw, 'kW'));
       setTxt('n-solar-sub', `${t.pvDaily.toFixed(1)} kWh${t.solDeltaShort ? ` · ${t.solDeltaShort}` : ''}`);
@@ -12550,6 +12763,13 @@ export function registerEnergyCard(shared) {
         this._skySurfYaw = -0.62;
         this._skySurfPitch = 0.50;
         this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pv-str-metric]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._setPvStringMetricPref(btn.dataset.pvStrMetric || 'kw');
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
         this._render();
       }));
       bodyEl.querySelectorAll('[data-sky-surf-drag]').forEach((el) => {

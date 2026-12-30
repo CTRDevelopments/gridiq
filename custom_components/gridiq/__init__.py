@@ -117,6 +117,7 @@ from .const import (
     CONF_PHASE_L2,
     CONF_PHASE_L3,
     CONF_PV_DAILY,
+    CONF_PV_STRINGS,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
     CONF_SMART_SLOT_CAP_HOURS,
@@ -744,6 +745,12 @@ def _ws_get_config(
             "entry_id": coordinator.entry.entry_id,
             "entities": entities,
             "rooms": rooms,
+            "pv_string_configs": list(cfg.get(CONF_PV_STRINGS) or []),
+            "pv_strings": (
+                coordinator.data.get("pv_strings")
+                if isinstance(coordinator.data.get("pv_strings"), dict)
+                else None
+            ),
             "inverter_backend": coordinator.inverter_backend,
             "battery_telemetry": {
                 "invert_battery_power": bool(cfg.get(CONF_INVERT_BATTERY_POWER, False)),
@@ -889,7 +896,11 @@ async def _ws_get_solar_damping(
     coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
         return
-    connection.send_result(msg["id"], get_solar_damping_payload(coordinator))
+    from .engines.pv_strings import get_pv_strings_snapshot
+
+    payload = get_solar_damping_payload(coordinator)
+    payload["pv_strings"] = get_pv_strings_snapshot(coordinator)
+    connection.send_result(msg["id"], payload)
 
 
 @websocket_api.websocket_command(

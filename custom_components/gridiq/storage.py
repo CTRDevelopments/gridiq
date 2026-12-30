@@ -276,6 +276,7 @@ def _default_data() -> dict[str, Any]:
         # Rolling 24-hour adapter conflict & write-verification event log
         "adapter_events": [],
         "grid_outages": [],
+        "pv_strings_daily": {},
         "grid_outage_banner_dismissed_id": "",
         # Rolling 24-hour causal Decision Timeline ("Why Did GridIQ Do That?")
         "decision_timeline": [],

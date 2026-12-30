@@ -2736,6 +2736,13 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._integrate_battery_energy_sample()
             self._integrate_gross_home_energy_sample()
             try:
+                from .engines.pv_strings import get_pv_strings_snapshot, integrate_pv_strings_sample
+
+                integrate_pv_strings_sample(self)
+                self.data["pv_strings"] = get_pv_strings_snapshot(self)
+            except Exception:  # noqa: BLE001
+                pass
+            try:
                 from .engines.billing import async_update_daily_billing
 
                 await async_update_daily_billing(

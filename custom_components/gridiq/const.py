@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.83"
+VERSION = "0.8.0-beta.84"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -175,6 +175,7 @@ CONF_BMS_CHARGE_LIMIT_ENTITY = "bms_charge_limit_entity"
 CONF_BMS_DISCHARGE_LIMIT_ENTITY = "bms_discharge_limit_entity"
 CONF_PV_POWER = "pv_power"
 CONF_PV_DAILY = "pv_daily"
+CONF_PV_STRINGS = "pv_strings"
 CONF_PV_COUPLING = "pv_coupling"
 PV_COUPLING_AC = "ac_coupled"
 PV_COUPLING_DC = "dc_coupled"

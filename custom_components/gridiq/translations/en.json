@@ -542,7 +542,8 @@
           "save_and_close": "Save all changes & close",
           "smart_loads": "Smart Loads (Auto-Off & Surplus Dump)",
           "ai_assist": "AI Assistant / Assist & MCP (Read-Only)",
-          "health_alerts": "Proactive Health & Anomaly Push Alerts"
+          "health_alerts": "Proactive Health & Anomaly Push Alerts",
+          "pv_strings": "Solar Strings & MPPT Comparison (East / South / West)"
         }
       },
       "section_saved": {
@@ -1079,6 +1080,54 @@
           "refresh_entity": "Refresh Button / Switch (Optional)",
           "max_amps": "Vehicle Max Charge Current (A)",
           "add_another_ev": "Add another EV after this one"
+        }
+      },
+      "pv_strings": {
+        "title": "Solar Strings & MPPT Comparison",
+        "description": "{discovery_note}",
+        "data": {
+          "rediscover_pv_strings": "Re-discover PV Strings from Inverter Integration",
+          "add_another_string": "Add Another PV String Row After Submitting",
+          "pv_str_1_name": "String 1 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_1_power": "String 1 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_1_daily": "String 1 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_1_panels": "String 1 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_1_wp": "String 1 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_2_name": "String 2 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_2_power": "String 2 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_2_daily": "String 2 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_2_panels": "String 2 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_2_wp": "String 2 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_3_name": "String 3 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_3_power": "String 3 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_3_daily": "String 3 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_3_panels": "String 3 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_3_wp": "String 3 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_4_name": "String 4 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_4_power": "String 4 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_4_daily": "String 4 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_4_panels": "String 4 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_4_wp": "String 4 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_5_name": "String 5 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_5_power": "String 5 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_5_daily": "String 5 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_5_panels": "String 5 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_5_wp": "String 5 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_6_name": "String 6 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_6_power": "String 6 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_6_daily": "String 6 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_6_panels": "String 6 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_6_wp": "String 6 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_7_name": "String 7 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_7_power": "String 7 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_7_daily": "String 7 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_7_panels": "String 7 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_7_wp": "String 7 \u2014 Panel Rating Wp (Optional, for % Rated)",
+          "pv_str_8_name": "String 8 \u2014 Friendly Name (e.g. East, South, Back, Garage)",
+          "pv_str_8_power": "String 8 \u2014 Live Power Sensor (Leave Blank to Remove)",
+          "pv_str_8_daily": "String 8 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
+          "pv_str_8_panels": "String 8 \u2014 Number of Panels (Optional, for W/panel)",
+          "pv_str_8_wp": "String 8 \u2014 Panel Rating Wp (Optional, for % Rated)"
         }
       }
     }

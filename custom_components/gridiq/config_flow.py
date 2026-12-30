@@ -373,6 +373,7 @@ from .const import (
     CONF_PHASE_MODE,
     CONF_PV_COUPLING,
     CONF_PV_DAILY,
+    CONF_PV_STRINGS,
     CONF_PV_POWER,
     CONF_ROOM_TEMP_SENSORS,
     CONF_SMART_SLOT_CAP_HOURS,
@@ -3747,6 +3748,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         menu_options = ["inverter", "tariffs"]
         if get_pairing(active_pid).is_custom:
             menu_options.append("offpeak_periods")
+        if bool(self._current_config().get(CONF_ENABLE_SOLAR_PV, True)):
+            menu_options.append("pv_strings")
         menu_options.extend(["thermal", "ev", "smart_loads", "health_alerts", "ai_assist"])
         if self._updated:
             menu_options.append("save_and_close")
@@ -4468,6 +4471,152 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="ev_extra",
             data_schema=_ev_extra_schema(slot_num, hass=self.hass),
             description_placeholders={"slot_num": str(slot_num)},
+        )
+
+    async def async_step_pv_strings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Configure per-string PV (MPPT) comparison sensors, custom names & panel counts."""
+        from .engines.pv_strings import (
+            MAX_PV_STRINGS,
+            count_disabled_pv_string_entities,
+            discover_pv_strings,
+            get_configured_pv_strings,
+        )
+
+        current = self._current_config()
+        active_backend = str(
+            current.get(CONF_INVERTER_BACKEND)
+            or resolve_inverter_adapter(current).adapter_id
+        )
+        existing = get_configured_pv_strings(current)
+        extra_slots = int(getattr(self, "_pv_str_extra_slots", 0) or 0)
+
+        if user_input is not None:
+            rediscover = bool(user_input.get("rediscover_pv_strings", False))
+            add_more = bool(user_input.get("add_another_string", False))
+            parsed: list[dict[str, Any]] = []
+            for idx in range(1, MAX_PV_STRINGS + 1):
+                pe = str(user_input.get(f"pv_str_{idx}_power") or "").strip()
+                if not pe:
+                    continue
+                de = str(user_input.get(f"pv_str_{idx}_daily") or "").strip() or None
+                nm = str(user_input.get(f"pv_str_{idx}_name") or "").strip() or f"String {len(parsed) + 1}"
+                try:
+                    panels = max(0, min(200, int(user_input.get(f"pv_str_{idx}_panels") or 0)))
+                except (TypeError, ValueError):
+                    panels = 0
+                try:
+                    panel_wp = max(0, min(1500, int(user_input.get(f"pv_str_{idx}_wp") or 0)))
+                except (TypeError, ValueError):
+                    panel_wp = 0
+                parsed.append(
+                    {
+                        "id": f"pv{len(parsed) + 1}",
+                        "name": nm,
+                        "power_entity": pe,
+                        "daily_entity": de,
+                        "panels": panels,
+                        "panel_wp": panel_wp,
+                    }
+                )
+
+            if rediscover:
+                found = discover_pv_strings(self.hass, active_backend)
+                by_pe = {s["power_entity"]: s for s in parsed}
+                merged_list: list[dict[str, Any]] = []
+                for f_item in found:
+                    prev = by_pe.pop(f_item["power_entity"], None)
+                    if prev:
+                        merged_list.append(
+                            {
+                                **f_item,
+                                "name": prev["name"],
+                                "panels": prev["panels"],
+                                "panel_wp": prev["panel_wp"],
+                                "daily_entity": prev.get("daily_entity") or f_item.get("daily_entity"),
+                            }
+                        )
+                    else:
+                        merged_list.append(f_item)
+                for leftover in by_pe.values():
+                    merged_list.append(leftover)
+                for i_m, row in enumerate(merged_list[:MAX_PV_STRINGS], start=1):
+                    row["id"] = f"pv{i_m}"
+                self._updated[CONF_PV_STRINGS] = merged_list[:MAX_PV_STRINGS]
+                self._pv_str_extra_slots = 0
+                existing = self._updated[CONF_PV_STRINGS]
+            else:
+                self._updated[CONF_PV_STRINGS] = parsed
+                existing = parsed
+                if add_more:
+                    self._pv_str_extra_slots = extra_slots + 1
+                else:
+                    self._pv_str_extra_slots = 0
+                    return await self.async_step_section_saved()
+
+        auto_note = ""
+        if not existing and CONF_PV_STRINGS not in self._updated:
+            found = discover_pv_strings(self.hass, active_backend)
+            if found:
+                existing = found
+                auto_note = f"Auto-detected {len(found)} enabled PV string power sensor(s) — customize names and panel counts below, then click Submit."
+
+        disabled_cnt = count_disabled_pv_string_entities(self.hass, active_backend)
+        if not auto_note:
+            if disabled_cnt > 0 and not existing:
+                auto_note = (
+                    f"Found {disabled_cnt} disabled PV string sensor(s) in Home Assistant. "
+                    "Enable your MPPT/tracker power sensors on the inverter device page, then tick Re-discover PV Strings."
+                )
+            elif disabled_cnt > 0:
+                auto_note = f"{len(existing)} string(s) configured ({disabled_cnt} more disabled tracker sensor(s) available in HA)."
+            elif existing:
+                auto_note = f"{len(existing)} PV string(s) configured. Leave a Power Sensor blank to remove a string."
+            else:
+                auto_note = "Map your per-string / MPPT power sensors below (or tick Re-discover PV Strings after enabling them in HA)."
+
+        slot_count = min(
+            MAX_PV_STRINGS,
+            max(2, len(existing) + int(getattr(self, "_pv_str_extra_slots", 0) or 0)),
+        )
+        schema_dict: dict[Any, Any] = {
+            vol.Optional("rediscover_pv_strings", default=False): selector.BooleanSelector(),
+        }
+        for idx in range(1, slot_count + 1):
+            row = existing[idx - 1] if idx <= len(existing) else {}
+            schema_dict[
+                vol.Optional(f"pv_str_{idx}_name", default=str(row.get("name") or ""))
+            ] = selector.TextSelector()
+            schema_dict[
+                vol.Optional(
+                    f"pv_str_{idx}_power",
+                    description={"suggested_value": row.get("power_entity")} if row.get("power_entity") else None,
+                )
+            ] = _entity_sel("sensor", "power")
+            schema_dict[
+                vol.Optional(
+                    f"pv_str_{idx}_daily",
+                    description={"suggested_value": row.get("daily_entity")} if row.get("daily_entity") else None,
+                )
+            ] = _entity_sel("sensor", "energy")
+            schema_dict[
+                vol.Optional(f"pv_str_{idx}_panels", default=int(row.get("panels") or 0))
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=200, step=1, mode=selector.NumberSelectorMode.BOX)
+            )
+            schema_dict[
+                vol.Optional(f"pv_str_{idx}_wp", default=int(row.get("panel_wp") or 0))
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=1500, step=5, unit_of_measurement="W", mode=selector.NumberSelectorMode.BOX)
+            )
+        if slot_count < MAX_PV_STRINGS:
+            schema_dict[vol.Optional("add_another_string", default=False)] = selector.BooleanSelector()
+
+        return self.async_show_form(
+            step_id="pv_strings",
+            data_schema=vol.Schema(schema_dict),
+            description_placeholders={"discovery_note": auto_note},
         )
 
     async def async_step_smart_loads(
