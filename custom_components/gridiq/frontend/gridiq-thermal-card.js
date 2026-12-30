@@ -2851,9 +2851,9 @@ export function registerThermalCard(shared) {
             <div class="header">
               <div class="brand"><div class="brand-badge brand-badge-thermal">HP</div><span>${this._escHtml(title)}</span></div>
               <div class="tabs">
-                <button class="tab-btn" data-thermal-sub="overview">Overview</button>
+                <button class="tab-btn" data-thermal-sub="overview">Live</button>
                 <button class="tab-btn" data-thermal-sub="prediction">Prediction</button>
-                <button class="tab-btn" data-thermal-sub="tuning">Controls</button>
+                <button class="tab-btn" data-thermal-sub="tuning">Settings</button>
                 <button class="tab-btn" data-thermal-sub="calibration">Learning</button>
               </div>
             </div>

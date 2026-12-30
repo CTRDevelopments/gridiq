@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.86"
+    assert manifest["version"] == VERSION == "0.8.0-beta.87"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.86"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.87"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.86"
+    assert report.bundle_version == "0.8.0-beta.87"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.86"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.87"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.86"
+    assert wrapped_report.bundle_version == "0.8.0-beta.87"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.86"
+    assert sample_report.bundle_version == "0.8.0-beta.87"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -16499,9 +16499,9 @@ def test_beta57_four_tab_thermal_predbat_ledger_and_brand_agnostic_telemetry(fak
     cc_dir = Path(__file__).resolve().parents[1] / "custom_components" / "gridiq"
     gt_txt = (cc_dir / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
     for tok in (
-        'data-thermal-sub="overview">Overview</button>',
+        'data-thermal-sub="overview">Live</button>',
         'data-thermal-sub="prediction">Prediction</button>',
-        'data-thermal-sub="tuning">Controls</button>',
+        'data-thermal-sub="tuning">Settings</button>',
         'data-thermal-sub="calibration">Learning</button>',
         'data-pred-horizon="48h"',
         'data-ctrl-acc="',
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-371%20passing" in rm_txt
+    assert "pytest-373%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-371%20passing" in rm_txt
+    assert "pytest-373%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-371%20passing" in rm_txt
+    assert "pytest-373%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-371%20passing" in rm_txt
+    assert "pytest-373%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-371%20passing" in rm_txt
+    assert "pytest-373%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21323,3 +21323,49 @@ def test_beta86_energy_card_no_stray_commas_and_valid_learning_watch_properties(
     assert "_solarDampingData" not in en_js
     assert "this._surfYaw.toFixed(2)" in en_js
     assert "this._solarDampData" in en_js
+
+
+# =============================================================================
+# BETA.87: MOVING FROM PREDBAT GUIDE & CARD NAVIGATION / TAB ALIGNMENT
+# =============================================================================
+
+
+def test_beta87_moving_from_predbat_guide_exists_linked_and_current() -> None:
+    """Verify docs/MOVING_FROM_PREDBAT.md exists, is linked from README.md, and covers Shadow Mode, Stochastic DP & cutover."""
+    root_dir = Path(__file__).resolve().parents[1]
+    guide_p = root_dir / "docs" / "MOVING_FROM_PREDBAT.md"
+    assert guide_p.exists()
+    guide_txt = guide_p.read_text(encoding="utf-8")
+    for token in (
+        "Shadow Mode",
+        "pv_metric10_weight",
+        "load_scaling10",
+        "binary_sensor.predbat_car_charging_slot",
+        "Grid Outage Protection",
+        "Per-String Solar (MPPT) Comparison",
+        "Safe 5-Step Cutover Checklist",
+    ):
+        assert token in guide_txt, f"Missing {token!r} in docs/MOVING_FROM_PREDBAT.md"
+
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert "docs/MOVING_FROM_PREDBAT.md" in rm_txt
+
+
+def test_beta87_energy_savings_deeplink_and_thermal_tab_alignment() -> None:
+    """Boxed Verified Savings jumps to Agenda Savings Ledger, Off-Grid Generator jumps to Settings, and Thermal tabs align to Live | Prediction | Settings | Learning."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    en_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert 'data-gvis="box-savings" data-nav="savings"' in en_txt
+    assert 'data-gvis="box-savings" data-nav="controls"' in en_txt
+    assert not re.search(r",\s*,|\{\s*,", en_txt)
+
+    th_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert 'data-thermal-sub="overview">Live</button>' in th_txt
+    assert 'data-thermal-sub="tuning">Settings</button>' in th_txt
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt

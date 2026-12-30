@@ -10222,7 +10222,7 @@ export function registerEnergyCard(shared) {
               </div>
 
               ${ogOn ? `
-              <div class="gvis-box ac-solar" data-gvis="box-savings" data-nav="savings">
+              <div class="gvis-box ac-solar" data-gvis="box-savings" data-nav="controls">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Generator Schedule</span>
                   <span class="gvis-tag ${ogGen.in_favourable_hours === false ? 'purple' : 'green'}" data-gvis="sav-lbl">${ogGen.in_favourable_hours === false ? 'QUIET' : 'FAVOURABLE'}</span>
@@ -10230,7 +10230,7 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-val" data-gvis="sav-val">${this._escHtml(ogGen.next_run_time || 'Solar Covers')}</div>
                 <div class="gvis-box-sub" data-gvis="sav-sub">Today: ${Number(ogGen.today_runtime_min || 0).toFixed(0)}m (${Number(ogGen.today_starts || 0)} starts) · Bulk ${Number(ogGen.bulk_cutoff_soc || 85).toFixed(0)}%</div>
               </div>` : `
-              <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="rates" title="${this._escHtml(t.savTip)}">
+              <div class="gvis-box ac-battery" data-gvis="box-savings" data-nav="savings" title="${this._escHtml(t.savTip)}">
                 <div class="gvis-box-top">
                   <span class="gvis-box-title">Verified Savings</span>
                   <span class="gvis-tag green" data-gvis="sav-lbl">${this._escHtml(t.savLbl)}</span>
