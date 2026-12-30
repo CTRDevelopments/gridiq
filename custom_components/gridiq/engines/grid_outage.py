@@ -1,0 +1,428 @@
+"""Utility Grid Outage Detection, 90-Day Backup Ledger & Automatic Outage Safety Protection.
+
+Features:
+- Event-driven sub-second detection of short utility cutouts (e.g. 15-35s village outages)
+  via an optional Grid Outage / Backup Status sensor (binary alarm, gateway status text,
+  or grid-side voltage/frequency sensor).
+- False-positive guard: ignores planned Victron Off-Grid Idle islanding initiated by GridIQ.
+- Brief 2-second confirmation debounce to filter single-sample Modbus glitches while still
+  capturing genuine short blackouts down to the exact second.
+- Live backup impact tracking (elapsed seconds, home kWh kept running, peak kW, SoC start -> end).
+- Persisted 90-day rolling Grid Outage Ledger in GridIQStorage + Decision Timeline logging.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import TYPE_CHECKING, Any
+
+from homeassistant.util import dt as dt_util
+
+from ..const import CONF_GRID_OUTAGE_SENSOR, DOMAIN
+
+if TYPE_CHECKING:
+    from ..coordinator import GridIQCoordinator
+
+_LOGGER = logging.getLogger(__name__)
+
+OUTAGE_RETENTION_DAYS = 90
+OUTAGE_DEBOUNCE_SEC = 2.0
+OUTAGE_BANNER_TTL_SEC = 86400.0  # Show recent recovered outage banner on Live card for 24h until dismissed
+
+_UNAVAILABLE = frozenset({"", "unknown", "unavailable", "none"})
+
+_ALARM_ENTITY_TOKENS = (
+    "grid_lost",
+    "grid_loss",
+    "grid_fail",
+    "grid_fault",
+    "outage",
+    "blackout",
+    "power_fail",
+    "power_loss",
+    "eps_mode",
+    "eps_active",
+    "backup_active",
+    "off_grid_active",
+    "island_mode",
+    "alarm",
+)
+
+_OUTAGE_STATES = frozenset(
+    {
+        "off_grid",
+        "off-grid",
+        "off grid",
+        "off-grid auto",
+        "off_grid_auto",
+        "off-grid manual",
+        "island",
+        "islanded",
+        "islanding",
+        "eps",
+        "eps_mode",
+        "backup",
+        "backup_mode",
+        "grid_lost",
+        "grid lost",
+        "lost",
+        "disconnected",
+        "fault",
+        "alarm",
+        "outage",
+        "blackout",
+        "no_grid",
+        "no grid",
+    }
+)
+
+_ONLINE_STATES = frozenset(
+    {
+        "on_grid",
+        "on-grid",
+        "on grid",
+        "connected",
+        "grid_connected",
+        "normal",
+        "ok",
+        "online",
+        "grid_ok",
+        "grid ok",
+        "no_alarm",
+        "no alarm",
+        "clear",
+    }
+)
+
+
+def format_duration_compact(seconds: float | int) -> str:
+    """Format outage duration cleanly: '35s', '4m 12s', '1h 22m'."""
+    sec = max(0, int(round(float(seconds or 0))))
+    if sec < 60:
+        return f"{sec}s"
+    mins, rem_s = divmod(sec, 60)
+    if mins < 60:
+        return f"{mins}m {rem_s}s" if rem_s > 0 else f"{mins}m"
+    hrs, rem_m = divmod(mins, 60)
+    return f"{hrs}h {rem_m}m" if rem_m > 0 else f"{hrs}h"
+
+
+def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    rt = getattr(coordinator, "_grid_outage_runtime", None)
+    if not isinstance(rt, dict):
+        rt = {
+            "active": False,
+            "pending_start_ts": None,
+            "start_ts": None,
+            "start_iso": None,
+            "last_tick_ts": None,
+            "start_soc_pct": None,
+            "backed_up_kwh": 0.0,
+            "peak_home_kw": 0.0,
+            "trigger_state": "",
+            "sensor_entity_id": "",
+        }
+        coordinator._grid_outage_runtime = rt  # type: ignore[attr-defined]
+    return rt
+
+
+def _is_alarm_polarity_entity(entity_id: str, friendly_name: str = "") -> bool:
+    comb = f"{entity_id} {friendly_name}".lower()
+    return any(tok in comb for tok in _ALARM_ENTITY_TOKENS)
+
+
+def is_intentional_gridiq_island(
+    coordinator: GridIQCoordinator,
+    entity_id: str = "",
+) -> bool:
+    """Return True when GridIQ itself intentionally opened the grid relay (Victron Off-Grid Idle)."""
+    if not getattr(coordinator, "supports_island_mode", False):
+        return False
+    low_eid = str(entity_id or "").lower()
+    if any(tok in low_eid for tok in ("grid_lost", "grid_loss", "outage", "blackout", "voltage", "freq")):
+        return False
+    gs_debug = str(coordinator.data.get("grid_switch_debug") or "").lower()
+    disp_attrs = coordinator.data.get("target_export_attrs") or {}
+    grid_mode = str(disp_attrs.get("grid_connection_mode") or "").lower()
+    offgrid_idle_on = bool(coordinator.controls.get("off_grid_idle_enable", False))
+    return bool(
+        offgrid_idle_on
+        and ("off-grid" in gs_debug or "inverter only" in gs_debug or "off-grid" in grid_mode)
+    )
+
+
+def classify_grid_outage_state(
+    entity_id: str,
+    raw_state: Any,
+    attrs: dict[str, Any] | None = None,
+    *,
+    currently_active: bool = False,
+) -> tuple[bool | None, str]:
+    """Classify a Home Assistant entity state as (is_outage_or_none, reason_label)."""
+    if raw_state is None:
+        return None, "missing"
+    s_raw = str(raw_state).strip()
+    s_low = s_raw.lower()
+    if s_low in _UNAVAILABLE:
+        return None, "unavailable"
+
+    a = attrs if isinstance(attrs, dict) else {}
+    unit = str(a.get("unit_of_measurement") or "").strip().lower()
+    dev_cls = str(a.get("device_class") or "").strip().lower()
+    friendly = str(a.get("friendly_name") or "")
+
+    if unit in ("v", "volt", "volts") or dev_cls == "voltage":
+        try:
+            v = float(s_raw)
+        except ValueError:
+            return None, "non_numeric_voltage"
+        lo_trip = 190.0 if currently_active else 180.0
+        hi_trip = 258.0 if currently_active else 265.0
+        if v < lo_trip or v > hi_trip:
+            return True, f"Grid voltage out of bounds ({v:.1f} V)"
+        return False, f"Grid voltage normal ({v:.1f} V)"
+
+    if unit in ("hz", "hertz") or dev_cls == "frequency":
+        try:
+            hz = float(s_raw)
+        except ValueError:
+            return None, "non_numeric_freq"
+        lo_f = 49.0 if currently_active else 48.5
+        hi_f = 51.0 if currently_active else 51.5
+        if hz < lo_f or hz > hi_f:
+            return True, f"Grid frequency out of bounds ({hz:.2f} Hz)"
+        return False, f"Grid frequency normal ({hz:.2f} Hz)"
+
+    if s_low in _OUTAGE_STATES:
+        return True, f"Grid status '{s_raw}'"
+    if s_low in _ONLINE_STATES:
+        return False, f"Grid status '{s_raw}'"
+
+    is_alarm = _is_alarm_polarity_entity(entity_id, friendly)
+    if s_low in ("on", "true", "yes", "1", "2"):
+        if is_alarm:
+            return True, f"Grid outage alarm '{s_raw}'"
+        return False, f"Grid connected '{s_raw}'"
+    if s_low in ("off", "false", "no", "0"):
+        if is_alarm:
+            return False, f"Grid alarm clear '{s_raw}'"
+        return True, f"Grid disconnected '{s_raw}'"
+
+    return None, f"unrecognized '{s_raw}'"
+
+
+def is_grid_outage_active(coordinator: GridIQCoordinator) -> bool:
+    """Return True whenever an involuntary utility grid outage is currently active."""
+    rt = _get_runtime(coordinator)
+    return bool(rt.get("active", False))
+
+
+def get_grid_outage_payload(
+    coordinator: GridIQCoordinator,
+    *,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Return complete Grid Outage status, live banner metadata, and 90-day ledger."""
+    ts = time.time() if now_ts is None else float(now_ts)
+    sensor_eid = str(coordinator.config.get(CONF_GRID_OUTAGE_SENSOR) or "").strip()
+    rt = _get_runtime(coordinator)
+    outages = coordinator.storage.prune_grid_outages(now_ts=ts)
+
+    active = bool(rt.get("active", False))
+    active_outage: dict[str, Any] | None = None
+    if active and rt.get("start_ts") is not None:
+        dur_s = max(0, int(round(ts - float(rt["start_ts"]))))
+        active_outage = {
+            "start_ts": float(rt["start_ts"]),
+            "start_iso": str(rt.get("start_iso") or ""),
+            "duration_sec": dur_s,
+            "duration_label": format_duration_compact(dur_s),
+            "backed_up_kwh": round(float(rt.get("backed_up_kwh") or 0.0), 3),
+            "peak_home_kw": round(float(rt.get("peak_home_kw") or 0.0), 2),
+            "start_soc_pct": rt.get("start_soc_pct"),
+            "trigger_state": str(rt.get("trigger_state") or ""),
+        }
+
+    last_outage = outages[0] if outages else None
+    total_dur_90d = sum(int(o.get("duration_sec") or 0) for o in outages)
+    total_kwh_90d = round(sum(float(o.get("backed_up_kwh") or 0.0) for o in outages), 2)
+
+    dismissed_id = str(coordinator.storage.data.get("grid_outage_banner_dismissed_id") or "")
+    recent_banner = False
+    if active:
+        recent_banner = True
+    elif isinstance(last_outage, dict):
+        end_ts = float(last_outage.get("end_ts") or last_outage.get("start_ts") or 0.0)
+        oid = str(last_outage.get("id") or "")
+        if (ts - end_ts) <= OUTAGE_BANNER_TTL_SEC and oid != dismissed_id:
+            recent_banner = True
+
+    return {
+        "sensor_configured": bool(sensor_eid),
+        "sensor_entity_id": sensor_eid or None,
+        "active": active,
+        "active_outage": active_outage,
+        "last_outage": last_outage,
+        "outages_90d": outages,
+        "count_90d": len(outages),
+        "total_duration_90d_sec": total_dur_90d,
+        "total_duration_90d_label": format_duration_compact(total_dur_90d),
+        "total_backed_up_kwh_90d": total_kwh_90d,
+        "banner_visible": recent_banner,
+    }
+
+
+def evaluate_grid_outage(
+    coordinator: GridIQCoordinator,
+    *,
+    now_ts: float | None = None,
+    bypass_debounce: bool = False,
+) -> tuple[bool, bool, bool]:
+    """Evaluate grid outage sensor state, integrate backup kWh, and manage 90-day ledger."""
+    ts = time.time() if now_ts is None else float(now_ts)
+    sensor_eid = str(coordinator.config.get(CONF_GRID_OUTAGE_SENSOR) or "").strip()
+    rt = _get_runtime(coordinator)
+
+    if not sensor_eid:
+        if rt.get("active"):
+            rt["active"] = False
+            rt["pending_start_ts"] = None
+        payload = get_grid_outage_payload(coordinator, now_ts=ts)
+        coordinator.data["grid_outage"] = payload
+        coordinator.data["grid_outage_active"] = False
+        return False, False, False
+
+    st = coordinator.hass.states.get(sensor_eid)
+    raw_state = st.state if st is not None else None
+    attrs = dict(st.attributes) if (st is not None and isinstance(st.attributes, dict)) else {}
+
+    classified, reason = classify_grid_outage_state(
+        sensor_eid,
+        raw_state,
+        attrs,
+        currently_active=bool(rt.get("active")),
+    )
+    if classified is True and is_intentional_gridiq_island(coordinator, sensor_eid):
+        classified = False
+        reason = "Intentional GridIQ Off-Grid Idle"
+
+    home_kw = max(0.0, float(coordinator.data.get("home_power_kw") or 0.0))
+    soc_raw = coordinator.data.get("battery_soc")
+    if soc_raw is None:
+        soc_raw = coordinator.get_float_or_none("battery_soc")
+    soc_pct = round(float(soc_raw), 1) if soc_raw is not None else None
+
+    transitioned = False
+    dirty = False
+
+    if classified is True:
+        if not rt["active"]:
+            if bypass_debounce:
+                confirmed = True
+            else:
+                if rt.get("pending_start_ts") is None:
+                    rt["pending_start_ts"] = ts
+                confirmed = (ts - float(rt["pending_start_ts"])) >= OUTAGE_DEBOUNCE_SEC
+
+            if confirmed:
+                start_t = float(rt.get("pending_start_ts") or ts)
+                rt["active"] = True
+                rt["start_ts"] = start_t
+                rt["start_iso"] = dt_util.now().strftime("%d %b %H:%M")
+                rt["last_tick_ts"] = ts
+                rt["start_soc_pct"] = soc_pct
+                rt["backed_up_kwh"] = 0.0
+                rt["peak_home_kw"] = round(home_kw, 2)
+                rt["trigger_state"] = reason
+                rt["sensor_entity_id"] = sensor_eid
+                rt["pending_start_ts"] = None
+                transitioned = True
+                _LOGGER.warning(
+                    "GridIQ Grid Outage detected on %s (%s) — activating backup protection",
+                    sensor_eid,
+                    reason,
+                )
+                try:
+                    from .decision_timeline import record_decision_event
+
+                    record_decision_event(
+                        coordinator,
+                        category="inverter",
+                        severity="warning",
+                        title="Grid Power Outage Detected",
+                        detail=f"{reason} — holding Self-Use & pausing EV charging to protect backup battery.",
+                        signature="grid_outage_active",
+                    )
+                except Exception:  # noqa: BLE001
+                    pass
+        else:
+            prev_ts = float(rt.get("last_tick_ts") or ts)
+            dt_s = max(0.0, min(600.0, ts - prev_ts))
+            if dt_s > 0.0 and home_kw > 0.0:
+                rt["backed_up_kwh"] = float(rt.get("backed_up_kwh") or 0.0) + (home_kw * dt_s / 3600.0)
+            rt["peak_home_kw"] = max(float(rt.get("peak_home_kw") or 0.0), round(home_kw, 2))
+            rt["last_tick_ts"] = ts
+
+    elif classified is False:
+        rt["pending_start_ts"] = None
+        if rt.get("active"):
+            prev_ts = float(rt.get("last_tick_ts") or ts)
+            dt_s = max(0.0, min(600.0, ts - prev_ts))
+            if dt_s > 0.0 and home_kw > 0.0:
+                rt["backed_up_kwh"] = float(rt.get("backed_up_kwh") or 0.0) + (home_kw * dt_s / 3600.0)
+            start_t = float(rt.get("start_ts") or ts)
+            dur_s = max(1, int(round(ts - start_t)))
+            backed_kwh = round(float(rt.get("backed_up_kwh") or 0.0), 3)
+            peak_kw = round(max(float(rt.get("peak_home_kw") or 0.0), home_kw), 2)
+            start_soc = rt.get("start_soc_pct")
+            end_soc = soc_pct
+
+            rec = coordinator.storage.record_grid_outage(
+                start_ts=start_t,
+                end_ts=ts,
+                start_label=str(rt.get("start_iso") or dt_util.now().strftime("%d %b %H:%M")),
+                end_label=dt_util.now().strftime("%d %b %H:%M"),
+                duration_sec=dur_s,
+                duration_label=format_duration_compact(dur_s),
+                backed_up_kwh=backed_kwh,
+                peak_home_kw=peak_kw,
+                start_soc_pct=start_soc,
+                end_soc_pct=end_soc,
+                trigger_state=str(rt.get("trigger_state") or ""),
+                sensor_entity_id=sensor_eid,
+            )
+            rt["active"] = False
+            rt["start_ts"] = None
+            rt["last_tick_ts"] = None
+            transitioned = True
+            dirty = True
+            _LOGGER.info(
+                "GridIQ Grid Outage restored after %s (%.3f kWh backed up, peak %.1f kW)",
+                rec["duration_label"],
+                backed_kwh,
+                peak_kw,
+            )
+            try:
+                from .decision_timeline import record_decision_event
+
+                soc_txt = (
+                    f" · SoC {start_soc:.0f}%→{end_soc:.0f}%"
+                    if (start_soc is not None and end_soc is not None)
+                    else ""
+                )
+                record_decision_event(
+                    coordinator,
+                    category="inverter",
+                    severity="info",
+                    title=f"Grid Restored ({rec['duration_label']} outage protected)",
+                    detail=f"Backed up {backed_kwh:.2f} kWh (peak {peak_kw:.1f} kW{soc_txt}) — resuming normal GridIQ schedule.",
+                    signature=f"grid_outage_restored_{rec['id']}",
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
+    payload = get_grid_outage_payload(coordinator, now_ts=ts)
+    coordinator.data["grid_outage"] = payload
+    coordinator.data["grid_outage_active"] = bool(payload["active"])
+    return bool(payload["active"]), transitioned, dirty

@@ -2096,6 +2096,57 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
     )
 
     # -------------------------------------------------------------------------
+    # BRANCH 0A: AUTOMATIC UTILITY GRID OUTAGE PROTECTION (BACKUP SAFE MODE)
+    # -------------------------------------------------------------------------
+    from .grid_outage import evaluate_grid_outage, get_grid_outage_payload
+
+    outage_active_now, _outage_tr, outage_dirty = evaluate_grid_outage(coordinator)
+    if outage_dirty:
+        await coordinator.storage.async_save()
+    outage_payload = get_grid_outage_payload(coordinator)
+    if outage_active_now:
+        act_o = outage_payload.get("active_outage") or {}
+        dur_lbl = str(act_o.get("duration_label") or "0s")
+        trig_lbl = str(act_o.get("trigger_state") or "Utility grid lost")
+        summary = (
+            f"Grid Power Outage Active ({dur_lbl}) — {trig_lbl}. "
+            "Holding clean Self-Use for uninterrupted home backup & full solar recharge."
+        )
+        outcome = await _dispatch_inverter_intent(
+            coordinator,
+            InverterIntent(
+                intent=InverterIntentType.SELF_USE,
+                target_power_kw=None,
+                target_soc_pct=hw_min_soc_pct,
+                reason=summary,
+                **restore_kw,
+            ),
+            signed_export_kw=0.0,
+            min_soc_pct=hw_min_soc_pct,
+        )
+        attrs = {
+            "last_calculated": str(now),
+            "inverter_backend": backend,
+            "inverter_capabilities": caps.to_dict(),
+            "ess_mode": ess_mode,
+            "active_strategy_mode": active_strategy,
+            "export_mode": "Grid Outage Protection",
+            "grid_connection_mode": "Grid Lost (Backup)",
+            "max_phase_load_kw": round(max_phase_kw, 2),
+            "phase_loads_kw": phase_loads,
+            "dynamic_reserve_floor_pct": round(prev_floor_pct, 1),
+            "terminal_reserve_floor_pct": round(terminal_floor_pct, 1),
+            "debug_status": summary,
+            "grid_outage_active": True,
+            "grid_outage": outage_payload,
+        }
+        coordinator.data["target_export_kw"] = 0.0
+        coordinator.data["target_export_attrs"] = _apply_outcome_to_attrs(
+            attrs, outcome, default_summary=summary
+        )
+        return
+
+    # -------------------------------------------------------------------------
     # BRANCH 0B: MANUAL FORCE CHARGE / FORCE EXPORT OVERRIDES
     # -------------------------------------------------------------------------
     if ess_mode == "Force Charge":

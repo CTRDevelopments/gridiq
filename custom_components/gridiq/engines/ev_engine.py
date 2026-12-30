@@ -1143,6 +1143,12 @@ async def async_run_ev_controller(
         status_label = "Disconnected"
         reason = "Plug in a vehicle to begin automatic identification and scheduling."
         manage_mode_manual = False
+    elif bool(coordinator.data.get("grid_outage_active", False)):
+        should_charge = False
+        desired_amps = 0
+        passive_standby = False
+        status_label = "Paused (Grid Outage)"
+        reason = "Utility grid outage active — pausing EV charging to protect home backup battery."
     elif free_cap_reached:
         status_label = "Free Cap Reached"
         cap_lbl = active_flex_up.label if (active_flex_up is not None and active_flex_up.label) else "Shared Free Energy"

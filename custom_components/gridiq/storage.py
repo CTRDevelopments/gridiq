@@ -20,8 +20,10 @@ from .const import (
     STORAGE_VERSION,
 )
 
-_ADAPTER_LOG_MAX_AGE_SEC = 86400.0
-_ADAPTER_LOG_MAX_ITEMS = 100
+_ADAPTER_LOG_MAX_AGE_SEC = 90.0 * 86400.0
+_GRID_OUTAGE_MAX_AGE_SEC = 90.0 * 86400.0
+_GRID_OUTAGE_MAX_ITEMS = 200
+_ADAPTER_LOG_MAX_ITEMS = 200
 _TUG_OF_WAR_WINDOW_SEC = 900.0
 _FLEX_BASELINE_MAX_DAYS = 35
 OCTOPUS_BASELINE_WEEKDAYS = 10
@@ -273,6 +275,8 @@ def _default_data() -> dict[str, Any]:
         "calibration_test": _default_calibration_test(),
         # Rolling 24-hour adapter conflict & write-verification event log
         "adapter_events": [],
+        "grid_outages": [],
+        "grid_outage_banner_dismissed_id": "",
         # Rolling 24-hour causal Decision Timeline ("Why Did GridIQ Do That?")
         "decision_timeline": [],
     }
@@ -432,6 +436,7 @@ class GridIQStorage:
 
         self.data = defaults
         self.prune_adapter_events()
+        self.prune_grid_outages()
         return self.data
 
     async def async_save(self) -> None:
@@ -1022,6 +1027,86 @@ class GridIQStorage:
                 ev["resolved_at"] = now_iso
                 changed += 1
         return changed
+
+    def prune_grid_outages(
+        self,
+        now_ts: float | None = None,
+        max_age_sec: float = _GRID_OUTAGE_MAX_AGE_SEC,
+    ) -> list[dict[str, Any]]:
+        """Keep rolling 90-day Grid Outage Ledger (newest 200 events)."""
+        cutoff = (time.time() if now_ts is None else float(now_ts)) - max_age_sec
+        raw = self.data.get("grid_outages")
+        if not isinstance(raw, list):
+            self.data["grid_outages"] = []
+            return self.data["grid_outages"]
+        kept = [
+            item
+            for item in raw
+            if isinstance(item, dict)
+            and float(item.get("end_ts", item.get("start_ts", 0.0))) >= cutoff
+        ]
+        kept.sort(key=lambda r: float(r.get("start_ts", 0.0)), reverse=True)
+        if len(kept) > _GRID_OUTAGE_MAX_ITEMS:
+            kept = kept[:_GRID_OUTAGE_MAX_ITEMS]
+        self.data["grid_outages"] = kept
+        return kept
+
+    def record_grid_outage(
+        self,
+        *,
+        start_ts: float,
+        end_ts: float,
+        start_label: str,
+        end_label: str,
+        duration_sec: int,
+        duration_label: str,
+        backed_up_kwh: float,
+        peak_home_kw: float,
+        start_soc_pct: float | None,
+        end_soc_pct: float | None,
+        trigger_state: str,
+        sensor_entity_id: str,
+    ) -> dict[str, Any]:
+        """Append a completed utility grid outage to the 90-day ledger."""
+        outages = self.prune_grid_outages(now_ts=end_ts)
+        rec = {
+            "id": f"outage_{int(start_ts)}",
+            "start_ts": round(float(start_ts), 1),
+            "end_ts": round(float(end_ts), 1),
+            "start_label": str(start_label),
+            "end_label": str(end_label),
+            "duration_sec": max(1, int(duration_sec)),
+            "duration_label": str(duration_label),
+            "backed_up_kwh": round(max(0.0, float(backed_up_kwh)), 3),
+            "peak_home_kw": round(max(0.0, float(peak_home_kw)), 2),
+            "start_soc_pct": round(float(start_soc_pct), 1) if start_soc_pct is not None else None,
+            "end_soc_pct": round(float(end_soc_pct), 1) if end_soc_pct is not None else None,
+            "trigger_state": str(trigger_state),
+            "sensor_entity_id": str(sensor_entity_id),
+        }
+        outages.insert(0, rec)
+        self.data["grid_outages"] = outages[:_GRID_OUTAGE_MAX_ITEMS]
+        self.data["grid_outage_banner_dismissed_id"] = ""
+        return rec
+
+    def dismiss_grid_outage_banner(
+        self, outage_id: str | None = None, *, now_ts: float | None = None
+    ) -> None:
+        """Mark the latest recovered grid outage banner as dismissed on the Live card."""
+        if outage_id:
+            target_id = str(outage_id)
+        else:
+            outages = self.prune_grid_outages(now_ts=now_ts)
+            target_id = str((outages[0].get("id") if outages else "") or "")
+        self.data["grid_outage_banner_dismissed_id"] = target_id
+
+    def clear_grid_outages(self) -> int:
+        """Clear all recorded grid outage events from the 90-day ledger."""
+        raw = self.data.get("grid_outages")
+        cnt = len(raw) if isinstance(raw, list) else 0
+        self.data["grid_outages"] = []
+        self.data["grid_outage_banner_dismissed_id"] = ""
+        return cnt
 
     def clear_adapter_events(self) -> int:
         """Clear all entries from the 24-hour adapter event log."""

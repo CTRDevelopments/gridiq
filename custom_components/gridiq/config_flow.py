@@ -292,6 +292,7 @@ from .const import (
     CONF_GRID_POWER_L1,
     CONF_GRID_POWER_L2,
     CONF_GRID_POWER_L3,
+    CONF_GRID_OUTAGE_SENSOR,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
@@ -1131,6 +1132,8 @@ def _unified_inverter_schema(
                     _req_or_opt(CONF_HOME_POWER): _entity_sel("sensor", "power"),
                 }
             )
+
+    schema[_opt(CONF_GRID_OUTAGE_SENSOR)] = _entity_sel(["binary_sensor", "sensor"])
 
     if is_options:
         schema[
@@ -3796,6 +3799,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_PV_POWER,
                 CONF_PV_DAILY,
                 CONF_GRID_SWITCH_POSITION,
+                CONF_GRID_OUTAGE_SENSOR,
                 CONF_EXPORT_LIMIT_ENTITY,
             ]
             if prev_phase == PHASE_THREE:

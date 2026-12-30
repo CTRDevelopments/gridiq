@@ -751,19 +751,32 @@ class AdapterConflictMonitor:
             _LOGGER.debug("Could not mirror adapter event to HA logbook: %s", err)
 
     def get_payload(self, adapter: str | None = None) -> dict[str, Any]:
-        """Return active warnings and full 24h event history for WebSocket & UI cards."""
-        events = self._coordinator.storage.prune_adapter_events()
+        """Return active warnings, 24h & 90d event history, and 90-day Grid Outage Ledger."""
+        from .grid_outage import get_grid_outage_payload
+
+        now_ts = time.time()
+        events_90d = self._coordinator.storage.prune_adapter_events(now_ts=now_ts)
         if adapter:
-            filtered = [ev for ev in events if ev.get("adapter") == adapter]
+            filtered_90d = [ev for ev in events_90d if ev.get("adapter") == adapter]
         else:
-            filtered = list(events)
-        active = [ev for ev in filtered if ev.get("status") == "active"]
+            filtered_90d = list(events_90d)
+        cutoff_24h = now_ts - 86400.0
+        filtered_24h = [
+            ev
+            for ev in filtered_90d
+            if float(ev.get("last_seen_ts", ev.get("first_seen_ts", 0.0))) >= cutoff_24h
+        ]
+        active = [ev for ev in filtered_24h if ev.get("status") == "active"]
+        outage_payload = get_grid_outage_payload(self._coordinator, now_ts=now_ts)
         return {
             "active_warnings": active,
-            "events_24h": filtered,
+            "events_24h": filtered_24h,
+            "events_90d": filtered_90d,
             "active_count": len(active),
-            "total_24h_count": len(filtered),
+            "total_24h_count": len(filtered_24h),
+            "total_90d_count": len(filtered_90d),
             "watched_count": len(self._watched),
+            "grid_outages": outage_payload,
         }
 
     def _publish_summary(self) -> None:
@@ -786,9 +799,11 @@ class AdapterConflictMonitor:
             "ev_active_count": ev_active,
             "thermal_active_count": hp_active,
             "total_24h_count": payload["total_24h_count"],
+            "total_90d_count": payload["total_90d_count"],
             "watched_count": payload["watched_count"],
             "active_warnings": payload["active_warnings"][:10],
             "latest_event_ts": latest_ts,
+            "grid_outages": payload["grid_outages"],
         }
 
         for attr_key, scoped_count in (

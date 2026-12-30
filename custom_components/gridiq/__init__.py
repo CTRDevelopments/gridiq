@@ -84,6 +84,7 @@ from .const import (
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_IMPORT_POWER,
     CONF_GRID_POWER,
+    CONF_GRID_OUTAGE_SENSOR,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_VEBUS_MODE_ENTITY,
     CONF_HEAT_PUMP_POWER,
@@ -219,6 +220,7 @@ _CONFIG_TO_CARD_KEYS: dict[str, str] = {
     CONF_GRID_IMPORT_DAILY: "grid_import_daily",
     CONF_GRID_EXPORT_DAILY: "grid_export_daily",
     CONF_GRID_SWITCH_POSITION: "grid_switch_position",
+    CONF_GRID_OUTAGE_SENSOR: "grid_outage_sensor",
     CONF_HOME_POWER: "home_power",
     CONF_SOLCAST_TODAY: "solcast_today",
     CONF_SOLCAST_TOMORROW: "solcast_tomorrow",
@@ -1851,6 +1853,38 @@ async def _ws_ev_calibration(
     connection.send_result(msg["id"], res)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/grid_outage_action",
+        vol.Optional("entry_id"): str,
+        vol.Required("action"): vol.In(("dismiss_banner", "clear_outages")),
+        vol.Optional("outage_id"): vol.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def _ws_grid_outage_action(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Dismiss the Live Grid Outage notice banner or clear the 90-day Grid Outage Ledger."""
+    from .engines.grid_outage import get_grid_outage_payload
+
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    action = str(msg.get("action") or "")
+    if action == "dismiss_banner":
+        coordinator.storage.dismiss_grid_outage_banner(msg.get("outage_id"))
+    elif action == "clear_outages":
+        coordinator.storage.clear_grid_outages()
+    await coordinator.storage.async_save()
+    payload = get_grid_outage_payload(coordinator)
+    coordinator.data["grid_outage"] = payload
+    coordinator.async_set_updated_data(dict(coordinator.data))
+    connection.send_result(msg["id"], {"ok": True, "grid_outages": payload})
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """Serve the frontend/ directory and load gridiq-card.js into the HA frontend."""
     if hass.data[DOMAIN].get("_frontend_registered"):
@@ -2274,6 +2308,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/get_solar_damping", _ws_get_solar_damping),
         ("gridiq/set_ev_charge_plan", _ws_set_ev_charge_plan),
         ("gridiq/ev_calibration", _ws_ev_calibration),
+        ("gridiq/grid_outage_action", _ws_grid_outage_action),
         ("gridiq/run_what_if", _ws_run_what_if),
         ("gridiq/optimize_strategy", _ws_optimize_strategy),
         ("gridiq/get_optimize_progress", _ws_get_optimize_progress),

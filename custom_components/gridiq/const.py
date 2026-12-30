@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.80"
+VERSION = "0.8.0-beta.81"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -396,6 +396,7 @@ CONF_MODBUS_HUB = "modbus_hub"
 CONF_GX_SLAVE_ID = "gx_slave_id"
 CONF_VEBUS_SLAVE_ID = "vebus_slave_id"
 CONF_GRID_SWITCH_POSITION = "grid_switch_position"
+CONF_GRID_OUTAGE_SENSOR = "grid_outage_sensor"
 
 # SolaX Power Modbus Control Entities (SolaX, Solis, Growatt, Sofar, Qcells)
 CONF_SOLAX_CONTROL_METHOD = "solax_control_method"

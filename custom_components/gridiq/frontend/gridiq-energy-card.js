@@ -9477,6 +9477,18 @@ export function registerEnergyCard(shared) {
       const reasonCode = String(this._attr('dispatcher_sensor', 'decision_reason_code', ''));
       const decisionSummary = String(this._attr('dispatcher_sensor', 'decision_summary', ''));
       const alerts = [];
+      const _acDataLive = this._getScopedAdapterData(null);
+      const _outInfo = _acDataLive.gridOutages || this._attr('dispatcher_sensor', 'grid_outage', null);
+      if (_outInfo && typeof _outInfo === 'object' && _outInfo.banner_visible) {
+        if (_outInfo.active && _outInfo.active_outage) {
+          const ao = _outInfo.active_outage;
+          alerts.push(`<div class="alert alert-red" data-open-outage-log style="cursor:pointer;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Grid Power Outage Active — Battery Backup (${this._escHtml(ao.duration_label || '0s')})</div><div class="alert-sub">${this._escHtml(ao.trigger_state || 'Utility grid lost')} · ${Number(ao.backed_up_kwh || 0).toFixed(2)} kWh backed up · Holding Self-Use &amp; EV paused · Tap to view 90-day log.</div></div></div>`);
+        } else if (_outInfo.last_outage) {
+          const lo = _outInfo.last_outage;
+          const socTxt = (lo.start_soc_pct != null && lo.end_soc_pct != null) ? ` · SoC ${Number(lo.start_soc_pct).toFixed(0)}%→${Number(lo.end_soc_pct).toFixed(0)}%` : '';
+          alerts.push(`<div class="alert alert-amber" data-open-outage-log style="cursor:pointer;"><div class="alert-dot"></div><div class="alert-body" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;"><div><div class="alert-title">Grid Outage Protected · ${this._escHtml(lo.start_label || '')} (${this._escHtml(lo.duration_label || '')})</div><div class="alert-sub">${Number(lo.backed_up_kwh || 0).toFixed(2)} kWh backed up${socTxt} · ${Number(_outInfo.count_90d || 1)} in 90d · Tap to view 90-day log.</div></div><button type="button" class="ac-btn" data-outage-dismiss="${this._escHtml(lo.id || '')}" style="flex-shrink:0;">Dismiss</button></div></div>`);
+        }
+      }
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here to resume Auto.</div></div></div>`);
       } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
@@ -10225,6 +10237,18 @@ export function registerEnergyCard(shared) {
       const highPhase = maxPhaseKw > 5.5;
 
       const alerts = [];
+      const _acDataLive = this._getScopedAdapterData(null);
+      const _outInfo = _acDataLive.gridOutages || this._attr('dispatcher_sensor', 'grid_outage', null);
+      if (_outInfo && typeof _outInfo === 'object' && _outInfo.banner_visible) {
+        if (_outInfo.active && _outInfo.active_outage) {
+          const ao = _outInfo.active_outage;
+          alerts.push(`<div class="alert alert-red" data-open-outage-log style="cursor:pointer;"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Grid Power Outage Active — Battery Backup (${this._escHtml(ao.duration_label || '0s')})</div><div class="alert-sub">${this._escHtml(ao.trigger_state || 'Utility grid lost')} · ${Number(ao.backed_up_kwh || 0).toFixed(2)} kWh backed up · Holding Self-Use &amp; EV paused · Tap to view 90-day log.</div></div></div>`);
+        } else if (_outInfo.last_outage) {
+          const lo = _outInfo.last_outage;
+          const socTxt = (lo.start_soc_pct != null && lo.end_soc_pct != null) ? ` · SoC ${Number(lo.start_soc_pct).toFixed(0)}%→${Number(lo.end_soc_pct).toFixed(0)}%` : '';
+          alerts.push(`<div class="alert alert-amber" data-open-outage-log style="cursor:pointer;"><div class="alert-dot"></div><div class="alert-body" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;"><div><div class="alert-title">Grid Outage Protected · ${this._escHtml(lo.start_label || '')} (${this._escHtml(lo.duration_label || '')})</div><div class="alert-sub">${Number(lo.backed_up_kwh || 0).toFixed(2)} kWh backed up${socTxt} · ${Number(_outInfo.count_90d || 1)} in 90d · Tap to view 90-day log.</div></div><button type="button" class="ac-btn" data-outage-dismiss="${this._escHtml(lo.id || '')}" style="flex-shrink:0;">Dismiss</button></div></div>`);
+        }
+      }
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here or select Auto to resume.</div></div></div>`);
       } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
@@ -12138,6 +12162,21 @@ export function registerEnergyCard(shared) {
     }
 
     _bindBodyEvents(bodyEl) {
+      bodyEl.querySelectorAll('[data-outage-dismiss]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleGridOutageAction('dismiss_banner', btn.dataset.outageDismiss || '');
+      }));
+      bodyEl.querySelectorAll('[data-open-outage-log]').forEach((el) => el.addEventListener('click', () => {
+        if (this._kioskMode) return;
+        this._activeTab = 'controls';
+        if (this._ctrlSections) this._ctrlSections.system = true;
+        this._adapterLogOpen = true;
+        this._adapterLogWindow = '90d';
+        this._fetchAdapterEvents(true, null);
+        this._lastWatchedSig = '';
+        this._lastLiveFastSig = '';
+        this._render();
+      }));
       bodyEl.querySelectorAll('[data-nav]').forEach((el) => el.addEventListener('click', () => {
         if (this._kioskMode) return;
         this._pendingGridMode = null;

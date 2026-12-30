@@ -33,6 +33,7 @@ from .adapters.tariffs import (
 )
 from .adapters.tariffs.kraken_fetcher import async_refresh_tariff_cache
 from .const import (
+    CONF_GRID_OUTAGE_SENSOR,
     CONF_ENABLE_SOLAR_PV,
     CONF_ENABLE_INVERTER_BATTERY,
     DEFAULT_COUPLED_MAX_BOOST_C,
@@ -587,6 +588,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "smart_loads_attrs": {},
             "latest_decision_event": (self.storage.prune_decision_timeline()[:1] or [None])[0],
             "grid_switch_debug_attrs": {},
+            "grid_outage_active": False,
+            "grid_outage": {},
             "overnight_target_soc": 95.0,
             "overnight_target_attrs": {},
             "is_arbitrage_profitable": False,
@@ -1654,6 +1657,14 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
             )
 
+        outage_eid = self.get_entity_id(CONF_GRID_OUTAGE_SENSOR)
+        if outage_eid:
+            self._unsubs.append(
+                async_track_state_change_event(
+                    self.hass, [outage_eid], self._handle_grid_outage_trigger
+                )
+            )
+
         # Watch account rate sensors AND companion BottlecapDave next_day_rates event entities
         agile_rate_eids: list[str] = []
         for conf_k in (CONF_EXPORT_RATE_SENSOR, CONF_IMPORT_RATE_SENSOR):
@@ -1973,6 +1984,46 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._seen_tomorrow_rate_sigs[entity_id] = sig
         self._schedule_rate_arrival_replan(entity_id, sig[0])
+
+    @callback
+    def _handle_grid_outage_trigger(self, event: Event) -> None:
+        """React immediately to utility grid outage / restoration state changes."""
+        self.hass.async_create_task(self._async_process_grid_outage_change())
+
+    async def _async_process_grid_outage_change(self) -> None:
+        """Evaluate outage state with brief debounce and trigger backup protection on transitions."""
+        from .engines.grid_outage import OUTAGE_DEBOUNCE_SEC, evaluate_grid_outage
+
+        active_now, transitioned, dirty = evaluate_grid_outage(self)
+        if not transitioned and not active_now and getattr(self, "_grid_outage_runtime", {}).get("pending_start_ts") is not None:
+            @callback
+            def _confirm_outage(_now: datetime.datetime) -> None:
+                self.hass.async_create_task(self._async_confirm_pending_grid_outage())
+
+            async_call_later(self.hass, OUTAGE_DEBOUNCE_SEC + 0.2, _confirm_outage)
+            return
+
+        if dirty:
+            await self.storage.async_save()
+        if transitioned:
+            self.async_set_updated_data(dict(self.data))
+            if self.inverter_battery_enabled and self.controls.get("dispatcher_enable", True):
+                await self.async_run_dispatcher()
+            if self.ev_enabled:
+                await self.async_run_ev_controller()
+
+    async def _async_confirm_pending_grid_outage(self) -> None:
+        from .engines.grid_outage import evaluate_grid_outage
+
+        _active, transitioned, dirty = evaluate_grid_outage(self)
+        if dirty:
+            await self.storage.async_save()
+        if transitioned:
+            self.async_set_updated_data(dict(self.data))
+            if self.inverter_battery_enabled and self.controls.get("dispatcher_enable", True):
+                await self.async_run_dispatcher()
+            if self.ev_enabled:
+                await self.async_run_ev_controller()
 
     @callback
     def _handle_billing_power_trigger(self, event: Event) -> None:

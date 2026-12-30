@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.80"
+    assert manifest["version"] == VERSION == "0.8.0-beta.81"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.80"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.81"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.80"
+    assert report.bundle_version == "0.8.0-beta.81"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.80"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.81"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.80"
+    assert wrapped_report.bundle_version == "0.8.0-beta.81"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.80"
+    assert sample_report.bundle_version == "0.8.0-beta.81"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-347%20passing" in rm_txt
+    assert "pytest-353%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-347%20passing" in rm_txt
+    assert "pytest-353%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-347%20passing" in rm_txt
+    assert "pytest-353%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-347%20passing" in rm_txt
+    assert "pytest-353%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-347%20passing" in rm_txt
+    assert "pytest-353%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20706,6 +20706,201 @@ def test_beta80_frontend_confidence_fan_cautious_option_and_badge_match() -> Non
 
     sel_txt = (root_dir / "custom_components" / "gridiq" / "select.py").read_text(encoding="utf-8")
     assert '"Auto (Risk-Cautious)"' in sel_txt
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.81: UTILITY GRID OUTAGE DETECTION, 90-DAY LEDGER, LOG TOGGLE & BACKUP PROTECTION
+# =============================================================================
+
+
+def test_beta81_grid_outage_classifier_all_sensor_types_and_victron_island_guard(fake_hass: Any) -> None:
+    """classify_grid_outage_state supports alarm binaries, gateway status text, voltage & frequency, and ignores intentional Victron islanding."""
+    from custom_components.gridiq.const import CONF_ENABLE_OFF_GRID_IDLE
+    from custom_components.gridiq.engines.grid_outage import (
+        classify_grid_outage_state,
+        format_duration_compact,
+        is_intentional_gridiq_island,
+    )
+
+    assert classify_grid_outage_state("binary_sensor.victron_grid_lost_alarm", "on")[0] is True
+    assert classify_grid_outage_state("binary_sensor.victron_grid_lost_alarm", "off")[0] is False
+    assert classify_grid_outage_state("sensor.sigen_plant_grid_status", "Off-Grid Auto")[0] is True
+    assert classify_grid_outage_state("sensor.sigen_plant_grid_status", "On-Grid")[0] is False
+    assert classify_grid_outage_state("binary_sensor.gateway_grid_connected", "off")[0] is True
+    assert classify_grid_outage_state("binary_sensor.gateway_grid_connected", "on")[0] is False
+    assert classify_grid_outage_state("sensor.grid_voltage", "0.0", {"unit_of_measurement": "V"})[0] is True
+    assert classify_grid_outage_state("sensor.grid_voltage", "238.5", {"unit_of_measurement": "V"})[0] is False
+    assert classify_grid_outage_state("sensor.grid_freq", "47.2", {"unit_of_measurement": "Hz"})[0] is True
+    assert classify_grid_outage_state("sensor.grid_freq", "50.01", {"unit_of_measurement": "Hz"})[0] is False
+    assert classify_grid_outage_state("sensor.sigen_plant_grid_status", "unavailable")[0] is None
+    assert format_duration_compact(35) == "35s"
+    assert format_duration_compact(252) == "4m 12s"
+
+    coord = _make_coordinator(fake_hass, {CONF_INVERTER_BACKEND: INVERTER_BACKEND_VICTRON_GX, CONF_ENABLE_OFF_GRID_IDLE: True})
+    coord.controls["off_grid_idle_enable"] = True
+    coord.data["grid_switch_debug"] = "Off-Grid (Inverter Only)"
+    assert is_intentional_gridiq_island(coord, "sensor.victron_grid_status") is True
+    assert is_intentional_gridiq_island(coord, "binary_sensor.victron_grid_lost_alarm") is False
+
+
+def test_beta81_short_35s_village_outage_lifecycle_backup_kwh_and_90d_ledger(fake_hass: Any) -> None:
+    """Short 35s outage debounces, integrates backed-up kWh & SoC drop, logs to 90-day ledger, and shows dismissible Live banner."""
+    from custom_components.gridiq.const import CONF_GRID_OUTAGE_SENSOR
+    from custom_components.gridiq.engines.grid_outage import (
+        evaluate_grid_outage,
+        get_grid_outage_payload,
+    )
+
+    eid = "sensor.gateway_grid_status"
+    coord = _make_coordinator(fake_hass, {CONF_GRID_OUTAGE_SENSOR: eid})
+    coord.data["home_power_kw"] = 3.6
+    coord.data["battery_soc"] = 68.0
+    fake_hass.states.set(eid, "On-Grid")
+
+    act, tr, dirty = evaluate_grid_outage(coord, now_ts=1000.0)
+    assert act is False and tr is False and dirty is False
+
+    fake_hass.states.set(eid, "Off-Grid")
+    act, tr, _ = evaluate_grid_outage(coord, now_ts=2000.0)
+    assert act is False and tr is False
+    act, tr, _ = evaluate_grid_outage(coord, now_ts=2002.5)
+    assert act is True and tr is True
+    assert coord.data["grid_outage_active"] is True
+
+    coord.data["battery_soc"] = 67.5
+    fake_hass.states.set(eid, "On-Grid")
+    act, tr, dirty = evaluate_grid_outage(coord, now_ts=2035.0)
+    assert act is False and tr is True and dirty is True
+
+    pl = get_grid_outage_payload(coord, now_ts=2040.0)
+    assert pl["count_90d"] == 1
+    assert pl["banner_visible"] is True
+    lo = pl["last_outage"]
+    assert lo["duration_sec"] == 35 and lo["duration_label"] == "35s"
+    assert lo["backed_up_kwh"] > 0.02
+    assert lo["start_soc_pct"] == 68.0 and lo["end_soc_pct"] == 67.5
+
+    coord.storage.dismiss_grid_outage_banner(lo["id"])
+    pl2 = get_grid_outage_payload(coord, now_ts=2045.0)
+    assert pl2["banner_visible"] is False
+    assert pl2["count_90d"] == 1
+
+
+def test_beta81_90d_storage_pruning_and_conflict_monitor_24h_vs_90d_split(fake_hass: Any) -> None:
+    """Adapter log retains 90d while cleanly separating events_24h and events_90d; outages prune cleanly past 90 days."""
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+
+    coord = _make_coordinator(fake_hass, {})
+    now_ts = 2_000_000_000.0
+    coord.storage.data["adapter_events"] = [
+        {"id": "e1", "adapter": "inverter", "status": "resolved", "last_seen_ts": now_ts - 7200.0},
+        {"id": "e2", "adapter": "inverter", "status": "resolved", "last_seen_ts": now_ts - (15 * 86400.0)},
+        {"id": "e3", "adapter": "inverter", "status": "resolved", "last_seen_ts": now_ts - (100 * 86400.0)},
+    ]
+    kept = coord.storage.prune_adapter_events(now_ts=now_ts)
+    assert [e["id"] for e in kept] == ["e1", "e2"]
+
+    coord.storage.data["grid_outages"] = [
+        {"id": "o1", "start_ts": now_ts - 3600.0, "end_ts": now_ts - 3565.0, "duration_sec": 35, "backed_up_kwh": 0.04},
+        {"id": "o2", "start_ts": now_ts - (95 * 86400.0), "end_ts": now_ts - (95 * 86400.0) + 60, "duration_sec": 60, "backed_up_kwh": 0.1},
+    ]
+    kept_o = coord.storage.prune_grid_outages(now_ts=now_ts)
+    assert [o["id"] for o in kept_o] == ["o1"]
+
+    mon = AdapterConflictMonitor(coord)
+    pl = mon.get_payload()
+    assert "events_24h" in pl and "events_90d" in pl and "grid_outages" in pl
+
+
+@pytest.mark.asyncio
+async def test_beta81_dispatcher_automatic_grid_outage_protection_holds_self_use(fake_hass: Any) -> None:
+    """When an involuntary grid outage is active, dispatcher immediately enters Grid Outage Protection (SELF_USE)."""
+    from custom_components.gridiq.const import CONF_GRID_OUTAGE_SENSOR
+    from custom_components.gridiq.engines.dispatcher import async_execute_dispatch
+    from custom_components.gridiq.engines.grid_outage import evaluate_grid_outage
+
+    eid = "binary_sensor.grid_lost_alarm"
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+            CONF_BATTERY_SOC: "sensor.batt_soc",
+            CONF_GRID_OUTAGE_SENSOR: eid,
+        },
+    )
+    fake_hass.states.set("sensor.batt_soc", "65")
+    fake_hass.states.set(eid, "on")
+    act, _, _ = evaluate_grid_outage(coord, now_ts=5000.0, bypass_debounce=True)
+    assert act is True
+
+    await async_execute_dispatch(coord)
+    attrs = coord.data.get("target_export_attrs") or {}
+    assert attrs.get("export_mode") == "Grid Outage Protection"
+    assert attrs.get("grid_connection_mode") == "Grid Lost (Backup)"
+    assert attrs.get("grid_outage_active") is True
+    assert coord.data.get("target_export_kw") == 0.0
+
+
+@pytest.mark.asyncio
+async def test_beta81_ev_engine_pauses_charging_during_grid_outage(fake_hass: Any) -> None:
+    """When grid_outage_active is True, EV controller pauses charging even in Boost Now to protect home backup battery."""
+    from custom_components.gridiq.const import EV_BACKEND_ADVISORY
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_EV: True,
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_ADVISORY,
+            CONF_EV_STATUS_ENTITY: "sensor.ev_status",
+            CONF_EV_POWER: "sensor.ev_power",
+        },
+    )
+    fake_hass.states.set("sensor.ev_status", "Connected")
+    fake_hass.states.set("sensor.ev_power", "0")
+    coord.controls["ev_automation_enable"] = True
+    coord.controls["ev_mode"] = "Boost Now"
+    coord.data["grid_outage_active"] = True
+
+    await async_run_ev_controller(coord)
+    assert coord.data.get("ev_status") == "Paused (Grid Outage)"
+    assert (coord.data.get("ev_status_attrs") or {}).get("target_amps") == 0
+
+
+def test_beta81_frontend_outage_banner_24h_90d_toggle_config_and_badge_match() -> None:
+    """Verify Live outage banner linking to 90d logs, 24h/90d toggle, config translation & README badge."""
+    import json as _json
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    base_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+    assert "data-ac-window" in base_js
+    assert "Grid Outages (90-Day Backup Record)" in base_js
+    assert "_handleGridOutageAction" in base_js
+
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "data-open-outage-log" in en_js
+    assert "data-outage-dismiss" in en_js
+    assert "Grid Outage Protected" in en_js
+
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "grid_outage_sensor" in en["config"]["step"]["inverter"]["data"]
+    assert "grid_outage_sensor" in en["options"]["step"]["inverter"]["data"]
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}

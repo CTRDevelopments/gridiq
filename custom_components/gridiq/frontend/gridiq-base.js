@@ -586,10 +586,11 @@ export class GridIQBaseElement extends HTMLElement {
   _getScopedAdapterData(scope = null) {
     const raw = this._adapterEventsData || (this._wsMeta && this._wsMeta.adapter_health) || null;
     if (!raw || typeof raw !== 'object') {
-      return { active: [], events24h: [], watchedCount: 0 };
+      return { active: [], events24h: [], events90d: [], watchedCount: 0, gridOutages: null };
     }
     const filterFn = (ev) => Boolean(ev && (!scope || ev.adapter === scope));
     const events24h = (Array.isArray(raw.events_24h) ? raw.events_24h : []).filter(filterFn);
+    const events90d = (Array.isArray(raw.events_90d) ? raw.events_90d : events24h).filter(filterFn);
     const activeFromList = events24h.filter((ev) => ev.status === 'active');
     const active = activeFromList.length
       ? activeFromList
@@ -597,7 +598,9 @@ export class GridIQBaseElement extends HTMLElement {
     return {
       active,
       events24h,
+      events90d,
       watchedCount: Number(raw.watched_count || 0),
+      gridOutages: (raw.grid_outages && typeof raw.grid_outages === 'object') ? raw.grid_outages : null,
     };
   }
 
@@ -682,24 +685,86 @@ export class GridIQBaseElement extends HTMLElement {
 
   _renderAdapterLogDrawer(scope = null) {
     if (!this._nativeMode) return '';
-    const { active, events24h, watchedCount } = this._getScopedAdapterData(scope);
+    const { active, events24h, events90d, watchedCount, gridOutages } = this._getScopedAdapterData(scope);
     const isOpen = Boolean(this._adapterLogOpen);
+    const logWindow = this._adapterLogWindow === '90d' ? '90d' : '24h';
+    const shownEvents = logWindow === '90d' ? events90d : events24h;
+    const outages90d = (gridOutages && Array.isArray(gridOutages.outages_90d)) ? gridOutages.outages_90d : [];
+    const outageActive = Boolean(gridOutages && gridOutages.active);
+    const showOutages = !scope && Boolean((gridOutages && gridOutages.sensor_configured) || outages90d.length > 0 || outageActive);
 
     let statusPillHtml = '';
-    if (active.length > 0) {
+    if (outageActive) {
+      statusPillHtml = '<span class="var-pill var-behind">Grid Outage Active</span>';
+    } else if (active.length > 0) {
       statusPillHtml = `<span class="var-pill var-behind">${active.length} Active</span>`;
-    } else if (events24h.length > 0) {
-      statusPillHtml = `<span class="var-pill var-amber">${events24h.length} in 24h</span>`;
+    } else if (shownEvents.length > 0) {
+      statusPillHtml = `<span class="var-pill var-amber">${shownEvents.length} in ${logWindow}</span>`;
+    } else if (showOutages && outages90d.length > 0) {
+      statusPillHtml = `<span class="var-pill var-cyan">${outages90d.length} Outage${outages90d.length === 1 ? '' : 's'} (90d)</span>`;
     } else {
       statusPillHtml = '<span class="var-pill var-ahead">Healthy · 0 events</span>';
     }
 
+    const outageSectionHtml = showOutages
+      ? (() => {
+          const lastO = gridOutages && gridOutages.last_outage;
+          const actO = gridOutages && gridOutages.active_outage;
+          const sumTxt = outageActive && actO
+            ? `LIVE OUTAGE · ${this._escHtml(actO.duration_label || '0s')} elapsed · ${Number(actO.backed_up_kwh || 0).toFixed(2)} kWh backed up`
+            : (lastO
+                ? `Last loss: ${this._escHtml(lastO.start_label || '')} (${this._escHtml(lastO.duration_label || '')}) · ${outages90d.length} in 90d (${this._escHtml(gridOutages.total_duration_90d_label || '0s')} · ${Number(gridOutages.total_backed_up_kwh_90d || 0).toFixed(2)} kWh protected)`
+                : 'No utility power outages recorded in the last 90 days.');
+          const rowsHtml = outages90d.length
+            ? `<div class="ac-log-list" style="margin-top:6px;">${outages90d.slice(0, 25).map((o) => {
+                const socTxt = (o.start_soc_pct != null && o.end_soc_pct != null)
+                  ? `SoC ${Number(o.start_soc_pct).toFixed(0)}% → ${Number(o.end_soc_pct).toFixed(0)}%`
+                  : '';
+                return `
+                  <div class="ac-log-row">
+                    <div class="ac-log-row-top">
+                      <div class="ac-item-tags">
+                        <span class="ac-tag-adapter">Grid Outage</span>
+                        <span class="ac-tag-kind ac-kind-warn">${this._escHtml(o.duration_label || `${o.duration_sec || 0}s`)}</span>
+                        <span class="ac-item-label">${this._escHtml(o.start_label || '')}</span>
+                      </div>
+                      <span class="ac-item-time">${Number(o.backed_up_kwh || 0).toFixed(2)} kWh backed up</span>
+                    </div>
+                    <div class="ac-item-meta">
+                      <span>Peak ${Number(o.peak_home_kw || 0).toFixed(1)} kW${socTxt ? ` · ${socTxt}` : ''}</span>
+                      <span>${this._escHtml(o.trigger_state || '')}</span>
+                    </div>
+                  </div>
+                `;
+              }).join('')}</div>`
+            : '';
+          return `
+            <div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.08);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
+                <span style="font-size:11.5px;font-weight:700;color:#e2e8f0;">Grid Outages (90-Day Backup Record)</span>
+                ${outages90d.length ? '<button type="button" class="ac-btn" data-outage-clear>Clear Outages</button>' : ''}
+              </div>
+              <div style="font-size:11px;color:rgba(255,255,255,0.68);">${sumTxt}</div>
+              ${rowsHtml}
+            </div>
+          `;
+        })()
+      : '';
+
     const bodyHtml = isOpen
       ? `
         <div class="ac-log-body">
-          ${events24h.length ? `
+          ${outageSectionHtml}
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <span style="font-size:11.5px;font-weight:700;color:#e2e8f0;">Adapter Control Log</span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="ac-btn ${logWindow === '24h' ? 'ac-btn-primary' : ''}" data-ac-window="24h">24h (${events24h.length})</button>
+              <button type="button" class="ac-btn ${logWindow === '90d' ? 'ac-btn-primary' : ''}" data-ac-window="90d">90d (${events90d.length})</button>
+            </div>
+          </div>
+          ${shownEvents.length ? `
             <div class="ac-log-list">
-              ${events24h.map((ev) => {
+              ${shownEvents.map((ev) => {
                 const adapterName = ADAPTER_LABELS[ev.adapter] || ev.adapter || 'Adapter';
                 const kindMeta = CONFLICT_KIND_META[ev.kind] || { label: 'Conflict', cls: 'ac-kind-warn' };
                 const cnt = Number(ev.count || 1);
@@ -733,12 +798,12 @@ export class GridIQBaseElement extends HTMLElement {
                 `;
               }).join('')}
             </div>
-          ` : `<div class="ac-log-empty">All ${watchedCount} monitored adapter control${watchedCount === 1 ? '' : 's'} matched GridIQ over the last 24 hours.</div>`}
+          ` : `<div class="ac-log-empty">All ${watchedCount} monitored adapter control${watchedCount === 1 ? '' : 's'} matched GridIQ over the last ${logWindow === '90d' ? '90 days' : '24 hours'}.</div>`}
           <div class="ac-log-footer">
             <span class="ac-log-count">Monitoring <strong>${watchedCount}</strong> control entit${watchedCount === 1 ? 'y' : 'ies'} (warn-only)</span>
             <div class="ac-log-btns">
               <button type="button" class="ac-btn" data-ac-refresh="${this._escHtml(scope || '')}">Refresh</button>
-              ${events24h.length ? '<button type="button" class="ac-btn" data-ac-clear-log>Clear 24h Log</button>' : ''}
+              ${events90d.length ? '<button type="button" class="ac-btn" data-ac-clear-log>Clear Log</button>' : ''}
             </div>
           </div>
         </div>
@@ -749,7 +814,7 @@ export class GridIQBaseElement extends HTMLElement {
       <div class="ac-log-drawer ${isOpen ? 'open' : ''}">
         <button type="button" class="ac-log-toggle" data-ac-toggle-log aria-expanded="${isOpen ? 'true' : 'false'}">
           <div class="ac-log-left">
-            <span class="ac-log-title">Adapter Health &amp; 24h Log</span>
+            <span class="ac-log-title">Adapter Health &amp; Log (${logWindow})</span>
             ${statusPillHtml}
           </div>
           <span class="ac-log-chev">${isOpen ? '▴' : '▾'}</span>
@@ -757,6 +822,24 @@ export class GridIQBaseElement extends HTMLElement {
         ${bodyHtml}
       </div>
     `;
+  }
+
+  async _handleGridOutageAction(action, outageId = '') {
+    if (!this._hass) return;
+    const msg = { type: 'gridiq/grid_outage_action', action };
+    if (outageId) msg.outage_id = outageId;
+    if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+    try {
+      const res = await this._hass.callWS(msg);
+      if (res && res.grid_outages) {
+        if (this._adapterEventsData) this._adapterEventsData.grid_outages = res.grid_outages;
+        if (this._wsMeta && this._wsMeta.adapter_health) this._wsMeta.adapter_health.grid_outages = res.grid_outages;
+      }
+      this._lastWatchedSig = '';
+      this._render(true);
+    } catch (_err) {
+      // Ignore transient WS errors
+    }
   }
 
   async _handleAdapterAction(action, param = '', scope = '') {
@@ -999,6 +1082,20 @@ export class GridIQBaseElement extends HTMLElement {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this._handleAdapterAction('clear_log');
+      });
+    });
+    root.querySelectorAll('[data-ac-window]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._adapterLogWindow = btn.dataset.acWindow === '90d' ? '90d' : '24h';
+        this._lastWatchedSig = '';
+        this._render();
+      });
+    });
+    root.querySelectorAll('[data-outage-clear]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._handleGridOutageAction('clear_outages');
       });
     });
     root.querySelectorAll('[data-ac-refresh]').forEach((btn) => {
