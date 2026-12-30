@@ -21342,6 +21342,7 @@ def test_beta87_moving_from_predbat_guide_exists_linked_and_current() -> None:
         "load_scaling10",
         "binary_sensor.predbat_car_charging_slot",
         "Grid Outage Protection",
+        "Where GridIQ Goes Further (In Plain English)",
         "Per-String Solar (MPPT) Comparison",
         "Safe 5-Step Cutover Checklist",
     ):
