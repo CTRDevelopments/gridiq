@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.77"
+VERSION = "0.8.0-beta.78"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -513,6 +513,8 @@ CONF_EV1_TRACKER_ENTITY = "ev1_tracker_entity"
 CONF_EV1_WAKE_ENTITY = "ev1_wake_entity"
 CONF_EV1_REFRESH_ENTITY = "ev1_refresh_entity"
 CONF_EV1_MAX_AMPS = "ev1_max_amps"
+CONF_EV1_PROFILE = "ev1_profile"
+CONF_EV1_CAPACITY_KWH = "ev1_capacity_kwh"
 CONF_EV1_PLUGGED_STATES = "ev1_plugged_states"
 CONF_EV1_UNPLUGGED_STATES = "ev1_unplugged_states"
 
@@ -525,6 +527,10 @@ CONF_EV2_TRACKER_ENTITY = "ev2_tracker_entity"
 CONF_EV2_WAKE_ENTITY = "ev2_wake_entity"
 CONF_EV2_REFRESH_ENTITY = "ev2_refresh_entity"
 CONF_EV2_MAX_AMPS = "ev2_max_amps"
+CONF_EV2_PROFILE = "ev2_profile"
+CONF_EV2_CAPACITY_KWH = "ev2_capacity_kwh"
+CONF_VEHICLE_PROFILE = "profile_id"
+CONF_VEHICLE_CAPACITY_KWH = "capacity_kwh"
 CONF_EV2_PLUGGED_STATES = "ev2_plugged_states"
 CONF_EV2_UNPLUGGED_STATES = "ev2_unplugged_states"
 CONF_EV_EXTRA_VEHICLES = "ev_extra_vehicles"
@@ -680,6 +686,7 @@ DEFAULT_EV_MAX_AMPS = 32
 DEFAULT_EV_BOOST_AMPS = 16
 DEFAULT_EV_SOLAR_BUFFER_SOC = 90.0
 DEFAULT_EV_TARGET_SOC = 80.0
+DEFAULT_EV_CAPACITY_KWH = 64.0
 DEFAULT_EV_IOG_CAP_HOURS = 6.0
 DEFAULT_SMART_SLOT_CAP_HOURS = DEFAULT_EV_IOG_CAP_HOURS
 DEFAULT_SMART_SLOT_WHOLE_HOUSE = True

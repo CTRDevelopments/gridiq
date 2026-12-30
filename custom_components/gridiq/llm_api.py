@@ -345,6 +345,20 @@ def build_system_status_payload(coordinator: Any) -> dict[str, Any]:
                 for v in (ev_attrs.get("vehicles") or [])
                 if isinstance(v, dict)
             ] if getattr(coordinator, "ev_enabled", False) else None,
+            "ev_plan": (
+                {
+                    "active": (data.get("ev_plan") or {}).get("active"),
+                    "active_now": (data.get("ev_plan") or {}).get("active_now"),
+                    "vehicle_name": (data.get("ev_plan") or {}).get("vehicle_name"),
+                    "ready_by_label": (data.get("ev_plan") or {}).get("ready_by_label"),
+                    "planned_kwh": (data.get("ev_plan") or {}).get("planned_kwh"),
+                    "shortfall_kwh": (data.get("ev_plan") or {}).get("shortfall_kwh"),
+                    "est_cost_gbp": (data.get("ev_plan") or {}).get("est_cost_gbp"),
+                    "summary": (data.get("ev_plan") or {}).get("summary"),
+                }
+                if isinstance(data.get("ev_plan"), dict)
+                else None
+            ),
             "smart_slot_verification": (
                 disp.get("smart_slot_verification")
                 or data.get("smart_slot_verification")
@@ -457,6 +471,8 @@ def build_plan_summary(
         "carryover_kwh": active_comp.get("carryover_kwh") if active_comp else None,
         "carryover_note": active_comp.get("carryover_note") if active_comp else None,
     }
+    if isinstance(sim.get("ev_plan"), dict):
+        out["ev_plan"] = sim.get("ev_plan")
     if day_clean in ("today", "48h"):
         out["today_blocks"] = _compress_plan_rows(list(sim.get("active_plan") or []))
     if day_clean in ("tomorrow", "48h"):

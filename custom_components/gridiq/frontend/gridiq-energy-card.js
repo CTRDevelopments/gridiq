@@ -10498,7 +10498,8 @@ export function registerEnergyCard(shared) {
             const timeStr = is48h
               ? String(r.time || '')
               : String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
-            const reasonTxt = r.reason ? String(r.reason) : '';
+            const evAgendaTag = Number(r.ev_kw || 0) >= 0.5 ? ` · EV ${Number(r.ev_kw).toFixed(1)}kW${r.ev_vehicle ? ` (${r.ev_vehicle})` : ''}` : '';
+          const reasonTxt = (r.reason ? String(r.reason) : '') + evAgendaTag;
             const rowKey = `${horizon}_${selectedId}_${r.time}`;
             const isSelected = this._agendaSelectedIdx === rowKey;
             const actTitle = reasonTxt ? ` title="${this._escHtml(reasonTxt)}"` : '';

@@ -2667,6 +2667,143 @@ async def async_run_simulation(
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
     active_res: dict[str, Any] = sim["active_res"]
 
+    # Layer Joint 48h EV Charge Planner on top of Pass 1 House Battery DP (House DP First!)
+    ev_plan_payload: dict[str, Any] | None = None
+    if getattr(coordinator, "ev_enabled", False) and not test_override_active:
+        from .ev_planner import plan_ev_48h
+
+        ev_attrs_live = coordinator.data.get("ev_status_attrs")
+        ev_connected_now = bool(isinstance(ev_attrs_live, dict) and ev_attrs_live.get("charger_connected"))
+        det_vid = ev_attrs_live.get("detected_vehicle_id") if isinstance(ev_attrs_live, dict) else None
+        is_guest_now = det_vid == "guest"
+        det_veh_dict = None
+        if ev_connected_now and det_vid and not is_guest_now and isinstance(ev_attrs_live, dict):
+            for v in ev_attrs_live.get("vehicles") or []:
+                if isinstance(v, dict) and str(v.get("id")) == str(det_vid):
+                    det_veh_dict = v
+                    break
+        caps_live = ev_attrs_live.get("charger_capabilities") if isinstance(ev_attrs_live, dict) else {}
+        ch_min_a = int((caps_live or {}).get("min_amps") or 6)
+        ch_max_a = int((caps_live or {}).get("max_amps") or 32)
+        sess_kwh_live = float(ev_attrs_live.get("session_kwh") or 0.0) if isinstance(ev_attrs_live, dict) else 0.0
+        pass1_combined_rows = list(active_res.get("plan") or []) + list(active_res.get("plan_tomorrow") or [])
+        active_spec = next(
+            (s for s in pairing_rate_specs if s["pairing_id"] == active_pairing_id),
+            pairing_rate_specs[0],
+        )
+        ev_plan_payload = plan_ev_48h(
+            coordinator,
+            now=now,
+            start_sim_dt=start_sim_dt,
+            slot_minutes=active_slot_min,
+            t_now=t_now,
+            import_p=active_spec["import_p"],
+            export_p=active_spec["export_p"],
+            offpeak_mask=active_spec["offpeak_mask"],
+            free_session_horizon=free_session_horizon,
+            intelligent_slot_horizon=intelligent_slot_horizon,
+            solar_horizon=solar_horizon,
+            load_horizon=load_horizon,
+            outdoor_temp_horizon=outdoor_temp_horizon,
+            pass1_rows=pass1_combined_rows,
+            charger_connected=ev_connected_now,
+            detected_veh=det_veh_dict,
+            is_guest=is_guest_now,
+            session_kwh=sess_kwh_live,
+            charger_min_amps=ch_min_a,
+            charger_max_amps=ch_max_a,
+        )
+        coordinator.data["ev_plan"] = ev_plan_payload
+        coordinator.data["ev_planned_slot_active"] = bool(ev_plan_payload.get("active_now", False))
+
+        slot_ev_solar_kw = ev_plan_payload.get("slot_ev_solar_kw") or []
+        slot_ev_ac_out_peak_kw = ev_plan_payload.get("slot_ev_ac_out_peak_kw") or []
+        needs_pass2 = bool(
+            ev_plan_payload.get("active")
+            and (
+                any(x >= 0.1 for x in slot_ev_solar_kw)
+                or any(x >= 0.1 for x in slot_ev_ac_out_peak_kw)
+            )
+        )
+        if needs_pass2:
+            p2_solar = [
+                max(0.0, solar_horizon[i] - (slot_ev_solar_kw[i] * base_slot_hrs))
+                if i < len(slot_ev_solar_kw)
+                else solar_horizon[i]
+                for i in range(num_slots)
+            ]
+            p2_load = [
+                load_horizon[i] + (slot_ev_ac_out_peak_kw[i] * base_slot_hrs)
+                if i < len(slot_ev_ac_out_peak_kw)
+                else load_horizon[i]
+                for i in range(num_slots)
+            ]
+            active_res = await coordinator.hass.async_add_executor_job(
+                lambda: _solve_single_pairing_dp(
+                    active_spec,
+                    start_sim_dt=start_sim_dt,
+                    midnight_start_kwh=midnight_start_kwh,
+                    live_start_kwh=live_start_kwh,
+                    battery_capacity_kwh=battery_cap_kwh,
+                    floor_kwh=floor_kwh,
+                    max_grid_charge_kwh=max_grid_charge_kwh,
+                    max_charge_rate_kw=max_charge_kw,
+                    max_export_rate_kw=max_export_kw,
+                    efficiency_loss=efficiency,
+                    arbitrage_margin_pct=arbitrage_margin_pct,
+                    wear_cost_p=wear_cost_p,
+                    gentle_offpeak_enabled=gentle_offpeak_enabled,
+                    offpeak_hold_hours=DEFAULT_OFFPEAK_HOLD_HOURS,
+                    peak_arbitrage_enabled=peak_arbitrage_enabled,
+                    weekly_balance_needed=weekly_balance_needed,
+                    load_horizon=p2_load,
+                    solar_horizon=p2_solar,
+                    free_session_horizon=free_session_horizon,
+                    free_overlap_hrs_horizon=free_overlap_hrs_horizon,
+                    free_cap_import_kwh_horizon=free_cap_import_kwh_horizon,
+                    intelligent_slot_horizon=intelligent_slot_horizon,
+                    t_now=t_now,
+                    t_now_rem_hrs=t_now_rem_hrs,
+                    is_active_pairing=True,
+                    actual_spend_today_gbp=actual_spend_gbp,
+                    actual_rebate_today_gbp=actual_rebate_gbp,
+                    actual_slots=actual_slots,
+                    charge_grid_6x7=charge_grid_6x7,
+                    discharge_grid_6x7=discharge_grid_6x7,
+                    batt_temp_horizon=batt_temp_horizon,
+                    inverter_eff=inverter_eff,
+                    battery_dc_rte=battery_dc_rte,
+                    flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
+                    flex_power_up_mask=flex_power_up_mask,
+                    flex_power_down_mask=flex_power_down_mask,
+                    flex_vpp_yield_mask=flex_vpp_yield_mask,
+                    flex_event_labels=flex_event_labels,
+                    high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
+                    offpeak_charge_mode=offpeak_charge_mode,
+                    dc_coupled_solar_clipping=dc_coupled_solar_clipping,
+                    ac_export_cap_kw=physical_export_cap_kw,
+                    neg_export_curtail_enabled=neg_export_curtail_enabled,
+                    neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
+                    slot_minutes=active_slot_min,
+                    capacity_ceiling_kw=cap_dp_ceiling_kw,
+                    capacity_rate_minor_per_kw=cap_dp_rate_minor,
+                    capacity_night_weight=cap_dp_night_weight,
+                    capacity_top_n=cap_dp_top_n,
+                )
+            )
+            comparisons[active_pairing_id] = active_res
+
+        slot_ev_g = ev_plan_payload.get("slot_ev_grid_kw") or []
+        slot_ev_s = ev_plan_payload.get("slot_ev_solar_kw") or []
+        slot_ev_src = ev_plan_payload.get("slot_ev_source") or []
+        for idx_r, row in enumerate(list(active_res.get("plan") or []) + list(active_res.get("plan_tomorrow") or [])):
+            if idx_r < len(slot_ev_g):
+                ev_kw_r = round(float(slot_ev_g[idx_r]) + float(slot_ev_s[idx_r]), 1)
+                if ev_kw_r >= 0.5:
+                    row["ev_kw"] = ev_kw_r
+                    row["ev_source"] = str(slot_ev_src[idx_r] or "planned")
+                    row["ev_vehicle"] = ev_plan_payload.get("vehicle_name")
+
     coordinator.data["tariff_comparisons"] = comparisons
     coordinator.data["active_tariff_rates"] = active_rates
     coordinator.data["soc_forecast_pct"] = active_res["end_of_day_soc_pct"]
@@ -2768,4 +2905,21 @@ async def async_run_simulation(
         "t3_plan_tomorrow": t3_res["plan_tomorrow"],
         "t3_charge_sched": t3_res["charge_sched"],
         "t3_export_sched": t3_res["export_sched"],
+        "ev_plan": (
+            {
+                "active": ev_plan_payload.get("active", False),
+                "plugged_in": ev_plan_payload.get("plugged_in", False),
+                "active_now": ev_plan_payload.get("active_now", False),
+                "vehicle_name": ev_plan_payload.get("vehicle_name"),
+                "ready_by_label": ev_plan_payload.get("ready_by_label"),
+                "planned_kwh": ev_plan_payload.get("planned_kwh", 0.0),
+                "shortfall_kwh": ev_plan_payload.get("shortfall_kwh", 0.0),
+                "est_cost_gbp": ev_plan_payload.get("est_cost_gbp", 0.0),
+                "avg_rate_p": ev_plan_payload.get("avg_rate_p"),
+                "summary": ev_plan_payload.get("summary", ""),
+                "next_cheapest_preview": ev_plan_payload.get("next_cheapest_preview"),
+            }
+            if isinstance(ev_plan_payload, dict)
+            else None
+        ),
     }

@@ -32,6 +32,7 @@ from ..adapters.vehicles.base_vehicle import (
     CONF_VEHICLE_WAKE_ENTITY,
 )
 from ..const import (
+    CONF_OUTDOOR_TEMP,
     CONF_EV1_ADAPTER,
     CONF_EV1_CONTROL,
     CONF_EV1_MAX_AMPS,
@@ -88,6 +89,13 @@ from ..const import (
     WEEKDAY_KEYS,
 )
 from .flexibility import get_active_power_up_event, resolve_session_import_cap_kwh
+from .ev_planner import (
+    build_ev_learning_summary,
+    get_default_ev_plan_config,
+    record_passive_ev_learning_sample,
+    resolve_vehicle_capacity_and_profile,
+    step_ev_calibration_machine,
+)
 from .helpers import evaluate_smart_slot_verification, get_offpeak_windows, get_supplier_smart_slots, normalize_hhmm
 from .decision_timeline import record_decision_event, record_ev_transition
 from .phase_assist import evaluate_islanded_ev_interlock, evaluate_phase_assist
@@ -174,6 +182,11 @@ def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
             "solar_active": False,
             "smart_charge_paused": False,
         "smart_charge_pause_reason": "",
+        "learn_start_soc": None,
+        "learn_start_ts": None,
+        "learn_grid_kwh": 0.0,
+        "learn_veh_id": None,
+        "learn_veh_name": None,
             "last_smart_window_id": None,
             "smart_used_seconds": 0.0,
             "last_smart_slot_active": None,
@@ -835,6 +848,9 @@ async def async_run_ev_controller(
         rt["session_kwh"] = 0.0
         rt["session_solar_kwh"] = 0.0
         rt["session_cost_gbp"] = 0.0
+        rt["learn_start_soc"] = None
+        rt["learn_start_ts"] = None
+        rt["learn_grid_kwh"] = 0.0
     elif not charger_connected:
         raw_dis = str(charger_raw_status or "").strip().lower()
         explicit_unplug = any(tok in raw_dis for tok in ("disconnect", "unplug", "no vehicle", "no car"))
@@ -852,6 +868,13 @@ async def async_run_ev_controller(
             rt["plugin_handshake_vehicle_id"] = None
             rt["plugin_handshake_completed_mono"] = None
             rt["plugin_handshake_last_power_confirmed"] = False
+            if rt.get("last_detected_vehicle_id") == "guest":
+                g_cfg = coordinator.storage.get_ev_plan_config("guest")
+                if g_cfg.get("ready_by_mode") == "date":
+                    g_cfg["ready_by_mode"] = "flexible"
+                    g_cfg["ready_by_date"] = None
+                    coordinator.storage.set_ev_plan_config("guest", g_cfg)
+                    coordinator._ev_soc_cache_dirty = True  # type: ignore[attr-defined]
             rt["last_detected_vehicle_id"] = None
             rt["solar_active"] = False
             hs_task = rt.get("plugin_handshake_task")
@@ -1236,13 +1259,64 @@ async def async_run_ev_controller(
                     else "Holding outside off-peak — awaiting next supplier smart charging slot."
                 )
         else:
-            # GridIQ Smart-Managed Vehicle (or Guest)
-            if free_energy_active:
+            # GridIQ Smart-Managed Vehicle (or Guest): honour 48h EV Plan when computed, else reactive fallback
+            ev_plan_live = coordinator.data.get("ev_plan")
+            curr_vid_plan = "guest" if is_guest else (str(detected_veh["id"]) if detected_veh else None)
+            plan_matches_car = bool(
+                isinstance(ev_plan_live, dict)
+                and ev_plan_live.get("active")
+                and ev_plan_live.get("plugged_in")
+                and curr_vid_plan is not None
+                and str(ev_plan_live.get("vehicle_id")) == curr_vid_plan
+            )
+            plan_active_slot = (
+                ev_plan_live.get("active_slot")
+                if (plan_matches_car and isinstance(ev_plan_live.get("active_slot"), dict))
+                else None
+            )
+            p_cfg_live = coordinator.storage.get_ev_plan_config(curr_vid_plan or "guest")
+            add_kwh_goal = float(p_cfg_live.get("add_kwh") or 0.0) if (is_guest or veh_soc is None) else 0.0
+            add_kwh_reached = bool(
+                plan_matches_car and add_kwh_goal > 0.0 and session_kwh >= (add_kwh_goal - 0.05)
+            )
+
+            if add_kwh_reached:
+                rt["solar_active"] = False
+                status_label = "Charge Goal Reached"
+                reason = f"Delivered {session_kwh:.1f}/{add_kwh_goal:.0f} kWh goal."
+            elif free_energy_active:
                 should_charge = True
                 desired_amps = veh_max_amps
                 status_label = "Free Energy Charging"
                 reason = "Free Energy session active."
-            elif (sensor_slot_active and smart_slot_whole_house) or in_offpeak:
+            elif plan_active_slot is not None:
+                p_src = str(plan_active_slot.get("source") or "offpeak")
+                p_amps = max(charger_min_amps, min(veh_max_amps, int(plan_active_slot.get("amps") or veh_max_amps)))
+                if p_src == "solar_excess":
+                    if solar_ready:
+                        rt["solar_active"] = True
+                        should_charge = True
+                        desired_amps = max(charger_min_amps, min(veh_max_amps, solar_amps))
+                        status_label = "Solar Excess Charging"
+                        reason = f"48h EV plan solar slot ({surplus_solar_kw:.1f} kW surplus PV)."
+                    else:
+                        rt["solar_active"] = False
+                        status_label = "Waiting for Planned Solar"
+                        reason = "48h EV plan scheduled solar excess — waiting for live surplus PV above buffer."
+                else:
+                    rt["solar_active"] = False
+                    should_charge = True
+                    desired_amps = p_amps
+                    status_label = (
+                        "Planned Urgent Charge"
+                        if p_src == "peak_forced"
+                        else ("Off-Peak Charging" if in_offpeak else "Planned Cheap Charge")
+                    )
+                    reason = (
+                        f"48h EV plan active: {p_amps}A @ {float(plan_active_slot.get('rate_p') or 0.0):.1f}p "
+                        f"({ev_plan_live.get('summary') or 'scheduled slot'})."
+                    )
+            elif (sensor_slot_active and smart_slot_whole_house) or (in_offpeak and not plan_matches_car):
                 should_charge = True
                 desired_amps = veh_max_amps
                 status_label = "Off-Peak Charging" if in_offpeak else "Cheap Slot Charging"
@@ -1253,6 +1327,13 @@ async def async_run_ev_controller(
                 desired_amps = max(charger_min_amps, min(veh_max_amps, solar_amps))
                 status_label = "Solar Excess Charging"
                 reason = f"Profitable solar excess ({surplus_solar_kw:.1f} kW PV, battery {batt_soc:.0f}%)."
+            elif plan_matches_car and (ev_plan_live.get("planned_slots") or []):
+                rt["solar_active"] = False
+                nxt_s = ev_plan_live["planned_slots"][0]
+                nxt_t = str(nxt_s.get("start") or "")[11:16]
+                nxt_r = float(nxt_s.get("rate_p") or 0.0)
+                status_label = "Holding for Planned Slot"
+                reason = f"48h EV plan: waiting for {nxt_t} @ {nxt_r:.1f}p ({ev_plan_live.get('summary') or ''})."
             else:
                 rt["solar_active"] = False
                 status_label = "Holding for Off-Peak"
@@ -1266,6 +1347,65 @@ async def async_run_ev_controller(
         raw_p = detected_veh.get("raw_plug_state")
         hint = f' (plug sensor "{raw_p}")' if raw_p else ""
         reason = f"{reason} [Inferred {detected_veh['name']} as only EV at home{hint}]"
+
+    # 6A. Off-Peak Armed Multi-Power EV Calibration Override (High -> Mid -> Low)
+    outdoor_temp_live = coordinator.get_float_or_none(CONF_OUTDOOR_TEMP)
+    if ev_auto_enabled and ev_mode == "Auto" and charger_caps.supports_current_modulation:
+        cal_active, cal_amps, cal_status, cal_msg, cal_dirty = step_ev_calibration_machine(
+            coordinator,
+            now_ts=now_local.timestamp(),
+            dt_s=dt_s,
+            charger_connected=charger_connected,
+            detected_veh=detected_veh,
+            ev_power_kw=ev_power_kw,
+            ev_phases=ev_phases,
+            in_offpeak=in_offpeak,
+            free_energy_active=free_energy_active,
+            phase_assist_throttled=bool(
+                phase_guard_max_amps is not None and phase_guard_max_amps < charger_min_amps
+            ),
+            outdoor_temp_c=outdoor_temp_live,
+            is_supplier_slot_active=bool(sensor_slot_active),
+        )
+        if cal_dirty:
+            coordinator._ev_soc_cache_dirty = True  # type: ignore[attr-defined]
+        if cal_active:
+            should_charge = True
+            desired_amps = max(charger_min_amps, min(veh_max_amps, cal_amps))
+            status_label = cal_status
+            reason = cal_msg
+
+    # 6B-Learn. Passive Background 5x5 + 2-Parameter EV Learning Tracker
+    if charger_connected and detected_veh is not None and veh_soc is not None and ev_power_kw >= 0.8:
+        if rt.get("learn_start_soc") is None or rt.get("learn_veh_id") != detected_veh["id"]:
+            rt["learn_start_soc"] = float(veh_soc)
+            rt["learn_start_ts"] = now_local.timestamp()
+            rt["learn_grid_kwh"] = 0.0
+            rt["learn_veh_id"] = detected_veh["id"]
+            rt["learn_veh_name"] = detected_veh["name"]
+        elif dt_s > 0:
+            rt["learn_grid_kwh"] = float(rt.get("learn_grid_kwh") or 0.0) + ((ev_power_kw * dt_s) / 3600.0)
+    elif rt.get("learn_start_soc") is not None:
+        end_soc_sample = veh_soc
+        if end_soc_sample is not None and rt.get("learn_start_ts") is not None:
+            dur_h = max(0.0, (now_local.timestamp() - float(rt["learn_start_ts"])) / 3600.0)
+            g_kwh = float(rt.get("learn_grid_kwh") or 0.0)
+            if dur_h >= 0.15 and g_kwh >= 0.5:
+                if record_passive_ev_learning_sample(
+                    coordinator,
+                    vehicle_id=str(rt.get("learn_veh_id") or "ev1"),
+                    vehicle_name=str(rt.get("learn_veh_name") or "EV"),
+                    start_soc_pct=float(rt["learn_start_soc"]),
+                    end_soc_pct=float(end_soc_sample),
+                    grid_kwh=g_kwh,
+                    duration_hrs=dur_h,
+                    avg_power_kw=g_kwh / dur_h,
+                    temp_c=outdoor_temp_live,
+                ) is not None:
+                    coordinator._ev_soc_cache_dirty = True  # type: ignore[attr-defined]
+        rt["learn_start_soc"] = None
+        rt["learn_start_ts"] = None
+        rt["learn_grid_kwh"] = 0.0
 
     # Apply unified PhaseAssist Tier 2 EV overload clamp (only when PhaseAssist is armed)
     throttled_by_phase_guard = False
@@ -1603,10 +1743,21 @@ async def async_run_ev_controller(
 
     # Hold AC-Out home battery only when EV is actually funded by a cheap/free grid slot
     # (never while sitting idle in passive wallbox standby at 0 kW, or on an EV-only tariff)
+    ev_plan_cur = coordinator.data.get("ev_plan")
+    ev_plan_slot_now = (
+        ev_plan_cur.get("active_slot")
+        if (isinstance(ev_plan_cur, dict) and ev_plan_cur.get("active_now"))
+        else None
+    )
+    planned_cheap_grid = bool(
+        isinstance(ev_plan_slot_now, dict)
+        and str(ev_plan_slot_now.get("source") or "") in ("offpeak", "cheap_dynamic", "free_energy", "smart_slot", "supplier_smart")
+    )
     grid_funded_slot = bool(
         in_offpeak
         or free_energy_active
         or (smart_slot_active and smart_slot_whole_house)
+        or planned_cheap_grid
     )
     ev_grid_funded_ac_out = bool(
         ev_auto_enabled
@@ -1710,9 +1861,29 @@ async def async_run_ev_controller(
                 "raw_soc_state": v.get("raw_soc_state"),
                 "target_soc_pct": v["target_soc_pct"],
                 "has_refresh": bool(v.get("wake_entity") or v.get("refresh_entity")),
+                "profile_id": resolve_vehicle_capacity_and_profile(coordinator, v["id"], v["name"])[0],
+                "usable_kwh": resolve_vehicle_capacity_and_profile(coordinator, v["id"], v["name"])[1],
+                "plan_config": {
+                    **get_default_ev_plan_config(v["id"]),
+                    **coordinator.storage.get_ev_plan_config(v["id"]),
+                },
+                "learning": build_ev_learning_summary(
+                    coordinator,
+                    v["id"],
+                    v["name"],
+                    ev_phases=ev_phases,
+                    veh_max_amps=int(v.get("max_amps") or 32),
+                    outdoor_temp_c=outdoor_temp_live,
+                ),
             }
             for v in vehicles
         ],
+        "guest_plan_config": {
+            **get_default_ev_plan_config("guest"),
+            **coordinator.storage.get_ev_plan_config("guest"),
+        },
+        "ev_plan": coordinator.data.get("ev_plan"),
+        "ev_calibration": coordinator.storage.get_ev_calibration(),
     }
 
     coordinator.data["ev_status"] = status_label
@@ -1759,6 +1930,10 @@ async def async_run_ev_controller(
     coordinator.data["smart_slot_active"] = smart_slot_active
     coordinator.data["smart_slot_whole_house"] = smart_slot_whole_house
     coordinator.data["ev_grid_funded_ac_out"] = ev_grid_funded_ac_out
+    coordinator.data["ev_planned_slot_active"] = bool(
+        (isinstance(ev_plan_cur, dict) and ev_plan_cur.get("active_now"))
+        or (should_charge and ev_mode == "Auto" and not passive_standby)
+    )
 
     slot_flipped = prev_smart_slot is not None and prev_smart_slot != smart_slot_active
     verify_flipped = (

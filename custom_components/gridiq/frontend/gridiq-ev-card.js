@@ -11,6 +11,7 @@ const EV_WATCHED_KEYS = [
   'ev_detected_vehicle',
   'ev_session_cost',
   'ev_smart_slot_hours',
+  'ev_planned_slot_sensor',
   'ev_power',
   'ev_power_l1',
   'ev_power_l2',
@@ -478,6 +479,9 @@ export function registerEvCard(shared) {
       };
       addDispatchBar(attrs.completed_dispatches, 'rgba(38,166,154,0.45)', 'rgba(128,203,196,0.85)');
       addDispatchBar(attrs.planned_dispatches, 'rgba(0,230,118,0.42)', 'rgba(105,240,174,0.9)');
+      const evPlan = attrs.ev_plan && typeof attrs.ev_plan === 'object' ? attrs.ev_plan : null;
+      const evPlanSlots = evPlan && Array.isArray(evPlan.planned_slots) ? evPlan.planned_slots : [];
+      addDispatchBar(evPlanSlots, 'rgba(38,198,218,0.46)', 'rgba(128,222,234,0.95)');
 
       // 4. Hour ticks & Now marker
       const ticks = [0, 4, 8, 12, 16, 20, 24].map((h) => {
@@ -520,6 +524,7 @@ export function registerEvCard(shared) {
               ${(attrs.smart_slot_paused_by_gridiq ?? attrs.iog_smart_charge_paused_by_gridiq) ? '<span class="var-pill var-amber">Supplier Paused · Solar</span>' : ''}
             </div>
             <div class="chart-legend">
+              <span class="leg"><i style="background:#26C6DA"></i>48h Plan</span>
               <span class="leg"><i style="background:#00E676"></i>Smart Slots</span>
               <span class="leg"><i style="background:#42A5F5"></i>Off-Peak</span>
               <span class="leg"><i style="background:#FFB300"></i>Solar PV</span>
@@ -533,6 +538,12 @@ export function registerEvCard(shared) {
             ${ticks}
             ${nowMarker}
           </svg>
+          ${evPlan && evPlan.summary ? `
+            <div class="ev-plan-strip ${Number(evPlan.shortfall_kwh || 0) > 0.5 ? 'warn' : (evPlan.active_now ? 'live' : '')}">
+              <span class="ev-plan-badge">${evPlan.active_now ? '48H PLAN LIVE' : (evPlan.plugged_in ? '48H EV PLAN' : 'NEXT CHEAPEST')}</span>
+              <span>${escHtml(evPlan.summary)}</span>
+            </div>
+          ` : ''}
           ${slotChips}
         </div>
       `;
@@ -999,6 +1010,172 @@ export function registerEvCard(shared) {
       `;
     }
 
+    _buildReadyByDayChips(curMode, curDate) {
+      const now = new Date();
+      const fmtIso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const d1 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      const d2 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2);
+      return [
+        { mode: 'daily', date: '', label: 'Daily', active: curMode === 'daily' },
+        { mode: 'date', date: fmtIso(d0), label: 'Today', active: curMode === 'date' && curDate === fmtIso(d0) },
+        { mode: 'date', date: fmtIso(d1), label: d1.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }), active: curMode === 'date' && curDate === fmtIso(d1) },
+        { mode: 'date', date: fmtIso(d2), label: d2.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric' }), active: curMode === 'date' && curDate === fmtIso(d2) },
+        { mode: 'flexible', date: '', label: 'Flexible', active: curMode === 'flexible' },
+      ];
+    }
+
+    _buildHalfHourTimeOptions(curTime) {
+      const opts = [];
+      for (let h = 0; h < 24; h += 1) {
+        for (const m of [0, 30]) {
+          const val = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+          opts.push(`<option value="${val}" ${val === curTime ? 'selected' : ''}>${val}</option>`);
+        }
+      }
+      return opts.join('');
+    }
+
+    _renderEvPlanControlsHtml(vid, pCfg, isNoSocOrGuest) {
+      const mode = String((pCfg && pCfg.ready_by_mode) || (vid === 'guest' ? 'flexible' : 'daily'));
+      const time = String((pCfg && pCfg.ready_by_time) || '07:00');
+      const dateStr = String((pCfg && pCfg.ready_by_date) || '');
+      const addKwh = Number((pCfg && pCfg.add_kwh) != null ? pCfg.add_kwh : (vid === 'guest' ? 20 : 25));
+      const maxP = pCfg && pCfg.max_price_p != null ? Number(pCfg.max_price_p) : null;
+      const strict = pCfg && pCfg.strict_max_price !== undefined ? Boolean(pCfg.strict_max_price) : true;
+      const chips = this._buildReadyByDayChips(mode, dateStr);
+      const resolvedLbl = mode === 'flexible'
+        ? 'Flexible — cheap / off-peak slots only (never buys peak)'
+        : (mode === 'date' && dateStr
+            ? `One-shot deadline: ${dateStr} ${time} (auto-resets to Daily after)`
+            : `Daily next ${time} target`);
+
+      return `
+        <div class="ev-plan-box" data-ev-plan-vid="${escHtml(vid)}">
+          ${isNoSocOrGuest ? `
+            <div class="ctrl-box no-mb" style="margin-bottom:8px;">
+              <div class="slider-top">
+                <span class="ctrl-label">${vid === 'guest' ? 'Guest Charge Goal' : 'Add Energy Goal (No SoC Sensor)'}</span>
+                <span class="slider-val cyan">${addKwh > 0 ? `+${addKwh.toFixed(0)} kWh` : 'Cheap Slots (No Cap)'}</span>
+              </div>
+              <input type="range" min="0" max="100" step="5" value="${Math.round(addKwh)}" data-ev-plan-add-kwh="${escHtml(vid)}">
+            </div>
+          ` : ''}
+          <div class="ev-plan-row">
+            <span class="ctrl-label">Ready By</span>
+            <div class="ev-day-chips">
+              ${chips.map((c) => `<button type="button" class="ev-day-chip ${c.active ? 'active' : ''}" data-ev-plan-day="${escHtml(vid)}" data-mode="${c.mode}" data-date="${escHtml(c.date)}">${escHtml(c.label)}</button>`).join('')}
+            </div>
+          </div>
+          ${mode !== 'flexible' ? `
+            <div class="ev-plan-row" style="margin-top:6px;">
+              <span class="ctrl-label">Departure Time</span>
+              <select class="ctrl-select ev-mini-select" data-ev-plan-time="${escHtml(vid)}">${this._buildHalfHourTimeOptions(time)}</select>
+            </div>
+          ` : ''}
+          <div class="ev-plan-row" style="margin-top:6px;">
+            <span class="ctrl-label">Max Price Cap</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <select class="ctrl-select ev-mini-select" data-ev-plan-maxp="${escHtml(vid)}">
+                <option value="auto" ${maxP === null ? 'selected' : ''}>Auto (Off-Peak)</option>
+                ${[0, 5, 7, 10, 12, 15, 20, 25, 30].map((v) => `<option value="${v}" ${maxP !== null && Math.abs(maxP - v) < 0.3 ? 'selected' : ''}>≤ ${v}p/kWh</option>`).join('')}
+              </select>
+              <button type="button" class="ev-day-chip ${strict ? 'active' : 'warn'}" data-ev-plan-strict="${escHtml(vid)}" data-strict="${strict ? '1' : '0'}" title="Toggle Strict Max Price (warn if short) vs Must Reach Target by Ready By">${strict ? 'Strict Price' : 'Must Reach Target'}</button>
+            </div>
+          </div>
+          <div class="ev-plan-confirm">${escHtml(resolvedLbl)}</div>
+        </div>
+      `;
+    }
+
+    _renderEv5x5SurfaceSvg(learn, view3d) {
+      if (!learn || !Array.isArray(learn.grid_5x5)) return '';
+      const grid = learn.grid_5x5;
+      const counts = Array.isArray(learn.counts_5x5) ? learn.counts_5x5 : [];
+      const tLabels = Array.isArray(learn.temp_labels) ? learn.temp_labels : ['<0°C', '0–5°C', '5–12°C', '12–22°C', '>22°C'];
+      const sLabels = Array.isArray(learn.soc_labels) ? learn.soc_labels : ['0–20%', '20–70%', '70–85%', '85–95%', '95–100%'];
+      const colorFor = (v) => {
+        const pct = Math.max(0.35, Math.min(1.0, Number(v || 0.8)));
+        if (pct >= 0.94) return '#00E676';
+        if (pct >= 0.84) return '#26C6DA';
+        if (pct >= 0.72) return '#FFB300';
+        return '#FF7043';
+      };
+
+      if (!view3d) {
+        const cellW = 70; const cellH = 30; const padL = 62; const padT = 24;
+        const W = padL + (5 * cellW) + 12; const H = padT + (5 * cellH) + 16;
+        const cells = [];
+        for (let r = 0; r < 5; r += 1) {
+          cells.push(`<text x="${padL - 6}" y="${padT + r * cellH + 19}" text-anchor="end" fill="rgba(255,255,255,0.72)" font-size="10" font-weight="600">${escHtml(tLabels[r])}</text>`);
+          for (let c = 0; c < 5; c += 1) {
+            const v = Number((grid[r] && grid[r][c]) || 0.8);
+            const cnt = Number((counts[r] && counts[r][c]) || 0);
+            const x = padL + c * cellW; const y = padT + r * cellH;
+            cells.push(`
+              <rect x="${x + 2}" y="${y + 2}" width="${cellW - 4}" height="${cellH - 4}" rx="5" fill="${colorFor(v)}" fill-opacity="${cnt > 0 ? '0.45' : '0.18'}" stroke="${colorFor(v)}" stroke-width="${cnt > 0 ? '1.3' : '0.7'}" stroke-dasharray="${cnt > 0 ? '' : '3,2'}"/>
+              <text x="${x + cellW / 2}" y="${y + 18}" text-anchor="middle" fill="#fff" font-size="10.5" font-weight="700">${Math.round(v * 100)}%${cnt > 0 ? '●' : ''}</text>
+            `);
+          }
+        }
+        const headers = sLabels.map((lbl, c) => `<text x="${padL + c * cellW + cellW / 2}" y="15" text-anchor="middle" fill="rgba(255,255,255,0.68)" font-size="9.5" font-weight="600">${escHtml(lbl)}</text>`).join('');
+        return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:210px;display:block;">${headers}${cells.join('')}</svg>`;
+      }
+
+      const W = 420; const H = 215; const ox = 210; const oy = 148;
+      const sx = 34; const sy = 15; const sz = 92;
+      const proj = (r, c, z) => {
+        const px = ox + (c - r) * sx;
+        const py = oy + (c + r) * sy - ((z - 0.35) * sz);
+        return [px, py];
+      };
+      const quads = [];
+      for (let r = 0; r < 4; r += 1) {
+        for (let c = 0; c < 4; c += 1) {
+          const z00 = Number(grid[r][c] || 0.8);
+          const z01 = Number(grid[r][c + 1] || 0.8);
+          const z11 = Number(grid[r + 1][c + 1] || 0.8);
+          const z10 = Number(grid[r + 1][c] || 0.8);
+          const avg = (z00 + z01 + z11 + z10) / 4;
+          const cntSum = Number((counts[r] && counts[r][c]) || 0) + Number((counts[r] && counts[r][c + 1]) || 0) + Number((counts[r + 1] && counts[r + 1][c + 1]) || 0) + Number((counts[r + 1] && counts[r + 1][c]) || 0);
+          const pts = [proj(r, c, z00), proj(r, c + 1, z01), proj(r + 1, c + 1, z11), proj(r + 1, c, z10)]
+            .map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+          quads.push(`<polygon points="${pts}" fill="${colorFor(avg)}" fill-opacity="${cntSum > 0 ? '0.62' : '0.32'}" stroke="rgba(255,255,255,0.45)" stroke-width="0.9"/>`);
+        }
+      }
+      const lbls = [
+        `<text x="58" y="198" fill="rgba(255,255,255,0.62)" font-size="9.5" font-weight="600">Temp: ${escHtml(tLabels[0])} → ${escHtml(tLabels[4])}</text>`,
+        `<text x="362" y="198" text-anchor="end" fill="rgba(255,255,255,0.62)" font-size="9.5" font-weight="600">SoC: ${escHtml(sLabels[0])} → ${escHtml(sLabels[4])}</text>`,
+      ];
+      return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-height:220px;display:block;">${quads.join('')}${lbls.join('')}</svg>`;
+    }
+
+    async _sendEvPlanUpdate(vehicleId, patch) {
+      if (!this._hass) return;
+      const msg = { type: 'gridiq/set_ev_charge_plan', vehicle_id: vehicleId, ...patch };
+      if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+      try {
+        await this._hass.callWS(msg);
+        this._lastWatchedSig = '';
+        this._render(true);
+      } catch (_err) {
+        // Ignore transient WS errors cleanly
+      }
+    }
+
+    async _sendEvCalibrationAction(action, vehicleId) {
+      if (!this._hass) return;
+      const msg = { type: 'gridiq/ev_calibration', action, vehicle_id: vehicleId || 'ev1' };
+      if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+      try {
+        await this._hass.callWS(msg);
+        this._lastWatchedSig = '';
+        this._render(true);
+      } catch (_err) {
+        // Ignore transient WS errors cleanly
+      }
+    }
+
     _renderFleetTab(attrs, evAutoOn) {
       const caps = this._getChargerCapabilities(attrs);
       const supportsDisp = Boolean(caps.supports_display_lock);
@@ -1047,7 +1224,7 @@ export function registerEvCard(shared) {
                 <div class="ev-veh-card-head">
                   <div>
                     <div class="ctrl-title">${escHtml(v.name)}</div>
-                    <div class="ctrl-sub">Max ${Number(v.max_amps || 32)}A (${(((Number(v.max_amps) || 32) * 230 * evPhases) / 1000).toFixed(1)} kW)</div>
+                    <div class="ctrl-sub">Max ${Number(v.max_amps || 32)}A (${(((Number(v.max_amps) || 32) * 230 * evPhases) / 1000).toFixed(1)} kW)${v.usable_kwh ? ` · ${Number(v.usable_kwh).toFixed(1)} kWh` : ''}</div>
                   </div>
                   <span class="var-pill ${isSupplier ? 'var-ahead' : 'var-cyan'}">${isSupplier ? 'Supplier Smart' : 'GridIQ Smart'}</span>
                 </div>
@@ -1062,13 +1239,18 @@ export function registerEvCard(shared) {
                     <div class="bar-marker" style="left:${Math.max(2, Math.min(98, targetSoc))}%"></div>
                   </div>
                 ` : ''}
-                <div class="ctrl-box no-mb" style="margin-top:8px">
-                  <div class="slider-top">
-                    <span class="ctrl-label">Target SoC</span>
-                    <span class="slider-val amber" data-fmt="pct">${targetSoc}%</span>
+                ${v.has_soc_entity !== false ? `
+                  <div class="ctrl-box no-mb" style="margin-top:8px">
+                    <div class="slider-top">
+                      <span class="ctrl-label">Target SoC</span>
+                      <span class="slider-val amber" data-fmt="pct">${targetSoc}%</span>
+                    </div>
+                    <input type="range" min="20" max="100" step="5" value="${targetSoc}" data-slider="${targetKey}">
                   </div>
-                  <input type="range" min="20" max="100" step="5" value="${targetSoc}" data-slider="${targetKey}">
-                </div>
+                ` : ''}
+                ${isSupplier
+                  ? '<div class="ev-plan-confirm" style="margin-top:8px;">Schedule managed by supplier app (synced to 48h battery plan).</div>'
+                  : this._renderEvPlanControlsHtml(v.id, v.plan_config || {}, v.has_soc_entity === false)}
               </div>
             `;
           }).join('')}</div>`
@@ -1152,6 +1334,66 @@ export function registerEvCard(shared) {
             : (evCard && evCard.overall === 'verified' ? 'ok' : '');
 
           return `
+            ${(() => {
+              const learnOpen = Boolean(this._evAcc && this._evAcc.learning);
+              const learnVeh = vehicles.find((v) => v.id === attrs.detected_vehicle_id) || vehicles[0] || null;
+              const learn = learnVeh && learnVeh.learning ? learnVeh.learning : null;
+              const cal = (attrs.ev_calibration && typeof attrs.ev_calibration === 'object') ? attrs.ev_calibration : { state: 'idle' };
+              const calRunning = ['armed', 'warmup', 'step_high', 'step_mid', 'step_low'].includes(String(cal.state || 'idle'));
+              const view3d = this._evLearnView3d !== false;
+              const learnSummary = learn
+                ? `${Number(learn.usable_kwh).toFixed(1)} kWh · Eff ${Number(learn.ref_eff_pct).toFixed(0)}% · Awake ${Number(learn.p_awake_kw).toFixed(2)} kW (${learn.sessions_learned} sess)`
+                : 'Map an EV to learn efficiency';
+              return learn ? `
+                <div class="ev-acc ${learnOpen ? 'open' : ''}">
+                  <button type="button" class="ev-acc-head" data-ev-acc="learning" aria-expanded="${learnOpen ? 'true' : 'false'}">
+                    <div class="ev-acc-left">
+                      <span class="ev-acc-title">EV Learning &amp; Multi-Power Calibration (${escHtml(learnVeh.name)})</span>
+                      <span class="ev-acc-summary ${learn.calibrated ? 'ok' : ''}">${escHtml(learnSummary)}</span>
+                    </div>
+                    <span class="ev-acc-chev">${learnOpen ? '▴' : '▾'}</span>
+                  </button>
+                  ${learnOpen ? `
+                    <div class="ev-acc-body">
+                      <div class="ev-plan-row" style="margin-bottom:8px;">
+                        <span class="ctrl-sub">5×5 Temp × SoC Acceptance (${learn.measured_cells}/${learn.total_cells} measured · dashed = prior)</span>
+                        <div style="display:flex;gap:4px;">
+                          <button type="button" class="ev-day-chip ${view3d ? 'active' : ''}" data-ev-learn-view="3d">3D Surface</button>
+                          <button type="button" class="ev-day-chip ${!view3d ? 'active' : ''}" data-ev-learn-view="2d">2D Grid</button>
+                        </div>
+                      </div>
+                      ${this._renderEv5x5SurfaceSvg(learn, view3d)}
+                      <div class="ev-eff-pills">
+                        ${(learn.eff_curve || []).map((pt) => `<span class="var-pill var-neutral">${pt.amps}A (${pt.kw} kW): <strong>${pt.eff_pct}%</strong></span>`).join('')}
+                        <span class="var-pill var-cyan">K_pack ${Number(learn.k_pack_kwh).toFixed(1)} kWh</span>
+                        <span class="var-pill var-cyan">Awake ${Number(learn.p_awake_kw).toFixed(2)} kW</span>
+                      </div>
+                      ${cal.message ? `<div class="ev-plan-confirm" style="margin-top:8px;">${escHtml(cal.message)}</div>` : ''}
+                      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
+                        ${!calRunning && supportsCurrentMod && learnVeh.has_soc_entity !== false ? `
+                          <button type="button" class="ev-day-chip active" data-ev-cal-act="arm" data-vid="${escHtml(learnVeh.id)}">Arm Off-Peak Calibration (High→Mid→Low)</button>
+                          <button type="button" class="ev-day-chip" data-ev-cal-act="run_now" data-vid="${escHtml(learnVeh.id)}">Run Calibration Now</button>
+                        ` : ''}
+                        ${calRunning ? `<button type="button" class="ev-day-chip warn" data-ev-cal-act="cancel" data-vid="${escHtml(learnVeh.id)}">Cancel Calibration</button>` : ''}
+                        <button type="button" class="ev-day-chip" data-ev-cal-act="reset_learning" data-vid="${escHtml(learnVeh.id)}">Reset Learned Data</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+              ` : '';
+            })()}
+            ${attrs.detected_vehicle_id === 'guest' ? `
+              <div class="ev-veh-card" style="margin-bottom:10px;">
+                <div class="ev-veh-card-head">
+                  <div>
+                    <div class="ctrl-title">Guest Vehicle Charge Plan</div>
+                    <div class="ctrl-sub">No battery size or SoC needed — schedules cheapest slots for your kWh goal</div>
+                  </div>
+                  <span class="var-pill var-amber">Guest</span>
+                </div>
+                ${this._renderEvPlanControlsHtml('guest', attrs.guest_plan_config || {}, true)}
+              </div>
+            ` : ''}
             <div class="ev-acc ${limitsOpen ? 'open' : ''}">
               <button type="button" class="ev-acc-head" data-ev-acc="limits" aria-expanded="${limitsOpen ? 'true' : 'false'}">
                 <div class="ev-acc-left">
@@ -1480,6 +1722,18 @@ export function registerEvCard(shared) {
           gap: 10px;
           margin-bottom: 10px;
         }
+        .ev-plan-strip { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:8px; padding:7px 10px; border-radius:9px; background:rgba(38,198,218,0.10); border:1px solid rgba(38,198,218,0.28); font-size:11.5px; color:#e2e8f0; }
+        .ev-plan-strip.live { background:rgba(0,230,118,0.12); border-color:rgba(0,230,118,0.35); }
+        .ev-plan-strip.warn { background:rgba(255,179,0,0.12); border-color:rgba(255,179,0,0.38); }
+        .ev-plan-badge { font-size:9.5px; font-weight:800; letter-spacing:0.5px; padding:2px 6px; border-radius:5px; background:rgba(38,198,218,0.22); color:#80deea; }
+        .ev-plan-box { margin-top:10px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.08); }
+        .ev-plan-row { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+        .ev-day-chips { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+        .ev-day-chip { background:rgba(255,255,255,0.06); color:#cbd5e1; border:1px solid rgba(255,255,255,0.14); border-radius:7px; padding:4px 8px; font-size:11px; font-weight:600; cursor:pointer; }
+        .ev-day-chip.active { background:rgba(38,198,218,0.22); color:#80deea; border-color:rgba(38,198,218,0.55); }
+        .ev-day-chip.warn { background:rgba(255,179,0,0.18); color:#ffd54f; border-color:rgba(255,179,0,0.50); }
+        .ev-plan-confirm { font-size:11px; color:rgba(255,255,255,0.62); margin-top:5px; }
+        .ev-eff-pills { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
         .ev-veh-card {
           background: var(--giq-surf-1);
           border: 1px solid var(--giq-surf-2);
@@ -1838,6 +2092,50 @@ export function registerEvCard(shared) {
       bodyEl.querySelectorAll('[data-ev-mode]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this._setSelect('ev_mode', btn.dataset.evMode);
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-plan-day]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._sendEvPlanUpdate(btn.dataset.evPlanDay, {
+            ready_by_mode: btn.dataset.mode,
+            ready_by_date: btn.dataset.date || null,
+          });
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-plan-time]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          this._sendEvPlanUpdate(sel.dataset.evPlanTime, { ready_by_time: sel.value });
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-plan-maxp]').forEach((sel) => {
+        sel.addEventListener('change', () => {
+          this._sendEvPlanUpdate(sel.dataset.evPlanMaxp, {
+            max_price_p: sel.value === 'auto' ? null : Number(sel.value),
+          });
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-plan-strict]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._sendEvPlanUpdate(btn.dataset.evPlanStrict, {
+            strict_max_price: btn.dataset.strict !== '1',
+          });
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-plan-add-kwh]').forEach((inp) => {
+        inp.addEventListener('change', () => {
+          this._sendEvPlanUpdate(inp.dataset.evPlanAddKwh, { add_kwh: Number(inp.value) });
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-learn-view]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._evLearnView3d = btn.dataset.evLearnView === '3d';
+          this._lastWatchedSig = '';
+          this._render(true);
+        });
+      });
+      bodyEl.querySelectorAll('[data-ev-cal-act]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this._sendEvCalibrationAction(btn.dataset.evCalAct, btn.dataset.vid);
         });
       });
 

@@ -200,7 +200,9 @@ from .const import (
     CONF_ENABLE_OFF_GRID_IDLE,
     CONF_EV1_ADAPTER,
     CONF_EV1_CONTROL,
+    CONF_EV1_CAPACITY_KWH,
     CONF_EV1_MAX_AMPS,
+    CONF_EV1_PROFILE,
     CONF_EV1_NAME,
     CONF_EV1_PLUGGED_ENTITY,
     CONF_EV1_PLUGGED_STATES,
@@ -211,7 +213,11 @@ from .const import (
     CONF_EV1_WAKE_ENTITY,
     CONF_EV2_ADAPTER,
     CONF_EV2_CONTROL,
+    CONF_EV2_CAPACITY_KWH,
     CONF_EV2_MAX_AMPS,
+    CONF_EV2_PROFILE,
+    CONF_VEHICLE_CAPACITY_KWH,
+    CONF_VEHICLE_PROFILE,
     CONF_EV2_NAME,
     CONF_EV2_PLUGGED_ENTITY,
     CONF_EV2_PLUGGED_STATES,
@@ -492,6 +498,7 @@ from .const import (
     VEHICLE_ADAPTER_GENERIC,
     WEEKDAY_KEYS,
 )
+from .engines.ev_profiles import EV_PROFILE_CUSTOM, get_ev_profile, get_ev_profile_select_options, guess_ev_profile_id_from_name
 from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS
 from .engines.helpers import (
     format_offpeak_window,
@@ -2652,6 +2659,20 @@ def _ev_schema(
                 description=_opt_suggested(defaults, CONF_EV1_REFRESH_ENTITY),
             )
         ] = _entity_sel("button")
+    ev1_prof_id = str(
+        defaults.get(CONF_EV1_PROFILE)
+        or guess_ev_profile_id_from_name(defaults.get(CONF_EV1_NAME))
+        or EV_PROFILE_CUSTOM
+    )
+    ev1_cap_default = float(
+        defaults.get(CONF_EV1_CAPACITY_KWH) or get_ev_profile(ev1_prof_id).usable_kwh
+    )
+    schema[vol.Optional(CONF_EV1_PROFILE, default=ev1_prof_id)] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=get_ev_profile_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+    schema[vol.Optional(CONF_EV1_CAPACITY_KWH, default=ev1_cap_default)] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=10.0, max=250.0, step=0.5, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+    )
     schema[
         vol.Optional(
             CONF_EV1_MAX_AMPS,
@@ -2733,6 +2754,20 @@ def _ev_schema(
                 description=_opt_suggested(defaults, CONF_EV2_REFRESH_ENTITY),
             )
         ] = _entity_sel("button")
+    ev2_prof_id = str(
+        defaults.get(CONF_EV2_PROFILE)
+        or guess_ev_profile_id_from_name(defaults.get(CONF_EV2_NAME))
+        or EV_PROFILE_CUSTOM
+    )
+    ev2_cap_default = float(
+        defaults.get(CONF_EV2_CAPACITY_KWH) or get_ev_profile(ev2_prof_id).usable_kwh
+    )
+    schema[vol.Optional(CONF_EV2_PROFILE, default=ev2_prof_id)] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=get_ev_profile_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+    schema[vol.Optional(CONF_EV2_CAPACITY_KWH, default=ev2_cap_default)] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=10.0, max=250.0, step=0.5, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+    )
     schema[
         vol.Optional(
             CONF_EV2_MAX_AMPS,
@@ -2792,6 +2827,12 @@ def _ev_extra_schema(slot_num: int, hass: HomeAssistant | None = None) -> vol.Sc
             vol.Optional(CONF_VEHICLE_TRACKER_ENTITY): _entity_sel(["device_tracker", "sensor", "binary_sensor"]),
             vol.Optional(CONF_VEHICLE_WAKE_ENTITY): _entity_sel(["button", "switch"]),
             vol.Optional(CONF_VEHICLE_REFRESH_ENTITY): _entity_sel(["button", "switch"]),
+            vol.Optional(CONF_VEHICLE_PROFILE, default=EV_PROFILE_CUSTOM): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=get_ev_profile_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+            ),
+            vol.Optional(CONF_VEHICLE_CAPACITY_KWH, default=64.0): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=10.0, max=250.0, step=0.5, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+            ),
             vol.Optional(CONF_VEHICLE_MAX_AMPS, default=32): selector.NumberSelector(
                 selector.NumberSelectorConfig(min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
             ),

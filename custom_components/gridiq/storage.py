@@ -143,6 +143,9 @@ def _default_data() -> dict[str, Any]:
         "daily_billing": {},
         # Last-known EV vehicle telemetry cache (preserves SoC display while car is asleep after HA restart)
         "ev_vehicle_cache": {},
+        "ev_plan_configs": {},
+        "ev_learning": {},
+        "ev_calibration": {"state": "idle"},
         # Verified Daily Savings & End-of-Day Hindsight Score Ledger (rolling 365 days)
         "savings_ledger": [],
         # Native HA Energy Dashboard daily battery & whole-home kWh integrators
@@ -750,6 +753,60 @@ class GridIQStorage:
         )
         cache[vid] = {"soc_pct": soc_r, "updated_at": str(updated_at)}
         return changed
+
+    def get_ev_plan_config(self, vehicle_id: str) -> dict[str, Any]:
+        """Return persisted 48h EV charge plan preferences for a vehicle ID or 'guest'."""
+        cfgs = self.data.get("ev_plan_configs")
+        if not isinstance(cfgs, dict):
+            return {}
+        row = cfgs.get(str(vehicle_id).lower())
+        return dict(row) if isinstance(row, dict) else {}
+
+    def set_ev_plan_config(self, vehicle_id: str, cfg: dict[str, Any]) -> None:
+        """Persist 48h EV charge plan preferences for a vehicle ID or 'guest'."""
+        vid = str(vehicle_id or "").strip().lower()
+        if not vid:
+            return
+        cfgs = self.data.setdefault("ev_plan_configs", {})
+        if not isinstance(cfgs, dict):
+            cfgs = {}
+            self.data["ev_plan_configs"] = cfgs
+        cfgs[vid] = dict(cfg)
+
+    def get_ev_learning(self, vehicle_id: str) -> dict[str, Any]:
+        """Return persisted 2-parameter + 5x5 EV learning record for a vehicle ID."""
+        learn = self.data.get("ev_learning")
+        if not isinstance(learn, dict):
+            return {}
+        row = learn.get(str(vehicle_id).lower())
+        return dict(row) if isinstance(row, dict) else {}
+
+    def set_ev_learning(self, vehicle_id: str, rec: dict[str, Any]) -> None:
+        """Persist per-vehicle 2-parameter + 5x5 EV learning record."""
+        vid = str(vehicle_id or "").strip().lower()
+        if not vid:
+            return
+        learn = self.data.setdefault("ev_learning", {})
+        if not isinstance(learn, dict):
+            learn = {}
+            self.data["ev_learning"] = learn
+        learn[vid] = dict(rec)
+
+    def reset_ev_learning(self, vehicle_id: str) -> None:
+        """Clear persisted EV learning data for a vehicle ID (reverts to EV database prior)."""
+        vid = str(vehicle_id or "").strip().lower()
+        learn = self.data.get("ev_learning")
+        if isinstance(learn, dict):
+            learn.pop(vid, None)
+
+    def get_ev_calibration(self) -> dict[str, Any]:
+        """Return active/armed EV multi-power calibration state dict."""
+        cal = self.data.get("ev_calibration")
+        return dict(cal) if isinstance(cal, dict) else {"state": "idle"}
+
+    def set_ev_calibration(self, state: dict[str, Any]) -> None:
+        """Persist EV multi-power calibration state dict."""
+        self.data["ev_calibration"] = dict(state)
 
     def get_calibration_test(self) -> dict[str, Any]:
         """Return persisted active calibration test metadata and original HVAC state."""

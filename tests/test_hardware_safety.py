@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.77"
+    assert manifest["version"] == VERSION == "0.8.0-beta.78"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.77"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.78"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.77"
+    assert report.bundle_version == "0.8.0-beta.78"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.77"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.78"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.77"
+    assert wrapped_report.bundle_version == "0.8.0-beta.78"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.77"
+    assert sample_report.bundle_version == "0.8.0-beta.78"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-333%20passing" in rm_txt
+    assert "pytest-339%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-333%20passing" in rm_txt
+    assert "pytest-339%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-333%20passing" in rm_txt
+    assert "pytest-339%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-333%20passing" in rm_txt
+    assert "pytest-339%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-333%20passing" in rm_txt
+    assert "pytest-339%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20113,6 +20113,303 @@ def test_beta77_eon_config_flow_translations_and_badge_match() -> None:
     en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
     assert "E.ON Next" in en["config"]["step"]["tariffs"]["data"]["import_rate_sensor"]
     assert "E.ON Next" in en["options"]["step"]["tariffs"]["data"]["import_rate_sensor"]
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.78: EV DATABASE, JOINT 48H PLANNER (HOUSE-DP-FIRST), 2-PARAM LEARNER & CALIBRATION
+# =============================================================================
+
+
+def test_beta78_ev_database_usable_capacities_and_name_guessing() -> None:
+    """Curated EV database exposes usable capacities, custom fallback, and smart name guessing."""
+    from custom_components.gridiq.engines.ev_profiles import (
+        EV_PROFILES,
+        EV_PROFILE_CUSTOM,
+        get_ev_profile,
+        get_ev_profile_select_options,
+        guess_ev_profile_id_from_name,
+    )
+
+    assert len(EV_PROFILES) >= 75
+    assert get_ev_profile("porsche_taycan_j1_83").usable_kwh == 83.7
+    assert get_ev_profile("porsche_taycan_j12_97").usable_kwh == 97.0
+    assert get_ev_profile("tesla_m3_rwd_57").usable_kwh == 57.5
+    assert get_ev_profile("kia_soul_64").usable_kwh == 64.0
+    assert get_ev_profile("nonexistent_id").profile_id == EV_PROFILE_CUSTOM
+    assert guess_ev_profile_id_from_name("My Porsche Taycan") == "porsche_taycan_j1_83"
+    assert guess_ev_profile_id_from_name("Model 3") == "tesla_m3_rwd_57"
+    assert guess_ev_profile_id_from_name("Kia Soul") == "kia_soul_64"
+    opts = get_ev_profile_select_options()
+    assert opts[0]["value"] == EV_PROFILE_CUSTOM
+
+
+def test_beta78_two_param_efficiency_learner_and_5x5_temp_soc_surface(fake_hass: Any) -> None:
+    """Multi-power points separate K_pack and P_awake via OLS, and 5x5 grid tracks cold/taper."""
+    from custom_components.gridiq.engines.ev_planner import (
+        EV_SOC_LABELS,
+        EV_TEMP_LABELS,
+        estimate_ev_charge_time_and_grid_kwh,
+        estimate_ev_efficiency_at_power,
+        fit_two_param_efficiency,
+        get_ev_learning_record,
+        record_passive_ev_learning_sample,
+    )
+
+    pts = [
+        {"p_wall_kw": 22.0, "r_soc_per_hr": (22.0 - 0.30) / 90.0},
+        {"p_wall_kw": 11.0, "r_soc_per_hr": (11.0 - 0.30) / 90.0},
+        {"p_wall_kw": 4.14, "r_soc_per_hr": (4.14 - 0.30) / 90.0},
+    ]
+    k_fit, a_fit, sep = fit_two_param_efficiency(pts, spec_k_pack_kwh=90.0)
+    assert sep is True
+    assert abs(k_fit - 90.0) < 0.2
+    assert abs(a_fit - 0.30) < 0.03
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    rec = get_ev_learning_record(coord, "ev1", "Taycan")
+    assert len(EV_TEMP_LABELS) == 5 and len(EV_SOC_LABELS) == 5
+    eff_slow = estimate_ev_efficiency_at_power(rec, 1.38, temp_c=15.0, soc_pct=50.0)
+    eff_fast = estimate_ev_efficiency_at_power(rec, 11.0, temp_c=15.0, soc_pct=50.0)
+    assert eff_fast > eff_slow + 0.08
+
+    h_warm, _ = estimate_ev_charge_time_and_grid_kwh(rec, start_soc_pct=20.0, target_soc_pct=30.0, p_wall_kw=11.0, temp_c=15.0)
+    h_taper, _ = estimate_ev_charge_time_and_grid_kwh(rec, start_soc_pct=90.0, target_soc_pct=100.0, p_wall_kw=11.0, temp_c=-3.0)
+    assert h_taper > h_warm * 1.2
+
+    upd = record_passive_ev_learning_sample(
+        coord,
+        vehicle_id="ev1",
+        vehicle_name="Taycan",
+        start_soc_pct=30.0,
+        end_soc_pct=60.0,
+        grid_kwh=28.0,
+        duration_hrs=2.6,
+        avg_power_kw=10.77,
+        temp_c=14.0,
+    )
+    assert upd is not None and upd["sessions_learned"] == 1
+    assert upd["counts_5x5"][3][1] == 1
+
+
+def test_beta78_offpeak_multi_power_calibration_state_machine_and_safety_aborts(fake_hass: Any) -> None:
+    """Edge-triggered High->Mid->Low calibration completes cleanly, learns K_pack+P_awake, and enforces linear zone."""
+    from custom_components.gridiq.engines.ev_planner import (
+        arm_ev_calibration,
+        step_ev_calibration_machine,
+    )
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    veh = {"id": "ev1", "name": "Taycan", "soc_pct": 40.0, "max_amps": 32}
+
+    bad = arm_ev_calibration(coord, vehicle_id="ev1", vehicle_name="Taycan", live_soc_pct=85.0)
+    assert bad["ok"] is False
+
+    ok = arm_ev_calibration(coord, vehicle_id="ev1", vehicle_name="Taycan", ev_phases=3, max_amps=32, live_soc_pct=40.0)
+    assert ok["ok"] is True
+    assert ok["calibration"]["steps_amps"] == {"high": 32, "mid": 19, "low": 6}
+
+    act, _, _, _, _ = step_ev_calibration_machine(
+        coord, now_ts=1000.0, dt_s=30.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=0.0, ev_phases=3, in_offpeak=False, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is False
+
+    act, amps, st_lbl, _, _ = step_ev_calibration_machine(
+        coord, now_ts=2000.0, dt_s=30.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=0.0, ev_phases=3, in_offpeak=True, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is True and amps == 32 and "Warm-Up" in st_lbl
+
+    veh["soc_pct"] = 41.0
+    act, amps, st_lbl, _, _ = step_ev_calibration_machine(
+        coord, now_ts=2300.0, dt_s=30.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=22.0, ev_phases=3, in_offpeak=True, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is True and amps == 32 and "1/3" in st_lbl
+
+    veh["soc_pct"] = 47.0
+    act, amps, st_lbl, _, _ = step_ev_calibration_machine(
+        coord, now_ts=2300.0 + 900.0, dt_s=900.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=22.0, ev_phases=3, in_offpeak=True, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is True and amps == 19 and "2/3" in st_lbl
+
+    veh["soc_pct"] = 52.0
+    act, amps, st_lbl, _, _ = step_ev_calibration_machine(
+        coord, now_ts=3200.0 + 1250.0, dt_s=1250.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=13.1, ev_phases=3, in_offpeak=True, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is True and amps == 6 and "3/3" in st_lbl
+
+    veh["soc_pct"] = 56.0
+    act, _, _, msg, _ = step_ev_calibration_machine(
+        coord, now_ts=4450.0 + 3400.0, dt_s=3400.0, charger_connected=True, detected_veh=veh,
+        ev_power_kw=4.14, ev_phases=3, in_offpeak=True, free_energy_active=False,
+        phase_assist_throttled=False, outdoor_temp_c=14.0, is_supplier_slot_active=False,
+    )
+    assert act is False and "Calibration complete" in msg
+    assert coord.storage.get_ev_calibration()["state"] == "complete"
+    assert coord.storage.get_ev_learning("ev1")["calibrated"] is True
+
+
+def test_beta78_joint_48h_ev_planner_house_dp_first_guest_flexible_and_strict_vs_target(fake_hass: Any) -> None:
+    """48h EV planner prioritizes Pass 1 house DP headroom, handles Guest Flexible/no-SoC, and honours Strict vs Must Reach Target."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.ev_planner import plan_ev_48h
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    coord.controls["offpeak_buy_price"] = 0.07
+    coord.controls["main_fuse_amps"] = 32.0
+    coord.controls["phase_assist_margin_pct"] = 90.0
+
+    start_dt = _dt.datetime(2026, 12, 29, 0, 0)
+    now = _dt.datetime(2026, 12, 29, 22, 0)
+    t_now = 44
+    import_p = [7.0 if (i % 48) < 12 else 28.0 for i in range(96)]
+    export_p = [15.0] * 96
+    op_mask = [(i % 48) < 12 for i in range(96)]
+    free_m = [False] * 96
+    intel_m = [False] * 96
+    solar_h = [0.0] * 96
+    load_h = [0.5] * 96
+    temp_h = [10.0] * 96
+
+    pass1_rows = [
+        {"state": "📥" if 48 <= i <= 51 else "💤", "kw": 12.0 if 48 <= i <= 51 else 0.0, "soc": 50.0}
+        for i in range(96)
+    ]
+
+    unp = plan_ev_48h(
+        coord, now=now, start_sim_dt=start_dt, slot_minutes=30, t_now=t_now,
+        import_p=import_p, export_p=export_p, offpeak_mask=op_mask,
+        free_session_horizon=free_m, intelligent_slot_horizon=intel_m,
+        solar_horizon=solar_h, load_horizon=load_h, outdoor_temp_horizon=temp_h,
+        pass1_rows=pass1_rows, charger_connected=False,
+    )
+    assert unp["active"] is False and unp["next_cheapest_preview"] is not None
+
+    veh = {"id": "ev1", "name": "Taycan", "control": "gridiq", "max_amps": 16, "soc_pct": 50.0, "target_soc_pct": 80.0}
+    pl = plan_ev_48h(
+        coord, now=now, start_sim_dt=start_dt, slot_minutes=30, t_now=t_now,
+        import_p=import_p, export_p=export_p, offpeak_mask=op_mask,
+        free_session_horizon=free_m, intelligent_slot_horizon=intel_m,
+        solar_horizon=solar_h, load_horizon=load_h, outdoor_temp_horizon=temp_h,
+        pass1_rows=pass1_rows, charger_connected=True, detected_veh=veh,
+    )
+    assert pl["active"] is True and pl["shortfall_kwh"] == 0.0
+    chosen_idxs = [s["slot_idx"] for s in pl["planned_slots"]]
+    assert all(48 <= i <= 59 for i in chosen_idxs)
+    assert 52 in chosen_idxs
+
+    g_pl = plan_ev_48h(
+        coord, now=now, start_sim_dt=start_dt, slot_minutes=30, t_now=t_now,
+        import_p=import_p, export_p=export_p, offpeak_mask=op_mask,
+        free_session_horizon=free_m, intelligent_slot_horizon=intel_m,
+        solar_horizon=solar_h, load_horizon=load_h, outdoor_temp_horizon=temp_h,
+        pass1_rows=pass1_rows, charger_connected=True, is_guest=True,
+    )
+    assert g_pl["ready_by_mode"] == "flexible"
+    assert all(s["rate_p"] <= 7.5 for s in g_pl["planned_slots"])
+
+    coord.storage.set_ev_plan_config("ev1", {
+        "ready_by_mode": "date", "ready_by_date": "2026-12-29", "ready_by_time": "23:30",
+        "max_price_p": 10.0, "strict_max_price": True,
+    })
+    pl_strict = plan_ev_48h(
+        coord, now=now, start_sim_dt=start_dt, slot_minutes=30, t_now=t_now,
+        import_p=import_p, export_p=export_p, offpeak_mask=op_mask,
+        free_session_horizon=free_m, intelligent_slot_horizon=intel_m,
+        solar_horizon=solar_h, load_horizon=load_h, outdoor_temp_horizon=temp_h,
+        pass1_rows=pass1_rows, charger_connected=True, detected_veh=veh,
+    )
+    assert len(pl_strict["planned_slots"]) == 0 and pl_strict["shortfall_kwh"] > 10.0
+
+    coord.storage.set_ev_plan_config("ev1", {
+        "ready_by_mode": "date", "ready_by_date": "2026-12-29", "ready_by_time": "23:30",
+        "max_price_p": 10.0, "strict_max_price": False,
+    })
+    pl_must = plan_ev_48h(
+        coord, now=now, start_sim_dt=start_dt, slot_minutes=30, t_now=t_now,
+        import_p=import_p, export_p=export_p, offpeak_mask=op_mask,
+        free_session_horizon=free_m, intelligent_slot_horizon=intel_m,
+        solar_horizon=solar_h, load_horizon=load_h, outdoor_temp_horizon=temp_h,
+        pass1_rows=pass1_rows, charger_connected=True, detected_veh=veh,
+    )
+    assert len(pl_must["planned_slots"]) > 0 and pl_must["planned_slots"][0]["source"] == "peak_forced"
+
+
+def test_beta78_binary_sensor_ev_planned_slot_active_and_attributes(fake_hass: Any) -> None:
+    """GridIQEVPlannedSlotBinarySensor reflects ev_plan active_now and exposes planned attributes."""
+    from custom_components.gridiq.binary_sensor import GridIQEVPlannedSlotBinarySensor
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True})
+    ent = GridIQEVPlannedSlotBinarySensor(coord)
+    assert ent.is_on is False
+
+    coord.data["ev_planned_slot_active"] = True
+    coord.data["ev_plan"] = {
+        "active": True,
+        "plugged_in": True,
+        "active_now": True,
+        "vehicle_id": "ev1",
+        "vehicle_name": "Taycan",
+        "ready_by_mode": "daily",
+        "ready_by_label": "Tomorrow, 07:00",
+        "planned_kwh": 22.0,
+        "shortfall_kwh": 0.0,
+        "est_cost_gbp": 1.54,
+        "active_slot": {"amps": 16, "kw": 11.04, "source": "offpeak"},
+        "planned_slots": [{"start": "2026-12-30T01:00:00", "end": "2026-12-30T01:30:00", "amps": 16}],
+        "summary": "Plan: 22.0 kWh (2.0h) by Tomorrow, 07:00 · avg 7.0p (£1.54)",
+    }
+    assert ent.is_on is True
+    attrs = ent.extra_state_attributes
+    assert attrs["vehicle_name"] == "Taycan"
+    assert attrs["target_amps"] == 16
+    assert attrs["planned_kwh"] == 22.0
+
+
+def test_beta78_frontend_ev_planner_3d_map_services_and_badge_match() -> None:
+    """Verify EV card Ready-By chips, 5x5 3D/2D surface, Calibration controls, services.yaml & README badge."""
+    import json as _json
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "_buildReadyByDayChips" in ev_js
+    assert "_renderEv5x5SurfaceSvg" in ev_js
+    assert "Arm Off-Peak Calibration" in ev_js
+    assert "Strict Price" in ev_js and "Must Reach Target" in ev_js
+
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "evAgendaTag" in en_js
+
+    svc_txt = (root_dir / "custom_components" / "gridiq" / "services.yaml").read_text(encoding="utf-8")
+    assert "set_ev_charge_plan:" in svc_txt
+
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "ev1_profile" in en["config"]["step"]["ev"]["data"]
+    assert "ev1_capacity_kwh" in en["options"]["step"]["ev"]["data"]
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}

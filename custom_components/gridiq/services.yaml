@@ -505,3 +505,86 @@ get_health_check:
       selector:
         config_entry:
           integration: gridiq
+
+set_ev_charge_plan:
+  name: Set EV 48h Charge Plan
+  description: >-
+    Configure a vehicle's 48-hour EV charging plan (Target SoC or +kWh goal,
+    Ready-By daily/date/flexible deadline, optional Max Price cap, and Strict vs.
+    Must Reach Target behaviour) and immediately re-run the joint optimizer.
+  fields:
+    entry_id:
+      name: GridIQ Hub
+      description: Optional target GridIQ config entry.
+      required: false
+      selector:
+        config_entry:
+          integration: gridiq
+    vehicle:
+      name: Vehicle Slot
+      description: Vehicle ID (`ev1`, `ev2`, ..., or `guest`).
+      required: false
+      default: ev1
+      selector:
+        text:
+    target_soc:
+      name: Target SoC (%)
+      description: Optional target battery percentage for Fleet vehicles with SoC sensors.
+      required: false
+      selector:
+        number:
+          min: 20
+          max: 100
+          step: 5
+          unit_of_measurement: "%"
+    add_kwh:
+      name: Add Energy Goal (kWh)
+      description: Target kWh to add for Guest or No-SoC vehicles (0 = cheap slots without kWh cap).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 150
+          step: 1
+          unit_of_measurement: kWh
+    ready_by_mode:
+      name: Ready-By Mode
+      description: "`daily` (next occurrence of time), `date` (one-shot trip date), or `flexible` (cheap/off-peak only)."
+      required: false
+      selector:
+        select:
+          options:
+            - daily
+            - date
+            - flexible
+    ready_by_time:
+      name: Ready-By Time (HH:MM)
+      description: Target departure time in 30-minute steps (e.g. `07:00`).
+      required: false
+      example: "07:00"
+      selector:
+        text:
+    ready_by_date:
+      name: One-Shot Ready-By Date (YYYY-MM-DD)
+      description: Optional absolute date for one-shot trips within the 48h horizon (auto-resets to Daily after passing).
+      required: false
+      example: "2026-12-31"
+      selector:
+        text:
+    max_price_p:
+      name: Max Price Cap (p/kWh)
+      description: Optional unit-rate cap in pence/kWh (leave blank for Auto off-peak / cheap quartile).
+      required: false
+      selector:
+        number:
+          min: -50
+          max: 150
+          step: 0.5
+          unit_of_measurement: "p/kWh"
+    strict_max_price:
+      name: Strict Max Price
+      description: "ON = never exceed Max Price (warn if short); OFF = Must Reach Target by Ready-By time using cheapest available slots."
+      required: false
+      default: true
+      selector:
+        boolean:

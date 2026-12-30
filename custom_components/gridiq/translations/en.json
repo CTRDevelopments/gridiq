@@ -474,7 +474,11 @@
           "ev2_plugged_states": "Vehicle 2 Custom Plugged-In States (Optional CSV)",
           "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
           "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)",
-          "add_another_ev": "Add another EV after saving (EV3, EV4, \u2026)"
+          "add_another_ev": "Add another EV after saving (EV3, EV4, \u2026)",
+          "ev1_profile": "Vehicle 1 Model (EV Database)",
+          "ev1_capacity_kwh": "Vehicle 1 Usable Battery Capacity (kWh)",
+          "ev2_profile": "Vehicle 2 Model (EV Database)",
+          "ev2_capacity_kwh": "Vehicle 2 Usable Battery Capacity (kWh)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",
@@ -965,7 +969,11 @@
           "ev2_unplugged_states": "Vehicle 2 Custom Unplugged States (Optional CSV)",
           "ev_activation_mode_entity": "Hypervolt Activation Mode (select \u2014 Plug and Charge / Schedule)",
           "add_another_ev": "Add another EV after saving (EV3, EV4, \u2026)",
-          "clear_extra_evs": "Remove all extra vehicles (EV3+)"
+          "clear_extra_evs": "Remove all extra vehicles (EV3+)",
+          "ev1_profile": "Vehicle 1 Model (EV Database)",
+          "ev1_capacity_kwh": "Vehicle 1 Usable Battery Capacity (kWh)",
+          "ev2_profile": "Vehicle 2 Model (EV Database)",
+          "ev2_capacity_kwh": "Vehicle 2 Usable Battery Capacity (kWh)"
         },
         "data_description": {
           "ev_wiring_position": "Choose AC-Out if the EV charger is wired downstream of your inverter (essential loads) so GridIQ protects the home battery during grid-funded charging.",

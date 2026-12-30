@@ -98,6 +98,7 @@ def _install_ha_stubs_if_needed() -> None:
         NUMBER = "number"
         SELECT = "select"
         BUTTON = "button"
+        BINARY_SENSOR = "binary_sensor"
 
     class _UnitOfPower:
         WATT = "W"
@@ -358,6 +359,13 @@ def _install_ha_stubs_if_needed() -> None:
     sel_mod.SelectEntity = _BaseEntity
     sel_mod.SelectEntityDescription = _BaseEntityDescription
 
+    bs_mod = types.ModuleType("homeassistant.components.binary_sensor")
+    bs_mod.BinarySensorEntity = _BaseEntity
+    bs_mod.BinarySensorEntityDescription = _BaseEntityDescription
+    bs_mod.BinarySensorDeviceClass = types.SimpleNamespace(
+        BATTERY_CHARGING="battery_charging", PLUG="plug", POWER="power", RUNNING="running"
+    )
+
     @dataclass(frozen=True, kw_only=True)
     class _SensorEntityDescription(_BaseEntityDescription):
         device_class: Any = None
@@ -399,6 +407,7 @@ def _install_ha_stubs_if_needed() -> None:
     sys.modules["homeassistant.components.switch"] = sw_mod
     sys.modules["homeassistant.components.button"] = btn_mod
     sys.modules["homeassistant.components.select"] = sel_mod
+    sys.modules["homeassistant.components.binary_sensor"] = bs_mod
     diag_mod = types.ModuleType("homeassistant.components.diagnostics")
     diag_mod.REDACTED = "**REDACTED**"
 

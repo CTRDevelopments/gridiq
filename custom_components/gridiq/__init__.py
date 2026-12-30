@@ -194,6 +194,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.SENSOR,
+    Platform.BINARY_SENSOR,
     Platform.SWITCH,
     Platform.NUMBER,
     Platform.SELECT,
@@ -313,6 +314,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev_detected_vehicle": "ev_detected_vehicle",
     "ev_session_cost": "ev_session_cost",
     "ev_smart_slot_hours": "ev_smart_slot_hours",
+    "ev_planned_charge_slot_active": "ev_planned_slot_sensor",
     # Switches
     "dispatcher": "dispatcher_enable",
     "shadow_mode": "shadow_mode",
@@ -429,6 +431,7 @@ _SERVICE_NAMES: tuple[str, ...] = (
     "boost_dhw",
     "run_ev_controller",
     "refresh_ev_vehicles",
+    "set_ev_charge_plan",
     "set_plan_override",
     "clear_plan_override",
     "seed_models",
@@ -1750,6 +1753,104 @@ async def _ws_get_diagnostics(
     connection.send_result(msg["id"], payload)
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/set_ev_charge_plan",
+        vol.Optional("entry_id"): str,
+        vol.Required("vehicle_id"): str,
+        vol.Optional("ready_by_mode"): vol.In(("daily", "date", "flexible")),
+        vol.Optional("ready_by_time"): str,
+        vol.Optional("ready_by_date"): vol.Any(str, None),
+        vol.Optional("add_kwh"): vol.Coerce(float),
+        vol.Optional("max_price_p"): vol.Any(vol.Coerce(float), None),
+        vol.Optional("strict_max_price"): bool,
+        vol.Optional("profile_id"): vol.Any(str, None),
+        vol.Optional("capacity_kwh"): vol.Any(vol.Coerce(float), None),
+    }
+)
+@websocket_api.async_response
+async def _ws_set_ev_charge_plan(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Update per-vehicle 48h EV charge plan preferences and trigger immediate re-plan."""
+    from .engines.ev_planner import get_default_ev_plan_config
+
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    vid = str(msg.get("vehicle_id") or "").strip().lower()
+    if not vid:
+        connection.send_error(msg["id"], "invalid_vehicle", "vehicle_id is required")
+        return
+    cfg = {**get_default_ev_plan_config(vid), **coordinator.storage.get_ev_plan_config(vid)}
+    for k in ("ready_by_mode", "ready_by_time", "ready_by_date", "add_kwh", "max_price_p", "strict_max_price", "profile_id", "capacity_kwh"):
+        if k in msg:
+            cfg[k] = msg[k]
+    if cfg.get("ready_by_mode") != "date":
+        cfg["ready_by_date"] = None
+    if cfg.get("add_kwh") is not None:
+        cfg["add_kwh"] = max(0.0, min(150.0, round(float(cfg["add_kwh"]), 1)))
+    if cfg.get("max_price_p") is not None:
+        cfg["max_price_p"] = max(-50.0, min(150.0, round(float(cfg["max_price_p"]), 1)))
+    coordinator.storage.set_ev_plan_config(vid, cfg)
+    await coordinator.storage.async_save()
+    await coordinator.async_run_simulation()
+    await coordinator.async_run_ev_controller()
+    connection.send_result(msg["id"], {"ok": True, "vehicle_id": vid, "plan_config": cfg, "ev_plan": coordinator.data.get("ev_plan")})
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/ev_calibration",
+        vol.Optional("entry_id"): str,
+        vol.Required("action"): vol.In(("arm", "run_now", "cancel", "reset_learning")),
+        vol.Optional("vehicle_id", default="ev1"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_ev_calibration(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Arm, start, cancel EV multi-power calibration or reset learned EV data."""
+    from .engines.ev_planner import arm_ev_calibration, cancel_ev_calibration
+
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    action = str(msg.get("action") or "")
+    vid = str(msg.get("vehicle_id") or "ev1").strip().lower()
+    ev_attrs = coordinator.data.get("ev_status_attrs") or {}
+    vehicles = ev_attrs.get("vehicles") if isinstance(ev_attrs.get("vehicles"), list) else []
+    veh = next((v for v in vehicles if isinstance(v, dict) and str(v.get("id")).lower() == vid), None)
+
+    if action == "cancel":
+        res = cancel_ev_calibration(coordinator)
+    elif action == "reset_learning":
+        coordinator.storage.reset_ev_learning(vid)
+        res = {"ok": True, "vehicle_id": vid, "reset": True}
+    else:
+        caps = ev_attrs.get("charger_capabilities") if isinstance(ev_attrs.get("charger_capabilities"), dict) else {}
+        res = arm_ev_calibration(
+            coordinator,
+            vehicle_id=vid,
+            vehicle_name=str(veh.get("name") if veh else vid.upper()),
+            run_now=(action == "run_now"),
+            charger_min_amps=int(caps.get("min_amps") or 6),
+            max_amps=int((veh.get("max_amps") if veh else None) or caps.get("max_amps") or 32),
+            ev_phases=int(ev_attrs.get("ev_phases") or 3),
+            supports_current_modulation=bool(caps.get("supports_current_modulation", True)),
+            has_live_soc=bool(veh and veh.get("has_soc_entity")),
+            live_soc_pct=veh.get("soc_pct") if veh else None,
+        )
+    await coordinator.storage.async_save()
+    await coordinator.async_run_ev_controller()
+    connection.send_result(msg["id"], res)
+
+
 async def _async_register_frontend(hass: HomeAssistant) -> None:
     """Serve the frontend/ directory and load gridiq-card.js into the HA frontend."""
     if hass.data[DOMAIN].get("_frontend_registered"):
@@ -2169,6 +2270,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/get_battery_learning", _ws_get_battery_learning),
         ("gridiq/get_load_learning", _ws_get_load_learning),
         ("gridiq/get_solar_damping", _ws_get_solar_damping),
+        ("gridiq/set_ev_charge_plan", _ws_set_ev_charge_plan),
+        ("gridiq/ev_calibration", _ws_ev_calibration),
         ("gridiq/run_what_if", _ws_run_what_if),
         ("gridiq/optimize_strategy", _ws_optimize_strategy),
         ("gridiq/get_optimize_progress", _ws_get_optimize_progress),
@@ -2307,6 +2410,34 @@ def _async_register_services(hass: HomeAssistant) -> None:
     async def handle_clear_plan_override(call: ServiceCall) -> None:
         for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
             await async_clear_plan_override(coordinator)
+
+    async def handle_set_ev_charge_plan(call: ServiceCall) -> None:
+        """Set per-vehicle 48h EV charge plan (Ready By date/time, Max Price, Strict vs Target, +kWh)."""
+        from .engines.ev_planner import get_default_ev_plan_config
+
+        vid = str(call.data.get("vehicle") or "ev1").strip().lower()
+        for coordinator in _resolve_target_coordinators(hass, call.data.get("entry_id")):
+            cfg = {**get_default_ev_plan_config(vid), **coordinator.storage.get_ev_plan_config(vid)}
+            if "ready_by_mode" in call.data:
+                cfg["ready_by_mode"] = str(call.data["ready_by_mode"])
+            elif call.data.get("ready_by_date"):
+                cfg["ready_by_mode"] = "date"
+            if "ready_by_time" in call.data:
+                cfg["ready_by_time"] = str(call.data["ready_by_time"])
+            if "ready_by_date" in call.data:
+                cfg["ready_by_date"] = call.data["ready_by_date"]
+            if "add_kwh" in call.data:
+                cfg["add_kwh"] = max(0.0, min(150.0, float(call.data["add_kwh"])))
+            if "max_price_p" in call.data:
+                cfg["max_price_p"] = call.data["max_price_p"]
+            if "strict_max_price" in call.data:
+                cfg["strict_max_price"] = bool(call.data["strict_max_price"])
+            if "target_soc" in call.data and vid in ("ev1", "ev2", "ev3", "ev4", "ev5", "ev6"):
+                coordinator.controls[f"{vid}_target_soc"] = max(20.0, min(100.0, float(call.data["target_soc"])))
+            coordinator.storage.set_ev_plan_config(vid, cfg)
+            await coordinator.storage.async_save()
+            await coordinator.async_run_simulation()
+            await coordinator.async_run_ev_controller()
 
     async def handle_seed_models(call: ServiceCall) -> None:
         """Admin-only: seed solar damping, hourly load profile, Tau, solar gain, and/or HTC."""
@@ -2461,6 +2592,22 @@ def _async_register_services(hass: HomeAssistant) -> None:
         "clear_plan_override": (
             handle_clear_plan_override,
             vol.Schema({vol.Optional("entry_id"): str}),
+        ),
+        "set_ev_charge_plan": (
+            handle_set_ev_charge_plan,
+            vol.Schema(
+                {
+                    vol.Optional("entry_id"): cv.string,
+                    vol.Optional("vehicle", default="ev1"): cv.string,
+                    vol.Optional("target_soc"): vol.All(vol.Coerce(float), vol.Range(min=20.0, max=100.0)),
+                    vol.Optional("add_kwh"): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=150.0)),
+                    vol.Optional("ready_by_mode"): vol.In(("daily", "date", "flexible")),
+                    vol.Optional("ready_by_time"): cv.string,
+                    vol.Optional("ready_by_date"): vol.Any(cv.string, None),
+                    vol.Optional("max_price_p"): vol.Any(vol.Coerce(float), None),
+                    vol.Optional("strict_max_price"): cv.boolean,
+                }
+            ),
         ),
     }
     for srv_name, (handler, schema) in standard_services.items():
