@@ -3093,7 +3093,7 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     return await self.async_step_tariffs()
 
                 selected_backend = str(self._data.get(CONF_INVERTER_BACKEND) or default_backend)
-                discovered = discover_inverter_entities(self.hass, selected_backend)
+                discovered = discover_inverter_entities(self.hass, selected_backend, off_grid_idle_enabled=bool(self._data.get(CONF_ENABLE_OFF_GRID_IDLE, False)))
                 self._inverter_detected_count = len(discovered)
                 for k, v in discovered.items():
                     if k not in self._data or self._data.get(k) in (None, ""):
@@ -3875,7 +3875,13 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._updated[CONF_GRID_EXPORT_DAILY] = None
 
             if rediscover:
-                discovered = discover_inverter_entities(self.hass, new_backend)
+                discovered = discover_inverter_entities(
+                    self.hass,
+                    new_backend,
+                    off_grid_idle_enabled=bool(
+                        user_input.get(CONF_ENABLE_OFF_GRID_IDLE, current.get(CONF_ENABLE_OFF_GRID_IDLE, False))
+                    ),
+                )
                 self._updated.update(discovered)
                 return self.async_show_form(
                     step_id="inverter",
@@ -3885,7 +3891,13 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 )
 
             if new_backend != prev_backend or new_phase != prev_phase:
-                discovered = discover_inverter_entities(self.hass, new_backend)
+                discovered = discover_inverter_entities(
+                    self.hass,
+                    new_backend,
+                    off_grid_idle_enabled=bool(
+                        user_input.get(CONF_ENABLE_OFF_GRID_IDLE, current.get(CONF_ENABLE_OFF_GRID_IDLE, False))
+                    ),
+                )
                 merged_pre = self._current_config()
                 for k, v in discovered.items():
                     if k not in merged_pre or merged_pre.get(k) in (None, ""):
@@ -3907,9 +3919,26 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             current = merged
 
+        # Auto-suggest discovered Grid Outage / Backup sensor if unmapped on existing installs
+        form_defaults = dict(current)
+        if not form_defaults.get(CONF_GRID_OUTAGE_SENSOR) and CONF_GRID_OUTAGE_SENSOR not in self._updated:
+            from .engines.grid_outage import discover_grid_outage_sensor
+
+            cur_backend = str(
+                form_defaults.get(CONF_INVERTER_BACKEND)
+                or resolve_inverter_adapter(form_defaults).adapter_id
+            )
+            suggested_outage = discover_grid_outage_sensor(
+                self.hass,
+                cur_backend,
+                off_grid_idle_enabled=bool(form_defaults.get(CONF_ENABLE_OFF_GRID_IDLE, False)),
+            )
+            if suggested_outage:
+                form_defaults[CONF_GRID_OUTAGE_SENSOR] = suggested_outage
+
         return self.async_show_form(
             step_id="inverter",
-            data_schema=_unified_inverter_schema(current, is_options=True),
+            data_schema=_unified_inverter_schema(form_defaults, is_options=True),
             errors=errors,
         )
 

@@ -104,6 +104,7 @@ from ..const import (
     CONF_POWER_DOWN_CALENDAR,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
+    CONF_GRID_OUTAGE_SENSOR,
     CONF_GRID_SWITCH_POSITION,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
@@ -1319,9 +1320,14 @@ def has_victron_evcs(hass: HomeAssistant) -> bool:
 
 
 def discover_inverter_entities(
-    hass: HomeAssistant, adapter_id: str | None
+    hass: HomeAssistant,
+    adapter_id: str | None,
+    *,
+    off_grid_idle_enabled: bool = False,
 ) -> dict[str, Any]:
     """Run scoped discovery for the selected Inverter / Battery System adapter."""
+    from .grid_outage import discover_grid_outage_sensor
+
     adapter = get_inverter_adapter(adapter_id)
     discovered = dict(adapter.discover(hass))
 
@@ -1351,6 +1357,15 @@ def discover_inverter_entities(
             )
             if grid_exp_eid:
                 discovered[CONF_GRID_EXPORT_DAILY] = grid_exp_eid
+
+    if not discovered.get(CONF_GRID_OUTAGE_SENSOR):
+        outage_eid = discover_grid_outage_sensor(
+            hass,
+            adapter.adapter_id,
+            off_grid_idle_enabled=off_grid_idle_enabled,
+        )
+        if outage_eid:
+            discovered[CONF_GRID_OUTAGE_SENSOR] = outage_eid
 
     return discovered
 

@@ -136,11 +136,16 @@ def is_intentional_gridiq_island(
     coordinator: GridIQCoordinator,
     entity_id: str = "",
 ) -> bool:
-    """Return True when GridIQ itself intentionally opened the grid relay (Victron Off-Grid Idle)."""
+    """Return True when GridIQ itself intentionally opened the grid relay (Victron Off-Grid Idle).
+
+    Note: Victron's built-in 'Grid lost' alarm fires whenever the inverter ignores AC-In
+    (including intentional Off-Grid Idle), so only true upstream voltage/frequency sensors
+    bypass intentional-island suppression.
+    """
     if not getattr(coordinator, "supports_island_mode", False):
         return False
     low_eid = str(entity_id or "").lower()
-    if any(tok in low_eid for tok in ("grid_lost", "grid_loss", "outage", "blackout", "voltage", "freq")):
+    if any(tok in low_eid for tok in ("voltage", "volt", "freq", "hertz")):
         return False
     gs_debug = str(coordinator.data.get("grid_switch_debug") or "").lower()
     disp_attrs = coordinator.data.get("target_export_attrs") or {}
@@ -426,3 +431,238 @@ def evaluate_grid_outage(
     coordinator.data["grid_outage"] = payload
     coordinator.data["grid_outage_active"] = bool(payload["active"])
     return bool(payload["active"]), transitioned, dirty
+
+
+# ---------------------------------------------------------------------------
+# Auto-Discovery of Grid Outage / Backup Status Sensors across Inverter Brands
+# ---------------------------------------------------------------------------
+
+_ADAPTER_OUTAGE_PLATFORMS: dict[str, tuple[str, ...]] = {
+    "victron_gx": ("victron_gx", "victron_mqtt", "mqtt", "modbus"),
+    "victron_modbus": ("modbus", "victron_gx", "victron_mqtt"),
+    "sigenergy": ("sigen",),
+    "goodwe": ("goodwe",),
+    "givenergy": ("givenergy_local", "mqtt"),
+    "foxess": ("foxess_modbus",),
+    "solax_modbus": ("solax_modbus",),
+    "solis": ("solax_modbus", "solis_modbus", "solarman"),
+    "growatt": ("solax_modbus", "growatt_server", "solarman"),
+    "sofar": ("solax_modbus", "solarman"),
+    "sunsynk": ("sunsynk", "solarman", "esphome", "mqtt", "modbus"),
+    "deye": ("sunsynk", "solarman", "esphome", "mqtt", "modbus"),
+    "luxpower": ("luxpower", "luxpower_modbus", "luxpower_sna", "eg4_web_monitor", "solarman"),
+    "solaredge": ("solaredge_modbus", "solaredge_modbus_multi", "solaredge"),
+    "anker_solix": ("anker_solix",),
+}
+
+_OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (
+    "grid_lost",
+    "grid_loss",
+    "plant_grid_status",
+    "grid_status",
+    "on_grid_status",
+    "grid_connected",
+    "grid_state",
+    "eps_mode",
+    "eps_status",
+    "eps_active",
+    "backup_mode",
+    "off_grid_status",
+    "off_grid_state",
+    "grid_failure",
+    "grid_fault",
+    "grid_alarm",
+)
+
+_OUTAGE_STATUS_EXCLUDE: tuple[str, ...] = (
+    "gridiq",
+    "evcs",
+    "wallbox",
+    "charger",
+    "vehicle",
+    "car_",
+    "heat_pump",
+    "heatpump",
+    "switch_position",
+    "vebus_mode",
+    "power",
+    "energy",
+    "current",
+    "import",
+    "export",
+    "price",
+    "rate",
+    "tariff",
+    "cost",
+    "setpoint",
+    "limit",
+    "soc",
+    "today",
+    "daily",
+    "total",
+    "count",
+    "duration",
+    "battery",
+)
+
+_GRID_VOLTAGE_INCLUDE: tuple[str, ...] = (
+    "grid_l1_voltage",
+    "grid_voltage_l1",
+    "grid_voltage",
+    "ac_input_voltage_l1",
+    "ac_in_voltage_l1",
+    "ac_input_l1_voltage",
+    "ac_in_l1_voltage",
+    "ac_input_voltage",
+    "ac_in_voltage",
+    "mains_voltage",
+    "utility_voltage",
+    "grid_meter_voltage",
+)
+
+_GRID_VOLTAGE_EXCLUDE: tuple[str, ...] = (
+    "gridiq",
+    "battery",
+    "batt",
+    "dc_",
+    "_dc",
+    "pv_",
+    "_pv",
+    "solar",
+    "mppt",
+    "string",
+    "cell",
+    "output",
+    "ac_out",
+    "load",
+    "eps",
+    "backup",
+    "ups",
+    "evcs",
+    "charger",
+    "vehicle",
+    "car_",
+    "min_",
+    "max_",
+    "limit",
+    "setpoint",
+    "l2",
+    "l3",
+)
+
+
+def discover_grid_outage_sensor(
+    hass: Any,
+    adapter_id: str | None = None,
+    *,
+    off_grid_idle_enabled: bool = False,
+) -> str | None:
+    """Auto-discover the best Grid Outage / Backup Status sensor for the active inverter adapter.
+
+    - Scopes strictly to the active inverter's HA integration platform(s) first (avoiding
+      unrelated devices), then falls back to all HA states only for generic/modbus setups.
+    - When Victron Off-Grid Idle is enabled, prefers an upstream grid-side AC input voltage
+      sensor over Victron's built-in Grid Lost alarm (which also triggers during intentional
+      Off-Grid Idle islanding).
+    - Never matches battery/PV/DC/AC-Out/load/EV/GridIQ entities.
+    """
+    from ..adapters.discovery import collect_platform_candidates, match_best_entity
+
+    aid = str(adapter_id or "").strip().lower()
+    platforms = _ADAPTER_OUTAGE_PLATFORMS.get(aid)
+
+    candidates: list[dict[str, Any]] = []
+    if platforms:
+        candidates = collect_platform_candidates(hass, platforms)
+
+    # Also inspect raw HA states for matching entities when platform registry isn't populated
+    # (e.g. YAML Modbus/MQTT sensors or Generic HA adapter)
+    if not candidates:
+        all_states = hass.states.async_all() if hasattr(hass.states, "async_all") else []
+        for st in all_states:
+            eid = str(getattr(st, "entity_id", "") or "")
+            if not eid.startswith(("binary_sensor.", "sensor.")):
+                continue
+            low_eid = eid.lower()
+            if "gridiq" in low_eid:
+                continue
+            attrs = dict(st.attributes) if isinstance(getattr(st, "attributes", None), dict) else {}
+            fname = str(attrs.get("friendly_name") or "")
+            domain = eid.split(".", 1)[0]
+            opts_raw = attrs.get("options") if isinstance(attrs.get("options"), (list, tuple)) else ()
+            opts_low = tuple(str(o).strip().lower() for o in opts_raw)
+            st_val = str(getattr(st, "state", "") or "")
+            candidates.append(
+                {
+                    "entity_id": eid,
+                    "domain": domain,
+                    "platform": "",
+                    "device_id": None,
+                    "device_class": str(attrs.get("device_class") or "").lower(),
+                    "unit": str(attrs.get("unit_of_measurement") or ""),
+                    "blob": f"{low_eid} {fname.lower()}",
+                    "has_live_state": st_val not in ("unknown", "unavailable", ""),
+                    "options": tuple(str(o) for o in opts_raw),
+                    "options_lower": opts_low,
+                    "attributes": attrs,
+                }
+            )
+
+    if not candidates:
+        return None
+
+    def _find_status() -> str | None:
+        # Prefer binary_sensor alarms first, then text grid_status sensors
+        for dom in ("binary_sensor", "sensor"):
+            hit = match_best_entity(
+                candidates,
+                domain=dom,
+                include_any=_OUTAGE_STATUS_INCLUDE,
+                prefer=(
+                    "plant_grid_status",
+                    "grid_lost",
+                    "grid_status",
+                    "on_grid_status",
+                    "grid_connected",
+                    "eps_mode",
+                    "eps_status",
+                ),
+                exclude=_OUTAGE_STATUS_EXCLUDE,
+            )
+            if hit:
+                return hit
+        return None
+
+    def _find_grid_voltage() -> str | None:
+        # Only match genuine voltage sensors (unit V or device_class voltage) on the grid/AC-in side
+        volt_cands = [
+            c
+            for c in candidates
+            if c.get("domain") == "sensor"
+            and (
+                str(c.get("device_class") or "").lower() == "voltage"
+                or str(c.get("unit") or "").strip().lower() in ("v", "volt", "volts")
+            )
+        ]
+        if not volt_cands:
+            return None
+        return match_best_entity(
+            volt_cands,
+            domain="sensor",
+            include_any=_GRID_VOLTAGE_INCLUDE,
+            prefer=(
+                "grid_voltage",
+                "grid_l1_voltage",
+                "grid_voltage_l1",
+                "ac_input_voltage_l1",
+                "ac_in_voltage_l1",
+                "ac_input_voltage",
+                "ac_in_voltage",
+            ),
+            exclude=_GRID_VOLTAGE_EXCLUDE,
+        )
+
+    is_victron_island = aid in ("victron_gx", "victron_modbus") and bool(off_grid_idle_enabled)
+    if is_victron_island:
+        return _find_grid_voltage() or _find_status()
+    return _find_status() or _find_grid_voltage()

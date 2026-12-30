@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.81"
+    assert manifest["version"] == VERSION == "0.8.0-beta.82"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.81"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.82"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.81"
+    assert report.bundle_version == "0.8.0-beta.82"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.81"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.82"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.81"
+    assert wrapped_report.bundle_version == "0.8.0-beta.82"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.81"
+    assert sample_report.bundle_version == "0.8.0-beta.82"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-353%20passing" in rm_txt
+    assert "pytest-356%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-353%20passing" in rm_txt
+    assert "pytest-356%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-353%20passing" in rm_txt
+    assert "pytest-356%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-353%20passing" in rm_txt
+    assert "pytest-356%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-353%20passing" in rm_txt
+    assert "pytest-356%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20756,7 +20756,8 @@ def test_beta81_grid_outage_classifier_all_sensor_types_and_victron_island_guard
     coord.controls["off_grid_idle_enable"] = True
     coord.data["grid_switch_debug"] = "Off-Grid (Inverter Only)"
     assert is_intentional_gridiq_island(coord, "sensor.victron_grid_status") is True
-    assert is_intentional_gridiq_island(coord, "binary_sensor.victron_grid_lost_alarm") is False
+    assert is_intentional_gridiq_island(coord, "binary_sensor.victron_grid_lost_alarm") is True
+    assert is_intentional_gridiq_island(coord, "sensor.victron_grid_l1_voltage") is False
 
 
 def test_beta81_short_35s_village_outage_lifecycle_backup_kwh_and_90d_ledger(fake_hass: Any) -> None:
@@ -20901,6 +20902,69 @@ def test_beta81_frontend_outage_banner_24h_90d_toggle_config_and_badge_match() -
     en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
     assert "grid_outage_sensor" in en["config"]["step"]["inverter"]["data"]
     assert "grid_outage_sensor" in en["options"]["step"]["inverter"]["data"]
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.82: AUTO-DISCOVERY FOR GRID OUTAGE / BACKUP STATUS SENSOR
+# =============================================================================
+
+
+def test_beta82_discover_grid_outage_sensor_gateway_status_and_strict_exclusions(fake_hass: Any) -> None:
+    """discover_grid_outage_sensor finds gateway grid_status / alarm entities and ignores battery/PV/AC-out voltages."""
+    from custom_components.gridiq.engines.grid_outage import discover_grid_outage_sensor
+
+    # Seed noisy sensors that must NEVER be matched as grid outage sensors
+    fake_hass.states.set("sensor.battery_voltage", "52.4", {"device_class": "voltage", "unit_of_measurement": "V"})
+    fake_hass.states.set("sensor.pv_string_1_voltage", "380.0", {"device_class": "voltage", "unit_of_measurement": "V"})
+    fake_hass.states.set("sensor.ac_output_voltage", "230.0", {"device_class": "voltage", "unit_of_measurement": "V"})
+    fake_hass.states.set("sensor.gridiq_grid_connection_status", "On-Grid")
+    fake_hass.states.set("sensor.sigen_plant_grid_status", "On-Grid", {"friendly_name": "Sigen Plant Grid Status"})
+
+    found = discover_grid_outage_sensor(fake_hass, "sigenergy")
+    assert found == "sensor.sigen_plant_grid_status"
+
+
+def test_beta82_victron_offgrid_idle_prefers_grid_voltage_over_grid_lost_alarm(fake_hass: Any) -> None:
+    """For Victron GX: normal mode prefers grid_lost alarm; Off-Grid Idle mode prefers grid-side AC-In voltage."""
+    from custom_components.gridiq.engines.grid_outage import discover_grid_outage_sensor
+
+    fake_hass.states.set("binary_sensor.victron_grid_lost_alarm", "off", {"friendly_name": "Victron Grid Lost Alarm"})
+    fake_hass.states.set("sensor.victron_grid_l1_voltage", "239.2", {"device_class": "voltage", "unit_of_measurement": "V", "friendly_name": "Victron Grid L1 Voltage"})
+    fake_hass.states.set("sensor.victron_battery_voltage", "53.1", {"device_class": "voltage", "unit_of_measurement": "V"})
+
+    assert discover_grid_outage_sensor(fake_hass, "victron_gx", off_grid_idle_enabled=False) == "binary_sensor.victron_grid_lost_alarm"
+    assert discover_grid_outage_sensor(fake_hass, "victron_gx", off_grid_idle_enabled=True) == "sensor.victron_grid_l1_voltage"
+
+
+def test_beta82_discover_inverter_entities_populates_grid_outage_sensor_and_badge_match(fake_hass: Any) -> None:
+    """discover_inverter_entities automatically populates CONF_GRID_OUTAGE_SENSOR and README test badge stays synced."""
+    import re
+    from custom_components.gridiq.const import CONF_GRID_OUTAGE_SENSOR
+    from custom_components.gridiq.engines.inverter_adapter import discover_inverter_entities
+
+    fake_hass.states.set("sensor.inverter_grid_voltage", "240.1", {"device_class": "voltage", "unit_of_measurement": "V"})
+    disc = discover_inverter_entities(fake_hass, INVERTER_BACKEND_GENERIC)
+    assert disc.get(CONF_GRID_OUTAGE_SENSOR) == "sensor.inverter_grid_voltage"
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cf_txt = (root_dir / "custom_components" / "gridiq" / "config_flow.py").read_text(encoding="utf-8")
+    assert "discover_grid_outage_sensor" in cf_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
