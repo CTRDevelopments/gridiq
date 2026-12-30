@@ -454,6 +454,34 @@ def compute_load_model(
         drift_factor = max(1.0 - cap_frac, min(1.0 + cap_frac, raw_drift_ratio))
         drift_active = abs(drift_factor - 1.0) >= 0.01
 
+    # Auto-derive household P10 high-load multiplier from empirical 85th percentile of completed daily totals
+    day_load_ratios: list[float] = []
+    for _d_str, _d_obj, d_type, _weight, vals, t_arr in parsed_days:
+        valid_hrs = sum(1 for h in range(24) if float(vals[h] or 0.0) > 0.01)
+        if valid_hrs < 18:
+            continue
+        actual_day_kwh = sum(max(0.0, float(vals[h] or 0.0)) for h in range(24))
+        exp_day_kwh = sum(
+            _eval_base_plus_thermal(d_type, h, t_arr[h] if t_arr is not None else None)
+            for h in range(24)
+        )
+        if actual_day_kwh >= 1.0 and exp_day_kwh >= 1.0:
+            day_load_ratios.append(actual_day_kwh / exp_day_kwh)
+
+    if len(day_load_ratios) >= 7:
+        sr = sorted(day_load_ratios)
+        pos = 0.85 * (len(sr) - 1)
+        lo_i = int(math.floor(pos))
+        hi_i = min(len(sr) - 1, lo_i + 1)
+        frac = pos - lo_i
+        p85_ratio = sr[lo_i] * (1.0 - frac) + sr[hi_i] * frac
+        p10_load_scale = round(max(1.05, min(1.25, p85_ratio)), 3)
+        p10_load_source = "learned"
+    else:
+        p10_load_scale = 1.10
+        p10_load_source = "default"
+    p10_load_buffer_pct = round((p10_load_scale - 1.0) * 100.0, 1)
+
     return {
         "now": now,
         "today_date": today_date,
@@ -495,6 +523,10 @@ def compute_load_model(
             "completed_hours": completed_hours,
             "cap_pct": round(drift_cap_pct, 1),
         },
+        "p10_load_scale": p10_load_scale,
+        "p10_load_buffer_pct": p10_load_buffer_pct,
+        "p10_load_source": p10_load_source,
+        "p10_load_days_sampled": len(day_load_ratios),
         "observed_grid": observed_grid,
         "_eval_base_plus_thermal": _eval_base_plus_thermal,
     }
@@ -651,6 +683,10 @@ def get_load_learning_payload(
             "mean_obs_temp_c": model["thermal"]["mean_obs_temp_c"],
         },
         "drift": model["drift"],
+        "p10_load_scale": model["p10_load_scale"],
+        "p10_load_buffer_pct": model["p10_load_buffer_pct"],
+        "p10_load_source": model["p10_load_source"],
+        "p10_load_days_sampled": model["p10_load_days_sampled"],
         "surface": {
             "temp_mids": LOAD_SURFACE_TEMP_MIDS,
             "temp_labels": LOAD_SURFACE_TEMP_LABELS,

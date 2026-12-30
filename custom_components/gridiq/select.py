@@ -52,6 +52,7 @@ OFFPEAK_CHARGE_MODES: list[str] = [
 ]
 SOLAR_FORECAST_ESTIMATES: list[str] = [
     "Auto (Risk-Blended)",
+    "Auto (Risk-Cautious)",
     "P10 (Conservative)",
     "P50 (Expected)",
     "P90 (Optimistic)",

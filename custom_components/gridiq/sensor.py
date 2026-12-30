@@ -482,6 +482,8 @@ class GridIQSensor(CoordinatorEntity[GridIQCoordinator], SensorEntity):
     _unrecorded_attributes = frozenset(
         {
             "active_soc",
+            "active_soc_p10",
+            "active_soc_p90",
             "active_power",
             "active_cost_running",
             "active_plan",

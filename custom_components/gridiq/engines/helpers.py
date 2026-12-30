@@ -325,13 +325,34 @@ def resolve_offpeak_charge_mode(controls: dict[str, Any]) -> str:
 def resolve_solcast_estimate_key(raw_mode: Any) -> str:
     """Map UI Solar Forecast Estimate selection to the matching Solcast band or auto blend."""
     txt = str(raw_mode or "").strip().lower()
-    if "auto" in txt or "blend" in txt or "risk" in txt:
+    if "auto" in txt or "blend" in txt or "risk" in txt or "cautious" in txt:
         return "auto_blended"
     if "p10" in txt or "10" in txt or "conservative" in txt:
         return "pv_estimate10"
     if "p90" in txt or "90" in txt or "optimistic" in txt:
         return "pv_estimate90"
     return "pv_estimate"
+
+
+def resolve_risk_scenario_weights(
+    raw_mode: Any,
+) -> tuple[str, tuple[float, float, float] | None]:
+    """Map Solar Forecast Estimate mode to (risk_mode_id, (w_p50, w_p10, w_p90) or None).
+
+    - Auto (Risk-Cautious): 55% Expected (P50), 40% Cloudy+High-Load (P10), 5% Sunny-Solar (P90)
+    - Auto (Risk-Blended):  75% Expected (P50), 20% Cloudy+High-Load (P10), 5% Sunny-Solar (P90)
+    - Deterministic P50 / P10 / P90: None (single-trajectory DP)
+    """
+    txt = str(raw_mode or "").strip().lower()
+    if "cautious" in txt:
+        return "stochastic_cautious", (0.55, 0.40, 0.05)
+    if "auto" in txt or "blend" in txt or "risk" in txt:
+        return "stochastic_balanced", (0.75, 0.20, 0.05)
+    if "p10" in txt or "10" in txt or "conservative" in txt:
+        return "deterministic_p10", None
+    if "p90" in txt or "90" in txt or "optimistic" in txt:
+        return "deterministic_p90", None
+    return "deterministic_p50", None
 
 
 def compute_spread_blended_pv(p50: float, p10: float | None) -> float:

@@ -41,6 +41,7 @@ export function registerEnergyCard(shared) {
 
   const SOLAR_ESTIMATE_OPTIONS = [
     'Auto (Risk-Blended)',
+    'Auto (Risk-Cautious)',
     'P10 (Conservative)',
     'P50 (Expected)',
     'P90 (Optimistic)',
@@ -463,6 +464,8 @@ export function registerEnergyCard(shared) {
         forecast_slots_count: 0,
         peak_charge_trigger_p: this._getPeakChargeTriggerP(),
         soc: this._attr('simulator_sensor', 'active_soc', null) || this._attr('simulator_sensor', 't3_soc', []) || [],
+        soc_p10: this._attr('simulator_sensor', 'active_soc_p10', []) || [],
+        soc_p90: this._attr('simulator_sensor', 'active_soc_p90', []) || [],
         export_sched: this._attr('simulator_sensor', 'active_export_sched', null) || this._attr('simulator_sensor', 't3_export_sched', []) || [],
         charge_sched: this._attr('simulator_sensor', 'active_charge_sched', null) || this._attr('simulator_sensor', 't3_charge_sched', []) || [],
         plan: this._attr('simulator_sensor', 'active_plan', null) || this._attr('simulator_sensor', 't3_plan', []) || [],
@@ -5244,6 +5247,27 @@ export function registerEnergyCard(shared) {
         }
       }
 
+      const rawP10 = isViewingActive ? (Array.isArray(selectedPlan.soc_p10) && selectedPlan.soc_p10.length ? selectedPlan.soc_p10 : (this._attr('simulator_sensor', 'active_soc_p10', []) || [])) : [];
+      const rawP90 = isViewingActive ? (Array.isArray(selectedPlan.soc_p90) && selectedPlan.soc_p90.length ? selectedPlan.soc_p90 : (this._attr('simulator_sensor', 'active_soc_p90', []) || [])) : [];
+      const winP10 = rawP10.filter((p) => Array.isArray(p) && p[0] >= startWindow && p[0] <= endWindow);
+      const winP90 = rawP90.filter((p) => Array.isArray(p) && p[0] >= startWindow && p[0] <= endWindow);
+      let riskBandSvg = '';
+      let hasRiskBand = false;
+      if (winP10.length > 1 && winP90.length > 1) {
+        const nBand = Math.min(winP10.length, winP90.length);
+        const hasSpread = winP10.slice(0, nBand).some((p, i) => Math.abs(Number(winP90[i][1]) - Number(p[1])) >= 0.8);
+        if (hasSpread) {
+          hasRiskBand = true;
+          const upperPts = winP90.slice(0, nBand).map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+          const lowerPts = winP10.slice(0, nBand).reverse().map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+          const p10LinePts = winP10.slice(0, nBand).map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
+          const minP10Attr = this._attr('simulator_sensor', 'min_soc_p10_pct', null);
+          const loadBufAttr = this._attr('simulator_sensor', 'p10_load_buffer_pct', null);
+          const bandTip = `P10–P90 Confidence Band${minP10Attr !== null ? ` · Cloudy/Heavy-Load P10 Min: ${Number(minP10Attr).toFixed(0)}%` : ''}${loadBufAttr !== null ? ` · Auto P10 Load +${Number(loadBufAttr).toFixed(0)}%` : ''}`;
+          riskBandSvg = `<polygon points="${upperPts.join(' ')} ${lowerPts.join(' ')}" fill="rgba(179, 136, 255, 0.14)" stroke="none"><title>${this._escHtml(bandTip)}</title></polygon><polyline points="${p10LinePts.join(' ')}" fill="none" stroke="rgba(255, 179, 0, 0.48)" stroke-width="1.2" stroke-dasharray="2 3" />`;
+        }
+      }
+
       let planSocLineSvg = '', planSocAreaSvg = '';
       if (winSoc.length > 1) {
         const coords = winSoc.map((pt) => `${xForTs(pt[0]).toFixed(1)},${yForSoc(pt[1]).toFixed(1)}`);
@@ -5300,15 +5324,28 @@ export function registerEnergyCard(shared) {
         badgeHtml = `<span class="var-pill var-cyan">${this._escHtml(selectedPlan.carryover_note)}</span>`;
       }
 
+      const riskModeAttr = String(this._attr('simulator_sensor', 'risk_optimization_mode', '') || '');
+      const minP10BadgeVal = this._attr('simulator_sensor', 'min_soc_p10_pct', null);
+      const loadBufBadgeVal = this._attr('simulator_sensor', 'p10_load_buffer_pct', null);
+      if (isViewingActive && riskModeAttr.startsWith('stochastic') && minP10BadgeVal !== null) {
+        const bufTxt = loadBufBadgeVal !== null ? ` · Load +${Number(loadBufBadgeVal).toFixed(0)}%` : '';
+        badgeHtml += `<span class="var-pill var-cyan" title="${this._escHtml(String(this._attr('simulator_sensor', 'risk_summary', '') || 'Closed-loop stochastic P10/P50/P90 risk optimization'))}">P10 Min ${Number(minP10BadgeVal).toFixed(0)}%${bufTxt}</span>`;
+      }
+
+      const riskLegHtml = hasRiskBand
+        ? '<span class="leg"><i style="background:rgba(179,136,255,0.45);border:1px dashed rgba(255,179,0,0.75)"></i>P10–P90 Band</span>'
+        : '';
       const legendHtml = showActuals
         ? `
           <span class="leg"><i style="background:#00E676"></i>Actual SoC</span>
           <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
+          ${riskLegHtml}
           <span class="leg"><i style="background:#FF7043"></i>Actual Exp</span>
           <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
         `
         : `
           <span class="leg"><i style="background:#B388FF"></i>Plan SoC</span>
+          ${riskLegHtml}
           <span class="leg"><i style="background:#29B6F6"></i>Plan Exp</span>
         `;
 
@@ -5340,7 +5377,7 @@ export function registerEnergyCard(shared) {
           </div>
           <svg viewBox="0 0 ${W} ${H}" class="traj-svg">
             <defs><linearGradient id="gridiqSocGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#B388FF" stop-opacity="0.18" /><stop offset="100%" stop-color="#B388FF" stop-opacity="0.0" /></linearGradient></defs>
-            ${flexBandsSvg}${gridSvg}${kwAxisSvg}${midnightDividerSvg}${planSocAreaSvg}${floorSvg}${planExpLineSvg}${actualExpLineSvg}${planSocLineSvg}${actualSocLineSvg}${nowSvg}${hourTicks}
+            ${flexBandsSvg}${gridSvg}${kwAxisSvg}${midnightDividerSvg}${planSocAreaSvg}${riskBandSvg}${floorSvg}${planExpLineSvg}${actualExpLineSvg}${planSocLineSvg}${actualSocLineSvg}${nowSvg}${hourTicks}
           </svg>
         </div>
       `;
@@ -6853,7 +6890,7 @@ export function registerEnergyCard(shared) {
             </select></div>
             ${this._getSolarForecastMeta().supportsBands
               ? `<div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><select class="ctrl-select" data-wi-field="solar_forecast_estimate">
-                  ${['Auto (Risk-Blended)', 'P10 (Conservative)', 'P50 (Expected)', 'P90 (Optimistic)'].map((o) => `<option value="${o}" ${ov.solar_forecast_estimate === o ? 'selected' : ''}>${o}</option>`).join('')}
+                  ${['Auto (Risk-Blended)', 'Auto (Risk-Cautious)', 'P10 (Conservative)', 'P50 (Expected)', 'P90 (Optimistic)'].map((o) => `<option value="${o}" ${ov.solar_forecast_estimate === o ? 'selected' : ''}>${o}</option>`).join('')}
                 </select></div>`
               : `<div class="ctrl-box no-mb"><label class="ctrl-label">Solar Forecast Estimate</label><div class="ctrl-sub" style="padding:6px 0;">Single expected curve (${this._escHtml(this._getSolarForecastMeta().shortLabel)} — no P10/P90 bands)</div></div>`}
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">End-of-Day Min SoC</span><span class="slider-val red">${Number(ov.min_target_soc).toFixed(0)}%</span></div><input type="range" min="1" max="50" step="1" value="${ov.min_target_soc}" data-wi-field="min_target_soc" data-wi-type="float" /></div>
@@ -11723,7 +11760,8 @@ export function registerEnergyCard(shared) {
           const lSlopePill = lTherm.active
             ? (lHeatSlope >= lCoolSlope ? `+${lHeatSlope.toFixed(2)} kW/°C` : `+${lCoolSlope.toFixed(2)} kW/°C cool`)
             : 'Flat';
-          const loadSummary = `${smartLoadOn ? '' : 'Shadow · '}Wk ${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} · We ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh · ${lSlopePill} · ${lDriftFac.toFixed(2)}×`;
+          const p10BufLbl = loadSnap.p10_load_buffer_pct != null ? ` · P10 +${Number(loadSnap.p10_load_buffer_pct).toFixed(0)}%` : '';
+          const loadSummary = `${smartLoadOn ? '' : 'Shadow · '}Wk ${Number(loadSnap.weekday_daily_kwh || 0).toFixed(1)} · We ${Number(loadSnap.weekend_daily_kwh || 0).toFixed(1)} kWh · ${lSlopePill} · ${lDriftFac.toFixed(2)}×${p10BufLbl}`;
           const econSummary = `${(invEff * 100).toFixed(0)}% inv · ${(rte * 100).toFixed(0)}% DC · ${(wearCost * 100).toFixed(1)}p wear${dwellPen > 0 ? ` · ${dwellPen.toFixed(2)}p dwell` : ''}`;
           const flexParts = [];
           if (autoJoinOn) flexParts.push('Auto-Join ON');

@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.79"
+    assert manifest["version"] == VERSION == "0.8.0-beta.80"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.79"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.80"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.79"
+    assert report.bundle_version == "0.8.0-beta.80"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.79"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.80"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.79"
+    assert wrapped_report.bundle_version == "0.8.0-beta.80"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.79"
+    assert sample_report.bundle_version == "0.8.0-beta.80"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-342%20passing" in rm_txt
+    assert "pytest-347%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-342%20passing" in rm_txt
+    assert "pytest-347%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-342%20passing" in rm_txt
+    assert "pytest-347%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-342%20passing" in rm_txt
+    assert "pytest-347%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-342%20passing" in rm_txt
+    assert "pytest-347%20passing" in rm_txt
 
 
 # =============================================================================
@@ -20489,6 +20489,223 @@ def test_beta79_ev_card_drag_to_orbit_3d_map_vehicle_switcher_and_badge_match() 
     assert "data-ev-learn-veh" in ev_js
     assert "_getSelectedLearnVehicle" in ev_js
     assert "this._evLearnYaw" in ev_js and "this._evLearnPitch" in ev_js
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.80: CLOSED-LOOP STOCHASTIC P10/P50/P90 RISK DP, AUTO LOAD VARIANCE & SOC FAN
+# =============================================================================
+
+
+def test_beta80_auto_derived_p10_load_uncertainty_default_learned_and_clamped(fake_hass: Any) -> None:
+    """compute_load_model defaults to +10% with <7 days and auto-learns clamped +5%..+25% P10 buffer from history."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.load_forecaster import (
+        compute_load_model,
+        get_load_learning_payload,
+    )
+
+    now = _dt.datetime(2026, 12, 30, 10, 0)
+    coord = _make_coordinator(fake_hass, {})
+    m_cold = compute_load_model(coord, now=now)
+    assert m_cold["p10_load_scale"] == 1.10
+    assert m_cold["p10_load_buffer_pct"] == 10.0
+    assert m_cold["p10_load_source"] == "default"
+
+    hist: dict[str, list[float]] = {}
+    day_types: dict[str, str] = {}
+    day_mults = [0.92, 0.96, 1.00, 1.01, 1.03, 1.02, 0.98, 1.05, 1.19, 1.21]
+    for idx, mult in enumerate(day_mults, start=1):
+        d_str = (now.date() - _dt.timedelta(days=idx)).strftime("%Y-%m-%d")
+        hist[d_str] = [round(1.0 * mult, 3)] * 24
+        day_types[d_str] = "weekday"
+    coord.storage.data["daily_usage_history"] = hist
+    coord.storage.data["daily_usage_day_types"] = day_types
+
+    m_learn = compute_load_model(coord, now=now)
+    assert m_learn["p10_load_source"] == "learned"
+    assert m_learn["p10_load_days_sampled"] == 10
+    assert 1.10 < m_learn["p10_load_scale"] <= 1.25
+
+    payload = get_load_learning_payload(coord, now=now)
+    assert payload["p10_load_scale"] == m_learn["p10_load_scale"]
+    assert payload["p10_load_source"] == "learned"
+
+    for idx in range(1, 11):
+        d_str = (now.date() - _dt.timedelta(days=idx)).strftime("%Y-%m-%d")
+        hist[d_str] = [3.5 if idx <= 3 else 0.8] * 24
+    m_clamped = compute_load_model(coord, now=now)
+    assert 1.05 <= m_clamped["p10_load_scale"] <= 1.25
+
+
+def test_beta80_risk_scenario_weight_resolver_modes() -> None:
+    """resolve_risk_scenario_weights maps Balanced (75/20/5), Cautious (55/40/5), and deterministic modes cleanly."""
+    from custom_components.gridiq.engines.helpers import (
+        resolve_risk_scenario_weights,
+        resolve_solcast_estimate_key,
+    )
+
+    m_bal, w_bal = resolve_risk_scenario_weights("Auto (Risk-Blended)")
+    assert m_bal == "stochastic_balanced" and w_bal == (0.75, 0.20, 0.05)
+
+    m_caut, w_caut = resolve_risk_scenario_weights("Auto (Risk-Cautious)")
+    assert m_caut == "stochastic_cautious" and w_caut == (0.55, 0.40, 0.05)
+    assert resolve_solcast_estimate_key("Auto (Risk-Cautious)") == "auto_blended"
+
+    assert resolve_risk_scenario_weights("P50 (Expected)") == ("deterministic_p50", None)
+    assert resolve_risk_scenario_weights("P10 (Conservative)") == ("deterministic_p10", None)
+    assert resolve_risk_scenario_weights("P90 (Optimistic)") == ("deterministic_p90", None)
+
+
+def test_beta80_stochastic_dp_hedges_asymmetric_cloud_cliff_without_night_overexport() -> None:
+    """Closed-loop 3-branch Stochastic DP charges more overnight on wide-spread cloudy days to avoid 35p peak cliffs, and P10<=P90."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    start_dt = _dt.datetime(2026, 6, 15, 0, 0)
+    imp_p = [7.0 if (i % 48) < 11 else 35.0 for i in range(96)]
+    exp_p = [5.0] * 96
+    op_mask = [(i % 48) < 11 for i in range(96)]
+
+    load_50 = [0.55] * 96
+    load_10 = [0.64] * 96
+    solar_50 = [1.20 if 18 <= (i % 48) < 32 else 0.0 for i in range(96)]
+    solar_10 = [0.25 if 18 <= (i % 48) < 32 else 0.0 for i in range(96)]
+    solar_90 = [1.55 if 18 <= (i % 48) < 32 else 0.0 for i in range(96)]
+
+    rates_spec = {
+        "pairing_id": "test_asym_risk",
+        "label": "Test Risk Tariff",
+        "short_label": "RiskTest",
+        "supplier": "Test",
+        "region": "A",
+        "import_p": imp_p,
+        "export_p": exp_p,
+        "standing_charge_p": 50.0,
+        "offpeak_mask": op_mask,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "import_source": "test",
+        "export_source": "test",
+        "import_is_dynamic": False,
+        "export_is_dynamic": False,
+        "supports_smart_slots": False,
+        "forecast_slots_count": 96,
+        "slot_minutes": 30,
+    }
+
+    common_kw = dict(
+        start_sim_dt=start_dt,
+        midnight_start_kwh=3.75,
+        live_start_kwh=3.75,
+        battery_capacity_kwh=15.0,
+        floor_kwh=3.0,
+        max_grid_charge_kwh=15.0,
+        max_charge_rate_kw=6.0,
+        max_export_rate_kw=6.0,
+        efficiency_loss=0.90,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=2.0,
+        gentle_offpeak_enabled=False,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=load_50,
+        solar_horizon=solar_50,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=0,
+        t_now_rem_hrs=0.5,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+        solar_horizon_p10=solar_10,
+        solar_horizon_p90=solar_90,
+        load_horizon_p10=load_10,
+    )
+
+    res_det = _solve_single_pairing_dp(rates_spec, stochastic_weights=None, **common_kw)
+    res_bal = _solve_single_pairing_dp(rates_spec, stochastic_weights=(0.75, 0.20, 0.05), **common_kw)
+    res_caut = _solve_single_pairing_dp(rates_spec, stochastic_weights=(0.55, 0.40, 0.05), **common_kw)
+
+    assert res_det["stochastic_active"] is False
+    assert res_bal["stochastic_active"] is True
+    assert res_caut["stochastic_active"] is True
+
+    soc_0530_det = float(res_det["soc"][11][1])
+    soc_0530_bal = float(res_bal["soc"][11][1])
+    soc_0530_caut = float(res_caut["soc"][11][1])
+    assert soc_0530_bal >= soc_0530_det
+    assert soc_0530_caut >= soc_0530_bal
+    assert soc_0530_caut > soc_0530_det + 5.0
+
+    assert float(res_caut["p10_peak_import_kwh"]) < float(res_det["p10_peak_import_kwh"])
+
+    assert len(res_bal["soc_p10"]) == 96
+    assert len(res_bal["soc_p90"]) == 96
+    assert res_bal["end_of_day_soc_p10_pct"] <= res_bal["end_of_day_soc_p90_pct"] + 0.5
+
+
+def test_beta80_unrecorded_soc_bands_and_llm_risk_summary(fake_hass: Any) -> None:
+    """sensor.py excludes active_soc_p10/p90 from recorder and llm_api exposes risk_optimization summary."""
+    from custom_components.gridiq.llm_api import build_plan_summary
+    from custom_components.gridiq.sensor import GridIQSensor
+
+    assert "active_soc_p10" in GridIQSensor._unrecorded_attributes
+    assert "active_soc_p90" in GridIQSensor._unrecorded_attributes
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.data["simulator_attrs"] = {
+        "active_pairing_id": "test",
+        "active_pairing_label": "Test",
+        "solar_forecast_estimate": "Auto (Risk-Blended)",
+        "risk_optimization_mode": "stochastic_balanced",
+        "risk_weights": [0.75, 0.20, 0.05],
+        "p10_load_buffer_pct": 14.0,
+        "p10_load_source": "learned",
+        "min_soc_p10_pct": 31.5,
+        "end_of_day_soc_p10_pct": 38.0,
+        "end_of_day_soc_p90_pct": 72.0,
+        "p10_peak_import_kwh": 0.4,
+        "risk_summary": "Stochastic Balanced (75/20/5) · Auto P10 load +14% (learned) · Cloudy P10 min 32%",
+        "active_plan": [],
+    }
+    plan = build_plan_summary(coord, day="today")
+    assert plan["risk_optimization"]["mode"] == "stochastic_balanced"
+    assert plan["risk_optimization"]["p10_load_buffer_pct"] == 14.0
+    assert plan["risk_optimization"]["min_soc_p10_pct"] == 31.5
+
+
+def test_beta80_frontend_confidence_fan_cautious_option_and_badge_match() -> None:
+    """Verify Energy card renders P10-P90 SoC confidence fan, exposes Auto (Risk-Cautious), and matches README badge."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "'Auto (Risk-Cautious)'" in en_js
+    assert "active_soc_p10" in en_js and "active_soc_p90" in en_js
+    assert "P10–P90 Band" in en_js
+    assert "p10_load_buffer_pct" in en_js
+
+    sel_txt = (root_dir / "custom_components" / "gridiq" / "select.py").read_text(encoding="utf-8")
+    assert '"Auto (Risk-Cautious)"' in sel_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}

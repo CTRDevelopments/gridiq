@@ -76,7 +76,7 @@ SAFE_STRATEGY_META: dict[str, dict[str, Any]] = {
     "solar_forecast_estimate": {
         "label": "Solar Estimate",
         "kind": "select",
-        "options": ("Auto (Risk-Blended)", "P10 (Conservative)", "P50 (Expected)", "P90 (Optimistic)"),
+        "options": ("Auto (Risk-Blended)", "Auto (Risk-Cautious)", "P10 (Conservative)", "P50 (Expected)", "P90 (Optimistic)"),
     },
     "min_target_soc": {"label": "Min SoC", "kind": "float", "min": 1.0, "max": 50.0, "fmt": "{:.0f}%"},
     "max_grid_charge_soc": {"label": "Max Grid SoC", "kind": "float", "min": 80.0, "max": 100.0, "fmt": "{:.0f}%"},
@@ -585,7 +585,7 @@ async def _async_prepare_shared_context(
 
     # Pre-extract all 4 Solcast bands so What-If & Auto-Optimizer can switch bands instantly
     pv_by_mode: dict[str, list[float]] = {}
-    for mode_name in ("Auto (Risk-Blended)", "P10 (Conservative)", "P50 (Expected)", "P90 (Optimistic)"):
+    for mode_name in ("Auto (Risk-Blended)", "Auto (Risk-Cautious)", "P10 (Conservative)", "P50 (Expected)", "P90 (Optimistic)"):
         pv_t = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True, estimate_mode=mode_name)
         pv_tm = extract_solcast_hourly(coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True, estimate_mode=mode_name)
         if sum(pv_tm) == 0.0:
