@@ -126,7 +126,8 @@ export function registerEnergyCard(shared) {
         flexibility: false,
         tariffs: false,
         system: false,
-      , solar_sky: true };
+        solar_sky: true,
+      };
       this._battLearnOpen = false;
       this._battLearnTab = 'surface'; // 'surface' | 'thermal' | 'capacity' | 'rte'
       this._curveDir = 'charge'; // 'charge' | 'discharge'
@@ -730,7 +731,7 @@ export function registerEnergyCard(shared) {
           fastKeys: [],
           rawIds: [],
           fastRawIds: [],
-          extra: `ac:${acSig}|lrn:${csL.learning ? 1 : 0}${csL.load ? 1 : 0}${csL.solar_sky ? 1 : 0}|bl:${this._battLearnTab}:${this._battLearnView}:${this._battSurfYaw.toFixed(2)}:${this._battSurfPitch.toFixed(2)}|ll:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
+          extra: `ac:${acSig}|lrn:${csL.learning ? 1 : 0}${csL.load ? 1 : 0}${csL.solar_sky ? 1 : 0}|bl:${this._battLearnTab}:${this._curveDir}:${this._curveView}:${this._surfYaw.toFixed(2)}:${this._surfPitch.toFixed(2)}|ll:${this._loadDayView}:${this._loadPlotView}:${this._loadSurfYaw.toFixed(2)}:${this._loadSurfPitch.toFixed(2)}|sd:${this._solarDampTab}:${this._solarDampZoom}:${this._skySurfYaw.toFixed(2)}:${this._skySurfPitch.toFixed(2)}`,
         };
       }
 
@@ -7697,7 +7698,7 @@ export function registerEnergyCard(shared) {
 
     _getPvStringsLive() {
       const cfgs = (this._wsMeta && Array.isArray(this._wsMeta.pv_string_configs)) ? this._wsMeta.pv_string_configs : [];
-      const wsSnap = (this._solarDampingData && this._solarDampingData.pv_strings)
+      const wsSnap = (this._solarDampData && this._solarDampData.pv_strings)
         || (this._wsMeta && this._wsMeta.pv_strings)
         || null;
       const wsMap = {};
