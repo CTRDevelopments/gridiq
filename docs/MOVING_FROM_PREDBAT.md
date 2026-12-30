@@ -7,7 +7,7 @@ Predbat is a pioneering, widely used home battery optimizer for Home Assistant, 
 
 ---
 
-## 1. Where GridIQ Goes Further (In Plain English)
+## 1. Where GridIQ Goes Further
 
 Both tools aim to cut your electricity bill, but they are built on very different design philosophies. Here is where we believe GridIQ offers a meaningfully better day-to-day experience:
 
