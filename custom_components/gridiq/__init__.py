@@ -1195,7 +1195,7 @@ async def _ws_get_commissioning(
     {
         vol.Required("type"): "gridiq/start_commissioning",
         vol.Optional("entry_id"): str,
-        vol.Optional("domain", default="inverter"): vol.In(("inverter", "ev_charger")),
+        vol.Optional("domain", default="inverter"): vol.In(("inverter", "ev_charger", "heat_pump")),
         vol.Optional("shadow_unlock_confirmed", default=False): bool,
     }
 )

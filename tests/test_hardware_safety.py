@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-402%20passing" in rm_txt
+    assert "pytest-406%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-402%20passing" in rm_txt
+    assert "pytest-406%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-402%20passing" in rm_txt
+    assert "pytest-406%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-402%20passing" in rm_txt
+    assert "pytest-406%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-402%20passing" in rm_txt
+    assert "pytest-406%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22557,3 +22557,195 @@ def test_beta92_frontend_controls_energy_agenda_tags_and_docs_parity() -> None:
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+def test_beta92_hp_commissioning_dynamic_plan_vaillant_vs_monitor_and_diverter(fake_hass: Any) -> None:
+    """build_heat_pump_test_plan adapts cleanly to Vaillant eBUSd, Monitor-Only, and optional Eddi diverter."""
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        HEATPUMP_BACKEND_MONITOR,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.commissioning import build_heat_pump_test_plan
+
+    coord_v = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_DIVERTER_BOOST_ENTITY: "select.myenergi_eddi_operating_mode",
+        },
+    )
+    ids_v = [s["id"] for s in build_heat_pump_test_plan(coord_v)]
+    assert ids_v == ["hp_telemetry", "hp_setpoint_handshake", "hp_dhw_boost_cancel", "hp_diverter_boost_cancel"]
+
+    coord_m = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR,
+        },
+    )
+    ids_m = [s["id"] for s in build_heat_pump_test_plan(coord_m)]
+    assert ids_m == ["hp_telemetry"]
+
+
+@pytest.mark.asyncio
+async def test_beta92_hp_commissioning_vaillant_full_pass_setpoint_dhw_eddi_and_restore(fake_hass: Any) -> None:
+    """Full Vaillant eBUSd + Eddi commissioning verifies telemetry, setpoint nudge+restore, HwcSFMode load/auto, and Eddi 1m->0m cancel."""
+    from custom_components.gridiq.const import (
+        CONF_DHW_CYLINDER_TEMP,
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_DIVERTER_BOOST_TARGET,
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        CONF_INDOOR_TEMP,
+        CONF_OUTDOOR_TEMP,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.commissioning import async_start_commissioning
+
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def _sim_call(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        calls.append((domain, service, dict(data)))
+        if domain == "mqtt" and service == "publish":
+            topic = str(data.get("topic") or "")
+            payload = str(data.get("payload") or "")
+            if topic.endswith("/Hc1DayTemp/set"):
+                fake_hass.states.set("sensor.ebusd_basv_hc1daytemp", payload)
+            elif topic.endswith("/HwcSFMode/set"):
+                fake_hass.states.set("sensor.ebusd_basv_hwcsfmode", payload)
+        elif domain == "myenergi" and service == "myenergi_eddi_boost":
+            mins = int(data.get("time", 0))
+            fake_hass.states.set(
+                "select.myenergi_eddi_operating_mode",
+                "Boost" if mins > 0 else "Normal",
+                {"options": ["Normal", "Boost", "Stopped"]},
+            )
+
+    fake_hass.services.has_service = lambda d, s: (d, s) in {("mqtt", "publish"), ("myenergi", "myenergi_eddi_boost")}
+    fake_hass.services.async_call = _sim_call
+
+    fake_hass.states.set("sensor.ext_oat", "7.5")
+    fake_hass.states.set("sensor.room_temp", "20.5")
+    fake_hass.states.set("sensor.ebusd_basv_hwcstoragetemp", "44.0")
+    fake_hass.states.set("sensor.ebusd_basv_hc1daytemp", "20.5")
+    fake_hass.states.set("sensor.ebusd_basv_hwcsfmode", "auto")
+    fake_hass.states.set("select.myenergi_eddi_operating_mode", "Normal", {"options": ["Normal", "Boost", "Stopped"]})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+            CONF_OUTDOOR_TEMP: "sensor.ext_oat",
+            CONF_INDOOR_TEMP: "sensor.room_temp",
+            CONF_DHW_CYLINDER_TEMP: "sensor.ebusd_basv_hwcstoragetemp",
+            CONF_DIVERTER_BOOST_ENTITY: "select.myenergi_eddi_operating_mode",
+            CONF_DIVERTER_BOOST_TARGET: "Heater 1",
+        },
+    )
+    coord.controls["mpc_master_switch"] = True
+
+    res = await async_start_commissioning(
+        coord, domain="heat_pump", poll_interval_s=0.01, settle_sec=0.1
+    )
+    assert res["ok"] is True
+    card = res["commissioning"]["scorecards"]["heat_pump"]
+    assert card["overall"] == "verified"
+    assert card["passed_count"] == 4
+    assert "Heat Pump Verified (4/4)" in card["badge"]
+    assert fake_hass.states.get("sensor.ebusd_basv_hc1daytemp").state == "20.5"
+    assert fake_hass.states.get("sensor.ebusd_basv_hwcsfmode").state == "auto"
+    assert fake_hass.states.get("select.myenergi_eddi_operating_mode").state == "Normal"
+    assert any(d == "myenergi" and dt.get("time") == 1 for d, _, dt in calls)
+    assert any(d == "myenergi" and dt.get("time") == 0 for d, _, dt in calls)
+
+
+@pytest.mark.asyncio
+async def test_beta92_hp_commissioning_shadow_unlock_guard_confirm_flow_and_drift(fake_hass: Any) -> None:
+    """Heat Pump commissioning requires temporary unlock confirmation when MPC is off, supports user confirm, and flags drift on config change."""
+    from custom_components.gridiq.const import (
+        CONF_DHW_CYLINDER_TEMP,
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        CONF_INDOOR_TEMP,
+        CONF_OUTDOOR_TEMP,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.commissioning import (
+        async_commissioning_action,
+        async_start_commissioning,
+        get_commissioning_state,
+    )
+
+    mqtt_sent: list[dict[str, Any]] = []
+    async def _cap(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "mqtt" and service == "publish":
+            mqtt_sent.append(dict(data))
+            if str(data.get("topic", "")).endswith("/Hc1DayTemp/set"):
+                fake_hass.states.set("sensor.ebusd_720_hc1daytemp", str(data["payload"]))
+
+    fake_hass.services.has_service = lambda d, s: (d == "mqtt" and s == "publish")
+    fake_hass.services.async_call = _cap
+    fake_hass.states.set("sensor.ext_oat", "8.0")
+    fake_hass.states.set("sensor.room_temp", "20.0")
+    fake_hass.states.set("sensor.ebusd_720_hwcstoragetemp", "45.0")
+    fake_hass.states.set("sensor.ebusd_720_hc1daytemp", "20.0")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+            CONF_OUTDOOR_TEMP: "sensor.ext_oat",
+            CONF_INDOOR_TEMP: "sensor.room_temp",
+            CONF_DHW_CYLINDER_TEMP: "sensor.ebusd_720_hwcstoragetemp",
+        },
+    )
+    coord.controls["mpc_master_switch"] = False
+
+    blocked = await async_start_commissioning(coord, domain="heat_pump", shadow_unlock_confirmed=False)
+    assert blocked["ok"] is False and blocked["requires_shadow_unlock"] is True
+
+    r_run = await async_start_commissioning(
+        coord, domain="heat_pump", shadow_unlock_confirmed=True, poll_interval_s=0.01, settle_sec=0.05
+    )
+    assert r_run["ok"] is True
+    assert r_run["commissioning"]["session"]["state"] == "awaiting_confirm"
+
+    r_done = await async_commissioning_action(coord, action="confirm_pass", poll_interval_s=0.01, settle_sec=0.05)
+    assert r_done["commissioning"]["scorecards"]["heat_pump"]["overall"] == "verified"
+    assert mqtt_sent[-1] == {"topic": "ebusd/720/HwcSFMode/set", "payload": "auto"}
+
+    coord.entry.options = {**coord.entry.options, CONF_EBUSD_PREFIX: "ebusd_new"}
+    assert get_commissioning_state(coord)["scorecards"]["heat_pump"]["drift_detected"] is True
+
+
+def test_beta92_hp_commissioning_ws_frontend_thermal_card_and_docs_wiring() -> None:
+    """Verify heat_pump domain is registered in WS schema, Thermal card UI, and Hardware/User guides."""
+    root_dir = Path(__file__).resolve().parents[1]
+    init_txt = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    tc_txt = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    hg_txt = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+
+    assert 'vol.In(("inverter", "ev_charger", "heat_pump"))' in init_txt
+    for tok in (
+        "_renderHpCommissioningBox",
+        "_startHpCommissioning",
+        "_ensureHpCommPoll",
+        "domain: 'heat_pump'",
+        "Test Heat Pump",
+        "data-hp-comm-start",
+        "data-hp-comm-act",
+    ):
+        assert tok in tc_txt, f"Missing {tok!r} in gridiq-thermal-card.js"
+    assert "Test Heat Pump" in ug_txt and "Test Heat Pump" in hg_txt

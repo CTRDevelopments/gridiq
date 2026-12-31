@@ -31,6 +31,11 @@ export function registerThermalCard(shared) {
       this._confirmHpCtrl = '';
       this._confirmCoupled = '';
       this._coupledBusy = false;
+      this._hpCommData = null;
+      this._hpCommMsg = '';
+      this._hpCommBusy = false;
+      this._hpCommConfirmUnlock = false;
+      this._hpCommPollTimer = null;
       this._cardWidthMode = 'compact';
       this._calAccOpen = { physics: false, solar: false, tests: false };
       this._ctrlAccOpen = { heating: true, coupled: true, dhw: true, profile: false };
@@ -66,6 +71,10 @@ export function registerThermalCard(shared) {
       if (this._resizeObs) {
         this._resizeObs.disconnect();
         this._resizeObs = null;
+      }
+      if (this._hpCommPollTimer) {
+        clearInterval(this._hpCommPollTimer);
+        this._hpCommPollTimer = null;
       }
       if (super.disconnectedCallback) super.disconnectedCallback();
     }
@@ -1997,8 +2006,131 @@ export function registerThermalCard(shared) {
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}" style="--btn-col:${a.color}">${a.svg}<span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
         </div>` : ''}
 
+        ${this._renderHpCommissioningBox(mpcOn, caps)}
+
         ${this._renderAdapterLogDrawer('thermal')}
       `;
+    }
+
+    _renderHpCommissioningBox(mpcOn, caps) {
+      if (!this._nativeMode) return '';
+      const cm = this._hpCommData || (this._wsMeta && this._wsMeta.commissioning) || null;
+      const hpCard = cm && cm.scorecards ? cm.scorecards.heat_pump : null;
+      const sess = cm && cm.session && cm.session.domain === 'heat_pump' ? cm.session : null;
+      const isLive = Boolean(sess && ['running', 'awaiting_confirm', 'halted_on_fail'].includes(sess.state));
+      const steps = isLive ? (sess.steps || []) : (hpCard && Array.isArray(hpCard.steps) ? hpCard.steps : []);
+      const badge = hpCard
+        ? (hpCard.drift_detected ? `⚠ ${hpCard.drift_note}` : `${hpCard.overall === 'verified' ? '✓' : '✕'} ${hpCard.badge}`)
+        : (isLive ? 'Running…' : 'Not Tested Yet');
+      const unlockPrompt = this._hpCommConfirmUnlock
+        ? `<div class="alert alert-amber" style="margin-top:6px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span><strong>Temporary Single-Test Write Unlock?</strong> Heat Pump is in Shadow Mode. GridIQ will safely verify setpoint, 1× DHW start/cancel, and optional immersion, then restore your baseline immediately.</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="pill-btn" data-hp-comm-start="unlock">Confirm &amp; Run Test</button>
+              <button type="button" class="pill-btn" data-hp-comm-start="cancel">Cancel</button>
+            </div>
+          </div>`
+        : '';
+      const actionBtns = sess && sess.state === 'awaiting_confirm'
+        ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="pill-btn" data-hp-comm-act="confirm_pass">Yes, Confirmed</button><button type="button" class="pill-btn" data-hp-comm-act="confirm_fail">Did Not Work</button><button type="button" class="pill-btn" data-hp-comm-act="stop_and_restore">Stop &amp; Restore</button></div>'
+        : (sess && sess.state === 'halted_on_fail'
+          ? '<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;"><button type="button" class="pill-btn" data-hp-comm-act="stop_and_restore">Stop &amp; Fix</button><button type="button" class="pill-btn" data-hp-comm-act="retry_step">Retry</button><button type="button" class="pill-btn" data-hp-comm-act="override_continue">Override &amp; Continue</button></div>'
+          : '');
+      return `
+        <div class="tcal-plain-box" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <div>
+              <strong style="font-size:12.5px;">Heat Pump &amp; Diverter Commissioning Test</strong>
+              <div style="font-size:11px;color:var(--giq-text-mid);">${this._escHtml(badge)}</div>
+            </div>
+            <button type="button" class="pill-btn" data-hp-comm-start="${(!mpcOn && !caps.is_advisory_only) ? 'ask' : 'run'}" ${this._hpCommBusy || isLive ? 'disabled' : ''}>${isLive ? 'Testing…' : 'Test Heat Pump'}</button>
+          </div>
+          ${unlockPrompt}
+          ${this._hpCommMsg ? `<div style="font-size:11.5px;color:var(--giq-cyan-txt);">${this._escHtml(this._hpCommMsg)}</div>` : ''}
+          ${steps.map((s) => {
+            const st = String(s.status || 'pending');
+            const stStyle = (st === 'passed' || st === 'confirmed')
+              ? 'background:rgba(46,204,113,0.12);border:1px solid rgba(105,240,174,0.48);color:var(--giq-green-txt);'
+              : (st === 'running'
+                ? 'background:rgba(0,188,212,0.12);border:1px solid rgba(132,255,255,0.52);'
+                : (st === 'failed' ? 'background:rgba(244,67,54,0.12);border:1px solid rgba(255,138,128,0.52);' : 'background:var(--giq-surf-1);border:1px solid rgba(255,255,255,0.08);'));
+            return `<div style="font-size:11px;padding:6px 8px;border-radius:7px;${stStyle}"><strong>${this._escHtml(s.title)}</strong> <span style="opacity:0.85;text-transform:uppercase;">[${this._escHtml(st.replace(/_/g, ' '))}]</span>${s.evidence ? ` — ${this._escHtml(s.evidence)}` : ''}${s.confirm_prompt && st === 'awaiting_confirm' ? `<br/><span style="color:var(--giq-cyan-txt);">${this._escHtml(s.confirm_prompt)}</span>` : ''}${s.diagnosis ? `<br/><span style="color:var(--giq-amber-txt);">💡 ${this._escHtml(s.diagnosis)}</span>` : ''}</div>`;
+          }).join('')}
+          ${actionBtns}
+          <div style="display:flex;justify-content:flex-end;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#4-heat-pump-control-integrations--en-14511-cop-data-sources" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:var(--giq-cyan-txt);text-decoration:none;">📖 Heat Pump Setup &amp; Quirks Guide ↗</a></div>
+        </div>
+      `;
+    }
+
+    _ensureHpCommPoll(cm) {
+      const st = cm && cm.session && cm.session.domain === 'heat_pump' && cm.session.state;
+      if (st === 'running') {
+        if (!this._hpCommPollTimer) {
+          this._hpCommPollTimer = setInterval(async () => {
+            if (!this._hass || !this._nativeMode) { clearInterval(this._hpCommPollTimer); this._hpCommPollTimer = null; return; }
+            try {
+              const m = { type: 'gridiq/get_commissioning' };
+              if (this._wsMeta && this._wsMeta.entry_id) m.entry_id = this._wsMeta.entry_id;
+              const r = await this._hass.callWS(m);
+              if (r && typeof r === 'object') {
+                this._hpCommData = r;
+                this._hpCommMsg = (r.session && r.session.message) || '';
+                this._ensureHpCommPoll(r);
+                this._render(true);
+              }
+            } catch (_e) { clearInterval(this._hpCommPollTimer); this._hpCommPollTimer = null; }
+          }, 1200);
+        }
+      } else if (this._hpCommPollTimer) {
+        clearInterval(this._hpCommPollTimer);
+        this._hpCommPollTimer = null;
+      }
+    }
+
+    async _startHpCommissioning(unlockConfirmed = false) {
+      if (!this._hass || !this._nativeMode || this._hpCommBusy) return;
+      this._hpCommBusy = true;
+      this._hpCommConfirmUnlock = false;
+      this._hpCommData = null;
+      this._hpCommMsg = 'Starting Heat Pump & Diverter self-test…';
+      this._render(true);
+      try {
+        const msg = { type: 'gridiq/start_commissioning', domain: 'heat_pump', shadow_unlock_confirmed: Boolean(unlockConfirmed) };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.requires_shadow_unlock) {
+          this._hpCommConfirmUnlock = true;
+          this._hpCommMsg = res.message || '';
+        } else if (res && res.commissioning) {
+          this._hpCommData = res.commissioning;
+          this._hpCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+          this._ensureHpCommPoll(res.commissioning);
+        }
+      } catch (err) {
+        this._hpCommMsg = `Heat pump test failed: ${err && err.message ? err.message : 'Service unavailable'}`;
+      } finally {
+        this._hpCommBusy = false;
+        this._render(true);
+      }
+    }
+
+    async _runHpCommissioningAction(action) {
+      if (!this._hass || !this._nativeMode || this._hpCommBusy) return;
+      this._hpCommBusy = true;
+      this._render(true);
+      try {
+        const msg = { type: 'gridiq/commissioning_action', action };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.commissioning) {
+          this._hpCommData = res.commissioning;
+          this._hpCommMsg = (res.commissioning.session && res.commissioning.session.message) || '';
+          this._ensureHpCommPoll(res.commissioning);
+        }
+      } finally {
+        this._hpCommBusy = false;
+        this._render(true);
+      }
     }
 
     _copColor(val, minV, maxV) {
@@ -3042,6 +3174,17 @@ export function registerThermalCard(shared) {
           this._coupledBusy = false;
           this._render();
         }
+      }));
+      bodyEl.querySelectorAll('[data-hp-comm-start]').forEach((btn) => btn.addEventListener('click', () => {
+        const mode = btn.dataset.hpCommStart;
+        if (mode === 'ask') { this._hpCommConfirmUnlock = true; this._render(); }
+        else if (mode === 'cancel') { this._hpCommConfirmUnlock = false; this._render(); }
+        else if (mode === 'unlock') { this._startHpCommissioning(true); }
+        else { this._startHpCommissioning(true); }
+      }));
+      bodyEl.querySelectorAll('[data-hp-comm-act]').forEach((btn) => btn.addEventListener('click', () => {
+        const act = btn.dataset.hpCommAct;
+        if (act) this._runHpCommissioningAction(act);
       }));
       bodyEl.querySelectorAll('[data-hp-ctrl-btn]').forEach((btn) => btn.addEventListener('click', () => {
         const dir = btn.dataset.hpCtrlBtn;

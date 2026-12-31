@@ -14,6 +14,8 @@ from homeassistant.util import dt as dt_util
 from ..adapters.base import (
     ChargerIntent,
     ChargerIntentType,
+    HeatPumpIntent,
+    HeatPumpIntentType,
     InverterIntent,
     InverterIntentType,
 )
@@ -21,8 +23,20 @@ from ..const import (
     CONF_BATTERY_POWER,
     CONF_BATTERY_SOC,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DHW_CYLINDER_TEMP,
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_DIVERTER_BOOST_ENTITY,
+    CONF_DIVERTER_BOOST_TARGET,
+    CONF_DIVERTER_STATUS_ENTITY,
+    CONF_EBUSD_OPERATING_MODE_ENTITY,
+    CONF_EBUSD_PREFIX,
     CONF_ENABLE_OFF_GRID_IDLE,
+    CONF_HEATPUMP_BACKEND,
+    CONF_HP_CLIMATE_ENTITY,
+    CONF_HP_DHW_BOOST_ENTITY,
+    CONF_HP_FLOW_SETPOINT_ENTITY,
+    CONF_HP_WATER_HEATER_ENTITY,
+    DEFAULT_DIVERTER_BOOST_TARGET,
     CONF_EV_CHARGE_SWITCH_ENTITY,
     CONF_EV_CHARGER_BACKEND,
     CONF_EV_CURRENT_LIMIT_ENTITY,
@@ -98,6 +112,19 @@ def compute_hardware_fingerprint(config: dict[str, Any], domain: str) -> str:
             CONF_EV_MODE_ENTITY,
             CONF_EV_CHARGE_SWITCH_ENTITY,
             CONF_EV_CURRENT_LIMIT_ENTITY,
+        )
+    elif domain == "heat_pump":
+        keys = (
+            CONF_HEATPUMP_BACKEND,
+            CONF_EBUSD_PREFIX,
+            CONF_EBUSD_OPERATING_MODE_ENTITY,
+            CONF_HP_CLIMATE_ENTITY,
+            CONF_HP_FLOW_SETPOINT_ENTITY,
+            CONF_HP_WATER_HEATER_ENTITY,
+            CONF_HP_DHW_BOOST_ENTITY,
+            CONF_DHW_CYLINDER_TEMP,
+            CONF_DIVERTER_BOOST_ENTITY,
+            CONF_DIVERTER_BOOST_TARGET,
         )
     else:
         keys = (
@@ -195,6 +222,30 @@ def build_ev_charger_test_plan(coordinator: GridIQCoordinator) -> list[dict[str,
     return steps
 
 
+def build_heat_pump_test_plan(coordinator: GridIQCoordinator) -> list[dict[str, Any]]:
+    """Build dynamic, non-short-cycling Heat Pump & Diverter commissioning test plan."""
+    from ..adapters.registry import resolve_heatpump_adapter
+
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    steps: list[dict[str, Any]] = [
+        _make_step("hp_telemetry", "Heat Pump Telemetry & Readback Check (Read-Only)"),
+    ]
+    if not caps.is_advisory_only and (caps.supports_flow_temp_control or caps.supports_room_temp_control):
+        steps.append(
+            _make_step("hp_setpoint_handshake", "Space / Flow Setpoint Write & Restore")
+        )
+    if not caps.is_advisory_only and caps.supports_dhw_boost:
+        steps.append(
+            _make_step("hp_dhw_boost_cancel", "1× Hot Water (DHW) Start & Cancel")
+        )
+    if caps.supports_diverter_boost and bool(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY)):
+        steps.append(
+            _make_step("hp_diverter_boost_cancel", "Immersion / Solar Diverter Start & Cancel")
+        )
+    return steps
+
+
 def _summarize_scorecard(
     domain: str,
     adapter_id: str,
@@ -224,7 +275,7 @@ def _summarize_scorecard(
         if control_scope == CONTROL_SCOPE_CHARGE_ONLY and domain == "inverter":
             badge = f"Charge-Only Verified ({passed_cnt}/{applicable_cnt})"
         else:
-            lbl = "Inverter Verified" if domain == "inverter" else "Charger Verified"
+            lbl = "Inverter Verified" if domain == "inverter" else ("Heat Pump Verified" if domain == "heat_pump" else "Charger Verified")
             badge = f"{lbl} ({passed_cnt}/{applicable_cnt})"
         overall = "verified"
     elif failed_cnt > 0:
@@ -271,6 +322,7 @@ def get_commissioning_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
     cards = coordinator.storage.get_commissioning_scorecards()
     inv_card = _decorate_persisted_card(coordinator, "inverter", cards.get("inverter"))
     ev_card = _decorate_persisted_card(coordinator, "ev_charger", cards.get("ev_charger"))
+    hp_card = _decorate_persisted_card(coordinator, "heat_pump", cards.get("heat_pump"))
     sess = getattr(coordinator, "_commissioning_session", None)
     active_sess = None
     if isinstance(sess, dict):
@@ -295,11 +347,15 @@ def get_commissioning_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
         "scorecards": {
             "inverter": inv_card,
             "ev_charger": ev_card,
+            "heat_pump": hp_card,
         },
         "planned_steps": {
             "inverter": [s["title"] for s in build_inverter_test_plan(coordinator)],
             "ev_charger": [s["title"] for s in build_ev_charger_test_plan(coordinator)]
             if coordinator.ev_enabled
+            else [],
+            "heat_pump": [s["title"] for s in build_heat_pump_test_plan(coordinator)]
+            if coordinator.heat_pump_enabled
             else [],
         },
     }
@@ -336,7 +392,55 @@ def _publish_live_progress(coordinator: GridIQCoordinator) -> dict[str, Any]:
 async def _async_restore_hardware_baseline(
     coordinator: GridIQCoordinator, domain: str, sess: dict[str, Any]
 ) -> None:
-    """Immediately restore inverter or EV charger back to pre-test snapshot."""
+    """Immediately restore inverter, EV charger, or heat pump back to pre-test snapshot."""
+    if domain == "heat_pump":
+        from ..adapters.registry import resolve_heatpump_adapter
+
+        adapter = resolve_heatpump_adapter(coordinator.config)
+        if sess.get("_hp_dhw_touched"):
+            await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DHW_BOOST,
+                    reason="Commissioning test restore (end 1x DHW boost)",
+                ),
+            )
+            sess["_hp_dhw_touched"] = False
+        if sess.get("_hp_diverter_touched"):
+            div_target = str(
+                coordinator.controls.get("diverter_boost_target")
+                or coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+                or DEFAULT_DIVERTER_BOOST_TARGET
+            )
+            await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DIVERTER,
+                    diverter_target=div_target,
+                    duration_mins=0,
+                    reason="Commissioning test restore (cancel immersion boost)",
+                ),
+            )
+            sess["_hp_diverter_touched"] = False
+        if sess.get("_hp_setpoint_touched"):
+            base_hp = sess.get("pre_hp_baseline") or {}
+            await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.RESUME_AUTO,
+                    target_temp_c=base_hp.get("original_target_temp"),
+                    restore_flow_temp_c=base_hp.get("original_flow_setpoint"),
+                    restore_hvac_mode=base_hp.get("original_hvac_mode"),
+                    restore_heating_curve=base_hp.get("original_heating_curve"),
+                    reason="Commissioning test restore (restore saved heat pump baseline)",
+                ),
+            )
+            sess["_hp_setpoint_touched"] = False
+        return
+
     if domain == "ev_charger":
         adapter = get_active_charger_adapter(coordinator)
         pre_charging = bool(sess.get("pre_ev_charging", False))
@@ -397,11 +501,14 @@ async def _async_finalize_session(
     sess["state"] = final_state
     sess["message"] = message
 
-    adapter = (
-        get_active_inverter_adapter(coordinator)
-        if domain == "inverter"
-        else get_active_charger_adapter(coordinator)
-    )
+    if domain == "heat_pump":
+        from ..adapters.registry import resolve_heatpump_adapter
+
+        adapter = resolve_heatpump_adapter(coordinator.config)
+    elif domain == "inverter":
+        adapter = get_active_inverter_adapter(coordinator)
+    else:
+        adapter = get_active_charger_adapter(coordinator)
 
     card = _summarize_scorecard(
         domain=domain,
@@ -415,7 +522,7 @@ async def _async_finalize_session(
     coordinator.storage.save_commissioning_scorecard(domain, card)
     await coordinator.storage.async_save()
 
-    cm_adapter = "ev" if domain == "ev_charger" else "inverter"
+    cm_adapter = "thermal" if domain == "heat_pump" else ("ev" if domain == "ev_charger" else "inverter")
     coordinator._commissioning_grace_until = time.monotonic() + POST_RESTORE_CONFLICT_GRACE_SEC
     if hasattr(coordinator, "conflict_monitor") and coordinator.conflict_monitor is not None:
         coordinator.conflict_monitor.clear_adapter_expectations(cm_adapter)
@@ -1062,6 +1169,301 @@ async def _async_run_ev_step(
     return "next"
 
 
+def _find_ebusd_hwc_sfmode_entity(hass: Any) -> str | None:
+    """Locate an optional eBUSd HwcSFMode readback entity in Home Assistant states."""
+    if not hasattr(hass.states, "async_all"):
+        return None
+    for st in hass.states.async_all():
+        eid = str(getattr(st, "entity_id", "") or "").lower()
+        if "ebusd" in eid and "hwcsfmode" in eid.replace("_", ""):
+            return str(st.entity_id)
+    return None
+
+
+async def _async_run_heat_pump_step(
+    coordinator: GridIQCoordinator,
+    sess: dict[str, Any],
+    step: dict[str, Any],
+    *,
+    poll_interval_s: float = 1.0,
+    settle_sec: float = 15.0,
+) -> str:
+    """Execute one non-short-cycling Heat Pump / Diverter control-plane commissioning step."""
+    from ..adapters.heatpumps.base_heatpump import resolve_effective_diverter_power_entity
+    from ..adapters.registry import resolve_heatpump_adapter
+    from .dhw_engine import _detect_ebusd_controller_circuit
+
+    sid = step["id"]
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    tel = adapter.read_telemetry(coordinator.hass, coordinator.config)
+
+    if sid == "hp_telemetry":
+        circuit = (
+            _detect_ebusd_controller_circuit(coordinator.hass)
+            if adapter.adapter_id == "vaillant_ebusd"
+            else None
+        )
+        base_hp = adapter.read_baseline(coordinator.hass, coordinator.config)
+        sess["pre_hp_baseline"] = dict(base_hp)
+        sess["hp_circuit"] = circuit
+
+        has_any_temp = any(
+            v is not None
+            for v in (tel.outdoor_temp_c, tel.indoor_temp_c, tel.dhw_temp_c, tel.flow_temp_c)
+        )
+        if not has_any_temp:
+            step["status"] = "failed"
+            step["evidence"] = "No live heat pump temperatures (outdoor, indoor, flow, or cylinder) reported."
+            step["diagnosis"] = (
+                "Verify your heat pump sensors in GridIQ → Configure → Heat Pump & Thermal Modeling "
+                "and confirm your heat pump integration is online."
+            )
+            return "halt"
+
+        if adapter.adapter_id == "vaillant_ebusd" and not coordinator.hass.services.has_service("mqtt", "publish"):
+            step["status"] = "failed"
+            step["evidence"] = "Home Assistant mqtt.publish service is unavailable for Vaillant eBUSd writes."
+            step["diagnosis"] = "Confirm the MQTT integration is loaded and connected to your eBUSd broker."
+            return "halt"
+
+        parts = []
+        if circuit:
+            parts.append(f"Circuit {circuit}")
+        if tel.outdoor_temp_c is not None:
+            parts.append(f"OAT {tel.outdoor_temp_c:.1f}°C")
+        if tel.indoor_temp_c is not None:
+            parts.append(f"Indoor {tel.indoor_temp_c:.1f}°C")
+        if tel.dhw_temp_c is not None:
+            parts.append(f"DHW {tel.dhw_temp_c:.1f}°C")
+        if tel.flow_temp_c is not None:
+            parts.append(f"Flow {tel.flow_temp_c:.1f}°C")
+        step["status"] = "passed"
+        step["evidence"] = f"{adapter.display_name} online ({' · '.join(parts)})."
+        step["metrics"] = {"circuit": circuit, "baseline": dict(base_hp)}
+        return "next"
+
+    if sid == "hp_setpoint_handshake":
+        base_hp = dict(sess.get("pre_hp_baseline") or adapter.read_baseline(coordinator.hass, coordinator.config))
+        sess["pre_hp_baseline"] = base_hp
+        orig_room = base_hp.get("original_target_temp")
+        orig_flow = base_hp.get("original_flow_setpoint")
+
+        if caps.supports_room_temp_control and orig_room is not None:
+            mode_kind = "room"
+            orig_val = float(orig_room)
+            nudge_val = round(orig_val + 0.5, 1) if orig_val <= 24.5 else round(orig_val - 0.5, 1)
+            intent = HeatPumpIntent(
+                intent=HeatPumpIntentType.SET_ROOM_TEMP,
+                target_temp_c=nudge_val,
+                reason=f"Commissioning handshake (+0.5°C nudge to {nudge_val:.1f}°C)",
+            )
+            field_k = "original_target_temp"
+        elif caps.supports_flow_temp_control and orig_flow is not None:
+            mode_kind = "flow"
+            orig_val = float(orig_flow)
+            nudge_val = round(orig_val + 1.0, 1) if orig_val <= 50.0 else round(orig_val - 1.0, 1)
+            intent = HeatPumpIntent(
+                intent=HeatPumpIntentType.SET_FLOW_TEMP,
+                target_temp_c=nudge_val,
+                reason=f"Commissioning handshake (+1.0°C flow nudge to {nudge_val:.1f}°C)",
+            )
+            field_k = "original_flow_setpoint"
+        else:
+            step["status"] = "failed"
+            step["evidence"] = "Original room or flow setpoint readback is unavailable — refusing to write blindly."
+            step["diagnosis"] = (
+                "Map a readable room/flow setpoint entity so GridIQ can verify writes and safely restore your baseline."
+            )
+            return "halt"
+
+        outcome = await adapter.async_execute_intent(coordinator.hass, coordinator.config, intent)
+        if not outcome.applied:
+            step["status"] = "failed"
+            step["evidence"] = outcome.decision_summary
+            step["diagnosis"] = (
+                "Check eBUSd write permissions (ensure eBUSd is not running with --readonly) "
+                "or confirm the mapped climate/number entity accepts service calls."
+            )
+            return "halt"
+        sess["_hp_setpoint_touched"] = True
+
+        echo_ok = False
+        deadline = time.monotonic() + min(15.0, float(settle_sec))
+        while True:
+            cur_base = adapter.read_baseline(coordinator.hass, coordinator.config)
+            cur_v = cur_base.get(field_k)
+            if cur_v is not None and abs(float(cur_v) - nudge_val) <= 0.2:
+                echo_ok = True
+                break
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(poll_interval_s)
+
+        if echo_ok:
+            await _async_restore_hardware_baseline(coordinator, "heat_pump", sess)
+            step["status"] = "passed"
+            step["evidence"] = (
+                f"Confirmed {mode_kind} target write {orig_val:.1f}°C → {nudge_val:.1f}°C "
+                f"and restored baseline ({orig_val:.1f}°C) cleanly."
+            )
+            return "next"
+
+        step["status"] = "awaiting_confirm"
+        step["confirm_prompt"] = (
+            f"Sent {mode_kind} target nudge {orig_val:.1f}°C → {nudge_val:.1f}°C, "
+            "but readback has not echoed yet. Did your heat pump controller show the change? "
+            "Click Yes, Confirmed to immediately restore your saved baseline."
+        )
+        return "awaiting_confirm"
+
+    if sid == "hp_dhw_boost_cancel":
+        sf_eid = (
+            _find_ebusd_hwc_sfmode_entity(coordinator.hass)
+            if adapter.adapter_id == "vaillant_ebusd"
+            else (
+                str(coordinator.config.get(CONF_HP_DHW_BOOST_ENTITY) or "").strip()
+                or str(coordinator.config.get(CONF_HP_WATER_HEATER_ENTITY) or "").strip()
+                or None
+            )
+        )
+        outcome_on = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.BOOST_DHW,
+                reason="Commissioning 1x DHW boost start check",
+            ),
+        )
+        if not outcome_on.applied:
+            step["status"] = "failed"
+            step["evidence"] = outcome_on.decision_summary
+            step["diagnosis"] = (
+                "Verify eBUSd exposes HwcSFMode/set on your controller circuit "
+                "or map a DHW boost entity in Heat Pump settings."
+            )
+            return "halt"
+        sess["_hp_dhw_touched"] = True
+
+        echo_on = False
+        if sf_eid:
+            deadline = time.monotonic() + min(12.0, float(settle_sec))
+            while True:
+                st_obj = coordinator.hass.states.get(sf_eid)
+                raw = str(st_obj.state if st_obj else "").strip().lower()
+                if any(tok in raw for tok in ("load", "boost", "on", "performance", "high_demand", "manual")):
+                    echo_on = True
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(poll_interval_s)
+
+        if echo_on:
+            outcome_off = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DHW_BOOST,
+                    reason="Commissioning 1x DHW boost cancel check",
+                ),
+            )
+            sess["_hp_dhw_touched"] = False
+            if not outcome_off.applied:
+                step["status"] = "failed"
+                step["evidence"] = f"DHW boost started, but cancel failed: {outcome_off.decision_summary}"
+                step["diagnosis"] = "Confirm HwcSFMode/set accepts 'auto' or check your DHW boost entity."
+                return "halt"
+            circ_txt = f" ({sess.get('hp_circuit')})" if sess.get("hp_circuit") else ""
+            step["status"] = "passed"
+            step["evidence"] = f"Confirmed 1× DHW boost start & clean cancel{circ_txt} via {sf_eid}."
+            return "next"
+
+        step["status"] = "awaiting_confirm"
+        step["confirm_prompt"] = (
+            f"{outcome_on.decision_summary} No live DHW boost readback sensor confirmed it yet — "
+            "check your heat pump display/app for 1× Hot Water Charge, then click Yes, Confirmed to cancel cleanly."
+        )
+        return "awaiting_confirm"
+
+    if sid == "hp_diverter_boost_cancel":
+        div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+        div_target = str(
+            coordinator.controls.get("diverter_boost_target")
+            or coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+            or DEFAULT_DIVERTER_BOOST_TARGET
+        )
+        pwr_eid = resolve_effective_diverter_power_entity(coordinator.config)
+        st_eid = str(coordinator.config.get(CONF_DIVERTER_STATUS_ENTITY) or "").strip() or div_eid
+        pre_kw = max(0.0, coordinator.get_power_kw(pwr_eid, 0.0)) if pwr_eid else 0.0
+
+        outcome_on = await adapter.async_execute_intent(
+            coordinator.hass,
+            coordinator.config,
+            HeatPumpIntent(
+                intent=HeatPumpIntentType.BOOST_DIVERTER,
+                diverter_target=div_target,
+                duration_mins=1,
+                reason=f"Commissioning 1-min immersion boost check ({div_target})",
+            ),
+        )
+        if not outcome_on.applied:
+            step["status"] = "failed"
+            step["evidence"] = outcome_on.decision_summary
+            step["diagnosis"] = "Confirm your Eddi / immersion entity is online and accepts boost commands."
+            return "halt"
+        sess["_hp_diverter_touched"] = True
+
+        echo_div = False
+        cur_kw = pre_kw
+        deadline = time.monotonic() + min(12.0, float(settle_sec))
+        while True:
+            if pwr_eid:
+                cur_kw = max(0.0, coordinator.get_power_kw(pwr_eid, 0.0))
+                if (cur_kw - pre_kw) >= 0.25 or cur_kw >= 0.5:
+                    echo_div = True
+                    break
+            if st_eid:
+                st_obj = coordinator.hass.states.get(st_eid)
+                raw = str(st_obj.state if st_obj else "").strip().lower()
+                if any(tok in raw for tok in ("boost", "heating", "on", "manual")):
+                    echo_div = True
+                    break
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(poll_interval_s)
+
+        if echo_div:
+            outcome_off = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DIVERTER,
+                    diverter_target=div_target,
+                    duration_mins=0,
+                    reason=f"Commissioning immersion cancel ({div_target}, 0 min)",
+                ),
+            )
+            sess["_hp_diverter_touched"] = False
+            pwr_txt = f" ({pre_kw:.2f} → {cur_kw:.2f} kW)" if pwr_eid else ""
+            step["status"] = "passed"
+            step["evidence"] = (
+                f"Confirmed immersion boost ({div_target}){pwr_txt} and cancelled cleanly "
+                f"({outcome_off.reason_code})."
+            )
+            return "next"
+
+        step["status"] = "awaiting_confirm"
+        step["confirm_prompt"] = (
+            f"Sent 1-min immersion boost ({div_target}) via {div_eid}, awaiting live echo. "
+            "Did your Eddi / immersion activate? Click Yes, Confirmed to cancel immediately."
+        )
+        return "awaiting_confirm"
+
+    step["status"] = "skipped"
+    step["evidence"] = f"Unknown heat pump step '{sid}' skipped."
+    return "next"
+
+
 async def _async_advance_session(
     coordinator: GridIQCoordinator,
     sess: dict[str, Any],
@@ -1100,6 +1502,10 @@ async def _async_advance_session(
         if domain == "inverter":
             res = await _async_run_inverter_step(
                 coordinator, sess, step, poll_interval_s=poll_interval_s, settle_sec=settle_sec
+            )
+        elif domain == "heat_pump":
+            res = await _async_run_heat_pump_step(
+                coordinator, sess, step, poll_interval_s=poll_interval_s, settle_sec=min(15.0, settle_sec)
             )
         else:
             res = await _async_run_ev_step(
@@ -1177,7 +1583,13 @@ async def async_start_commissioning(
     background: bool = False,
 ) -> dict[str, Any]:
     """Start a guided 2-minute Inverter or EV Charger hardware self-test."""
-    dom = "ev_charger" if str(domain).strip().lower() in ("ev", "ev_charger", "charger") else "inverter"
+    raw_dom = str(domain).strip().lower()
+    if raw_dom in ("ev", "ev_charger", "charger"):
+        dom = "ev_charger"
+    elif raw_dom in ("hp", "heat_pump", "heatpump", "thermal"):
+        dom = "heat_pump"
+    else:
+        dom = "inverter"
     sh = get_shadow_mode_status(coordinator)
     if dom == "inverter" and sh["active"] and not shadow_unlock_confirmed:
         return {
@@ -1189,6 +1601,20 @@ async def async_start_commissioning(
             ),
             "commissioning": get_commissioning_state(coordinator),
         }
+    if dom == "heat_pump" and not bool(coordinator.controls.get("mpc_master_switch", False)) and not shadow_unlock_confirmed:
+        from ..adapters.registry import resolve_heatpump_adapter
+
+        hp_caps = resolve_heatpump_adapter(coordinator.config).effective_capabilities(coordinator.config)
+        if not hp_caps.is_advisory_only:
+            return {
+                "ok": False,
+                "requires_shadow_unlock": True,
+                "message": (
+                    "Heat Pump is in Shadow / Read-Only mode — confirm temporary single-test write unlock "
+                    "(checks setpoint, 1× DHW start/cancel, and optional immersion, then restores immediately)."
+                ),
+                "commissioning": get_commissioning_state(coordinator),
+            }
 
     prev_sess = getattr(coordinator, "_commissioning_session", None)
     if isinstance(prev_sess, dict):
@@ -1200,11 +1626,12 @@ async def async_start_commissioning(
         base_dict, _ = capture_inverter_baseline(coordinator)
         pre_base = dict(base_dict)
 
-    steps = (
-        build_inverter_test_plan(coordinator)
-        if dom == "inverter"
-        else build_ev_charger_test_plan(coordinator)
-    )
+    if dom == "inverter":
+        steps = build_inverter_test_plan(coordinator)
+    elif dom == "heat_pump":
+        steps = build_heat_pump_test_plan(coordinator)
+    else:
+        steps = build_ev_charger_test_plan(coordinator)
 
     sess: dict[str, Any] = {
         "domain": dom,
@@ -1216,7 +1643,7 @@ async def async_start_commissioning(
         "steps": steps,
         "message": f"Running {dom} commissioning checks…",
     }
-    cm_adapter = "ev" if dom == "ev_charger" else "inverter"
+    cm_adapter = "thermal" if dom == "heat_pump" else ("ev" if dom == "ev_charger" else "inverter")
     coordinator._commissioning_session = sess
     coordinator._commissioning_active = True
     if hasattr(coordinator, "conflict_monitor") and coordinator.conflict_monitor is not None:
