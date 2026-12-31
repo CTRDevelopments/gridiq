@@ -2750,7 +2750,10 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             try:
                 from .engines.pv_strings import get_pv_strings_snapshot, integrate_pv_strings_sample
 
+                from .engines.string_doctor import update_pv_string_doctor_sample
+
                 integrate_pv_strings_sample(self)
+                update_pv_string_doctor_sample(self)
                 self.data["pv_strings"] = get_pv_strings_snapshot(self)
             except Exception:  # noqa: BLE001
                 pass

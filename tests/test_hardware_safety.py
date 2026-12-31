@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.89"
+    assert manifest["version"] == VERSION == "0.8.0-beta.90"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.89"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.90"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.89"
+    assert report.bundle_version == "0.8.0-beta.90"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.89"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.90"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.89"
+    assert wrapped_report.bundle_version == "0.8.0-beta.90"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.89"
+    assert sample_report.bundle_version == "0.8.0-beta.90"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-386%20passing" in rm_txt
+    assert "pytest-392%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-386%20passing" in rm_txt
+    assert "pytest-392%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-386%20passing" in rm_txt
+    assert "pytest-392%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-386%20passing" in rm_txt
+    assert "pytest-392%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-386%20passing" in rm_txt
+    assert "pytest-392%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21877,3 +21877,263 @@ def test_beta89_separate_supply_ui_and_config_flow_options() -> None:
     assert "Independent Meter & Fuse" in cf_txt
     assert "separate_supply" in ev_js
     assert "Independent Supplies" in ev_js
+
+
+# =============================================================================
+# BETA.90: PER-STRING SOLAR LEARNING & INDEPENDENT FAULT WARNINGS (STRING DOCTOR)
+# =============================================================================
+
+
+def test_beta90_string_doctor_learns_sibling_ratios_and_detects_cloudy_single_string_fault(fake_hass: Any) -> None:
+    """String Doctor learns normal sibling ratios across 3 days and detects a tripped isolator on String 2 even on a cloudy day (50% dimmer)."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_PV_STRINGS
+    from custom_components.gridiq.engines.pv_strings import get_pv_strings_snapshot
+    from custom_components.gridiq.engines.string_doctor import (
+        STRING_AZ_EDGES,
+        update_pv_string_doctor_sample,
+    )
+    from custom_components.gridiq.engines.solar_damping import _bin_index
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PV_STRINGS: [
+                {"id": "pv1", "name": "Garage 01", "power_entity": "sensor.pv_g1", "panels": 6, "panel_wp": 450},
+                {"id": "pv2", "name": "Garage 02", "power_entity": "sensor.pv_g2", "panels": 6, "panel_wp": 450},
+            ]
+        },
+    )
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 35.0})
+    az_key = str(_bin_index(180.0, STRING_AZ_EDGES))
+
+    for day in (1, 2, 3):
+        dt_s = _dt.datetime(2026, 6, day, 12, 30, 0)
+        fake_hass.states.set("sensor.pv_g1", "1800", {"unit_of_measurement": "W"})
+        fake_hass.states.set("sensor.pv_g2", "1800", {"unit_of_measurement": "W"})
+        update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+
+    # Day 4: Partly cloudy (both strings drop 50% to 900 W) -> MUST stay Healthy!
+    dt_cloud = _dt.datetime(2026, 6, 4, 12, 30, 0)
+    fake_hass.states.set("sensor.pv_g1", "900", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_g2", "900", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=dt_cloud, now_ts=dt_cloud.timestamp())
+    snap_ok = get_pv_strings_snapshot(coord)
+    assert snap_ok["string_doctor"]["fault_count"] == 0
+    assert snap_ok["strings"][1]["doctor"]["status"] == "healthy"
+
+    # Day 5: Garage 02 drops to 250 W (< 10% rated) while Garage 01 stays at 900 W (cloudy day, ~72% drop!)
+    # First sample -> Watching (NOT fault yet!)
+    t0 = _dt.datetime(2026, 6, 5, 11, 30, 0)
+    fake_hass.states.set("sensor.pv_g1", "900", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_g2", "250", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=t0, now_ts=t0.timestamp())
+    assert coord.storage.data["pv_string_doctor"]["sensor.pv_g2"]["fault_active"] is False
+    assert coord.storage.data["pv_string_doctor"]["sensor.pv_g2"]["last_status"] == "warning"
+
+    # 95 minutes later -> Fault confirmed on Garage 02 ONLY, Garage 01 remains healthy (no false fallback to Layer 1)!
+    t1 = t0 + _dt.timedelta(minutes=95)
+    update_pv_string_doctor_sample(coord, now_dt=t1, now_ts=t1.timestamp())
+    snap_flt = get_pv_strings_snapshot(coord)
+    assert snap_flt["string_doctor"]["fault_count"] == 1
+    assert snap_flt["strings"][0]["doctor"]["status"] == "healthy"
+    assert snap_flt["strings"][1]["doctor"]["status"] == "fault"
+    assert "Garage 01" in snap_flt["strings"][1]["doctor"]["badge"]
+    # Verify broken string did NOT poison its own learned ratio (stays near 1.0!)
+    assert coord.storage.data["pv_string_doctor"]["sensor.pv_g2"]["az_ratios"][az_key]["ratio"] >= 0.90
+
+    # Recovery: Garage 02 restored to 900 W for 2 samples -> fault clears automatically!
+    t2 = t1 + _dt.timedelta(minutes=5)
+    t3 = t2 + _dt.timedelta(minutes=5)
+    fake_hass.states.set("sensor.pv_g2", "900", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=t2, now_ts=t2.timestamp())
+    update_pv_string_doctor_sample(coord, now_dt=t3, now_ts=t3.timestamp())
+    assert coord.storage.data["pv_string_doctor"]["sensor.pv_g2"]["fault_active"] is False
+
+
+def test_beta90_string_doctor_single_string_sky_profile_and_no_poisoning(fake_hass: Any) -> None:
+    """Single-string setups learn a 48-cell sky profile and detect sustained drops without corrupting the baseline."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_PV_STRINGS
+    from custom_components.gridiq.engines.string_doctor import (
+        STRING_AZ_EDGES,
+        STRING_EL_EDGES,
+        get_pv_string_doctor_snapshot,
+        update_pv_string_doctor_sample,
+    )
+    from custom_components.gridiq.engines.solar_damping import _bin_index
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PV_STRINGS: [
+                {"id": "pv1", "name": "South Roof", "power_entity": "sensor.pv_south", "panels": 10, "panel_wp": 400},
+            ]
+        },
+    )
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 42.0})
+    cell_key = f"{_bin_index(180.0, STRING_AZ_EDGES)}:{_bin_index(42.0, STRING_EL_EDGES)}"
+
+    for day in (1, 2, 3):
+        dt_s = _dt.datetime(2026, 7, day, 13, 0, 0)
+        fake_hass.states.set("sensor.pv_south", "3200", {"unit_of_measurement": "W"})
+        update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+
+    t0 = _dt.datetime(2026, 7, 4, 12, 0, 0)
+    fake_hass.states.set("sensor.pv_south", "1000", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=t0, now_ts=t0.timestamp())
+    t1 = t0 + _dt.timedelta(minutes=95)
+    update_pv_string_doctor_sample(coord, now_dt=t1, now_ts=t1.timestamp())
+
+    snap = get_pv_string_doctor_snapshot(coord, now_ts=t1.timestamp())
+    d = snap["per_string"]["sensor.pv_south"]
+    assert d["fault_active"] is True
+    assert d["mode"] == "sky"
+    assert d["observed_cells"] == 1
+    assert d["total_cells"] == 48
+    assert cell_key == "5:2"
+    assert coord.storage.data["pv_string_doctor"]["sensor.pv_south"]["sky_cells"][cell_key]["baseline_w"] >= 300.0
+
+
+def test_beta90_string_doctor_false_positive_guards(fake_hass: Any) -> None:
+    """Guards pause String Doctor cleanly on low sun (<12 deg), frost (<1C), negative rates, and clipping."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_OUTDOOR_TEMP, CONF_PV_STRINGS
+    from custom_components.gridiq.engines.string_doctor import update_pv_string_doctor_sample
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_OUTDOOR_TEMP: "sensor.ext_temp",
+            CONF_PV_STRINGS: [
+                {"id": "pv1", "name": "S1", "power_entity": "sensor.pv1", "panels": 6, "panel_wp": 400},
+                {"id": "pv2", "name": "S2", "power_entity": "sensor.pv2", "panels": 6, "panel_wp": 400},
+            ],
+        },
+    )
+    dt_s = _dt.datetime(2026, 1, 10, 12, 0, 0)
+    fake_hass.states.set("sensor.pv1", "1000", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv2", "100", {"unit_of_measurement": "W"})
+
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 8.0})
+    r_low = update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+    assert "Low Sun" in str(r_low["guard_reason"])
+
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 28.0})
+    fake_hass.states.set("sensor.ext_temp", "-0.5", {"unit_of_measurement": "°C"})
+    r_fr = update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+    assert "Frost" in str(r_fr["guard_reason"])
+
+    fake_hass.states.set("sensor.ext_temp", "14.0", {"unit_of_measurement": "°C"})
+    coord.data["active_export_rate_gbp"] = -0.02
+    r_neg = update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+    assert "Negative" in str(r_neg["guard_reason"])
+
+    coord.data["active_export_rate_gbp"] = 0.15
+    coord.data["dispatcher_attrs"] = {"decision_reason_code": "curtail_neg_export"}
+    r_clip = update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+    assert "Curtailment" in str(r_clip["guard_reason"])
+
+
+@pytest.mark.asyncio
+async def test_beta90_health_alerts_fires_and_resolves_per_string_doctor_fault(fake_hass: Any) -> None:
+    """Proactive Health Alerts sends an independent push notification for a faulted PV string and resolves when recovered."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEALTH_ALERTS, CONF_HEALTH_NOTIFY_TARGETS, CONF_PV_STRINGS,
+    )
+    from custom_components.gridiq.engines.health_alerts import async_evaluate_health_alerts
+    from custom_components.gridiq.engines.string_doctor import update_pv_string_doctor_sample
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEALTH_ALERTS: True,
+            CONF_HEALTH_NOTIFY_TARGETS: ["persistent_notification"],
+            CONF_PV_STRINGS: [
+                {"id": "pv1", "name": "Garage 01", "power_entity": "sensor.pv_g1", "panels": 6, "panel_wp": 450},
+                {"id": "pv2", "name": "Garage 02", "power_entity": "sensor.pv_g2", "panels": 6, "panel_wp": 450},
+            ],
+        },
+    )
+    coord.controls["health_alerts_enabled"] = True
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 36.0})
+    fake_hass.states.set("sensor.battery_soc", "50", {"unit_of_measurement": "%"})
+    for day in (1, 2, 3):
+        dt_s = _dt.datetime(2026, 8, day, 12, 0, 0)
+        fake_hass.states.set("sensor.pv_g1", "1600", {"unit_of_measurement": "W"})
+        fake_hass.states.set("sensor.pv_g2", "1600", {"unit_of_measurement": "W"})
+        update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+
+    t0 = _dt.datetime(2026, 8, 4, 11, 0, 0)
+    fake_hass.states.set("sensor.pv_g1", "1600", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_g2", "200", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=t0, now_ts=t0.timestamp())
+    t1 = t0 + _dt.timedelta(minutes=95)
+    update_pv_string_doctor_sample(coord, now_dt=t1, now_ts=t1.timestamp())
+
+    res1 = await async_evaluate_health_alerts(coord, now=t1)
+    assert res1["sent"] == 1
+    assert "pv_string_fault:pv2" in coord.storage.get_health_alerts_state()["active_episodes"]
+
+    res_dup = await async_evaluate_health_alerts(coord, now=t1 + _dt.timedelta(minutes=5))
+    assert res_dup["sent"] == 0
+
+    fake_hass.states.set("sensor.pv_g2", "1600", {"unit_of_measurement": "W"})
+    update_pv_string_doctor_sample(coord, now_dt=t1 + _dt.timedelta(minutes=10), now_ts=(t1 + _dt.timedelta(minutes=10)).timestamp())
+    update_pv_string_doctor_sample(coord, now_dt=t1 + _dt.timedelta(minutes=15), now_ts=(t1 + _dt.timedelta(minutes=15)).timestamp())
+    res_ok = await async_evaluate_health_alerts(coord, now=t1 + _dt.timedelta(minutes=15))
+    assert res_ok["resolved"] == 1
+    assert "pv_string_fault:pv2" not in coord.storage.get_health_alerts_state()["active_episodes"]
+
+
+def test_beta90_frontend_string_doctor_ui_reset_ws_and_reset_helper(fake_hass: Any) -> None:
+    """Verify Energy card String Doctor pills, fault bar styles, Learning accordion & non-mutating reset helper."""
+    from custom_components.gridiq.const import CONF_PV_STRINGS
+    from custom_components.gridiq.engines.string_doctor import reset_pv_string_doctor
+
+    root_dir = Path(__file__).resolve().parents[1]
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    init_py = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    for tok in (
+        "pvs-doc-pill",
+        "pvs-bar-fill.fault",
+        "pvs-az-strip",
+        "String Doctor (Per-String Solar)",
+        "data-pvs-doc-reset",
+        "gridiq/reset_pv_string_doctor",
+    ):
+        assert tok in en_js, f"Missing {tok!r} in gridiq-energy-card.js"
+    assert "gridiq/reset_pv_string_doctor" in init_py
+
+    coord = _make_coordinator(fake_hass, {CONF_PV_STRINGS: [{"id": "pv1", "name": "S1", "power_entity": "sensor.pv1"}]})
+    coord.storage.data["pv_string_doctor"] = {"sensor.pv1": {"learned_days": ["2026-06-01"], "total_samples": 5}}
+    snap = reset_pv_string_doctor(coord, "sensor.pv1")
+    assert "sensor.pv1" not in coord.storage.data["pv_string_doctor"]
+    assert snap["per_string"]["sensor.pv1"]["status"] == "learning"
+
+
+def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
+    """Verify README & Predbat guide document String Doctor, all docs images remain linked, and badge matches pytest count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
+    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    assert "String Doctor" in rm_txt
+    assert "String Doctor" in mv_txt
+    assert "v0.8.0-beta.90" in mv_txt
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt

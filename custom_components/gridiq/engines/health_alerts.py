@@ -386,6 +386,51 @@ def _check_clear_day_pv_drop(
     }
 
 
+def _check_pv_string_doctor_faults(
+    coordinator: GridIQCoordinator,
+    *,
+    inverter_offline: bool,
+) -> list[dict[str, Any]]:
+    """Emit independent per-string fault alerts from String Doctor (with auto-resolve)."""
+    if inverter_offline:
+        return []
+    from .pv_strings import get_configured_pv_strings
+    from .string_doctor import get_pv_string_doctor_snapshot
+
+    strings = get_configured_pv_strings(coordinator.config)
+    if not strings:
+        return []
+    doc_snap = get_pv_string_doctor_snapshot(coordinator, strings)
+    faults: list[dict[str, Any]] = []
+    for s in strings:
+        d = doc_snap["per_string"].get(s["power_entity"]) or {}
+        if not d.get("fault_active"):
+            continue
+        sid = str(s.get("id") or s["power_entity"])
+        sname = str(s.get("name") or sid)
+        drop_pct = float(d.get("drop_pct") or 0.0)
+        mode = d.get("mode")
+        peer_name = d.get("peer_name") or "sibling strings"
+        dur_min = int(d.get("fault_duration_min") or 0)
+        if mode == "sibling":
+            cmp_txt = f"{drop_pct:.0f}% below learned ratio vs {peer_name}"
+        else:
+            cmp_txt = f"{drop_pct:.0f}% below its learned sky profile"
+        faults.append(
+            {
+                "episode_id": f"pv_string_fault:{sid}",
+                "fingerprint": f"pv_string_fault:{sid}",
+                "critical": False,
+                "title": f"Solar String Underperforming ({sname})",
+                "detail": (
+                    f"{sname} is {cmp_txt} for {dur_min}m "
+                    "— check DC isolator, string fuse, optimizer, or new shading."
+                ),
+            }
+        )
+    return faults
+
+
 def _check_external_conflicts(
     coordinator: GridIQCoordinator,
     now: datetime.datetime,
@@ -617,6 +662,9 @@ async def async_evaluate_health_alerts(
 
     for f_hp in _check_heatpump_health_alerts(coordinator, state, now_local):
         current_faults[f_hp["episode_id"]] = f_hp
+
+    for f_sd in _check_pv_string_doctor_faults(coordinator, inverter_offline=bool(f_off)):
+        current_faults[f_sd["episode_id"]] = f_sd
 
     quiet = is_quiet_hours(now_local)
     bypass_quiet_critical = bool(

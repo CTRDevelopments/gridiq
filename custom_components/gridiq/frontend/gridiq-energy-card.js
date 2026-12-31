@@ -3097,6 +3097,9 @@ export function registerEnergyCard(shared) {
         .gvis-str-strip { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; padding-top:6px; border-top:1px solid rgba(255,255,255,0.07); }
         .gvis-str-chip { display:inline-flex; align-items:center; gap:4px; padding:2px 6px; border-radius:6px; background:rgba(245,158,11,0.10); border:1px solid rgba(245,158,11,0.24); font-size:10px; line-height:1.25; color:#e2e8f0; white-space:nowrap; }
         .gvis-str-chip strong { color:#fde68a; font-weight:700; }
+.gvis-str-chip.fault { border-color:rgba(239,68,68,0.65); background:rgba(239,68,68,0.16); }
+.gvis-str-chip.fault strong { color:#fca5a5; }
+.gvis-str-chip.warn { border-color:rgba(245,158,11,0.65); background:rgba(245,158,11,0.16); }
         .pvs-card { background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-radius:14px; padding:12px 14px; margin-bottom:12px; }
         .pvs-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
         .pvs-title { font-size:13px; font-weight:700; color:#f8fafc; display:flex; align-items:center; gap:8px; }
@@ -3112,6 +3115,16 @@ export function registerEnergyCard(shared) {
         .pvs-bar-tick { position:absolute; top:0; bottom:0; width:1px; background:rgba(255,255,255,0.18); pointer-events:none; }
         .pvs-scale-note { font-size:10px; color:rgba(255,255,255,0.52); margin-bottom:6px; }
         .pvs-bar-fill { height:100%; border-radius:999px; background:linear-gradient(90deg, #f59e0b, #fbbf24); transition:width 0.3s ease; }
+.pvs-bar-fill.fault { background:linear-gradient(90deg, #dc2626, #f87171); }
+.pvs-bar-fill.warn { background:linear-gradient(90deg, #d97706, #fbbf24); }
+.pvs-doc-pill { display:inline-flex; align-items:center; gap:3px; padding:1px 6px; border-radius:999px; font-size:9.5px; font-weight:700; margin-left:6px; vertical-align:middle; background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.28); }
+.pvs-doc-pill.healthy { background:rgba(34,197,94,0.16); color:#86efac; border-color:rgba(34,197,94,0.40); }
+.pvs-doc-pill.learning { background:rgba(56,189,248,0.14); color:#7dd3fc; border-color:rgba(56,189,248,0.35); }
+.pvs-doc-pill.warning { background:rgba(245,158,11,0.18); color:#fde68a; border-color:rgba(245,158,11,0.45); }
+.pvs-doc-pill.fault { background:rgba(239,68,68,0.22); color:#fca5a5; border-color:rgba(239,68,68,0.55); }
+.pvs-az-strip { display:grid; grid-template-columns:repeat(12, minmax(0, 1fr)); gap:2px; align-items:end; height:22px; margin-top:6px; padding:2px 3px; border-radius:6px; background:rgba(255,255,255,0.04); }
+.pvs-az-bar { border-radius:2px 2px 0 0; background:#38bdf8; min-height:2px; opacity:0.85; }
+.pvs-az-bar.empty { background:rgba(148,163,184,0.22); opacity:0.4; height:2px !important; }
         .gvis-daily-strip {
           display: flex;
           justify-content: center;
@@ -7751,6 +7764,7 @@ export function registerEnergyCard(shared) {
         totalDaily += dailyKwh;
         rows.push({
           id: s.id || s.power_entity,
+          powerEntity: s.power_entity,
           name: String(s.name || 'String'),
           panels,
           panelWp,
@@ -7760,6 +7774,7 @@ export function registerEnergyCard(shared) {
           dailyKwh,
           wPerPanel,
           pctRated,
+          doctor: (fb && fb.doctor) || null,
         });
       }
       for (const r of rows) {
@@ -7771,6 +7786,7 @@ export function registerEnergyCard(shared) {
         totalDailyKwh: totalDaily,
         hasPanels: rows.some((r) => r.panels > 0),
         hasRatedWp: rows.some((r) => r.panels > 0 && r.panelWp > 0),
+        doctorSummary: (wsSnap && wsSnap.string_doctor) || null,
         strings: rows,
       };
     }
@@ -7797,8 +7813,12 @@ export function registerEnergyCard(shared) {
         const pInfo = r.panels > 0 ? ` · ${r.panels}p${r.panelWp > 0 ? `×${r.panelWp}W` : ''}` : '';
         const wppTip = r.wPerPanel !== null ? ` · ${Math.round(r.wPerPanel)} W/panel` : '';
         const pctTip = r.pctRated !== null ? ` · ${r.pctRated.toFixed(0)}% rated` : '';
-        const tip = `${r.name}${pInfo}: ${r.kw.toFixed(2)} kW${wppTip}${pctTip} · Today ${r.dailyKwh.toFixed(2)} kWh`;
-        return `<span class="gvis-str-chip" title="${this._escHtml(tip)}"><span>${this._escHtml(r.name)}</span><strong>${this._escHtml(valTxt)}</strong></span>`;
+        const doc = r.doctor || null;
+        const dCls = doc && doc.status === 'fault' ? ' fault' : (doc && doc.status === 'warning' ? ' warn' : '');
+        const dPre = doc && doc.status === 'fault' ? '⚠ ' : '';
+        const dTip = doc && doc.detail ? ` · ${doc.detail}` : '';
+        const tip = `${r.name}${pInfo}: ${r.kw.toFixed(2)} kW${wppTip}${pctTip} · Today ${r.dailyKwh.toFixed(2)} kWh${dTip}`;
+        return `<span class="gvis-str-chip${dCls}" title="${this._escHtml(tip)}"><span>${dPre}${this._escHtml(r.name)}</span><strong>${this._escHtml(valTxt)}</strong></span>`;
       }).join('');
     }
 
@@ -7846,13 +7866,17 @@ export function registerEnergyCard(shared) {
         if (mode !== 'pct_rated' && r.pctRated !== null) altParts.push(`${r.pctRated.toFixed(0)}%`);
         altParts.push(`${r.sharePct.toFixed(0)}% share`);
         altParts.push(`Today ${r.dailyKwh.toFixed(2)} kWh`);
+        const doc = r.doctor || null;
+        const docCls = doc ? String(doc.status || 'learning') : '';
+        const docPill = doc ? `<span class="pvs-doc-pill ${this._escHtml(docCls)}" title="${this._escHtml(doc.detail || '')}">${this._escHtml(doc.badge || '')}</span>` : '';
+        const fillCls = doc && doc.status === 'fault' ? ' fault' : (doc && doc.status === 'warning' ? ' warn' : '');
         return `
           <div>
             <div class="pvs-row-top">
-              <div><span class="pvs-name">${this._escHtml(r.name)}</span> <span class="pvs-meta">· ${this._escHtml(panelBadge)}</span></div>
+              <div><span class="pvs-name">${this._escHtml(r.name)}</span>${docPill} <span class="pvs-meta">· ${this._escHtml(panelBadge)}</span></div>
               <div><span class="pvs-val">${this._escHtml(pri)}</span> <span class="pvs-meta">· ${this._escHtml(altParts.join(' · '))}</span></div>
             </div>
-            <div class="pvs-bar-bg">${ticksHtml}<div class="pvs-bar-fill" style="width:${barPct.toFixed(1)}%"></div></div>
+            <div class="pvs-bar-bg">${ticksHtml}<div class="pvs-bar-fill${fillCls}" style="width:${barPct.toFixed(1)}%"></div></div>
           </div>
         `;
       }).join('');
@@ -7927,14 +7951,18 @@ export function registerEnergyCard(shared) {
         </div>
       `;
       const pvInfo = this._getPvStringsLive();
+      const dsSol = pvInfo.doctorSummary || {};
+      const strFaultN = Number(dsSol.fault_count || 0);
+      const strSumPrefix = strFaultN > 0 ? `⚠ ${strFaultN} Fault${strFaultN > 1 ? 's' : ''} · ` : '';
+      const strPillCls = strFaultN > 0 ? 'warn' : (pvInfo.totalKw > 0.05 ? 'ok' : '');
       const stringsAccHtml = pvInfo.count
         ? wrapSolAcc(
             'strings',
             'PV String Comparison',
-            `${pvInfo.totalKw.toFixed(2)} kW · ${pvInfo.totalDailyKwh.toFixed(1)} kWh today`,
+            `${strSumPrefix}${pvInfo.totalKw.toFixed(2)} kW · ${pvInfo.totalDailyKwh.toFixed(1)} kWh today`,
             Boolean(ss.strings),
             this._renderSolarStringsComparisonBody(),
-            pvInfo.totalKw > 0.05 ? 'ok' : ''
+            strPillCls
           )
         : '';
       const hasSolarFc = this._isSolcastEnabled();
@@ -12447,10 +12475,64 @@ export function registerEnergyCard(shared) {
         );
       }
 
+      let stringDoctorAccHtml = '';
+      const pvDocInfo = this._getPvStringsLive();
+      if (pvDocInfo.count > 0) {
+        const ds = pvDocInfo.doctorSummary || {};
+        const nFault = Number(ds.fault_count || 0);
+        const nHealthy = Number(ds.healthy_count || 0);
+        const nLearn = Number(ds.learning_count || 0);
+        const sdSum = nFault > 0
+          ? `⚠ ${nFault} Fault${nFault > 1 ? 's' : ''} · ${pvDocInfo.count} strings`
+          : (nLearn === pvDocInfo.count
+              ? `Learning (${pvDocInfo.count} strings)`
+              : `${nHealthy}/${pvDocInfo.count} Healthy${ds.guard_reason ? ` · ${ds.guard_reason}` : ''}`);
+        const sdPill = nFault > 0 ? 'warn' : (nHealthy > 0 ? 'ok' : '');
+        const guardBanner = ds.guard_reason
+          ? `<div class="ctrl-sub" style="margin-bottom:8px;padding:6px 9px;border-radius:8px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.28);">Checks paused: <strong>${this._escHtml(ds.guard_reason)}</strong> — learned baselines remain protected.</div>`
+          : '';
+        const cardsHtml = pvDocInfo.strings.map((r) => {
+          const doc = r.doctor || { status: 'learning', badge: 'Learning (0/3d)', learned_days: 0, observed_cells: 0, total_cells: 48, az_ratio_profile: [], detail: 'Collecting baselines.' };
+          const azProf = Array.isArray(doc.az_ratio_profile) ? doc.az_ratio_profile : [];
+          const azMax = Math.max(1.2, ...azProf.map((v) => (v == null ? 0 : Number(v))));
+          const azBars = (azProf.length ? azProf : new Array(12).fill(null)).map((v, i) => {
+            if (v == null) return `<span class="pvs-az-bar empty" title="Azimuth bin ${i + 1}: awaiting data"></span>`;
+            const hPct = Math.max(12, Math.min(100, (Number(v) / azMax) * 100));
+            return `<span class="pvs-az-bar" style="height:${hPct.toFixed(0)}%" title="Ratio vs siblings: ${Number(v).toFixed(2)}×"></span>`;
+          }).join('');
+          return `
+            <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                <div><strong style="font-size:12px;">${this._escHtml(r.name)}</strong><span class="pvs-doc-pill ${this._escHtml(doc.status || 'learning')}">${this._escHtml(doc.badge || '')}</span></div>
+                <span class="pvs-meta">${Number(doc.learned_days || 0)}d learned · ${Number(doc.observed_cells || 0)}/${Number(doc.total_cells || 48)} sky cells</span>
+              </div>
+              <div class="pvs-meta" style="margin-top:4px;">${this._escHtml(doc.detail || '')}</div>
+              ${pvDocInfo.count >= 2 ? `<div class="pvs-az-strip" aria-label="Azimuth sibling ratio profile">${azBars}</div><div style="display:flex;justify-content:space-between;font-size:9px;color:rgba(255,255,255,0.42);margin-top:2px;"><span>60° E</span><span>180° S (Sibling Ratio)</span><span>300° W</span></div>` : ''}
+            </div>
+          `;
+        }).join('');
+        const sdBody = `
+          ${guardBanner}
+          ${cardsHtml}
+          <div style="display:flex;justify-content:flex-end;margin-top:4px;">
+            <button type="button" class="pvs-pill" data-pvs-doc-reset>Reset String Learning</button>
+          </div>
+        `;
+        stringDoctorAccHtml = wrapLearnAcc(
+          'string_doctor',
+          'String Doctor (Per-String Solar)',
+          sdSum,
+          Boolean(cs.string_doctor),
+          sdBody,
+          sdPill
+        );
+      }
+
       return [
         wrapLearnAcc('learning', 'Battery Health &amp; Learning', learnSummary, Boolean(cs.learning), learnBody, applyLearnedOn ? 'ok' : ''),
         wrapLearnAcc('load', 'Household Load Learning', loadSummary, Boolean(cs.load), loadBody, smartLoadOn ? 'ok' : ''),
         skyAccHtml,
+        stringDoctorAccHtml,
       ].join('');
     }
 
@@ -13015,6 +13097,17 @@ export function registerEnergyCard(shared) {
         this._setPvStringMetricPref(btn.dataset.pvStrMetric || 'kw');
         this._lastWatchedSig = '';
         this._lastLiveFastSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pvs-doc-reset]').forEach((btn) => btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!this._hass) return;
+        try {
+          const res = await this._hass.callWS({ type: 'gridiq/reset_pv_string_doctor' });
+          if (res && res.pv_strings && this._wsMeta) this._wsMeta.pv_strings = res.pv_strings;
+          if (res && res.pv_strings && this._solarDampData) this._solarDampData.pv_strings = res.pv_strings;
+        } catch (_e) {}
+        this._lastWatchedSig = '';
         this._render();
       }));
       bodyEl.querySelectorAll('[data-sky-surf-drag]').forEach((el) => {

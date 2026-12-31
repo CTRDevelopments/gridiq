@@ -918,6 +918,34 @@ async def _ws_get_solar_damping(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/reset_pv_string_doctor",
+        vol.Optional("entry_id"): str,
+        vol.Optional("power_entity"): vol.Any(str, None),
+    }
+)
+@websocket_api.async_response
+async def _ws_reset_pv_string_doctor(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Reset learned String Doctor profiles for one or all PV strings."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    from .engines.pv_strings import get_pv_strings_snapshot
+    from .engines.string_doctor import reset_pv_string_doctor
+
+    reset_pv_string_doctor(coordinator, msg.get("power_entity"))
+    await coordinator.storage.async_save()
+    snap = get_pv_strings_snapshot(coordinator)
+    coordinator.data["pv_strings"] = snap
+    coordinator.async_set_updated_data(dict(coordinator.data))
+    connection.send_result(msg["id"], {"pv_strings": snap})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/run_what_if",
         vol.Optional("entry_id"): str,
         vol.Optional("overrides", default={}): dict,
@@ -2333,6 +2361,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/set_ev_charge_plan", _ws_set_ev_charge_plan),
         ("gridiq/ev_calibration", _ws_ev_calibration),
         ("gridiq/grid_outage_action", _ws_grid_outage_action),
+        ("gridiq/reset_pv_string_doctor", _ws_reset_pv_string_doctor),
         ("gridiq/run_what_if", _ws_run_what_if),
         ("gridiq/optimize_strategy", _ws_optimize_strategy),
         ("gridiq/get_optimize_progress", _ws_get_optimize_progress),

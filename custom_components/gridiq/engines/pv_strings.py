@@ -550,11 +550,18 @@ def get_pv_strings_snapshot(coordinator: GridIQCoordinator) -> dict[str, Any]:
     for r in rows:
         r["share_pct"] = round((r["power_kw"] / total_kw) * 100.0, 1) if total_kw > 0.01 else 0.0
 
+    from .string_doctor import get_pv_string_doctor_snapshot
+
+    doc_snap = get_pv_string_doctor_snapshot(coordinator, rows)
+    for r in rows:
+        r["doctor"] = doc_snap["per_string"].get(r["power_entity"])
+
     return {
         "count": len(rows),
         "total_kw": round(total_kw, 2),
         "total_daily_kwh": round(total_daily_kwh, 2),
         "has_panels": any(r["panels"] > 0 for r in rows),
         "has_rated_wp": any(r["panels"] > 0 and r["panel_wp"] > 0 for r in rows),
+        "string_doctor": doc_snap["summary"],
         "strings": rows,
     }
