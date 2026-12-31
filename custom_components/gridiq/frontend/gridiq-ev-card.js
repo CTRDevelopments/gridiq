@@ -345,12 +345,57 @@ export function registerEvCard(shared) {
       return Boolean(this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.dual_ev_enabled);
     }
 
-    _resolveTwinCarAsset(vehName, vehAdapter) {
+    _resolveTwinCarAsset(vehName, vehAdapter, bayNum = 1) {
       const blob = `${String(vehName || '')} ${String(vehAdapter || '')}`.toLowerCase();
-      if (blob.includes('taycan') || blob.includes('porsche')) return { key: 'taycan', label: 'Porsche Taycan', asset: EV_ASSET_URLS.twinTaycan };
-      if (blob.includes('model') || blob.includes('tesla')) return { key: 'model3', label: 'Tesla Model 3', asset: EV_ASSET_URLS.twinModel3 };
-      if (blob.includes('mini') || blob.includes('cooper')) return { key: 'mini', label: 'MINI Cooper Electric', asset: EV_ASSET_URLS.twinMini };
-      return { key: 'default', label: 'Standard EV', asset: EV_ASSET_URLS.twinDefault };
+      let key = 'default', label = 'Standard EV', asset = EV_ASSET_URLS.twinDefault;
+      if (blob.includes('taycan') || blob.includes('porsche')) {
+        key = 'taycan'; label = 'Porsche Taycan'; asset = EV_ASSET_URLS.twinTaycan;
+      } else if (blob.includes('model') || blob.includes('tesla')) {
+        key = 'model3'; label = 'Tesla Model 3'; asset = EV_ASSET_URLS.twinModel3;
+      } else if (blob.includes('mini') || blob.includes('cooper')) {
+        key = 'mini'; label = 'MINI Cooper Electric'; asset = EV_ASSET_URLS.twinMini;
+      }
+      // Calibrated 960x720 isometric bay centers & per-model wheel-grounded positions
+      const bay = bayNum === 2
+        ? { cx: 616, cy: 412, scale: 0.88, sockX: 481, sockY: 285 }
+        : { cx: 414, cy: 482, scale: 0.90, sockX: 308, sockY: 336 };
+      const specs = {
+        taycan:  { w1: 37.5, asp: 311 / 520, mx: 0.503, my: 0.820, px: 0.505, py: 0.560, behind: false },
+        model3:  { w1: 35.0, asp: 328 / 520, mx: 0.463, my: 0.800, px: 0.088, py: 0.340, behind: true },
+        mini:    { w1: 29.5, asp: 363 / 520, mx: 0.462, my: 0.821, px: 0.145, py: 0.435, behind: false },
+        default: { w1: 35.0, asp: 335 / 520, mx: 0.460, my: 0.807, px: 0.090, py: 0.350, behind: true },
+      };
+      const sp = specs[key];
+      const wPct = sp.w1 * bay.scale;
+      const tw = 960 * (wPct / 100);
+      const th = tw * sp.asp;
+      const x0 = bay.cx - sp.mx * tw;
+      const y0 = bay.cy - sp.my * th;
+      const portX = Math.round(x0 + sp.px * tw);
+      const portY = Math.round(y0 + sp.py * th);
+      const sx = bay.sockX;
+      const sy = bay.sockY;
+      let backPath = '';
+      let frontPath = '';
+      if (sp.behind) {
+        const midX = Math.round(x0 + 10);
+        const midY = Math.round(portY + 46);
+        backPath = `M ${sx} ${sy} C ${sx - 12} ${sy + 38}, ${sx + 18} ${midY - 6}, ${midX} ${midY}`;
+        frontPath = `M ${midX} ${midY} C ${midX - 24} ${midY - 8}, ${portX - 18} ${portY + 12}, ${portX} ${portY}`;
+      } else if (key === 'mini') {
+        frontPath = `M ${sx} ${sy} C ${sx - 10} ${sy + 34}, ${portX - 18} ${portY + 34}, ${portX} ${portY}`;
+      } else {
+        // Taycan front-right fender flap: drop along rear floor behind tire, then curve up to fender flap
+        const groundX = Math.round(x0 + 28);
+        const groundY = Math.round(y0 + th * 0.72);
+        backPath = `M ${sx} ${sy} C ${sx - 14} ${sy + 44}, ${groundX - 16} ${groundY - 8}, ${groundX} ${groundY}`;
+        frontPath = `M ${groundX} ${groundY} C ${groundX + 36} ${groundY + 42}, ${portX - 36} ${portY + 48}, ${portX} ${portY}`;
+      }
+      return {
+        key, label, asset,
+        style: `left:${((x0 / 960) * 100).toFixed(2)}%;top:${((y0 / 720) * 100).toFixed(2)}%;width:${wPct.toFixed(2)}%;`,
+        portX, portY, sx, sy, backPath, frontPath,
+      };
     }
 
     _renderTwinVisualLiveTab(ctx) {
@@ -380,8 +425,8 @@ export function registerEvCard(shared) {
       };
       const bay1Name = attrs.charger1_name || evMeta.charger1_name || 'Wallbox 01';
       const bay2Name = bay2.name || evMeta.charger2_name || 'Wallbox 02';
-      const b1Car = connected ? this._resolveTwinCarAsset(vehName, attrs.detected_vehicle_adapter) : null;
-      const b2Car = bay2.connected ? this._resolveTwinCarAsset(bay2.vehicle_name, '') : null;
+      const b1Car = connected ? this._resolveTwinCarAsset(vehName, attrs.detected_vehicle_adapter, 1) : null;
+      const b2Car = bay2.connected ? this._resolveTwinCarAsset(bay2.vehicle_name, '', 2) : null;
 
       const b1Col = !connected ? '#38bdf8' : (charging ? (sessionSolarPct >= 50 ? '#22c55e' : '#38bdf8') : '#f59e0b');
       const b2Col = !bay2.connected ? '#22c55e' : (bay2.charging ? (Number(bay2.session_solar_pct || 0) >= 50 ? '#22c55e' : '#10b981') : '#f59e0b');
@@ -394,24 +439,41 @@ export function registerEvCard(shared) {
       const cascState = String(bay2.solar_cascade_state || 'Idle');
       const paSplit = (bay2.phase_assist_split && typeof bay2.phase_assist_split === 'object') ? bay2.phase_assist_split : {};
 
+      const twinBackSvg = ((b1Car && b1Car.backPath) || (b2Car && b2Car.backPath)) ? `
+        <svg class="evis-svg evis-svg-back" viewBox="0 0 960 720" aria-hidden="true">
+          ${b2Car && b2Car.backPath ? `
+            <path d="${b2Car.backPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="${b2Car.backPath}" fill="none" stroke="${b2Col}" stroke-width="2.4" stroke-linecap="round" opacity="${bay2.charging ? '0.50' : '0.30'}" />
+            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="${b2Car.backPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+          ` : ''}
+          ${b1Car && b1Car.backPath ? `
+            <path d="${b1Car.backPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="${b1Car.backPath}" fill="none" stroke="${b1Col}" stroke-width="2.4" stroke-linecap="round" opacity="${charging ? '0.50' : '0.30'}" />
+            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="${b1Car.backPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+          ` : ''}
+        </svg>
+      ` : '';
+
       const twinSvg = `
         <svg class="evis-svg evis-svg-front" viewBox="0 0 960 720" aria-hidden="true">
           <defs>
-            <filter id="evisTwinGlow"><feGaussianBlur stdDeviation="3.0" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+            <filter id="evisTwinGlow"><feGaussianBlur stdDeviation="2.8" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
           </defs>
-          <ellipse class="evis-wb-led ${charging ? 'pulse' : ''}" cx="310" cy="316" rx="9" ry="13" fill="none" stroke="${b1Col}" stroke-width="2.4" filter="url(#evisTwinGlow)" opacity="${connected ? '0.92' : '0.45'}" />
-          <ellipse class="evis-wb-led ${bay2.charging ? 'pulse' : ''}" cx="468" cy="260" rx="9" ry="13" fill="none" stroke="${b2Col}" stroke-width="2.4" filter="url(#evisTwinGlow)" opacity="${bay2.connected ? '0.92' : '0.45'}" />
-          ${connected ? `
-            <path d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-linecap="round" opacity="${charging ? '0.60' : '0.32'}" filter="url(#evisTwinGlow)" />
-            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-            <circle cx="326" cy="442" r="4.6" fill="${b1Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
+          <ellipse class="evis-wb-led ${charging ? 'pulse' : ''}" cx="301" cy="325" rx="6.5" ry="8.0" transform="rotate(-12 301 325)" fill="none" stroke="${b1Col}" stroke-width="2.2" filter="url(#evisTwinGlow)" opacity="${connected ? '0.92' : '0.45'}" />
+          <ellipse class="evis-wb-led ${bay2.charging ? 'pulse' : ''}" cx="474" cy="273" rx="6.5" ry="8.0" transform="rotate(-12 474 273)" fill="none" stroke="${b2Col}" stroke-width="2.2" filter="url(#evisTwinGlow)" opacity="${bay2.connected ? '0.92' : '0.45'}" />
+          ${b1Car ? `
+            <path d="${b1Car.frontPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="${b1Car.frontPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-linecap="round" opacity="${charging ? '0.58' : '0.32'}" filter="url(#evisTwinGlow)" />
+            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="${b1Car.frontPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+            <circle cx="${b1Car.sx}" cy="${b1Car.sy}" r="4.2" fill="#1e293b" stroke="${b1Col}" stroke-width="1.8" filter="url(#evisTwinGlow)" />
+            <circle cx="${b1Car.portX}" cy="${b1Car.portY}" r="4.8" fill="${b1Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
           ` : ''}
-          ${bay2.connected ? `
-            <path d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-linecap="round" opacity="${bay2.charging ? '0.60' : '0.32'}" filter="url(#evisTwinGlow)" />
-            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-            <circle cx="530" cy="374" r="4.6" fill="${b2Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
+          ${b2Car ? `
+            <path d="${b2Car.frontPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="${b2Car.frontPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-linecap="round" opacity="${bay2.charging ? '0.58' : '0.32'}" filter="url(#evisTwinGlow)" />
+            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="${b2Car.frontPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+            <circle cx="${b2Car.sx}" cy="${b2Car.sy}" r="4.2" fill="#1e293b" stroke="${b2Col}" stroke-width="1.8" filter="url(#evisTwinGlow)" />
+            <circle cx="${b2Car.portX}" cy="${b2Car.portY}" r="4.8" fill="${b2Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
           ` : ''}
         </svg>
       `;
@@ -458,8 +520,9 @@ export function registerEvCard(shared) {
           <div class="evis-stage evis-twin-stage">
             <div class="evis-stage-inner">
               <img class="evis-img-layer" src="${escHtml(EV_ASSET_URLS.twinBase)}" alt="GridIQ Twin-Bay 3D EV Driveway" decoding="async" />
-              ${b2Car ? `<img class="evis-twin-car evis-twin-car-b2" src="${escHtml(b2Car.asset)}" alt="${escHtml(b2Car.label)}" decoding="async" />` : ''}
-              ${b1Car ? `<img class="evis-twin-car evis-twin-car-b1" src="${escHtml(b1Car.asset)}" alt="${escHtml(b1Car.label)}" decoding="async" />` : ''}
+              ${twinBackSvg}
+              ${b2Car ? `<img class="evis-twin-car evis-twin-car-b2" style="${b2Car.style}" src="${escHtml(b2Car.asset)}" alt="${escHtml(b2Car.label)}" decoding="async" />` : ''}
+              ${b1Car ? `<img class="evis-twin-car evis-twin-car-b1" style="${b1Car.style}" src="${escHtml(b1Car.asset)}" alt="${escHtml(b1Car.label)}" decoding="async" />` : ''}
               ${twinSvg}
             </div>
             <div class="evis-vignette" aria-hidden="true"></div>
@@ -2207,8 +2270,8 @@ export function registerEvCard(shared) {
         .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; }
         .evis-twin-stage .evis-stage-inner { width:min(100%, calc(min(460px, 50dvh) * 1.3333)); transform:scale(1.06); }
         .evis-twin-car { position:absolute; pointer-events:none; object-fit:contain; transition:opacity .25s ease; }
-        .evis-twin-car-b1 { left:11.5%; top:50.5%; width:38.5%; z-index:2; }
-        .evis-twin-car-b2 { left:45.5%; top:39.5%; width:37.5%; z-index:1; }
+        .evis-twin-car-b1 { z-index:2; }
+        .evis-twin-car-b2 { z-index:1; }
         .evis-twin-cards { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
         @container gridiq-ev-card (max-width: 560px) { .evis-twin-cards { grid-template-columns:1fr; } }
         .evis-box[data-tab-jump] { cursor:pointer; }

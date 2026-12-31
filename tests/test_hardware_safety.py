@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.90"
+    assert manifest["version"] == VERSION == "0.8.0-beta.91"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.90"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.91"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.90"
+    assert report.bundle_version == "0.8.0-beta.91"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.90"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.91"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.90"
+    assert wrapped_report.bundle_version == "0.8.0-beta.91"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.90"
+    assert sample_report.bundle_version == "0.8.0-beta.91"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-392%20passing" in rm_txt
+    assert "pytest-396%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-392%20passing" in rm_txt
+    assert "pytest-396%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-392%20passing" in rm_txt
+    assert "pytest-396%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-392%20passing" in rm_txt
+    assert "pytest-396%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-392%20passing" in rm_txt
+    assert "pytest-396%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.90" in mv_txt
+    assert "v0.8.0-beta.91" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22137,3 +22137,145 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_txt
     assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.91: EVs/WALLBOXES CONFIG SPLIT, TWIN-BAY ALIGNMENT, PER-STRING 3D SKY & DOCS
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta91_options_menu_splits_evs_and_wallboxes_with_zero_overlap(fake_hass: Any) -> None:
+    """OptionsFlow exposes separate 'EVs' (vehicles only) and 'Wallboxes' (Bay 1 + Bay 2 only) menus with zero duplicated keys."""
+    from homeassistant.config_entries import ConfigEntry
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV,
+        CONF_EV1_NAME,
+        CONF_EV_CHARGER_BACKEND,
+        CONF_EV_POWER,
+        CONF_EV_CHARGER2_POWER,
+        CONF_ENABLE_SECOND_EV_CHARGER,
+    )
+
+    opt = GridIQOptionsFlowHandler()
+    opt.hass = fake_hass
+    opt.config_entry = ConfigEntry(entry_id="test_b91", data={CONF_ENABLE_EV: True}, options={})
+    opt.async_show_form = lambda **kw: {"type": "form", **kw}
+    opt.async_show_menu = lambda **kw: {"type": "menu", **kw}
+
+    init_res = await opt.async_step_init(None)
+    assert "ev" in init_res["menu_options"]
+    assert "wallboxes" in init_res["menu_options"]
+    assert "ev_charger2" not in init_res["menu_options"]
+
+    ev_res = await opt.async_step_ev(None)
+    ev_keys = {getattr(k, "schema", str(k)) for k in ev_res["data_schema"].schema.keys()}
+    assert CONF_EV1_NAME in ev_keys
+    assert CONF_EV_POWER not in ev_keys
+    assert CONF_EV_CHARGER_BACKEND not in ev_keys
+
+    wb_res = await opt.async_step_wallboxes(None)
+    wb_keys = {getattr(k, "schema", str(k)) for k in wb_res["data_schema"].schema.keys()}
+    assert CONF_EV_CHARGER_BACKEND in wb_keys
+    assert CONF_EV_POWER in wb_keys
+    assert CONF_ENABLE_SECOND_EV_CHARGER in wb_keys
+    assert CONF_EV1_NAME not in wb_keys
+
+    red = await opt.async_step_ev_charger2(None)
+    assert red["step_id"] == "wallboxes"
+
+    opt2 = GridIQOptionsFlowHandler()
+    opt2.hass = fake_hass
+    opt2.config_entry = ConfigEntry(
+        entry_id="test_b91_2",
+        data={CONF_ENABLE_EV: True, CONF_ENABLE_SECOND_EV_CHARGER: True},
+        options={},
+    )
+    opt2.async_show_form = lambda **kw: {"type": "form", **kw}
+    wb2_res = await opt2.async_step_wallboxes(None)
+    wb2_keys = {getattr(k, "schema", str(k)) for k in wb2_res["data_schema"].schema.keys()}
+    assert CONF_EV_CHARGER2_POWER in wb2_keys
+
+    import json as _json
+    en = _json.loads((Path(__file__).resolve().parents[1] / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert en["options"]["step"]["init"]["menu_options"]["ev"] == "EVs"
+    assert en["options"]["step"]["init"]["menu_options"]["wallboxes"] == "Wallboxes"
+
+
+def test_beta91_string_doctor_exposes_per_string_4x12_sky_map(fake_hass: Any) -> None:
+    """Each string's String Doctor payload exposes a 4x12 sky_map grid for the per-string 3D Sky Map switcher."""
+    import datetime as _dt
+    from custom_components.gridiq.const import CONF_PV_STRINGS
+    from custom_components.gridiq.engines.pv_strings import get_pv_strings_snapshot
+    from custom_components.gridiq.engines.string_doctor import update_pv_string_doctor_sample
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_PV_STRINGS: [
+                {"id": "pv1", "name": "Rear", "power_entity": "sensor.pv_rear", "panels": 8, "panel_wp": 450},
+                {"id": "pv2", "name": "Garage 01", "power_entity": "sensor.pv_g1", "panels": 6, "panel_wp": 450},
+            ]
+        },
+    )
+    fake_hass.states.set("sun.sun", "above_horizon", {"azimuth": 180.0, "elevation": 42.0})
+    fake_hass.states.set("sensor.pv_rear", "2400", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.pv_g1", "1800", {"unit_of_measurement": "W"})
+    dt_s = _dt.datetime(2026, 6, 20, 12, 30, 0)
+    update_pv_string_doctor_sample(coord, now_dt=dt_s, now_ts=dt_s.timestamp())
+
+    snap = get_pv_strings_snapshot(coord)
+    sm = snap["strings"][0]["doctor"]["sky_map"]
+    assert len(sm["grid"]) == 4 and len(sm["grid"][0]) == 12
+    assert sm["unit"] == "W/p"
+    assert sm["observed_cells"] == 1
+    assert sm["observed"][2][5] is True
+    assert sm["raw_grid"][2][5] == 300.0
+
+
+def test_beta91_frontend_twin_bay_calibration_and_string_doctor_3d_switcher() -> None:
+    """Verify calibrated twin-bay LEDs/sockets/port cables and String Doctor per-string 3D Sky Map switcher."""
+    root_dir = Path(__file__).resolve().parents[1]
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    for tok in (
+        'cx="301" cy="325"',
+        'cx="474" cy="273"',
+        "sockX: 308, sockY: 336",
+        "sockX: 481, sockY: 285",
+        "twinBackSvg",
+        "backPath",
+    ):
+        assert tok in ev_js, f"Missing {tok!r} in gridiq-ev-card.js"
+
+    en_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "_buildPerStringSky3DSvg",
+        "data-pvs-doc-sel",
+        "data-pvs-sky-drag",
+        "data-pvs-sky-reset",
+        "All Strings",
+    ):
+        assert tok in en_js, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() -> None:
+    """Verify HARDWARE_GUIDE, USER_GUIDE, QUICK_START, README & Predbat guide cover beta.89-91 features and badge matches."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    hg = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    qs = (root_dir / "docs" / "QUICK_START.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    mv = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+
+    assert "sensor.sigen_plant_grid_connection_status" in hg
+    assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
+    assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
+    assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
+    assert "v0.8.0-beta.91" in mv
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm

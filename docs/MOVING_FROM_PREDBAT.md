@@ -1,6 +1,6 @@
 # Moving from Predbat to GridIQ
 
-> **Last updated for:** GridIQ `v0.8.0-beta.90`  
+> **Last updated for:** GridIQ `v0.8.0-beta.91`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.
@@ -23,7 +23,7 @@ Both tools aim to cut your electricity bill, but they are built on very differen
   * **Direct Heat Pump Control & Thermal Modeling:** Weather-curve tuning, DHW scheduling, solar diverter coordination, home thermal mass (`HTC` / `Tau`), and a real-world **3D Space COP Map**.
   * **4-Tier Main Fuse PhaseAssist:** Universal soft peak-shaving across battery charge rate, sheddable Smart Loads, EV wallbox amps, and battery discharge assist to protect your main cut-out fuse or EU capacity tariff ceiling.
   * **Sub-Second Grid Outage Protection & 90-Day Backup Ledger:** Auto-discovers your gateway/inverter grid status or grid-side voltage sensor, immediately holds clean `SELF_USE`, pauses EV charging during a blackout, flashes a Live alert banner, and logs exact duration, backed-up kWh, and SoC drop for 90 days.
-  * **Per-String Solar (MPPT) Comparison & String Doctor Fault Warnings:** Auto-discovers up to 8 MPPT strings (Victron MPPT RS, Sigenergy, SolaX, FoxESS, GoodWe, etc.) to contrast East/South/West performance in `Total (kW)`, `Per Panel (W/p)`, or `% Rated`, learns each string's own sky-position profile and sibling ratios, and sends independent per-string fault & recovery alerts—even on partly cloudy days.
+  * **Per-String Solar (MPPT) Comparison & String Doctor Fault Warnings:** Auto-discovers up to 8 MPPT strings (Victron MPPT RS, Sigenergy, SolaX, FoxESS, GoodWe, etc.) to contrast East/South/West performance in `Total (kW)`, `Per Panel (W/p)`, or `% Rated`, learns each string's own sky-position profile (with a per-string 3D Sky Map switcher inside the String Doctor accordion) and sibling ratios, and sends independent per-string fault & recovery alerts—even on partly cloudy days.
   * **Off-Grid Solar + Generator Mode:** Purpose-built generator scheduling, quiet-hours guardrails, bulk SoC cutoff, and maintenance tracking for off-grid homes, narrowboats, and campervans.
 ![GridIQ Energy Learning Tab — Battery, Load & 3D Sky Map](images/energy-learning-tab.png)
 

@@ -99,7 +99,7 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
 
 ### Page 4 (Optional) — EV / Heat Pump
 * **Heat Pump & Solar Diverter:** Pick your heat pump connection mode (**Autonomous / Monitor-Only** for read-only forecasting and battery reserve, **Vaillant eBUSd**, or **Generic Home Assistant Heat Pump**), tick **Auto-detect heat pump & solar diverter entities on submit**, and confirm the pre-filled sensors (plus optional myenergi Eddi Power CT, Operating Mode, and Status sensors).
-* **EV Charger & Expandable Fleet (EV-Only Supported):** Confirm your charger and vehicles (EV1 & EV2). Have 3 or more cars? Tick **Add another EV after saving (EV3, EV4, …)** to add as many vehicles as you need. If you unticked Battery, Solar, and Heat Pump on Page 1, GridIQ skips solar forecast setup automatically.
+* **EVs & Wallboxes (EV-Only Supported):** During initial setup, map your charger and vehicles (EV1 & EV2). Have 3 or more cars? Tick **Add another EV after saving (EV3, EV4, …)** to add as many vehicles as you need. Afterward, GridIQ separates them cleanly into two Configure menus: **`EVs`** (vehicle profiles, Ready-By caps, and extra cars EV3+) and **`Wallboxes`** (Wallbox 01 plus an optional **Second EV Wallbox** for twin-bay installs, including independent **`Separate Supply`** meters and fuses). If you unticked Battery, Solar, and Heat Pump on Page 1, GridIQ skips solar forecast setup automatically.
 
 [↑ Back to contents](#contents)
 

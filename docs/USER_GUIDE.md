@@ -290,6 +290,9 @@ The **Solar** tab displays your hourly Solcast forecast, the **Solar Forecast Es
 
 ![GridIQ 2D Solar Shading Profile](images/solar-shading-profile.png)
 
+#### String Doctor (Per-String Solar Learning & 3D Sky Map Switcher)
+Alongside the whole-array **Solar Shading & 3D Sky Map** accordion on the **Learning** tab, **String Doctor (Per-String Solar)** learns an independent **48-cell sky-position profile** (`sun.sun` azimuth × elevation, `12°–68°`) and a **12-bin sibling-string ratio** (`60° E → 180° S → 300° W`) for each configured MPPT string (up to 8 strings). Switch between **`All Strings`** and any individual string pill inside the String Doctor accordion to orbit that string's own 3D sky profile and inspect its sibling ratio strip. Fault alerts pause automatically during low sun (`< 12°`), frost or snow risk (`< 1 °C`), negative prices, export curtailment, or inverter offline states, and send independent recovery updates through **Proactive Health Alerts**.
+
 ### 4.5 Controls Tab — Collapsible Accordions, Off-Peak Modes & Economics
 
 The **Controls** tab places **`Inverter Grid & Reserve Override`** directly at the top for immediate manual safety access, followed by collapsible accordions — **`Dispatch & Strategy Controls`**, `Hardware & Limits` (including **PhaseAssist** and optional **Smart Loads** status), `Battery Health & Learning`, `Household Load Learning`, `Battery Economics`, `Grid Flexibility`, `Tariff Rate Source & Overrides`, and `System Actions & Adapter Health` — each displaying a live status pill while collapsed. The **Solar Forecast Estimate** dropdown lives exclusively on the **Solar** tab to avoid duplication.
@@ -474,6 +477,8 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 
 ![GridIQ Thermal Card](images/thermal-card.png)
 
+On the **Learning** tab, GridIQ also includes a passive **Hot Water Tank Standing Loss & Insulation** learner that observes quiet overnight cylinder cooling (`00:00–06:00`, at least 45 minutes after a hot water reheat, skipping tap/shower drops steeper than `1.0 °C` per 30 minutes) to estimate your cylinder's real heat-loss rate (`W/°C` and `kWh/24h`), **ErP Band (`A+`–`E`)**, and daily standing cost.
+
 ![GridIQ Thermal Card — Learning Tab](images/thermal-learning.png)
 
 [↑ Back to contents](#contents)
@@ -482,14 +487,16 @@ Under **Controls → Battery Health & Learning**, GridIQ displays summary tiles 
 
 ## 10. EV Charging Card (`custom:gridiq-ev-card`)
 
-- **3D Isometric EV Bay & Swappable Models (`Visual | Classic` + `Auto / Boxed / On-HW`):** Displays a clean empty charging bay when unplugged, and automatically swaps between matched matte gunmetal grey renders for **Porsche Taycan** (front-right port), **Tesla Model 3** (rear-left port routing), **MINI Cooper Electric** (rear-right port routing), and a standard **Guest EV**—with live animated charging cables colored green for solar surplus, cyan for grid/off-peak charging, and amber while waiting for a cheap slot.
+- **4-Tab Layout (`Live | Fleet | Learning | Settings`):** Aligns with the Energy and Thermal cards—**Live** shows the 3D bay(s), bay summary cards, and 24-hour schedule; **Fleet** manages vehicle profiles, Ready-By targets, and Guest plans; **Learning** hosts the interactive 3D/2D `5×5` charging efficiency map and calibration controls; and **Settings** holds per-charger Mode & Override grids, Dual-Wallbox Priority, automation toggles, limits, commissioning, and adapter logs.
+- **Single & Twin-Bay 3D Isometric EV Scenes (`Visual | Classic` + `Auto / Boxed / On-HW`):** Supports both single-charger installs and **Dual EV Wallboxes** (with a custom outdoor twin-bay driveway scene, calibrated per-model cutouts for **Porsche Taycan**, **Tesla Model 3**, **MINI Cooper Electric**, and **Standard EV**, live LED rings, and animated port-matched charging cables). Configure vehicles under **Configure → EVs** and chargers under **Configure → Wallboxes**.
+- **Dual EV Coordination & `Separate Supply` Support:** Supports **`AC-Out / Inverter Output`**, **`AC-In / Grid Side`**, **`Grid Direct`**, and **`Separate Supply`** (independent meter and fuse—no cross-bay throttling or behind-the-meter solar sharing). On shared-supply twin installs, **PhaseAssist** balances amps per phase across both bays and **`1P → 3P` solar cascading** starts low-sun surplus on a 1-phase charger (`~1.38 kW`) before cascading overflow to 3-phase according to **`Dual EV Priority Mode`** (`Deadline First`, `Wallbox 01 First`, `Wallbox 02 First`, or `Balanced Split`).
 
 - **Modes:** **Auto** (follows supplier smart slots, Free Energy / Power Up sessions, or off-peak windows), **Solar Excess** (modulates current from solar surplus once house battery exceeds your buffer SoC), **Boost Now**, and **Hold / Stop**.
 - **Safety & Coordination Guards:**
   - Automatically freezes house battery grid export while an EV is actively charging (`≥ 0.5 kW`), while still allowing **Gentle Off-Peak Charging** on the home battery alongside active 3-phase EVs (ratcheting `ESS Min SoC` safely below live SoC and re-syncing within 15 seconds on `≥ 1.5 kW` EV power steps).
   - Enforces the shared **Free Energy Import Cap** (managed from the single slider in **GridIQ → Controls → Hardware & Limits**) during capped Weekend Happy Hours and displays a live **`Shared Free Energy Cap Reached`** banner when paused, while staying uncapped during Octopus Power Up sessions.
   - Immediately invokes the EV controller whenever the charger switch flips ON or EV power rises above `0.5 kW`, cutting off unauthorized hardware auto-starts outside approved windows.
-  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling. The legacy `ev_phase_limit_kw` slider/entity was retired in `v0.8.0-beta.36` so **PhaseAssist** is the single per-phase overload controller. On **`custom:gridiq-ev-card`**, the **Fleet & Controls** tab tucks **Charging Limits & Settings** (with a compact PhaseAssist ceiling status pill), **Actions & Commissioning Scorecard** (auto-expanding during live tests), and **Adapter Health & 24h Log** into clean collapsible accordions while keeping the live **PhaseAssist EV Throttling Active** alert banner on the Live tab.
+  - Coordinates EV current dynamically through **PhaseAssist** (Tier 2), throttling or pausing charging if any electrical phase approaches your Main Fuse or optional Inline Pass-Through soft ceiling. The legacy `ev_phase_limit_kw` slider/entity was retired in `v0.8.0-beta.36` so **PhaseAssist** is the single per-phase overload controller. On **`custom:gridiq-ev-card`**, the **Settings** tab tucks **Charging Limits & Settings** (with a compact PhaseAssist ceiling status pill), **Actions & Commissioning Scorecard** (auto-expanding during live tests), and **Adapter Health & 24h Log** into clean collapsible accordions while keeping the live **PhaseAssist EV Throttling Active** alert banner on the Live tab.
 
 ![GridIQ EV Card Live](images/ev-card-live.png)
 

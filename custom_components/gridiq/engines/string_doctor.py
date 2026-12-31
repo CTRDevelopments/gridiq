@@ -505,6 +505,8 @@ def _build_string_doctor_dict(
     *,
     now_ts: float,
     overall_guard: str | None,
+    sky_unit: str = "W/p",
+    panel_wp: int = 0,
 ) -> dict[str, Any]:
     learned_days = len(list(rec.get("learned_days") or []))
     sky_cells = rec.get("sky_cells") if isinstance(rec.get("sky_cells"), dict) else {}
@@ -557,6 +559,57 @@ def _build_string_doctor_dict(
         else:
             detail = f"Operating normally ({learned_days}d learned, {obs_cells}/{TOTAL_SKY_CELLS} sky cells)."
 
+    # Build 4 (elev) x 12 (az) per-string sky profile grid for the String Doctor 3D Sky Map switcher
+    n_el = len(STRING_EL_EDGES) - 1
+    n_az = len(STRING_AZ_EDGES) - 1
+    raw_vals: list[float] = []
+    for key_c, c_obj in sky_cells.items():
+        if isinstance(c_obj, dict) and c_obj.get("baseline_w") is not None:
+            raw_vals.append(float(c_obj["baseline_w"]))
+    observed_peak = max(raw_vals) if raw_vals else 0.0
+    ref_peak = float(panel_wp) if (sky_unit == "W/p" and panel_wp > 0) else observed_peak
+    if ref_peak <= 0.0:
+        ref_peak = observed_peak
+    if observed_peak > ref_peak:
+        ref_peak = observed_peak
+
+    norm_grid: list[list[float | None]] = []
+    raw_grid: list[list[float | None]] = []
+    obs_grid: list[list[bool]] = []
+    for e_i in range(n_el):
+        n_row: list[float | None] = []
+        r_row: list[float | None] = []
+        o_row: list[bool] = []
+        for a_i in range(n_az):
+            c_obj = sky_cells.get(f"{a_i}:{e_i}")
+            if isinstance(c_obj, dict) and c_obj.get("baseline_w") is not None:
+                bv = float(c_obj["baseline_w"])
+                r_row.append(round(bv, 1 if sky_unit != "kW" else 2))
+                n_row.append(round(max(0.0, min(1.0, bv / ref_peak)), 3) if ref_peak > 0.0 else 0.0)
+                o_row.append(True)
+            else:
+                r_row.append(None)
+                n_row.append(None)
+                o_row.append(False)
+        norm_grid.append(n_row)
+        raw_grid.append(r_row)
+        obs_grid.append(o_row)
+
+    sky_map = {
+        "grid": norm_grid,
+        "raw_grid": raw_grid,
+        "observed": obs_grid,
+        "unit": sky_unit,
+        "peak_val": round(ref_peak, 1 if sky_unit != "kW" else 2),
+        "observed_peak": round(observed_peak, 1 if sky_unit != "kW" else 2),
+        "observed_cells": obs_cells,
+        "total_cells": TOTAL_SKY_CELLS,
+        "az_labels": STRING_AZ_LABELS,
+        "el_labels": STRING_EL_LABELS,
+        "az_mids": [70, 90, 110, 130, 150, 170, 190, 210, 230, 250, 270, 290],
+        "el_mids": [19, 33, 47, 61],
+    }
+
     return {
         "status": status,
         "badge": badge,
@@ -570,6 +623,7 @@ def _build_string_doctor_dict(
         "total_cells": TOTAL_SKY_CELLS,
         "az_bins_learned": az_bins_learned,
         "az_ratio_profile": az_profile,
+        "sky_map": sky_map,
         "fault_active": fault_active,
         "fault_duration_min": dur_min,
         "guard_reason": guard,
@@ -610,7 +664,15 @@ def get_pv_string_doctor_snapshot(
         pe = str(r.get("power_entity") or "")
         nm = str(r.get("name") or "String")
         rec = _peek_string_record(store, pe, nm)
-        d = _build_string_doctor_dict(rec, now_ts=ts, overall_guard=rec.get("last_guard_reason"))
+        _sky_u = "W/p" if int(r.get("panels") or 0) > 0 else "kW"
+        _wp = int(r.get("panel_wp") or 0)
+        d = _build_string_doctor_dict(
+            rec,
+            now_ts=ts,
+            overall_guard=rec.get("last_guard_reason"),
+            sky_unit=_sky_u,
+            panel_wp=_wp,
+        )
         per_string[pe] = d
         if d["status"] == "fault":
             fault += 1

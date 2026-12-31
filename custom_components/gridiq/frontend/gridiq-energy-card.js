@@ -150,6 +150,9 @@ export function registerEnergyCard(shared) {
       this._solarDampFetching = false;
       this._skySurfYaw = -0.62;
       this._skySurfPitch = 0.50;
+      this._pvsDocSelected = 'summary';
+      this._pvsSkyYaw = -0.62;
+      this._pvsSkyPitch = 0.50;
 
       // Rates Accordions, 48h What-If Simulator & Daily Strategy Auto-Optimizer state
       this._ratesSections = { curve: false, ledger: false, whatif: false, schedule: false };
@@ -7408,6 +7411,121 @@ export function registerEnergyCard(shared) {
       `;
     }
 
+    _buildPerStringSky3DSvg(strRow, innerOnly = false) {
+      const doc = (strRow && strRow.doctor) || {};
+      const sky = (doc && doc.sky_map) || {};
+      const grid = sky.grid || [];
+      const rawGrid = sky.raw_grid || [];
+      const obsGrid = sky.observed || [];
+      const azLabels = sky.az_labels || [];
+      const elLabels = sky.el_labels || [];
+      const unitLbl = String(sky.unit || 'W/p');
+      const peakVal = Number(sky.peak_val || 0);
+
+      if (!Array.isArray(grid) || !grid.length || !Array.isArray(grid[0])) {
+        return '<div class="ac-log-empty">Per-string 3D sky profile waiting for daytime readings (≥12° sun elevation).</div>';
+      }
+
+      const nE = grid.length;
+      const nA = grid[0].length;
+      const W = 480, H = 232, cx = W * 0.50, cy = H * 0.58, scale = 138;
+      const yaw = Number.isFinite(this._pvsSkyYaw) ? this._pvsSkyYaw : -0.62;
+      const pitch = Number.isFinite(this._pvsSkyPitch) ? this._pvsSkyPitch : 0.50;
+      const cosY = Math.cos(yaw), sinY = Math.sin(yaw);
+      const cosP = Math.cos(pitch), sinP = Math.sin(pitch);
+
+      const project = (nx, ny, nz) => {
+        const x1 = nx * cosY - ny * sinY;
+        const y1 = nx * sinY + ny * cosY;
+        const z1 = nz - 0.28;
+        const y2 = y1 * cosP - z1 * sinP;
+        const z2 = y1 * sinP + z1 * cosP;
+        return { px: cx + x1 * scale, py: cy - z2 * scale, depth: y2 };
+      };
+
+      const floorCorners = [
+        project(-0.5, -0.5, 0),
+        project(0.5, -0.5, 0),
+        project(0.5, 0.5, 0),
+        project(-0.5, 0.5, 0),
+      ];
+      const floorPoly = floorCorners.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+      const zTop = project(-0.5, -0.5, 0.70);
+      const zBot = floorCorners[0];
+      const azLblPt = project(0.0, -0.65, 0);
+      const elLblPt = project(-0.67, 0.0, 0);
+      const trLblPt = project(-0.56, -0.56, 0.75);
+
+      const cellVal = (e, a) => {
+        const v = grid[e] && grid[e][a];
+        return v == null ? null : Math.max(0, Math.min(1, Number(v)));
+      };
+
+      const quads = [];
+      for (let e = 0; e < nE - 1; e++) {
+        for (let a = 0; a < nA - 1; a++) {
+          const vals = [cellVal(e, a), cellVal(e, a + 1), cellVal(e + 1, a + 1), cellVal(e + 1, a)];
+          const validVals = vals.filter((v) => v !== null);
+          const avgT = validVals.length ? (validVals.reduce((s, x) => s + x, 0) / validVals.length) : 0.0;
+          const zVals = vals.map((v) => (v === null ? 0.03 : Math.max(0.03, v * 0.70)));
+          const pts = [
+            [a / (nA - 1) - 0.5, e / (nE - 1) - 0.5, zVals[0]],
+            [(a + 1) / (nA - 1) - 0.5, e / (nE - 1) - 0.5, zVals[1]],
+            [(a + 1) / (nA - 1) - 0.5, (e + 1) / (nE - 1) - 0.5, zVals[2]],
+            [a / (nA - 1) - 0.5, (e + 1) / (nE - 1) - 0.5, zVals[3]],
+          ];
+          const proj = pts.map(([x, y, z]) => project(x, y, z));
+          const avgDepth = (proj[0].depth + proj[1].depth + proj[2].depth + proj[3].depth) * 0.25;
+          const isObs = Boolean(
+            (obsGrid[e] && obsGrid[e][a]) ||
+            (obsGrid[e] && obsGrid[e][a + 1]) ||
+            (obsGrid[e + 1] && obsGrid[e + 1][a + 1]) ||
+            (obsGrid[e + 1] && obsGrid[e + 1][a])
+          );
+          const rawC = rawGrid[e] && rawGrid[e][a];
+          const titleVal = rawC != null ? `${rawC} ${unitLbl} (${Math.round(avgT * 100)}%)` : 'Awaiting clear sun';
+          quads.push({
+            proj, avgDepth, avgT, isObs,
+            label: `${strRow.name} · Az ${azLabels[a] || ''} · El ${elLabels[e] || ''}: ${titleVal}`,
+          });
+        }
+      }
+      quads.sort((a, b) => b.avgDepth - a.avgDepth);
+
+      const quadsSvg = quads.map((q) => {
+        const poly = q.proj.map((p) => `${p.px.toFixed(1)},${p.py.toFixed(1)}`).join(' ');
+        const fill = q.isObs ? this._skyColorForTrans(q.avgT) : 'rgba(148,163,184,0.16)';
+        const stroke = q.isObs ? 'rgba(255,255,255,0.80)' : 'rgba(255,255,255,0.18)';
+        const dash = q.isObs ? '' : ' stroke-dasharray="2.5 2"';
+        return `<polygon points="${poly}" fill="${fill}" fill-opacity="${q.isObs ? '0.92' : '0.45'}" stroke="${stroke}" stroke-width="${q.isObs ? '1.1' : '0.65'}"${dash}><title>${this._escHtml(q.label)}</title></polygon>`;
+      }).join('');
+
+      const peakLbl = peakVal > 0 ? `Peak ${peakVal} ${unitLbl}` : '100% Ref';
+      const svgInner = `
+            <polygon points="${floorPoly}" fill="rgba(255,255,255,0.025)" stroke="rgba(255,255,255,0.16)" stroke-width="1" />
+            <line x1="${zBot.px.toFixed(1)}" y1="${zBot.py.toFixed(1)}" x2="${zTop.px.toFixed(1)}" y2="${zTop.py.toFixed(1)}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="2 2" />
+            ${quadsSvg}
+            <text x="${trLblPt.px.toFixed(1)}" y="${trLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">${this._escHtml(peakLbl)}</text>
+            <text x="${azLblPt.px.toFixed(1)}" y="${azLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Sun Azimuth (60° E → 180° S → 300° W)</text>
+            <text x="${elLblPt.px.toFixed(1)}" y="${elLblPt.py.toFixed(1)}" fill="rgba(255,255,255,0.65)" font-size="9.5" text-anchor="middle">Elevation (12° → 68°)</text>
+      `;
+      if (innerOnly) return svgInner;
+
+      const obsCells = Number(sky.observed_cells || 0);
+      const totCells = Number(sky.total_cells || 48);
+      return `
+        <div class="surf-wrap" data-pvs-sky-drag="${this._escHtml(strRow.powerEntity || strRow.id)}">
+          <svg viewBox="0 0 ${W} ${H}" class="surf-svg pvs-sky-svg" aria-label="Per-String 3D Sky Profile">
+            ${svgInner}
+          </svg>
+          <div class="surf-caption">
+            <span>Drag to orbit · ${obsCells}/${totCells} sky cells observed (${this._escHtml(strRow.name)})</span>
+            <span>${obsCells > 0 ? `Observed Peak: <strong>${Number(sky.observed_peak || 0)} ${this._escHtml(unitLbl)}</strong>` : 'Collecting clear sun (≥12° elevation)'}</span>
+          </div>
+        </div>
+      `;
+    }
+
     _buildSolarSky3DSvg(snap, innerOnly = false) {
       const sky = (snap && snap.sky_map) || {};
       const grid = sky.grid || [];
@@ -12511,9 +12629,48 @@ export function registerEnergyCard(shared) {
             </div>
           `;
         }).join('');
+        const selId = this._pvsDocSelected || 'summary';
+        const selRow = selId !== 'summary'
+          ? (pvDocInfo.strings.find((sr) => String(sr.id) === String(selId) || String(sr.powerEntity) === String(selId)) || null)
+          : null;
+        const activeSel = selRow ? String(selRow.id) : 'summary';
+        const switcherHtml = `
+          <div class="pvs-pills" style="margin-bottom:8px;">
+            <button type="button" class="pvs-pill ${activeSel === 'summary' ? 'active' : ''}" data-pvs-doc-sel="summary">All Strings</button>
+            ${pvDocInfo.strings.map((sr) => {
+              const sDoc = sr.doctor || {};
+              const fltMark = sDoc.status === 'fault' ? '⚠ ' : '';
+              return `<button type="button" class="pvs-pill ${activeSel === String(sr.id) ? 'active' : ''}" data-pvs-doc-sel="${this._escHtml(sr.id)}">${fltMark}${this._escHtml(sr.name)}</button>`;
+            }).join('')}
+            ${selRow ? '<button type="button" class="pvs-pill" data-pvs-sky-reset title="Reset 3D camera">↺</button>' : ''}
+          </div>
+        `;
+        let sdInnerHtml = cardsHtml;
+        if (selRow) {
+          const sDoc = selRow.doctor || { status: 'learning', badge: 'Learning (0/3d)', learned_days: 0, observed_cells: 0, total_cells: 48, az_ratio_profile: [], detail: 'Collecting baselines.' };
+          const azProf = Array.isArray(sDoc.az_ratio_profile) ? sDoc.az_ratio_profile : [];
+          const azMax = Math.max(1.2, ...azProf.map((v) => (v == null ? 0 : Number(v))));
+          const azBars = (azProf.length ? azProf : new Array(12).fill(null)).map((v, i) => {
+            if (v == null) return `<span class="pvs-az-bar empty" title="Azimuth bin ${i + 1}: awaiting data"></span>`;
+            const hPct = Math.max(12, Math.min(100, (Number(v) / azMax) * 100));
+            return `<span class="pvs-az-bar" style="height:${hPct.toFixed(0)}%" title="Ratio vs siblings: ${Number(v).toFixed(2)}×"></span>`;
+          }).join('');
+          sdInnerHtml = `
+            <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);margin-bottom:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                <div><strong style="font-size:12.5px;">${this._escHtml(selRow.name)}</strong><span class="pvs-doc-pill ${this._escHtml(sDoc.status || 'learning')}">${this._escHtml(sDoc.badge || '')}</span></div>
+                <span class="pvs-meta">${Number(sDoc.learned_days || 0)}d learned · ${Number(sDoc.observed_cells || 0)}/${Number(sDoc.total_cells || 48)} sky cells</span>
+              </div>
+              ${this._buildPerStringSky3DSvg(selRow)}
+              <div class="pvs-meta" style="margin-top:6px;">${this._escHtml(sDoc.detail || '')}</div>
+              ${pvDocInfo.count >= 2 ? `<div class="pvs-az-strip" aria-label="Azimuth sibling ratio profile">${azBars}</div><div style="display:flex;justify-content:space-between;font-size:9px;color:rgba(255,255,255,0.42);margin-top:2px;"><span>60° E</span><span>180° S (Sibling Ratio)</span><span>300° W</span></div>` : ''}
+            </div>
+          `;
+        }
         const sdBody = `
           ${guardBanner}
-          ${cardsHtml}
+          ${switcherHtml}
+          ${sdInnerHtml}
           <div style="display:flex;justify-content:flex-end;margin-top:4px;">
             <button type="button" class="pvs-pill" data-pvs-doc-reset>Reset String Learning</button>
           </div>
@@ -13099,6 +13256,52 @@ export function registerEnergyCard(shared) {
         this._lastLiveFastSig = '';
         this._render();
       }));
+      bodyEl.querySelectorAll('[data-pvs-doc-sel]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._pvsDocSelected = btn.dataset.pvsDocSel || 'summary';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pvs-sky-reset]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._pvsSkyYaw = -0.62;
+        this._pvsSkyPitch = 0.50;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pvs-sky-drag]').forEach((el) => {
+        let dragging = false, lastX = 0, lastY = 0, rafPending = false;
+        const targetKey = el.dataset.pvsSkyDrag || '';
+        const redrawPvsSky = () => {
+          rafPending = false;
+          const svgEl = el.querySelector('.pvs-sky-svg');
+          if (!svgEl) return;
+          const pvNow = this._getPvStringsLive();
+          const rowNow = pvNow.strings.find((sr) => String(sr.powerEntity) === targetKey || String(sr.id) === targetKey);
+          if (!rowNow) return;
+          svgEl.innerHTML = this._buildPerStringSky3DSvg(rowNow, true);
+        };
+        el.addEventListener('pointerdown', (e) => {
+          dragging = true; this._isPointerDown = true; lastX = e.clientX; lastY = e.clientY;
+          e.preventDefault();
+          if (el.setPointerCapture) { try { el.setPointerCapture(e.pointerId); } catch (_) {} }
+        });
+        el.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const dx = e.clientX - lastX; const dy = e.clientY - lastY;
+          lastX = e.clientX; lastY = e.clientY;
+          this._pvsSkyYaw = (Number.isFinite(this._pvsSkyYaw) ? this._pvsSkyYaw : -0.62) + dx * 0.012;
+          this._pvsSkyPitch = Math.max(0.15, Math.min(1.25, (Number.isFinite(this._pvsSkyPitch) ? this._pvsSkyPitch : 0.50) + dy * 0.01));
+          if (!rafPending) { rafPending = true; requestAnimationFrame(redrawPvsSky); }
+        });
+        const stopPvsDrag = (e) => {
+          if (!dragging) return;
+          dragging = false; this._isPointerDown = false;
+          if (el.releasePointerCapture && e && e.pointerId != null) { try { el.releasePointerCapture(e.pointerId); } catch (_) {} }
+        };
+        el.addEventListener('pointerup', stopPvsDrag);
+        el.addEventListener('pointercancel', stopPvsDrag);
+      });
       bodyEl.querySelectorAll('[data-pvs-doc-reset]').forEach((btn) => btn.addEventListener('click', async (e) => {
         e.stopPropagation();
         if (!this._hass) return;

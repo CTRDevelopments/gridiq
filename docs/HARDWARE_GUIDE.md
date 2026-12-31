@@ -125,6 +125,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
   * **No `100%` Discharge Cutoff Forced-Import Bug:** On SigenStor firmware, setting `discharge_cut_off_state_of_charge = 100%` triggers full-rate forced grid charging. For `HOLD_BATTERY`, GridIQ switches to `Maximum Self Consumption` and sets `ess_max_discharging_limit = 0 kW` instead (never writing `> 95%` discharge cutoff) and automatically restores rated discharge power on `SELF_USE`.
   * **Daylight PV-First vs. Night Grid/ESS-First:** Picks `Command Charging/Discharging (PV First)` during daylight and `Grid First` / `ESS First` at night.
   * **`0xFFFFFFFF` Placeholder Filtering:** Ignores Sigenergy's `4,294,967.295 kW` placeholder 'not set' value cleanly on read and restore.
+  * **Grid Outage Auto-Detection:** GridIQ automatically detects `sensor.sigen_plant_grid_connection_status` (`sigen` platform) and recognizes `"On Grid"`, `"Off Grid"`, `"Off Grid (Auto)"`, and `"Off Grid (Manual)"` states for Grid Outage Protection and the 90-day backup log.
 
 ---
 
@@ -202,6 +203,8 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 ### 3.2 Victron EV Charging Station (`victron_gx` / `victron_mqtt`)
 * **Disable Hardware AutoStart:** In VictronConnect or the EVCS web portal (**Charging settings**), set **EV Charger autostart** to **Disabled** so the wallbox waits for GridIQ's start command instead of immediately charging on plug-in.
 * **Touchscreen Lock (Modbus Reg 5050):** Optionally map your Modbus Hub + EVCS Slave ID to lock or unlock the physical touchscreen directly from `custom:gridiq-ev-card`.
+* **Venus OS `v3.86+` Note:** Newer Venus OS releases default the **Modbus-TCP server** to read-only on fresh installs (existing systems keep their previous setting). The built-in Home Assistant **Victron GX** integration uses **MQTT** rather than Modbus TCP; only enable Modbus-TCP write access if your setup specifically requires it (such as direct Modbus Reg 5050 control).
+* **Dual Wallboxes & Split-Wiring Support (`Configure → Wallboxes`):** GridIQ groups multiple Victron EVCS units on one Cerbo GX by Home Assistant `device_id` (ordering a 3-phase unit into **Wallbox 01** and a 1-phase unit into **Wallbox 02**). Each bay has its own **Electrical Wiring Position** (**`AC-Out / Inverter Output`**, **`AC-In / Grid Side`**, **`Grid Direct`**, or **`Separate Supply`** for an independent meter and main fuse with no shared fuse throttling or behind-the-meter solar sharing). Mixed-brand twin setups can be paired manually under **Configure → Wallboxes**.
 
 ### 3.3 Universal OCPP EV Chargers (`ocpp` — `lbbrhzn/ocpp`, Local Only)
 * **Setup:** Install **Open Charge Point Protocol (OCPP)** from **Settings → Marketplace** (or HACS: `lbbrhzn/ocpp`), configure the Central System (default `ws://<HA-IP>:9000/`), and point your wallbox's OCPP backend URL to Home Assistant. Note: most wallboxes accept only **one** OCPP server at a time, so switching to local HA OCPP disconnects the vendor's cloud management portal.

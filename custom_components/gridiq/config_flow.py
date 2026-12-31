@@ -2848,6 +2848,505 @@ def _ev_schema(
     return vol.Schema(schema)
 
 
+def _ev_vehicles_schema(
+    defaults: dict[str, Any],
+    *,
+    is_options: bool = False,
+    hass: HomeAssistant | None = None,
+) -> vol.Schema:
+    """EV Vehicles & Fleet Profiles ONLY (wallboxes configured separately in Wallboxes menu)."""
+    ev1_adapter_id = _resolve_slot_vehicle_adapter_id(defaults, 1, hass)
+    ev2_adapter_id = _resolve_slot_vehicle_adapter_id(defaults, 2, hass)
+    ev1_adapter = get_vehicle_adapter(ev1_adapter_id)
+    ev2_adapter = get_vehicle_adapter(ev2_adapter_id)
+
+    schema: dict[Any, Any] = {}
+    if is_options:
+        schema[
+            vol.Required(
+                CONF_ENABLE_EV, default=defaults.get(CONF_ENABLE_EV, False)
+            )
+        ] = selector.BooleanSelector()
+        schema[vol.Optional("rediscover_ev", default=False)] = (
+            selector.BooleanSelector()
+        )
+
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV1_ADAPTER,
+                default=ev1_adapter_id,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_vehicle_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV1_NAME,
+                description=_opt_suggested(defaults, CONF_EV1_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV1_CONTROL,
+                default=defaults.get(CONF_EV1_CONTROL, EV_CONTROL_SUPPLIER_SMART),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV1_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV1_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV1_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+        }
+    )
+    if ev1_adapter.capabilities.supports_wake:
+        schema[
+            vol.Optional(
+                CONF_EV1_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_WAKE_ENTITY),
+            )
+        ] = _entity_sel("button")
+    if ev1_adapter.capabilities.supports_force_refresh:
+        schema[
+            vol.Optional(
+                CONF_EV1_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV1_REFRESH_ENTITY),
+            )
+        ] = _entity_sel("button")
+    ev1_prof_id = str(
+        defaults.get(CONF_EV1_PROFILE)
+        or guess_ev_profile_id_from_name(defaults.get(CONF_EV1_NAME))
+        or EV_PROFILE_CUSTOM
+    )
+    ev1_cap_default = float(
+        defaults.get(CONF_EV1_CAPACITY_KWH) or get_ev_profile(ev1_prof_id).usable_kwh
+    )
+    schema[vol.Optional(CONF_EV1_PROFILE, default=ev1_prof_id)] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=get_ev_profile_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+    schema[vol.Optional(CONF_EV1_CAPACITY_KWH, default=ev1_cap_default)] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=10.0, max=250.0, step=0.5, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+    )
+    schema[
+        vol.Optional(
+            CONF_EV1_MAX_AMPS,
+            default=int(defaults.get(CONF_EV1_MAX_AMPS) or 16),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    if (
+        ev1_adapter_id == VEHICLE_ADAPTER_GENERIC
+        or defaults.get(CONF_EV1_PLUGGED_STATES)
+        or defaults.get(CONF_EV1_UNPLUGGED_STATES)
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV1_PLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV1_PLUGGED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV1_UNPLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV1_UNPLUGGED_STATES),
+                ): selector.TextSelector(),
+            }
+        )
+
+    schema.update(
+        {
+            vol.Required(
+                CONF_EV2_ADAPTER,
+                default=ev2_adapter_id,
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_vehicle_select_options(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV2_NAME,
+                description=_opt_suggested(defaults, CONF_EV2_NAME),
+            ): selector.TextSelector(),
+            vol.Optional(
+                CONF_EV2_CONTROL,
+                default=defaults.get(CONF_EV2_CONTROL, EV_CONTROL_GRIDIQ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_CONTROL_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Optional(
+                CONF_EV2_PLUGGED_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_PLUGGED_ENTITY),
+            ): _entity_sel(["binary_sensor", "sensor"]),
+            vol.Optional(
+                CONF_EV2_SOC_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_SOC_ENTITY),
+            ): _entity_sel("sensor"),
+            vol.Optional(
+                CONF_EV2_TRACKER_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_TRACKER_ENTITY),
+            ): _entity_sel("device_tracker"),
+        }
+    )
+    if ev2_adapter.capabilities.supports_wake:
+        schema[
+            vol.Optional(
+                CONF_EV2_WAKE_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_WAKE_ENTITY),
+            )
+        ] = _entity_sel("button")
+    if ev2_adapter.capabilities.supports_force_refresh:
+        schema[
+            vol.Optional(
+                CONF_EV2_REFRESH_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV2_REFRESH_ENTITY),
+            )
+        ] = _entity_sel("button")
+    ev2_prof_id = str(
+        defaults.get(CONF_EV2_PROFILE)
+        or guess_ev_profile_id_from_name(defaults.get(CONF_EV2_NAME))
+        or EV_PROFILE_CUSTOM
+    )
+    ev2_cap_default = float(
+        defaults.get(CONF_EV2_CAPACITY_KWH) or get_ev_profile(ev2_prof_id).usable_kwh
+    )
+    schema[vol.Optional(CONF_EV2_PROFILE, default=ev2_prof_id)] = selector.SelectSelector(
+        selector.SelectSelectorConfig(options=get_ev_profile_select_options(), mode=selector.SelectSelectorMode.DROPDOWN)
+    )
+    schema[vol.Optional(CONF_EV2_CAPACITY_KWH, default=ev2_cap_default)] = selector.NumberSelector(
+        selector.NumberSelectorConfig(min=10.0, max=250.0, step=0.5, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+    )
+    schema[
+        vol.Optional(
+            CONF_EV2_MAX_AMPS,
+            default=int(defaults.get(CONF_EV2_MAX_AMPS) or 32),
+        )
+    ] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=6, max=32, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX
+        )
+    )
+    if (
+        ev2_adapter_id == VEHICLE_ADAPTER_GENERIC
+        or defaults.get(CONF_EV2_PLUGGED_STATES)
+        or defaults.get(CONF_EV2_UNPLUGGED_STATES)
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV2_PLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV2_PLUGGED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV2_UNPLUGGED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV2_UNPLUGGED_STATES),
+                ): selector.TextSelector(),
+            }
+        )
+
+    extra_list = defaults.get(CONF_EV_EXTRA_VEHICLES)
+    extra_count = len(extra_list) if isinstance(extra_list, list) else 0
+    schema[vol.Optional("add_another_ev", default=False)] = selector.BooleanSelector()
+    if is_options and extra_count > 0:
+        schema[vol.Optional("clear_extra_evs", default=False)] = selector.BooleanSelector()
+
+    return vol.Schema(schema)
+
+
+def _wallboxes_schema(
+    defaults: dict[str, Any],
+    *,
+    hass: HomeAssistant | None = None,
+) -> vol.Schema:
+    """Unified Wallbox 01 + optional Wallbox 02 hardware & wiring schema (no vehicle fields)."""
+    charger_adapter = resolve_charger_adapter(defaults)
+    ev_backend = str(defaults.get(CONF_EV_CHARGER_BACKEND) or charger_adapter.adapter_id)
+    charger_adapter = get_charger_adapter(ev_backend)
+    charger_caps = charger_adapter.capabilities
+
+    ev_phase = str(defaults.get(CONF_EV_PHASE_MODE, defaults.get(CONF_PHASE_MODE, PHASE_THREE)))
+    is_three_ev = ev_phase == PHASE_THREE
+    ev1_wiring = str(defaults.get(CONF_EV_WIRING_POSITION) or EV_WIRING_AC_OUT)
+
+    b2_enabled = bool(defaults.get(CONF_ENABLE_SECOND_EV_CHARGER, False))
+    b2_backend = str(defaults.get(CONF_EV_CHARGER2_BACKEND) or ev_backend or EV_BACKEND_VICTRON_GX)
+    b2_phase = str(defaults.get(CONF_EV_CHARGER2_PHASE_MODE) or PHASE_SINGLE)
+    b2_wiring = str(defaults.get(CONF_EV_CHARGER2_WIRING_POSITION) or EV_WIRING_AC_OUT)
+
+    schema: dict[Any, Any] = {
+        vol.Optional("rediscover_ev_charger1", default=False): selector.BooleanSelector(),
+        vol.Optional(
+            CONF_EV_CHARGER1_NAME,
+            default=str(defaults.get(CONF_EV_CHARGER1_NAME) or "Wallbox 01"),
+        ): selector.TextSelector(),
+        vol.Required(
+            CONF_EV_CHARGER_BACKEND, default=ev_backend
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=get_charger_select_options(),
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Required(
+            CONF_EV_WIRING_POSITION,
+            default=ev1_wiring,
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=_EV_WIRING_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+        vol.Required(
+            CONF_EV_PHASE_MODE, default=ev_phase
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=_EV_PHASE_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        ),
+    }
+    if not is_three_ev:
+        schema[
+            vol.Optional(
+                CONF_EV_PHASE_LINE,
+                default=str(defaults.get(CONF_EV_PHASE_LINE) or "L1"),
+            )
+        ] = selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=_EV_PHASE_LINE_OPTIONS,
+                mode=selector.SelectSelectorMode.DROPDOWN,
+            )
+        )
+    if ev1_wiring == EV_WIRING_SEPARATE_SUPPLY or int(defaults.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0) > 0:
+        schema[
+            vol.Optional(
+                CONF_EV_SEPARATE_FUSE_AMPS,
+                default=int(defaults.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0),
+            )
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
+        )
+
+    schema.update(
+        {
+            vol.Optional(
+                CONF_EV_POWER,
+                description=_opt_suggested(defaults, CONF_EV_POWER),
+            ): _entity_sel("sensor", "power"),
+            vol.Optional(
+                CONF_EV_STATUS_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_STATUS_ENTITY),
+            ): _entity_sel(["sensor", "binary_sensor"]),
+            vol.Optional(
+                CONF_EV_SESSION_ENERGY_ENTITY,
+                description=_opt_suggested(defaults, CONF_EV_SESSION_ENERGY_ENTITY),
+            ): _entity_sel("sensor", "energy"),
+        }
+    )
+    if is_three_ev:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_POWER_L1,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L1),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L2,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L2),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_POWER_L3,
+                    description=_opt_suggested(defaults, CONF_EV_POWER_L3),
+                ): _entity_sel("sensor", "power"),
+            }
+        )
+    if ev_backend != EV_BACKEND_ADVISORY:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGE_SWITCH_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGE_SWITCH_ENTITY),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_EV_CURRENT_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CURRENT_LIMIT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_EV_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_MODE_ENTITY),
+                ): _entity_sel("select"),
+            }
+        )
+        if ev_backend == EV_BACKEND_HYPERVOLT:
+            schema[
+                vol.Optional(
+                    CONF_EV_ACTIVATION_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_ACTIVATION_MODE_ENTITY),
+                )
+            ] = _entity_sel("select")
+    if charger_caps.supports_display_lock:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_MODBUS_HUB,
+                    description=_opt_suggested(defaults, CONF_EV_MODBUS_HUB)
+                    or {"suggested_value": DEFAULT_EV_MODBUS_HUB},
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_MODBUS_SLAVE_ID,
+                    default=int(defaults.get(CONF_EV_MODBUS_SLAVE_ID) or DEFAULT_EV_MODBUS_SLAVE),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=1, max=255, step=1, mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Optional(
+                    CONF_EV_DISPLAY_CONTROL_SENSOR,
+                    description=_opt_suggested(defaults, CONF_EV_DISPLAY_CONTROL_SENSOR),
+                ): _entity_sel(["sensor", "binary_sensor"]),
+            }
+        )
+    if ev_backend not in (
+        EV_BACKEND_VICTRON_GX,
+        EV_BACKEND_OHME,
+        EV_BACKEND_OCPP,
+        EV_BACKEND_MYENERGI_ZAPPI,
+        EV_BACKEND_HYPERVOLT,
+        EV_BACKEND_ANKER_SOLIX_V1,
+        EV_BACKEND_TESLA_WALL_CONNECTOR,
+    ):
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGER_CONNECTED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER_CONNECTED_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_CHARGER_CHARGING_STATES,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER_CHARGING_STATES),
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_EV_CHARGER_DISCONNECTED_STATES,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER_DISCONNECTED_STATES),
+                ): selector.TextSelector(),
+            }
+        )
+    schema[
+        vol.Optional(
+            CONF_SMART_CHARGE_SWITCH,
+            description=_opt_suggested(defaults, CONF_SMART_CHARGE_SWITCH),
+        )
+    ] = _entity_sel("switch")
+
+    schema[
+        vol.Optional(
+            CONF_ENABLE_SECOND_EV_CHARGER,
+            default=b2_enabled,
+        )
+    ] = selector.BooleanSelector()
+    if b2_enabled:
+        schema.update(
+            {
+                vol.Optional("rediscover_ev_charger2", default=False): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_EV_CHARGER2_NAME,
+                    default=str(defaults.get(CONF_EV_CHARGER2_NAME) or "Wallbox 02"),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_EV_CHARGER2_BACKEND,
+                    default=b2_backend,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=get_charger_select_options(),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_EV_CHARGER2_WIRING_POSITION,
+                    default=b2_wiring,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_EV_WIRING_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_EV_CHARGER2_PHASE_MODE,
+                    default=b2_phase,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=_EV_PHASE_OPTIONS,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+        if b2_phase == PHASE_SINGLE:
+            schema[
+                vol.Optional(
+                    CONF_EV_CHARGER2_PHASE_LINE,
+                    default=str(defaults.get(CONF_EV_CHARGER2_PHASE_LINE) or "L1"),
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_EV_PHASE_LINE_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+        if b2_wiring == EV_WIRING_SEPARATE_SUPPLY or int(defaults.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0) > 0:
+            schema[
+                vol.Optional(
+                    CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS,
+                    default=int(defaults.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0),
+                )
+            ] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
+            )
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_EV_CHARGER2_POWER,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_POWER),
+                ): _entity_sel("sensor", "power"),
+                vol.Optional(
+                    CONF_EV_CHARGER2_STATUS_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_STATUS_ENTITY),
+                ): _entity_sel(["sensor", "binary_sensor"]),
+                vol.Optional(
+                    CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY),
+                ): _entity_sel("sensor", "energy"),
+                vol.Optional(
+                    CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_EV_CHARGER2_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_EV_CHARGER2_MODE_ENTITY),
+                ): _entity_sel("select"),
+            }
+        )
+
+    return vol.Schema(schema)
+
+
 def _ev_extra_schema(slot_num: int, hass: HomeAssistant | None = None) -> vol.Schema:
     """Schema for adding an extra EV profile (EV3, EV4, ...)."""
     return vol.Schema(
@@ -3791,7 +4290,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             menu_options.append("pv_strings")
         menu_options.extend(["thermal", "ev"])
         if bool(self._current_config().get(CONF_ENABLE_EV, False)):
-            menu_options.append("ev_charger2")
+            menu_options.append("wallboxes")
         menu_options.extend(["smart_loads", "health_alerts", "ai_assist"])
         if self._updated:
             menu_options.append("save_and_close")
@@ -4335,18 +4834,9 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_ev(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """EV Charging, Charger Discovery, and Vehicle Make Profiles."""
+        """EVs (Vehicles & Fleet Profiles ONLY — Wallboxes configured in separate Wallboxes menu)."""
         current = self._current_config()
         if user_input is not None:
-            prev_charger_adapter = resolve_charger_adapter(current)
-            prev_backend = str(
-                current.get(CONF_EV_CHARGER_BACKEND) or prev_charger_adapter.adapter_id
-            )
-            new_backend = str(user_input.get(CONF_EV_CHARGER_BACKEND, prev_backend))
-            prev_phase = str(
-                current.get(CONF_EV_PHASE_MODE, current.get(CONF_PHASE_MODE, PHASE_THREE))
-            )
-            new_phase = str(user_input.get(CONF_EV_PHASE_MODE, prev_phase))
             prev_ev1_make = _resolve_slot_vehicle_adapter_id(current, 1, self.hass)
             new_ev1_make = str(user_input.get(CONF_EV1_ADAPTER, prev_ev1_make))
             prev_ev2_make = _resolve_slot_vehicle_adapter_id(current, 2, self.hass)
@@ -4356,10 +4846,6 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             clear_extra_evs = bool(user_input.get("clear_extra_evs", False))
 
             visible_optional: list[str] = [
-                CONF_EV_POWER,
-                CONF_EV_STATUS_ENTITY,
-                CONF_EV_SESSION_ENERGY_ENTITY,
-                CONF_SMART_CHARGE_SWITCH,
                 CONF_EV1_NAME,
                 CONF_EV1_PLUGGED_ENTITY,
                 CONF_EV1_SOC_ENTITY,
@@ -4377,40 +4863,12 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_EV2_PLUGGED_STATES,
                 CONF_EV2_UNPLUGGED_STATES,
             ]
-            if prev_phase == PHASE_THREE:
-                visible_optional.extend(
-                    (CONF_EV_POWER_L1, CONF_EV_POWER_L2, CONF_EV_POWER_L3)
-                )
-            if prev_backend != EV_BACKEND_ADVISORY:
-                visible_optional.extend(
-                    (
-                        CONF_EV_CHARGE_SWITCH_ENTITY,
-                        CONF_EV_CURRENT_LIMIT_ENTITY,
-                        CONF_EV_MODE_ENTITY,
-                    )
-                )
-            if prev_charger_adapter.capabilities.supports_display_lock:
-                visible_optional.extend(
-                    (CONF_EV_MODBUS_HUB, CONF_EV_DISPLAY_CONTROL_SENSOR)
-                )
-            if prev_backend == EV_BACKEND_HYPERVOLT:
-                visible_optional.append(CONF_EV_ACTIVATION_MODE_ENTITY)
-            if prev_backend not in (EV_BACKEND_VICTRON_GX, EV_BACKEND_OHME, EV_BACKEND_OCPP, EV_BACKEND_MYENERGI_ZAPPI, EV_BACKEND_HYPERVOLT, EV_BACKEND_ANKER_SOLIX_V1, EV_BACKEND_TESLA_WALL_CONNECTOR):
-                visible_optional.extend(
-                    (
-                        CONF_EV_CHARGER_CONNECTED_STATES,
-                        CONF_EV_CHARGER_CHARGING_STATES,
-                        CONF_EV_CHARGER_DISCONNECTED_STATES,
-                    )
-                )
-
             self._store_step(user_input, tuple(visible_optional))
 
-            for int_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS, CONF_EV_MODBUS_SLAVE_ID):
+            for int_key in (CONF_EV1_MAX_AMPS, CONF_EV2_MAX_AMPS):
                 if self._updated.get(int_key) is not None:
                     self._updated[int_key] = int(self._updated[int_key])
 
-            # If user changed an EV model profile without manually editing kWh, update capacity to the new trim's usable kWh
             for prof_k, cap_k, name_k in (
                 (CONF_EV1_PROFILE, CONF_EV1_CAPACITY_KWH, CONF_EV1_NAME),
                 (CONF_EV2_PROFILE, CONF_EV2_CAPACITY_KWH, CONF_EV2_NAME),
@@ -4423,26 +4881,15 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     self._updated[cap_k] = get_ev_profile(new_prof).usable_kwh
 
             if rediscover_ev:
-                self._updated.update(discover_charger_entities(self.hass, new_backend))
                 self._updated.update(discover_ev_vehicles(self.hass))
                 return self.async_show_form(
                     step_id="ev",
-                    data_schema=_ev_schema(
+                    data_schema=_ev_vehicles_schema(
                         self._current_config(), is_options=True, hass=self.hass
                     ),
                 )
 
-            if (
-                new_backend != prev_backend
-                or new_phase != prev_phase
-                or new_ev1_make != prev_ev1_make
-                or new_ev2_make != prev_ev2_make
-            ):
-                merged_pre = self._current_config()
-                if new_backend != prev_backend:
-                    for k, v in discover_charger_entities(self.hass, new_backend).items():
-                        if not merged_pre.get(k):
-                            self._updated[k] = v
+            if new_ev1_make != prev_ev1_make or new_ev2_make != prev_ev2_make:
                 if new_ev1_make != prev_ev1_make:
                     found1 = discover_vehicle_entities_for_adapter(self.hass, new_ev1_make)
                     if found1:
@@ -4458,7 +4905,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         )
                 return self.async_show_form(
                     step_id="ev",
-                    data_schema=_ev_schema(
+                    data_schema=_ev_vehicles_schema(
                         self._current_config(), is_options=True, hass=self.hass
                     ),
                 )
@@ -4473,28 +4920,41 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
         return self.async_show_form(
             step_id="ev",
-            data_schema=_ev_schema(current, is_options=True, hass=self.hass),
+            data_schema=_ev_vehicles_schema(current, is_options=True, hass=self.hass),
         )
 
-    async def async_step_ev_charger2(
+    async def async_step_wallboxes(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
-        """Configure optional Second EV Wallbox (Bay 2 — Dual EV Setup)."""
+        """Configure Wallbox 01 and optional Wallbox 02 (hardware, wiring, phases & separate fuse)."""
         from .adapters.registry import discover_all_chargers
 
         current = self._current_config()
-        ev2_keys = (
+        ev1_opt_keys = (
+            CONF_EV_POWER,
+            CONF_EV_POWER_L1,
+            CONF_EV_POWER_L2,
+            CONF_EV_POWER_L3,
+            CONF_EV_STATUS_ENTITY,
+            CONF_EV_SESSION_ENERGY_ENTITY,
+            CONF_EV_CHARGE_SWITCH_ENTITY,
+            CONF_EV_CURRENT_LIMIT_ENTITY,
+            CONF_EV_MODE_ENTITY,
+            CONF_EV_ACTIVATION_MODE_ENTITY,
+            CONF_EV_MODBUS_HUB,
+            CONF_EV_DISPLAY_CONTROL_SENSOR,
+            CONF_EV_CHARGER_CONNECTED_STATES,
+            CONF_EV_CHARGER_CHARGING_STATES,
+            CONF_EV_CHARGER_DISCONNECTED_STATES,
+            CONF_SMART_CHARGE_SWITCH,
+        )
+        ev2_opt_keys = (
             CONF_EV_CHARGER2_POWER,
-            CONF_EV_CHARGER2_POWER_L1,
-            CONF_EV_CHARGER2_POWER_L2,
-            CONF_EV_CHARGER2_POWER_L3,
             CONF_EV_CHARGER2_STATUS_ENTITY,
             CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY,
             CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY,
             CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY,
             CONF_EV_CHARGER2_MODE_ENTITY,
-            CONF_EV_CHARGER2_ACTIVATION_MODE_ENTITY,
-            CONF_EV_CHARGER2_DISPLAY_CONTROL_SENSOR,
         )
         remap_disc = {
             CONF_EV_POWER: CONF_EV_CHARGER2_POWER,
@@ -4512,45 +4972,70 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         }
 
         if user_input is not None:
-            redisc = bool(user_input.get("rediscover_ev_charger2", False))
-            self._updated[CONF_ENABLE_SECOND_EV_CHARGER] = bool(
-                user_input.get(CONF_ENABLE_SECOND_EV_CHARGER, False)
-            )
+            prev_b1 = str(current.get(CONF_EV_CHARGER_BACKEND) or resolve_charger_adapter(current).adapter_id)
+            new_b1 = str(user_input.get(CONF_EV_CHARGER_BACKEND, prev_b1))
+            prev_p1 = str(current.get(CONF_EV_PHASE_MODE, current.get(CONF_PHASE_MODE, PHASE_THREE)))
+            new_p1 = str(user_input.get(CONF_EV_PHASE_MODE, prev_p1))
+            prev_w1 = str(current.get(CONF_EV_WIRING_POSITION) or EV_WIRING_AC_OUT)
+            new_w1 = str(user_input.get(CONF_EV_WIRING_POSITION, prev_w1))
+            prev_b2_on = bool(current.get(CONF_ENABLE_SECOND_EV_CHARGER, False))
+            new_b2_on = bool(user_input.get(CONF_ENABLE_SECOND_EV_CHARGER, False))
+            prev_p2 = str(current.get(CONF_EV_CHARGER2_PHASE_MODE) or PHASE_SINGLE)
+            new_p2 = str(user_input.get(CONF_EV_CHARGER2_PHASE_MODE, prev_p2))
+            prev_w2 = str(current.get(CONF_EV_CHARGER2_WIRING_POSITION) or EV_WIRING_AC_OUT)
+            new_w2 = str(user_input.get(CONF_EV_CHARGER2_WIRING_POSITION, prev_w2))
+
+            redisc1 = bool(user_input.get("rediscover_ev_charger1", False))
+            redisc2 = bool(user_input.get("rediscover_ev_charger2", False))
+
             self._updated[CONF_EV_CHARGER1_NAME] = str(
                 user_input.get(CONF_EV_CHARGER1_NAME) or "Wallbox 01"
             ).strip()
-            self._updated[CONF_EV_CHARGER2_NAME] = str(
-                user_input.get(CONF_EV_CHARGER2_NAME) or "Wallbox 02"
-            ).strip()
-            self._updated[CONF_EV_CHARGER2_BACKEND] = str(
-                user_input.get(CONF_EV_CHARGER2_BACKEND)
-                or current.get(CONF_EV_CHARGER_BACKEND)
-                or EV_BACKEND_VICTRON_GX
-            )
-            self._updated[CONF_EV_CHARGER2_WIRING_POSITION] = str(
-                user_input.get(CONF_EV_CHARGER2_WIRING_POSITION) or EV_WIRING_AC_OUT
-            )
-            self._updated[CONF_EV_CHARGER2_PHASE_MODE] = str(
-                user_input.get(CONF_EV_CHARGER2_PHASE_MODE) or PHASE_SINGLE
-            )
-            self._updated[CONF_EV_CHARGER2_PHASE_LINE] = str(
-                user_input.get(CONF_EV_CHARGER2_PHASE_LINE) or "L1"
-            )
-            self._updated[CONF_EV_SEPARATE_FUSE_AMPS] = int(
-                user_input.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0
-            )
-            self._updated[CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS] = int(
-                user_input.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0
-            )
-            for k in ev2_keys:
-                val = user_input.get(k)
-                self._updated[k] = str(val).strip() if val else None
+            self._updated[CONF_EV_CHARGER_BACKEND] = new_b1
+            self._updated[CONF_EV_WIRING_POSITION] = new_w1
+            self._updated[CONF_EV_PHASE_MODE] = new_p1
+            if CONF_EV_PHASE_LINE in user_input:
+                self._updated[CONF_EV_PHASE_LINE] = str(user_input.get(CONF_EV_PHASE_LINE) or "L1")
+            if CONF_EV_SEPARATE_FUSE_AMPS in user_input:
+                self._updated[CONF_EV_SEPARATE_FUSE_AMPS] = int(user_input.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0)
+            if CONF_EV_MODBUS_SLAVE_ID in user_input and user_input.get(CONF_EV_MODBUS_SLAVE_ID) is not None:
+                self._updated[CONF_EV_MODBUS_SLAVE_ID] = int(user_input[CONF_EV_MODBUS_SLAVE_ID])
+            for k in ev1_opt_keys:
+                if k in user_input:
+                    val = user_input.get(k)
+                    self._updated[k] = str(val).strip() if val else None
 
-            if redisc:
-                b2 = self._updated[CONF_EV_CHARGER2_BACKEND]
-                found_all = discover_all_chargers(self.hass, b2)
-                c1_pwr = str(current.get(CONF_EV_POWER) or "")
-                c1_sw = str(current.get(CONF_EV_CHARGE_SWITCH_ENTITY) or "")
+            self._updated[CONF_ENABLE_SECOND_EV_CHARGER] = new_b2_on
+            if CONF_EV_CHARGER2_NAME in user_input:
+                self._updated[CONF_EV_CHARGER2_NAME] = str(
+                    user_input.get(CONF_EV_CHARGER2_NAME) or "Wallbox 02"
+                ).strip()
+            if CONF_EV_CHARGER2_BACKEND in user_input:
+                self._updated[CONF_EV_CHARGER2_BACKEND] = str(
+                    user_input.get(CONF_EV_CHARGER2_BACKEND) or new_b1
+                )
+            if CONF_EV_CHARGER2_WIRING_POSITION in user_input:
+                self._updated[CONF_EV_CHARGER2_WIRING_POSITION] = new_w2
+            if CONF_EV_CHARGER2_PHASE_MODE in user_input:
+                self._updated[CONF_EV_CHARGER2_PHASE_MODE] = new_p2
+            if CONF_EV_CHARGER2_PHASE_LINE in user_input:
+                self._updated[CONF_EV_CHARGER2_PHASE_LINE] = str(user_input.get(CONF_EV_CHARGER2_PHASE_LINE) or "L1")
+            if CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS in user_input:
+                self._updated[CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS] = int(
+                    user_input.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0
+                )
+            for k in ev2_opt_keys:
+                if k in user_input:
+                    val = user_input.get(k)
+                    self._updated[k] = str(val).strip() if val else None
+
+            if redisc1:
+                self._updated.update(discover_charger_entities(self.hass, new_b1))
+            if redisc2:
+                b2_id = str(self._updated.get(CONF_EV_CHARGER2_BACKEND) or new_b1)
+                found_all = discover_all_chargers(self.hass, b2_id)
+                c1_pwr = str(self._updated.get(CONF_EV_POWER) or current.get(CONF_EV_POWER) or "")
+                c1_sw = str(self._updated.get(CONF_EV_CHARGE_SWITCH_ENTITY) or current.get(CONF_EV_CHARGE_SWITCH_ENTITY) or "")
                 pick = None
                 for cand in found_all:
                     if (cand.get(CONF_EV_POWER) and cand.get(CONF_EV_POWER) == c1_pwr) or (
@@ -4567,111 +5052,47 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                     for sk, dk in remap_disc.items():
                         if pick.get(sk):
                             self._updated[dk] = pick[sk]
-                current = self._current_config()
-            else:
-                return await self.async_step_section_saved()
 
-        auto_note = "Configure a second EV wallbox (e.g. split 3-Phase Grid Direct + 1-Phase AC-Out twin Victron EVCS setup)."
+            if (
+                redisc1
+                or redisc2
+                or new_b1 != prev_b1
+                or new_p1 != prev_p1
+                or new_w1 != prev_w1
+                or new_b2_on != prev_b2_on
+                or new_p2 != prev_p2
+                or new_w2 != prev_w2
+            ):
+                if new_b1 != prev_b1 and not redisc1:
+                    merged_pre = self._current_config()
+                    for k, v in discover_charger_entities(self.hass, new_b1).items():
+                        if not merged_pre.get(k):
+                            self._updated[k] = v
+                return self.async_show_form(
+                    step_id="wallboxes",
+                    data_schema=_wallboxes_schema(self._current_config(), hass=self.hass),
+                    description_placeholders={"dual_ev_note": "Settings refreshed for your selected wallbox options. Review and click Submit to save."},
+                )
+            return await self.async_step_section_saved()
+
+        auto_note = "Configure Wallbox 01 hardware & wiring, and optionally enable Wallbox 02 for Twin-Bay Dual EV charging. Vehicles live separately under EVs."
         b2_cur = str(current.get(CONF_EV_CHARGER2_BACKEND) or current.get(CONF_EV_CHARGER_BACKEND) or EV_BACKEND_VICTRON_GX)
         if not current.get(CONF_EV_CHARGER2_POWER) and not current.get(CONF_EV_CHARGER2_STATUS_ENTITY):
             found_all = discover_all_chargers(self.hass, b2_cur)
             if len(found_all) >= 2:
-                auto_note = f"Auto-detected {len(found_all)} {b2_cur} wallboxes on your system! Tick 'Auto-Discover Wallbox 02' to pre-fill Bay 2 cleanly."
+                auto_note = f"Auto-detected {len(found_all)} {b2_cur} wallboxes on your system! Enable Second EV Wallbox and tick Auto-Discover Wallbox 02 to pre-fill Bay 2 cleanly."
 
-        schema = vol.Schema(
-            {
-                vol.Optional(
-                    CONF_ENABLE_SECOND_EV_CHARGER,
-                    default=bool(current.get(CONF_ENABLE_SECOND_EV_CHARGER, False)),
-                ): selector.BooleanSelector(),
-                vol.Optional("rediscover_ev_charger2", default=False): selector.BooleanSelector(),
-                vol.Optional(
-                    CONF_EV_CHARGER1_NAME,
-                    default=str(current.get(CONF_EV_CHARGER1_NAME) or "Wallbox 01"),
-                ): selector.TextSelector(),
-                vol.Optional(
-                    CONF_EV_CHARGER2_NAME,
-                    default=str(current.get(CONF_EV_CHARGER2_NAME) or "Wallbox 02"),
-                ): selector.TextSelector(),
-                vol.Required(
-                    CONF_EV_CHARGER2_BACKEND,
-                    default=b2_cur,
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=get_charger_select_options(),
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Required(
-                    CONF_EV_CHARGER2_WIRING_POSITION,
-                    default=str(current.get(CONF_EV_CHARGER2_WIRING_POSITION) or EV_WIRING_AC_OUT),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=_EV_WIRING_OPTIONS,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Required(
-                    CONF_EV_CHARGER2_PHASE_MODE,
-                    default=str(current.get(CONF_EV_CHARGER2_PHASE_MODE) or PHASE_SINGLE),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=_EV_PHASE_OPTIONS,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_EV_CHARGER2_PHASE_LINE,
-                    default=str(current.get(CONF_EV_CHARGER2_PHASE_LINE) or "L1"),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=_EV_PHASE_LINE_OPTIONS,
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                vol.Optional(
-                    CONF_EV_SEPARATE_FUSE_AMPS,
-                    default=int(current.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
-                ),
-                vol.Optional(
-                    CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS,
-                    default=int(current.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
-                ),
-                vol.Optional(
-                    CONF_EV_CHARGER2_POWER,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_POWER),
-                ): _entity_sel("sensor", "power"),
-                vol.Optional(
-                    CONF_EV_CHARGER2_STATUS_ENTITY,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_STATUS_ENTITY),
-                ): _entity_sel("sensor"),
-                vol.Optional(
-                    CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY),
-                ): _entity_sel("sensor", "energy"),
-                vol.Optional(
-                    CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY),
-                ): _entity_sel("switch"),
-                vol.Optional(
-                    CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY),
-                ): _entity_sel("number"),
-                vol.Optional(
-                    CONF_EV_CHARGER2_MODE_ENTITY,
-                    description=_opt_suggested(current, CONF_EV_CHARGER2_MODE_ENTITY),
-                ): _entity_sel("select"),
-            }
-        )
         return self.async_show_form(
-            step_id="ev_charger2",
-            data_schema=schema,
+            step_id="wallboxes",
+            data_schema=_wallboxes_schema(current, hass=self.hass),
             description_placeholders={"dual_ev_note": auto_note},
         )
+
+    async def async_step_ev_charger2(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Backwards-compatible redirect to the unified Wallboxes menu step."""
+        return await self.async_step_wallboxes(user_input)
 
     async def async_step_ev_extra(
         self, user_input: dict[str, Any] | None = None
