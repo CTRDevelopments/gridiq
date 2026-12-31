@@ -2503,8 +2503,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_update_billing()
         if self.heat_pump_enabled:
             await self.async_recover_calibration_test()
-            await self.async_predict_heatpump_load()
             await self.async_optimize_dhw()
+            await self.async_predict_heatpump_load()
         await self.async_calculate_overnight_target()
         await self.async_run_tariff_simulation()
         await self.async_run_dispatcher()

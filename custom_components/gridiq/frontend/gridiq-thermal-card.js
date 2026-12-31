@@ -725,9 +725,30 @@ export function registerThermalCard(shared) {
       return rec && rec.id !== 'current' ? rec : null;
     }
 
+    _getStrategyBaseTemp() {
+      const ct = this._getCoupledThermalMeta();
+      if (ct && ct.t_standard != null && Number.isFinite(Number(ct.t_standard))) {
+        return Number(ct.t_standard);
+      }
+      return this._num('target_temp_day', 21.0);
+    }
+
     _summarizeStrategyWindows(row) {
       if (!row || !Array.isArray(row.hourly_modes) || !row.hourly_modes.length) return '';
+      const baseT = this._getStrategyBaseTemp();
       const todaySlice = row.hourly_modes.slice(0, 24);
+      const isBoostSlot = (hm) => {
+        const m = String((hm && hm.mode) || '');
+        if (m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift')) return true;
+        const tc = Number(hm && hm.target_c);
+        return (m.includes('Off-Peak') || row.id === 'current') && Number.isFinite(tc) && tc > (baseT + 0.05);
+      };
+      const isCoastSlot = (hm) => {
+        const m = String((hm && hm.mode) || '');
+        if (m.includes('Coast')) return true;
+        const tc = Number(hm && hm.target_c);
+        return Number.isFinite(tc) && tc < (baseT - 0.05);
+      };
       const collectSpans = (matcher) => {
         const spans = [];
         let stHr = null;
@@ -736,8 +757,7 @@ export function registerThermalCard(shared) {
           const dtS = String((hm && hm.datetime) || '');
           const hr = parseInt(dtS.slice(11, 13), 10);
           if (!Number.isFinite(hr)) return;
-          const m = String((hm && hm.mode) || '');
-          if (matcher(m)) {
+          if (matcher(hm)) {
             if (stHr === null) { stHr = hr; lastHr = hr; }
             else if (hr === (lastHr + 1) % 24) { lastHr = hr; }
             else { spans.push([stHr, (lastHr + 1) % 24]); stHr = hr; lastHr = hr; }
@@ -750,15 +770,22 @@ export function registerThermalCard(shared) {
         const f2 = (h) => `${String(h).padStart(2, '0')}:00`;
         return spans.slice(0, 2).map(([a, b]) => `${f2(a)}–${f2(b)}`).join(', ');
       };
-      const preSpans = collectSpans((m) => m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift'));
-      const coastSpans = collectSpans((m) => m.includes('Coast'));
+      const preSpans = collectSpans(isBoostSlot);
+      const coastSpans = collectSpans(isCoastSlot);
       const parts = [];
-      if (preSpans) parts.push(`Pre-Heat ${preSpans}`);
+      if (preSpans) {
+        if (row.id === 'current') {
+          const maxBoostT = todaySlice.reduce((mx, hm) => (isBoostSlot(hm) ? Math.max(mx, Number(hm.target_c || 0)) : mx), 0);
+          parts.push(`Off-Peak ${preSpans}${maxBoostT > baseT + 0.05 ? ` (${maxBoostT.toFixed(1)}°C)` : ''}`);
+        } else {
+          parts.push(`Pre-Heat ${preSpans}`);
+        }
+      }
       if (coastSpans) parts.push(`Coast ${coastSpans}`);
       if (!parts.length && row.active_target_c != null) {
         parts.push(`Steady ${Number(row.active_target_c).toFixed(1)}°C`);
       }
-      if (row.dhw_slot_hour != null) {
+      if (row.dhw_slot_hour != null && Number(row.dhw_slot_hour) >= 0) {
         parts.push(`DHW ${String(Number(row.dhw_slot_hour)).padStart(2, '0')}:00`);
       }
       return parts.join(' · ');
@@ -889,6 +916,7 @@ export function registerThermalCard(shared) {
       let stratDhwSvg = '';
       let stratLegendHtml = '';
       if (ovStrat && Array.isArray(ovStrat.hourly_modes) && ovStrat.hourly_modes.length) {
+        const baseT = this._getStrategyBaseTemp();
         const hourW = plotW / horizonHrs;
         const tPts = [];
         ovStrat.hourly_modes.forEach((hm) => {
@@ -897,12 +925,14 @@ export function registerThermalCard(shared) {
           if (!Number.isFinite(ts) || ts < startOfDay || ts >= endMs) return;
           const x1 = xForTs(ts);
           const m = String(hm.mode || '');
-          if (m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift')) {
+          const tcVal = Number(hm.target_c);
+          const isPre = m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift') || ((m.includes('Off-Peak') || ovStrat.id === 'current') && Number.isFinite(tcVal) && tcVal > (baseT + 0.05));
+          const isCoast = m.includes('Coast') || (Number.isFinite(tcVal) && tcVal < (baseT - 0.05));
+          if (isPre) {
             stratBandsSvg += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(2, hourW).toFixed(1)}" height="${plotH1}" fill="rgba(245,158,11,0.16)" />`;
-          } else if (m.includes('Coast')) {
+          } else if (isCoast) {
             stratBandsSvg += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(2, hourW).toFixed(1)}" height="${plotH1}" fill="rgba(56,189,248,0.16)" />`;
           }
-          const tcVal = Number(hm.target_c);
           if (Number.isFinite(tcVal)) {
             tPts.push(`${x1.toFixed(1)},${yForTemp(tcVal).toFixed(1)}`);
           }
@@ -910,7 +940,7 @@ export function registerThermalCard(shared) {
         if (tPts.length >= 2) {
           stratTargetSvg = `<polyline points="${tPts.join(' ')}" fill="none" stroke="#c084fc" stroke-width="2.0" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.95" />`;
         }
-        if (ovStrat.dhw_slot_hour != null) {
+        if (ovStrat.dhw_slot_hour != null && Number(ovStrat.dhw_slot_hour) >= 0) {
           const dHr = Number(ovStrat.dhw_slot_hour);
           const dhwDays = horizonHrs === 48 ? [0, 24] : [0];
           dhwDays.forEach((dayOff) => {

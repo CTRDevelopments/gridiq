@@ -801,6 +801,7 @@ async def _async_run_adaptive_thermal_search(
     dhw_dur_mins: float,
     c_wh: float,
     confidence_pct: int,
+    standard_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """2-stage adaptive Space + DHW risk-adjusted search (Stage 1 physics screen -> Stage 2 DP + P10 risk)."""
     from ..const import DEFAULT_STRATEGY_APPETITE_PCT
@@ -848,11 +849,25 @@ async def _async_run_adaptive_thermal_search(
         if midday_indices
         else 13
     )
+    valid_base_dhw_hr: int | None = (int(dhw_hour) % 24) if int(dhw_hour) >= 0 else None
     free_hrs = [day1_hrs[i] for i in range(day1_n) if imp_48[i] <= 0.05]
-    dhw_set = {int(dhw_hour) % 24, int(end_offpeak_clock) % 24, int(warmest_midday_clock) % 24, 15}
-    if free_hrs:
-        dhw_set.add(int(free_hrs[0]) % 24)
-    dhw_candidates = sorted(dhw_set)
+    if valid_base_dhw_hr is not None:
+        dhw_set = {valid_base_dhw_hr, int(end_offpeak_clock) % 24, int(warmest_midday_clock) % 24, 15}
+        if free_hrs:
+            dhw_set.add(int(free_hrs[0]) % 24)
+        dhw_candidates = sorted(dhw_set)
+        base_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+            dhw_hour=valid_base_dhw_hr,
+            draw_hour=draw_hour,
+            standing_u_w_k=standing_u,
+            dhw_setpoint_c=dhw_setpoint_c,
+            avg_dhw_cop=avg_dhw_cop,
+            imp_48=imp_48,
+        )
+    else:
+        # DHW is unscheduled / Separate — never wrap -1 % 24 to 23:00 or invent phantom DHW!
+        dhw_candidates = [-1]
+        base_dhw_loss_gbp = 0.0
 
     pattern_labels = {
         "steady_dhw_opt": "Steady + DHW Opt",
@@ -867,19 +882,23 @@ async def _async_run_adaptive_thermal_search(
     if abs(depth_levels[0][0] - depth_levels[1][0]) < 0.05 and abs(depth_levels[0][1] - depth_levels[1][1]) < 0.05:
         depth_levels = [depth_levels[1]]
 
-    base_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
-        dhw_hour=int(dhw_hour) % 24,
-        draw_hour=draw_hour,
-        standing_u_w_k=standing_u,
-        dhw_setpoint_c=dhw_setpoint_c,
-        avg_dhw_cop=avg_dhw_cop,
-        imp_48=imp_48,
-    )
+    # For Overnight Bank, also include no-coast pre-heat (boost only) so Adaptive Optimal can
+    # pair gentle/deep overnight banking with an optimal DHW slot without forced daytime coasting.
+    overnight_depths = list(depth_levels)
+    for b_only in (min(0.5, max_boost_c), max_boost_c):
+        if b_only > 0.05 and not any(abs(d[0] - b_only) < 0.05 and d[1] < 0.05 for d in overnight_depths):
+            overnight_depths.append((b_only, 0.0))
+
     penalty_end_dt = (dp_ctx["midnight_today"] + datetime.timedelta(hours=48)) if dp_ctx is not None else None
     stage1_results: list[dict[str, Any]] = []
 
     for pat_id in ("steady_dhw_opt", "overnight_bank", "two_pulse_coast", "solar_cop_surf"):
-        pat_depths = [(0.0, 0.0)] if pat_id == "steady_dhw_opt" else depth_levels
+        if pat_id == "steady_dhw_opt":
+            pat_depths = [(0.0, 0.0)]
+        elif pat_id == "overnight_bank":
+            pat_depths = overnight_depths
+        else:
+            pat_depths = depth_levels
         for b_c, c_c in pat_depths:
             targets, modes, b_used, c_used = _build_adaptive_space_targets(
                 pat_id,
@@ -917,7 +936,7 @@ async def _async_run_adaptive_thermal_search(
                     dhw_day2_elec_kwh=dhw_day2_elec_kwh,
                     dhw_dur_mins=dhw_dur_mins,
                     penalty_end_dt=penalty_end_dt,
-                    dhw_baseline_hour=int(dhw_hour) % 24,
+                    dhw_baseline_hour=valid_base_dhw_hr,
                     dhw_flow_temp_c=dhw_flow_c,
                 )
                 fast_cost = _score_candidate_direct(
@@ -927,17 +946,20 @@ async def _async_run_adaptive_thermal_search(
                     pv_48,
                     use_solar_opportunity_cost=(topology in ("hp_solar", "hp_solar_battery")),
                 )
-                raw_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
-                    dhw_hour=cand_dhw_hr,
-                    draw_hour=draw_hour,
-                    standing_u_w_k=standing_u,
-                    dhw_setpoint_c=dhw_setpoint_c,
-                    avg_dhw_cop=avg_dhw_cop,
-                    imp_48=imp_48,
-                )
-                # Differential vs baseline dhw_hour so Adaptive Optimal is scored apples-to-apples
-                # against the 4 standard rows (0.00 when keeping the same DHW slot).
-                dhw_loss_gbp = round(raw_dhw_loss_gbp - base_dhw_loss_gbp, 4)
+                if valid_base_dhw_hr is not None and cand_dhw_hr >= 0:
+                    raw_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+                        dhw_hour=cand_dhw_hr,
+                        draw_hour=draw_hour,
+                        standing_u_w_k=standing_u,
+                        dhw_setpoint_c=dhw_setpoint_c,
+                        avg_dhw_cop=avg_dhw_cop,
+                        imp_48=imp_48,
+                    )
+                    # Differential vs baseline dhw_hour so Adaptive Optimal is scored apples-to-apples
+                    # against the 4 standard rows (0.00 when keeping the same DHW slot).
+                    dhw_loss_gbp = round(raw_dhw_loss_gbp - base_dhw_loss_gbp, 4)
+                else:
+                    dhw_loss_gbp = 0.0
                 bank_adj = _compute_thermal_bank_adjustment_gbp(
                     t_standard=t_standard,
                     end_temp_c=phys["end_temp_c"],
@@ -976,7 +998,11 @@ async def _async_run_adaptive_thermal_search(
         best_pat = next((r for r in stage1_results if r["pattern_id"] == pat_id), None)
         if best_pat is not None:
             _add_fin(best_pat)
-    best_shifted_dhw = next((r for r in stage1_results if int(r["dhw_hour"]) != int(dhw_hour) % 24), None)
+    best_shifted_dhw = (
+        next((r for r in stage1_results if int(r["dhw_hour"]) != valid_base_dhw_hr), None)
+        if valid_base_dhw_hr is not None
+        else None
+    )
     if best_shifted_dhw is not None:
         _add_fin(best_shifted_dhw)
     for item in stage1_results:
@@ -1050,7 +1076,7 @@ async def _async_run_adaptive_thermal_search(
             dhw_day2_elec_kwh=dhw_day2_elec_kwh * 1.08,
             dhw_dur_mins=dhw_dur_mins,
             penalty_end_dt=penalty_end_dt,
-            dhw_baseline_hour=int(dhw_hour) % 24,
+            dhw_baseline_hour=valid_base_dhw_hr,
             dhw_flow_temp_c=dhw_flow_c,
         )
         p10_min_soc_pct: float | None = None
@@ -1095,7 +1121,7 @@ async def _async_run_adaptive_thermal_search(
             "label": _STRATEGY_LABELS["adaptive"],
             "pattern_id": cand["pattern_id"],
             "pattern_label": cand["pattern_label"],
-            "dhw_slot_hour": int(cand["dhw_hour"]),
+            "dhw_slot_hour": int(cand["dhw_hour"]) if int(cand["dhw_hour"]) >= 0 else None,
             "dhw_standing_loss_gbp": round(dhw_loss_gbp, 2),
             "p10_regret_gbp": round(downside_regret_gbp, 2),
             "p10_min_soc_pct": p10_min_soc_pct,
@@ -1125,6 +1151,45 @@ async def _async_run_adaptive_thermal_search(
         }
         if best_cand is None or row["risk_score_gbp"] < best_cand["risk_score_gbp"]:
             best_cand = row
+
+    # Cross-check against already-evaluated comfort-compliant standard rows on the exact same
+    # risk-adjusted objective (net_48h_gbp + risk_lambda * p10_regret_gbp) so Adaptive Optimal
+    # is guaranteed never to be dominated by Flat Steady, Gentle Tariff Shift, or Current Schedule!
+    if standard_rows:
+        std_pattern_map = {
+            "flat": ("steady_dhw_opt", "Steady + DHW Opt"),
+            "gentle_shift": ("overnight_bank", "Overnight Bank"),
+            "deep_shift": ("two_pulse_coast", "2-Pulse + Coast"),
+        }
+        for s_row in standard_rows:
+            s_boost = float(s_row.get("boost_used_c") or 0.0)
+            s_coast = float(s_row.get("coast_used_c") or 0.0)
+            if s_boost > max_boost_c + 1e-6 or s_coast > max_coast_c + 1e-6:
+                continue
+            s_net = float(s_row.get("net_48h_gbp") or 0.0)
+            s_p10 = float(s_row.get("p10_regret_gbp") or 0.0)
+            s_risk = round(s_net + (risk_lambda * s_p10), 4)
+            if best_cand is None or s_risk < (float(best_cand["risk_score_gbp"]) - 1e-4):
+                sid_k = str(s_row.get("id") or "")
+                if sid_k == "current":
+                    pat_id_s, pat_lbl_s = (
+                        ("overnight_bank", "Overnight Bank")
+                        if s_boost > 0.05
+                        else ("steady_dhw_opt", "Steady + DHW Opt")
+                    )
+                else:
+                    pat_id_s, pat_lbl_s = std_pattern_map.get(sid_k, ("overnight_bank", "Overnight Bank"))
+                best_cand = {
+                    **s_row,
+                    "id": "adaptive",
+                    "label": _STRATEGY_LABELS["adaptive"],
+                    "pattern_id": pat_id_s,
+                    "pattern_label": pat_lbl_s,
+                    "dhw_standing_loss_gbp": 0.0,
+                    "risk_score_gbp": s_risk,
+                    "risk_posture": risk_posture,
+                    "within_comfort_band": True,
+                }
 
     return best_cand
 
@@ -1393,7 +1458,7 @@ async def async_evaluate_coupled_thermal(
             "active_target_c": round(targets[0], 1) if targets else round(t_standard, 1),
             "active_mode": modes[0] if modes else "Standard Rate",
             "scoring_mode": scoring_mode,
-            "dhw_slot_hour": int(dhw_hour) % 24,
+            "dhw_slot_hour": (int(dhw_hour) % 24) if int(dhw_hour) >= 0 else None,
             "hourly_modes": [
                 {"datetime": str(rolling[i]["datetime"]), "mode": modes[i], "target_c": round(float(targets[i]), 1)}
                 for i in range(min(len(rolling), len(modes)))
@@ -1437,6 +1502,7 @@ async def async_evaluate_coupled_thermal(
             dhw_dur_mins=dhw_dur_mins,
             c_wh=c_wh,
             confidence_pct=int(readiness["confidence_pct"]),
+            standard_rows=list(candidates_out),
         )
         if adaptive_row is not None:
             candidates_out.append(adaptive_row)
@@ -1536,7 +1602,8 @@ async def async_evaluate_coupled_thermal(
         "adaptive_enabled": adaptive_enabled,
         "active_execute_eligible": bool(exec_eligible),
         "recommended_hourly_modes": rec_row.get("hourly_modes") or [],
-        "recommended_dhw_hour": rec_row.get("dhw_slot_hour", dhw_hour),
+        "recommended_dhw_hour": rec_row.get("dhw_slot_hour") if rec_row.get("dhw_slot_hour") is not None else (int(dhw_hour) % 24 if int(dhw_hour) >= 0 else None),
+        "t_standard": round(t_standard, 1),
         "recommended_id": recommended_id,
         "recommended_label": rec_row["label"],
         "best_overall_id": best_overall["id"],
