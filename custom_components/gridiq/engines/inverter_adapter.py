@@ -251,6 +251,12 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
                 baseline["original_discharge_limit"] = round(float(val), 3)
                 changed = True
 
+    if baseline.get("original_export_limit") is None and cfg.get(CONF_EXPORT_LIMIT_ENTITY):
+        exp_val = adapter.read_export_limit_baseline(hass, cfg)
+        if exp_val is not None:
+            baseline["original_export_limit"] = exp_val
+            changed = True
+
     if baseline.get("original_work_mode") is None:
         wm_eid = adapter.get_work_mode_entity_id(cfg)
         if wm_eid:
@@ -842,10 +848,17 @@ def _pre_record_sigenergy_intent(
     target_kw: float | None,
     min_soc_val: float | None,
 ) -> None:
-    """Pre-record expected Sigenergy Remote EMS writes for the conflict monitor."""
+    """Pre-record expected Sigenergy Remote EMS writes for the conflict monitor (all intents & restores)."""
     hass = coordinator.hass
     cfg = coordinator.config
     mode_eid = str(cfg.get(CONF_SIGEN_EMS_MODE_ENTITY) or "").strip()
+    chg_eid = str(cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    dis_eid = str(cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    exp_eid = (
+        adapter.has_numeric_export_limit(cfg)
+        if hasattr(adapter, "has_numeric_export_limit")
+        else ""
+    )
 
     if intent_key != "safe_park" and cfg.get(CONF_SIGEN_REMOTE_EMS_SWITCH):
         _record_expected_write(
@@ -861,26 +874,72 @@ def _pre_record_sigenergy_intent(
             _record_expected_write(
                 coordinator, CONF_SIGEN_EMS_MODE_ENTITY, opt, adapter="inverter"
             )
-    if intent_key in ("hold_battery", "hold") and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-        _record_expected_write(
-            coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter"
-        )
-    elif intent_key in ("force_charge", "charge") and target_kw is not None and target_kw > 0.0:
-        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
-            val = adapter._convert_kw_to_entity_units(
-                hass, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
+
+    def _pre_record_exp_restore(allow_max_lift: bool) -> None:
+        if exp_eid and (not intent.pv_curtailment_active) and hasattr(adapter, "resolve_restore_export_limit_value"):
+            exp_rest = adapter.resolve_restore_export_limit_value(
+                hass,
+                exp_eid,
+                intent.restore_export_limit,
+                max_export_rate_kw=intent.max_export_rate_kw,
+                allow_max_lift=allow_max_lift,
             )
+            if exp_rest is not None:
+                _record_expected_write(
+                    coordinator, CONF_EXPORT_LIMIT_ENTITY, exp_rest, adapter="inverter"
+                )
+
+    if intent_key in ("self_use", "safe_park", "idle", "normal"):
+        allow_lift = intent_key != "safe_park"
+        if hasattr(adapter, "resolve_restore_limit_value"):
+            if chg_eid:
+                chg_rest = adapter.resolve_restore_limit_value(
+                    hass, chg_eid, intent.restore_charge_limit, allow_max_lift=allow_lift
+                )
+                if chg_rest is not None:
+                    _record_expected_write(
+                        coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, chg_rest, adapter="inverter"
+                    )
+            if dis_eid:
+                dis_rest = adapter.resolve_restore_limit_value(
+                    hass, dis_eid, intent.restore_discharge_limit, allow_max_lift=allow_lift
+                )
+                if dis_rest is not None:
+                    _record_expected_write(
+                        coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dis_rest, adapter="inverter"
+                    )
+        _pre_record_exp_restore(allow_max_lift=allow_lift)
+    elif intent_key in ("hold_battery", "hold"):
+        if dis_eid:
             _record_expected_write(
-                coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter"
+                coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter"
             )
-    elif intent_key in ("force_export", "export", "force_discharge", "discharge") and target_kw is not None and target_kw > 0.0:
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
-            val = adapter._convert_kw_to_entity_units(
-                hass, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-            )
+        _pre_record_exp_restore(allow_max_lift=True)
+    elif intent_key in ("force_charge", "charge"):
+        if chg_eid and hasattr(adapter, "resolve_force_charge_value"):
+            chg_val = adapter.resolve_force_charge_value(hass, cfg, intent)
+            if chg_val is not None:
+                _record_expected_write(
+                    coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, chg_val, adapter="inverter"
+                )
+        if cfg.get(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY) and intent.target_soc_pct is not None:
+            c_soc = float(max(20.0, min(100.0, float(intent.target_soc_pct))))
             _record_expected_write(
-                coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter"
+                coordinator, CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY, c_soc, adapter="inverter"
             )
+        _pre_record_exp_restore(allow_max_lift=True)
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
+        if hasattr(adapter, "resolve_force_export_targets"):
+            exp_val, dis_val = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if dis_eid and dis_val is not None:
+                _record_expected_write(
+                    coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dis_val, adapter="inverter"
+                )
+            if exp_eid and exp_val is not None:
+                _record_expected_write(
+                    coordinator, CONF_EXPORT_LIMIT_ENTITY, exp_val, adapter="inverter"
+                )
+
     if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
         clamped = float(max(0.0, min(95.0, float(min_soc_val))))
         _record_expected_write(
@@ -1973,6 +2032,25 @@ def _record_inverter_intent_writes(
             if raw_val is not None:
                 storage.record_inverter_last_written("charge_limit", raw_val)
 
+    if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_force_export_targets"):
+        if intent.intent == InverterIntentType.FORCE_CHARGE and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+            chg_v = adapter.resolve_force_charge_value(hass, cfg, intent)
+            if chg_v is not None:
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", chg_v)
+        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", 0.0)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            exp_v, dis_v = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if exp_v is not None:
+                storage.mark_inverter_field_modified("export_limit")
+                storage.record_inverter_last_written("export_limit", exp_v)
+            if dis_v is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", dis_v)
+        return
+
     if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
         dis_eid_s = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
         dis_st = hass.states.get(dis_eid_s)
@@ -2088,10 +2166,15 @@ def reconcile_inverter_baseline(
 
     # 2. Charge & Discharge Power Limits (skipped on SolaX Mode 1 / Sofar Passive)
     if solax_method not in (SOLAX_CTRL_MODE1, SOLAX_CTRL_SOFAR_PASSIVE):
-        for f_name, orig_key, conf_eid in (
+        exp_lim_eid = cfg.get(CONF_EXPORT_LIMIT_ENTITY)
+        is_num_exp = bool(exp_lim_eid and str(exp_lim_eid).split(".", 1)[0] in ("number", "input_number"))
+        lim_specs: list[tuple[str, str, Any]] = [
             ("charge_limit", "original_charge_limit", cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or cfg.get(CONF_GOODWE_EMS_POWER_ENTITY)),
             ("discharge_limit", "original_discharge_limit", cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY)),
-        ):
+        ]
+        if is_num_exp and not baseline.get("pv_curtailment_active"):
+            lim_specs.append(("export_limit", "original_export_limit", exp_lim_eid))
+        for f_name, orig_key, conf_eid in lim_specs:
             orig_lim = baseline.get(orig_key)
             if _tracked(f_name, orig_lim):
                 if orig_lim is None or not conf_eid:
@@ -2099,7 +2182,25 @@ def reconcile_inverter_baseline(
                         storage.clear_inverter_field(f_name)
                         changed = True
                 else:
-                    exp_lim, tol = _expected_limit_target(adapter, hass, str(conf_eid), orig_lim)
+                    eff_orig = orig_lim
+                    if (
+                        f_name == "export_limit"
+                        and adapter.adapter_id == INVERTER_BACKEND_SIGENERGY
+                        and hasattr(adapter, "resolve_restore_export_limit_value")
+                    ):
+                        max_exp_ctrl = float(coordinator.controls.get("max_export_rate", 0.0) or 0.0)
+                        sigen_exp = adapter.resolve_restore_export_limit_value(
+                            hass,
+                            str(conf_eid),
+                            orig_lim,
+                            max_export_rate_kw=max_exp_ctrl if max_exp_ctrl > 0.0 else None,
+                            allow_max_lift=False,
+                        )
+                        if sigen_exp is None:
+                            _handle(f_name, "clear_ok")
+                            continue
+                        eff_orig = sigen_exp
+                    exp_lim, tol = _expected_limit_target(adapter, hass, str(conf_eid), eff_orig)
                     cur_lim = read_float(hass, str(conf_eid))
                     lw_lim = storage.get_inverter_last_written(f_name)
                     _handle(f_name, reconcile_baseline_field(cur_lim, exp_lim, lw_lim, tol=tol))

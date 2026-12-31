@@ -533,6 +533,16 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
         if chg_cutoff_eid:
             discovered[CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY] = chg_cutoff_eid
 
+        exp_lim_eid = match_best_entity(
+            candidates,
+            domain="number",
+            include_any=("grid_export_limitation", "export_limitation", "max_export_power"),
+            prefer=("plant", "grid_export_limitation"),
+            exclude=("soc", "cut_off", "ess_max_discharging", *_EV_EXCLUDE),
+        )
+        if exp_lim_eid:
+            discovered[CONF_EXPORT_LIMIT_ENTITY] = exp_lim_eid
+
         return discovered
 
     def resolve_ems_option(
@@ -634,6 +644,152 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             actions.append(f"min_soc={int(round(clamped))}%")
         return ok
 
+    @staticmethod
+    def has_numeric_export_limit(config: dict[str, Any]) -> str:
+        """Return configured numeric grid_export_limitation entity_id, or empty string."""
+        eid = str(config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
+        if eid and eid.split(".", 1)[0] in ("number", "input_number"):
+            return eid
+        return ""
+
+    def resolve_restore_limit_value(
+        self,
+        hass: HomeAssistant,
+        lim_eid: str,
+        raw_restore: Any,
+        *,
+        allow_max_lift: bool,
+    ) -> float | None:
+        """Compute exact value to write when restoring a SigenStor charge/discharge limit entity."""
+        if not lim_eid:
+            return None
+        rest_val = sanitize_sigen_limit_kw(raw_restore)
+        if rest_val is not None:
+            return float(self._compute_aligned_number_target(hass, lim_eid, rest_val))
+        if allow_max_lift or _is_sigen_unset_sentinel(raw_restore):
+            curr_lim = sanitize_sigen_limit_kw(read_float(hass, lim_eid))
+            max_val = _resolve_sigen_entity_max_kw(hass, lim_eid)
+            if curr_lim is not None and max_val is not None and curr_lim < (max_val - 0.05):
+                return float(self._compute_aligned_number_target(hass, lim_eid, max_val))
+        return None
+
+    def resolve_restore_export_limit_value(
+        self,
+        hass: HomeAssistant,
+        exp_eid: str,
+        raw_restore: Any,
+        *,
+        max_export_rate_kw: float | None,
+        allow_max_lift: bool,
+    ) -> float | None:
+        """Compute exact value to write when restoring `grid_export_limitation`.
+
+        - Finite pre-control baseline (e.g. 10.0 kW): restores that exact DNO limit.
+        - Unset 0xFFFFFFFF placeholder (4294967.295) or omitted on SELF_USE: restores to
+          `Max Export Rate (DNO / G99)` (clamped to entity max) whenever > 0 kW so a prior
+          partial-export target (e.g. 4.6 kW) is never left behind while keeping a safe
+          DNO ceiling. Falls back to entity max only when Max Export Rate == 0 kW (preventing
+          accidental solar PV curtailment). Leaves entity untouched if it already reads the
+          native 0xFFFFFFFF placeholder.
+        """
+        if not exp_eid:
+            return None
+        rest_val = sanitize_sigen_limit_kw(raw_restore)
+        if rest_val is not None:
+            return float(self._compute_aligned_number_target(hass, exp_eid, rest_val))
+        if allow_max_lift or _is_sigen_unset_sentinel(raw_restore):
+            curr_lim = sanitize_sigen_limit_kw(read_float(hass, exp_eid))
+            if curr_lim is None:
+                return None
+            max_val = _resolve_sigen_entity_max_kw(hass, exp_eid)
+            if max_export_rate_kw is not None and float(max_export_rate_kw) > 0.0:
+                target_u = self._convert_kw_to_entity_units(hass, exp_eid, float(max_export_rate_kw))
+                if max_val is not None:
+                    target_u = min(target_u, max_val)
+            else:
+                target_u = max_val
+            if target_u is not None and curr_lim < (target_u - 0.05):
+                return float(self._compute_aligned_number_target(hass, exp_eid, target_u))
+        return None
+
+    def resolve_force_charge_value(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> float | None:
+        """Compute exact value (in entity units) written to ess_max_charging_limit on FORCE_CHARGE."""
+        chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        if not chg_eid:
+            return None
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            target_kw = float(intent.target_power_kw)
+        elif intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+            target_kw = float(intent.max_charge_rate_kw)
+        else:
+            ent_max = _resolve_sigen_entity_max_kw(hass, chg_eid)
+            target_kw = ent_max if ent_max is not None else 5.0
+        val = self._convert_kw_to_entity_units(hass, chg_eid, target_kw)
+        return float(self._compute_aligned_number_target(hass, chg_eid, val))
+
+    def resolve_force_export_targets(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> tuple[float | None, float | None]:
+        """Compute exact (export_limit_val, discharge_limit_val) in entity units for FORCE_EXPORT."""
+        exp_eid = self.has_numeric_export_limit(config)
+        dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            target_kw = float(intent.target_power_kw)
+        elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+            target_kw = float(intent.max_export_rate_kw)
+        else:
+            ent_max = _resolve_sigen_entity_max_kw(hass, exp_eid or dis_eid) if (exp_eid or dis_eid) else None
+            target_kw = ent_max if ent_max is not None else 5.0
+
+        if exp_eid:
+            dno_orig = sanitize_sigen_limit_kw(intent.restore_export_limit)
+            if dno_orig is not None and dno_orig > 0.0:
+                st_e = hass.states.get(exp_eid)
+                u_e = str((st_e.attributes if st_e else {}).get("unit_of_measurement") or "").strip().lower()
+                dno_kw = (dno_orig / 1000.0) if u_e == "w" else dno_orig
+                target_kw = min(target_kw, dno_kw)
+            if intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+                target_kw = min(target_kw, float(intent.max_export_rate_kw))
+            exp_val = float(
+                self._compute_aligned_number_target(
+                    hass, exp_eid, self._convert_kw_to_entity_units(hass, exp_eid, target_kw)
+                )
+            )
+            dis_lift = self.resolve_restore_limit_value(
+                hass, dis_eid, intent.restore_discharge_limit, allow_max_lift=True
+            )
+            return exp_val, dis_lift
+
+        gross_dis_kw = target_kw
+        has_load_sensor = bool(
+            config.get(CONF_HOME_POWER)
+            or config.get(CONF_PHASE_L1)
+            or config.get(CONF_PHASE_L2)
+            or config.get(CONF_PHASE_L3)
+        )
+        if has_load_sensor:
+            tel = self.read_telemetry(hass, config)
+            net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+            gross_dis_kw = round((target_kw + net_house_kw) / 0.95, 3)
+
+        if not dis_eid:
+            return None, None
+        dis_val = float(
+            self._compute_aligned_number_target(
+                hass, dis_eid, self._convert_kw_to_entity_units(hass, dis_eid, gross_dis_kw)
+            )
+        )
+        return None, dis_val
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -661,9 +817,27 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
         mode_eid = str(config.get(CONF_SIGEN_EMS_MODE_ENTITY) or "").strip()
         chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
         dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        exp_eid = self.has_numeric_export_limit(config)
         chg_soc_eid = str(config.get(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY) or "").strip()
         actions: list[str] = []
         any_ok = False
+
+        async def _restore_export_limit_if_needed(allow_max_lift: bool) -> None:
+            nonlocal any_ok
+            if not exp_eid or intent.pv_curtailment_active:
+                return
+            rest_exp = self.resolve_restore_export_limit_value(
+                hass,
+                exp_eid,
+                intent.restore_export_limit,
+                max_export_rate_kw=intent.max_export_rate_kw,
+                allow_max_lift=allow_max_lift,
+            )
+            if rest_exp is not None:
+                ok_e, chg_e = await self._async_set_number(hass, exp_eid, rest_exp, tolerance=0.05)
+                if ok_e and chg_e:
+                    actions.append(f"exp_lim={rest_exp:.2f}")
+                any_ok = any_ok or ok_e
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if intent.intent == InverterIntentType.SELF_USE:
@@ -679,13 +853,14 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                     if ok:
                         actions.append(f"ems_mode={opt}")
                         any_ok = True
+            allow_lift = intent.intent == InverterIntentType.SELF_USE
             for lim_eid, raw_restore, act_prefix in (
                 (chg_eid, intent.restore_charge_limit, "chg_lim"),
                 (dis_eid, intent.restore_discharge_limit, "dis_lim"),
             ):
-                if not lim_eid:
-                    continue
-                rest_val = sanitize_sigen_limit_kw(raw_restore)
+                rest_val = self.resolve_restore_limit_value(
+                    hass, lim_eid, raw_restore, allow_max_lift=allow_lift
+                )
                 if rest_val is not None:
                     ok, changed = await self._async_set_number(
                         hass, lim_eid, rest_val, tolerance=0.05
@@ -693,23 +868,7 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                     if ok and changed:
                         actions.append(f"{act_prefix}={rest_val:.2f}")
                     any_ok = any_ok or ok
-                elif (
-                    intent.intent == InverterIntentType.SELF_USE
-                    or _is_sigen_unset_sentinel(raw_restore)
-                ):
-                    # Baseline was Sigenergy's unset 0xFFFFFFFF (no limit) or omitted on SELF_USE:
-                    # if the entity is currently capped below rated max (e.g. 0 kW from HOLD or
-                    # 1.0 kW from FORCE_EXPORT / throttled FORCE_CHARGE), lift it back to entity `max`.
-                    # Leave untouched if the entity is already at Sigenergy's native unset sentinel.
-                    curr_lim = sanitize_sigen_limit_kw(read_float(hass, lim_eid))
-                    max_val = _resolve_sigen_entity_max_kw(hass, lim_eid)
-                    if curr_lim is not None and max_val is not None and curr_lim < (max_val - 0.05):
-                        ok, changed = await self._async_set_number(
-                            hass, lim_eid, max_val, tolerance=0.05
-                        )
-                        if ok and changed:
-                            actions.append(f"{act_prefix}={max_val:.2f}")
-                        any_ok = any_ok or ok
+            await _restore_export_limit_if_needed(allow_max_lift=allow_lift)
             any_ok = (
                 await self._async_write_sigen_min_soc(
                     hass, config, intent.target_soc_pct, actions, is_hold=False
@@ -743,6 +902,7 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok:
                     actions.append("dis_lim=0.0")
                     any_ok = True
+            await _restore_export_limit_if_needed(allow_max_lift=True)
             any_ok = (
                 await self._async_write_sigen_min_soc(
                     hass, config, intent.target_soc_pct, actions, is_hold=True
@@ -757,13 +917,6 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
-                target_kw = float(intent.target_power_kw)
-            elif intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
-                target_kw = float(intent.max_charge_rate_kw)
-            else:
-                ent_max = _resolve_sigen_entity_max_kw(hass, chg_eid) if chg_eid else None
-                target_kw = ent_max if ent_max is not None else 5.0
             if chg_soc_eid and intent.target_soc_pct is not None:
                 c_soc = max(20.0, min(100.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
@@ -772,12 +925,13 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok and changed:
                     actions.append(f"chg_cutoff={int(round(c_soc))}%")
                 any_ok = any_ok or ok
-            if chg_eid:
-                val = self._convert_kw_to_entity_units(hass, chg_eid, target_kw)
-                ok, _ = await self._async_set_number(hass, chg_eid, val, tolerance=0.05)
+            chg_val = self.resolve_force_charge_value(hass, config, intent)
+            if chg_eid and chg_val is not None:
+                ok, _ = await self._async_set_number(hass, chg_eid, chg_val, tolerance=0.05)
                 if ok:
-                    actions.append(f"chg_lim={val}")
+                    actions.append(f"chg_lim={chg_val}")
                     any_ok = True
+            await _restore_export_limit_if_needed(allow_max_lift=True)
             if mode_eid:
                 opt = self.resolve_ems_option(hass, config, mode_eid, InverterIntentType.FORCE_CHARGE)
                 if opt:
@@ -793,41 +947,22 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
-                target_kw = float(intent.target_power_kw)
-            elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
-                target_kw = float(intent.max_export_rate_kw)
-            else:
-                ent_max = _resolve_sigen_entity_max_kw(hass, dis_eid) if dis_eid else None
-                target_kw = ent_max if ent_max is not None else 5.0
-
-            # SigenStor `ess_max_discharging_limit` caps total battery discharge (house load + conversion
-            # losses come out FIRST before surplus exports to grid). Add net live house load (home - PV)
-            # and ~5% DC->AC conversion headroom so small exports never cap the battery below house load
-            # and large exports deliver closer to planned grid export (clamped to entity rated `max`).
-            gross_dis_kw = target_kw
-            has_load_sensor = bool(
-                config.get(CONF_HOME_POWER)
-                or config.get(CONF_PHASE_L1)
-                or config.get(CONF_PHASE_L2)
-                or config.get(CONF_PHASE_L3)
-            )
-            if has_load_sensor:
-                tel = self.read_telemetry(hass, config)
-                net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
-                gross_dis_kw = round((target_kw + net_house_kw) / 0.95, 3)
-
+            exp_val, dis_val = self.resolve_force_export_targets(hass, config, intent)
             any_ok = (
                 await self._async_write_sigen_min_soc(
                     hass, config, intent.target_soc_pct, actions, is_hold=False
                 )
                 or any_ok
             )
-            if dis_eid:
-                val = self._convert_kw_to_entity_units(hass, dis_eid, gross_dis_kw)
-                ok, _ = await self._async_set_number(hass, dis_eid, val, tolerance=0.05)
+            if dis_eid and dis_val is not None:
+                ok, _ = await self._async_set_number(hass, dis_eid, dis_val, tolerance=0.05)
                 if ok:
-                    actions.append(f"dis_lim={val}")
+                    actions.append(f"dis_lim={dis_val}")
+                    any_ok = True
+            if exp_eid and exp_val is not None:
+                ok, _ = await self._async_set_number(hass, exp_eid, exp_val, tolerance=0.05)
+                if ok:
+                    actions.append(f"exp_lim={exp_val}")
                     any_ok = True
             if mode_eid:
                 opt = self.resolve_ems_option(hass, config, mode_eid, InverterIntentType.FORCE_EXPORT)

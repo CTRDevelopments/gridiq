@@ -303,6 +303,11 @@ class AdapterConflictMonitor:
         cfg = self._coordinator.config
         self._watched.clear()
 
+        _KW_AWARE_KEYS = {
+            CONF_CHARGE_POWER_LIMIT_ENTITY,
+            CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+            CONF_EXPORT_LIMIT_ENTITY,
+        }
         for conf_key, adapter, label, kind, tol, settle_sec, unit in _WATCH_SPECS:
             if adapter == "ev" and not self._coordinator.ev_enabled:
                 continue
@@ -314,16 +319,24 @@ class AdapterConflictMonitor:
             eid_str = str(eid).strip()
             if not eid_str or eid_str in self._watched:
                 continue
+            st = self._coordinator.hass.states.get(eid_str)
+            eff_kind, eff_tol, eff_unit = kind, tol, unit
+            if conf_key in _KW_AWARE_KEYS:
+                dom = eid_str.split(".", 1)[0]
+                if conf_key == CONF_EXPORT_LIMIT_ENTITY and dom in ("number", "input_number"):
+                    eff_kind = "number"
+                    eff_tol = 75.0
+                if eff_kind == "number":
+                    eff_tol, eff_unit = self._resolve_power_limit_tolerance(st, eff_tol, eff_unit)
             self._watched[eid_str] = _WatchedMeta(
                 entity_id=eid_str,
                 adapter=adapter,
                 label=label,
-                kind=kind,
-                tolerance=tol,
+                kind=eff_kind,
+                tolerance=eff_tol,
                 settle_sec=settle_sec,
-                unit=unit,
+                unit=eff_unit,
             )
-            st = self._coordinator.hass.states.get(eid_str)
             if st is not None and str(st.state).strip().lower() not in _UNAVAILABLE_STATES:
                 self._last_valid_value[eid_str] = str(st.state)
 
@@ -344,6 +357,27 @@ class AdapterConflictMonitor:
         for unsub in self._settle_unsubs.values():
             unsub()
         self._settle_unsubs.clear()
+
+    @staticmethod
+    def _resolve_power_limit_tolerance(
+        st: Any, default_tol: float, default_unit: str
+    ) -> tuple[float, str]:
+        """Scale 75 W power-limit tolerance down to 0.15 kW for kW-denominated entities (e.g. Sigenergy)."""
+        if st is None or not getattr(st, "attributes", None):
+            return default_tol, default_unit
+        attrs = st.attributes
+        raw_u = str(attrs.get("unit_of_measurement") or "").strip()
+        low_u = raw_u.lower()
+        if low_u == "kw":
+            return 0.15, "kW"
+        if low_u == "w":
+            return 75.0, "W"
+        if low_u in ("%", "a"):
+            return (2.0 if low_u == "%" else 1.5), raw_u
+        max_attr = _parse_float(attrs.get("max"))
+        if max_attr is not None and max_attr <= 250.0:
+            return 0.15, (raw_u or "kW")
+        return default_tol, (raw_u or default_unit)
 
     def register_context(self, context: Context | None = None) -> Context:
         """Create and register a GridIQ Context for tagging adapter service calls."""
@@ -390,6 +424,19 @@ class AdapterConflictMonitor:
             else self._last_valid_value.get(eid)
         )
 
+        if meta.kind == "number" and meta.tolerance >= 50.0 and cur_st is not None:
+            dyn_tol, dyn_unit = self._resolve_power_limit_tolerance(cur_st, meta.tolerance, meta.unit)
+            if dyn_tol != meta.tolerance or dyn_unit != meta.unit:
+                meta = _WatchedMeta(
+                    entity_id=meta.entity_id,
+                    adapter=meta.adapter,
+                    label=meta.label,
+                    kind=meta.kind,
+                    tolerance=dyn_tol,
+                    settle_sec=meta.settle_sec,
+                    unit=dyn_unit,
+                )
+                self._watched[eid] = meta
         eff_kind = kind or meta.kind
         eff_tol = meta.tolerance if tolerance is None else float(tolerance)
         eff_settle = meta.settle_sec if settle_sec is None else float(settle_sec)

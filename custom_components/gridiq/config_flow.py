@@ -1511,17 +1511,16 @@ def _unified_inverter_schema(
                 _opt(CONF_EXPORT_LIMIT_ENTITY): _entity_sel(["number", "input_number", "switch", "input_boolean", "select"]),
             }
         )
-        if caps.supports_island_mode:
-            schema[
-                vol.Optional(
-                    CONF_INVERTER_OFFGRID_LIMIT_KW,
-                    default=float(defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
-                )
-            ] = selector.NumberSelector(
-                selector.NumberSelectorConfig(
-                    min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
-                )
+        schema[
+            vol.Optional(
+                CONF_INVERTER_OFFGRID_LIMIT_KW,
+                default=float(defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
             )
+        ] = selector.NumberSelector(
+            selector.NumberSelectorConfig(
+                min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
+            )
+        )
 
     return vol.Schema(schema)
 

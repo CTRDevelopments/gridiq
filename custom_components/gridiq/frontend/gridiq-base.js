@@ -1185,6 +1185,7 @@ export class GridIQBaseElement extends HTMLElement {
           if (fmt === 'cap') label.textContent = v > 0 ? `${v.toFixed(1)} kWh` : 'Uncapped';
           else if (fmt === 'kwh') label.textContent = `${v.toFixed(0)} kWh`;
           else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
+          else if (fmt === 'invac3') label.textContent = `${v.toFixed(1)} kW/ph · ${(v * 3).toFixed(1)} kW`;
           else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
           else if (fmt === 'p') label.textContent = `${v.toFixed(0)}p/kWh`;
           else if (fmt === 'dwell') label.textContent = v > 0 ? `${v.toFixed(2)}p/kWh/h` : 'Off';

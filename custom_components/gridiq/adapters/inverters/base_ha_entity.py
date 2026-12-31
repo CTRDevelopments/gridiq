@@ -1009,7 +1009,9 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
                     else:
                         target_val = max_v
                 cur = read_float(hass, eid)
-                if cur is not None and abs(cur - target_val) <= 0.5:
+                unit_c = str(attrs.get("unit_of_measurement") or "").strip().lower()
+                curt_tol = 0.05 if unit_c == "kw" else 0.5
+                if cur is not None and abs(cur - target_val) <= curt_tol:
                     return DispatchOutcome(
                         applied=True,
                         reason_code="pv_curtailment_active" if enable else "pv_curtailment_cleared",

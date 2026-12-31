@@ -102,6 +102,7 @@ from .const import (
     CONF_HEATPUMP_MODEL,
     CONF_HP_CONTROL_MODE,
     HP_CONTROL_MODE_ACTIVE,
+    CONF_EXPORT_LIMIT_ENTITY,
     CONF_HOME_POWER,
     CONF_HP_FLOW_TEMP,
     CONF_HP_THERMAL_POWER,
@@ -177,6 +178,7 @@ from .const import (
     DEFAULT_TARIFF_REGION,
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
+    INVERTER_BACKEND_SIGENERGY,
     EV_MODES,
     PHASE_THREE,
     ROOM_MOD_MODES,
@@ -281,6 +283,8 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._overload_guard_active: bool = False
         self._islanded_ev_reconnect_requested: bool = False
         self._last_phase_dispatch_ts: datetime.datetime | None = None
+        self._last_sigen_export_refresh_ts: datetime.datetime | None = None
+        self._last_sigen_export_load_kw: float | None = None
         self._last_drift_replan_ts: datetime.datetime | None = None
         self._soc_cold_start_sync_pending: bool = False
         self._seen_tomorrow_rate_sigs: dict[str, tuple[str, int, float]] = {}
@@ -2167,6 +2171,41 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.hass.async_create_task(self.async_run_dispatcher())
                 if self.ev_enabled:
                     self.hass.async_create_task(self.async_run_ev_controller())
+            return
+
+        if (
+            self.inverter_backend == INVERTER_BACKEND_SIGENERGY
+            and self.controls.get("dispatcher_enable", True)
+            and not getattr(self, "commissioning_active", False)
+        ):
+            exp_eid = str(self.config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
+            has_ct_export_lim = bool(exp_eid and exp_eid.split(".", 1)[0] in ("number", "input_number"))
+            disp_attrs = self.data.get("inverter_dispatch_attrs") or {}
+            is_live_force_export = (
+                disp_attrs.get("intent") == "force_export"
+                and not bool(disp_attrs.get("shadow_mode_active", False))
+            )
+            if is_live_force_export and not has_ct_export_lim:
+                net_house_kw = max(0.0, float(inv_tel.home_power_kw) - max(0.0, float(inv_tel.pv_power_kw)))
+                prev_load = self._last_sigen_export_load_kw
+                elapsed_s = (
+                    (now - self._last_sigen_export_refresh_ts).total_seconds()
+                    if self._last_sigen_export_refresh_ts is not None
+                    else 999.0
+                )
+                urgent_up = (
+                    float(inv_tel.grid_power_kw) > 0.25
+                    or (prev_load is not None and (net_house_kw - prev_load) >= 0.50)
+                )
+                calm_down = prev_load is not None and (prev_load - net_house_kw) >= 0.50
+                if (urgent_up and elapsed_s >= 12.0) or (calm_down and elapsed_s >= 30.0):
+                    self._last_sigen_export_load_kw = net_house_kw
+                    self._last_sigen_export_refresh_ts = now
+                    self.hass.async_create_task(self.async_run_dispatcher())
+                elif prev_load is None:
+                    self._last_sigen_export_load_kw = net_house_kw
+            else:
+                self._last_sigen_export_load_kw = None
 
     @callback
     def _handle_flexibility_tick(self, now: datetime.datetime) -> None:

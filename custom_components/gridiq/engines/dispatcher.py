@@ -193,7 +193,9 @@ def _get_restore_kwargs(coordinator: GridIQCoordinator) -> dict[str, Any]:
         "max_export_rate_kw": max_exp_kw,
         "restore_charge_limit": baseline.get("original_charge_limit"),
         "restore_discharge_limit": baseline.get("original_discharge_limit"),
+        "restore_export_limit": baseline.get("original_export_limit"),
         "restore_work_mode": baseline.get("original_work_mode"),
+        "pv_curtailment_active": bool(baseline.get("pv_curtailment_active", False)),
     }
 
 
@@ -742,7 +744,12 @@ async def async_restore_inverter_baseline(
     )
     restore_chg = baseline.get("original_charge_limit") if "charge_limit" in to_rewrite else None
     restore_dis = baseline.get("original_discharge_limit") if "discharge_limit" in to_rewrite else None
+    restore_exp = baseline.get("original_export_limit") if "export_limit" in to_rewrite else None
     restore_wm = baseline.get("original_work_mode") if "work_mode" in to_rewrite else None
+    max_exp_ctrl = max(
+        0.0,
+        float(coordinator.controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW)),
+    )
 
     grid_relay_ok = True
     if "grid_mode" in to_rewrite or "vebus_mode" in to_rewrite:
@@ -756,9 +763,12 @@ async def async_restore_inverter_baseline(
         intent=InverterIntentType.SAFE_PARK,
         target_power_kw=None,
         target_soc_pct=restore_soc,
+        max_export_rate_kw=max_exp_ctrl if max_exp_ctrl > 0.0 else None,
         restore_charge_limit=restore_chg,
         restore_discharge_limit=restore_dis,
+        restore_export_limit=restore_exp,
         restore_work_mode=restore_wm,
+        pv_curtailment_active=bool(baseline.get("pv_curtailment_active", False)),
         reason=reason,
         verify_after_write=False,
     )

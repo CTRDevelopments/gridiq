@@ -39,6 +39,8 @@ from ..const import (
     DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
     HIGH_SOC_DWELL_CAP_PCT,
     CONF_PV_COUPLING,
+    CONF_INVERTER_OFFGRID_LIMIT_KW,
+    DEFAULT_INVERTER_OFFGRID_LIMIT_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_PV_COUPLING,
     PV_COUPLING_DC,
@@ -772,6 +774,7 @@ def _solve_single_pairing_dp(
     solar_horizon_p90: list[float] | None = None,
     load_horizon_p10: list[float] | None = None,
     stochastic_weights: tuple[float, float, float] | None = None,
+    inverter_ac_cap_kw: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h backwards-induction DP (96x30m for UK or 192x15m for EU 15-min markets)."""
     import_p: list[float] = list(rates_spec["import_p"])
@@ -1002,6 +1005,11 @@ def _solve_single_pairing_dp(
         else float(max_export_rate_kw)
     )
     clip_solar_enabled = bool(dc_coupled_solar_clipping and eff_clip_cap_kw > 0.0)
+    eff_inv_ac_cap_kw: float | None = (
+        float(inverter_ac_cap_kw)
+        if (inverter_ac_cap_kw is not None and float(inverter_ac_cap_kw) > 0.0)
+        else None
+    )
 
     def simulate_free_slot_step(
         soc_in: float,
@@ -1239,8 +1247,16 @@ def _solve_single_pairing_dp(
                             voluntary_chg_grid_kwh = chg_req
                         elif act > 0.0:
                             eff_dis_kw = min(act, slot_state_max_exp[t][s_idx])
+                            if eff_inv_ac_cap_kw is not None:
+                                slot_net_load_ac = max(0.0, b_ld - b_pv)
+                                max_ac_exp_kwh = max(
+                                    0.0, (eff_inv_ac_cap_kw * slot_hrs) - slot_net_load_ac
+                                )
+                                want_exp_kwh = min(eff_dis_kw * slot_hrs, max_ac_exp_kwh)
+                            else:
+                                want_exp_kwh = eff_dis_kw * slot_hrs
                             grid_exp_delta = min(
-                                eff_dis_kw * slot_hrs,
+                                want_exp_kwh,
                                 max(0.0, new_soc - floor_kwh) * eta_dc_to_ac,
                             )
                             act_dis = grid_exp_delta / eta_dc_to_ac
@@ -1257,8 +1273,13 @@ def _solve_single_pairing_dp(
                             if act < 0.0:
                                 grid_imp += deficit
                             else:
+                                house_ac_cap_kwh = (
+                                    min(deficit, eff_inv_ac_cap_kw * slot_hrs)
+                                    if eff_inv_ac_cap_kw is not None
+                                    else deficit
+                                )
                                 house_ac_from_batt = min(
-                                    deficit, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
+                                    house_ac_cap_kwh, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
                                 )
                                 bat_house = house_ac_from_batt / eta_dc_to_ac
                                 new_soc -= bat_house
@@ -1428,7 +1449,12 @@ def _solve_single_pairing_dp(
                 if pv_t > ld_t:
                     soc_sim += min((pv_t - ld_t) * eta_bat_1way, cap_kwh - soc_sim)
             elif opt_act >= 0.5:
-                plan_exp_kw[t] = round(min(opt_act, slot_max_exp_f), 1)
+                eff_exp_cap_f = slot_max_exp_f
+                if eff_inv_ac_cap_kw is not None:
+                    net_house_kw_f = max(0.0, (ld_t - pv_t) / max(0.05, slot_hrs))
+                    eff_exp_cap_f = min(eff_exp_cap_f, max(0.0, eff_inv_ac_cap_kw - net_house_kw_f))
+                eff_plan_exp = round(min(opt_act, eff_exp_cap_f), 1)
+                plan_exp_kw[t] = eff_plan_exp if eff_plan_exp >= 0.5 else 0.0
                 grid_exp_delta = min(
                     plan_exp_kw[t] * slot_hrs,
                     max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac,
@@ -1438,7 +1464,12 @@ def _solve_single_pairing_dp(
                 if net > 0.0:
                     soc_sim += min(net * eta_bat_1way, cap_kwh - soc_sim)
                 else:
-                    house_ac = min(-net, max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac)
+                    house_ac_lim = (
+                        min(-net, eff_inv_ac_cap_kw * slot_hrs)
+                        if eff_inv_ac_cap_kw is not None
+                        else -net
+                    )
+                    house_ac = min(house_ac_lim, max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac)
                     soc_sim -= house_ac / eta_dc_to_ac
             else:
                 net = pv_t - ld_t
@@ -1722,6 +1753,9 @@ def _solve_single_pairing_dp(
                     grid_imp += ld - pv
             else:
                 eff_exp_kw = min(exp_kw, slot_max_exp)
+                if eff_inv_ac_cap_kw is not None:
+                    net_house_kw_l = max(0.0, (ld - pv) / max(0.05, slot_hrs))
+                    eff_exp_kw = min(eff_exp_kw, max(0.0, eff_inv_ac_cap_kw - net_house_kw_l))
                 if eff_exp_kw >= 0.5:
                     grid_exp_voluntary = min(
                         eff_exp_kw * slot_hrs,
@@ -1737,8 +1771,13 @@ def _solve_single_pairing_dp(
                     soc_curr += sol_bat
                     grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
                 else:
+                    house_ac_lim_l = (
+                        min(-net, eff_inv_ac_cap_kw * slot_hrs)
+                        if eff_inv_ac_cap_kw is not None
+                        else -net
+                    )
                     house_ac_from_batt = min(
-                        -net, max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac
+                        house_ac_lim_l, max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac
                     )
                     bat_house = house_ac_from_batt / eta_dc_to_ac
                     soc_curr -= bat_house
@@ -2196,6 +2235,7 @@ def _execute_multi_tariff_worker(
     solar_horizon_p90: list[float] | None = None,
     load_horizon_p10: list[float] | None = None,
     stochastic_weights: tuple[float, float, float] | None = None,
+    inverter_ac_cap_kw: float | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
@@ -2270,6 +2310,7 @@ def _execute_multi_tariff_worker(
             solar_horizon_p90=solar_horizon_p90 if pid == active_pairing_id else None,
             load_horizon_p10=load_horizon_p10 if pid == active_pairing_id else None,
             stochastic_weights=stochastic_weights if pid == active_pairing_id else None,
+            inverter_ac_cap_kw=inverter_ac_cap_kw,
         )
 
         # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
@@ -2354,6 +2395,7 @@ def _execute_multi_tariff_worker(
                     solar_horizon_p90=solar_horizon_p90 if pid == active_pairing_id else None,
                     load_horizon_p10=load_horizon_p10 if pid == active_pairing_id else None,
                     stochastic_weights=stochastic_weights if pid == active_pairing_id else None,
+                    inverter_ac_cap_kw=inverter_ac_cap_kw,
                 )
                 if pid == active_pairing_id:
                     self_heating_pass_used = True
@@ -2509,6 +2551,24 @@ async def async_run_simulation(
         0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
     )
     max_export_kw = physical_export_cap_kw
+    phase_count = 3.0 if getattr(coordinator, "is_three_phase", False) else 1.0
+    persisted_ctrls = (
+        (coordinator.storage.data or {}).get("persisted_controls") or {}
+        if getattr(coordinator, "storage", None) is not None
+        else {}
+    )
+    user_set_inv_ac = (
+        CONF_INVERTER_OFFGRID_LIMIT_KW in (coordinator.config or {})
+        or "inverter_offgrid_limit_kw" in persisted_ctrls
+    )
+    raw_per_phase_ac = float(
+        controls.get("inverter_offgrid_limit_kw", DEFAULT_INVERTER_OFFGRID_LIMIT_KW)
+        or DEFAULT_INVERTER_OFFGRID_LIMIT_KW
+    )
+    total_inv_ac_kw = raw_per_phase_ac * phase_count
+    if not user_set_inv_ac and max_export_kw > 0.0:
+        total_inv_ac_kw = max(total_inv_ac_kw, max_export_kw)
+    inverter_ac_cap_kw: float | None = total_inv_ac_kw if total_inv_ac_kw > 0.0 else None
     dc_coupled_solar_clipping = (
         str(coordinator.config.get(CONF_PV_COUPLING, DEFAULT_PV_COUPLING)).strip().lower()
         == PV_COUPLING_DC
@@ -2899,6 +2959,7 @@ async def async_run_simulation(
         solar_horizon_p90,
         load_horizon_p10,
         risk_weights,
+        inverter_ac_cap_kw,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
@@ -3019,6 +3080,7 @@ async def async_run_simulation(
                     offpeak_charge_mode=offpeak_charge_mode,
                     dc_coupled_solar_clipping=dc_coupled_solar_clipping,
                     ac_export_cap_kw=physical_export_cap_kw,
+                    inverter_ac_cap_kw=inverter_ac_cap_kw,
                     neg_export_curtail_enabled=neg_export_curtail_enabled,
                     neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
                     slot_minutes=active_slot_min,
