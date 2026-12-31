@@ -78,6 +78,7 @@ class GridIQNumberDescription(NumberEntityDescription):
     default_value: float
     requires_hp: bool = False
     requires_ev: bool = False
+    requires_dual_ev: bool = False
     requires_flexibility: bool = False
     requires_battery_preheat: bool = False
     requires_island_mode: bool = False
@@ -456,6 +457,21 @@ NUMBERS: tuple[GridIQNumberDescription, ...] = (
         trigger_ev=True,
     ),
     GridIQNumberDescription(
+        key="ev2_boost_amps",
+        name="EV Wallbox 02 Boost Charge Current",
+        icon="mdi:current-ac",
+        native_min_value=float(DEFAULT_EV_MIN_AMPS),
+        native_max_value=float(DEFAULT_EV_MAX_AMPS),
+        native_step=1.0,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        mode=NumberMode.SLIDER,
+        control_key="ev2_boost_amps",
+        default_value=float(DEFAULT_EV_BOOST_AMPS),
+        requires_ev=True,
+        requires_dual_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQNumberDescription(
         key="ev_solar_buffer_soc",
         name="EV Solar House Battery Buffer",
         icon="mdi:battery-charging-90",
@@ -736,6 +752,7 @@ def active_number_descriptions(
         for desc in NUMBERS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_dual_ev or coordinator.dual_ev_enabled)
         and (not desc.requires_flexibility or coordinator.flexibility_enabled)
         and (not desc.requires_battery_preheat or coordinator.supports_battery_preheat)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)

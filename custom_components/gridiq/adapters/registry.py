@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from ..const import (
     CONF_EBUSD_PREFIX,
     CONF_EV_CHARGER_BACKEND,
+    CONF_EV_CHARGER2_BACKEND,
     CONF_GX_GRID_SETPOINT_ENTITY,
     CONF_GX_MIN_SOC_ENTITY,
     CONF_GX_VEBUS_MODE_ENTITY,
@@ -339,6 +340,25 @@ def resolve_charger_adapter(config: dict[str, Any]) -> BaseChargerAdapter:
     if explicit and str(explicit) in _CHARGER_MAP:
         return _CHARGER_MAP[str(explicit)]
     return _CHARGER_MAP[EV_BACKEND_VICTRON_GX]
+
+
+def resolve_charger2_adapter(config: dict[str, Any]) -> BaseChargerAdapter:
+    """Resolve the secondary EV wallbox (Bay 2) charger adapter from ConfigEntry."""
+    explicit = config.get(CONF_EV_CHARGER2_BACKEND) or config.get(CONF_EV_CHARGER_BACKEND)
+    if explicit and str(explicit) in _CHARGER_MAP:
+        return _CHARGER_MAP[str(explicit)]
+    return resolve_charger_adapter(config)
+
+
+def discover_all_chargers(
+    hass: HomeAssistant, backend_id: str | None = None
+) -> list[dict[str, Any]]:
+    """Return all discovered wallbox entity dicts (supporting twin/multi Victron EVCS)."""
+    adapter = get_charger_adapter(backend_id)
+    if hasattr(adapter, "discover_all_devices"):
+        return list(adapter.discover_all_devices(hass))
+    single = adapter.discover(hass)
+    return [single] if single else []
 
 
 def detect_default_charger_adapter_id(hass: HomeAssistant) -> str:

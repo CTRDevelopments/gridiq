@@ -789,6 +789,15 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return bool(self.config.get(CONF_ENABLE_EV, False))
 
     @property
+    def dual_ev_enabled(self) -> bool:
+        """Return True when EV module and a second EV wallbox (Bay 2) are both enabled."""
+        if not self.ev_enabled:
+            return False
+        from .engines.dual_ev import is_dual_ev_enabled
+
+        return is_dual_ev_enabled(self.config)
+
+    @property
     def smart_loads_enabled(self) -> bool:
         """Return True if at least one PhaseAssist Tier 1.5 smart load switch is configured."""
         from .engines.smart_loads import get_configured_smart_loads
@@ -1746,6 +1755,9 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.get_entity_id(CONF_EV2_SOC_ENTITY),
                     self.get_entity_id(CONF_EV1_TRACKER_ENTITY),
                     self.get_entity_id(CONF_EV2_TRACKER_ENTITY),
+                    self.config.get("ev_charger2_status_entity"),
+                    self.config.get("ev_charger2_charge_switch_entity"),
+                    self.config.get("ev_charger2_power"),
                 )
                 if eid
             ]

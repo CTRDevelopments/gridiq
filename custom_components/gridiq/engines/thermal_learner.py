@@ -95,6 +95,14 @@ def get_thermal_learning_state(coordinator: GridIQCoordinator) -> dict[str, Any]
     tl.setdefault("dhw_run_hours_weekday", [])
     tl.setdefault("dhw_run_hours_weekend", [])
     tl.setdefault("dhw_cycle_history", [])
+    tl.setdefault("dhw_loss_samples", 0)
+    tl.setdefault("dhw_loss_nights", 0)
+    tl.setdefault("dhw_loss_dates", [])
+    tl.setdefault("dhw_loss_u_w_k", None)
+    tl.setdefault("dhw_loss_k_hr", None)
+    tl.setdefault("dhw_loss_cool_c_hr", None)
+    tl.setdefault("dhw_loss_kwh_24h", None)
+    tl.setdefault("dhw_loss_tracker", None)
     tl.setdefault("learned_curve", None)
     tl.setdefault("curve_samples", 0)
     tl.setdefault("space_cop_trim", 1.0)
@@ -376,6 +384,171 @@ def _update_dhw_cycle_tracker(
         tl["dhw_cycle"] = None
 
 
+
+def classify_dhw_erp_band(loss_kwh_24h: float, volume_l: float = 250.0) -> dict[str, str]:
+    """Classify DHW cylinder standing loss (kWh/24h at 60C vs 20C) into EU/UK ErP Band A+..E."""
+    v = max(50.0, float(volume_l or 250.0))
+    v04 = v ** 0.4
+    max_ap = (5.5 + 3.16 * v04) * 0.024
+    max_a = (8.5 + 4.25 * v04) * 0.024
+    max_b = (12.0 + 5.93 * v04) * 0.024
+    max_c = (16.66 + 8.33 * v04) * 0.024
+    max_d = (21.0 + 10.33 * v04) * 0.024
+    loss = max(0.0, float(loss_kwh_24h))
+    if loss <= max_ap:
+        return {"band": "A+", "label": "ErP Band A+ (Ultra-Insulated)"}
+    if loss <= max_a:
+        return {"band": "A", "label": "ErP Band A (Excellent)"}
+    if loss <= max_b:
+        return {"band": "B", "label": "ErP Band B (Good)"}
+    if loss <= max_c:
+        return {"band": "C", "label": "ErP Band C (Standard)"}
+    if loss <= max_d:
+        return {"band": "D", "label": "ErP Band D (Fair — Check Pipework)"}
+    return {"band": "E", "label": "ErP Band E (High Loss — Inspect Insulation)"}
+
+
+def _default_dhw_prior_u_w_k(volume_l: float) -> float:
+    """Return ErP Band C standing-loss prior U_dhw (W/C) before overnight samples accumulate."""
+    v = max(50.0, float(volume_l or 250.0))
+    watts_40k = 14.5 + 7.2 * (v ** 0.4)
+    return round(watts_40k / 40.0, 3)
+
+
+def _update_dhw_standing_loss_learner(
+    coordinator: GridIQCoordinator,
+    tl: dict[str, Any],
+    telemetry: HeatPumpTelemetry,
+    now_dt: datetime.datetime,
+    *,
+    diverter_power_kw: float = 0.0,
+) -> None:
+    """Passively learn DHW cylinder standing loss (U_dhw & kWh/24h) during quiet overnight hours."""
+    cyl_temp = telemetry.dhw_temp_c
+    if cyl_temp is None:
+        return
+
+    now_ts = now_dt.timestamp()
+    tracker = tl.get("dhw_loss_tracker")
+    if not isinstance(tracker, dict):
+        tracker = {"last_heat_end_ts": None, "seg_start_ts": None, "seg_start_c": None, "last_ts": None, "last_c": None}
+        tl["dhw_loss_tracker"] = tracker
+
+    is_dhw_or_div = (
+        telemetry.operating_mode == HeatPumpOperatingMode.DHW
+        or float(diverter_power_kw or 0.0) > 0.1
+    )
+    if is_dhw_or_div:
+        tracker["last_heat_end_ts"] = now_ts
+        tracker["seg_start_ts"] = None
+        tracker["seg_start_c"] = None
+        tracker["last_ts"] = None
+        tracker["last_c"] = None
+        return
+
+    def _finalize_segment() -> None:
+        st_ts = tracker.get("seg_start_ts")
+        en_ts = tracker.get("last_ts")
+        st_c = tracker.get("seg_start_c")
+        en_c = tracker.get("last_c")
+        tracker["seg_start_ts"] = None
+        tracker["seg_start_c"] = None
+        tracker["last_ts"] = None
+        tracker["last_c"] = None
+        if st_ts is None or en_ts is None or st_c is None or en_c is None:
+            return
+        dur_hr = (float(en_ts) - float(st_ts)) / 3600.0
+        drop_c = float(st_c) - float(en_c)
+        if dur_hr < 1.5 or drop_c <= 0.05:
+            return
+        cool_c_hr = drop_c / dur_hr
+        if cool_c_hr > 1.8:
+            return
+        amb_c = float(telemetry.indoor_temp_c) if telemetry.indoor_temp_c is not None else 20.0
+        amb_c = max(10.0, min(28.0, amb_c))
+        d_start = float(st_c) - amb_c
+        d_end = float(en_c) - amb_c
+        if d_start <= 8.0 or d_end <= 5.0 or d_end >= d_start:
+            return
+        k_hr = -math.log(d_end / d_start) / dur_hr
+        if not (0.001 <= k_hr <= 0.06):
+            return
+        vol_l = max(50.0, float(coordinator.controls.get("dhw_volume", 300.0)))
+        c_dhw_wh_k = vol_l * 1.163
+        u_w_k = max(0.4, min(12.0, k_hr * c_dhw_wh_k))
+        n_prev = int(tl.get("dhw_loss_samples", 0))
+        alpha = 0.30 if n_prev < 5 else 0.14
+        prev_u = float(tl["dhw_loss_u_w_k"]) if tl.get("dhw_loss_u_w_k") is not None else u_w_k
+        prev_k = float(tl["dhw_loss_k_hr"]) if tl.get("dhw_loss_k_hr") is not None else k_hr
+        prev_rate = float(tl["dhw_loss_cool_c_hr"]) if tl.get("dhw_loss_cool_c_hr") is not None else cool_c_hr
+        new_u = (1.0 - alpha) * prev_u + alpha * u_w_k
+        new_k = (1.0 - alpha) * prev_k + alpha * k_hr
+        new_rate = (1.0 - alpha) * prev_rate + alpha * cool_c_hr
+        tl["dhw_loss_u_w_k"] = round(new_u, 3)
+        tl["dhw_loss_k_hr"] = round(new_k, 5)
+        tl["dhw_loss_cool_c_hr"] = round(new_rate, 3)
+        tl["dhw_loss_kwh_24h"] = round(0.96 * new_u, 2)
+        tl["dhw_loss_samples"] = n_prev + 1
+        d_str = now_dt.strftime("%Y-%m-%d")
+        dates = list(tl.get("dhw_loss_dates") or [])
+        if d_str not in dates:
+            dates.append(d_str)
+            tl["dhw_loss_dates"] = dates[-30:]
+            tl["dhw_loss_nights"] = len(tl["dhw_loss_dates"])
+
+    if not (0 <= now_dt.hour < 6):
+        _finalize_segment()
+        return
+
+    last_heat_end = tracker.get("last_heat_end_ts")
+    if last_heat_end is not None and (now_ts - float(last_heat_end)) < (45.0 * 60.0):
+        return
+
+    is_disturbed = (
+        telemetry.operating_mode in (HeatPumpOperatingMode.DEFROST, HeatPumpOperatingMode.HEATING)
+        or float(telemetry.elec_power_kw or 0.0) > 0.35
+    )
+    if is_disturbed:
+        _finalize_segment()
+        return
+
+    prev_ts = tracker.get("last_ts")
+    prev_c = tracker.get("last_c")
+    if prev_ts is None or prev_c is None:
+        tracker["seg_start_ts"] = now_ts
+        tracker["seg_start_c"] = float(cyl_temp)
+        tracker["last_ts"] = now_ts
+        tracker["last_c"] = float(cyl_temp)
+        return
+
+    dt_min = (now_ts - float(prev_ts)) / 60.0
+    if dt_min <= 0.5:
+        return
+    if dt_min > 90.0:
+        _finalize_segment()
+        tracker["seg_start_ts"] = now_ts
+        tracker["seg_start_c"] = float(cyl_temp)
+        tracker["last_ts"] = now_ts
+        tracker["last_c"] = float(cyl_temp)
+        return
+
+    step_drop = float(prev_c) - float(cyl_temp)
+    max_step_drop = max(0.8, 1.0 * (dt_min / 30.0))
+    if step_drop > max_step_drop or step_drop < -0.3:
+        _finalize_segment()
+        return
+
+    tracker["last_ts"] = now_ts
+    tracker["last_c"] = float(cyl_temp)
+    seg_hrs = (now_ts - float(tracker["seg_start_ts"])) / 3600.0
+    if seg_hrs >= 3.0:
+        _finalize_segment()
+        tracker["seg_start_ts"] = now_ts
+        tracker["seg_start_c"] = float(cyl_temp)
+        tracker["last_ts"] = now_ts
+        tracker["last_c"] = float(cyl_temp)
+
+
 def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
     """Return learned DHW stratification factor, observed run hour, and rolling 7-day DHW energy."""
     tl = get_thermal_learning_state(coordinator)
@@ -403,6 +576,24 @@ def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
         dhw_days_e = [float(c.get("elec_kwh", 0.0)) for c in cyc_hist if float(c.get("elec_kwh", 0.0)) >= 0.1]
         dhw_days_q = [float(c.get("therm_kwh", 0.0)) for c in cyc_hist if float(c.get("therm_kwh", 0.0)) >= 0.2]
 
+    vol_l = max(50.0, float(coordinator.controls.get("dhw_volume", 300.0)))
+    n_loss = int(tl.get("dhw_loss_samples", 0))
+    is_loss_learned = n_loss > 0 and tl.get("dhw_loss_u_w_k") is not None
+    u_w_k = float(tl["dhw_loss_u_w_k"]) if is_loss_learned else _default_dhw_prior_u_w_k(vol_l)
+    loss_kwh_24h = (
+        float(tl["dhw_loss_kwh_24h"])
+        if (is_loss_learned and tl.get("dhw_loss_kwh_24h") is not None)
+        else round(0.96 * u_w_k, 2)
+    )
+    cool_c_hr = (
+        float(tl["dhw_loss_cool_c_hr"])
+        if (is_loss_learned and tl.get("dhw_loss_cool_c_hr") is not None)
+        else round((u_w_k * 30.0) / (vol_l * 1.163), 3)
+    )
+    erp = classify_dhw_erp_band(loss_kwh_24h, vol_l)
+    offpeak_gbp = float(coordinator.controls.get("offpeak_buy_price", 0.07) or 0.07)
+    loss_cost_day = round((loss_kwh_24h / 2.8) * max(0.0, offpeak_gbp), 2)
+
     return {
         "strat_factor": round(strat, 2),
         "strat_samples": n_strat,
@@ -414,6 +605,15 @@ def get_dhw_learning_summary(coordinator: GridIQCoordinator) -> dict[str, Any]:
         "weekend_start_samples": len(we_hrs),
         "rolling_7d_dhw_elec_kwh": round(sum(dhw_days_e) / len(dhw_days_e), 3) if dhw_days_e else None,
         "rolling_7d_dhw_therm_kwh": round(sum(dhw_days_q) / len(dhw_days_q), 2) if dhw_days_q else None,
+        "standing_loss_learned": is_loss_learned,
+        "standing_loss_samples": n_loss,
+        "standing_loss_nights": int(tl.get("dhw_loss_nights", 0)),
+        "standing_loss_u_w_k": round(u_w_k, 3),
+        "standing_loss_cool_c_hr": round(cool_c_hr, 2),
+        "standing_loss_kwh_24h": round(loss_kwh_24h, 2),
+        "standing_loss_erp_band": erp["band"],
+        "standing_loss_erp_label": erp["label"],
+        "standing_loss_cost_day_gbp": loss_cost_day,
     }
 
 
@@ -589,6 +789,26 @@ def update_passive_thermal_learner(
         eff_therm_kw=eff_therm_kw,
         dt_hrs=dt_hrs,
         now_dt=now_dt,
+    )
+    _div_kw = 0.0
+    try:
+        from ..adapters.heatpumps.base_heatpump import resolve_effective_diverter_power_entity
+
+        _div_eid = resolve_effective_diverter_power_entity(coordinator.config)
+        if _div_eid:
+            _div_st = coordinator.hass.states.get(_div_eid)
+            if _div_st is not None and str(_div_st.state).strip().lower() not in ("unknown", "unavailable", ""):
+                _v = float(_div_st.state)
+                _u = str(_div_st.attributes.get("unit_of_measurement") or "W").strip().lower()
+                _div_kw = _v if _u == "kw" else (_v / 1000.0)
+    except Exception:  # noqa: BLE001
+        _div_kw = 0.0
+    _update_dhw_standing_loss_learner(
+        coordinator,
+        tl,
+        telemetry,
+        now_dt,
+        diverter_power_kw=_div_kw,
     )
 
     if (

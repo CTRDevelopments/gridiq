@@ -318,6 +318,7 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     "ev_session_cost": "ev_session_cost",
     "ev_smart_slot_hours": "ev_smart_slot_hours",
     "ev_planned_charge_slot_active": "ev_planned_slot_sensor",
+    "ev2_planned_charge_slot_active": "ev2_planned_slot_sensor",
     # Switches
     "dispatcher": "dispatcher_enable",
     "shadow_mode": "shadow_mode",
@@ -410,6 +411,10 @@ _NATIVE_KEY_TO_CARD_KEY: dict[str, str] = {
     # EV Selects
     "ev_mode": "ev_mode",
     "ev_vehicle_override": "ev_vehicle_override",
+    "ev2_mode": "ev2_mode",
+    "ev2_vehicle_override": "ev2_vehicle_override",
+    "ev_dual_priority": "ev_dual_priority",
+    "ev2_boost_amps": "ev2_boost_amps",
     # Buttons
     "dispatch_now": "btn_dispatch_now",
     "calc_target": "btn_calc_target",
@@ -801,9 +806,17 @@ def _ws_get_config(
             "coupled_thermal": coordinator.data.get("coupled_thermal") or None,
             "ev_meta": {
                 "charger_backend": active_charger_id,
+                "charger1_name": str(cfg.get("ev_charger1_name") or "Wallbox 01"),
                 "wiring_position": str(cfg.get(CONF_EV_WIRING_POSITION, EV_WIRING_AC_OUT)),
                 "phase_mode": str(cfg.get(CONF_EV_PHASE_MODE, PHASE_THREE)),
+                "phase_line": str(cfg.get("ev_phase_line") or "L1"),
                 "supports_display_lock": coordinator.supports_display_lock,
+                "dual_ev_enabled": bool(coordinator.dual_ev_enabled),
+                "charger2_name": str(cfg.get("ev_charger2_name") or "Wallbox 02"),
+                "charger2_backend": str(cfg.get("ev_charger2_backend") or active_charger_id),
+                "charger2_wiring_position": str(cfg.get("ev_charger2_wiring_position") or EV_WIRING_AC_OUT),
+                "charger2_phase_mode": str(cfg.get("ev_charger2_phase_mode") or "single"),
+                "charger2_phase_line": str(cfg.get("ev_charger2_phase_line") or "L1"),
             },
             "smart_slot_meta": {
                 "cap_hours": float(

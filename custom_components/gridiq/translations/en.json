@@ -543,7 +543,8 @@
           "smart_loads": "Smart Loads (Auto-Off & Surplus Dump)",
           "ai_assist": "AI Assistant / Assist & MCP (Read-Only)",
           "health_alerts": "Proactive Health & Anomaly Push Alerts",
-          "pv_strings": "Solar Strings & MPPT Comparison (East / South / West)"
+          "pv_strings": "Solar Strings & MPPT Comparison (East / South / West)",
+          "ev_charger2": "Second EV Wallbox (Dual EV Bay 2)"
         }
       },
       "section_saved": {
@@ -1128,6 +1129,26 @@
           "pv_str_8_daily": "String 8 \u2014 Daily Yield Sensor (Optional, Auto-Integrated if Blank)",
           "pv_str_8_panels": "String 8 \u2014 Number of Panels (Optional, for W/panel)",
           "pv_str_8_wp": "String 8 \u2014 Panel Rating Wp (Optional, for % Rated)"
+        }
+      },
+      "ev_charger2": {
+        "title": "Second EV Wallbox (Dual EV Bay 2)",
+        "description": "{dual_ev_note}",
+        "data": {
+          "enable_second_ev_charger": "Enable Second EV Wallbox (Twin-Bay Dual EV Mode)",
+          "rediscover_ev_charger2": "Auto-Discover Wallbox 02 Entities (Skips Wallbox 01)",
+          "ev_charger1_name": "Wallbox 01 \u2014 Display Name",
+          "ev_charger2_name": "Wallbox 02 \u2014 Display Name",
+          "ev_charger2_backend": "Wallbox 02 \u2014 Charger Brand / Integration",
+          "ev_charger2_wiring_position": "Wallbox 02 \u2014 Electrical Wiring Position",
+          "ev_charger2_phase_mode": "Wallbox 02 \u2014 Supply Phases (1-Phase / 3-Phase)",
+          "ev_charger2_phase_line": "Wallbox 02 \u2014 Connected Phase Line (Single-Phase Only)",
+          "ev_charger2_power": "Wallbox 02 \u2014 Live Power Sensor",
+          "ev_charger2_status_entity": "Wallbox 02 \u2014 Charger Status Sensor",
+          "ev_charger2_session_energy_entity": "Wallbox 02 \u2014 Session Energy Sensor (Optional)",
+          "ev_charger2_charge_switch_entity": "Wallbox 02 \u2014 Start / Stop Charge Switch",
+          "ev_charger2_current_limit_entity": "Wallbox 02 \u2014 Charge Current Limit Number (A)",
+          "ev_charger2_mode_entity": "Wallbox 02 \u2014 Charger Mode Select (Optional)"
         }
       }
     }

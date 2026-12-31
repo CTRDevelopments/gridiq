@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.88"
+    assert manifest["version"] == VERSION == "0.8.0-beta.89"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.88"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.89"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.88"
+    assert report.bundle_version == "0.8.0-beta.89"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.88"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.89"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.88"
+    assert wrapped_report.bundle_version == "0.8.0-beta.89"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.88"
+    assert sample_report.bundle_version == "0.8.0-beta.89"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-374%20passing" in rm_txt
+    assert "pytest-382%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-374%20passing" in rm_txt
+    assert "pytest-382%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-374%20passing" in rm_txt
+    assert "pytest-382%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-374%20passing" in rm_txt
+    assert "pytest-382%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-374%20passing" in rm_txt
+    assert "pytest-382%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21417,5 +21417,294 @@ def test_beta88_final_docs_sweep_new_screenshots_and_jargon_free_predbat_guide()
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_txt
+    assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+# =============================================================================
+# BETA.89: DUAL EV WALLBOXES, 4-TAB EV CARD (OPTION C TWIN BAY) & DHW STANDING LOSS
+# =============================================================================
+
+
+def test_beta89_victron_evcs_multi_device_discovery_orders_3p_bay1_and_1p_bay2(fake_hass: Any) -> None:
+    """VictronEVCSChargerAdapter.discover_all_devices cleanly separates two Cerbo GX EVCS units by device_id."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.chargers.victron_evcs import VictronEVCSChargerAdapter
+    from custom_components.gridiq.const import CONF_EV_PHASE_MODE, CONF_EV_POWER, PHASE_SINGLE, PHASE_THREE
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    for eid, dom, dclass, unit in (
+        ("sensor.evcs_inv_ac_power", "sensor", "power", "W"),
+        ("sensor.evcs_inv_l1_power", "sensor", "power", "W"),
+        ("sensor.evcs_inv_status", "sensor", "", ""),
+        ("switch.evcs_inv_start_stop", "switch", "", ""),
+        ("number.evcs_inv_set_current", "number", "", "A"),
+    ):
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, domain=dom, platform="victron_gx", unique_id=eid, device_id="dev_evcs_1p", disabled=False, original_name=eid
+        )
+        fake_hass.states.set(eid, "10" if dom != "switch" else "off", {"device_class": dclass, "unit_of_measurement": unit})
+
+    for eid, dom, dclass, unit in (
+        ("sensor.evcs_grid_ac_power", "sensor", "power", "W"),
+        ("sensor.evcs_grid_l1_power", "sensor", "power", "W"),
+        ("sensor.evcs_grid_l2_power", "sensor", "power", "W"),
+        ("sensor.evcs_grid_l3_power", "sensor", "power", "W"),
+        ("sensor.evcs_grid_status", "sensor", "", ""),
+        ("switch.evcs_grid_start_stop", "switch", "", ""),
+        ("number.evcs_grid_set_current", "number", "", "A"),
+    ):
+        reg.entities[eid] = er.RegistryEntry(
+            entity_id=eid, domain=dom, platform="victron_gx", unique_id=eid, device_id="dev_evcs_3p", disabled=False, original_name=eid
+        )
+        fake_hass.states.set(eid, "10" if dom != "switch" else "off", {"device_class": dclass, "unit_of_measurement": unit})
+
+    adapter = VictronEVCSChargerAdapter()
+    devs = adapter.discover_all_devices(fake_hass)
+    assert len(devs) == 2
+    assert devs[0][CONF_EV_PHASE_MODE] == PHASE_THREE
+    assert devs[0][CONF_EV_POWER] == "sensor.evcs_grid_ac_power"
+    assert devs[1][CONF_EV_PHASE_MODE] == PHASE_SINGLE
+    assert devs[1][CONF_EV_POWER] == "sensor.evcs_inv_ac_power"
+
+
+def test_beta89_dual_ev_asymmetric_phase_assist_protects_l1_and_ac_out_only() -> None:
+    """Asymmetric PhaseAssist splits shared L1 fuse headroom across 3P Grid Direct + 1P L1 AC-Out while enforcing pass-through ONLY on AC-Out."""
+    from custom_components.gridiq.const import EV_WIRING_AC_OUT, EV_WIRING_GRID_DIRECT
+    from custom_components.gridiq.engines.dual_ev import compute_dual_phase_assist_split
+
+    res = compute_dual_phase_assist_split(
+        non_ev_grid_phases_kw={"L1": 4.6, "L2": 1.0, "L3": 1.0},
+        non_ev_ac_out_phases_kw={"L1": 4.6, "L2": 1.0, "L3": 1.0},
+        fuse_soft_kw=13.8,
+        passthrough_soft_kw=9.2,
+        bay1_want_amps=24,
+        bay1_phases=3,
+        bay1_phase_line="L1",
+        bay1_wiring=EV_WIRING_GRID_DIRECT,
+        bay2_want_amps=32,
+        bay2_phases=1,
+        bay2_phase_line="L1",
+        bay2_wiring=EV_WIRING_AC_OUT,
+        priority_mode="Wallbox 01 First",
+    )
+    assert res["bay1_cap_amps"] >= 24
+    assert res["bay2_cap_amps"] == 20
+    assert res["bay1_amps"] + res["bay2_amps"] <= 40
+    assert res["bay1_amps"] == 24 and res["bay2_amps"] == 16
+    assert res["limiting_phase"] == "L1" and res["throttled"] is True
+
+
+def test_beta89_dual_ev_1p_to_3p_smart_solar_cascading() -> None:
+    """1P -> 3P solar cascade captures 1.38-4.14 kW on 1P Bay 2 and cascades >= 5.52 kW across both 3P Bay 1 + 1P Bay 2."""
+    from custom_components.gridiq.engines.dual_ev import allocate_dual_solar_cascade
+
+    low = allocate_dual_solar_cascade(
+        solar_surplus_kw=2.5,
+        bay1_eligible=True, bay1_phases=3, bay1_max_amps=16,
+        bay2_eligible=True, bay2_phases=1, bay2_max_amps=32,
+    )
+    assert low["bay1_amps"] == 0 and low["bay2_amps"] >= 10
+    assert "1P Low-Sun" in low["cascade_state"]
+
+    high = allocate_dual_solar_cascade(
+        solar_surplus_kw=8.0,
+        bay1_eligible=True, bay1_phases=3, bay1_max_amps=16,
+        bay2_eligible=True, bay2_phases=1, bay2_max_amps=32,
+    )
+    assert high["bay1_amps"] >= 6 and high["bay2_amps"] >= 6
+    assert "Dual 1P + 3P Cascade" in high["cascade_state"]
+
+
+@pytest.mark.asyncio
+async def test_beta89_dual_ev_bay2_dispatch_outage_pause_and_shadow_mode(fake_hass: Any) -> None:
+    """Bay 2 dispatches Wallbox 02 in off-peak, pauses AC-Out during grid outage, and writes zero commands in Shadow Mode."""
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV, CONF_ENABLE_SECOND_EV_CHARGER, CONF_EV_CHARGER2_BACKEND,
+        CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY, CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY,
+        CONF_EV_CHARGER2_PHASE_MODE, CONF_EV_CHARGER2_POWER, CONF_EV_CHARGER2_STATUS_ENTITY,
+        CONF_EV_CHARGER2_WIRING_POSITION, EV_BACKEND_VICTRON_GX, EV_WIRING_AC_OUT, EV_WIRING_GRID_DIRECT, PHASE_SINGLE,
+    )
+    from custom_components.gridiq.engines.dual_ev import async_evaluate_and_dispatch_charger2
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_EV: True,
+            CONF_ENABLE_SECOND_EV_CHARGER: True,
+            CONF_EV_CHARGER2_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_CHARGER2_WIRING_POSITION: EV_WIRING_AC_OUT,
+            CONF_EV_CHARGER2_PHASE_MODE: PHASE_SINGLE,
+            CONF_EV_CHARGER2_POWER: "sensor.ev2_power",
+            CONF_EV_CHARGER2_STATUS_ENTITY: "sensor.ev2_status",
+            CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY: "switch.ev2_charge",
+            CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY: "number.ev2_amps",
+        },
+    )
+    fake_hass.states.set("sensor.ev2_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.ev2_status", "Connected")
+    fake_hass.states.set("switch.ev2_charge", "off")
+    fake_hass.states.set("number.ev2_amps", "16")
+
+    res_out = await async_evaluate_and_dispatch_charger2(
+        coord,
+        vehicles=[], bay1_vehicle_id=None, bay1_amps=0, bay1_charging=False, bay1_power_kw=0.0,
+        bay1_wiring=EV_WIRING_GRID_DIRECT, bay1_phases=3, bay1_phase_line="L1", bay1_deadline_urgent=False,
+        in_offpeak=True, smart_slot_active=False, free_energy_active=False, solar_surplus_kw=0.0,
+        solar_profitable=False, grid_outage_active=True, is_islanded_now=False, active_import_gbp=0.07,
+        non_ev_grid_phases_kw={"L1": 1.0, "L2": 1.0, "L3": 1.0},
+        non_ev_ac_out_phases_kw={"L1": 1.0, "L2": 1.0, "L3": 1.0},
+        fuse_soft_kw=18.0, passthrough_soft_kw=11.0, shadow_mode_active=True, ev_auto_enabled=True,
+    )
+    assert res_out["status"] == "Paused (Grid Outage)"
+    assert res_out["target_amps"] == 0
+    assert len(fake_hass.services.calls) == 0
+
+    res_live = await async_evaluate_and_dispatch_charger2(
+        coord,
+        vehicles=[], bay1_vehicle_id=None, bay1_amps=16, bay1_charging=True, bay1_power_kw=11.0,
+        bay1_wiring=EV_WIRING_GRID_DIRECT, bay1_phases=3, bay1_phase_line="L1", bay1_deadline_urgent=False,
+        in_offpeak=True, smart_slot_active=False, free_energy_active=False, solar_surplus_kw=0.0,
+        solar_profitable=False, grid_outage_active=False, is_islanded_now=False, active_import_gbp=0.07,
+        non_ev_grid_phases_kw={"L1": 1.0, "L2": 1.0, "L3": 1.0},
+        non_ev_ac_out_phases_kw={"L1": 1.0, "L2": 1.0, "L3": 1.0},
+        fuse_soft_kw=18.0, passthrough_soft_kw=11.0, shadow_mode_active=False, ev_auto_enabled=True,
+    )
+    assert res_live["target_amps"] >= 6
+    assert coord.data["ev2_planned_slot_active"] is True
+    assert len(fake_hass.services.calls) >= 1
+
+
+def test_beta89_dual_ev_entities_gated_on_dual_ev_enabled(fake_hass: Any) -> None:
+    """Dual EV select/number/binary_sensor entities appear ONLY when dual_ev_enabled is True."""
+    from custom_components.gridiq.binary_sensor import active_binary_sensor_descriptions
+    from custom_components.gridiq.const import CONF_ENABLE_EV, CONF_ENABLE_SECOND_EV_CHARGER
+    from custom_components.gridiq.number import active_number_descriptions
+    from custom_components.gridiq.select import active_select_descriptions
+
+    c1 = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True, CONF_ENABLE_SECOND_EV_CHARGER: False})
+    assert "ev2_planned_charge_slot_active" not in {d.key for d in active_binary_sensor_descriptions(c1)}
+    assert "ev2_mode" not in {d.key for d in active_select_descriptions(c1)}
+    assert "ev_dual_priority" not in {d.key for d in active_select_descriptions(c1)}
+    assert "ev2_boost_amps" not in {d.key for d in active_number_descriptions(c1)}
+
+    c2 = _make_coordinator(fake_hass, {CONF_ENABLE_EV: True, CONF_ENABLE_SECOND_EV_CHARGER: True})
+    assert "ev2_planned_charge_slot_active" in {d.key for d in active_binary_sensor_descriptions(c2)}
+    assert {"ev2_mode", "ev2_vehicle_override", "ev_dual_priority"}.issubset({d.key for d in active_select_descriptions(c2)})
+    assert "ev2_boost_amps" in {d.key for d in active_number_descriptions(c2)}
+
+
+def test_beta89_dhw_overnight_standing_loss_learner_learns_quiet_cooling_and_rejects_drawoffs(fake_hass: Any) -> None:
+    """Overnight DHW standing-loss learner measures 00:00-06:00 cooling accurately, enforces 45m cooldown, and rejects >1C/30m draw-offs."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpOperatingMode, HeatPumpTelemetry
+    from custom_components.gridiq.engines.thermal_learner import (
+        _update_dhw_standing_loss_learner,
+        classify_dhw_erp_band,
+        get_dhw_learning_summary,
+        get_thermal_learning_state,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["dhw_volume"] = 250.0
+    tl = get_thermal_learning_state(coord)
+
+    s0 = get_dhw_learning_summary(coord)
+    assert s0["standing_loss_learned"] is False
+    assert s0["standing_loss_kwh_24h"] > 1.0
+
+    base_dt = _dt.datetime(2026, 12, 30, 1, 0, 0)
+    for step_idx in range(9):
+        t_now = base_dt + _dt.timedelta(minutes=30 * step_idx)
+        cyl_c = 55.0 - 0.15 * step_idx
+        tel = HeatPumpTelemetry(
+            operating_mode=HeatPumpOperatingMode.STANDBY,
+            dhw_temp_c=cyl_c,
+            indoor_temp_c=20.0,
+            elec_power_kw=0.02,
+        )
+        _update_dhw_standing_loss_learner(coord, tl, tel, t_now)
+    _update_dhw_standing_loss_learner(
+        coord, tl, HeatPumpTelemetry(operating_mode=HeatPumpOperatingMode.STANDBY, dhw_temp_c=53.5, indoor_temp_c=20.0, elec_power_kw=0.02),
+        _dt.datetime(2026, 12, 30, 6, 5, 0),
+    )
+
+    s1 = get_dhw_learning_summary(coord)
+    assert s1["standing_loss_learned"] is True
+    assert s1["standing_loss_samples"] >= 1
+    assert s1["standing_loss_nights"] == 1
+    assert 1.5 <= s1["standing_loss_kwh_24h"] <= 3.5
+    assert s1["standing_loss_erp_band"] in ("A+", "A", "B", "C", "D", "E")
+
+    u_before = s1["standing_loss_u_w_k"]
+    _update_dhw_standing_loss_learner(
+        coord, tl, HeatPumpTelemetry(operating_mode=HeatPumpOperatingMode.STANDBY, dhw_temp_c=54.0, indoor_temp_c=20.0, elec_power_kw=0.02),
+        _dt.datetime(2026, 12, 31, 1, 0, 0),
+    )
+    _update_dhw_standing_loss_learner(
+        coord, tl, HeatPumpTelemetry(operating_mode=HeatPumpOperatingMode.STANDBY, dhw_temp_c=49.5, indoor_temp_c=20.0, elec_power_kw=0.02),
+        _dt.datetime(2026, 12, 31, 1, 30, 0),
+    )
+    assert get_dhw_learning_summary(coord)["standing_loss_u_w_k"] == u_before
+    assert classify_dhw_erp_band(1.0, 250.0)["band"] in ("A+", "A")
+
+
+def test_beta89_frontend_4tab_ev_card_option_c_twin_assets_and_thermal_dhw_loss_card() -> None:
+    """Verify 4-tab EV card (Live | Fleet | Learning | Settings), 5 twin-bay WebP assets, and Thermal DHW standing-loss card."""
+    root_dir = Path(__file__).resolve().parents[1]
+    assets_dir = root_dir / "custom_components" / "gridiq" / "frontend" / "assets"
+    for asset_name in (
+        "ev-base-twin.webp",
+        "ev-car-twin-taycan.webp",
+        "ev-car-twin-model3.webp",
+        "ev-car-twin-mini.webp",
+        "ev-car-twin-default.webp",
+    ):
+        p = assets_dir / asset_name
+        assert p.exists() and p.stat().st_size > 4000, f"Missing twin asset {asset_name}"
+        hdr = p.read_bytes()[:12]
+        assert hdr[:4] == b"RIFF" and hdr[8:12] == b"WEBP", f"Not valid WebP: {asset_name}"
+
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    for tok in (
+        'data-tab="live">Live</button>',
+        'data-tab="fleet">Fleet</button>',
+        'data-tab="learning">Learning</button>',
+        'data-tab="settings">Settings</button>',
+        "ev-base-twin.webp",
+        "_renderTwinVisualLiveTab",
+        "_renderLearningTab",
+        "_renderSettingsTab",
+        "ev_dual_priority",
+        "ev2_mode",
+    ):
+        assert tok in ev_js, f"Missing {tok!r} in gridiq-ev-card.js"
+
+    th_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "HOT WATER TANK STANDING LOSS" in th_js
+    assert "standing_loss_kwh_24h" in th_js
+
+
+def test_beta89_docs_predbat_guide_images_and_badge_parity() -> None:
+    """Verify Predbat guide reflects Dual EV built-in, all docs images remain linked, and README badge matches pytest count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
+    assert "Dual Simultaneous EV Wallboxes (Built-In" in mv_txt
+
+    imgs_dir = root_dir / "docs" / "images"
+    all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
+    refs = set()
+    for d in ("README.md", "docs/QUICK_START.md", "docs/USER_GUIDE.md", "docs/HARDWARE_GUIDE.md", "docs/MOVING_FROM_PREDBAT.md"):
+        dtxt = (root_dir / d).read_text(encoding="utf-8")
+        for r in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", dtxt):
+            if not r.startswith("http"):
+                refs.add(Path(r).name)
+    assert all_imgs == refs, f"Unlinked={all_imgs - refs}, Missing={refs - all_imgs}"
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     assert f"pytest-{actual_tests}%20passing" in rm_txt
     assert f"**{actual_tests} `pytest` tests**" in rm_txt

@@ -137,12 +137,14 @@ class VictronEVCSChargerAdapter(BaseHAChargerAdapter):
         )
         return tuple(keys)
 
-    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
-        """Discover Victron EVCS entities from Victron GX plus optional Reg 5050 sensor."""
-        all_victron = collect_platform_candidates(hass, _VICTRON_PLATFORMS)
-        evcs_candidates = [
-            c for c in all_victron if any(tok in c["blob"] for tok in _EVCS_IDENTIFIERS)
-        ]
+    def _discover_from_candidates(
+        self,
+        hass: HomeAssistant,
+        evcs_candidates: list[dict[str, Any]],
+        *,
+        include_modbus_display_sensor: bool = True,
+    ) -> dict[str, Any]:
+        """Discover Victron EVCS entities from a pre-scoped candidate list (one device)."""
 
         discovered: dict[str, Any] = {}
 
@@ -303,6 +305,70 @@ class VictronEVCSChargerAdapter(BaseHAChargerAdapter):
                 break
 
         return discovered
+
+    def discover_all_devices(self, hass: HomeAssistant) -> list[dict[str, Any]]:
+        """Discover all distinct Victron EVCS devices on Cerbo GX (grouped by HA device_id)."""
+        all_victron = collect_platform_candidates(hass, _VICTRON_PLATFORMS)
+        evcs_candidates = [
+            c for c in all_victron if any(tok in c["blob"] for tok in _EVCS_IDENTIFIERS)
+        ]
+        if not evcs_candidates:
+            return []
+
+        by_dev: dict[str, list[dict[str, Any]]] = {}
+        no_dev: list[dict[str, Any]] = []
+        for c in evcs_candidates:
+            did = c.get("device_id")
+            if did:
+                by_dev.setdefault(str(did), []).append(c)
+            else:
+                no_dev.append(c)
+
+        if not by_dev and no_dev:
+            import re as _re
+
+            for c in no_dev:
+                eid = str(c.get("entity_id") or "").lower()
+                m_dup = _re.search(r"_(\d+)$", eid)
+                grp = f"dup_{m_dup.group(1)}" if m_dup else "dup_1"
+                by_dev.setdefault(grp, []).append(c)
+        elif by_dev and no_dev:
+            first_key = next(iter(by_dev))
+            by_dev[first_key].extend(no_dev)
+
+        devices: list[dict[str, Any]] = []
+        for dev_key, grp_cands in by_dev.items():
+            d = self._discover_from_candidates(
+                hass, grp_cands, include_modbus_display_sensor=(len(devices) == 0)
+            )
+            if any(
+                d.get(k)
+                for k in (
+                    CONF_EV_POWER,
+                    CONF_EV_STATUS_ENTITY,
+                    CONF_EV_CHARGE_SWITCH_ENTITY,
+                    CONF_EV_CURRENT_LIMIT_ENTITY,
+                )
+            ):
+                d["_device_id"] = dev_key
+                devices.append(d)
+
+        devices.sort(
+            key=lambda d: (
+                0 if d.get(CONF_EV_PHASE_MODE) == PHASE_THREE else 1,
+                str(d.get(CONF_EV_POWER) or d.get(CONF_EV_STATUS_ENTITY) or ""),
+            )
+        )
+        return devices
+
+    def discover(self, hass: HomeAssistant) -> dict[str, Any]:
+        """Discover primary Victron EVCS entities from Victron GX plus optional Reg 5050 sensor."""
+        devices = self.discover_all_devices(hass)
+        if devices:
+            primary = dict(devices[0])
+            primary.pop("_device_id", None)
+            return primary
+        return self._discover_from_candidates(hass, [], include_modbus_display_sensor=True)
 
     def read_display_control(
         self, hass: HomeAssistant, config: dict[str, Any]

@@ -29,6 +29,11 @@ const EV_WATCHED_KEYS = [
   'ev_mode',
   'ev_vehicle_override',
   'ev_boost_amps',
+  'ev2_mode',
+  'ev2_vehicle_override',
+  'ev_dual_priority',
+  'ev2_boost_amps',
+  'ev2_planned_slot_sensor',
   'ev_solar_buffer_soc',
   'phase_assist_status',
   'main_fuse_amps',
@@ -126,6 +131,11 @@ export function registerEvCard(shared) {
     taycan: `${_evBase}ev-car-taycan.webp${_evQs}`,
     model3: `${_evBase}ev-car-model3.webp${_evQs}`,
     mini: `${_evBase}ev-car-mini.webp${_evQs}`,
+    twinBase: `${_evBase}ev-base-twin.webp${_evQs}`,
+    twinDefault: `${_evBase}ev-car-twin-default.webp${_evQs}`,
+    twinTaycan: `${_evBase}ev-car-twin-taycan.webp${_evQs}`,
+    twinModel3: `${_evBase}ev-car-twin-model3.webp${_evQs}`,
+    twinMini: `${_evBase}ev-car-twin-mini.webp${_evQs}`,
   };
 
   // Per-model 960x720 isometric port & cable geometry (wallbox socket at 674, 348)
@@ -325,7 +335,150 @@ export function registerEvCard(shared) {
 
     _getWiringLabel(attrs) {
       const pos = attrs.wiring_position || (this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.wiring_position) || 'ac_out';
+      if (pos === 'grid_direct') return 'Grid Direct';
       return pos === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Essential)';
+    }
+
+    _isDualEvEnabled(attrs) {
+      if (attrs && attrs.dual_ev_enabled) return true;
+      return Boolean(this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.dual_ev_enabled);
+    }
+
+    _resolveTwinCarAsset(vehName, vehAdapter) {
+      const blob = `${String(vehName || '')} ${String(vehAdapter || '')}`.toLowerCase();
+      if (blob.includes('taycan') || blob.includes('porsche')) return { key: 'taycan', label: 'Porsche Taycan', asset: EV_ASSET_URLS.twinTaycan };
+      if (blob.includes('model') || blob.includes('tesla')) return { key: 'model3', label: 'Tesla Model 3', asset: EV_ASSET_URLS.twinModel3 };
+      if (blob.includes('mini') || blob.includes('cooper')) return { key: 'mini', label: 'MINI Cooper Electric', asset: EV_ASSET_URLS.twinMini };
+      return { key: 'default', label: 'Standard EV', asset: EV_ASSET_URLS.twinDefault };
+    }
+
+    _renderTwinVisualLiveTab(ctx) {
+      const { attrs, evPowerKw, evPhases, wiringLbl, statusStr, connected, charging, vehName, vehSoc, targetSoc, targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, statusPillHtml, displayLockBtnHtml, timelineHtml } = ctx;
+      const evMeta = (this._wsMeta && this._wsMeta.ev_meta) || {};
+      const bay2 = (attrs && attrs.bay2 && typeof attrs.bay2 === 'object') ? attrs.bay2 : {
+        name: evMeta.charger2_name || 'Wallbox 02',
+        wiring_label: evMeta.charger2_wiring_position === 'grid_direct' ? 'Grid Direct' : (evMeta.charger2_wiring_position === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Inverter)'),
+        phases: evMeta.charger2_phase_mode === 'three_phase' ? 3 : 1,
+        phase_label: evMeta.charger2_phase_mode === 'three_phase' ? '3P' : `1P ${evMeta.charger2_phase_line || 'L1'}`,
+        connected: false,
+        charging: false,
+        power_kw: 0,
+        target_amps: 0,
+        actual_limit_a: null,
+        mode: this._str('ev2_mode', 'Auto'),
+        status: 'Disconnected',
+        reason: 'Wallbox 02 ready.',
+        vehicle_name: 'Empty Bay',
+        vehicle_soc_pct: null,
+        target_soc_pct: 80,
+        session_kwh: 0,
+        session_cost_gbp: 0,
+        session_solar_pct: 0,
+        solar_cascade_state: 'Idle',
+        phase_assist_split: {},
+      };
+      const bay1Name = attrs.charger1_name || evMeta.charger1_name || 'Wallbox 01';
+      const bay2Name = bay2.name || evMeta.charger2_name || 'Wallbox 02';
+      const b1Car = connected ? this._resolveTwinCarAsset(vehName, attrs.detected_vehicle_adapter) : null;
+      const b2Car = bay2.connected ? this._resolveTwinCarAsset(bay2.vehicle_name, '') : null;
+
+      const b1Col = !connected ? '#38bdf8' : (charging ? (sessionSolarPct >= 50 ? '#22c55e' : '#38bdf8') : '#f59e0b');
+      const b2Col = !bay2.connected ? '#22c55e' : (bay2.charging ? (Number(bay2.session_solar_pct || 0) >= 50 ? '#22c55e' : '#10b981') : '#f59e0b');
+      const b1Dur = !charging ? '0s' : (evPowerKw >= 10 ? '0.75s' : '1.25s');
+      const b2Dur = !bay2.charging ? '0s' : (Number(bay2.power_kw || 0) >= 5 ? '0.85s' : '1.35s');
+      const amp1 = actualLimitA !== null ? `${Number(actualLimitA).toFixed(0)}A` : (targetAmps > 0 ? `${targetAmps}A` : '—');
+      const amp2 = bay2.actual_limit_a != null ? `${Number(bay2.actual_limit_a).toFixed(0)}A` : (Number(bay2.target_amps || 0) > 0 ? `${bay2.target_amps}A` : '—');
+      const totKw = Number(attrs.total_ev_power_kw != null ? attrs.total_ev_power_kw : (evPowerKw + Number(bay2.power_kw || 0)));
+      const prioMode = this._str('ev_dual_priority', bay2.priority_mode || 'Deadline First');
+      const cascState = String(bay2.solar_cascade_state || 'Idle');
+      const paSplit = (bay2.phase_assist_split && typeof bay2.phase_assist_split === 'object') ? bay2.phase_assist_split : {};
+
+      const twinSvg = `
+        <svg class="evis-svg evis-svg-front" viewBox="0 0 960 720" aria-hidden="true">
+          <defs>
+            <filter id="evisTwinGlow"><feGaussianBlur stdDeviation="3.0" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          <ellipse class="evis-wb-led ${charging ? 'pulse' : ''}" cx="310" cy="316" rx="9" ry="13" fill="none" stroke="${b1Col}" stroke-width="2.4" filter="url(#evisTwinGlow)" opacity="${connected ? '0.92' : '0.45'}" />
+          <ellipse class="evis-wb-led ${bay2.charging ? 'pulse' : ''}" cx="468" cy="260" rx="9" ry="13" fill="none" stroke="${b2Col}" stroke-width="2.4" filter="url(#evisTwinGlow)" opacity="${bay2.connected ? '0.92' : '0.45'}" />
+          ${connected ? `
+            <path d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-linecap="round" opacity="${charging ? '0.60' : '0.32'}" filter="url(#evisTwinGlow)" />
+            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="M 310 342 C 296 384, 304 422, 326 442" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+            <circle cx="326" cy="442" r="4.6" fill="${b1Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
+          ` : ''}
+          ${bay2.connected ? `
+            <path d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+            <path d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-linecap="round" opacity="${bay2.charging ? '0.60' : '0.32'}" filter="url(#evisTwinGlow)" />
+            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="M 468 286 C 460 326, 488 358, 530 374" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+            <circle cx="530" cy="374" r="4.6" fill="${b2Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
+          ` : ''}
+        </svg>
+      `;
+
+      const bay1Card = `
+        <div class="evis-box ac-cyan" data-tab-jump="settings">
+          <div class="evis-box-top">
+            <span class="evis-box-title">${escHtml(bay1Name)} · ${escHtml(connected ? vehName : 'Empty Bay')}</span>
+            <span class="evis-tag ${charging ? 'cyan' : (connected ? 'amber' : '')}">${escHtml(evMode)}</span>
+          </div>
+          <div class="evis-box-val">${evPowerKw.toFixed(2)} kW ${vehSoc !== null ? `<span class="evis-sub-inline">· ${vehSoc.toFixed(0)}% / ${targetSoc.toFixed(0)}%</span>` : ''}</div>
+          <div class="evis-box-sub">${amp1} · ${evPhases}P · ${escHtml(wiringLbl)} · ${sessionKwh.toFixed(1)} kWh (£${sessionCost.toFixed(2)})</div>
+        </div>`;
+
+      const bay2Card = `
+        <div class="evis-box ac-green" data-tab-jump="settings">
+          <div class="evis-box-top">
+            <span class="evis-box-title">${escHtml(bay2Name)} · ${escHtml(bay2.connected ? bay2.vehicle_name : 'Empty Bay')}</span>
+            <span class="evis-tag ${bay2.charging ? 'green' : (bay2.connected ? 'amber' : '')}">${escHtml(bay2.mode || 'Auto')}</span>
+          </div>
+          <div class="evis-box-val">${Number(bay2.power_kw || 0).toFixed(2)} kW ${bay2.vehicle_soc_pct != null ? `<span class="evis-sub-inline">· ${Number(bay2.vehicle_soc_pct).toFixed(0)}% / ${Number(bay2.target_soc_pct || 80).toFixed(0)}%</span>` : ''}</div>
+          <div class="evis-box-sub">${amp2} · ${escHtml(bay2.phase_label || '1P L1')} · ${escHtml(bay2.wiring_label || 'AC-Out')} · ${Number(bay2.session_kwh || 0).toFixed(1)} kWh (£${Number(bay2.session_cost_gbp || 0).toFixed(2)})</div>
+        </div>`;
+
+      const coordCard = `
+        <div class="evis-box ac-purple" data-tab-jump="settings">
+          <div class="evis-box-top">
+            <span class="evis-box-title">Dual-Bay Coordination · ${escHtml(fourthTileLabel)}</span>
+            <span class="evis-tag purple">${escHtml(prioMode)}</span>
+          </div>
+          <div class="evis-box-val ${fourthTileCls}">${totKw.toFixed(2)} kW Total <span class="evis-sub-inline">· ${escHtml(fourthTileVal)}</span></div>
+          <div class="evis-box-sub">Solar Cascade: <strong>${escHtml(cascState)}</strong>${paSplit.throttled ? ` · <strong class="amber">PhaseAssist Split (${escHtml(paSplit.limiting_phase || 'L1')})</strong>` : ' · PhaseAssist Headroom OK'}</div>
+        </div>`;
+
+      return `
+        ${this._renderEvViewSubbar(statusPillHtml, displayLockBtnHtml)}
+        <div class="evis-root evis-twin-root">
+          <div class="evis-strip">
+            <div class="evis-strip-item"><span class="evis-dot" style="background:${b1Col}"></span>${escHtml(bay1Name)}: <strong>${evPowerKw.toFixed(1)} kW</strong> (${evPhases}P)</div>
+            <div class="evis-strip-item"><span class="evis-dot" style="background:${b2Col}"></span>${escHtml(bay2Name)}: <strong>${Number(bay2.power_kw || 0).toFixed(1)} kW</strong> (${escHtml(bay2.phase_label || '1P')})</div>
+            <div class="evis-strip-item"><span class="evis-dot" style="background:#a855f7"></span>Priority: <strong>${escHtml(prioMode)}</strong></div>
+          </div>
+
+          <div class="evis-stage evis-twin-stage">
+            <div class="evis-stage-inner">
+              <img class="evis-img-layer" src="${escHtml(EV_ASSET_URLS.twinBase)}" alt="GridIQ Twin-Bay 3D EV Driveway" decoding="async" />
+              ${b2Car ? `<img class="evis-twin-car evis-twin-car-b2" src="${escHtml(b2Car.asset)}" alt="${escHtml(b2Car.label)}" decoding="async" />` : ''}
+              ${b1Car ? `<img class="evis-twin-car evis-twin-car-b1" src="${escHtml(b1Car.asset)}" alt="${escHtml(b1Car.label)}" decoding="async" />` : ''}
+              ${twinSvg}
+            </div>
+            <div class="evis-vignette" aria-hidden="true"></div>
+          </div>
+
+          <div class="evis-twin-cards">${bay1Card}${bay2Card}</div>
+          ${coordCard}
+
+          <div class="brain-card" data-tab-jump="settings">
+            <div class="brain-icon">⚡</div>
+            <div class="brain-text">
+              <div class="brain-title">${escHtml(statusStr)}${bay2.connected ? ` · ${escHtml(bay2Name)}: ${escHtml(bay2.status)}` : ''}</div>
+              <div class="brain-sub">${escHtml(attrs.reason || 'Awaiting next EV evaluation tick.')}</div>
+            </div>
+            <div class="brain-arrow">›</div>
+          </div>
+
+          ${this._kioskMode ? '' : timelineHtml}
+        </div>
+      `;
     }
 
     _isDisplayControlEnabled(attrs) {
@@ -705,7 +858,7 @@ export function registerEvCard(shared) {
           <div class="evis-box-sub">${hasSolar ? `Solar ${sessionSolarPct}% · Grid ${sessionGridPct}% · ` : 'Grid Charged · '}${(this._num('active_import_rate', 0) * 100).toFixed(1)}p/kWh</div>
         </div>`;
       const boxSchedule = `
-        <div class="evis-box ac-purple" data-tab-jump="fleet">
+        <div class="evis-box ac-purple" data-tab-jump="settings">
           <div class="evis-box-top">
             <span class="evis-box-title">${escHtml(fourthTileLabel)}</span>
             <span class="evis-tag purple">${escHtml(evMode)}</span>
@@ -763,10 +916,7 @@ export function registerEvCard(shared) {
             <div class="brain-arrow">›</div>
           </div>
 
-          ${this._kioskMode ? '' : `<div class="evis-controls-row">
-            ${modeCardHtml}
-            ${timelineHtml}
-          </div>`}
+          ${this._kioskMode ? '' : timelineHtml}
         </div>
       `;
     }
@@ -901,13 +1051,16 @@ export function registerEvCard(shared) {
       const timelineHtml = this._renderTimelineSvg(attrs);
 
       if (this._evViewMode === 'visual') {
-        return this._renderVisualLiveTab({
+        const visCtx = {
           attrs, evAutoOn, isAdvisory, evPowerKw, evPhases, wiringLbl, statusStr,
           connected, charging, vehName, ownerBadge, inferredBadge, vehSoc, vehSocIsCached, targetSoc,
           targetAmps, actualLimitA, evMode, sessionKwh, sessionSolarPct, sessionGridPct,
           sessionCost, fourthTileLabel, fourthTileVal, fourthTileCls, solarProf, expP, offP,
           statusPillHtml, displayLockBtnHtml, modeCardHtml, timelineHtml,
-        });
+        };
+        return this._isDualEvEnabled(attrs)
+          ? this._renderTwinVisualLiveTab(visCtx)
+          : this._renderVisualLiveTab(visCtx);
       }
 
       return `
@@ -990,24 +1143,6 @@ export function registerEvCard(shared) {
           </div>
 
           <div class="live-right">
-            ${!isAdvisory ? `
-              <div class="vm-card">
-                <div class="vm-header">
-                  <div>
-                    <div class="vm-title">EV Charge Mode &amp; Override</div>
-                    <div class="vm-sub">Active mode: <strong>${escHtml(evMode)}</strong> · ${evAutoOn ? 'GridIQ managing charger' : 'Manual charger control'}</div>
-                  </div>
-                  <div class="ev-veh-override-wrap">
-                    <select class="ctrl-select ev-mini-select" data-select="ev_vehicle_override" aria-label="Vehicle Override">
-                      ${vehOptions.map((o) => `<option value="${escHtml(o)}" ${o === curOverride ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
-                    </select>
-                  </div>
-                </div>
-                <div class="vm-grid">${modeTilesHtml}</div>
-                ${boostSliderHtml}
-              </div>
-            ` : ''}
-
             ${this._renderTimelineSvg(attrs)}
           </div>
         </div>
@@ -1350,8 +1485,200 @@ export function registerEvCard(shared) {
         : 'Map Wake or Refresh buttons in GridIQ Configure → EV Charging & Vehicles to enable';
 
       return `
+        <div class="sec-head">Connected Fleet Profiles</div>
+        ${fleetCardsHtml}
+        ${attrs.detected_vehicle_id === 'guest' ? `
+          <div class="ev-veh-card" style="margin-top:10px;">
+            <div class="ev-veh-card-head">
+              <div>
+                <div class="ctrl-title">Guest Vehicle Charge Plan</div>
+                <div class="ctrl-sub">No battery size or SoC needed — schedules cheapest slots for your kWh goal</div>
+              </div>
+              <span class="var-pill var-amber">Guest</span>
+            </div>
+            ${this._renderEvPlanControlsHtml('guest', attrs.guest_plan_config || {}, true)}
+          </div>
+        ` : ''}
+      `;
+    }
+
+    _renderLearningTab(attrs) {
+      const caps = this._getChargerCapabilities(attrs);
+      const supportsCurrentMod = caps.supports_current_modulation !== false;
+      const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
+      const learnVeh = this._getSelectedLearnVehicle(attrs);
+      const learn = learnVeh && learnVeh.learning ? learnVeh.learning : null;
+      const cal = (attrs.ev_calibration && typeof attrs.ev_calibration === 'object') ? attrs.ev_calibration : { state: 'idle' };
+      const calRunning = ['armed', 'warmup', 'step_high', 'step_mid', 'step_low'].includes(String(cal.state || 'idle'));
+      const view3d = this._evLearnView3d !== false;
+      if (!learn) {
+        return `<div class="ev-setup-empty">Map at least one EV vehicle profile in <strong>Configure → EV Charging &amp; Vehicles</strong> to unlock passive 5×5 Temp × SoC efficiency learning and multi-power calibration.</div>`;
+      }
+      const learnSummary = `${Number(learn.usable_kwh).toFixed(1)} kWh · Eff ${Number(learn.ref_eff_pct).toFixed(0)}% · Awake ${Number(learn.p_awake_kw).toFixed(2)} kW (${learn.sessions_learned} sess)`;
+      const vehTabsHtml = vehicles.length > 1
+        ? `<div class="ev-day-chips" style="margin-bottom:8px;">${vehicles.map((vv) => `<button type="button" class="ev-day-chip ${String(vv.id) === String(learnVeh.id) ? 'active' : ''}" data-ev-learn-veh="${escHtml(vv.id)}">${escHtml(vv.name)}${vv.usable_kwh ? ` (${Number(vv.usable_kwh).toFixed(0)} kWh)` : ''}</button>`).join('')}</div>`
+        : '';
+      return `
+        <div class="vm-card">
+          <div class="vm-header" style="margin-bottom:8px;">
+            <div>
+              <div class="vm-title">EV Learning &amp; Multi-Power Calibration (${escHtml(learnVeh.name)})</div>
+              <div class="vm-sub">${escHtml(learnSummary)}</div>
+            </div>
+            <span class="var-pill ${learn.calibrated ? 'var-green' : 'var-neutral'}">${learn.calibrated ? 'Calibrated' : `${learn.measured_cells}/${learn.total_cells} cells`}</span>
+          </div>
+          ${vehTabsHtml}
+          <div class="ev-plan-row" style="margin-bottom:8px;">
+            <span class="ctrl-sub">5×5 Temp × SoC Acceptance (${learn.measured_cells}/${learn.total_cells} measured · dashed = prior)</span>
+            <div style="display:flex;gap:4px;">
+              <button type="button" class="ev-day-chip ${view3d ? 'active' : ''}" data-ev-learn-view="3d">3D Surface</button>
+              <button type="button" class="ev-day-chip ${!view3d ? 'active' : ''}" data-ev-learn-view="2d">2D Grid</button>
+              ${view3d ? '<button type="button" class="ev-day-chip" data-ev-surf-reset title="Reset 3D camera angle">↺</button>' : ''}
+            </div>
+          </div>
+          ${this._renderEv5x5SurfaceSvg(learn, view3d)}
+          <div class="ev-eff-pills">
+            ${(learn.eff_curve || []).map((pt) => `<span class="var-pill var-neutral">${pt.amps}A (${pt.kw} kW): <strong>${pt.eff_pct}%</strong></span>`).join('')}
+            <span class="var-pill var-cyan">K_pack ${Number(learn.k_pack_kwh).toFixed(1)} kWh</span>
+            <span class="var-pill var-cyan">Awake ${Number(learn.p_awake_kw).toFixed(2)} kW</span>
+          </div>
+          ${cal.message ? `<div class="ev-plan-confirm" style="margin-top:8px;">${escHtml(cal.message)}</div>` : ''}
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
+            ${!calRunning && supportsCurrentMod && learnVeh.has_soc_entity !== false ? `
+              <button type="button" class="ev-day-chip active" data-ev-cal-act="arm" data-vid="${escHtml(learnVeh.id)}">Arm Off-Peak Calibration (High→Mid→Low)</button>
+              <button type="button" class="ev-day-chip" data-ev-cal-act="run_now" data-vid="${escHtml(learnVeh.id)}">Run Calibration Now</button>
+            ` : ''}
+            ${calRunning ? `<button type="button" class="ev-day-chip" style="border-color:rgba(239,68,68,0.5);color:#fca5a5;" data-ev-cal-act="cancel">Cancel Calibration</button>` : ''}
+            ${learn.sessions_learned > 0 ? `<button type="button" class="ev-day-chip" data-ev-cal-act="reset" data-vid="${escHtml(learnVeh.id)}">Reset Learned</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    _renderSettingsTab(attrs, evAutoOn) {
+      const caps = this._getChargerCapabilities(attrs);
+      const supportsDisp = Boolean(caps.supports_display_lock);
+      const supportsCurrentMod = caps.supports_current_modulation !== false;
+      const isAdvisory = attrs.ev_backend === 'advisory';
+      const evPhases = this._getEvPhases(attrs);
+      const dispEnabled = this._isDisplayControlEnabled(attrs);
+      const allowSmartSolar = this._isOn('ev_allow_smart_tariff_solar');
+      const pauseForExport = this._isOn('ev_pause_supplier_for_export');
+      const hasSmartSwitch = Boolean(this._resolveEntityId('smart_charge_switch') || this._resolveEntityId('ev_pause_supplier_for_export'));
+      const evMode = this._str('ev_mode', attrs.ev_mode || 'Auto');
+      const boostAmps = Math.round(this._num('ev_boost_amps', 16));
+      const boostKw = ((boostAmps * 230 * evPhases) / 1000).toFixed(1);
+      const solarBuf = Math.round(this._num('ev_solar_buffer_soc', 90));
+      const vehOverrideSt = this._st('ev_vehicle_override');
+      const vehOptions = (vehOverrideSt && vehOverrideSt.attributes && Array.isArray(vehOverrideSt.attributes.options) && vehOverrideSt.attributes.options.length)
+        ? vehOverrideSt.attributes.options
+        : ['Auto-Detect', ...(Array.isArray(attrs.vehicles) ? attrs.vehicles.map((v) => v.name) : []), 'Guest'];
+      const curOverride = this._str('ev_vehicle_override', 'Auto-Detect');
+      const evMeta = (this._wsMeta && this._wsMeta.ev_meta) || {};
+      const dualEv = this._isDualEvEnabled(attrs);
+      const bay1Name = attrs.charger1_name || evMeta.charger1_name || 'Wallbox 01';
+      const bay2Name = (attrs.bay2 && attrs.bay2.name) || evMeta.charger2_name || 'Wallbox 02';
+
+      const buildModeGrid = (selectKey, activeVal) => EV_MODE_TILES.map((m) => {
+        const isActive = activeVal === m.opt;
+        return `
+          <button type="button" class="vm-tile ${isActive ? `vm-active ${m.cls}` : ''}" data-select-btn="${selectKey}" data-opt="${escHtml(m.opt)}" data-tip="${escHtml(m.tip)}">
+            <div class="vm-icon">${m.svg}</div>
+            <div class="vm-label">${escHtml(m.label)}</div>
+            ${isActive ? '<div class="vm-badge">ACTIVE</div>' : ''}
+          </button>`;
+      }).join('');
+
+      const bay1OverrideHtml = !isAdvisory ? `
+        <div class="vm-card" style="margin-bottom:10px;">
+          <div class="vm-header">
+            <div>
+              <div class="vm-title">${dualEv ? `${escHtml(bay1Name)} — ` : ''}EV Charge Mode &amp; Override</div>
+              <div class="vm-sub">Active mode: <strong>${escHtml(evMode)}</strong> · ${evPhases}P · ${escHtml(this._getWiringLabel(attrs))}</div>
+            </div>
+            <div class="ev-veh-override-wrap">
+              <select class="ctrl-select ev-mini-select" data-select="ev_vehicle_override" aria-label="Wallbox 01 Vehicle Override">
+                ${vehOptions.map((o) => `<option value="${escHtml(o)}" ${o === curOverride ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="vm-grid">${buildModeGrid('ev_mode', evMode)}</div>
+          ${evMode === 'Boost Now' && supportsCurrentMod ? `
+            <div class="ctrl-box no-mb" style="margin-top:10px;">
+              <div class="slider-top"><span class="ctrl-label">Boost Charge Current</span><span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span></div>
+              <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
+            </div>
+          ` : ''}
+        </div>
+      ` : '';
+
+      let bay2OverrideHtml = '';
+      if (dualEv) {
+        const bay2 = (attrs && attrs.bay2) || {};
+        const ev2Mode = this._str('ev2_mode', bay2.mode || 'Auto');
+        const ev2Ovr = this._str('ev2_vehicle_override', 'Auto-Detect');
+        const b2Ph = Number(bay2.phases || (evMeta.charger2_phase_mode === 'three_phase' ? 3 : 1));
+        const boost2A = Math.round(this._num('ev2_boost_amps', 16));
+        const boost2Kw = ((boost2A * 230 * b2Ph) / 1000).toFixed(1);
+        const prioCur = this._str('ev_dual_priority', bay2.priority_mode || 'Deadline First');
+        const prioOpts = ['Deadline First', 'Wallbox 01 First', 'Wallbox 02 First', 'Balanced Split'];
+        bay2OverrideHtml = `
+          <div class="vm-card" style="margin-bottom:10px;border-left:3px solid #22c55e;">
+            <div class="vm-header">
+              <div>
+                <div class="vm-title">${escHtml(bay2Name)} — Charge Mode &amp; Override</div>
+                <div class="vm-sub">Active mode: <strong>${escHtml(ev2Mode)}</strong> · ${escHtml(bay2.phase_label || `${b2Ph}P`)} · ${escHtml(bay2.wiring_label || 'AC-Out')}</div>
+              </div>
+              <div class="ev-veh-override-wrap">
+                <select class="ctrl-select ev-mini-select" data-select="ev2_vehicle_override" aria-label="Wallbox 02 Vehicle Override">
+                  ${vehOptions.map((o) => `<option value="${escHtml(o)}" ${o === ev2Ovr ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="vm-grid">${buildModeGrid('ev2_mode', ev2Mode)}</div>
+            ${ev2Mode === 'Boost Now' ? `
+              <div class="ctrl-box no-mb" style="margin-top:10px;">
+                <div class="slider-top"><span class="ctrl-label">${escHtml(bay2Name)} Boost Current</span><span class="slider-val blue" data-fmt="${b2Ph === 3 ? 'amps3p' : 'amps1p'}">${boost2A} A · ${boost2Kw} kW</span></div>
+                <input type="range" min="6" max="32" step="1" value="${boost2A}" data-slider="ev2_boost_amps">
+              </div>
+            ` : ''}
+            <div class="ctrl-box no-mb" style="margin-top:10px;">
+              <label class="ctrl-label">Dual-Wallbox Priority &amp; PhaseAssist Split</label>
+              <select class="ctrl-select" data-select="ev_dual_priority">
+                ${prioOpts.map((o) => `<option value="${escHtml(o)}" ${o === prioCur ? 'selected' : ''}>${escHtml(o)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        `;
+      }
+
+      const vehicles = Array.isArray(attrs.vehicles) ? attrs.vehicles : [];
+      const hasAnyRefresh = vehicles.some((v) => v.has_refresh);
+      const lastRefreshStr = attrs.last_vehicle_refresh ? ` · Last wake ${String(attrs.last_vehicle_refresh).slice(11, 19)}` : '';
+      const pa = this._getPhaseAssistSummary(attrs);
+      const limitsOpen = Boolean(this._evAcc && this._evAcc.limits);
+      const limitsSummary = [
+        supportsCurrentMod ? `Boost ${boostAmps}A` : null,
+        `Buffer ${solarBuf}%`,
+        pa.shortPill,
+      ].filter(Boolean).join(' · ');
+      const limitsCls = pa.throttled ? 'warn' : (pa.paArmed ? 'ok' : '');
+      const cm = this._evCommData || (this._wsMeta && this._wsMeta.commissioning) || null;
+      const evCard = cm && cm.scorecards ? cm.scorecards.ev_charger : null;
+      const sess = cm && cm.session && cm.session.domain === 'ev_charger' ? cm.session : null;
+      const isCommLive = Boolean(sess && ['running', 'awaiting_confirm', 'halted_on_fail'].includes(sess.state));
+      const actionsOpen = Boolean((this._evAcc && this._evAcc.actions) || isCommLive || this._evCommBusy);
+      const actionsSummary = isCommLive || this._evCommBusy
+        ? 'Test Running…'
+        : (evCard ? (evCard.drift_detected ? `⚠ ${evCard.drift_note}` : `${evCard.overall === 'verified' ? '✓' : '✕'} ${evCard.badge}`) : 'Ready · Untested');
+      const actionsCls = (evCard && evCard.drift_detected) || (evCard && evCard.overall !== 'verified' && !isCommLive) ? 'warn' : (evCard && evCard.overall === 'verified' ? 'ok' : '');
+
+      return `
+        ${bay1OverrideHtml}
+        ${bay2OverrideHtml}
+
         <div class="sec-head">Master EV Controls &amp; Security</div>
-        <div class="ctrl-grid-3">
+        <div class="ctrl-grid-3" style="margin-bottom:12px;">
           <div class="toggle-card ${evAutoOn ? 'on-green' : 'on-red'}" role="switch" aria-checked="${evAutoOn}" data-toggle="ev_automation_enable">
             <div>
               <div class="ctrl-title">EV Automation</div>
@@ -1389,175 +1716,75 @@ export function registerEvCard(shared) {
           ` : ''}
         </div>
 
-        <div class="sec-head">Connected Fleet Profiles</div>
-        ${fleetCardsHtml}
-
-        ${(() => {
-          const pa = this._getPhaseAssistSummary(attrs);
-          const limitsOpen = Boolean(this._evAcc && this._evAcc.limits);
-          const limitsSummary = [
-            supportsCurrentMod ? `Boost ${boostAmps}A` : null,
-            `Buffer ${solarBuf}%`,
-            pa.shortPill,
-          ].filter(Boolean).join(' · ');
-          const limitsCls = pa.throttled ? 'warn' : (pa.paArmed ? 'ok' : '');
-
-          const cm = this._evCommData || (this._wsMeta && this._wsMeta.commissioning) || null;
-          const evCard = cm && cm.scorecards ? cm.scorecards.ev_charger : null;
-          const sess = cm && cm.session && cm.session.domain === 'ev_charger' ? cm.session : null;
-          const isCommLive = Boolean(sess && ['running', 'awaiting_confirm', 'halted_on_fail'].includes(sess.state));
-          const actionsOpen = Boolean((this._evAcc && this._evAcc.actions) || isCommLive || this._evCommBusy);
-          const actionsSummary = isCommLive || this._evCommBusy
-            ? 'Test Running…'
-            : (evCard
-                ? (evCard.drift_detected
-                    ? `⚠ ${evCard.drift_note}`
-                    : `${evCard.overall === 'verified' ? '✓' : '✕'} ${evCard.badge}`)
-                : 'Ready · Untested');
-          const actionsCls = (evCard && evCard.drift_detected) || (evCard && evCard.overall !== 'verified' && !isCommLive)
-            ? 'warn'
-            : (evCard && evCard.overall === 'verified' ? 'ok' : '');
-
-          return `
-            ${(() => {
-              const learnOpen = Boolean(this._evAcc && this._evAcc.learning);
-              const learnVeh = this._getSelectedLearnVehicle(attrs);
-              const learn = learnVeh && learnVeh.learning ? learnVeh.learning : null;
-              const cal = (attrs.ev_calibration && typeof attrs.ev_calibration === 'object') ? attrs.ev_calibration : { state: 'idle' };
-              const calRunning = ['armed', 'warmup', 'step_high', 'step_mid', 'step_low'].includes(String(cal.state || 'idle'));
-              const view3d = this._evLearnView3d !== false;
-              const learnSummary = learn
-                ? `${Number(learn.usable_kwh).toFixed(1)} kWh · Eff ${Number(learn.ref_eff_pct).toFixed(0)}% · Awake ${Number(learn.p_awake_kw).toFixed(2)} kW (${learn.sessions_learned} sess)`
-                : 'Map an EV to learn efficiency';
-              const vehTabsHtml = vehicles.length > 1
-                ? `<div class="ev-day-chips" style="margin-bottom:8px;">${vehicles.map((vv) => `<button type="button" class="ev-day-chip ${String(vv.id) === String(learnVeh.id) ? 'active' : ''}" data-ev-learn-veh="${escHtml(vv.id)}">${escHtml(vv.name)}${vv.usable_kwh ? ` (${Number(vv.usable_kwh).toFixed(0)} kWh)` : ''}</button>`).join('')}</div>`
-                : '';
-              return learn ? `
-                <div class="ev-acc ${learnOpen ? 'open' : ''}">
-                  <button type="button" class="ev-acc-head" data-ev-acc="learning" aria-expanded="${learnOpen ? 'true' : 'false'}">
-                    <div class="ev-acc-left">
-                      <span class="ev-acc-title">EV Learning &amp; Multi-Power Calibration (${escHtml(learnVeh.name)})</span>
-                      <span class="ev-acc-summary ${learn.calibrated ? 'ok' : ''}">${escHtml(learnSummary)}</span>
+        <div class="ev-acc ${limitsOpen ? 'open' : ''}">
+          <button type="button" class="ev-acc-head" data-ev-acc="limits" aria-expanded="${limitsOpen ? 'true' : 'false'}">
+            <div class="ev-acc-left">
+              <span class="ev-acc-title">Charging Limits &amp; Settings</span>
+              <span class="ev-acc-summary ${limitsCls}">${escHtml(limitsSummary)}</span>
+            </div>
+            <span class="ev-acc-chev">${limitsOpen ? '▴' : '▾'}</span>
+          </button>
+          ${limitsOpen ? `
+            <div class="ev-acc-body">
+              <div class="sliders-grid-3">
+                ${supportsCurrentMod ? `
+                  <div class="ctrl-box">
+                    <div class="slider-top">
+                      <span class="ctrl-label">Boost Charge Current</span>
+                      <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
                     </div>
-                    <span class="ev-acc-chev">${learnOpen ? '▴' : '▾'}</span>
-                  </button>
-                  ${learnOpen ? `
-                    <div class="ev-acc-body">
-                      ${vehTabsHtml}
-                      <div class="ev-plan-row" style="margin-bottom:8px;">
-                        <span class="ctrl-sub">5×5 Temp × SoC Acceptance (${learn.measured_cells}/${learn.total_cells} measured · dashed = prior)</span>
-                        <div style="display:flex;gap:4px;">
-                          <button type="button" class="ev-day-chip ${view3d ? 'active' : ''}" data-ev-learn-view="3d">3D Surface</button>
-                          <button type="button" class="ev-day-chip ${!view3d ? 'active' : ''}" data-ev-learn-view="2d">2D Grid</button>
-                          ${view3d ? '<button type="button" class="ev-day-chip" data-ev-surf-reset title="Reset 3D camera angle">↺</button>' : ''}
-                        </div>
-                      </div>
-                      ${this._renderEv5x5SurfaceSvg(learn, view3d)}
-                      <div class="ev-eff-pills">
-                        ${(learn.eff_curve || []).map((pt) => `<span class="var-pill var-neutral">${pt.amps}A (${pt.kw} kW): <strong>${pt.eff_pct}%</strong></span>`).join('')}
-                        <span class="var-pill var-cyan">K_pack ${Number(learn.k_pack_kwh).toFixed(1)} kWh</span>
-                        <span class="var-pill var-cyan">Awake ${Number(learn.p_awake_kw).toFixed(2)} kW</span>
-                      </div>
-                      ${cal.message ? `<div class="ev-plan-confirm" style="margin-top:8px;">${escHtml(cal.message)}</div>` : ''}
-                      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
-                        ${!calRunning && supportsCurrentMod && learnVeh.has_soc_entity !== false ? `
-                          <button type="button" class="ev-day-chip active" data-ev-cal-act="arm" data-vid="${escHtml(learnVeh.id)}">Arm Off-Peak Calibration (High→Mid→Low)</button>
-                          <button type="button" class="ev-day-chip" data-ev-cal-act="run_now" data-vid="${escHtml(learnVeh.id)}">Run Calibration Now</button>
-                        ` : ''}
-                        ${calRunning ? `<button type="button" class="ev-day-chip warn" data-ev-cal-act="cancel" data-vid="${escHtml(learnVeh.id)}">Cancel Calibration</button>` : ''}
-                        <button type="button" class="ev-day-chip" data-ev-cal-act="reset_learning" data-vid="${escHtml(learnVeh.id)}">Reset Learned Data</button>
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-              ` : '';
-            })()}
-            ${attrs.detected_vehicle_id === 'guest' ? `
-              <div class="ev-veh-card" style="margin-bottom:10px;">
-                <div class="ev-veh-card-head">
-                  <div>
-                    <div class="ctrl-title">Guest Vehicle Charge Plan</div>
-                    <div class="ctrl-sub">No battery size or SoC needed — schedules cheapest slots for your kWh goal</div>
+                    <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
                   </div>
-                  <span class="var-pill var-amber">Guest</span>
+                ` : ''}
+                <div class="ctrl-box">
+                  <div class="slider-top">
+                    <span class="ctrl-label">Solar House Battery Buffer</span>
+                    <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
+                  </div>
+                  <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
                 </div>
-                ${this._renderEvPlanControlsHtml('guest', attrs.guest_plan_config || {}, true)}
               </div>
-            ` : ''}
-            <div class="ev-acc ${limitsOpen ? 'open' : ''}">
-              <button type="button" class="ev-acc-head" data-ev-acc="limits" aria-expanded="${limitsOpen ? 'true' : 'false'}">
-                <div class="ev-acc-left">
-                  <span class="ev-acc-title">Charging Limits &amp; Settings</span>
-                  <span class="ev-acc-summary ${limitsCls}">${escHtml(limitsSummary)}</span>
-                </div>
-                <span class="ev-acc-chev">${limitsOpen ? '▴' : '▾'}</span>
-              </button>
-              ${limitsOpen ? `
-                <div class="ev-acc-body">
-                  <div class="sliders-grid-3">
-                    ${supportsCurrentMod ? `
-                      <div class="ctrl-box">
-                        <div class="slider-top">
-                          <span class="ctrl-label">Boost Charge Current</span>
-                          <span class="slider-val blue" data-fmt="${evPhases === 3 ? 'amps3p' : 'amps1p'}">${boostAmps} A · ${boostKw} kW</span>
-                        </div>
-                        <input type="range" min="6" max="32" step="1" value="${boostAmps}" data-slider="ev_boost_amps">
-                      </div>
-                    ` : ''}
-
-                    <div class="ctrl-box">
-                      <div class="slider-top">
-                        <span class="ctrl-label">Solar House Battery Buffer</span>
-                        <span class="slider-val amber" data-fmt="pct">${solarBuf}%</span>
-                      </div>
-                      <input type="range" min="50" max="100" step="5" value="${solarBuf}" data-slider="ev_solar_buffer_soc">
-                    </div>
-                  </div>
-                  <div style="margin-top:8px;font-size:11px;color:var(--giq-text-mid);line-height:1.4;">${escHtml(pa.detail)}</div>
-                </div>
-              ` : ''}
+              <div style="margin-top:8px;font-size:11px;color:var(--giq-text-mid);line-height:1.4;">${escHtml(pa.detail)}</div>
             </div>
+          ` : ''}
+        </div>
 
-            <div class="ev-acc ${actionsOpen ? 'open' : ''}">
-              <button type="button" class="ev-acc-head" data-ev-acc="actions" aria-expanded="${actionsOpen ? 'true' : 'false'}">
-                <div class="ev-acc-left">
-                  <span class="ev-acc-title">Actions &amp; Commissioning Scorecard</span>
-                  <span class="ev-acc-summary ${actionsCls}">${escHtml(actionsSummary)}</span>
-                </div>
-                <span class="ev-acc-chev">${actionsOpen ? '▴' : '▾'}</span>
-              </button>
-              ${actionsOpen ? `
-                <div class="ev-acc-body">
-                  <div class="actions-row-5">
-                    <button class="act-btn" data-svc="gridiq.run_ev_controller" data-label="Evaluate EV Now">
-                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></span>
-                      <span class="act-lbl">Evaluate EV Now</span>
-                    </button>
-
-                    <button class="act-btn" data-ev-comm-test data-label="Test EV Charger">
-                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg></span>
-                      <span class="act-lbl">${this._evCommBusy ? 'Testing…' : 'Test EV Charger'}</span>
-                    </button>
-
-                    <button class="act-btn" data-svc="gridiq.refresh_ev_vehicles" data-label="Refresh Vehicles"
-                            data-tip="${escHtml(refreshTip)}">
-                      <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8A5.87 5.87 0 0 1 6 12c0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
-                      <span class="act-lbl">${attrs.refresh_in_progress ? 'Refreshing…' : 'Refresh Vehicles'}</span>
-                    </button>
-                  </div>
-
-                  ${this._renderEvCommissioningBox()}
-                  ${!evCard && !isCommLive && !this._evCommMsg ? '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:var(--giq-teal-txt);text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>' : ''}
-                </div>
-              ` : ''}
+        <div class="ev-acc ${actionsOpen ? 'open' : ''}">
+          <button type="button" class="ev-acc-head" data-ev-acc="actions" aria-expanded="${actionsOpen ? 'true' : 'false'}">
+            <div class="ev-acc-left">
+              <span class="ev-acc-title">Actions &amp; Commissioning Scorecard</span>
+              <span class="ev-acc-summary ${actionsCls}">${escHtml(actionsSummary)}</span>
             </div>
-          `;
-        })()}
+            <span class="ev-acc-chev">${actionsOpen ? '▴' : '▾'}</span>
+          </button>
+          ${actionsOpen ? `
+            <div class="ev-acc-body">
+              <div class="actions-grid" style="margin-bottom:${(evCard || isCommLive || this._evCommMsg) ? '10px' : '0'};">
+                ${hasAnyRefresh ? `
+                  <button class="act-btn" data-btn-key="btn_refresh_ev_vehicles" data-svc="gridiq.refresh_ev_vehicles" data-label="Wake &amp; Refresh EVs">
+                    <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4a8 8 0 1 0 7.73 10h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></span>
+                    <span class="act-lbl">Wake &amp; Refresh EVs</span>
+                  </button>
+                ` : ''}
+                <button class="act-btn" data-btn-key="btn_evaluate_ev" data-svc="gridiq.evaluate_ev_charging" data-label="Evaluate EV Now">
+                  <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg></span>
+                  <span class="act-lbl">Evaluate EV Now</span>
+                </button>
+                <button class="act-btn" data-ev-comm-start ${this._evCommBusy ? 'disabled' : ''}>
+                  <span class="act-icon"><svg viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3c-4.42 0-8 3.58-8 8 0 1.57.46 3.03 1.24 4.26L6.7 14.8c-.45-.83-.7-1.79-.7-2.8 0-3.31 2.69-6 6-6zm6.76 1.74L17.3 9.2c.44.84.7 1.79.7 2.8 0 3.31-2.69 6-6 6v-3l-4 4 4 4v-3c4.42 0 8-3.58 8-8 0-1.57-.46-3.03-1.24-4.26z"/></svg></span>
+                  <span class="act-lbl">${this._evCommBusy ? 'Testing…' : 'Test EV Charger'}</span>
+                </button>
+              </div>
+              ${this._renderEvCommissioningBox()}
+              ${!evCard && !isCommLive && !this._evCommMsg ? '<div style="display:flex;justify-content:flex-end;margin-top:8px;"><a href="https://github.com/CTRDevelopments/gridiq/blob/main/docs/HARDWARE_GUIDE.md#3-ev-charger--vehicle-quirks" target="_blank" rel="noopener noreferrer" style="font-size:11px;font-weight:600;color:var(--giq-teal-txt);text-decoration:none;">📖 Charger Setup &amp; Quirks Guide ↗</a></div>' : ''}
+            </div>
+          ` : ''}
+        </div>
 
         ${this._renderAdapterLogDrawer('ev')}
 
         <div class="diag-strip">
-          <span>Backend: <strong>${escHtml(attrs.ev_backend || 'victron_gx')}</strong> · Wiring: <strong>${escHtml(this._getWiringLabel(attrs))}</strong> · Supply: <strong>${evPhases}-Phase</strong></span>
+          <span>Backend: <strong>${escHtml(attrs.ev_backend || 'victron_gx')}</strong> · Wiring: <strong>${escHtml(this._getWiringLabel(attrs))}</strong> · Supply: <strong>${evPhases}-Phase</strong>${dualEv ? ` · Bay 2: <strong>${escHtml(bay2Name)}</strong>` : ''}</span>
           <span>Updated: ${attrs.last_updated ? escHtml(String(attrs.last_updated).slice(11, 19)) : '—'}${lastRefreshStr}</span>
         </div>
       `;
@@ -1977,6 +2204,12 @@ export function registerEvCard(shared) {
         .evis-node-car { left:3.2%; bottom:4.5%; }
         .evis-node-wb { right:3.2%; top:5.5%; cursor:default; }
         .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; }
+        .evis-twin-stage .evis-stage-inner { width:min(100%, calc(min(460px, 50dvh) * 1.3333)); transform:scale(1.06); }
+        .evis-twin-car { position:absolute; pointer-events:none; object-fit:contain; transition:opacity .25s ease; }
+        .evis-twin-car-b1 { left:11.5%; top:50.5%; width:38.5%; z-index:2; }
+        .evis-twin-car-b2 { left:45.5%; top:39.5%; width:37.5%; z-index:1; }
+        .evis-twin-cards { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+        @container gridiq-ev-card (max-width: 560px) { .evis-twin-cards { grid-template-columns:1fr; } }
         .evis-box[data-tab-jump] { cursor:pointer; }
         .evis-box[data-tab-jump]:hover { background:var(--giq-surf-2); }
         .evis-box.ac-cyan { border-left-color:#38bdf8; }
@@ -2023,7 +2256,9 @@ export function registerEvCard(shared) {
             </div>
             <div class="tabs">
               <button class="tab-btn ${this._activeTab === 'live' ? 'active' : ''}" data-tab="live">Live</button>
-              <button class="tab-btn ${this._activeTab === 'fleet' ? 'active' : ''}" data-tab="fleet">Fleet &amp; Controls</button>
+              <button class="tab-btn ${this._activeTab === 'fleet' ? 'active' : ''}" data-tab="fleet">Fleet</button>
+              <button class="tab-btn ${this._activeTab === 'learning' ? 'active' : ''}" data-tab="learning">Learning</button>
+              <button class="tab-btn ${this._activeTab === 'settings' ? 'active' : ''}" data-tab="settings">Settings</button>
             </div>
           </div>
           <div id="ev-body"></div>
@@ -2035,7 +2270,7 @@ export function registerEvCard(shared) {
         btn.addEventListener('click', () => {
           this._activeTab = btn.dataset.tab;
           this._lastWatchedSig = '';
-          if (this._activeTab === 'fleet') {
+          if (this._activeTab === 'settings') {
             this._fetchAdapterEvents(false, 'ev', 'ev_status_sensor');
           }
           this._render(true);
@@ -2285,7 +2520,7 @@ export function registerEvCard(shared) {
         el.addEventListener('click', () => {
           this._activeTab = el.dataset.tabJump;
           this._lastWatchedSig = '';
-          if (this._activeTab === 'fleet') {
+          if (this._activeTab === 'settings') {
             this._fetchAdapterEvents(false, 'ev', 'ev_status_sensor');
           }
           this._render(true);
@@ -2323,9 +2558,11 @@ export function registerEvCard(shared) {
 
       const bannerHtml = this._renderAdapterWarningBanner('ev');
       const alertsHtml = this._renderAlerts(attrs, evAutoOn);
-      const tabHtml = this._activeTab === 'fleet'
-        ? this._renderFleetTab(attrs, evAutoOn)
-        : this._renderLiveTab(attrs, evAutoOn);
+      let tabHtml = '';
+      if (this._activeTab === 'fleet') tabHtml = this._renderFleetTab(attrs, evAutoOn);
+      else if (this._activeTab === 'learning') tabHtml = this._renderLearningTab(attrs);
+      else if (this._activeTab === 'settings') tabHtml = this._renderSettingsTab(attrs, evAutoOn);
+      else tabHtml = this._renderLiveTab(attrs, evAutoOn);
 
       bodyEl.innerHTML = `${bannerHtml}${alertsHtml}${tabHtml}`;
       this._bindEvEvents(bodyEl);

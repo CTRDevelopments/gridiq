@@ -1890,7 +1890,85 @@ async def async_run_ev_controller(
         },
         "ev_plan": coordinator.data.get("ev_plan"),
         "ev_calibration": coordinator.storage.get_ev_calibration(),
+        "dual_ev_enabled": bool(coordinator.dual_ev_enabled),
+        "charger1_name": str(cfg.get("ev_charger1_name") or "Wallbox 01"),
+        "bay2": None,
+        "bays": [],
     }
+
+    if coordinator.dual_ev_enabled:
+        from .dual_ev import async_evaluate_and_dispatch_charger2, get_bay_phase_info, get_wiring_label
+
+        _b1_phases, _b1_ph_lbl, _b1_wiring = get_bay_phase_info(cfg, 1)
+        _b1_line = str(cfg.get("ev_phase_line") or "L1").upper()
+        _non_ev_grid = {
+            ph: max(0.0, float(pa_ev.grid_phases_kw.get(ph, 0.0)) - float(ev_phase_map.get(ph, 0.0)))
+            for ph in ("L1", "L2", "L3")
+        }
+        _non_ev_ac_out = {
+            ph: max(0.0, float(pa_ev.load_phases_kw.get(ph, 0.0)) - (float(ev_phase_map.get(ph, 0.0)) if _b1_wiring == EV_WIRING_AC_OUT else 0.0))
+            for ph in ("L1", "L2", "L3")
+        }
+        _bay2_res = await async_evaluate_and_dispatch_charger2(
+            coordinator,
+            vehicles=vehicles,
+            bay1_vehicle_id=detected_veh.get("id") if detected_veh else None,
+            bay1_amps=target_amps if should_charge else 0,
+            bay1_charging=bool(should_charge),
+            bay1_power_kw=ev_power_kw,
+            bay1_wiring=_b1_wiring,
+            bay1_phases=_b1_phases,
+            bay1_phase_line=_b1_line,
+            bay1_deadline_urgent=bool(isinstance(ev_plan_cur, dict) and ev_plan_cur.get("active_now")),
+            in_offpeak=bool(in_offpeak),
+            smart_slot_active=bool(smart_slot_active),
+            free_energy_active=bool(free_energy_active),
+            solar_surplus_kw=max(0.0, float(inv_tel.pv_power_kw or 0.0) - max(0.0, float(inv_tel.home_power_kw or 0.0) - ev_power_kw)),
+            solar_profitable=bool(solar_profitable),
+            grid_outage_active=bool(coordinator.data.get("grid_outage_active", False)),
+            is_islanded_now=bool(is_islanded_now),
+            active_import_gbp=float(import_rate_gbp),
+            non_ev_grid_phases_kw=_non_ev_grid,
+            non_ev_ac_out_phases_kw=_non_ev_ac_out,
+            fuse_soft_kw=pa_ev.fuse_soft_kw,
+            passthrough_soft_kw=pa_ev.passthrough_soft_kw,
+            shadow_mode_active=bool(
+                coordinator.is_shadow_mode_active()
+                if hasattr(coordinator, "is_shadow_mode_active")
+                else coordinator.controls.get("shadow_mode", False)
+            ),
+            ev_auto_enabled=bool(ev_auto_enabled),
+        )
+        attrs["bay2"] = _bay2_res
+        attrs["bays"] = [
+            {
+                "bay_num": 1,
+                "name": str(cfg.get("ev_charger1_name") or "Wallbox 01"),
+                "backend": ev_backend,
+                "wiring": _b1_wiring,
+                "wiring_label": get_wiring_label(_b1_wiring),
+                "phases": _b1_phases,
+                "phase_label": _b1_ph_lbl,
+                "connected": bool(charger_connected),
+                "charging": bool(charger_charging),
+                "power_kw": round(ev_power_kw, 2),
+                "target_amps": int(target_amps if should_charge else 0),
+                "actual_limit_a": actual_limit_a,
+                "mode": ev_mode,
+                "status": status_label,
+                "reason": reason,
+                "vehicle_id": detected_veh.get("id") if detected_veh else None,
+                "vehicle_name": detected_name,
+                "vehicle_soc_pct": veh_soc,
+                "target_soc_pct": veh_target_soc,
+                "session_kwh": round(session_kwh, 2),
+                "session_cost_gbp": round(rt["session_cost_gbp"], 2),
+                "session_solar_pct": int(round(session_solar_pct)),
+                "throttled_by_phase_guard": bool(throttled_by_phase_guard),
+            },
+            _bay2_res,
+        ]
+        attrs["total_ev_power_kw"] = round(ev_power_kw + float(_bay2_res.get("power_kw") or 0.0), 2)
 
     coordinator.data["ev_status"] = status_label
     coordinator.data["ev_status_attrs"] = attrs

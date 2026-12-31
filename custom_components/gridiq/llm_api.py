@@ -370,6 +370,7 @@ def build_system_status_payload(coordinator: Any) -> dict[str, Any]:
             "smart_loads_status": data.get("smart_loads_status") if getattr(coordinator, "smart_loads_enabled", False) else None,
             "grid_outage": data.get("grid_outage") if isinstance(data.get("grid_outage"), dict) and (data["grid_outage"].get("sensor_configured") or data["grid_outage"].get("count_90d", 0) > 0) else None,
             "pv_strings": data.get("pv_strings") if isinstance(data.get("pv_strings"), dict) and int(data["pv_strings"].get("count", 0)) > 0 else None,
+            "ev_bay2": ev_attrs.get("bay2") if (getattr(coordinator, "dual_ev_enabled", False) and isinstance(ev_attrs.get("bay2"), dict)) else None,
         },
         "active_plan_override": ov_summary,
     }

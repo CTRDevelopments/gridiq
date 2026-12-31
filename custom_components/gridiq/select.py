@@ -37,6 +37,8 @@ from .const import (
     OFFPEAK_MODE_FULL,
     OFFPEAK_MODE_GENTLE,
     OFFPEAK_MODE_JIT,
+    DEFAULT_EV_DUAL_PRIORITY,
+    EV_DUAL_PRIORITY_MODES,
     EV_MODES,
     ROOM_MOD_MODES,
 )
@@ -80,6 +82,7 @@ class GridIQSelectDescription(SelectEntityDescription):
     default_option: str
     requires_hp: bool = False
     requires_ev: bool = False
+    requires_dual_ev: bool = False
     requires_island_mode: bool = False
     requires_min_soc_write: bool = False
     requires_diverter: bool = False
@@ -169,6 +172,39 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         control_key="ev_vehicle_override",
         default_option="Auto-Detect",
         requires_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSelectDescription(
+        key="ev2_mode",
+        name="EV Wallbox 02 Charge Mode",
+        icon="mdi:car-electric",
+        options=EV_MODES,
+        control_key="ev2_mode",
+        default_option=EV_MODES[0],
+        requires_ev=True,
+        requires_dual_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSelectDescription(
+        key="ev2_vehicle_override",
+        name="EV Wallbox 02 Vehicle Selection",
+        icon="mdi:car-multiple",
+        options=["Auto-Detect", "Guest"],
+        control_key="ev2_vehicle_override",
+        default_option="Auto-Detect",
+        requires_ev=True,
+        requires_dual_ev=True,
+        trigger_ev=True,
+    ),
+    GridIQSelectDescription(
+        key="ev_dual_priority",
+        name="Dual EV Priority Mode",
+        icon="mdi:priority-high",
+        options=EV_DUAL_PRIORITY_MODES,
+        control_key="ev_dual_priority",
+        default_option=DEFAULT_EV_DUAL_PRIORITY,
+        requires_ev=True,
+        requires_dual_ev=True,
         trigger_ev=True,
     ),
     # Conditional Heat Pump Selects
@@ -268,6 +304,7 @@ def active_select_descriptions(
         for desc in SELECTS
         if (not desc.requires_hp or coordinator.heat_pump_enabled)
         and (not desc.requires_ev or coordinator.ev_enabled)
+        and (not desc.requires_dual_ev or coordinator.dual_ev_enabled)
         and (not desc.requires_island_mode or coordinator.supports_island_mode)
         and (not desc.requires_min_soc_write or inv_caps.supports_min_soc_write)
         and (not desc.requires_diverter or hp_caps.supports_diverter_boost)
@@ -310,7 +347,7 @@ class GridIQSelect(CoordinatorEntity[GridIQCoordinator], SelectEntity, RestoreEn
     @property
     def options(self) -> list[str]:
         """Return dynamic vehicle list for EV selection, or static options otherwise."""
-        if self.entity_description.key == "ev_vehicle_override":
+        if self.entity_description.key in ("ev_vehicle_override", "ev2_vehicle_override"):
             return _build_ev_vehicle_options(self.coordinator)
         return list(self.entity_description.options or [])
 

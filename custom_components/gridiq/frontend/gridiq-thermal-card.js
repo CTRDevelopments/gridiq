@@ -2246,6 +2246,23 @@ export function registerThermalCard(shared) {
             <div class="tcal-param-sub">24h Temp ${acc24h} · Energy ${kwh24h}</div>
           </div>
         `,
+        (tl.dhw_learning && tl.dhw_learning.standing_loss_kwh_24h != null) ? (() => {
+          const dl = tl.dhw_learning;
+          const isLrn = Boolean(dl.standing_loss_learned);
+          const lossKwh = Number(dl.standing_loss_kwh_24h || 0);
+          const coolHr = Number(dl.standing_loss_cool_c_hr || 0);
+          const nights = Number(dl.standing_loss_nights || 0);
+          const band = String(dl.standing_loss_erp_band || 'C');
+          const erpLbl = String(dl.standing_loss_erp_label || 'ErP Band C');
+          const costD = Number(dl.standing_loss_cost_day_gbp || 0);
+          return `
+            <div class="tcal-param-card" style="grid-column:1 / -1;" data-tip="Passively learned overnight hot water cylinder cooling rate (00:00–06:00 quiet windows, >=45m after DHW reheat, rejecting tap/shower draw-offs). Normalized to standard 60°C vs 20°C ErP standing loss.">
+              <div class="tcal-param-top"><span class="stat-label">HOT WATER TANK STANDING LOSS &amp; INSULATION</span><span class="tcal-kind-pill ${isLrn ? 'learned' : ''}">${isLrn ? `Learned · ${nights}n` : 'Prior (Awaiting Quiet Night)'}</span></div>
+              <div class="tcal-param-val ${band === 'A+' || band === 'A' || band === 'B' ? 'green' : (band === 'C' ? 'amber' : 'red')}">${lossKwh.toFixed(2)} kWh/24h <span class="tvis-sub-inline">· -${coolHr.toFixed(2)}°C/hr · ${this._escHtml(erpLbl)}</span></div>
+              <div class="tcal-param-sub">Heat-loss coeff: <strong>${Number(dl.standing_loss_u_w_k || 0).toFixed(2)} W/°C</strong> · Est. standing cost: <strong>£${costD.toFixed(2)}/day</strong>${isLrn ? ` (${Number(dl.standing_loss_samples || 0)} quiet segments)` : ' · Sampling 00:00–06:00 automatically'}</div>
+            </div>
+          `;
+        })() : '',
         caps.supports_cooling ? `
           <div class="tcal-param-card" style="grid-column:1 / -1;" data-tip="Rolling Cooling Energy Efficiency Ratio (Cooling Output ÷ Electricity). Stored separately from heating SPF and defrost-protected.">
             <div class="tcal-param-top"><span class="stat-label">COOLING EER (TODAY / 7D / SEASONAL)</span><span class="tcal-kind-pill measured">Measured</span></div>

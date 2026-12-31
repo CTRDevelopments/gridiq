@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.88"
+VERSION = "0.8.0-beta.89"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -125,6 +125,16 @@ HEATPUMP_BACKEND_MONITOR = "monitor"
 
 EV_WIRING_AC_OUT = "ac_out"
 EV_WIRING_AC_IN = "ac_in"
+EV_WIRING_GRID_DIRECT = "grid_direct"
+
+EV_PHASE_LINES: list[str] = ["L1", "L2", "L3"]
+EV_DUAL_PRIORITY_MODES: list[str] = [
+    "Deadline First",
+    "Wallbox 01 First",
+    "Wallbox 02 First",
+    "Balanced Split",
+]
+DEFAULT_EV_DUAL_PRIORITY = "Deadline First"
 
 # Vehicle Control Modes
 EV_CONTROL_SUPPLIER_SMART = "supplier_smart"
@@ -505,6 +515,29 @@ CONF_EV_DISPLAY_CONTROL_SENSOR = "ev_display_control_sensor"
 CONF_EV_CHARGER_CONNECTED_STATES = "ev_charger_connected_states"
 CONF_EV_CHARGER_CHARGING_STATES = "ev_charger_charging_states"
 CONF_EV_CHARGER_DISCONNECTED_STATES = "ev_charger_disconnected_states"
+CONF_EV_CHARGER1_NAME = "ev_charger1_name"
+CONF_EV_PHASE_LINE = "ev_phase_line"
+
+# Optional Second EV Wallbox (Dual EV Bay 2 — distinct from CONF_EV2_* Vehicle 2 keys!)
+CONF_ENABLE_SECOND_EV_CHARGER = "enable_second_ev_charger"
+CONF_EV_CHARGER2_NAME = "ev_charger2_name"
+CONF_EV_CHARGER2_BACKEND = "ev_charger2_backend"
+CONF_EV_CHARGER2_WIRING_POSITION = "ev_charger2_wiring_position"
+CONF_EV_CHARGER2_PHASE_MODE = "ev_charger2_phase_mode"
+CONF_EV_CHARGER2_PHASE_LINE = "ev_charger2_phase_line"
+CONF_EV_CHARGER2_POWER = "ev_charger2_power"
+CONF_EV_CHARGER2_POWER_L1 = "ev_charger2_power_l1"
+CONF_EV_CHARGER2_POWER_L2 = "ev_charger2_power_l2"
+CONF_EV_CHARGER2_POWER_L3 = "ev_charger2_power_l3"
+CONF_EV_CHARGER2_STATUS_ENTITY = "ev_charger2_status_entity"
+CONF_EV_CHARGER2_SESSION_ENERGY_ENTITY = "ev_charger2_session_energy_entity"
+CONF_EV_CHARGER2_CHARGE_SWITCH_ENTITY = "ev_charger2_charge_switch_entity"
+CONF_EV_CHARGER2_CURRENT_LIMIT_ENTITY = "ev_charger2_current_limit_entity"
+CONF_EV_CHARGER2_MODE_ENTITY = "ev_charger2_mode_entity"
+CONF_EV_CHARGER2_ACTIVATION_MODE_ENTITY = "ev_charger2_activation_mode_entity"
+CONF_EV_CHARGER2_MODBUS_HUB = "ev_charger2_modbus_hub"
+CONF_EV_CHARGER2_MODBUS_SLAVE_ID = "ev_charger2_modbus_slave_id"
+CONF_EV_CHARGER2_DISPLAY_CONTROL_SENSOR = "ev_charger2_display_control_sensor"
 
 CONF_EV1_ADAPTER = "ev1_adapter"
 CONF_EV1_NAME = "ev1_name"
