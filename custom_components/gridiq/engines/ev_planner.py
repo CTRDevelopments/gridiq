@@ -42,6 +42,7 @@ from ..const import (
     EV_CONTROL_GRIDIQ,
     EV_CONTROL_SUPPLIER_SMART,
     EV_WIRING_AC_OUT,
+    EV_WIRING_SEPARATE_SUPPLY,
     PHASE_SINGLE,
     PHASE_THREE,
 )
@@ -828,6 +829,8 @@ def _compute_phase_headroom_kw(
     house_batt_chg_kw: float = 0.0,
 ) -> float | None:
     """Return remaining EV power ceiling (kW) after house load and prioritized Pass 1 house battery charge."""
+    if wiring_pos == EV_WIRING_SEPARATE_SUPPLY:
+        return None
     controls = coordinator.controls
     margin = max(50.0, min(100.0, float(controls.get("phase_assist_margin_pct", 90.0) or 90.0))) / 100.0
     fuse_a = float(controls.get("main_fuse_amps", 0.0) or 0.0)

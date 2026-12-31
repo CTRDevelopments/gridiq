@@ -57,6 +57,7 @@ from ..const import (
     DEFAULT_PHASE_ASSIST_MARGIN_PCT,
     EV_WIRING_AC_IN,
     EV_WIRING_AC_OUT,
+    EV_WIRING_SEPARATE_SUPPLY,
     PHASE_ASSIST_CLEAR_RATIO,
     PHASE_ASSIST_DEADBAND_KW,
     PHASE_ASSIST_MIN_CHARGE_FLOOR_KW,
@@ -445,6 +446,9 @@ def evaluate_phase_assist(
 
     # 3. Tier 2 — Coordinated Per-Phase EV Max Amps Budget (non-EV, non-battery load subtracted)
     wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or EV_WIRING_AC_OUT)
+    if wiring == EV_WIRING_SEPARATE_SUPPLY:
+        ev_power_kw = 0.0
+        ev_phase_map = {}
     ev_map = dict(ev_phase_map or {})
     if not ev_map and ev_power_kw > 0.01:
         if coordinator.is_three_phase:

@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-382%20passing" in rm_txt
+    assert "pytest-386%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-382%20passing" in rm_txt
+    assert "pytest-386%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-382%20passing" in rm_txt
+    assert "pytest-386%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-382%20passing" in rm_txt
+    assert "pytest-386%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-382%20passing" in rm_txt
+    assert "pytest-386%20passing" in rm_txt
 
 
 # =============================================================================
@@ -21708,3 +21708,172 @@ def test_beta89_docs_predbat_guide_images_and_badge_parity() -> None:
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     assert f"pytest-{actual_tests}%20passing" in rm_txt
     assert f"**{actual_tests} `pytest` tests**" in rm_txt
+
+
+def test_beta89_separate_supply_isolates_phase_assist_fuses_and_blocks_solar_cascade() -> None:
+    """When Bay 1 is on a Separate Supply (independent 3P meter & fuse) and Bay 2 is 1P AC-Out on house solar, they NEVER cross-throttle or share solar."""
+    from custom_components.gridiq.const import EV_WIRING_AC_OUT, EV_WIRING_SEPARATE_SUPPLY
+    from custom_components.gridiq.engines.dual_ev import (
+        allocate_dual_solar_cascade,
+        compute_dual_phase_assist_split,
+    )
+
+    # House L1 fuse is nearly full (11.5 kW out of 13.8 kW -> only 10A left on house supply)
+    # Bay 1 (3P Separate Supply) wants 32A -> MUST get full 32A (never capped by house fuse!)
+    # Bay 2 (1P L1 AC-Out) wants 16A -> capped to 10A by house fuse, NOT affected by Bay 1's 32A!
+    split = compute_dual_phase_assist_split(
+        non_ev_grid_phases_kw={"L1": 11.5, "L2": 0.0, "L3": 0.0},
+        non_ev_ac_out_phases_kw={"L1": 2.0, "L2": 0.0, "L3": 0.0},
+        fuse_soft_kw=13.8,
+        passthrough_soft_kw=11.5,
+        bay1_want_amps=32,
+        bay1_phases=3,
+        bay1_phase_line="L1",
+        bay1_wiring=EV_WIRING_SEPARATE_SUPPLY,
+        bay2_want_amps=16,
+        bay2_phases=1,
+        bay2_phase_line="L1",
+        bay2_wiring=EV_WIRING_AC_OUT,
+    )
+    assert split["independent_supplies"] is True
+    assert split["shared_phases"] == []
+    assert split["bay1_amps"] == 32
+    assert split["bay2_amps"] == 10
+
+    # Optional Separate Supply fuse limit applies independently ONLY to that separate-supply bay
+    split_sep_cap = compute_dual_phase_assist_split(
+        non_ev_grid_phases_kw={"L1": 11.5, "L2": 0.0, "L3": 0.0},
+        non_ev_ac_out_phases_kw={"L1": 2.0, "L2": 0.0, "L3": 0.0},
+        fuse_soft_kw=13.8,
+        passthrough_soft_kw=11.5,
+        bay1_want_amps=32,
+        bay1_phases=3,
+        bay1_phase_line="L1",
+        bay1_wiring=EV_WIRING_SEPARATE_SUPPLY,
+        bay2_want_amps=16,
+        bay2_phases=1,
+        bay2_phase_line="L1",
+        bay2_wiring=EV_WIRING_AC_OUT,
+        bay1_separate_fuse_amps=16,
+    )
+    assert split_sep_cap["bay1_amps"] == 16
+    assert split_sep_cap["bay2_amps"] == 10
+
+    # Solar excess cascade MUST exclude the Separate Supply bay and route 100% of solar to the house AC-Out bay!
+    casc = allocate_dual_solar_cascade(
+        solar_surplus_kw=8.5,
+        bay1_eligible=True,
+        bay1_phases=3,
+        bay1_max_amps=32,
+        bay2_eligible=True,
+        bay2_phases=1,
+        bay2_max_amps=32,
+        bay1_wiring=EV_WIRING_SEPARATE_SUPPLY,
+        bay2_wiring=EV_WIRING_AC_OUT,
+    )
+    assert casc["bay1_amps"] == 0
+    assert casc["bay2_amps"] == 32
+
+    # If ONLY the Separate Supply bay requests solar, cascade blocks it cleanly
+    casc_only_sep = allocate_dual_solar_cascade(
+        solar_surplus_kw=8.5,
+        bay1_eligible=True,
+        bay1_phases=3,
+        bay1_max_amps=32,
+        bay2_eligible=False,
+        bay2_phases=1,
+        bay2_max_amps=32,
+        bay1_wiring=EV_WIRING_SEPARATE_SUPPLY,
+        bay2_wiring=EV_WIRING_AC_OUT,
+    )
+    assert casc_only_sep["bay1_amps"] == 0
+    assert "Independent Supply" in casc_only_sep["cascade_state"]
+
+
+@pytest.mark.asyncio
+async def test_beta89_separate_supply_bay1_ignores_house_outage_and_house_phase_assist(fake_hass: Any) -> None:
+    """A Wallbox 01 configured as Separate Supply keeps charging on off-peak even during a house grid outage or tight house main fuse."""
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_EV, CONF_EV_CHARGER_BACKEND, CONF_EV_CHARGE_SWITCH_ENTITY,
+        CONF_EV_CURRENT_LIMIT_ENTITY, CONF_EV_PHASE_MODE, CONF_EV_POWER,
+        CONF_EV_STATUS_ENTITY, CONF_EV_WIRING_POSITION, EV_BACKEND_VICTRON_GX,
+        EV_WIRING_SEPARATE_SUPPLY, PHASE_THREE,
+    )
+    from custom_components.gridiq.engines.ev_engine import async_run_ev_controller
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_EV: True,
+            CONF_EV_CHARGER_BACKEND: EV_BACKEND_VICTRON_GX,
+            CONF_EV_WIRING_POSITION: EV_WIRING_SEPARATE_SUPPLY,
+            CONF_EV_PHASE_MODE: PHASE_THREE,
+            CONF_EV_POWER: "sensor.ev1_power",
+            CONF_EV_STATUS_ENTITY: "sensor.ev1_status",
+            CONF_EV_CHARGE_SWITCH_ENTITY: "switch.ev1_charge",
+            CONF_EV_CURRENT_LIMIT_ENTITY: "number.ev1_amps",
+        },
+    )
+    coord.controls["ev_mode"] = "Boost Now"
+    coord.controls["ev_boost_amps"] = 16
+    coord.controls["main_fuse_amps"] = 60.0
+    coord.controls["shadow_mode"] = False
+    coord.data["grid_outage_active"] = True  # House supply has an outage, NOT the separate 3P supply!
+    fake_hass.states.set("sensor.ev1_power", "0", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.ev1_status", "Connected")
+    fake_hass.states.set("switch.ev1_charge", "off")
+    fake_hass.states.set("number.ev1_amps", "16")
+
+    attrs = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs["wiring_position"] == EV_WIRING_SEPARATE_SUPPLY
+    assert attrs["target_amps"] == 16
+    assert attrs["throttled_by_phase_guard"] is False
+    assert coord.data["ev_status"] == "Boost Charging"
+
+    # Switching to Solar Excess on a Separate Supply bay must refuse house solar cleanly
+    coord.controls["ev_mode"] = "Solar Excess"
+    attrs_sol = await async_run_ev_controller(coord, trigger_dispatcher_on_slot_change=False)
+    assert attrs_sol["target_amps"] == 0
+    assert "Independent Supply" in coord.data["ev_status"]
+
+
+def test_beta89_sigenergy_grid_connection_status_auto_discovery_and_classification(fake_hass: Any) -> None:
+    """discover_grid_outage_sensor auto-discovers sensor.sigen_plant_grid_connection_status and classifies On Grid / Off Grid (Auto) / Off Grid (Manual)."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.engines.grid_outage import (
+        classify_grid_outage_state,
+        discover_grid_outage_sensor,
+    )
+
+    reg = er.EntityRegistry()
+    fake_hass._entity_registry = reg
+    eid = "sensor.sigen_plant_grid_connection_status"
+    reg.entities[eid] = er.RegistryEntry(
+        entity_id=eid,
+        domain="sensor",
+        platform="sigen",
+        unique_id="sigen_plant_grid_connection_status",
+        disabled=False,
+        original_name="Sigen Plant Grid Connection Status",
+    )
+    fake_hass.states.set(eid, "On Grid", {"friendly_name": "Sigen Plant Grid Connection Status"})
+
+    found = discover_grid_outage_sensor(fake_hass, "sigenergy")
+    assert found == eid
+
+    assert classify_grid_outage_state(eid, "On Grid")[0] is False
+    assert classify_grid_outage_state(eid, "Off Grid")[0] is True
+    assert classify_grid_outage_state(eid, "Off Grid (Auto)")[0] is True
+    assert classify_grid_outage_state(eid, "Off Grid (Manual)")[0] is True
+    assert classify_grid_outage_state(eid, "Off-Grid (Auto)")[0] is True
+
+
+def test_beta89_separate_supply_ui_and_config_flow_options() -> None:
+    """Verify Separate Supply option exists in config_flow, translations, and gridiq-ev-card.js."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cf_txt = (root_dir / "custom_components" / "gridiq" / "config_flow.py").read_text(encoding="utf-8")
+    ev_js = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-ev-card.js").read_text(encoding="utf-8")
+    assert "EV_WIRING_SEPARATE_SUPPLY" in cf_txt
+    assert "Independent Meter & Fuse" in cf_txt
+    assert "separate_supply" in ev_js
+    assert "Independent Supplies" in ev_js

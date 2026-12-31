@@ -248,6 +248,8 @@ from .const import (
     CONF_EV_WIRING_POSITION,
     CONF_EV_CHARGER1_NAME,
     CONF_EV_PHASE_LINE,
+    CONF_EV_SEPARATE_FUSE_AMPS,
+    CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS,
     CONF_ENABLE_SECOND_EV_CHARGER,
     CONF_EV_CHARGER2_NAME,
     CONF_EV_CHARGER2_BACKEND,
@@ -483,6 +485,7 @@ from .const import (
     EV_WIRING_AC_IN,
     EV_WIRING_AC_OUT,
     EV_WIRING_GRID_DIRECT,
+    EV_WIRING_SEPARATE_SUPPLY,
     HEATPUMP_BACKEND_GENERIC,
     HEATPUMP_BACKEND_MONITOR,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
@@ -744,7 +747,11 @@ _EV_WIRING_OPTIONS = [
     },
     {
         "value": EV_WIRING_GRID_DIRECT,
-        "label": "Grid Direct / Outside Solar System (Upstream of Inverter)",
+        "label": "Grid Direct (Shared Supply / Fuse, Upstream of Inverter CT)",
+    },
+    {
+        "value": EV_WIRING_SEPARATE_SUPPLY,
+        "label": "Separate Supply (Independent Meter & Fuse — No Shared Fuse/Solar)",
     },
 ]
 
@@ -4529,6 +4536,12 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._updated[CONF_EV_CHARGER2_PHASE_LINE] = str(
                 user_input.get(CONF_EV_CHARGER2_PHASE_LINE) or "L1"
             )
+            self._updated[CONF_EV_SEPARATE_FUSE_AMPS] = int(
+                user_input.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0
+            )
+            self._updated[CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS] = int(
+                user_input.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0
+            )
             for k in ev2_keys:
                 val = user_input.get(k)
                 self._updated[k] = str(val).strip() if val else None
@@ -4615,6 +4628,18 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         options=_EV_PHASE_LINE_OPTIONS,
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
+                ),
+                vol.Optional(
+                    CONF_EV_SEPARATE_FUSE_AMPS,
+                    default=int(current.get(CONF_EV_SEPARATE_FUSE_AMPS) or 0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Optional(
+                    CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS,
+                    default=int(current.get(CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS) or 0),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=100, step=1, unit_of_measurement="A", mode=selector.NumberSelectorMode.BOX)
                 ),
                 vol.Optional(
                     CONF_EV_CHARGER2_POWER,

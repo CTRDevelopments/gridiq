@@ -55,6 +55,7 @@ from ..const import (
     EV_WIRING_AC_IN,
     EV_WIRING_AC_OUT,
     EV_WIRING_GRID_DIRECT,
+    EV_WIRING_SEPARATE_SUPPLY,
     PHASE_SINGLE,
     PHASE_THREE,
 )
@@ -109,6 +110,8 @@ def is_dual_ev_enabled(config: dict[str, Any] | None) -> bool:
 def get_wiring_label(wiring: str) -> str:
     """Return concise plain-English badge label for charger wiring topology."""
     w = str(wiring or EV_WIRING_AC_OUT).strip().lower()
+    if w == EV_WIRING_SEPARATE_SUPPLY:
+        return "Separate Supply"
     if w == EV_WIRING_GRID_DIRECT:
         return "Grid Direct"
     if w == EV_WIRING_AC_IN:
@@ -178,6 +181,8 @@ def compute_dual_phase_assist_split(
     bay1_deadline_urgent: bool = False,
     bay2_deadline_urgent: bool = False,
     min_amps: int = DEFAULT_EV_MIN_AMPS,
+    bay1_separate_fuse_amps: int | None = None,
+    bay2_separate_fuse_amps: int | None = None,
 ) -> dict[str, Any]:
     """Split per-phase Main Fuse & AC-Out pass-through headroom across two EV wallboxes."""
     kw_per_amp = PHASE_ASSIST_NOMINAL_VOLTAGE_V / 1000.0
@@ -191,7 +196,13 @@ def compute_dual_phase_assist_split(
     b1_lines = _bay_lines(bay1_phases, bay1_phase_line)
     b2_lines = _bay_lines(bay2_phases, bay2_phase_line)
 
-    def _individual_cap_amps(lines: tuple[str, ...], wiring: str) -> int:
+    def _individual_cap_amps(
+        lines: tuple[str, ...], wiring: str, sep_fuse_a: int | None
+    ) -> int:
+        if wiring == EV_WIRING_SEPARATE_SUPPLY:
+            if sep_fuse_a is not None and int(sep_fuse_a) > 0:
+                return max(0, min(DEFAULT_EV_MAX_AMPS, int(sep_fuse_a)))
+            return DEFAULT_EV_MAX_AMPS
         cap_kw: float | None = None
         for ph in lines:
             if fuse_soft_kw is not None:
@@ -204,8 +215,8 @@ def compute_dual_phase_assist_split(
             return DEFAULT_EV_MAX_AMPS
         return max(0, int((cap_kw / kw_per_amp) + 1e-6))
 
-    cap1 = _individual_cap_amps(b1_lines, bay1_wiring)
-    cap2 = _individual_cap_amps(b2_lines, bay2_wiring)
+    cap1 = _individual_cap_amps(b1_lines, bay1_wiring, bay1_separate_fuse_amps)
+    cap2 = _individual_cap_amps(b2_lines, bay2_wiring, bay2_separate_fuse_amps)
 
     a1 = min(max(0, int(bay1_want_amps)), cap1)
     a2 = min(max(0, int(bay2_want_amps)), cap2)
@@ -214,7 +225,10 @@ def compute_dual_phase_assist_split(
     if 0 < a2 < min_amps:
         a2 = 0
 
-    shared_phases = tuple(ph for ph in b1_lines if ph in b2_lines)
+    independent_supplies = bool(
+        bay1_wiring == EV_WIRING_SEPARATE_SUPPLY or bay2_wiring == EV_WIRING_SEPARATE_SUPPLY
+    )
+    shared_phases = () if independent_supplies else tuple(ph for ph in b1_lines if ph in b2_lines)
     throttled = (a1 < bay1_want_amps) or (a2 < bay2_want_amps)
     limiting_phase: str | None = None
 
@@ -294,6 +308,7 @@ def compute_dual_phase_assist_split(
         "throttled": bool(throttled),
         "limiting_phase": limiting_phase,
         "shared_phases": list(shared_phases),
+        "independent_supplies": independent_supplies,
         "total_kw": round(((a1 * bay1_phases) + (a2 * bay2_phases)) * kw_per_amp, 2),
     }
 
@@ -309,10 +324,18 @@ def allocate_dual_solar_cascade(
     bay2_max_amps: int,
     priority_mode: str = DEFAULT_EV_DUAL_PRIORITY,
     min_amps: int = DEFAULT_EV_MIN_AMPS,
+    bay1_wiring: str = EV_WIRING_AC_OUT,
+    bay2_wiring: str = EV_WIRING_AC_OUT,
 ) -> dict[str, Any]:
     """Allocate available solar surplus across two EV bays with smart 1P -> 3P cascading."""
     kw_per_amp = PHASE_ASSIST_NOMINAL_VOLTAGE_V / 1000.0
     surplus = max(0.0, float(solar_surplus_kw))
+
+    had_any_req = bool(bay1_eligible or bay2_eligible)
+    if bay1_wiring == EV_WIRING_SEPARATE_SUPPLY:
+        bay1_eligible = False
+    if bay2_wiring == EV_WIRING_SEPARATE_SUPPLY:
+        bay2_eligible = False
 
     def _min_kw(ph: int) -> float:
         return min_amps * ph * kw_per_amp
@@ -323,7 +346,8 @@ def allocate_dual_solar_cascade(
         return max(min_amps, min(max_a, int((kw / (ph * kw_per_amp)) + 1e-6)))
 
     if not bay1_eligible and not bay2_eligible:
-        return {"bay1_amps": 0, "bay2_amps": 0, "cascade_state": "No Solar-Eligible EV"}
+        lbl = "Independent Supply (No Solar Share)" if had_any_req else "No Solar-Eligible EV"
+        return {"bay1_amps": 0, "bay2_amps": 0, "cascade_state": lbl}
     if bay1_eligible and not bay2_eligible:
         b1_a = _kw_to_amps(surplus, bay1_phases, bay1_max_amps)
         return {"bay1_amps": b1_a, "bay2_amps": 0, "cascade_state": "Bay 1 Solar" if b1_a > 0 else "Below Min Start"}
@@ -475,7 +499,7 @@ async def async_evaluate_and_dispatch_charger2(
     elif dt_s > 0 and tel2.power_kw > 0.05:
         dkwh = tel2.power_kw * (dt_s / 3600.0)
         rt["session_kwh"] += dkwh
-        if solar_surplus_kw > 0.2 and not in_offpeak:
+        if bay2_wiring != EV_WIRING_SEPARATE_SUPPLY and solar_surplus_kw > 0.2 and not in_offpeak:
             rt["session_solar_kwh"] += dkwh
         rt["session_cost_gbp"] += dkwh * max(0.0, active_import_gbp)
     rt["last_connected"] = tel2.connected
@@ -535,26 +559,33 @@ async def async_evaluate_and_dispatch_charger2(
         status_label = "Boost Charging"
         reason = f"Manual Boost on {bay2_name} at {want_amps}A."
     elif ev2_mode == "Solar Excess":
-        casc = allocate_dual_solar_cascade(
-            solar_surplus_kw=solar_surplus_kw,
-            bay1_eligible=False,
-            bay1_phases=bay1_phases,
-            bay1_max_amps=max_a,
-            bay2_eligible=True,
-            bay2_phases=bay2_phases,
-            bay2_max_amps=veh2_max_a,
-            priority_mode=priority_mode,
-            min_amps=min_a,
-        )
-        cascade_state = casc["cascade_state"]
-        if casc["bay2_amps"] >= min_a:
-            want_charge = True
-            want_amps = casc["bay2_amps"]
-            status_label = "Solar Excess"
-            reason = f"{cascade_state} ({want_amps}A · {bay2_phase_lbl})."
+        if bay2_wiring == EV_WIRING_SEPARATE_SUPPLY:
+            cascade_state = "Independent Supply (No Solar Share)"
+            status_label = "Independent Supply (No Solar)"
+            reason = f"{bay2_name} is on a separate supply/meter and cannot draw behind-the-meter house solar."
         else:
-            status_label = "Waiting (Solar)"
-            reason = f"Waiting for solar surplus ({cascade_state})."
+            casc = allocate_dual_solar_cascade(
+                solar_surplus_kw=solar_surplus_kw,
+                bay1_eligible=False,
+                bay1_phases=bay1_phases,
+                bay1_max_amps=max_a,
+                bay2_eligible=True,
+                bay2_phases=bay2_phases,
+                bay2_max_amps=veh2_max_a,
+                priority_mode=priority_mode,
+                min_amps=min_a,
+                bay1_wiring=bay1_wiring,
+                bay2_wiring=bay2_wiring,
+            )
+            cascade_state = casc["cascade_state"]
+            if casc["bay2_amps"] >= min_a:
+                want_charge = True
+                want_amps = casc["bay2_amps"]
+                status_label = "Solar Excess"
+                reason = f"{cascade_state} ({want_amps}A · {bay2_phase_lbl})."
+            else:
+                status_label = "Waiting (Solar)"
+                reason = f"Waiting for solar surplus ({cascade_state})."
     else:
         if free_energy_active or in_offpeak or smart_slot_active:
             want_charge = True
@@ -565,10 +596,10 @@ async def async_evaluate_and_dispatch_charger2(
                 else ("Smart Slot Charge" if smart_slot_active else "Off-Peak Charge")
             )
             reason = f"Scheduled cheap window on {bay2_name} ({bay2_phase_lbl})."
-        elif solar_profitable and solar_surplus_kw >= _MIN_1P_SOLAR_KW:
+        elif bay2_wiring != EV_WIRING_SEPARATE_SUPPLY and solar_profitable and solar_surplus_kw >= _MIN_1P_SOLAR_KW:
             casc = allocate_dual_solar_cascade(
                 solar_surplus_kw=solar_surplus_kw,
-                bay1_eligible=bool(bay1_charging),
+                bay1_eligible=bool(bay1_charging and bay1_wiring != EV_WIRING_SEPARATE_SUPPLY),
                 bay1_phases=bay1_phases,
                 bay1_max_amps=max_a,
                 bay2_eligible=True,
@@ -576,6 +607,8 @@ async def async_evaluate_and_dispatch_charger2(
                 bay2_max_amps=veh2_max_a,
                 priority_mode=priority_mode,
                 min_amps=min_a,
+                bay1_wiring=bay1_wiring,
+                bay2_wiring=bay2_wiring,
             )
             cascade_state = casc["cascade_state"]
             if casc["bay2_amps"] >= min_a:
@@ -607,6 +640,8 @@ async def async_evaluate_and_dispatch_charger2(
         bay1_deadline_urgent=bay1_deadline_urgent,
         bay2_deadline_urgent=bool(veh2 is not None and (veh2_soc or 0) < veh2_target - 25),
         min_amps=min_a,
+        bay1_separate_fuse_amps=int(cfg.get("ev_separate_fuse_amps") or 0) or None,
+        bay2_separate_fuse_amps=int(cfg.get("ev_charger2_separate_fuse_amps") or 0) or None,
     )
     final_amps = pa_split["bay2_amps"]
     final_charge = bool(want_charge and final_amps >= min_a)

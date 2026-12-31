@@ -84,6 +84,7 @@ from ..const import (
     EV_CONTROL_GRIDIQ,
     EV_CONTROL_SUPPLIER_SMART,
     EV_WIRING_AC_OUT,
+    EV_WIRING_SEPARATE_SUPPLY,
     PHASE_SINGLE,
     PHASE_THREE,
     WEEKDAY_KEYS,
@@ -778,6 +779,7 @@ async def async_run_ev_controller(
     charger_caps = charger_adapter.capabilities
     ev_backend = str(cfg.get(CONF_EV_CHARGER_BACKEND) or charger_adapter.adapter_id or EV_BACKEND_VICTRON_GX)
     wiring_pos = str(cfg.get(CONF_EV_WIRING_POSITION) or EV_WIRING_AC_OUT)
+    is_separate_supply = wiring_pos == EV_WIRING_SEPARATE_SUPPLY
     ev_phase_mode = str(cfg.get(CONF_EV_PHASE_MODE) or PHASE_THREE)
     ev_phases = 1 if ev_phase_mode == PHASE_SINGLE else 3
 
@@ -909,9 +911,12 @@ async def async_run_ev_controller(
     if charger_connected and ev_power_kw > 0.05 and dt_s > 0:
         d_kwh = (ev_power_kw * dt_s) / 3600.0
         rt["session_kwh"] += d_kwh
-        non_ev_home = max(0.0, home_kw - ev_power_kw) if wiring_pos == EV_WIRING_AC_OUT else home_kw
-        solar_avail = max(0.0, pv_kw - non_ev_home)
-        solar_frac = min(1.0, solar_avail / max(0.05, ev_power_kw))
+        if is_separate_supply:
+            solar_frac = 0.0
+        else:
+            non_ev_home = max(0.0, home_kw - ev_power_kw) if wiring_pos == EV_WIRING_AC_OUT else home_kw
+            solar_avail = max(0.0, pv_kw - non_ev_home)
+            solar_frac = min(1.0, solar_avail / max(0.05, ev_power_kw))
         rt["session_solar_kwh"] += d_kwh * solar_frac
         grid_frac = max(0.0, 1.0 - solar_frac)
         rt["session_cost_gbp"] += d_kwh * grid_frac * max(0.0, import_rate_gbp)
@@ -1030,7 +1035,7 @@ async def async_run_ev_controller(
     max_non_ev_phase_kw = 0.0
     max_total_phase_kw = 0.0
     for ph, h_kw in house_phases.items():
-        e_kw = ev_phase_map.get(ph, 0.0)
+        e_kw = 0.0 if is_separate_supply else ev_phase_map.get(ph, 0.0)
         tot_kw = max(h_kw, e_kw) if wiring_pos == EV_WIRING_AC_OUT else (h_kw + e_kw)
         non_ev_kw = max(0.0, tot_kw - e_kw)
         max_non_ev_phase_kw = max(max_non_ev_phase_kw, non_ev_kw)
@@ -1042,12 +1047,15 @@ async def async_run_ev_controller(
         coordinator,
         inv_tel,
         caps=inv_caps,
-        ev_power_kw=ev_power_kw,
-        ev_phase_map=ev_phase_map,
+        ev_power_kw=0.0 if is_separate_supply else ev_power_kw,
+        ev_phase_map={} if is_separate_supply else ev_phase_map,
         max_charge_rate_kw=float(coordinator.controls.get("max_charge_rate", 20.0)),
     )
-    # Effective per-phase soft ceiling from PhaseAssist (Main Fuse and/or AC-Out Pass-Through)
-    pa_limits_kw = [
+    # Effective per-phase soft ceiling from PhaseAssist (bypassed for Separate Supply independent fuses)
+    sep_fuse_a = int(cfg.get("ev_separate_fuse_amps") or 0) if is_separate_supply else 0
+    pa_limits_kw = (
+        [(sep_fuse_a * _VOLTAGE_V) / 1000.0] if sep_fuse_a > 0 else []
+    ) if is_separate_supply else [
         lim
         for lim in (
             pa_ev.fuse_soft_phase_kw,
@@ -1056,11 +1064,14 @@ async def async_run_ev_controller(
         if lim is not None and lim > 0.0
     ]
     effective_phase_limit_kw: float | None = min(pa_limits_kw) if pa_limits_kw else None
-    phase_guard_max_amps: int | None = (
-        int(pa_ev.tier2_ev_max_amps)
-        if (pa_ev.enabled and pa_ev.tier2_ev_max_amps is not None)
-        else None
-    )
+    if is_separate_supply:
+        phase_guard_max_amps: int | None = sep_fuse_a if sep_fuse_a > 0 else None
+    else:
+        phase_guard_max_amps = (
+            int(pa_ev.tier2_ev_max_amps)
+            if (pa_ev.enabled and pa_ev.tier2_ev_max_amps is not None)
+            else None
+        )
 
     # 6. Charging Decision Engine
     veh_max_amps = (
@@ -1082,7 +1093,8 @@ async def async_run_ev_controller(
     min_solar_kw = (charger_min_amps * _VOLTAGE_V * ev_phases) / 1000.0
     buf_threshold = (solar_buffer_soc - 2.0) if rt["solar_active"] else solar_buffer_soc
     solar_ready = (
-        batt_soc is not None
+        (not is_separate_supply)
+        and batt_soc is not None
         and batt_soc >= buf_threshold
         and surplus_solar_kw >= (min_solar_kw * 0.9)
     )
@@ -1143,13 +1155,13 @@ async def async_run_ev_controller(
         status_label = "Disconnected"
         reason = "Plug in a vehicle to begin automatic identification and scheduling."
         manage_mode_manual = False
-    elif bool(coordinator.data.get("grid_outage_active", False)):
+    elif (not is_separate_supply) and bool(coordinator.data.get("grid_outage_active", False)):
         should_charge = False
         desired_amps = 0
         passive_standby = False
         status_label = "Paused (Grid Outage)"
         reason = "Utility grid outage active — pausing EV charging to protect home backup battery."
-    elif free_cap_reached:
+    elif (not is_separate_supply) and free_cap_reached:
         status_label = "Free Cap Reached"
         cap_lbl = active_flex_up.label if (active_flex_up is not None and active_flex_up.label) else "Shared Free Energy"
         reason = f"{cap_lbl} cap ({effective_free_cap_kwh:.1f} kWh) reached — charging stopped."
@@ -1175,7 +1187,11 @@ async def async_run_ev_controller(
             else "Waiting for plugged-in vehicle telemetry to report."
         )
     elif ev_mode == "Solar Excess":
-        if solar_ready:
+        if is_separate_supply:
+            rt["solar_active"] = False
+            status_label = "Independent Supply (No Solar)"
+            reason = "Charger sits on a separate supply/meter and cannot draw behind-the-meter house solar."
+        elif solar_ready:
             rt["solar_active"] = True
             should_charge = True
             desired_amps = max(charger_min_amps, min(veh_max_amps, solar_amps))
@@ -1591,7 +1607,8 @@ async def async_run_ev_controller(
         and not rt["plugin_handshake_in_progress"]
     )
     is_islanded_now = bool(
-        inv_caps.supports_island_mode
+        (not is_separate_supply)
+        and inv_caps.supports_island_mode
         and ((not inv_tel.grid_connected) or read_grid_connection_mode(coordinator) == 2)
     )
     interlock = evaluate_islanded_ev_interlock(
@@ -1902,7 +1919,7 @@ async def async_run_ev_controller(
         _b1_phases, _b1_ph_lbl, _b1_wiring = get_bay_phase_info(cfg, 1)
         _b1_line = str(cfg.get("ev_phase_line") or "L1").upper()
         _non_ev_grid = {
-            ph: max(0.0, float(pa_ev.grid_phases_kw.get(ph, 0.0)) - float(ev_phase_map.get(ph, 0.0)))
+            ph: max(0.0, float(pa_ev.grid_phases_kw.get(ph, 0.0)) - (0.0 if _b1_wiring == EV_WIRING_SEPARATE_SUPPLY else float(ev_phase_map.get(ph, 0.0))))
             for ph in ("L1", "L2", "L3")
         }
         _non_ev_ac_out = {
@@ -1923,7 +1940,7 @@ async def async_run_ev_controller(
             in_offpeak=bool(in_offpeak),
             smart_slot_active=bool(smart_slot_active),
             free_energy_active=bool(free_energy_active),
-            solar_surplus_kw=max(0.0, float(inv_tel.pv_power_kw or 0.0) - max(0.0, float(inv_tel.home_power_kw or 0.0) - ev_power_kw)),
+            solar_surplus_kw=max(0.0, float(inv_tel.pv_power_kw or 0.0) - max(0.0, float(inv_tel.home_power_kw or 0.0) - (ev_power_kw if _b1_wiring == EV_WIRING_AC_OUT else 0.0))),
             solar_profitable=bool(solar_profitable),
             grid_outage_active=bool(coordinator.data.get("grid_outage_active", False)),
             is_islanded_now=bool(is_islanded_now),

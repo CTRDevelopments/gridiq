@@ -33,6 +33,7 @@ from ..const import (
     CONF_EV_WIRING_POSITION,
     CONF_FREE_ENERGY_CALENDAR,
     EV_WIRING_AC_IN,
+    EV_WIRING_SEPARATE_SUPPLY,
     CONF_SMART_SLOT_SENSOR,
     CONF_OFFPEAK_SCHEDULE,
     CONF_SMART_SLOT_WHOLE_HOUSE,
@@ -2975,7 +2976,9 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
                     batt_ac_kw = (dc_needed_kwh / battery_efficiency) / rem_bulk_hrs
                     house_kw_now = max(0.0, inv_tel.home_power_kw)
                     ev_wiring = str(coordinator.config.get(CONF_EV_WIRING_POSITION) or "")
-                    if ev_wiring == EV_WIRING_AC_IN:
+                    if ev_wiring == EV_WIRING_SEPARATE_SUPPLY:
+                        total_ac_load_kw = house_kw_now
+                    elif ev_wiring == EV_WIRING_AC_IN:
                         total_ac_load_kw = house_kw_now + ev_power_kw
                     else:
                         total_ac_load_kw = max(house_kw_now, ev_power_kw)

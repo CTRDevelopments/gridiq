@@ -126,6 +126,7 @@ HEATPUMP_BACKEND_MONITOR = "monitor"
 EV_WIRING_AC_OUT = "ac_out"
 EV_WIRING_AC_IN = "ac_in"
 EV_WIRING_GRID_DIRECT = "grid_direct"
+EV_WIRING_SEPARATE_SUPPLY = "separate_supply"
 
 EV_PHASE_LINES: list[str] = ["L1", "L2", "L3"]
 EV_DUAL_PRIORITY_MODES: list[str] = [
@@ -517,6 +518,8 @@ CONF_EV_CHARGER_CHARGING_STATES = "ev_charger_charging_states"
 CONF_EV_CHARGER_DISCONNECTED_STATES = "ev_charger_disconnected_states"
 CONF_EV_CHARGER1_NAME = "ev_charger1_name"
 CONF_EV_PHASE_LINE = "ev_phase_line"
+CONF_EV_SEPARATE_FUSE_AMPS = "ev_separate_fuse_amps"
+CONF_EV_CHARGER2_SEPARATE_FUSE_AMPS = "ev_charger2_separate_fuse_amps"
 
 # Optional Second EV Wallbox (Dual EV Bay 2 — distinct from CONF_EV2_* Vehicle 2 keys!)
 CONF_ENABLE_SECOND_EV_CHARGER = "enable_second_ev_charger"

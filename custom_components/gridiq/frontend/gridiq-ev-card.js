@@ -335,6 +335,7 @@ export function registerEvCard(shared) {
 
     _getWiringLabel(attrs) {
       const pos = attrs.wiring_position || (this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.wiring_position) || 'ac_out';
+      if (pos === 'separate_supply') return 'Separate Supply';
       if (pos === 'grid_direct') return 'Grid Direct';
       return pos === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Essential)';
     }
@@ -357,7 +358,7 @@ export function registerEvCard(shared) {
       const evMeta = (this._wsMeta && this._wsMeta.ev_meta) || {};
       const bay2 = (attrs && attrs.bay2 && typeof attrs.bay2 === 'object') ? attrs.bay2 : {
         name: evMeta.charger2_name || 'Wallbox 02',
-        wiring_label: evMeta.charger2_wiring_position === 'grid_direct' ? 'Grid Direct' : (evMeta.charger2_wiring_position === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Inverter)'),
+        wiring_label: evMeta.charger2_wiring_position === 'separate_supply' ? 'Separate Supply' : (evMeta.charger2_wiring_position === 'grid_direct' ? 'Grid Direct' : (evMeta.charger2_wiring_position === 'ac_in' ? 'AC-In (Grid Side)' : 'AC-Out (Inverter)')),
         phases: evMeta.charger2_phase_mode === 'three_phase' ? 3 : 1,
         phase_label: evMeta.charger2_phase_mode === 'three_phase' ? '3P' : `1P ${evMeta.charger2_phase_line || 'L1'}`,
         connected: false,
@@ -442,7 +443,7 @@ export function registerEvCard(shared) {
             <span class="evis-tag purple">${escHtml(prioMode)}</span>
           </div>
           <div class="evis-box-val ${fourthTileCls}">${totKw.toFixed(2)} kW Total <span class="evis-sub-inline">· ${escHtml(fourthTileVal)}</span></div>
-          <div class="evis-box-sub">Solar Cascade: <strong>${escHtml(cascState)}</strong>${paSplit.throttled ? ` · <strong class="amber">PhaseAssist Split (${escHtml(paSplit.limiting_phase || 'L1')})</strong>` : ' · PhaseAssist Headroom OK'}</div>
+          <div class="evis-box-sub">${(paSplit.independent_supplies || attrs.wiring_position === 'separate_supply' || bay2.wiring === 'separate_supply') ? '<strong>Independent Supplies</strong> · Separate Fuses (No Cross-Throttle or Solar Share)' : `Solar Cascade: <strong>${escHtml(cascState)}</strong>${paSplit.throttled ? ` · <strong class="amber">PhaseAssist Split (${escHtml(paSplit.limiting_phase || 'L1')})</strong>` : ' · PhaseAssist Headroom OK'}`}</div>
         </div>`;
 
       return `

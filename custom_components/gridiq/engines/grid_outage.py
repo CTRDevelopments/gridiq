@@ -56,7 +56,16 @@ _OUTAGE_STATES = frozenset(
         "off grid",
         "off-grid auto",
         "off_grid_auto",
+        "off grid auto",
+        "off grid (auto)",
+        "off-grid (auto)",
+        "off_grid_(auto)",
         "off-grid manual",
+        "off_grid_manual",
+        "off grid manual",
+        "off grid (manual)",
+        "off-grid (manual)",
+        "off_grid_(manual)",
         "island",
         "islanded",
         "islanding",
@@ -209,6 +218,11 @@ def classify_grid_outage_state(
     if s_low in _OUTAGE_STATES:
         return True, f"Grid status '{s_raw}'"
     if s_low in _ONLINE_STATES:
+        return False, f"Grid status '{s_raw}'"
+    # Substring fallback for firmware variants like "Off Grid (Auto)" or "On Grid (Normal)"
+    if any(tok in s_low for tok in ("off grid", "off-grid", "off_grid")):
+        return True, f"Grid status '{s_raw}'"
+    if any(tok in s_low for tok in ("on grid", "on-grid", "on_grid")):
         return False, f"Grid status '{s_raw}'"
 
     is_alarm = _is_alarm_polarity_entity(entity_id, friendly)
@@ -463,6 +477,8 @@ _ADAPTER_OUTAGE_PLATFORMS: dict[str, tuple[str, ...]] = {
 }
 
 _OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (
+    "plant_grid_connection_status",
+    "grid_connection_status",
     "grid_lost",
     "grid_loss",
     "plant_grid_status",
@@ -658,6 +674,8 @@ def discover_grid_outage_sensor(
             domain="sensor",
             include_any=_OUTAGE_STATUS_INCLUDE,
             prefer=(
+                "plant_grid_connection_status",
+                "grid_connection_status",
                 "plant_grid_status",
                 "grid_lost",
                 "grid_status",

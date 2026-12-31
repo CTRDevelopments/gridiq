@@ -1148,7 +1148,9 @@
           "ev_charger2_session_energy_entity": "Wallbox 02 \u2014 Session Energy Sensor (Optional)",
           "ev_charger2_charge_switch_entity": "Wallbox 02 \u2014 Start / Stop Charge Switch",
           "ev_charger2_current_limit_entity": "Wallbox 02 \u2014 Charge Current Limit Number (A)",
-          "ev_charger2_mode_entity": "Wallbox 02 \u2014 Charger Mode Select (Optional)"
+          "ev_charger2_mode_entity": "Wallbox 02 \u2014 Charger Mode Select (Optional)",
+          "ev_separate_fuse_amps": "Wallbox 01 \u2014 Separate Supply Fuse Limit (A, 0 = Charger Max)",
+          "ev_charger2_separate_fuse_amps": "Wallbox 02 \u2014 Separate Supply Fuse Limit (A, 0 = Charger Max)"
         }
       }
     }
