@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.97"
+    assert manifest["version"] == VERSION == "0.8.0-beta.98"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.97"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.98"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.97"
+    assert report.bundle_version == "0.8.0-beta.98"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.97"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.98"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.97"
+    assert wrapped_report.bundle_version == "0.8.0-beta.98"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.97"
+    assert sample_report.bundle_version == "0.8.0-beta.98"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-426%20passing" in rm_txt
+    assert "pytest-431%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-426%20passing" in rm_txt
+    assert "pytest-431%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-426%20passing" in rm_txt
+    assert "pytest-431%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-426%20passing" in rm_txt
+    assert "pytest-431%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-426%20passing" in rm_txt
+    assert "pytest-431%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.97" in mv_txt
+    assert "v0.8.0-beta.98" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.97" in mv
+    assert "v0.8.0-beta.98" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -22500,7 +22500,7 @@ async def test_beta92_adaptive_search_toggle_simulates_5th_row_respecting_widene
     ids = [r["id"] for r in res["strategies"]]
     assert ids == ["current", "flat", "gentle_shift", "deep_shift", "adaptive"]
     adap = next(r for r in res["strategies"] if r["id"] == "adaptive")
-    assert adap["pattern_label"] in ("Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
+    assert adap["pattern_label"] in ("Thermal DP", "Thermal DP (Battery)", "Steady + DHW Opt", "Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
     assert adap["boost_used_c"] <= 1.8 + 1e-6
     assert adap["coast_used_c"] <= 1.2 + 1e-6
     assert adap["p10_regret_gbp"] >= 0.0
@@ -23067,7 +23067,7 @@ async def test_beta95_adaptive_optimal_includes_steady_dhw_opt_and_differential_
     flat = next(r for r in res["strategies"] if r["id"] == "flat")
     adap = next(r for r in res["strategies"] if r["id"] == "adaptive")
     assert flat["dhw_slot_hour"] == 4
-    assert adap["pattern_label"] in ("Steady + DHW Opt", "Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
+    assert adap["pattern_label"] in ("Thermal DP", "Thermal DP (Battery)", "Steady + DHW Opt", "Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
     # Adaptive Optimal must be within £0.05 of Flat Steady (never artificially handicapped by full standing-loss!)
     assert adap["net_48h_gbp"] <= flat["net_48h_gbp"] + 0.05
 
@@ -23715,6 +23715,210 @@ def test_beta97_thermal_card_shows_current_offpeak_schedule_and_guards_negative_
         "ovStrat.dhw_slot_hour != null && Number(ovStrat.dhw_slot_hour) >= 0",
     ):
         assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.98: TRUE 48-HOUR DYNAMIC THERMAL DP SOLVER & LIVE COMFORT BAND UI
+# =============================================================================
+
+
+def test_beta98_thermal_dp_holds_steady_on_flat_tariff_without_setback_cheat() -> None:
+    """On a flat electricity tariff, _solve_thermal_dp holds t_standard steadily and never cheats by running a permanent thermostat setback."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import _solve_thermal_dp
+
+    now = _dt.datetime(2026, 12, 31, 0, 0)
+    rolling = [
+        {"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 4.0, "condition": "cloudy"}
+        for h in range(48)
+    ]
+    targets, modes, boost_u, coast_u = _solve_thermal_dp(
+        rolling,
+        [25.0] * 48,
+        live_t_in=21.0,
+        t_standard=21.0,
+        max_boost_c=1.0,
+        max_coast_c=0.5,
+        htc=175.0,
+        tau=65.0,
+        gamma=0.25,
+        curve=0.4,
+        summer_cutoff=18.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _h, _c: 0.0,
+        dhw_hour=2,
+        dhw_dur_mins=45.0,
+    )
+    assert boost_u == 0.0
+    assert coast_u == 0.0
+    assert all(m == "DP Hold" for m in modes)
+    assert all(abs(t - 21.0) <= 0.05 for t in targets)
+
+
+def test_beta98_thermal_dp_delays_overnight_preheat_and_dynamically_tracks_export_peak() -> None:
+    """_solve_thermal_dp delays max overnight pre-heat toward end of cheap window and coasts ONLY during dynamic high-cost peaks (no hard-coded clock brackets)."""
+    import datetime as _dt
+    import math as _m
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import _solve_thermal_dp
+
+    now = _dt.datetime(2026, 12, 31, 0, 0)
+    rolling = []
+    for h in range(48):
+        clk = h % 24
+        oat = 2.0 + 4.0 * max(0.0, _m.sin((clk - 8) * _m.pi / 12.0))
+        rolling.append({"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": round(oat, 1), "condition": "cloudy"})
+    prof = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+
+    # 1. Two-rate tariff (7p 23:00-05:00, 27.5p day): max boost (22.0°C) ramps at end of off-peak (03:00-04:00), not 23:00!
+    iog_p = [7.0 if (h % 24 >= 23 or h % 24 < 5) else (17.2 if h % 24 == 5 else 27.5) for h in range(48)]
+    tgts_iog, modes_iog, b_iog, c_iog = _solve_thermal_dp(
+        rolling, iog_p, live_t_in=21.0, t_standard=21.0, max_boost_c=1.0, max_coast_c=0.5,
+        htc=175.0, tau=65.0, gamma=0.25, curve=0.4, summer_cutoff=18.0, room_mod="Active",
+        hp_max_kw=7.0, min_comp_kw=0.45, standby_kw=0.05, space_cop_trim=1.0,
+        profile=prof, solcast_matrix={}, fallback_solar_fn=lambda _h, _c: 0.0,
+        dhw_hour=2, dhw_dur_mins=45.0,
+    )
+    assert b_iog <= 1.0 + 1e-6 and c_iog <= 0.5 + 1e-6
+    assert tgts_iog[4] >= tgts_iog[0]  # End of off-peak at least as high as start (delayed ramp)
+    assert tgts_iog[23] < 22.0  # Does NOT jump to max 22.0°C at 23:00 6 hours early!
+    assert any(m == "DP Coast" for m in modes_iog[6:12])
+
+    # 2. Battery-aware marginal price with unusual peak at 13:00-15:59 (proving zero hard-coded 16:00-19:00 clock bracket!)
+    custom_peak_p = [7.0 if (h % 24 >= 23 or h % 24 < 5) else (26.0 if 13 <= h % 24 < 16 else 9.5) for h in range(48)]
+    tgts_pk, modes_pk, _, _ = _solve_thermal_dp(
+        rolling, custom_peak_p, live_t_in=21.0, t_standard=21.0, max_boost_c=1.0, max_coast_c=0.5,
+        htc=175.0, tau=65.0, gamma=0.25, curve=0.4, summer_cutoff=18.0, room_mod="Active",
+        hp_max_kw=7.0, min_comp_kw=0.45, standby_kw=0.05, space_cop_trim=1.0,
+        profile=prof, solcast_matrix={}, fallback_solar_fn=lambda _h, _c: 0.0,
+        dhw_hour=2, dhw_dur_mins=45.0,
+    )
+    assert modes_pk[13] == "DP Coast" and modes_pk[14] == "DP Coast" and modes_pk[15] == "DP Coast"
+    assert modes_pk[17] == "DP Hold"  # Normal 9.5p at 17:00 holds steadily instead of hard-coded 16-19 coast!
+
+
+def test_beta98_thermal_marginal_price_builder_reflects_battery_and_export_peaks() -> None:
+    """_build_thermal_marginal_prices models battery stored cost vs high Agile export peaks and solar opportunity cost."""
+    from custom_components.gridiq.engines.thermal_coopt import _build_thermal_marginal_prices
+
+    imp_48 = [7.0 if h < 6 else 28.0 for h in range(48)]
+    exp_48 = [24.0 if 16 <= h < 19 else 11.0 for h in range(48)]
+    pv_48 = [2.0 if 11 <= h < 15 else 0.0 for h in range(48)]
+    cheap_48 = [h < 6 for h in range(48)]
+
+    direct_p, batt_p = _build_thermal_marginal_prices(
+        imp_48, exp_48, pv_48, cheap_48,
+        topology="hp_solar_battery",
+        dp_ctx={"efficiency": 0.85, "wear_p": 1.0, "arbitrage_margin_pct": 10.0},
+    )
+    assert batt_p is not None
+    assert direct_p[12] == 11.0  # solar opportunity cost = export rate
+    assert batt_p[2] == 7.0      # off-peak cheap rate
+    assert batt_p[17] == 24.0    # Agile export peak rate (above hurdle)
+    assert 8.5 <= batt_p[8] <= 10.5  # normal daytime stays at battery stored off-peak cost (~7/0.85 + 1 = 9.24p)
+
+
+@pytest.mark.asyncio
+async def test_beta98_coupled_adaptive_optimal_runs_true_thermal_dp_within_comfort_band(
+    fake_hass: Any,
+) -> None:
+    """End-to-end async_evaluate_coupled_thermal integrates Thermal DP candidates inside Adaptive Optimal and honors user comfort bounds."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_TARIFF_CONFIGURED,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import async_evaluate_coupled_thermal
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_TARIFF_CONFIGURED: True,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+        },
+    )
+    coord.controls["coupled_adaptive_search"] = True
+    coord.controls["coupled_max_boost_c"] = 1.0
+    coord.controls["coupled_max_coast_c"] = 0.5
+
+    now = _dt.datetime(2026, 12, 31, 0, 0, 0)
+    rolling = [
+        {"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 3.5, "condition": "cloudy"}
+        for h in range(48)
+    ]
+    res = await async_evaluate_coupled_thermal(
+        coord,
+        now=now,
+        start_hour_dt=now,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.5,
+        htc=175.0,
+        tau=65.0,
+        gamma=0.25,
+        curve=0.4,
+        summer_cutoff=18.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _hr, _cond: 0.0,
+        offpeak_windows=[{"start": "23:30", "end": "05:30"}],
+        dhw_hour=2,
+        dhw_elec_kwh=2.0,
+        dhw_day2_elec_kwh=2.0,
+        dhw_dur_mins=45.0,
+    )
+    by_id = {r["id"]: r for r in res["strategies"]}
+    adap = by_id["adaptive"]
+    assert adap["within_comfort_band"] is True
+    assert adap["boost_used_c"] <= 1.0 + 1e-6
+    assert adap["coast_used_c"] <= 0.5 + 1e-6
+    assert adap["net_48h_gbp"] <= by_id["flat"]["net_48h_gbp"] + 0.05
+    # Verify all hourly targets stay strictly within [20.5, 22.0]
+    for hm in adap["hourly_modes"]:
+        assert 20.5 - 1e-6 <= float(hm["target_c"]) <= 22.0 + 1e-6
+
+
+def test_beta98_thermal_card_shows_live_min_max_comfort_band_and_docs_parity() -> None:
+    """Thermal Settings sliders show live effective min/max comfort temperatures and README/User Guide match beta.98."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    for tok in (
+        "const ctMaxTemp = sumDay + ctBoost;",
+        "const ctMinTemp = sumDay - ctCoast;",
+        "(max ${ctMaxTemp.toFixed(1)}°C)",
+        "(min ${ctMinTemp.toFixed(1)}°C)",
+        "48h Thermal DP",
+    ):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+    assert "True 48-Hour Dynamic Thermal DP" in ug
 
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm

@@ -2084,9 +2084,11 @@ export function registerThermalCard(shared) {
       const tlConf = Number(tlRead.confidence_pct ?? (this._getThermalLearnerMeta()?.confidence_pct || 0));
       const tlMaeC = tlRead.mae_24h_c;
       const tlMaeKwh = tlRead.kwh_mae_24h;
+      const ctMaxTemp = sumDay + ctBoost;
+      const ctMinTemp = sumDay - ctCoast;
       const coupledSum = !tariffOk
         ? 'Tariff Needed'
-        : `${ctExecOn ? 'Auto-Execute ON' : 'Read-Only Advisor'} · +${ctBoost.toFixed(1)}/-${ctCoast.toFixed(1)}°C`;
+        : `${ctExecOn ? 'Auto-Execute ON' : 'Read-Only Advisor'} · ${ctMinTemp.toFixed(1)}–${ctMaxTemp.toFixed(1)}°C (+${ctBoost.toFixed(1)}/-${ctCoast.toFixed(1)}°)`;
       const ctConfirmHtml = this._confirmCoupled === 'on'
         ? `<div class="alert alert-amber" style="margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
             <span><strong>Enable Coupled Auto-Execute?</strong> GridIQ will automatically apply the winning strategy within <strong>+${ctBoost.toFixed(1)}°C / -${ctCoast.toFixed(1)}°C</strong> when savings reach <strong>${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/day</strong>. Model confidence is <strong>${tlConf}%</strong>.</span>
@@ -2125,14 +2127,14 @@ export function registerThermalCard(shared) {
           </div>
           ${ctConfirmHtml}
           <div class="ctrl-grid-3" style="margin-top:8px;">
-            <div class="toggle-card ${ctAdapOn ? 'on-green' : ''}" data-toggle="coupled_adaptive_search" data-tip="Runs a 2-stage risk-adjusted search across multi-pulse (heat → coast → heat), overnight thermal banking, solar COP surfing, and DHW timing (with standing loss &amp; P10 downside risk). Simulates as a 5th row without forcing execution unless Auto-Execute is also ON.">
-              <div><div class="ctrl-title">Adaptive Search (Sim)</div><div class="ctrl-sub">${ctAdapOn ? 'Showing 5th Adaptive Optimal row' : 'Off — 4 standard templates'}</div></div>
+            <div class="toggle-card ${ctAdapOn ? 'on-green' : ''}" data-toggle="coupled_adaptive_search" data-tip="Runs a true 48-hour Dynamic Thermal DP solver (no hard-coded coast hours) inside your ${ctMinTemp.toFixed(1)}–${ctMaxTemp.toFixed(1)}°C comfort band, optimizing pre-heat timing, coast windows, and DHW slots against HTC, tau, battery marginal cost, and P10 downside risk. Simulates as a 5th row unless Auto-Execute is also ON.">
+              <div><div class="ctrl-title">Adaptive Search (Sim)</div><div class="ctrl-sub">${ctAdapOn ? `48h Thermal DP (${ctMinTemp.toFixed(1)}–${ctMaxTemp.toFixed(1)}°C)` : 'Off — 4 standard templates'}</div></div>
               <div class="switch ${ctAdapOn ? 'checked' : ''}"></div>
             </div>
           </div>
           <div class="sliders-grid-3" style="margin-top:10px;">
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C</span></div><input type="range" min="0" max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C</span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
+            <div class="ctrl-box" data-tip="Upper comfort ceiling above Standard Day Temp (${sumDay.toFixed(1)}°C → max ${ctMaxTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(max ${ctMaxTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
+            <div class="ctrl-box" data-tip="Lower comfort floor below Standard Day Temp (${sumDay.toFixed(1)}°C → min ${ctMinTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(min ${ctMinTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Daily Saving</span><span class="slider-val green">${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/d</span></div><input type="range" min="0" max="2.0" step="0.05" value="${ctMinSav.toFixed(2)}" data-slider="coupled_min_saving_gbp"></div>
           </div>
         `;

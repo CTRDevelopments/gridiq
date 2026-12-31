@@ -679,6 +679,347 @@ def _compute_dhw_standing_loss_adj_gbp(
     return round(2.0 * (loss_therm_kwh_per_day / cop_eff) * (p_low / 100.0), 4)
 
 
+def _build_thermal_marginal_prices(
+    imp_48: list[float],
+    exp_48: list[float],
+    pv_48: list[float],
+    cheap_48: list[bool],
+    *,
+    topology: str,
+    dp_ctx: dict[str, Any] | None,
+) -> tuple[list[float], list[float] | None]:
+    """Compute hourly marginal electricity prices (p/kWh) for the 48h Thermal DP.
+
+    Returns (direct_marg_p_48, battery_marg_p_48):
+    - direct_marg_p_48: Tariff import rate blended with solar export opportunity cost.
+    - battery_marg_p_48: Battery-coupled marginal cost (off-peak refill/RTE during normal
+      daytime hours, Agile export rate during genuine above-margin export peaks, direct rate on cheap slots).
+    """
+    n = len(imp_48)
+    use_solar = topology in ("hp_solar", "hp_solar_battery")
+    direct_p: list[float] = []
+    for h in range(n):
+        imp_h = float(imp_48[h])
+        exp_h = max(0.0, float(exp_48[h])) if h < len(exp_48) else 0.0
+        pv_h = float(pv_48[h]) if h < len(pv_48) else 0.0
+        if use_solar and pv_h >= 0.4:
+            # Surplus solar has opportunity cost = export rate (or import if cheaper/negative)
+            direct_p.append(min(imp_h, exp_h) if imp_h > exp_h else imp_h)
+        else:
+            direct_p.append(imp_h)
+
+    if dp_ctx is None or not imp_48:
+        return direct_p, None
+
+    eff_rt = max(0.60, min(1.0, float(dp_ctx.get("efficiency", 0.85))))
+    wear_p = max(0.0, float(dp_ctx.get("wear_p", 0.0)))
+    arb_margin = max(0.0, float(dp_ctx.get("arbitrage_margin_pct", 10.0))) / 100.0
+    cheap_ref_p = min(imp_48)
+    batt_stored_p = (max(0.0, cheap_ref_p) / eff_rt) + wear_p
+    exp_hurdle_p = ((max(0.0, cheap_ref_p) / eff_rt) * (1.0 + arb_margin)) + wear_p + 2.0
+
+    batt_p: list[float] = []
+    for h in range(n):
+        imp_h = float(imp_48[h])
+        exp_h = max(0.0, float(exp_48[h])) if h < len(exp_48) else 0.0
+        pv_h = float(pv_48[h]) if h < len(pv_48) else 0.0
+        is_cheap_h = bool(cheap_48[h]) if h < len(cheap_48) else (imp_h <= cheap_ref_p + 0.5)
+        if is_cheap_h or imp_h <= cheap_ref_p + 0.5:
+            batt_p.append(imp_h)
+        elif exp_h > exp_hurdle_p:
+            # Genuine high-export window (e.g. Agile Outgoing peak): extra HP load displaces export revenue
+            batt_p.append(exp_h)
+        elif use_solar and pv_h >= 0.4:
+            batt_p.append(min(imp_h, min(batt_stored_p, exp_h)))
+        else:
+            batt_p.append(min(imp_h, batt_stored_p))
+
+    return direct_p, batt_p
+
+
+def _solve_thermal_dp(
+    rolling: list[dict[str, Any]],
+    marg_p_48: list[float],
+    *,
+    live_t_in: float,
+    t_standard: float,
+    max_boost_c: float,
+    max_coast_c: float,
+    htc: float,
+    tau: float,
+    gamma: float,
+    curve: float,
+    summer_cutoff: float,
+    room_mod: str,
+    hp_max_kw: float,
+    min_comp_kw: float,
+    standby_kw: float,
+    space_cop_trim: float,
+    profile: HeatPumpProfile,
+    solcast_matrix: dict[str, float],
+    fallback_solar_fn: Any,
+    dhw_hour: int,
+    dhw_dur_mins: float,
+    switch_pen_p: float = 1.5,
+    allow_setback_ratio: float = 1.18,
+) -> tuple[list[float], list[str], float, float]:
+    """True 48-hour backwards Dynamic Programming solver for building thermal mass.
+
+    State space: (indoor_temp_grid_idx, prev_regime in {0: coast, 1: hold, 2: boost}).
+    Zero hard-coded clock brackets: pre-heat timing, coast windows, and midday COP pulses
+    emerge directly from HTC, tau, solar gain, Vaillant/EN-14511 COP curve, and hourly
+    marginal electricity prices (pence per thermal kWh).
+    """
+    n_hrs = len(rolling)
+    t_min = round(max(14.0, t_standard - max(0.0, max_coast_c)), 2)
+    t_max = round(min(26.0, t_standard + max(0.0, max_boost_c)), 2)
+    span = max(0.0, t_max - t_min)
+    if span < 0.09 or n_hrs == 0:
+        return [round(t_standard, 2)] * n_hrs, ["DP Hold"] * n_hrs, 0.0, 0.0
+
+    # Adaptive state resolution (0.1°C up to 1.6°C span, 0.15°C up to 2.5°C, 0.2°C up to 3.5°C)
+    step_c = 0.1 if span <= 1.65 else (0.15 if span <= 2.55 else 0.2)
+    n_states = max(3, int(round(span / step_c)) + 1)
+    t_grid = [t_min + i * (span / (n_states - 1)) for i in range(n_states)]
+    inv_step = (n_states - 1) / span
+
+    act_set = {t_min, t_standard, t_max}
+    if max_coast_c >= 0.4:
+        act_set.add(round(t_standard - 0.5 * max_coast_c, 2))
+    if max_boost_c >= 0.4:
+        act_set.add(round(t_standard + 0.5 * max_boost_c, 2))
+    actions = sorted(a for a in act_set if t_min - 1e-6 <= a <= t_max + 1e-6)
+    act_regimes = [
+        2 if a > t_standard + 0.05 else (0 if a < t_standard - 0.05 else 1)
+        for a in actions
+    ]
+
+    decay = math.exp(-1.0 / max(2.0, tau))
+    gain_per_wh = max(1e-9, (1.0 - decay) / max(10.0, htc))
+    c_wh = max(1000.0, tau * htc)
+
+    # Hourly pence per thermal kWh (combines electricity marginal cost AND outdoor-temp COP)
+    heat_p_48: list[float] = []
+    for h in range(n_hrs):
+        oat_h = float(rolling[h].get("temp_out") or 7.0)
+        fl_h = max(20.0, min(55.0, t_standard + curve * max(0.0, t_standard - oat_h) * 1.15))
+        cop_h = max(1.2, get_profile_cop(profile, oat_h, fl_h) * space_cop_trim)
+        p_h = float(marg_p_48[h]) if h < len(marg_p_48) else 15.0
+        heat_p_48.append(p_h / cop_h)
+
+    sorted_hp = sorted(heat_p_48)
+    hp_low = max(0.2, _percentile(sorted_hp, 0.25))
+    hp_med = max(0.2, _percentile(sorted_hp, 0.50))
+
+    sorted_p = sorted(marg_p_48) if marg_p_48 else [15.0]
+    p_med = max(1.0, _percentile(sorted_p, 0.50))
+    p_low = max(1.0, _percentile(sorted_p, 0.25))
+    oats = [float(slot.get("temp_out") or 7.0) for slot in rolling]
+    med_oat = _percentile(sorted(oats), 0.50) if oats else 7.0
+    fl_term = max(20.0, min(55.0, t_standard + curve * max(0.0, t_standard - med_oat) * 1.15))
+    term_cop = max(1.5, get_profile_cop(profile, med_oat, fl_term) * space_cop_trim)
+
+    # Prevent permanent thermostat setback cheat on flat/normal-rate hours while allowing free
+    # coasting inside [t_min, t_standard] whenever heat_p_48[h] is genuinely elevated.
+    base_hold_kwh = max(0.1, (max(0.0, htc * (t_standard - med_oat) - 400.0) / 1000.0) / term_cop)
+    normal_setback_pen_p = max(1.5, base_hold_kwh * p_med * 0.45)
+
+    v_next = [[0.0] * n_states for _ in range(3)]
+    for s in range(n_states):
+        dt = t_standard - t_grid[s]
+        equiv_kwh = ((c_wh / 1000.0) * dt) / term_cop
+        term_p = equiv_kwh * (p_med if equiv_kwh >= 0.0 else p_low * 0.70)
+        v_next[0][s] = term_p
+        v_next[1][s] = term_p
+        v_next[2][s] = term_p
+
+    policy = [[[0] * n_states for _ in range(3)] for _ in range(n_hrs)]
+    n_act = len(actions)
+
+    for h in range(n_hrs - 1, -1, -1):
+        slot = rolling[h]
+        temp_out = float(slot["temp_out"])
+        cond = str(slot["condition"])
+        dt_str = str(slot["datetime"])
+        hr = datetime.datetime.fromisoformat(dt_str).hour
+        p_h = float(marg_p_48[h]) if h < len(marg_p_48) else p_med
+        is_expensive_heat_hr = heat_p_48[h] >= max(hp_low * allow_setback_ratio, hp_med * 1.08)
+
+        if dt_str in solcast_matrix:
+            solar_gain_w = min(4500.0, solcast_matrix[dt_str] * gamma)
+        else:
+            solar_gain_w = float(fallback_solar_fn(hr, cond))
+        free_heat_w = 400.0 + solar_gain_w
+        t_asymp = temp_out + (free_heat_w / max(10.0, htc))
+        avail_frac = max(0.0, 1.0 - (dhw_dur_mins / 60.0)) if (dhw_hour >= 0 and hr == dhw_hour) else 1.0
+        cap_wh = hp_max_kw * 1000.0 * avail_frac
+        under_summer = temp_out < summer_cutoff
+        base_flows = [a + (curve * max(0.0, a - temp_out) * 1.15) for a in actions]
+
+        trans_cost = [[0.0] * n_act for _ in range(n_states)]
+        trans_fut_reg = [[0.0] * n_act for _ in range(n_states)]
+
+        for s in range(n_states):
+            t_cur = t_grid[s]
+            coasting_t = t_asymp + (t_cur - t_asymp) * decay
+            for ai in range(n_act):
+                a_tgt = actions[ai]
+                a_reg = act_regimes[ai]
+                if under_summer and (coasting_t < (a_tgt + 0.125) if room_mod == "Expanded" else True):
+                    base_flow = base_flows[ai]
+                    overshoot = max(-2.0, min(3.0, coasting_t - a_tgt))
+                    flow_req = base_flow - (2.8 * overshoot) if room_mod == "Active" else base_flow
+                    flow_req = max(15.0, min(round(flow_req, 1), 55.0))
+                    hourly_flow = max(20.0, flow_req)
+                    eff = max(1.2, get_profile_cop(profile, temp_out, hourly_flow) * space_cop_trim)
+                    min_therm_kw = min_comp_kw * eff
+                    if coasting_t < a_tgt:
+                        raw_wh = (a_tgt - coasting_t) / gain_per_wh
+                    else:
+                        q_net_w = max(0.0, htc * (coasting_t - temp_out) - free_heat_w)
+                        dt_nom = max(1.0, base_flow - a_tgt)
+                        dt_act = max(0.0, flow_req - coasting_t)
+                        raw_wh = q_net_w * min(1.0, dt_act / dt_nom)
+                    delivered_wh = min(raw_wh, cap_wh)
+                    heat_kw = delivered_wh / 1000.0
+                    if heat_kw >= min_therm_kw:
+                        space_kwh = heat_kw / eff
+                    elif heat_kw <= 0.01:
+                        space_kwh = standby_kw
+                        delivered_wh = 0.0
+                    else:
+                        run_frac = min(1.0, max(0.35, heat_kw / max(0.1, min_therm_kw)))
+                        space_kwh = (run_frac * min_comp_kw) + ((1.0 - run_frac) * standby_kw)
+                        delivered_wh = run_frac * min_therm_kw * 1000.0
+                    next_t = coasting_t + (delivered_wh * gain_per_wh)
+                    flow_pen = 3.0 if hourly_flow > 50.0 else 0.0
+                else:
+                    space_kwh = standby_kw
+                    next_t = coasting_t
+                    flow_pen = 0.0
+
+                slack_pen = 0.0
+                if next_t < t_min:
+                    slack_pen = (t_min - next_t) * 180.0
+                elif next_t > t_max + 0.15:
+                    slack_pen = (next_t - (t_max + 0.15)) * 120.0
+
+                comf_pen = 0.0
+                if a_reg == 0 and (not is_expensive_heat_hr):
+                    if next_t < t_standard - 0.02:
+                        comf_pen = normal_setback_pen_p * (1.0 + 1.5 * (t_standard - next_t))
+                    else:
+                        comf_pen = normal_setback_pen_p * 0.65
+
+                sn = (next_t - t_min) * inv_step
+                vn_row = v_next[a_reg]
+                if sn <= 0.0:
+                    vf = vn_row[0]
+                elif sn >= n_states - 1:
+                    vf = vn_row[n_states - 1]
+                else:
+                    sl = int(sn)
+                    w = sn - sl
+                    vf = (1.0 - w) * vn_row[sl] + w * vn_row[sl + 1]
+
+                trans_cost[s][ai] = space_kwh * p_h + flow_pen + slack_pen + comf_pen
+                trans_fut_reg[s][ai] = vf
+
+        v_curr = [[1e15] * n_states for _ in range(3)]
+        pol_h = policy[h]
+        for prev_r in range(3):
+            vc_r = v_curr[prev_r]
+            ph_r = pol_h[prev_r]
+            for s in range(n_states):
+                best_c = 1e15
+                best_ai = 0
+                tc_s = trans_cost[s]
+                tf_s = trans_fut_reg[s]
+                for ai in range(n_act):
+                    sw_p = switch_pen_p * abs(act_regimes[ai] - prev_r)
+                    tot = tc_s[ai] + sw_p + tf_s[ai]
+                    if tot < best_c:
+                        best_c = tot
+                        best_ai = ai
+                vc_r[s] = best_c
+                ph_r[s] = best_ai
+        v_next = v_curr
+
+    # Forward rollout from live_t_in starting in Hold regime (1)
+    t_sim = live_t_in
+    cur_reg = 1
+    raw_targets: list[float] = []
+    for h in range(n_hrs):
+        sn = max(0.0, min(float(n_states - 1), (t_sim - t_min) * inv_step))
+        s_idx = int(round(sn))
+        ai = policy[h][cur_reg][s_idx]
+        a_tgt = actions[ai]
+        cur_reg = act_regimes[ai]
+        raw_targets.append(round(a_tgt, 2))
+
+        slot = rolling[h]
+        temp_out = float(slot["temp_out"])
+        cond = str(slot["condition"])
+        dt_str = str(slot["datetime"])
+        hr = datetime.datetime.fromisoformat(dt_str).hour
+        solar_gain_w = (
+            min(4500.0, solcast_matrix[dt_str] * gamma)
+            if dt_str in solcast_matrix
+            else float(fallback_solar_fn(hr, cond))
+        )
+        free_heat_w = 400.0 + solar_gain_w
+        t_asymp = temp_out + (free_heat_w / max(10.0, htc))
+        coasting_t = t_asymp + (t_sim - t_asymp) * decay
+        avail_frac = max(0.0, 1.0 - (dhw_dur_mins / 60.0)) if (dhw_hour >= 0 and hr == dhw_hour) else 1.0
+        cap_wh = hp_max_kw * 1000.0 * avail_frac
+        if temp_out < summer_cutoff and (coasting_t < (a_tgt + 0.125) if room_mod == "Expanded" else True):
+            base_flow = a_tgt + (curve * max(0.0, a_tgt - temp_out) * 1.15)
+            overshoot = max(-2.0, min(3.0, coasting_t - a_tgt))
+            flow_req = max(
+                15.0,
+                min(round(base_flow - (2.8 * overshoot) if room_mod == "Active" else base_flow, 1), 55.0),
+            )
+            eff = max(1.2, get_profile_cop(profile, temp_out, max(20.0, flow_req)) * space_cop_trim)
+            min_therm_kw = min_comp_kw * eff
+            if coasting_t < a_tgt:
+                raw_wh = (a_tgt - coasting_t) / gain_per_wh
+            else:
+                q_net_w = max(0.0, htc * (coasting_t - temp_out) - free_heat_w)
+                dt_nom = max(1.0, base_flow - a_tgt)
+                dt_act = max(0.0, flow_req - coasting_t)
+                raw_wh = q_net_w * min(1.0, dt_act / dt_nom)
+            delivered_wh = min(raw_wh, cap_wh)
+            heat_kw = delivered_wh / 1000.0
+            if heat_kw <= 0.01:
+                delivered_wh = 0.0
+            elif heat_kw < min_therm_kw:
+                run_frac = min(1.0, max(0.35, heat_kw / max(0.1, min_therm_kw)))
+                delivered_wh = run_frac * min_therm_kw * 1000.0
+            t_sim = coasting_t + (delivered_wh * gain_per_wh)
+        else:
+            t_sim = coasting_t
+
+    # 1-hour anti-chatter smoothing (fill isolated 1h gaps between matching neighbors)
+    targets = list(raw_targets)
+    for i in range(1, len(targets) - 1):
+        if abs(targets[i - 1] - targets[i + 1]) <= 0.05 and abs(targets[i] - targets[i - 1]) > 0.05:
+            targets[i] = targets[i - 1]
+
+    modes: list[str] = []
+    boost_used = 0.0
+    coast_used = 0.0
+    for tgt in targets:
+        if tgt > t_standard + 0.05:
+            modes.append("DP Pre-Heat")
+            boost_used = max(boost_used, tgt - t_standard)
+        elif tgt < t_standard - 0.05:
+            modes.append("DP Coast")
+            coast_used = max(coast_used, t_standard - tgt)
+        else:
+            modes.append("DP Hold")
+    return targets, modes, round(boost_used, 2), round(coast_used, 2)
+
+
 def _build_adaptive_space_targets(
     pattern_id: str,
     rolling: list[dict[str, Any]],
@@ -870,6 +1211,8 @@ async def _async_run_adaptive_thermal_search(
         base_dhw_loss_gbp = 0.0
 
     pattern_labels = {
+        "thermal_dp": "Thermal DP",
+        "thermal_dp_batt": "Thermal DP (Battery)",
         "steady_dhw_opt": "Steady + DHW Opt",
         "overnight_bank": "Overnight Bank",
         "two_pulse_coast": "2-Pulse + Coast",
@@ -891,6 +1234,108 @@ async def _async_run_adaptive_thermal_search(
 
     penalty_end_dt = (dp_ctx["midnight_today"] + datetime.timedelta(hours=48)) if dp_ctx is not None else None
     stage1_results: list[dict[str, Any]] = []
+
+    # 0. True 48-Hour Dynamic Thermal DP candidates (zero hard-coded clock brackets!)
+    direct_marg_p, batt_marg_p = _build_thermal_marginal_prices(
+        imp_48, exp_48, pv_48, cheap_48, topology=topology, dp_ctx=dp_ctx
+    )
+    dp_variants: list[tuple[str, list[float]]] = [("thermal_dp", direct_marg_p)]
+    if batt_marg_p is not None:
+        dp_variants.append(("thermal_dp_batt", batt_marg_p))
+
+    dp_solve_dhw_hr = valid_base_dhw_hr if valid_base_dhw_hr is not None else -1
+    for dp_pat_id, dp_prices in dp_variants:
+        dp_targets, dp_modes, dp_b_used, dp_c_used = await coordinator.hass.async_add_executor_job(
+            lambda _p=dp_prices: _solve_thermal_dp(
+                rolling,
+                _p,
+                live_t_in=live_t_in,
+                t_standard=t_standard,
+                max_boost_c=max_boost_c,
+                max_coast_c=max_coast_c,
+                htc=htc,
+                tau=tau,
+                gamma=gamma,
+                curve=curve,
+                summer_cutoff=summer_cutoff,
+                room_mod=room_mod,
+                hp_max_kw=hp_max_kw,
+                min_comp_kw=min_comp_kw,
+                standby_kw=standby_kw,
+                space_cop_trim=space_cop_trim,
+                profile=profile,
+                solcast_matrix=solcast_matrix,
+                fallback_solar_fn=fallback_solar_fn,
+                dhw_hour=dp_solve_dhw_hr,
+                dhw_dur_mins=dhw_dur_mins,
+            )
+        )
+        for cand_dhw_hr in dhw_candidates:
+            phys = _simulate_candidate_physics(
+                rolling,
+                dp_targets,
+                imp_48,
+                live_t_in=live_t_in,
+                htc=htc,
+                tau=tau,
+                gamma=gamma,
+                curve=curve,
+                summer_cutoff=summer_cutoff,
+                room_mod=room_mod,
+                hp_max_kw=hp_max_kw,
+                min_comp_kw=min_comp_kw,
+                standby_kw=standby_kw,
+                space_cop_trim=space_cop_trim,
+                profile=profile,
+                solcast_matrix=solcast_matrix,
+                fallback_solar_fn=fallback_solar_fn,
+                now_date=now.date(),
+                dhw_hour=cand_dhw_hr,
+                dhw_elec_kwh=dhw_elec_kwh,
+                dhw_day2_elec_kwh=dhw_day2_elec_kwh,
+                dhw_dur_mins=dhw_dur_mins,
+                penalty_end_dt=penalty_end_dt,
+                dhw_baseline_hour=valid_base_dhw_hr,
+                dhw_flow_temp_c=dhw_flow_c,
+            )
+            fast_cost = _score_candidate_direct(
+                phys["hourly_elec_kwh"],
+                imp_48,
+                exp_48,
+                pv_48,
+                use_solar_opportunity_cost=(topology in ("hp_solar", "hp_solar_battery")),
+            )
+            if valid_base_dhw_hr is not None and cand_dhw_hr >= 0:
+                raw_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+                    dhw_hour=cand_dhw_hr,
+                    draw_hour=draw_hour,
+                    standing_u_w_k=standing_u,
+                    dhw_setpoint_c=dhw_setpoint_c,
+                    avg_dhw_cop=avg_dhw_cop,
+                    imp_48=imp_48,
+                )
+                dhw_loss_gbp = round(raw_dhw_loss_gbp - base_dhw_loss_gbp, 4)
+            else:
+                dhw_loss_gbp = 0.0
+            bank_adj = _compute_thermal_bank_adjustment_gbp(
+                t_standard=t_standard,
+                end_temp_c=phys["end_temp_c"],
+                c_wh=c_wh,
+                avg_cop=phys["avg_cop"],
+                imp_48=imp_48,
+            )
+            stage1_results.append({
+                "pattern_id": dp_pat_id,
+                "pattern_label": pattern_labels[dp_pat_id],
+                "dhw_hour": cand_dhw_hr,
+                "targets": dp_targets,
+                "modes": dp_modes,
+                "boost_used": dp_b_used,
+                "coast_used": dp_c_used,
+                "phys": phys,
+                "dhw_loss_gbp": dhw_loss_gbp,
+                "fast_total": fast_cost + bank_adj + dhw_loss_gbp + phys["backup_penalty_gbp"],
+            })
 
     for pat_id in ("steady_dhw_opt", "overnight_bank", "two_pulse_coast", "solar_cop_surf"):
         if pat_id == "steady_dhw_opt":
@@ -994,7 +1439,7 @@ async def _async_run_adaptive_thermal_search(
             seen_keys.add(k)
             finalists.append(item)
 
-    for pat_id in ("steady_dhw_opt", "overnight_bank", "two_pulse_coast", "solar_cop_surf"):
+    for pat_id in ("thermal_dp_batt", "thermal_dp", "steady_dhw_opt", "overnight_bank", "two_pulse_coast", "solar_cop_surf"):
         best_pat = next((r for r in stage1_results if r["pattern_id"] == pat_id), None)
         if best_pat is not None:
             _add_fin(best_pat)
@@ -1006,7 +1451,7 @@ async def _async_run_adaptive_thermal_search(
     if best_shifted_dhw is not None:
         _add_fin(best_shifted_dhw)
     for item in stage1_results:
-        if len(finalists) >= 6:
+        if len(finalists) >= 8:
             break
         _add_fin(item)
 
