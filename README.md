@@ -2,8 +2,10 @@
 
 [![Marketplace](https://img.shields.io/badge/Marketplace-Custom-41BDF5.svg)](https://www.home-assistant.io/integrations/marketplace/)
 [![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2024.12%2B-18BCF2.svg)](https://www.home-assistant.io/)
-[![Tests](https://img.shields.io/badge/pytest-439%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
+[![Tests](https://img.shields.io/badge/pytest-442%20passing-2ECC71.svg)](tests/test_hardware_safety.py)
 [![Discussions](https://img.shields.io/badge/Community-GitHub%20Discussions-8A63D2.svg)](https://github.com/CTRDevelopments/gridiq/discussions)
+[![GitHub Sponsors](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-EA4AAA.svg?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/CTRDevelopments)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/gridiq)
 
 > **Your whole home energy system, planned as one — solar, battery, heat pump, EV, and dynamic tariffs, running locally in Home Assistant.**
 
@@ -39,6 +41,7 @@
   - [Manual Installation](#manual-installation)
   - [Initial Setup](#initial-setup)
 - [Dashboard Gallery](#dashboard-gallery)
+- [Supporting GridIQ](#supporting-gridiq)
 - [Documentation, Community & Hardware Requests](#documentation-community--hardware-requests)
 
 ---
@@ -176,7 +179,7 @@ All three planning modes live inside a clean collapsible accordion on the **Agen
 - **Chronological Dynamic Floor, Taper-Aware Negative-Export Soak-Up & Opt-In Zero-Export PV Curtailment:** Chronological hour-by-hour Dynamic Reserve Floor (working backwards from the next charge slot) respects solar timing and pack capacity; overnight planner reserves midday headroom on negative-export days; Smart Loads use GridIQ's learned 7×6 charge-taper curve + BMS CCL to pre-soak excess solar; and opt-in transition-only **Zero-Export PV Curtailment** (Victron Regs `2706–2708`, Sunsynk/Deye `solar_sell`, and universal `export_limit_entity` across all brands) throttles leftover PV surplus with full **24h Decision Timeline** logging.
 - **Opt-In DC-Coupled Solar Clipping Protection:** Hybrid inverters with oversized DC solar arrays on a G98/G99 AC export limit can opt into **DC-Coupled Hybrid** topology in **Configure → Inverter, Battery & Grid** so the 48h DP optimizer automatically reserves morning battery headroom whenever rescuing `0p` clipped midday DC solar beats overnight arbitrage.
 - **Sub-Second Utility Grid Outage Protection & 90-Day Backup Ledger (`engines/grid_outage.py`):** Auto-discovers your gateway/inverter grid status, `Grid Lost` alarm, or grid-side AC-In voltage sensor across all 16 inverter backends (preferring upstream grid voltage when Victron Off-Grid Idle is enabled). Catches short village power cuts (`15–35s`), immediately holds clean `SELF_USE`, pauses EV charging to protect the backup battery, flashes a dismissible Live alert banner linking to the logs, and records a **90-day Grid Outage Backup Record** alongside the **`24h | 90d`** Adapter Health Log toggle.
-- **Automated Safety Regression Suite:** Backed by **439 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
+- **Automated Safety Regression Suite:** Backed by **442 `pytest` tests** (`tests/test_hardware_safety.py`) running continuously in GitHub Actions alongside Hassfest and Marketplace repository validation.
 
 ![GridIQ Shadow Mode Read-Only Banner](docs/images/shadow-mode.png)
 
@@ -282,6 +285,18 @@ New to GridIQ? Start with the 10-minute **[Quick-Start Guide for Beginners](docs
 | **EV 3D Efficiency Surface & Multi-Power Calibration** | ![EV 3D Learning Surface](docs/images/ev-learning-3d.png) |
 
 [↑ Back to contents](#contents)
+
+---
+
+## Supporting GridIQ
+
+GridIQ is **100% free and open source** with no paywalls, locked features, or subscriptions — every optimizer, tariff comparison, and hardware adapter is available to everyone.
+
+If GridIQ is saving you money on your electricity bills and you'd like to help cover development time, API/AI costs, and test hardware:
+
+- **Ko-fi (One-off tip — 0% platform fee, no GitHub account needed):** [ko-fi.com/gridiq](https://ko-fi.com/gridiq)
+- **GitHub Sponsors (One-off or monthly — 0% fee):** [github.com/sponsors/CTRDevelopments](https://github.com/sponsors/CTRDevelopments)
+- **Switching to Octopus Energy? (Free £50 credit each):** If GridIQ's tariff comparison points you toward Octopus Energy (e.g. Intelligent Octopus Go or Agile Outgoing), using our [Octopus Energy referral link](https://share.octopus.energy/sage-panda-520) splits **£100 bill credit (£50 each)** on domestic switches (or **£150 / £75 each** for business accounts) at no extra cost to you. *(Disclosure: GridIQ is an independent open-source project and is not affiliated with or endorsed by Octopus Energy.)*
 
 ---
 

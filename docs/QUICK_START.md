@@ -92,6 +92,7 @@ Go to **Settings → Devices & Services → + Add Integration → GridIQ Energy 
 
 ### Page 3 — Tariffs, Region & Forecasts (or Off-Grid Solar + Generator)
 * **UK Grid-Tied Installs:** Enter your **UK Postcode** (e.g. `DE65 6BP`) to resolve regional electricity prices automatically, then pick your **Active Tariff Pairing** and 2–3 **Comparison Tariffs**.
+  * *Thinking of switching to Octopus Energy?* Using our optional [Octopus Energy referral link](https://share.octopus.energy/sage-panda-520) splits **£100 bill credit (£50 each)** on domestic switches (or **£150 / £75 each** for business accounts) and helps support GridIQ at no cost to you. *(GridIQ is an independent open-source project, not affiliated with Octopus Energy.)*
 * **Europe / International Spot Installs:** Switch the top dropdown to **Europe / International**, pick your Nord Pool, EPEX Spot, ENTSO-e, or Tibber sensor, and enter any optional VAT or supplier fees.
 * **Off-Grid (Solar + Generator) Installs:** Switch the top dropdown to **Off-Grid (Solar + Generator)** — GridIQ hides all utility tariff and export settings automatically, lets you pick your 3D Live View scene (**Off-Grid Home**, **Narrowboat**, or **Campervan**), auto-detects a Victron GX **Generator Manual Start** switch (or lets you pick Modbus Register `3500` / any HA `switch.*`), and lets you set your **Generator Rated Output (`kW`)** and **Weekday / Weekend Favourable Hours**. See **[User Guide — Section 10c](USER_GUIDE.md#10c-off-grid-solar--generator-mode-homes-boats--campervans)** for full details.
 * **Solar Forecast (Recommended for Grid & Off-Grid):** Pick your **Solcast** (recommended), **Open-Meteo**, or **Forecast.Solar** sensors if installed.
@@ -165,6 +166,10 @@ See the exact field-by-field mapping table in **[User Guide — Section 13b](USE
 [↑ Back to contents](#contents)
 
 ---
+
+## Supporting GridIQ (Optional — Always Free, Zero Paywalls)
+
+GridIQ stays 100% free and open source. If it helps cut your bills and you'd like to chip in toward development and test hardware, you can support the project on **[Ko-fi](https://ko-fi.com/gridiq)** or **[GitHub Sponsors](https://github.com/sponsors/CTRDevelopments)**.
 
 ## Need Help or Want Native Support for Your Inverter / Charger?
 

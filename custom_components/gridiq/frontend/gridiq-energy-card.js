@@ -163,6 +163,7 @@ export function registerEnergyCard(shared) {
       this._ledgerPeriod = '30d'; // '7d' | '30d' | '1y' | 'all'
       this._ledgerHowOpen = false;
       this._ledgerDetailsOpen = false;
+      this._supportDismissed = this._readStoragePref('gridiq_support_dismissed', '0', ['0', '1']) === '1';
       this._wiMode = 'sandbox'; // 'sandbox' | 'optimize'
       this._wiParamTab = 'strategy'; // 'strategy' | 'hardware' | 'stress'
       this._wiOverrides = null;
@@ -1601,6 +1602,50 @@ export function registerEnergyCard(shared) {
         font-size: 11.5px;
         color: var(--giq-text-mid);
         line-height: 1.5;
+      }
+      .giq-support-strip {
+        margin-top: 10px;
+        padding: 8px 11px;
+        border-radius: 9px;
+        background: rgba(16,185,129,0.06);
+        border: 1px solid rgba(16,185,129,0.22);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 11.5px;
+        color: var(--giq-text-mid);
+        line-height: 1.4;
+      }
+      .giq-support-strip a, .giq-ctrl-footer a {
+        color: var(--giq-cyan-txt);
+        text-decoration: none;
+        font-weight: 600;
+      }
+      .giq-support-strip a:hover, .giq-ctrl-footer a:hover { text-decoration: underline; }
+      .giq-support-dismiss {
+        background: transparent;
+        border: none;
+        color: var(--giq-text-lo);
+        cursor: pointer;
+        font-size: 15px;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 6px;
+        flex: 0 0 auto;
+      }
+      .giq-support-dismiss:hover { background: var(--giq-surf-2); color: var(--giq-ink); }
+      .giq-ctrl-footer {
+        margin-top: 12px;
+        padding: 8px 4px 2px;
+        border-top: 1px solid var(--giq-bdr-1);
+        font-size: 11px;
+        color: var(--giq-text-lo);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
       }
 
 
@@ -8600,6 +8645,11 @@ export function registerEnergyCard(shared) {
               : `<div class="lg-table-wrap"><table class="lg-table"><thead><tr><th>Date</th><th>Actual</th><th>vs Standard</th><th>vs Timer</th><th>Best Possible</th><th>Score</th><th>Note</th><th></th></tr></thead><tbody>${rowsHtml}</tbody></table>${anyLegacyTimerVisible ? '<div style="font-size:10.5px;color:var(--giq-text-lo);margin-top:6px;">* Pre-upgrade day compared against Solar Self-Use fallback; new rollovers compare against Basic Off-Peak Timer.</div>' : ''}</div>`}
             ${wdHtml}
           </div>` : ''}
+        ${(!this._supportDismissed && liveDaysCount >= 14 && (timer30Val >= 5.0 || std30Val >= 15.0)) ? `
+          <div class="giq-support-strip">
+            <span>GridIQ helped save <strong>${this._escHtml(this._fmtGbp(timer30Val >= 5.0 ? timer30Val : std30Val))}</strong> over the last 30 days — always free &amp; open source. <a href="https://ko-fi.com/gridiq" target="_blank" rel="noopener noreferrer">Support on Ko-fi</a> · <a href="https://github.com/sponsors/CTRDevelopments" target="_blank" rel="noopener noreferrer">GitHub Sponsors</a></span>
+            <button type="button" class="giq-support-dismiss" data-support-dismiss title="Dismiss permanently" aria-label="Dismiss support note">×</button>
+          </div>` : ''}
       `;
     }
 
@@ -12473,6 +12523,14 @@ export function registerEnergyCard(shared) {
             showFlexSection ? wrapAcc('flexibility', flexAccTitle, flexSummary, Boolean(cs.flexibility), flexBody, (autoJoinOn || axleEnabled) ? 'ok' : '') : '',
             _ogCtrl.enabled ? '' : wrapAcc('tariffs', isCustomTariff ? 'Custom Tariff Prices' : 'Tariff Rate Source &amp; Overrides', tariffSummary, Boolean(cs.tariffs), tariffBody),
             wrapAcc('system', 'System Actions &amp; Adapter Health', sysSummary, sysOpen, sysBody, (hasAcConflict || hasDiagWarn) ? 'warn' : 'ok'),
+            `<div class="giq-ctrl-footer">
+              <span>GridIQ is 100% free &amp; open source (no paywalls).</span>
+              <span>
+                <a href="https://ko-fi.com/gridiq" target="_blank" rel="noopener noreferrer">Ko-fi</a> ·
+                <a href="https://github.com/sponsors/CTRDevelopments" target="_blank" rel="noopener noreferrer">GitHub Sponsors</a> ·
+                <a href="https://share.octopus.energy/sage-panda-520" target="_blank" rel="noopener noreferrer" title="Independent open-source project — not affiliated with Octopus Energy. Switching via this link splits £100 bill credit (£50 each).">Octopus £50 Referral</a>
+              </span>
+            </div>`,
           ].join('');
         })()}
       `;
@@ -13383,6 +13441,12 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-ledger-view]').forEach((btn) => btn.addEventListener('click', () => {
         this._ledgerView = btn.dataset.ledgerView;
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-support-dismiss]').forEach((btn) => btn.addEventListener('click', () => {
+        this._supportDismissed = true;
+        this._writeStoragePref('gridiq_support_dismissed', '1');
         this._lastWatchedSig = '';
         this._render();
       }));
