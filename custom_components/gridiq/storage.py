@@ -663,7 +663,7 @@ class GridIQStorage:
                     continue
                 saving += max(0.0, float(row.get("daily_saving_gbp") or 0.0))
                 rec = str(row.get("recommended_id") or "current")
-                if rec in ("gentle_shift", "deep_shift"):
+                if rec in ("gentle_shift", "deep_shift", "adaptive"):
                     shift_w += 1
                 elif rec == "flat":
                     flat_w += 1

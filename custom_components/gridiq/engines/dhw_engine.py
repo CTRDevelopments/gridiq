@@ -972,7 +972,6 @@ async def async_evaluate_cheap_slot_dhw_and_immersion(
         free_used_kwh=free_used_kwh,
     )
 
-    mpc_on = bool(controls.get("mpc_master_switch", False))
     dhw_opt_in = bool(controls.get("dhw_smart_slot_boost", DEFAULT_DHW_SMART_SLOT_BOOST))
     imm_mode = str(controls.get("diverter_cheap_boost_mode", DEFAULT_DIVERTER_CHEAP_BOOST_MODE) or "Off")
     div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
@@ -994,8 +993,9 @@ async def async_evaluate_cheap_slot_dhw_and_immersion(
         must_cancel_dhw = (
             grid_outage_active
             or pa_overloaded
+            or shadow_active
+            or caps.is_advisory_only
             or not dhw_opt_in
-            or not mpc_on
             or (not win["active"])
             or (not dhw_cap_ok)
             or (dhw_ends_dt is not None and now >= dhw_ends_dt)
@@ -1045,9 +1045,13 @@ async def async_evaluate_cheap_slot_dhw_and_immersion(
             dhw_action = "active"
             dhw_status = f"Boosting ({win['label']} · {int(round(win['remaining_mins']))}m left)"
     elif dhw_opt_in and win["active"]:
-        if not mpc_on or caps.is_advisory_only:
+        if shadow_active or caps.is_advisory_only:
             dhw_action = "blocked_shadow"
-            dhw_status = "Would boost (Shadow Mode)"
+            dhw_status = (
+                "Monitor-Only backend (switch to Vaillant eBUSd / HA to write)"
+                if caps.is_advisory_only
+                else "Would boost (Energy Shadow Mode)"
+            )
         elif grid_outage_active or pa_overloaded:
             dhw_action = "blocked_safety"
             dhw_status = "Paused (Grid outage / PhaseAssist)"

@@ -1013,6 +1013,7 @@ export class GridIQBaseElement extends HTMLElement {
     const st = this._hass.states[eid];
     const isCurrentlyOn = st && String(st.state).toLowerCase() === 'on';
     const service = targetDomain === 'homeassistant' ? 'toggle' : (isCurrentlyOn ? 'turn_off' : 'turn_on');
+    this._lastWatchedSig = '';
     this._callService(targetDomain, service, { entity_id: eid });
   }
 
@@ -1029,6 +1030,7 @@ export class GridIQBaseElement extends HTMLElement {
     if (!eid) return;
     const domain = eid.split('.')[0];
     const targetDomain = domain === 'select' ? 'select' : 'input_select';
+    this._lastWatchedSig = '';
     this._callService(targetDomain, 'select_option', { entity_id: eid, option });
   }
 

@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.94"
+    assert manifest["version"] == VERSION == "0.8.0-beta.95"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.94"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.95"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.94"
+    assert report.bundle_version == "0.8.0-beta.95"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.94"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.95"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.94"
+    assert wrapped_report.bundle_version == "0.8.0-beta.95"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.94"
+    assert sample_report.bundle_version == "0.8.0-beta.95"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-409%20passing" in rm_txt
+    assert "pytest-415%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-409%20passing" in rm_txt
+    assert "pytest-415%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-409%20passing" in rm_txt
+    assert "pytest-415%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-409%20passing" in rm_txt
+    assert "pytest-415%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-409%20passing" in rm_txt
+    assert "pytest-415%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.94" in mv_txt
+    assert "v0.8.0-beta.95" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.94" in mv
+    assert "v0.8.0-beta.95" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -22928,3 +22928,259 @@ async def test_beta94_simulator_and_overnight_planner_respect_unoverridden_hardw
     ov_src = (root_dir / "custom_components" / "gridiq" / "engines" / "overnight_planner.py").read_text(encoding="utf-8")
     assert "_resolve_effective_hw_min_soc" in sim_src
     assert "_resolve_effective_hw_min_soc" in ov_src
+
+
+# =============================================================================
+# BETA.95: DECOUPLED DHW-ONLY BOOST, FAIR ADAPTIVE SCORING, ORACLE PARITY,
+#          THERMAL TOGGLE REPAINT & CLICKABLE 48H STRATEGY CHART OVERLAY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta95_decoupled_dhw_only_smart_slot_boost_fires_with_space_mpc_off_but_blocks_monitor_and_energy_shadow(
+    fake_hass: Any,
+) -> None:
+    """Smart/Free-Energy DHW Boost fires standalone on Vaillant eBUSd while mpc_master_switch=False (Vaillant keeps space heating), yet still blocks Autonomous/Monitor-Only and Energy Shadow Mode."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        HEATPUMP_BACKEND_MONITOR,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_evaluate_cheap_slot_dhw_and_immersion
+
+    mqtt_calls: list[dict[str, Any]] = []
+    async def _cap_mqtt(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "mqtt" and service == "publish":
+            mqtt_calls.append(dict(data))
+
+    fake_hass.services.has_service = lambda d, s: (d == "mqtt" and s == "publish")
+    fake_hass.services.async_call = _cap_mqtt
+    fake_hass.states.set("sensor.ebusd_basv_hwcstoragetemp", "42.0")
+
+    # 1. Vaillant eBUSd + mpc_master_switch=False (space heating in Shadow Mode!) -> DHW fires & cancels cleanly!
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+        },
+    )
+    coord.controls["mpc_master_switch"] = False
+    coord.controls["dhw_smart_slot_boost"] = True
+
+    now_t = _dt.datetime(2026, 12, 31, 13, 0, 0)
+    r_sh = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_t, free_energy_active=True, shadow_active=True
+    )
+    assert r_sh["dhw_action"] == "blocked_shadow"
+    assert len(mqtt_calls) == 0
+
+    r_go = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_t, free_energy_active=True, shadow_active=False
+    )
+    assert r_go["dhw_action"] == "started"
+    assert mqtt_calls[-1] == {"topic": "ebusd/basv/HwcSFMode/set", "payload": "load"}
+
+    r_end = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=_dt.datetime(2026, 12, 31, 13, 30, 0), free_energy_active=False, shadow_active=False
+    )
+    assert r_end["dhw_action"] == "cancelled"
+    assert mqtt_calls[-1] == {"topic": "ebusd/basv/HwcSFMode/set", "payload": "auto"}
+
+    # 2. Autonomous / Monitor-Only backend -> still strictly blocked (zero writes)
+    coord_mon = _make_coordinator(
+        fake_hass,
+        {CONF_ENABLE_HEAT_PUMP: True, CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR},
+    )
+    coord_mon.controls["dhw_smart_slot_boost"] = True
+    r_mon = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord_mon, now=now_t, free_energy_active=True, shadow_active=False
+    )
+    assert r_mon["dhw_action"] == "blocked_shadow"
+
+
+@pytest.mark.asyncio
+async def test_beta95_adaptive_optimal_includes_steady_dhw_opt_and_differential_standing_loss(
+    fake_hass: Any,
+) -> None:
+    """Adaptive Optimal includes Steady + DHW Opt and differential standing loss so it is never unfairly handicapped vs Flat Steady."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_TARIFF_CONFIGURED,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import async_evaluate_coupled_thermal
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_TARIFF_CONFIGURED: True,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+        },
+    )
+    coord.controls["coupled_adaptive_search"] = True
+    coord.controls["coupled_max_boost_c"] = 0.5
+    coord.controls["coupled_max_coast_c"] = 0.5
+
+    now = _dt.datetime(2026, 12, 31, 0, 0, 0)
+    rolling = [
+        {"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 6.0, "condition": "cloudy"}
+        for h in range(48)
+    ]
+    res = await async_evaluate_coupled_thermal(
+        coord,
+        now=now,
+        start_hour_dt=now,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.5,
+        htc=180.0,
+        tau=65.0,
+        gamma=0.25,
+        curve=0.5,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _hr, _cond: 0.0,
+        offpeak_windows=[{"start": "00:00", "end": "06:00"}],
+        dhw_hour=4,
+        dhw_elec_kwh=1.8,
+        dhw_day2_elec_kwh=1.8,
+        dhw_dur_mins=45.0,
+    )
+    flat = next(r for r in res["strategies"] if r["id"] == "flat")
+    adap = next(r for r in res["strategies"] if r["id"] == "adaptive")
+    assert flat["dhw_slot_hour"] == 4
+    assert adap["pattern_label"] in ("Steady + DHW Opt", "Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
+    # Adaptive Optimal must be within £0.05 of Flat Steady (never artificially handicapped by full standing-loss!)
+    assert adap["net_48h_gbp"] <= flat["net_48h_gbp"] + 0.05
+
+
+def test_beta95_coupled_ledger_counts_adaptive_wins_as_shift_wins(fake_hass: Any) -> None:
+    """storage.get_coupled_thermal_ledger counts 'adaptive' recommendations in shift_wins rather than current_wins."""
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.record_coupled_thermal_day(
+        "2026-12-30",
+        {"recommended_id": "adaptive", "recommended_label": "Adaptive Optimal", "daily_saving_gbp": 0.45},
+    )
+    ledger = coord.storage.get_coupled_thermal_ledger()
+    assert ledger["days_7"]["shift_wins"] == 1
+    assert ledger["days_7"]["current_wins"] == 0
+
+
+def test_beta95_hindsight_oracle_uses_pure_cash_optimum_and_observed_soc_envelope(fake_hass: Any) -> None:
+    """Hindsight Oracle evaluates pure cash optimum (no wear-cost handicap) and honors observed battery SoC swings & metered load reconciliation."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+    from custom_components.gridiq.engines.savings_ledger import record_completed_day_ledger
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["battery_capacity"] = 20.0
+    coord.controls["min_target_soc"] = 20.0
+    coord.controls["max_grid_charge_soc"] = 90.0
+    coord.controls["battery_wear_cost"] = 0.05  # high wear slider must NOT handicap Oracle cash optimum!
+
+    slots = empty_slot_actuals()
+    for i in range(48):
+        slots[i]["has_data"] = True
+        slots[i]["pv_kwh"] = 0.0
+        # 20% instantaneous-power integration overestimate (0.50 kWh/slot = 24 kWh vs 20 kWh metered)
+        slots[i]["load_kwh"] = 0.50
+        slots[i]["start_soc"] = 10.0 if i == 40 else 50.0
+        slots[i]["end_soc"] = 98.0 if i == 10 else 50.0
+
+    # Real day imported 20 kWh off-peak (7p) + 60p standing = £2.00 (with battery swinging 10%..98%)
+    prev_day = {
+        "date": "2026-12-30",
+        "spend_gbp": 2.00,
+        "rebate_gbp": 0.0,
+        "standing_charge_gbp": 0.60,
+        "import_kwh": 20.0,
+        "export_kwh": 0.0,
+        "start_soc_pct": 50.0,
+        "start_soc_slot": 0,
+        "end_soc_pct": 50.0,
+        "live_ticks": 288,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 12 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+    rec = record_completed_day_ledger(coord, prev_day)
+    assert rec is not None
+    # Load reconciled cleanly down to metered 20.0 kWh (not inflated 24.0 kWh)
+    assert rec["load_kwh"] == pytest.approx(20.0, abs=0.2)
+    # With 15p export vs 7p import and wear_cost_p=0.0 + observed 10%..98% SoC envelope,
+    # pure cash Oracle must be <= actual bill!
+    assert rec["oracle_net_gbp"] <= rec["actual_adj_net_gbp"] + 0.05
+
+
+def test_beta95_thermal_card_watched_keys_repaint_and_clickable_48h_strategy_overlay() -> None:
+    """Verify all 7 coupled/DHW control keys are watched on Settings tab and strategy rows plot Pre-Heat/Coast/DHW on the 48h chart."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    gb = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-base.js").read_text(encoding="utf-8")
+
+    # Watched keys in Settings tab
+    for k in (
+        "'coupled_thermal_execute'",
+        "'coupled_adaptive_search'",
+        "'coupled_max_boost_c'",
+        "'coupled_max_coast_c'",
+        "'coupled_min_saving_gbp'",
+        "'dhw_smart_slot_boost'",
+        "'diverter_cheap_boost_mode'",
+    ):
+        assert k in tc, f"Missing watched key {k} in gridiq-thermal-card.js"
+
+    # Clickable 48h overlay helpers & UI
+    for tok in (
+        "_resolveOverlayStrategy",
+        "_summarizeStrategyWindows",
+        "data-tco-select",
+        "data-tco-clear",
+        "tco-row-sel",
+        "tco-win-sum",
+        "tco-ov-bar",
+        "Works standalone even while space heating stays in Shadow Mode",
+    ):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    # Base toggle/select clears _lastWatchedSig for immediate repaint
+    assert gb.count("this._lastWatchedSig = '';") >= 2
+
+
+def test_beta95_energy_card_ledger_shows_apples_to_apples_soc_adjusted_actual_and_docs_parity() -> None:
+    """Verify Day-by-Day Log displays SoC-adjusted Actual alongside Best Possible (with raw cash subline) and updated docs/badge."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+
+    assert "d.actual_adj_net_gbp != null" in ec
+    assert "cash ${this._fmtGbp(d.actual_net_gbp)}" in ec
+    assert "apples-to-apples" in ec
+    assert "Decoupled Smart / Free-Energy DHW" in ug
+    assert "Click any strategy row on **Prediction**" in ug
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm

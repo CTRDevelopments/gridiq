@@ -8451,13 +8451,18 @@ export function registerEnergyCard(shared) {
         const timerCellTxt = isPartial
           ? '—'
           : `${this._fmtSignedGbp(timerGainVal)}${isLegacyTimer ? '<span style="color:var(--giq-amber-txt);font-weight:700;margin-left:1px;">*</span>' : ''}`;
+        const actDisplayVal = (!isPartial && d.actual_adj_net_gbp != null) ? Number(d.actual_adj_net_gbp) : Number(d.actual_net_gbp || 0);
+        const cashSubHtml = (!isPartial && Math.abs(socAdj) >= 0.05)
+          ? `<div style="font-size:9.5px;color:var(--giq-text-lo);line-height:1.15;">cash ${this._fmtGbp(d.actual_net_gbp)}</div>`
+          : '';
+        const oracleTip = `Perfect-hindsight SoC-adjusted optimum (apples-to-apples with Actual SoC-adjusted ${this._fmtGbp(actDisplayVal)})`;
         return `
           <tr>
             <td>${this._escHtml(d.date)}</td>
-            <td title="${this._escHtml(actTip)}">${this._fmtGbp(d.actual_net_gbp)}</td>
+            <td title="${this._escHtml(actTip)}"><div>${this._fmtGbp(actDisplayVal)}</div>${cashSubHtml}</td>
             <td title="${this._escHtml(stdTip)}" style="color:${isPartial ? 'var(--giq-text-lo)' : (stdSavVal >= 0 ? 'var(--giq-cyan-txt)' : 'var(--giq-red-txt)')};font-weight:600;">${isPartial ? '—' : this._fmtSignedGbp(stdSavVal)}</td>
             <td title="${this._escHtml(timerTip)}" style="color:${isPartial ? 'var(--giq-text-lo)' : (timerGainVal >= 0 ? 'var(--giq-green-txt)' : 'var(--giq-red-txt)')};font-weight:600;">${timerCellTxt}</td>
-            <td>${isPartial ? '—' : this._fmtGbp(d.oracle_net_gbp)}</td>
+            <td title="${this._escHtml(oracleTip)}">${isPartial ? '—' : this._fmtGbp(d.oracle_net_gbp)}</td>
             <td>${scoreCell}</td>
             <td>${this._escHtml(d.reason_label || '')}</td>
             <td style="text-align:right;"><button type="button" class="seg-btn" style="padding:2px 6px;font-size:10px;opacity:0.75;" data-ledger-del="${this._escHtml(d.date)}" title="Remove this day from ledger">✕</button></td>

@@ -696,7 +696,9 @@ def _build_adaptive_space_targets(
         solar_w = float(solcast_matrix.get(dt_str, 0.0)) * gamma
         is_midday_mild = (11 <= hr <= 15) and (oats[h] >= oat_65 or solar_w >= 650.0)
 
-        if pattern_id == "overnight_bank":
+        if pattern_id == "steady_dhw_opt":
+            raw_states.append(0)
+        elif pattern_id == "overnight_bank":
             if (is_cheap or (0 <= hr <= 5 and p_h <= low_p + 1.0)) and boost_c > 0.0:
                 raw_states.append(1)
             elif is_peak and coast_c > 0.0:
@@ -828,6 +830,7 @@ async def _async_run_adaptive_thermal_search(
     dhw_candidates = sorted({int(dhw_hour) % 24, int(cheapest_dhw_clock) % 24, int(warmest_midday_clock) % 24})
 
     pattern_labels = {
+        "steady_dhw_opt": "Steady + DHW Opt",
         "overnight_bank": "Overnight Bank",
         "two_pulse_coast": "2-Pulse + Coast",
         "solar_cop_surf": "Solar / Mild COP",
@@ -839,11 +842,20 @@ async def _async_run_adaptive_thermal_search(
     if abs(depth_levels[0][0] - depth_levels[1][0]) < 0.05 and abs(depth_levels[0][1] - depth_levels[1][1]) < 0.05:
         depth_levels = [depth_levels[1]]
 
+    base_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+        dhw_hour=int(dhw_hour) % 24,
+        draw_hour=draw_hour,
+        standing_u_w_k=standing_u,
+        dhw_setpoint_c=dhw_setpoint_c,
+        avg_dhw_cop=avg_dhw_cop,
+        imp_48=imp_48,
+    )
     penalty_end_dt = (dp_ctx["midnight_today"] + datetime.timedelta(hours=48)) if dp_ctx is not None else None
     stage1_results: list[dict[str, Any]] = []
 
-    for pat_id in ("overnight_bank", "two_pulse_coast", "solar_cop_surf"):
-        for b_c, c_c in depth_levels:
+    for pat_id in ("steady_dhw_opt", "overnight_bank", "two_pulse_coast", "solar_cop_surf"):
+        pat_depths = [(0.0, 0.0)] if pat_id == "steady_dhw_opt" else depth_levels
+        for b_c, c_c in pat_depths:
             targets, modes, b_used, c_used = _build_adaptive_space_targets(
                 pat_id,
                 rolling,
@@ -888,7 +900,7 @@ async def _async_run_adaptive_thermal_search(
                     pv_48,
                     use_solar_opportunity_cost=(topology in ("hp_solar", "hp_solar_battery")),
                 )
-                dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+                raw_dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
                     dhw_hour=cand_dhw_hr,
                     draw_hour=draw_hour,
                     standing_u_w_k=standing_u,
@@ -896,6 +908,9 @@ async def _async_run_adaptive_thermal_search(
                     avg_dhw_cop=avg_dhw_cop,
                     imp_48=imp_48,
                 )
+                # Differential vs baseline dhw_hour so Adaptive Optimal is scored apples-to-apples
+                # against the 4 standard rows (0.00 when keeping the same DHW slot).
+                dhw_loss_gbp = round(raw_dhw_loss_gbp - base_dhw_loss_gbp, 4)
                 bank_adj = _compute_thermal_bank_adjustment_gbp(
                     t_standard=t_standard,
                     end_temp_c=phys["end_temp_c"],
@@ -1269,6 +1284,7 @@ async def async_evaluate_coupled_thermal(
             "active_target_c": round(targets[0], 1) if targets else round(t_standard, 1),
             "active_mode": modes[0] if modes else "Standard Rate",
             "scoring_mode": scoring_mode,
+            "dhw_slot_hour": int(dhw_hour) % 24,
             "hourly_modes": [
                 {"datetime": str(rolling[i]["datetime"]), "mode": modes[i], "target_c": round(float(targets[i]), 1)}
                 for i in range(min(len(rolling), len(modes)))

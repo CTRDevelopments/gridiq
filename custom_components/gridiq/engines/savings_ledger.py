@@ -514,6 +514,8 @@ def compute_daily_hindsight_entry(
         battery_dc_rte=battery_dc_rte,
         refill_rate_gbp_per_kwh=refill_rate_gbp,
     )
+    # Pure cash-optimum Hindsight Oracle (wear_cost_p=0.0 so wear tax never blocks
+    # profitable arbitrage trades that the real battery actually executed).
     oracle = solve_hindsight_oracle_day(
         load_48=load_48,
         solar_48=solar_48,
@@ -528,7 +530,7 @@ def compute_daily_hindsight_entry(
         max_export_kw=max_export_kw,
         inverter_eff=inverter_eff,
         battery_dc_rte=battery_dc_rte,
-        wear_cost_p=wear_cost_p,
+        wear_cost_p=0.0,
         refill_rate_gbp_per_kwh=refill_rate_gbp,
     )
 
@@ -778,8 +780,16 @@ def record_completed_day_ledger(
     max_grid_soc = float(controls.get("max_grid_charge_soc", DEFAULT_MAX_GRID_CHARGE_SOC))
     max_chg = float(controls.get("max_charge_rate", DEFAULT_MAX_CHARGE_RATE_KW))
     max_exp = float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
-    inv_eff = float(controls.get("inverter_efficiency", DEFAULT_INVERTER_EFF))
-    dc_rte = float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
+    # Prefer learned split efficiencies when available so Oracle matches real inverter physics
+    try:
+        from .battery_learner import get_effective_split_efficiencies
+
+        _, eff_inv, eff_dc = get_effective_split_efficiencies(coordinator)
+        inv_eff = float(eff_inv)
+        dc_rte = float(eff_dc)
+    except Exception:  # noqa: BLE001
+        inv_eff = float(controls.get("inverter_efficiency", DEFAULT_INVERTER_EFF))
+        dc_rte = float(controls.get("round_trip_efficiency", DEFAULT_ROUND_TRIP_EFF))
     wear_p = float(controls.get("battery_wear_cost", DEFAULT_BATTERY_WEAR_COST_GBP)) * 100.0
 
     start_soc = float(prev_day.get("start_soc_pct") if prev_day.get("start_soc_pct") is not None else floor_soc)
@@ -797,6 +807,36 @@ def record_completed_day_ledger(
     if is_partial_day:
         # Avoid inventing a bogus mid-day SoC penalty when tracking began after 02:00
         start_soc = end_soc
+
+    # Expand Oracle SoC envelope to cover any real SoC states actually visited by the battery
+    # (e.g. during Manual / Timed Override days) so the Oracle is never artificially handicapped.
+    observed_socs: list[float] = [start_soc, end_soc]
+    if has_48_slots:
+        for s in slots:
+            if not isinstance(s, dict):
+                continue
+            for sk in ("start_soc", "end_soc"):
+                sv = s.get(sk)
+                if sv is not None:
+                    try:
+                        observed_socs.append(float(sv))
+                    except (TypeError, ValueError):
+                        pass
+    floor_soc = max(0.0, min(floor_soc, min(observed_socs)))
+    max_grid_soc = min(100.0, max(max_grid_soc, max(observed_socs)))
+
+    # Reconcile integrated slot load_48 against metered daily energy conservation so instantaneous
+    # power integration drift cannot inflate Oracle load above what the meter actually billed.
+    raw_load_total = sum(load_48)
+    if not is_partial_day and raw_load_total > 0.5 and (import_kwh > 0.1 or export_kwh > 0.1):
+        eta_one = max(0.5, inv_eff * math.sqrt(max(0.5, dc_rte)))
+        delta_soc_kwh = ((start_soc - end_soc) / 100.0) * cap_kwh
+        batt_ac_delivered = (delta_soc_kwh * eta_one) if delta_soc_kwh >= 0.0 else (delta_soc_kwh / eta_one)
+        metered_load_kwh = import_kwh - export_kwh + sum(solar_48) + batt_ac_delivered
+        if metered_load_kwh > 0.5:
+            scale = metered_load_kwh / raw_load_total
+            if 0.65 <= scale <= 1.35 and abs(scale - 1.0) > 0.01:
+                load_48 = [round(v * scale, 5) for v in load_48]
 
     sh_ticks = int(prev_day.get("shadow_ticks", 0))
     ov_ticks = int(prev_day.get("override_ticks", 0))

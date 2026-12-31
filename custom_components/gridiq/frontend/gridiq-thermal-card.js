@@ -31,6 +31,7 @@ export function registerThermalCard(shared) {
       this._confirmHpCtrl = '';
       this._confirmCoupled = '';
       this._coupledBusy = false;
+      this._selectedCoupledId = 'auto';
       this._hpCommData = null;
       this._hpCommMsg = '';
       this._hpCommBusy = false;
@@ -529,11 +530,15 @@ export function registerThermalCard(shared) {
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heat_pump_power', 'hp_thermal_power', 'hp_flow_temp', 'hp_return_temp',
           'hp_flow_rate', 'hp_offpeak_usage', 'hp_peak_usage', 'dhw_result',
+          'coupled_thermal_execute', 'coupled_adaptive_search',
         ];
       } else if (this._thermalSubTab === 'tuning') {
         keys = [
           'indoor_temp', 'outdoor_temp', 'predicted_hp', 'active_target_temp',
           'heatpump_model', 'mpc_master_switch', 'hp_quarantine', 'dhw_auto_schedule',
+          'dhw_smart_slot_boost', 'diverter_cheap_boost_mode',
+          'coupled_thermal_execute', 'coupled_adaptive_search',
+          'coupled_max_boost_c', 'coupled_max_coast_c', 'coupled_min_saving_gbp',
           'hp_room_mod', 'hp_dhw_schedule', 'dhw_custom_start_hour', 'hp_curve_auto_sync', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
           'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling', 'target_flow_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
@@ -705,6 +710,60 @@ export function registerThermalCard(shared) {
       }
     }
 
+    _resolveOverlayStrategy() {
+      const ct = this._getCoupledThermalMeta();
+      if (!ct || !ct.available || !Array.isArray(ct.strategies) || !ct.strategies.length) return null;
+      if (this._selectedCoupledId === '') return null;
+      if (this._selectedCoupledId && this._selectedCoupledId !== 'auto') {
+        const hit = ct.strategies.find((r) => r && r.id === this._selectedCoupledId);
+        if (hit) return hit;
+      }
+      // Auto mode: show Adaptive Optimal when enabled, else recommended strategy if it shifts
+      const adap = ct.strategies.find((r) => r && r.id === 'adaptive');
+      if (adap) return adap;
+      const rec = ct.strategies.find((r) => r && r.id === ct.recommended_id);
+      return rec && rec.id !== 'current' ? rec : null;
+    }
+
+    _summarizeStrategyWindows(row) {
+      if (!row || !Array.isArray(row.hourly_modes) || !row.hourly_modes.length) return '';
+      const todaySlice = row.hourly_modes.slice(0, 24);
+      const collectSpans = (matcher) => {
+        const spans = [];
+        let stHr = null;
+        let lastHr = null;
+        todaySlice.forEach((hm) => {
+          const dtS = String((hm && hm.datetime) || '');
+          const hr = parseInt(dtS.slice(11, 13), 10);
+          if (!Number.isFinite(hr)) return;
+          const m = String((hm && hm.mode) || '');
+          if (matcher(m)) {
+            if (stHr === null) { stHr = hr; lastHr = hr; }
+            else if (hr === (lastHr + 1) % 24) { lastHr = hr; }
+            else { spans.push([stHr, (lastHr + 1) % 24]); stHr = hr; lastHr = hr; }
+          } else if (stHr !== null) {
+            spans.push([stHr, (lastHr + 1) % 24]);
+            stHr = null; lastHr = null;
+          }
+        });
+        if (stHr !== null) spans.push([stHr, (lastHr + 1) % 24]);
+        const f2 = (h) => `${String(h).padStart(2, '0')}:00`;
+        return spans.slice(0, 2).map(([a, b]) => `${f2(a)}–${f2(b)}`).join(', ');
+      };
+      const preSpans = collectSpans((m) => m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift'));
+      const coastSpans = collectSpans((m) => m.includes('Coast'));
+      const parts = [];
+      if (preSpans) parts.push(`Pre-Heat ${preSpans}`);
+      if (coastSpans) parts.push(`Coast ${coastSpans}`);
+      if (!parts.length && row.active_target_c != null) {
+        parts.push(`Steady ${Number(row.active_target_c).toFixed(1)}°C`);
+      }
+      if (row.dhw_slot_hour != null) {
+        parts.push(`DHW ${String(Number(row.dhw_slot_hour)).padStart(2, '0')}:00`);
+      }
+      return parts.join(' · ');
+    }
+
     _buildThermalChartsSvg(caps) {
       const hourlyData = this._attr('predicted_hp', 'hourly_data', []) || [];
       const live = this._getLiveHeatPumpMetrics();
@@ -823,6 +882,48 @@ export function registerThermalCard(shared) {
       const actualFlowLineSvg = buildActualLine(actualFlowSeries, '#fb923c', '2.0', '0.95');
       const actualRetLineSvg = buildActualLine(actualRetSeries, '#38bdf8', '1.5', '0.78');
 
+      // Optional strategy overlay (shaded Pre-Heat/Coast bands + target temp line + DHW marker)
+      const ovStrat = this._resolveOverlayStrategy();
+      let stratBandsSvg = '';
+      let stratTargetSvg = '';
+      let stratDhwSvg = '';
+      let stratLegendHtml = '';
+      if (ovStrat && Array.isArray(ovStrat.hourly_modes) && ovStrat.hourly_modes.length) {
+        const hourW = plotW / horizonHrs;
+        const tPts = [];
+        ovStrat.hourly_modes.forEach((hm) => {
+          if (!hm || !hm.datetime) return;
+          const ts = new Date(hm.datetime).getTime();
+          if (!Number.isFinite(ts) || ts < startOfDay || ts >= endMs) return;
+          const x1 = xForTs(ts);
+          const m = String(hm.mode || '');
+          if (m.includes('Pre-Heat') || m.includes('Boost') || m.includes('Shift')) {
+            stratBandsSvg += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(2, hourW).toFixed(1)}" height="${plotH1}" fill="rgba(245,158,11,0.16)" />`;
+          } else if (m.includes('Coast')) {
+            stratBandsSvg += `<rect x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(2, hourW).toFixed(1)}" height="${plotH1}" fill="rgba(56,189,248,0.16)" />`;
+          }
+          const tcVal = Number(hm.target_c);
+          if (Number.isFinite(tcVal)) {
+            tPts.push(`${x1.toFixed(1)},${yForTemp(tcVal).toFixed(1)}`);
+          }
+        });
+        if (tPts.length >= 2) {
+          stratTargetSvg = `<polyline points="${tPts.join(' ')}" fill="none" stroke="#c084fc" stroke-width="2.0" stroke-dasharray="5 3" stroke-linecap="round" stroke-linejoin="round" opacity="0.95" />`;
+        }
+        if (ovStrat.dhw_slot_hour != null) {
+          const dHr = Number(ovStrat.dhw_slot_hour);
+          const dhwDays = horizonHrs === 48 ? [0, 24] : [0];
+          dhwDays.forEach((dayOff) => {
+            const dTs = startOfDay + (dayOff + dHr) * 3600 * 1000;
+            if (dTs >= startOfDay && dTs < endMs) {
+              const dx = xForTs(dTs).toFixed(1);
+              stratDhwSvg += `<line x1="${dx}" y1="${padT}" x2="${dx}" y2="${padT + plotH1}" stroke="rgba(168,85,247,0.72)" stroke-width="1.3" stroke-dasharray="2 2" /><text x="${(Number(dx) + 2).toFixed(1)}" y="${padT + plotH1 - 4}" fill="#c084fc" font-size="8.5" font-weight="800">DHW</text>`;
+            }
+          });
+        }
+        stratLegendHtml = `<div class="tco-ov-bar"><span><i class="tco-dot-pre"></i>Pre-Heat · <i class="tco-dot-coast"></i>Coast · <i class="tco-dot-tgt"></i>Target (${this._escHtml(ovStrat.label || ovStrat.id)})</span><button type="button" class="tco-ov-clr" data-tco-clear="1" title="Hide strategy overlay">Hide ×</button></div>`;
+      }
+
       const nowX = xForTs(nowMs).toFixed(1);
       const midX = xForTs(midnightTomorrowMs).toFixed(1);
       const midnightDivA = horizonHrs === 48
@@ -851,10 +952,11 @@ export function registerThermalCard(shared) {
             <span class="leg" style="color:var(--giq-cyan-txt)"><i class="leg-dash"></i>Pred Out</span>
             ${hasLiveOutdoor ? `<span class="leg"><i style="background:#00E5FF"></i>Actual Out (${liveOutdoor.toFixed(1)}°)</span>` : ''}
           </div>
+          ${stratLegendHtml}
           <svg viewBox="0 0 ${W} ${H1}" class="traj-svg">
-            ${tempGridSvg}${midnightDivA}
+            ${stratBandsSvg}${tempGridSvg}${midnightDivA}${stratDhwSvg}
             <line x1="${nowX}" y1="${padT}" x2="${nowX}" y2="${padT + plotH1}" stroke="rgba(255, 214, 0, 0.55)" stroke-width="1.2" stroke-dasharray="3 3" />
-            ${flowTargetSvg}${predOutLineSvg}${actualOutLineSvg}${actualRetLineSvg}${actualFlowLineSvg}${simInLineSvg}${actualInLineSvg}
+            ${flowTargetSvg}${predOutLineSvg}${actualOutLineSvg}${actualRetLineSvg}${actualFlowLineSvg}${simInLineSvg}${actualInLineSvg}${stratTargetSvg}
             ${hasLiveOutdoor ? `<circle cx="${nowX}" cy="${yForTemp(liveOutdoor).toFixed(1)}" r="3.4" fill="#00E5FF" stroke="#111318" stroke-width="1.2" />` : ''}
             ${live.flowTempC !== null ? `<circle cx="${nowX}" cy="${yForTemp(live.flowTempC).toFixed(1)}" r="3.4" fill="#fb923c" stroke="#111318" stroke-width="1.2" />` : ''}
             ${hasLiveIndoor ? `<circle cx="${nowX}" cy="${yForTemp(liveIndoor).toFixed(1)}" r="4.2" fill="#00E676" stroke="#111318" stroke-width="1.4" />` : ''}
@@ -1520,14 +1622,19 @@ export function registerThermalCard(shared) {
                 const dhwLossExtra = (isAdap && Number(r.dhw_standing_loss_gbp || 0) > 0) ? ` · DHW Loss ${fmtMoney(r.dhw_standing_loss_gbp)}` : '';
                 const breakdownTip = `Energy ${fmtMoney(r.energy_48h_gbp || r.net_48h_gbp)} · Thermal bank ${Number(r.thermal_bank_adj_gbp || 0) >= 0 ? '+' : ''}${fmtMoney(r.thermal_bank_adj_gbp || 0)}${dhwLossExtra}${p10Extra}${Number(r.backup_penalty_gbp || 0) > 0 ? ` · Backup ${fmtMoney(r.backup_penalty_gbp)}` : ''}`;
                 const tempTxt = `${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C`;
+                const activeOv = this._resolveOverlayStrategy();
+                const isPlotted = Boolean(activeOv && activeOv.id === r.id);
+                const winSum = this._summarizeStrategyWindows(r);
+                const plotChip = isPlotted ? '<span class="tco-badge plot">Plotted</span>' : '';
                 const socSub = showMinSoc && r.min_soc_pct !== null && r.min_soc_pct !== undefined
                   ? `<div class="tco-sub">Min ${Number(r.min_soc_pct).toFixed(0)}% SoC</div>`
                   : '';
                 return `
-                  <tr class="${isRec ? 'tco-row-rec' : ''}">
+                  <tr class="${isRec ? 'tco-row-rec' : ''}${isPlotted ? ' tco-row-sel' : ''}" data-tco-select="${this._escHtml(r.id)}" title="Click to plot ${this._escHtml(r.label || r.id)} Pre-Heat, Coast &amp; DHW windows on the 48h chart above">
                     <td>
                       <div class="tco-name">${this._escHtml(r.label || r.id)}</div>
-                      <div class="tco-sub">${badge}${adapMeta ? ` <span class="tco-sub-meta">${this._escHtml(adapMeta)}</span>` : ''}</div>
+                      <div class="tco-sub">${badge} ${plotChip}${adapMeta ? ` <span class="tco-sub-meta">${this._escHtml(adapMeta)}</span>` : ''}</div>
+                      ${winSum ? `<div class="tco-win-sum">${this._escHtml(winSum)}</div>` : ''}
                     </td>
                     <td title="${this._escHtml(breakdownTip)}">
                       <div><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></div>
@@ -1894,7 +2001,7 @@ export function registerThermalCard(shared) {
         ${dhwSimBannerHtml}
         ${(canControlDhw || hasDivGuard) ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">
           ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
-          ${canControlDhw ? `<div class="toggle-card ${dhwSmartOn ? 'on-green' : ''}" data-toggle="dhw_smart_slot_boost" data-tip="Triggers a native 1x hot water boost (Vaillant eBUSd HwcSFMode=load) during verified Free Energy, Negative-Rate, or Smart-Charge slots with ≥15 min remaining, and cancels cleanly (HwcSFMode=auto) when the slot ends. Leaves warm tanks untouched."><div><div class="ctrl-title">Smart / Free-Energy DHW Boost</div><div class="ctrl-sub">${this._escHtml(dhwSmartSt)}</div></div><div class="switch ${dhwSmartOn ? 'checked' : ''}"></div></div>` : ''}
+          ${canControlDhw ? `<div class="toggle-card ${dhwSmartOn ? 'on-green' : ''}" data-toggle="dhw_smart_slot_boost" data-tip="Works standalone even while space heating stays in Shadow Mode! Triggers a native 1x hot water boost (Vaillant eBUSd HwcSFMode=load) during verified Free Energy, Negative-Rate, or Smart-Charge slots with ≥15 min remaining, and cancels cleanly (HwcSFMode=auto) when the slot ends. Leaves warm tanks untouched."><div><div class="ctrl-title">Smart / Free-Energy DHW Boost</div><div class="ctrl-sub">${this._escHtml(dhwSmartSt)}</div></div><div class="switch ${dhwSmartOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasDivGuard ? `<div class="toggle-card ${divGuardOn ? 'on-green' : ''}" data-toggle="diverter_export_guard" data-tip="Automatically switches your solar diverter (e.g. Eddi) to Stopped during paid export so 1.0 COP immersion does not undercut your higher-COP heat pump. Preserves manual wall-unit boosts when status sensor is mapped."><div><div class="ctrl-title">Diverter Export Guard</div><div class="ctrl-sub">${divGuardOn ? (divGuardReason ? this._escHtml(divGuardReason) : 'Stopping uncommanded immersion during export') : 'Off — diverter manages surplus locally'}</div></div><div class="switch ${divGuardOn ? 'checked' : ''}"></div></div>` : ''}
         </div>` : ''}
         <div class="sliders-grid-3">
@@ -2704,7 +2811,17 @@ export function registerThermalCard(shared) {
         .tco-tbl td { padding:6px 6px; border-bottom:1px solid rgba(148,163,184,0.12); color:var(--giq-text-hi); vertical-align:middle; }
         .tco-name { font-weight:700; color:var(--giq-ink); line-height:1.25; }
         .tco-sub { font-size:10px; margin-top:2px; color:var(--giq-text-mid); line-height:1.2; white-space:nowrap; }
+        .tco-tbl tbody tr[data-tco-select] { cursor:pointer; transition:background 0.14s ease; }
+        .tco-tbl tbody tr[data-tco-select]:hover td { background:rgba(148,163,184,0.08); }
         .tco-row-rec td { background:rgba(34,197,94,0.08); }
+        .tco-row-sel td { background:rgba(192,132,252,0.12) !important; }
+        .tco-badge.plot { background:rgba(192,132,252,0.18); color:#d8b4fe; border:1px solid rgba(192,132,252,0.45); }
+        .tco-win-sum { font-size:10px; color:var(--giq-text-mid); margin-top:2px; line-height:1.25; white-space:normal; }
+        .tco-ov-bar { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; font-size:10.5px; color:var(--giq-text-hi); background:rgba(192,132,252,0.10); border:1px solid rgba(192,132,252,0.32); border-radius:8px; padding:4px 8px; margin-bottom:6px; }
+        .tco-dot-pre { display:inline-block; width:8px; height:8px; border-radius:2px; background:rgba(245,158,11,0.75); margin-right:3px; vertical-align:middle; }
+        .tco-dot-coast { display:inline-block; width:8px; height:8px; border-radius:2px; background:rgba(56,189,248,0.75); margin-right:3px; vertical-align:middle; }
+        .tco-dot-tgt { display:inline-block; width:10px; height:2px; background:#c084fc; margin-right:3px; vertical-align:middle; }
+        .tco-ov-clr { background:transparent; border:1px solid rgba(192,132,252,0.4); color:#d8b4fe; border-radius:999px; padding:1px 7px; font-size:10px; font-weight:700; cursor:pointer; }
         .tco-green { color:var(--giq-green-txt) !important; font-weight:700; }
         .tco-amber { color:var(--giq-amber-txt) !important; font-weight:700; }
         .tco-muted { color:var(--giq-text-mid) !important; }
@@ -3203,6 +3320,18 @@ export function registerThermalCard(shared) {
         const k = btn.dataset.ctrlAcc;
         if (!k) return;
         this._ctrlAccOpen = { ...(this._ctrlAccOpen || {}), [k]: !(this._ctrlAccOpen && this._ctrlAccOpen[k]) };
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-tco-select]').forEach((tr) => tr.addEventListener('click', () => {
+        const sid = tr.dataset.tcoSelect;
+        if (!sid) return;
+        const cur = this._resolveOverlayStrategy();
+        this._selectedCoupledId = (cur && cur.id === sid) ? '' : sid;
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-tco-clear]').forEach((btn) => btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this._selectedCoupledId = '';
         this._render();
       }));
       bodyEl.querySelectorAll('[data-pred-horizon]').forEach((btn) => btn.addEventListener('click', () => {
