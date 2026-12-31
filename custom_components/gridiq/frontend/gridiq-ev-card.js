@@ -355,46 +355,118 @@ export function registerEvCard(shared) {
       } else if (blob.includes('mini') || blob.includes('cooper')) {
         key = 'mini'; label = 'MINI Cooper Electric'; asset = EV_ASSET_URLS.twinMini;
       }
-      // Calibrated 960x720 isometric bay centers & per-model wheel-grounded positions
+      // Calibrated 960x720 parking-bay geometric centers & 4-wheel ground-footprint centers
       const bay = bayNum === 2
-        ? { cx: 616, cy: 412, scale: 0.88, sockX: 481, sockY: 285 }
-        : { cx: 414, cy: 482, scale: 0.90, sockX: 308, sockY: 336 };
+        ? { cx: 593.5, cy: 411.2, scale: 0.96, sockX: 481, sockY: 285 }
+        : { cx: 418.2, cy: 469.1, scale: 1.00, sockX: 308, sockY: 336 };
       const specs = {
-        taycan:  { w1: 37.5, asp: 311 / 520, mx: 0.503, my: 0.820, px: 0.505, py: 0.560, behind: false },
-        model3:  { w1: 35.0, asp: 328 / 520, mx: 0.463, my: 0.800, px: 0.088, py: 0.340, behind: true },
-        mini:    { w1: 29.5, asp: 363 / 520, mx: 0.462, my: 0.821, px: 0.145, py: 0.435, behind: false },
-        default: { w1: 35.0, asp: 335 / 520, mx: 0.460, my: 0.807, px: 0.090, py: 0.350, behind: true },
+        taycan:  { w1: 33.0, asp: 311 / 520, mx: 0.490, my: 0.658, px: 0.505, py: 0.560, nr: [49, 180], nf: [279, 282], portStyle: 'taycan' },
+        model3:  { w1: 31.5, asp: 328 / 520, mx: 0.490, my: 0.674, px: 0.088, py: 0.340, nr: [59, 193], nf: [289, 295], portStyle: 'rear_left' },
+        mini:    { w1: 26.8, asp: 363 / 520, mx: 0.482, my: 0.704, px: 0.145, py: 0.435, nr: [49, 226], nf: [283, 330], portStyle: 'mini' },
+        default: { w1: 31.5, asp: 335 / 520, mx: 0.490, my: 0.692, px: 0.090, py: 0.350, nr: [61, 207], nf: [288, 302], portStyle: 'rear_left' },
       };
       const sp = specs[key];
-      const wPct = sp.w1 * bay.scale;
+      const sc = bay.scale;
+      const wPct = sp.w1 * sc;
       const tw = 960 * (wPct / 100);
       const th = tw * sp.asp;
       const x0 = bay.cx - sp.mx * tw;
       const y0 = bay.cy - sp.my * th;
+      const s = tw / 520;
+      const nrX = x0 + sp.nr[0] * s;
+      const nrY = y0 + sp.nr[1] * s;
+      const nfX = x0 + sp.nf[0] * s;
+      const nfY = y0 + sp.nf[1] * s;
       const portX = Math.round(x0 + sp.px * tw);
       const portY = Math.round(y0 + sp.py * th);
       const sx = bay.sockX;
       const sy = bay.sockY;
+      const lerpPt = (a, b, t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      const splitCubic = (p0, p1, p2, p3, t) => {
+        const p01 = lerpPt(p0, p1);
+        const p12 = lerpPt(p1, p2);
+        const p23 = lerpPt(p2, p3);
+        const p012 = lerpPt(p01, p12);
+        const p123 = lerpPt(p12, p23);
+        const p0123 = lerpPt(p012, p123);
+        return [[p0, p01, p012, p0123], [p0123, p123, p23, p3]];
+      };
+      const fmtSvg = (segs) => {
+        if (!segs.length) return '';
+        const f = (v) => v.toFixed(1);
+        const out = [`M ${f(segs[0][0][0])} ${f(segs[0][0][1])}`];
+        for (const [, c1, c2, p3] of segs) {
+          out.push(`C ${f(c1[0])} ${f(c1[1])}, ${f(c2[0])} ${f(c2[1])}, ${f(p3[0])} ${f(p3[1])}`);
+        }
+        return out.join(' ');
+      };
       let backPath = '';
       let frontPath = '';
-      if (sp.behind) {
-        const midX = Math.round(x0 + 10);
-        const midY = Math.round(portY + 46);
-        backPath = `M ${sx} ${sy} C ${sx - 12} ${sy + 38}, ${sx + 18} ${midY - 6}, ${midX} ${midY}`;
-        frontPath = `M ${midX} ${midY} C ${midX - 24} ${midY - 8}, ${portX - 18} ${portY + 12}, ${portX} ${portY}`;
-      } else if (key === 'mini') {
-        frontPath = `M ${sx} ${sy} C ${sx - 10} ${sy + 34}, ${portX - 18} ${portY + 34}, ${portX} ${portY}`;
+      let shadowPath = '';
+      if (sp.portStyle === 'taycan') {
+        // 3 C1-continuous elastic arcs (exact De Casteljau split at t=0.56 behind rear haunch — 0 deg kink!)
+        const slopeFl = (nfY - nrY) / Math.max(1, nfX - nrX);
+        const angFl = Math.atan(slopeFl);
+        const ux = Math.cos(angFl);
+        const uy = Math.sin(angFl);
+        const p0 = [sx, sy];
+        const p1 = [nrX + 2 * sc, nrY + 14 * sc];
+        const seg1 = [p0, [sx - 12 * sc, sy + 58 * sc], [p1[0] - 62 * sc * ux, p1[1] - 62 * sc * uy], p1];
+        const p2 = [portX - 48 * sc, nrY + 14 * sc + (portX - 48 * sc - nrX) * slopeFl];
+        const dFl = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+        const seg2 = [p1, [p1[0] + dFl * 0.33 * ux, p1[1] + dFl * 0.33 * uy], [p2[0] - dFl * 0.33 * ux, p2[1] - dFl * 0.33 * uy], p2];
+        const p3 = [portX, portY];
+        const seg3 = [p2, [p2[0] + 46 * sc * ux, p2[1] + 46 * sc * uy], [portX + 12 * sc, portY + 34 * sc], p3];
+        const [bs1, fs1] = splitCubic(seg1[0], seg1[1], seg1[2], seg1[3], 0.56);
+        backPath = fmtSvg([bs1]);
+        frontPath = fmtSvg([fs1, seg2, seg3]);
+        shadowPath = fmtSvg([fs1, seg2]);
+      } else if (sp.portStyle === 'mini') {
+        // Deep hanging U-loop with true circular bottom arc (R ≈ 22-24 px, 0 deg kink, exact splitCubic at t=0.42)
+        const xL = nrX - 34 * sc;
+        const yBot = nrY + 14 * sc;
+        const rU = (portX - xL) / 2;
+        const yTurn = yBot - rU;
+        const pIn = [xL, yTurn];
+        const pBot = [xL + rU, yBot];
+        const pOut = [portX, yTurn];
+        const kappa = 0.5522847 * rU;
+        const d1 = Math.max(18, pIn[1] - sy);
+        const seg1 = [[sx, sy], [sx - 4 * sc, sy + d1 * 0.42], [pIn[0], pIn[1] - d1 * 0.42], pIn];
+        const seg2 = [pIn, [pIn[0], pIn[1] + kappa], [pBot[0] - kappa, pBot[1]], pBot];
+        const seg3 = [pBot, [pBot[0] + kappa, pBot[1]], [pOut[0], pOut[1] + kappa], pOut];
+        const d4 = Math.max(10, pOut[1] - portY);
+        const seg4 = [pOut, [pOut[0], pOut[1] - d4 * 0.33], [portX, portY + d4 * 0.33], [portX, portY]];
+        const [bs1, fs1] = splitCubic(seg1[0], seg1[1], seg1[2], seg1[3], 0.42);
+        backPath = fmtSvg([bs1]);
+        frontPath = fmtSvg([fs1, seg2, seg3, seg4]);
+        shadowPath = fmtSvg([seg2, seg3]);
       } else {
-        // Taycan front-right fender flap: drop along rear floor behind tire, then curve up to fender flap
-        const groundX = Math.round(x0 + 28);
-        const groundY = Math.round(y0 + th * 0.72);
-        backPath = `M ${sx} ${sy} C ${sx - 14} ${sy + 44}, ${groundX - 16} ${groundY - 8}, ${groundX} ${groundY}`;
-        frontPath = `M ${groundX} ${groundY} C ${groundX + 36} ${groundY + 42}, ${portX - 36} ${portY + 48}, ${portX} ${portY}`;
+        // Model 3 & Standard EV (rear-left taillight port): deep hanging U-loop down behind rear bumper
+        // with a true circular bottom arc (R ≈ 20-21 px, 0 deg kink, clear of grass, splitCubic at t=0.48)
+        const xL = x0 - 15 * sc;
+        const yBot = nrY + 8 * sc;
+        const rU = (portX - xL) / 2;
+        const yTurn = yBot - rU;
+        const pIn = [xL, yTurn];
+        const pBot = [xL + rU, yBot];
+        const pOut = [portX, yTurn];
+        const kappa = 0.5522847 * rU;
+        const d1 = Math.max(18, pIn[1] - sy);
+        const seg1 = [[sx, sy], [sx - 6 * sc, sy + d1 * 0.42], [pIn[0], pIn[1] - d1 * 0.42], pIn];
+        const seg2 = [pIn, [pIn[0], pIn[1] + kappa], [pBot[0] - kappa, pBot[1]], pBot];
+        const seg3 = [pBot, [pBot[0] + kappa, pBot[1]], [pOut[0], pOut[1] + kappa], pOut];
+        const d4 = Math.max(10, pOut[1] - portY);
+        const seg4 = [pOut, [pOut[0], pOut[1] - d4 * 0.33], [portX, portY + d4 * 0.33], [portX, portY]];
+        const [bs1, fs1] = splitCubic(seg1[0], seg1[1], seg1[2], seg1[3], 0.48);
+        backPath = fmtSvg([bs1]);
+        frontPath = fmtSvg([fs1, seg2, seg3, seg4]);
+        shadowPath = fmtSvg([seg2, seg3]);
       }
       return {
         key, label, asset,
         style: `left:${((x0 / 960) * 100).toFixed(2)}%;top:${((y0 / 720) * 100).toFixed(2)}%;width:${wPct.toFixed(2)}%;`,
-        portX, portY, sx, sy, backPath, frontPath,
+        portX, portY, sx, sy, backPath, frontPath, shadowPath,
       };
     }
 
@@ -439,42 +511,43 @@ export function registerEvCard(shared) {
       const cascState = String(bay2.solar_cascade_state || 'Idle');
       const paSplit = (bay2.phase_assist_split && typeof bay2.phase_assist_split === 'object') ? bay2.phase_assist_split : {};
 
-      const twinBackSvg = ((b1Car && b1Car.backPath) || (b2Car && b2Car.backPath)) ? `
-        <svg class="evis-svg evis-svg-back" viewBox="0 0 960 720" aria-hidden="true">
-          ${b2Car && b2Car.backPath ? `
-            <path d="${b2Car.backPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="${b2Car.backPath}" fill="none" stroke="${b2Col}" stroke-width="2.4" stroke-linecap="round" opacity="${bay2.charging ? '0.50' : '0.30'}" />
-            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="${b2Car.backPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-          ` : ''}
-          ${b1Car && b1Car.backPath ? `
-            <path d="${b1Car.backPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="${b1Car.backPath}" fill="none" stroke="${b1Col}" stroke-width="2.4" stroke-linecap="round" opacity="${charging ? '0.50' : '0.30'}" />
-            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="${b1Car.backPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-          ` : ''}
+      const renderBayBackSvg = (car, col, isChg, dur, cls, filterId) => (car && car.backPath) ? `
+        <svg class="evis-svg ${cls}" viewBox="0 0 960 720" aria-hidden="true">
+          <defs>
+            <filter id="${filterId}"><feGaussianBlur stdDeviation="2.4" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          <path d="${car.backPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
+          <path d="${car.backPath}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linecap="round" opacity="${isChg ? '0.52' : '0.30'}" filter="url(#${filterId})" />
+          ${isChg ? `<path class="evis-cable-flow" style="--evis-flow-dur:${dur};" d="${car.backPath}" fill="none" stroke="${col}" stroke-width="2.4" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
+          <circle cx="${car.sx}" cy="${car.sy}" r="4.2" fill="#1e293b" stroke="${col}" stroke-width="1.8" filter="url(#${filterId})" />
         </svg>
       ` : '';
 
+      const renderBayFrontSvg = (car, col, isChg, dur, cls, filterId) => car ? `
+        <svg class="evis-svg ${cls}" viewBox="0 0 960 720" aria-hidden="true">
+          <defs>
+            <filter id="${filterId}"><feGaussianBlur stdDeviation="2.6" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
+          </defs>
+          ${car.shadowPath ? `<path d="${car.shadowPath}" transform="translate(0, 3)" fill="none" stroke="rgba(0,0,0,0.52)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+          <path d="${car.frontPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="${car.frontPath}" fill="none" stroke="${col}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" opacity="${isChg ? '0.62' : '0.34'}" filter="url(#${filterId})" />
+          ${isChg ? `<path class="evis-cable-flow" style="--evis-flow-dur:${dur};" d="${car.frontPath}" fill="none" stroke="${col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" stroke-linejoin="round" />` : ''}
+          <circle cx="${car.portX}" cy="${car.portY}" r="4.8" fill="${col}" stroke="#fff" stroke-width="1.4" filter="url(#${filterId})" />
+        </svg>
+      ` : '';
+
+      const twinBackSvg = renderBayBackSvg(b2Car, b2Col, bay2.charging, b2Dur, 'evis-twin-b2-back', 'evisTwinGlowB2B');
+      const b2FrontSvg = renderBayFrontSvg(b2Car, b2Col, bay2.charging, b2Dur, 'evis-twin-b2-front', 'evisTwinGlowB2F');
+      const b1BackSvg = renderBayBackSvg(b1Car, b1Col, charging, b1Dur, 'evis-twin-b1-back', 'evisTwinGlowB1B');
+      const b1FrontSvg = renderBayFrontSvg(b1Car, b1Col, charging, b1Dur, 'evis-twin-b1-front', 'evisTwinGlowB1F');
+
       const twinSvg = `
-        <svg class="evis-svg evis-svg-front" viewBox="0 0 960 720" aria-hidden="true">
+        <svg class="evis-svg evis-twin-leds" viewBox="0 0 960 720" aria-hidden="true">
           <defs>
             <filter id="evisTwinGlow"><feGaussianBlur stdDeviation="2.8" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge></filter>
           </defs>
           <ellipse class="evis-wb-led ${charging ? 'pulse' : ''}" cx="301" cy="325" rx="6.5" ry="8.0" transform="rotate(-12 301 325)" fill="none" stroke="${b1Col}" stroke-width="2.2" filter="url(#evisTwinGlow)" opacity="${connected ? '0.92' : '0.45'}" />
           <ellipse class="evis-wb-led ${bay2.charging ? 'pulse' : ''}" cx="474" cy="273" rx="6.5" ry="8.0" transform="rotate(-12 474 273)" fill="none" stroke="${b2Col}" stroke-width="2.2" filter="url(#evisTwinGlow)" opacity="${bay2.connected ? '0.92' : '0.45'}" />
-          ${b1Car ? `
-            <path d="${b1Car.frontPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="${b1Car.frontPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-linecap="round" opacity="${charging ? '0.58' : '0.32'}" filter="url(#evisTwinGlow)" />
-            ${charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b1Dur};" d="${b1Car.frontPath}" fill="none" stroke="${b1Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-            <circle cx="${b1Car.sx}" cy="${b1Car.sy}" r="4.2" fill="#1e293b" stroke="${b1Col}" stroke-width="1.8" filter="url(#evisTwinGlow)" />
-            <circle cx="${b1Car.portX}" cy="${b1Car.portY}" r="4.8" fill="${b1Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
-          ` : ''}
-          ${b2Car ? `
-            <path d="${b2Car.frontPath}" fill="none" stroke="#0b1220" stroke-width="6" stroke-linecap="round" />
-            <path d="${b2Car.frontPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-linecap="round" opacity="${bay2.charging ? '0.58' : '0.32'}" filter="url(#evisTwinGlow)" />
-            ${bay2.charging ? `<path class="evis-cable-flow" style="--evis-flow-dur:${b2Dur};" d="${b2Car.frontPath}" fill="none" stroke="${b2Col}" stroke-width="2.6" stroke-dasharray="9 12" stroke-linecap="round" />` : ''}
-            <circle cx="${b2Car.sx}" cy="${b2Car.sy}" r="4.2" fill="#1e293b" stroke="${b2Col}" stroke-width="1.8" filter="url(#evisTwinGlow)" />
-            <circle cx="${b2Car.portX}" cy="${b2Car.portY}" r="4.8" fill="${b2Col}" stroke="#fff" stroke-width="1.4" filter="url(#evisTwinGlow)" />
-          ` : ''}
         </svg>
       `;
 
@@ -519,10 +592,13 @@ export function registerEvCard(shared) {
 
           <div class="evis-stage evis-twin-stage">
             <div class="evis-stage-inner">
-              <img class="evis-img-layer" src="${escHtml(EV_ASSET_URLS.twinBase)}" alt="GridIQ Twin-Bay 3D EV Driveway" decoding="async" />
+              <img class="evis-img-layer evis-twin-base" src="${escHtml(EV_ASSET_URLS.twinBase)}" alt="GridIQ Twin-Bay 3D EV Driveway" decoding="async" />
               ${twinBackSvg}
               ${b2Car ? `<img class="evis-twin-car evis-twin-car-b2" style="${b2Car.style}" src="${escHtml(b2Car.asset)}" alt="${escHtml(b2Car.label)}" decoding="async" />` : ''}
+              ${b2FrontSvg}
+              ${b1BackSvg}
               ${b1Car ? `<img class="evis-twin-car evis-twin-car-b1" style="${b1Car.style}" src="${escHtml(b1Car.asset)}" alt="${escHtml(b1Car.label)}" decoding="async" />` : ''}
+              ${b1FrontSvg}
               ${twinSvg}
             </div>
             <div class="evis-vignette" aria-hidden="true"></div>
@@ -2270,8 +2346,14 @@ export function registerEvCard(shared) {
         .evis-box { padding:11px 13px; border-radius:13px; background:var(--giq-surf-1); border:1px solid var(--giq-bdr-1); border-left:3px solid var(--giq-bdr-2); display:flex; flex-direction:column; gap:4px; }
         .evis-twin-stage .evis-stage-inner { width:min(100%, calc(min(460px, 50dvh) * 1.3333)); transform:scale(1.06); }
         .evis-twin-car { position:absolute; pointer-events:none; object-fit:contain; transition:opacity .25s ease; }
-        .evis-twin-car-b1 { z-index:2; }
-        .evis-twin-car-b2 { z-index:1; }
+        .evis-twin-base { z-index:0; }
+        .evis-twin-b2-back { z-index:1; }
+        .evis-twin-car-b2 { z-index:2; }
+        .evis-twin-b2-front { z-index:3; }
+        .evis-twin-b1-back { z-index:4; }
+        .evis-twin-car-b1 { z-index:5; }
+        .evis-twin-b1-front { z-index:6; }
+        .evis-twin-leds { z-index:7; }
         .evis-twin-cards { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
         @container gridiq-ev-card (max-width: 560px) { .evis-twin-cards { grid-template-columns:1fr; } }
         .evis-box[data-tab-jump] { cursor:pointer; }
