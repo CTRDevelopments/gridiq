@@ -5,7 +5,6 @@ from __future__ import annotations
 import datetime
 from functools import partial
 import logging
-import math
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -20,56 +19,26 @@ from ..adapters.tariffs.catalog import (
 )
 from ..adapters.tariffs.kraken_fetcher import resolve_pairing_rates
 from ..const import (
-    DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
-    DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
-    CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
-    CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
     CONF_ACTUAL_REBATE_TODAY,
     CONF_ACTUAL_SPEND_TODAY,
     CONF_BATTERY_SOC,
     CONF_GRID_EXPORT_DAILY,
     CONF_GRID_IMPORT_DAILY,
     CONF_GRID_POWER,
-    CONF_SMART_SLOT_SENSOR,
-    CONF_OUTDOOR_TEMP,
+    CONF_INTELLIGENT_DISPATCHING,
     CONF_SOLCAST_TODAY,
     CONF_SOLCAST_TOMORROW,
-    CONF_WEATHER_ENTITY,
     DEFAULT_BATTERY_WEAR_COST_GBP,
-    DEFAULT_HIGH_SOC_DWELL_PENALTY_P,
-    HIGH_SOC_DWELL_CAP_PCT,
-    CONF_PV_COUPLING,
     DEFAULT_MAX_EXPORT_RATE_KW,
-    DEFAULT_PV_COUPLING,
-    PV_COUPLING_DC,
-    DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
     DEFAULT_OFFPEAK_HOLD_HOURS,
     DEFAULT_SOLAR_FORECAST_ESTIMATE,
 )
-from .battery_learner import (
-    SOC_BUCKETS,
-    build_effective_rate_grid,
-    estimate_tapered_charge_hours,
-    get_battery_temp_c,
-    get_effective_battery_params,
-    get_effective_split_efficiencies,
-    interpolate_grid_kw,
-    project_battery_temp_horizon,
-)
+from .battery_learner import get_effective_battery_params
 from .billing import _trapezoid_split_kwh, empty_slot_actuals
-from .flexibility import (
-    get_effective_flexibility_events,
-    get_flexibility_payload,
-    resolve_session_import_cap_kwh,
-)
-from .load_forecaster import build_load_forecast_horizon
 from .helpers import (
-    get_supplier_smart_slots,
     extract_free_energy_sessions,
     extract_solcast_hourly,
     parse_local_naive,
-    resolve_offpeak_charge_mode,
-    resolve_risk_scenario_weights,
 )
 
 if TYPE_CHECKING:
@@ -174,14 +143,10 @@ def _extract_intelligent_dispatch_horizon(
     coordinator: GridIQCoordinator,
     start_sim_dt: datetime.datetime,
     clock_slot: int,
-    *,
-    slot_minutes: int = 30,
 ) -> list[bool]:
-    """Identify slots overlapping supplier smart dispatch windows (30-min UK or 15-min EU)."""
-    sm = 15 if int(slot_minutes) == 15 else 30
-    num_slots = (1440 // sm) * 2
-    horizon = [False] * num_slots
-    intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
+    """Identify 30-min slots overlapping supplier smart dispatch windows."""
+    horizon = [False] * 96
+    intel_eid = _get_entity_id_safe(coordinator, CONF_INTELLIGENT_DISPATCHING)
     if not intel_eid:
         return horizon
 
@@ -189,21 +154,27 @@ def _extract_intelligent_dispatch_horizon(
     if not st:
         return horizon
 
-    _, smart_active, planned_smart, completed_slots, _ = get_supplier_smart_slots(coordinator)
-    if smart_active and 0 <= clock_slot < num_slots:
+    if str(st.state).strip().lower() == "on" and 0 <= clock_slot < 96:
         horizon[clock_slot] = True
 
+    attrs = st.attributes or {}
     windows: list[tuple[datetime.datetime, datetime.datetime]] = []
-    for item in (*planned_smart, *completed_slots):
-        s_dt = parse_local_naive(item.get("start") or item.get("valid_from"))
-        e_dt = parse_local_naive(item.get("end") or item.get("valid_to"))
-        if s_dt and e_dt and e_dt > s_dt:
-            windows.append((s_dt, e_dt))
+    for attr_key in ("planned_dispatches", "completed_dispatches", "dispatches"):
+        items = attrs.get(attr_key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            s_dt = parse_local_naive(item.get("start") or item.get("valid_from"))
+            e_dt = parse_local_naive(item.get("end") or item.get("valid_to"))
+            if s_dt and e_dt and e_dt > s_dt:
+                windows.append((s_dt, e_dt))
 
     if windows:
-        for idx in range(num_slots):
-            slot_start = start_sim_dt + datetime.timedelta(minutes=sm * idx)
-            slot_end = slot_start + datetime.timedelta(minutes=sm)
+        for idx in range(96):
+            slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+            slot_end = slot_start + datetime.timedelta(minutes=30)
             for w_start, w_end in windows:
                 ov_start = max(slot_start, w_start)
                 ov_end = min(slot_end, w_end)
@@ -498,9 +469,9 @@ async def _async_resolve_today_slot_actuals(
 
     imp_eid = _get_entity_id_safe(coordinator, CONF_GRID_IMPORT_DAILY)
     exp_eid = _get_entity_id_safe(coordinator, CONF_GRID_EXPORT_DAILY)
-    pwr_eid = None if getattr(coordinator, "is_three_phase", False) else _get_entity_id_safe(coordinator, CONF_GRID_POWER)
+    pwr_eid = _get_entity_id_safe(coordinator, CONF_GRID_POWER)
     soc_eid = _get_entity_id_safe(coordinator, CONF_BATTERY_SOC)
-    intel_eid = _get_entity_id_safe(coordinator, CONF_SMART_SLOT_SENSOR)
+    intel_eid = _get_entity_id_safe(coordinator, CONF_INTELLIGENT_DISPATCHING)
 
     query_eids: list[str] = []
     if imp_eid:
@@ -653,70 +624,6 @@ def _is_solar_balanced_recently(
     return (now - dt_obj).total_seconds() <= (SOLAR_BALANCE_SKIP_DAYS * 86400.0)
 
 
-
-async def _async_build_outdoor_temp_horizon(
-    coordinator: GridIQCoordinator,
-    start_sim_dt: datetime.datetime,
-    *,
-    slot_minutes: int = 30,
-) -> list[float] | None:
-    """Build 96 half-hour outdoor temperatures (°C) from weather forecast or live sensor."""
-    live_out = coordinator.get_float_or_none(CONF_OUTDOOR_TEMP)
-    weather_eid = coordinator.get_entity_id(CONF_WEATHER_ENTITY)
-    if live_out is None and weather_eid:
-        st = coordinator.hass.states.get(weather_eid)
-        if st is not None and st.attributes.get("temperature") is not None:
-            try:
-                live_out = float(st.attributes["temperature"])
-            except (ValueError, TypeError):
-                live_out = None
-
-    hourly_map: dict[datetime.datetime, float] = {}
-    if weather_eid and coordinator.hass.services.has_service("weather", "get_forecasts"):
-        try:
-            resp = await coordinator.hass.services.async_call(
-                "weather",
-                "get_forecasts",
-                {"entity_id": weather_eid, "type": "hourly"},
-                blocking=True,
-                return_response=True,
-            )
-            fc_list = (resp or {}).get(weather_eid, {}).get("forecast", [])
-            for item in fc_list:
-                if not isinstance(item, dict):
-                    continue
-                dt_obj = parse_local_naive(item.get("datetime"))
-                raw_t = item.get("temperature")
-                if dt_obj is not None and raw_t is not None:
-                    try:
-                        hourly_map[dt_obj.replace(minute=0, second=0, microsecond=0)] = float(raw_t)
-                    except (ValueError, TypeError):
-                        continue
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("GridIQ battery thermal forecast skipped weather call: %s", err)
-
-    if not hourly_map and live_out is None:
-        return None
-
-    fallback_t = (
-        float(live_out)
-        if live_out is not None
-        else next(iter(hourly_map.values()))
-    )
-    horizon: list[float] = []
-    last_t = fallback_t
-    sm = 15 if int(slot_minutes) == 15 else 30
-    num_slots = (1440 // sm) * 2
-    for slot in range(num_slots):
-        slot_hr = (start_sim_dt + datetime.timedelta(minutes=sm * slot)).replace(
-            minute=0, second=0, microsecond=0
-        )
-        if slot_hr in hourly_map:
-            last_t = hourly_map[slot_hr]
-        horizon.append(round(last_t, 1))
-    return horizon
-
-
 def _solve_single_pairing_dp(
     rates_spec: dict[str, Any],
     *,
@@ -747,68 +654,10 @@ def _solve_single_pairing_dp(
     actual_spend_today_gbp: float,
     actual_rebate_today_gbp: float,
     actual_slots: list[dict[str, Any]],
-    charge_grid_6x7: list[list[float]] | None = None,
-    discharge_grid_6x7: list[list[float]] | None = None,
-    batt_temp_horizon: list[float] | None = None,
-    inverter_eff: float | None = None,
-    battery_dc_rte: float | None = None,
-    flex_export_bonus_p_horizon: list[float] | None = None,
-    flex_power_up_mask: list[bool] | None = None,
-    flex_power_down_mask: list[bool] | None = None,
-    flex_vpp_yield_mask: list[bool] | None = None,
-    flex_event_labels: list[str] | None = None,
-    high_soc_dwell_penalty_p: float = 0.0,
-    offpeak_charge_mode: str | None = None,
-    dc_coupled_solar_clipping: bool = False,
-    ac_export_cap_kw: float | None = None,
-    neg_export_curtail_enabled: bool = False,
-    neg_export_curtail_threshold_p: float = 0.0,
-    slot_minutes: int | None = None,
-    capacity_ceiling_kw: float = 0.0,
-    capacity_rate_minor_per_kw: float = 0.0,
-    capacity_night_weight: float = 1.0,
-    capacity_top_n: int = 1,
-    solar_horizon_p10: list[float] | None = None,
-    solar_horizon_p90: list[float] | None = None,
-    load_horizon_p10: list[float] | None = None,
-    stochastic_weights: tuple[float, float, float] | None = None,
 ) -> dict[str, Any]:
-    """Run unified 48h backwards-induction DP (96x30m for UK or 192x15m for EU 15-min markets)."""
+    """Run unified 96-slot backwards-induction DP for one Import+Export tariff pairing."""
     import_p: list[float] = list(rates_spec["import_p"])
-    base_export_p: list[float] = list(rates_spec["export_p"])
-    sm = int(slot_minutes if slot_minutes is not None else rates_spec.get("slot_minutes") or (15 if len(import_p) >= 144 else 30))
-    sm = 15 if sm <= 15 else 30
-    slots_per_day = 1440 // sm
-    num_slots = slots_per_day * 2
-    base_slot_hrs = sm / 60.0
-    slots_per_hr = 60 // sm
-
-    flex_bonus_p: list[float] = (
-        [max(0.0, float(x)) for x in flex_export_bonus_p_horizon[:num_slots]]
-        if isinstance(flex_export_bonus_p_horizon, list) and len(flex_export_bonus_p_horizon) >= num_slots
-        else [0.0] * num_slots
-    )
-    flex_up_mask: list[bool] = (
-        [bool(x) for x in flex_power_up_mask[:num_slots]]
-        if isinstance(flex_power_up_mask, list) and len(flex_power_up_mask) >= num_slots
-        else [False] * num_slots
-    )
-    flex_down_mask: list[bool] = (
-        [bool(x) for x in flex_power_down_mask[:num_slots]]
-        if isinstance(flex_power_down_mask, list) and len(flex_power_down_mask) >= num_slots
-        else [False] * num_slots
-    )
-    flex_yield_mask: list[bool] = (
-        [bool(x) for x in flex_vpp_yield_mask[:num_slots]]
-        if isinstance(flex_vpp_yield_mask, list) and len(flex_vpp_yield_mask) >= num_slots
-        else [False] * num_slots
-    )
-    flex_labels: list[str] = (
-        [str(x or "") for x in flex_event_labels[:num_slots]]
-        if isinstance(flex_event_labels, list) and len(flex_event_labels) >= num_slots
-        else [""] * num_slots
-    )
-    export_p: list[float] = [base_export_p[i] + flex_bonus_p[i] for i in range(num_slots)]
+    export_p: list[float] = list(rates_spec["export_p"])
     offpeak_mask: list[bool] = list(rates_spec["offpeak_mask"])
     confirmed_imp: list[bool] = list(rates_spec["confirmed_import_mask"])
     confirmed_exp: list[bool] = list(rates_spec["confirmed_export_mask"])
@@ -818,22 +667,23 @@ def _solve_single_pairing_dp(
     export_is_dynamic = bool(rates_spec["export_is_dynamic"])
 
     snap_live = is_active_pairing and t_now > 0
-    actual_usable = len(actual_slots) == slots_per_day
     actual_slots_count = (
-        sum(1 for i in range(min(slots_per_day, t_now)) if actual_slots[i].get("has_data"))
-        if (snap_live and actual_usable)
+        sum(1 for i in range(min(48, t_now)) if actual_slots[i].get("has_data"))
+        if snap_live
         else 0
     )
-    has_complete_slot_actuals = snap_live and actual_usable and (actual_slots_count == min(slots_per_day, t_now))
+    has_complete_slot_actuals = snap_live and (actual_slots_count == min(48, t_now))
     has_actual_billing = (actual_spend_today_gbp > 0.0) or (actual_rebate_today_gbp > 0.0)
     actual_net_spend_pence = (actual_spend_today_gbp - actual_rebate_today_gbp) * 100.0
 
-    sorted_imp = sorted(import_p[:slots_per_day]) if len(import_p) >= slots_per_day else sorted(import_p)
+    # Derive true cheap & peak reference prices for this pairing
+    sorted_imp = sorted(import_p[:48]) if len(import_p) >= 48 else sorted(import_p)
     q25_imp_p = sorted_imp[max(0, int(len(sorted_imp) * 0.25) - 1)] if sorted_imp else 10.0
     min_imp_p = sorted_imp[0] if sorted_imp else 7.0
     max_imp_p = sorted_imp[-1] if sorted_imp else 28.0
 
-    op_imp_rates = [import_p[i] for i in range(slots_per_day) if offpeak_mask[i]]
+    # For fixed ToU tariffs (including short 3-5h windows like Flux/Go), use the true off-peak rate
+    op_imp_rates = [import_p[i] for i in range(48) if offpeak_mask[i]]
     if (not import_is_dynamic) and op_imp_rates:
         cheap_ref_imp_p = sum(op_imp_rates) / len(op_imp_rates)
     else:
@@ -847,36 +697,29 @@ def _solve_single_pairing_dp(
             and (not offpeak_mask[i])
             and (not free_session_horizon[i])
         )
-        for i in range(num_slots)
+        for i in range(96)
     ]
 
+    # Effective slot import price (0p in Free Energy; cheap off-peak rate in Smart Slots)
     eff_import_p: list[float] = [
         0.0
         if free_session_horizon[i]
         else (min_imp_p if intel_mask[i] else import_p[i])
-        for i in range(num_slots)
+        for i in range(96)
     ]
 
-    eff_op_mode = (
-        str(offpeak_charge_mode).strip().lower()
-        if offpeak_charge_mode
-        else ("gentle" if gentle_offpeak_enabled else "full")
-    )
-    if eff_op_mode not in ("gentle", "jit", "full"):
-        eff_op_mode = "gentle" if gentle_offpeak_enabled else "full"
-    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * slots_per_hr)))
-    min_bal_block_slots = max(3, int(round(1.5 * slots_per_hr)))
-    min_hold_block_slots = max(6, int(round(3.0 * slots_per_hr)))
-
-    balance_slots = [False] * num_slots
+    # Solar-aware Sunday 100% Balance Window selection:
+    # Target the end of Sunday's FIRST contiguous off-peak block (>=1.5h) so the battery
+    # finishes balancing by Sunday morning and stays free to export all day/evening Sunday.
+    balance_slots = [False] * 96
     balance_target_slot = -1
     if weekly_balance_needed:
         for day_idx in (0, 1):
             day_dt = start_sim_dt + datetime.timedelta(days=day_idx)
-            if day_dt.weekday() != 6:
+            if day_dt.weekday() != 6:  # 6 == Sunday
                 continue
-            d_start = day_idx * slots_per_day
-            d_end = d_start + slots_per_day
+            d_start = day_idx * 48
+            d_end = d_start + 48
             min_allowed = t_now if (snap_live and day_idx == 0) else d_start
             if min_allowed >= d_end:
                 continue
@@ -893,64 +736,28 @@ def _solve_single_pairing_dp(
                 if cur_run:
                     runs.append(cur_run)
 
-                chosen_run = next((r for r in runs if len(r) >= min_bal_block_slots), None)
+                # Pick first contiguous off-peak block of at least 1.5h (3 slots)
+                chosen_run = next((r for r in runs if len(r) >= 3), None)
                 if chosen_run:
                     for s in chosen_run:
                         balance_slots[s] = True
-                    if hold_slots_cfg > 0 and len(chosen_run) >= min_hold_block_slots:
-                        balance_target_slot = chosen_run[-1 - hold_slots_cfg]
-                    else:
-                        balance_target_slot = chosen_run[-1]
+                    balance_target_slot = chosen_run[-1]
             else:
-                pre_peak_end = min(d_end, d_start + (18 * slots_per_hr))
+                # Dynamic Agile: pick 6 cheapest slots before 18:00 so balance finishes before peak export
+                pre_peak_end = min(d_end, d_start + 36)
                 if min_allowed < pre_peak_end:
                     cheap_ranked = sorted(
                         range(min_allowed, pre_peak_end), key=lambda s: eff_import_p[s]
-                    )[: 3 * slots_per_hr]
+                    )[:6]
                     if cheap_ranked:
                         for s in cheap_ranked:
                             balance_slots[s] = True
                         balance_target_slot = max(cheap_ranked)
             break
 
-    if sm == 15:
-        state_step = max(0.10, min(0.25, battery_capacity_kwh / 80.0))
-    else:
-        state_step = max(0.2, battery_capacity_kwh / 50.0)
+    # Hardware-scaled DP discretization (2% SoC resolution, 51 states)
+    state_step = max(0.2, battery_capacity_kwh / 50.0)
     num_states = int(round(battery_capacity_kwh / state_step)) + 1
-    eff_temp_horizon = (
-        list(batt_temp_horizon[:num_slots])
-        if batt_temp_horizon and len(batt_temp_horizon) >= num_slots
-        else [20.0] * num_slots
-    )
-    state_soc_pcts = [
-        min(100.0, ((s_i * state_step) / max(0.1, battery_capacity_kwh)) * 100.0)
-        for s_i in range(num_states)
-    ]
-    if charge_grid_6x7 is not None:
-        slot_state_max_chg = [
-            [
-                interpolate_grid_kw(
-                    charge_grid_6x7, state_soc_pcts[s_i], eff_temp_horizon[t_i], max_charge_rate_kw
-                )
-                for s_i in range(num_states)
-            ]
-            for t_i in range(num_slots)
-        ]
-    else:
-        slot_state_max_chg = [[max_charge_rate_kw] * num_states for _ in range(num_slots)]
-    if discharge_grid_6x7 is not None:
-        slot_state_max_exp = [
-            [
-                interpolate_grid_kw(
-                    discharge_grid_6x7, state_soc_pcts[s_i], eff_temp_horizon[t_i], max_export_rate_kw
-                )
-                for s_i in range(num_states)
-            ]
-            for t_i in range(num_slots)
-        ]
-    else:
-        slot_state_max_exp = [[max_export_rate_kw] * num_states for _ in range(num_slots)]
 
     chg_actions = sorted(
         {
@@ -966,62 +773,24 @@ def _solve_single_pairing_dp(
             for frac in (0.15, 0.30, 0.50, 0.75, 1.0)
             if max_export_rate_kw * frac >= 0.5
         }
-        | ({round(max_export_rate_kw, 2)} if max_export_rate_kw >= 0.5 else set())
     )
-
-    # Split one-way AC->DC, DC->AC, and DC-coupled PV->DC efficiencies
-    if inverter_eff is not None and battery_dc_rte is not None:
-        eff_inv = max(0.50, min(1.0, float(inverter_eff)))
-        eff_dc_rt = max(0.50, min(1.0, float(battery_dc_rte)))
-        eta_bat_1way = math.sqrt(eff_dc_rt)
-        eta_ac_to_dc = eff_inv * eta_bat_1way
-        eta_dc_to_ac = eta_bat_1way * eff_inv
-        ac_rt_eff = eta_ac_to_dc * eta_dc_to_ac
-    else:
-        ac_rt_eff = max(0.50, min(1.0, float(efficiency_loss)))
-        eta_bat_1way = math.sqrt(ac_rt_eff)
-        eta_ac_to_dc = eta_bat_1way
-        eta_dc_to_ac = eta_bat_1way
 
     margin_mult = 1.0 + max(0.0, arbitrage_margin_pct) / 100.0
-    break_even_export_p = (
-        (max(0.0, cheap_ref_imp_p) / ac_rt_eff) * margin_mult
-        + (wear_cost_p / eta_dc_to_ac)
-    )
-    peak_charge_trigger_p = (
-        (max(0.0, max_imp_p) / ac_rt_eff) * margin_mult
-        + (wear_cost_p / eta_dc_to_ac)
-    )
+    break_even_export_p = (max(0.0, cheap_ref_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
+    peak_charge_trigger_p = (max(0.0, max_imp_p) / efficiency_loss) * margin_mult + wear_cost_p
     export_margin_hurdle_p = (
-        max(0.0, cheap_ref_imp_p) / ac_rt_eff
+        max(0.0, cheap_ref_imp_p) / efficiency_loss
     ) * (max(0.0, arbitrage_margin_pct) / 100.0)
     inv_max_exp_kw = 1.0 / max(0.5, max_export_rate_kw)
-    eff_clip_cap_kw = (
-        float(ac_export_cap_kw)
-        if ac_export_cap_kw is not None
-        else float(max_export_rate_kw)
-    )
-    clip_solar_enabled = bool(dc_coupled_solar_clipping and eff_clip_cap_kw > 0.0)
 
     def simulate_free_slot_step(
-        soc_in: float,
-        pv_kwh: float,
-        ld_kwh: float,
-        ov_hrs: float,
-        cap_imp_kwh: float,
-        slot_temp_c: float = 20.0,
+        soc_in: float, pv_kwh: float, ld_kwh: float, ov_hrs: float, cap_imp_kwh: float
     ) -> tuple[float, float, float, float]:
         new_soc = soc_in
         grid_imp = 0.0
         grid_exp = 0.0
         actual_chg = 0.0
         net = pv_kwh - ld_kwh
-        slot_max_chg_kw = interpolate_grid_kw(
-            charge_grid_6x7,
-            (new_soc / max(0.1, battery_capacity_kwh)) * 100.0,
-            slot_temp_c,
-            max_charge_rate_kw,
-        )
 
         if cap_imp_kwh > 0.0:
             if net < 0.0:
@@ -1031,99 +800,67 @@ def _solve_single_pairing_dp(
                 rem_grid = cap_imp_kwh - grid_to_house
                 unserved = deficit - grid_to_house
                 if unserved > 0.0:
-                    house_ac_from_batt = min(
-                        unserved, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
-                    )
-                    new_soc -= house_ac_from_batt / eta_dc_to_ac
-                    grid_imp += unserved - house_ac_from_batt
+                    bat_house = min(unserved, max(0.0, new_soc - floor_kwh))
+                    new_soc -= bat_house
+                    grid_imp += unserved - bat_house
             else:
                 rem_grid = cap_imp_kwh
-                sol_bat = min(net * eta_bat_1way, battery_capacity_kwh - new_soc)
+                sol_bat = min(net, battery_capacity_kwh - new_soc)
                 new_soc += sol_bat
-                grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
+                grid_exp += net - sol_bat
 
             if rem_grid > 0.0:
-                max_chg_grid = min(slot_max_chg_kw * ov_hrs, rem_grid)
+                max_chg_grid = min(max_charge_rate_kw * ov_hrs, rem_grid)
                 actual_chg = min(
-                    max_chg_grid * eta_ac_to_dc,
+                    max_chg_grid * efficiency_loss,
                     max(0.0, battery_capacity_kwh - new_soc),
                 )
                 new_soc += actual_chg
-                grid_imp += actual_chg / eta_ac_to_dc
+                grid_imp += actual_chg / efficiency_loss
         else:
             chg_req = min(
-                slot_max_chg_kw * ov_hrs,
-                max(0.0, (battery_capacity_kwh - new_soc) / eta_ac_to_dc),
+                max_charge_rate_kw * ov_hrs,
+                max(0.0, (battery_capacity_kwh - new_soc) / efficiency_loss),
             )
-            actual_chg = chg_req * eta_ac_to_dc
+            actual_chg = chg_req * efficiency_loss
             new_soc += actual_chg
             grid_imp += chg_req
 
             if net > 0.0:
-                sol_bat = min(net * eta_bat_1way, battery_capacity_kwh - new_soc)
+                sol_bat = min(net, battery_capacity_kwh - new_soc)
                 new_soc += sol_bat
-                grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
+                grid_exp += net - sol_bat
             else:
-                house_ac_from_batt = min(
-                    -net, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
-                )
-                new_soc -= house_ac_from_batt / eta_dc_to_ac
-                grid_imp += (-net) - house_ac_from_batt
+                bat_house = min(-net, max(0.0, new_soc - floor_kwh))
+                new_soc -= bat_house
+                grid_imp += -net - bat_house
 
         return new_soc, grid_imp, grid_exp, actual_chg
 
-    future_max_exp = [0.0] * num_slots
-    future_has_flex_down = [False] * num_slots
+    future_max_exp = [0.0] * 96
     running_max = 0.0
-    seen_flex_down = False
-    for t in range(num_slots - 1, -1, -1):
+    for t in range(95, -1, -1):
         future_max_exp[t] = running_max
-        future_has_flex_down[t] = seen_flex_down
         if export_p[t] > running_max:
             running_max = export_p[t]
-        if flex_down_mask[t]:
-            seen_flex_down = True
 
-    # Terminal SoC valuation at slot 96 (per stored DC kWh -> AC delivered value)
-    terminal_kwh_value_p = max(
-        0.0, (max(0.0, cheap_ref_imp_p) * eta_dc_to_ac) - wear_cost_p
-    )
+    # Terminal SoC valuation at slot 96 (prevents end-of-horizon dumping)
+    terminal_kwh_value_p = max(0.0, (max(0.0, cheap_ref_imp_p) / efficiency_loss) - wear_cost_p)
     v_curr = [0.0] * num_states
     for s in range(num_states):
         soc_val = s * state_step
         floor_pen = max(0.0, floor_kwh - soc_val) * 500.0
         v_curr[s] = floor_pen - (soc_val * terminal_kwh_value_p)
 
-    policy = [[0.0] * num_states for _ in range(num_slots)]
+    policy = [[0.0] * num_states for _ in range(96)]
 
     # Backwards induction across all 96 half-hour slots (continuous across midnight)
     inv_step = 1.0 / state_step
     max_s_float = float(num_states - 1)
     cap_kwh = battery_capacity_kwh
-    eff = ac_rt_eff
-    dwell_rate_p = max(0.0, float(high_soc_dwell_penalty_p or 0.0))
-    dwell_thresh_kwh = min(
-        cap_kwh * (HIGH_SOC_DWELL_CAP_PCT / 100.0),
-        max_grid_charge_kwh,
-    )
-    dwell_thresh_pct = round((dwell_thresh_kwh / cap_kwh) * 100.0, 1)
+    eff = efficiency_loss
 
-    use_stochastic = bool(
-        stochastic_weights is not None
-        and len(stochastic_weights) == 3
-        and solar_horizon_p10 is not None
-        and len(solar_horizon_p10) >= num_slots
-        and load_horizon_p10 is not None
-        and len(load_horizon_p10) >= num_slots
-    )
-    w_p50, w_p10, w_p90 = (
-        (float(stochastic_weights[0]), float(stochastic_weights[1]), float(stochastic_weights[2]))
-        if use_stochastic and stochastic_weights is not None
-        else (1.0, 0.0, 0.0)
-    )
-    has_p90_solar = bool(solar_horizon_p90 is not None and len(solar_horizon_p90) >= num_slots)
-
-    for t in range(num_slots - 1, -1, -1):
+    for t in range(95, -1, -1):
         v_next = v_curr
         v_curr = [1e12] * num_states
 
@@ -1135,24 +872,11 @@ def _solve_single_pairing_dp(
         p_exp = export_p[t]
         is_plunge = p_imp <= 0.0
 
-        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else base_slot_hrs
+        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else 0.5
         inv_slot_hrs = 1.0 / max(0.05, slot_hrs)
-        frac_rem = slot_hrs / base_slot_hrs
+        frac_rem = slot_hrs / 0.5
         pv = solar_horizon[t] * frac_rem
         ld = load_horizon[t] * frac_rem
-        stoch_t = bool(use_stochastic and t >= t_now)
-        if stoch_t:
-            pv10_t = float(solar_horizon_p10[t]) * frac_rem  # type: ignore[index]
-            ld10_t = float(load_horizon_p10[t]) * frac_rem  # type: ignore[index]
-            pv90_t = (float(solar_horizon_p90[t]) * frac_rem) if has_p90_solar else pv  # type: ignore[index]
-            # P90 upside applies ONLY to solar generation — never assumes night-time house load drops
-            scenario_branches: tuple[tuple[float, float, float], ...] = (
-                (w_p50, pv, ld),
-                (w_p10, pv10_t, ld10_t),
-                (w_p90, pv90_t, ld),
-            )
-        else:
-            scenario_branches = ((1.0, pv, ld),)
 
         if is_free or is_intel or is_plunge or is_bal:
             grid_cap_kwh = cap_kwh
@@ -1167,7 +891,7 @@ def _solve_single_pairing_dp(
             allow_charge = False
             if is_intel or is_plunge or is_op or is_bal or import_is_dynamic:
                 allow_charge = True
-            elif peak_arbitrage_enabled or future_has_flex_down[t]:
+            elif peak_arbitrage_enabled:
                 slot_peak_trigger = (p_imp / eff) * margin_mult + wear_cost_p
                 if future_max_exp[t] >= slot_peak_trigger and p_exp < slot_peak_trigger:
                     allow_charge = True
@@ -1180,20 +904,8 @@ def _solve_single_pairing_dp(
 
             current_actions = cand
 
-        jit_nudge_p = (0.15 if eff_op_mode == "jit" else 0.05) * (num_slots - t) / float(num_slots)
-        slot_hour_t = (start_sim_dt + datetime.timedelta(minutes=sm * t)).hour
-        cap_weight_t = (
-            float(capacity_night_weight)
-            if (slot_hour_t >= 22 or slot_hour_t < 6)
-            else 1.0
-        )
-        cap_pen_rate_p = (
-            (float(capacity_rate_minor_per_kw) / float(max(1, int(capacity_top_n))))
-            if (capacity_ceiling_kw > 0.0 and capacity_rate_minor_per_kw > 0.0)
-            else 0.0
-        )
+        jit_nudge_p = 0.05 * (96 - t) / 96.0
         bal_end_here = t == balance_target_slot
-        dwell_active_t = (dwell_rate_p > 0.0) and (not is_bal) and (not is_free)
         peak_eff_p = (
             (p_imp * margin_mult)
             if (not is_free and not is_op and not is_intel and not import_is_dynamic)
@@ -1206,150 +918,106 @@ def _solve_single_pairing_dp(
             best_act = 0.0
 
             for act in current_actions:
-                total_c = 0.0
-                for b_w, b_pv, b_ld in scenario_branches:
-                    if b_w <= 0.0:
-                        continue
-                    new_soc = soc
-                    grid_imp = 0.0
-                    grid_exp = 0.0
-                    act_dis = 0.0
-                    bat_house = 0.0
-                    voluntary_chg_grid_kwh = 0.0
+                new_soc = soc
+                grid_imp = 0.0
+                grid_exp = 0.0
+                act_dis = 0.0
+                bat_house = 0.0
+                voluntary_chg_grid_kwh = 0.0
 
-                    if is_free:
-                        new_soc, grid_imp, grid_exp, _ = simulate_free_slot_step(
-                            new_soc,
-                            b_pv,
-                            b_ld,
-                            min(free_overlap_hrs_horizon[t], slot_hrs),
-                            free_cap_import_kwh_horizon[t] * frac_rem,
-                            slot_temp_c=eff_temp_horizon[t],
-                        )
-                    else:
-                        if act < 0.0:
-                            eff_chg_kw = min(-act, slot_state_max_chg[t][s_idx])
-                            chg_req = min(
-                                eff_chg_kw * slot_hrs,
-                                max(0.0, (grid_cap_kwh - new_soc) / eta_ac_to_dc),
-                            )
-                            act_chg = chg_req * eta_ac_to_dc
-                            new_soc += act_chg
-                            grid_imp += chg_req
-                            voluntary_chg_grid_kwh = chg_req
-                        elif act > 0.0:
-                            eff_dis_kw = min(act, slot_state_max_exp[t][s_idx])
-                            grid_exp_delta = min(
-                                eff_dis_kw * slot_hrs,
-                                max(0.0, new_soc - floor_kwh) * eta_dc_to_ac,
-                            )
-                            act_dis = grid_exp_delta / eta_dc_to_ac
-                            new_soc -= act_dis
-                            grid_exp += grid_exp_delta
-
-                        net = b_pv - b_ld
-                        if net > 0.0:
-                            sol_bat = min(net * eta_bat_1way, cap_kwh - new_soc)
-                            new_soc += sol_bat
-                            grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
-                        else:
-                            deficit = -net
-                            if act < 0.0:
-                                grid_imp += deficit
-                            else:
-                                house_ac_from_batt = min(
-                                    deficit, max(0.0, new_soc - floor_kwh) * eta_dc_to_ac
-                                )
-                                bat_house = house_ac_from_batt / eta_dc_to_ac
-                                new_soc -= bat_house
-                                grid_imp += deficit - house_ac_from_batt
-
-                    wear_pen = (act_dis + bat_house) * wear_cost_p
-                    exp_hurdle = act_dis * export_margin_hurdle_p
-                    if act_dis > 0.0:
-                        eff_exp_kw = act_dis * inv_slot_hrs
-                        rate_pen = (
-                            act_dis
-                            * EXPORT_QUADRATIC_LOSS_MAX_P_PER_KWH
-                            * min(1.0, eff_exp_kw * inv_max_exp_kw)
-                        )
-                    else:
-                        rate_pen = 0.0
-                    floor_pen = max(0.0, floor_kwh - new_soc) * 500.0
-                    bal_pen = (
-                        max(0.0, (cap_kwh * 0.995) - new_soc) * 80.0
-                        if bal_end_here
-                        else 0.0
+                if is_free:
+                    new_soc, grid_imp, grid_exp, _ = simulate_free_slot_step(
+                        new_soc,
+                        pv,
+                        ld,
+                        min(free_overlap_hrs_horizon[t], slot_hrs),
+                        free_cap_import_kwh_horizon[t] * frac_rem,
                     )
-                    if dwell_active_t:
-                        avg_soc_kwh = 0.5 * (soc + new_soc)
-                        dwell_pen = (
-                            max(0.0, avg_soc_kwh - dwell_thresh_kwh)
-                            * dwell_rate_p
-                            * slot_hrs
+                else:
+                    if act < 0.0:
+                        chg_req = min(
+                            (-act) * slot_hrs,
+                            max(0.0, (grid_cap_kwh - new_soc) / eff),
                         )
-                    else:
-                        dwell_pen = 0.0
+                        act_chg = chg_req * eff
+                        new_soc += act_chg
+                        grid_imp += chg_req
+                        voluntary_chg_grid_kwh = chg_req
+                    elif act > 0.0:
+                        act_dis = min(act * slot_hrs, max(0.0, new_soc - floor_kwh))
+                        new_soc -= act_dis
+                        grid_exp += act_dis
 
-                    curtail_here = bool(neg_export_curtail_enabled and p_exp < neg_export_curtail_threshold_p)
-                    curtail_tie_pen = 0.0
-                    if curtail_here and grid_exp > 0.0:
-                        paid_grid_exp = 0.0
-                        curtail_tie_pen = grid_exp * 0.05
-                    elif clip_solar_enabled:
-                        paid_grid_exp = min(grid_exp, eff_clip_cap_kw * slot_hrs)
+                    net = pv - ld
+                    if net > 0.0:
+                        sol_bat = min(net, cap_kwh - new_soc)
+                        new_soc += sol_bat
+                        grid_exp += net - sol_bat
                     else:
-                        paid_grid_exp = grid_exp
-                    if cap_pen_rate_p > 0.0 and grid_imp > 0.0:
-                        slot_imp_eff_kw = (grid_imp * inv_slot_hrs) * cap_weight_t
-                        cap_breach_pen = max(0.0, slot_imp_eff_kw - capacity_ceiling_kw) * cap_pen_rate_p
-                    else:
-                        cap_breach_pen = 0.0
+                        deficit = -net
+                        if act < 0.0:
+                            grid_imp += deficit
+                        else:
+                            bat_house = min(deficit, max(0.0, new_soc - floor_kwh))
+                            new_soc -= bat_house
+                            grid_imp += deficit - bat_house
 
-                    if voluntary_chg_grid_kwh > 0.0 and not (
-                        is_op or is_intel or is_plunge or is_bal or import_is_dynamic
-                    ):
-                        invol_imp = max(0.0, grid_imp - voluntary_chg_grid_kwh)
-                        dp_cost = (
-                            (invol_imp * p_imp)
-                            + (voluntary_chg_grid_kwh * (peak_eff_p + jit_nudge_p))
-                            - (paid_grid_exp * p_exp)
-                            + wear_pen
-                            + exp_hurdle
-                            + rate_pen
-                            + floor_pen
-                            + bal_pen
-                            + dwell_pen
-                            + curtail_tie_pen
-                            + cap_breach_pen
-                        )
-                    else:
-                        dp_cost = (
-                            (grid_imp * p_imp)
-                            + (voluntary_chg_grid_kwh * jit_nudge_p)
-                            - (paid_grid_exp * p_exp)
-                            + wear_pen
-                            + exp_hurdle
-                            + rate_pen
-                            + floor_pen
-                            + bal_pen
-                            + dwell_pen
-                            + curtail_tie_pen
-                            + cap_breach_pen
-                        )
+                wear_pen = (act_dis + bat_house) * wear_cost_p
+                exp_hurdle = act_dis * export_margin_hurdle_p
+                # Quadratic I^2R thermal/conversion smoothing on voluntary battery export (strictly internal to DP)
+                if act_dis > 0.0:
+                    eff_exp_kw = act_dis * inv_slot_hrs
+                    rate_pen = (
+                        act_dis
+                        * EXPORT_QUADRATIC_LOSS_MAX_P_PER_KWH
+                        * min(1.0, eff_exp_kw * inv_max_exp_kw)
+                    )
+                else:
+                    rate_pen = 0.0
+                floor_pen = max(0.0, floor_kwh - new_soc) * 500.0
+                bal_pen = (
+                    max(0.0, (cap_kwh * 0.995) - new_soc) * 80.0
+                    if bal_end_here
+                    else 0.0
+                )
 
-                    s_norm = new_soc * inv_step
-                    if s_norm <= 0.0:
-                        v_fut = v_next[0]
-                    elif s_norm >= max_s_float:
-                        v_fut = v_next[num_states - 1]
-                    else:
-                        s_low = int(s_norm)
-                        w = s_norm - s_low
-                        v_fut = (1.0 - w) * v_next[s_low] + w * v_next[s_low + 1]
+                if voluntary_chg_grid_kwh > 0.0 and not (
+                    is_op or is_intel or is_plunge or is_bal or import_is_dynamic
+                ):
+                    invol_imp = max(0.0, grid_imp - voluntary_chg_grid_kwh)
+                    dp_cost = (
+                        (invol_imp * p_imp)
+                        + (voluntary_chg_grid_kwh * (peak_eff_p + jit_nudge_p))
+                        - (grid_exp * p_exp)
+                        + wear_pen
+                        + exp_hurdle
+                        + rate_pen
+                        + floor_pen
+                        + bal_pen
+                    )
+                else:
+                    dp_cost = (
+                        (grid_imp * p_imp)
+                        + (voluntary_chg_grid_kwh * jit_nudge_p)
+                        - (grid_exp * p_exp)
+                        + wear_pen
+                        + exp_hurdle
+                        + rate_pen
+                        + floor_pen
+                        + bal_pen
+                    )
 
-                    total_c += b_w * (dp_cost + v_fut)
+                s_norm = new_soc * inv_step
+                if s_norm <= 0.0:
+                    v_fut = v_next[0]
+                elif s_norm >= max_s_float:
+                    v_fut = v_next[num_states - 1]
+                else:
+                    s_low = int(s_norm)
+                    w = s_norm - s_low
+                    v_fut = (1.0 - w) * v_next[s_low] + w * v_next[s_low + 1]
 
+                total_c = dp_cost + v_fut
                 if total_c < best_cost:
                     best_cost = total_c
                     best_act = act
@@ -1360,14 +1028,14 @@ def _solve_single_pairing_dp(
     # -------------------------------------------------------------------------
     # FORWARD PASS: EXTRACT OPTIMAL ACTION SCHEDULE FROM DP POLICY
     # -------------------------------------------------------------------------
-    plan_chg_kw = [0.0] * num_slots
-    plan_exp_kw = [0.0] * num_slots
-    plan_in_hold = [False] * num_slots
-    dp_end_soc_kwh = [midnight_start_kwh] * num_slots
+    plan_chg_kw = [0.0] * 96
+    plan_exp_kw = [0.0] * 96
+    plan_in_hold = [False] * 96
+    dp_end_soc_kwh = [midnight_start_kwh] * 96
 
     soc_sim = midnight_start_kwh
-    for t in range(num_slots):
-        if snap_live and actual_usable and t < t_now and t < slots_per_day and actual_slots[t].get("has_data"):
+    for t in range(96):
+        if snap_live and t < t_now and t < 48 and actual_slots[t].get("has_data"):
             if actual_slots[t].get("end_soc") is not None:
                 soc_sim = (float(actual_slots[t]["end_soc"]) / 100.0) * cap_kwh
             dp_end_soc_kwh[t] = soc_sim
@@ -1376,8 +1044,8 @@ def _solve_single_pairing_dp(
         if snap_live and t == t_now:
             soc_sim = live_start_kwh
 
-        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else base_slot_hrs
-        frac_rem = slot_hrs / base_slot_hrs
+        slot_hrs = t_now_rem_hrs if (snap_live and t == t_now) else 0.5
+        frac_rem = slot_hrs / 0.5
         pv_t = solar_horizon[t] * frac_rem
         ld_t = load_horizon[t] * frac_rem
         is_free = free_session_horizon[t]
@@ -1438,20 +1106,20 @@ def _solve_single_pairing_dp(
         dp_end_soc_kwh[t] = soc_sim
 
     # -------------------------------------------------------------------------
-    # OFF-PEAK RAMPING & 100%-ONLY 1H BALANCE HOLD POST-PASS (PRESERVES DP TARGET)
+    # GENTLE OFF-PEAK RAMPING + 1H BALANCE HOLD POST-PASS (PRESERVES DP TARGET)
     # -------------------------------------------------------------------------
+    hold_slots_cfg = max(0, int(round(offpeak_hold_hours * 2.0)))
     block_targets_kwh: dict[int, float] = {}
-    block_has_100_hold: set[int] = set()
-    if eff_op_mode in ("gentle", "jit") and not import_is_dynamic:
+    if gentle_offpeak_enabled and not import_is_dynamic:
         i = 0
-        while i < num_slots:
+        while i < 96:
             if not offpeak_mask[i] or free_session_horizon[i]:
                 i += 1
                 continue
             b_start = i
             base_rate = eff_import_p[i]
             while (
-                i < num_slots
+                i < 96
                 and offpeak_mask[i]
                 and (not free_session_horizon[i])
                 and abs(eff_import_p[i] - base_rate) <= 0.15
@@ -1460,34 +1128,19 @@ def _solve_single_pairing_dp(
             b_end = i
             total_slots = b_end - b_start
 
-            if total_slots < min_hold_block_slots:
+            if total_slots < 6:
                 continue
             if not any(plan_chg_kw[k] >= 0.5 for k in range(b_start, b_end)):
                 continue
 
             block_target_kwh = max(dp_end_soc_kwh[k] for k in range(b_start, b_end))
-            is_100_balance_block = (
-                (block_target_kwh >= cap_kwh * 0.992)
-                or any(balance_slots[k] for k in range(b_start, b_end))
-            )
-            eff_hold = hold_slots_cfg if (is_100_balance_block and total_slots >= min_hold_block_slots) else 0
+            eff_hold = hold_slots_cfg if total_slots >= 6 else 0
             bulk_end = max(b_start + 1, b_end - eff_hold)
-
-            if eff_op_mode == "gentle":
-                for k in range(b_start, b_end):
-                    if snap_live and k < t_now:
-                        continue
-                    block_targets_kwh[k] = block_target_kwh
-                    if eff_hold > 0:
-                        block_has_100_hold.add(k)
-                        if k >= bulk_end:
-                            plan_in_hold[k] = True
-            elif eff_hold > 0:
-                for k in range(bulk_end, b_end):
-                    if snap_live and k < t_now:
-                        continue
-                    block_targets_kwh[k] = block_target_kwh
-                    block_has_100_hold.add(k)
+            for k in range(b_start, b_end):
+                if snap_live and k < t_now:
+                    continue
+                block_targets_kwh[k] = block_target_kwh
+                if k >= bulk_end:
                     plan_in_hold[k] = True
 
     # -------------------------------------------------------------------------
@@ -1501,10 +1154,7 @@ def _solve_single_pairing_dp(
             ) * 100.0
         return 0.0
 
-    raw_costs_p = [0.0] * num_slots
-    clipped_solar_48h_kwh = 0.0
-    curtailed_solar_48h_kwh = 0.0
-    curtailed_slots_48h = 0
+    raw_costs_p = [0.0] * 96
     rows: list[dict[str, Any]] = []
     soc_series: list[list[Any]] = []
     power_series: list[list[Any]] = []
@@ -1515,8 +1165,8 @@ def _solve_single_pairing_dp(
     soc_end_today_kwh = midnight_start_kwh
     today_charge_target_soc = round((max_grid_charge_kwh / cap_kwh) * 100.0, 1)
 
-    for idx in range(num_slots):
-        slot_time = start_sim_dt + datetime.timedelta(minutes=sm * idx)
+    for idx in range(96):
+        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
         epoch_ms = int(slot_time.timestamp() * 1000)
         is_free = free_session_horizon[idx]
         is_op = offpeak_mask[idx]
@@ -1526,7 +1176,7 @@ def _solve_single_pairing_dp(
         p_exp = export_p[idx]
         is_plunge = p_imp <= 0.0
 
-        if snap_live and actual_usable and idx < t_now and idx < slots_per_day and actual_slots[idx].get("has_data"):
+        if snap_live and idx < t_now and idx < 48 and actual_slots[idx].get("has_data"):
             rec = actual_slots[idx]
             act_imp_kwh = float(rec.get("import_kwh", 0.0))
             act_exp_kwh = float(rec.get("export_kwh", 0.0))
@@ -1544,8 +1194,8 @@ def _solve_single_pairing_dp(
                 if rec.get("end_soc") is not None
                 else soc_curr
             )
-            avg_exp_kw = round(act_exp_kwh * slots_per_hr, 1)
-            avg_imp_kw = round(act_imp_kwh * slots_per_hr, 1)
+            avg_exp_kw = round(act_exp_kwh * 2.0, 1)
+            avg_imp_kw = round(act_imp_kwh * 2.0, 1)
             if avg_exp_kw >= 0.5 and act_exp_kwh >= act_imp_kwh:
                 st_lbl, act_kw = "📤", avg_exp_kw
             elif avg_imp_kw >= 0.5:
@@ -1608,15 +1258,15 @@ def _solve_single_pairing_dp(
             power_series.append([epoch_ms, round(avg_exp_kw - avg_imp_kw, 2)])
             charge_sched.append([epoch_ms, avg_imp_kw if st_lbl == "📥" else 0.0])
             export_sched.append([epoch_ms, round(-avg_exp_kw, 1) if st_lbl == "📤" else 0.0])
-            if idx == slots_per_day - 1:
+            if idx == 47:
                 soc_end_today_kwh = soc_curr
             continue
 
         if snap_live and idx == t_now:
             soc_curr = live_start_kwh
 
-        slot_hrs = t_now_rem_hrs if (snap_live and idx == t_now) else base_slot_hrs
-        frac_rem = slot_hrs / base_slot_hrs
+        slot_hrs = t_now_rem_hrs if (snap_live and idx == t_now) else 0.5
+        frac_rem = slot_hrs / 0.5
         slot_start_pct = round((soc_curr / cap_kwh) * 100.0, 1)
         soc_series.append([epoch_ms, slot_start_pct])
 
@@ -1628,7 +1278,6 @@ def _solve_single_pairing_dp(
         act_dis = 0.0
         in_hold = plan_in_hold[idx]
 
-        slot_temp_c = eff_temp_horizon[idx]
         if is_free:
             soc_curr, grid_imp, grid_exp, act_chg = simulate_free_slot_step(
                 soc_curr,
@@ -1636,7 +1285,6 @@ def _solve_single_pairing_dp(
                 ld,
                 min(free_overlap_hrs_horizon[idx], slot_hrs),
                 free_cap_import_kwh_horizon[idx] * frac_rem,
-                slot_temp_c=slot_temp_c,
             )
         else:
             chg_kw = plan_chg_kw[idx]
@@ -1644,109 +1292,62 @@ def _solve_single_pairing_dp(
             grid_cap_kwh = (
                 cap_kwh if (is_intel or is_plunge or is_bal) else max_grid_charge_kwh
             )
-            cur_soc_pct = (soc_curr / max(0.1, cap_kwh)) * 100.0
-            slot_max_chg = interpolate_grid_kw(
-                charge_grid_6x7, cur_soc_pct, slot_temp_c, max_charge_rate_kw
-            )
-            slot_max_exp = interpolate_grid_kw(
-                discharge_grid_6x7, cur_soc_pct, slot_temp_c, max_export_rate_kw
-            )
 
             if idx in block_targets_kwh:
                 tgt_kwh = min(grid_cap_kwh, block_targets_kwh[idx])
-                tgt_soc_pct = (tgt_kwh / max(0.1, cap_kwh)) * 100.0
                 if in_hold:
-                    chg_kw = slot_max_chg if soc_curr < tgt_kwh - 0.05 else 0.0
+                    chg_kw = max_charge_rate_kw if soc_curr < tgt_kwh - 0.05 else 0.0
                 else:
                     rem_bulk = 1
                     k_scan = idx + 1
-                    while k_scan < num_slots and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
+                    while k_scan < 96 and k_scan in block_targets_kwh and not plan_in_hold[k_scan]:
                         rem_bulk += 1
                         k_scan += 1
-                    finish_buf_hrs = (
-                        0.0
-                        if idx in block_has_100_hold
-                        else (DEFAULT_OFFPEAK_FINISH_BUFFER_MIN / 60.0)
-                    )
-                    rem_hrs = max(0.0833, slot_hrs + base_slot_hrs * max(0, rem_bulk - 1) - finish_buf_hrs)
+                    rem_hrs = slot_hrs + 0.5 * max(0, rem_bulk - 1)
                     dc_need = max(0.0, tgt_kwh - soc_curr)
-                    taper_min_hrs = estimate_tapered_charge_hours(
-                        cur_soc_pct,
-                        tgt_soc_pct,
-                        cap_kwh,
-                        eta_ac_to_dc,
-                        charge_grid_6x7,
-                        temp_c=slot_temp_c,
-                        fallback_max_kw=max_charge_rate_kw,
+                    chg_kw = (
+                        min(max_charge_rate_kw, max(2.0, (dc_need / eff) / max(0.25, rem_hrs)))
+                        if dc_need > 0.05
+                        else 0.0
                     )
-                    if dc_need <= 0.05:
-                        chg_kw = 0.0
-                    elif taper_min_hrs >= rem_hrs * 0.90:
-                        chg_kw = slot_max_chg
-                    else:
-                        chg_kw = min(
-                            slot_max_chg,
-                            max(2.0, (dc_need / eta_ac_to_dc) / max(0.25, rem_hrs)),
-                        )
                 grid_cap_kwh = tgt_kwh
                 exp_kw = 0.0
 
-            grid_exp_voluntary = 0.0
-            eff_chg_kw = min(chg_kw, slot_max_chg)
-            if eff_chg_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
+            if chg_kw >= 0.5 and soc_curr < grid_cap_kwh - 0.02:
                 chg_req = min(
-                    eff_chg_kw * slot_hrs,
-                    max(0.0, (grid_cap_kwh - soc_curr) / eta_ac_to_dc),
+                    chg_kw * slot_hrs,
+                    max(0.0, (grid_cap_kwh - soc_curr) / eff),
                 )
-                act_chg = chg_req * eta_ac_to_dc
+                act_chg = chg_req * eff
                 soc_curr += act_chg
                 grid_imp += chg_req
                 if pv > ld:
-                    sol_bat = min((pv - ld) * eta_bat_1way, cap_kwh - soc_curr)
+                    sol_bat = min(pv - ld, cap_kwh - soc_curr)
                     soc_curr += sol_bat
-                    grid_exp += max(0.0, (pv - ld) - (sol_bat / eta_bat_1way))
+                    grid_exp += (pv - ld) - sol_bat
                 else:
                     grid_imp += ld - pv
             else:
-                eff_exp_kw = min(exp_kw, slot_max_exp)
-                if eff_exp_kw >= 0.5:
-                    grid_exp_voluntary = min(
-                        eff_exp_kw * slot_hrs,
-                        max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac,
-                    )
-                    act_dis = grid_exp_voluntary / eta_dc_to_ac
+                if exp_kw >= 0.5:
+                    act_dis = min(exp_kw * slot_hrs, max(0.0, soc_curr - floor_kwh))
                     soc_curr -= act_dis
-                    grid_exp += grid_exp_voluntary
+                    grid_exp += act_dis
 
                 net = pv - ld
                 if net > 0.0:
-                    sol_bat = min(net * eta_bat_1way, cap_kwh - soc_curr)
+                    sol_bat = min(net, cap_kwh - soc_curr)
                     soc_curr += sol_bat
-                    grid_exp += max(0.0, net - (sol_bat / eta_bat_1way))
+                    grid_exp += net - sol_bat
                 else:
-                    house_ac_from_batt = min(
-                        -net, max(0.0, soc_curr - floor_kwh) * eta_dc_to_ac
-                    )
-                    bat_house = house_ac_from_batt / eta_dc_to_ac
+                    bat_house = min(-net, max(0.0, soc_curr - floor_kwh))
                     soc_curr -= bat_house
-                    grid_imp += (-net) - house_ac_from_batt
+                    grid_imp += (-net) - bat_house
 
-        paid_grid_exp_fwd = grid_exp
-        if neg_export_curtail_enabled and p_exp < neg_export_curtail_threshold_p:
-            curtailed_slots_48h += 1
-            if grid_exp > 0.0:
-                curtailed_solar_48h_kwh += grid_exp
-                paid_grid_exp_fwd = 0.0
-        elif clip_solar_enabled:
-            cap_slot_exp = eff_clip_cap_kw * slot_hrs
-            if grid_exp > cap_slot_exp:
-                clipped_solar_48h_kwh += grid_exp - cap_slot_exp
-                paid_grid_exp_fwd = cap_slot_exp
         elapsed_p = _elapsed_slot_cost_pence(idx) if (snap_live and idx == t_now) else 0.0
-        raw_costs_p[idx] = elapsed_p + (grid_imp * p_imp) - (paid_grid_exp_fwd * p_exp)
+        raw_costs_p[idx] = elapsed_p + (grid_imp * p_imp) - (grid_exp * p_exp)
 
-        exp_kw_act = round(grid_exp_voluntary / slot_hrs, 1) if grid_exp_voluntary > 0.02 else 0.0
-        chg_kw_act = round((act_chg / eta_ac_to_dc) / slot_hrs, 1) if act_chg > 0.02 else 0.0
+        exp_kw_act = round(act_dis / slot_hrs, 1) if act_dis > 0.02 else 0.0
+        chg_kw_act = round((act_chg / eff) / slot_hrs, 1) if act_chg > 0.02 else 0.0
         is_peak_topup = (
             (not is_free)
             and (not is_op)
@@ -1760,7 +1361,7 @@ def _solve_single_pairing_dp(
         active_kw = exp_kw_act if exp_kw_act >= 0.5 else chg_kw_act
         end_soc_pct = round((soc_curr / cap_kwh) * 100.0, 1)
 
-        if idx < slots_per_day and st_lbl == "📥" and (is_op or is_bal):
+        if idx < 48 and st_lbl == "📥" and (is_op or is_bal):
             today_charge_target_soc = max(today_charge_target_soc, end_soc_pct)
 
         block_target_pct = (
@@ -1769,24 +1370,10 @@ def _solve_single_pairing_dp(
             else None
         )
 
-        is_flex_yield = flex_yield_mask[idx]
-        is_flex_down = flex_down_mask[idx]
-        is_flex_up = flex_up_mask[idx]
-        flex_lbl = flex_labels[idx]
-        if is_flex_yield:
-            w_type = "vpp_yield"
-            limit_val: int | str = ""
-            lbl = flex_lbl or "Axle VPP (Events Only)"
-            reason_txt = (
-                f"{lbl} (+{flex_bonus_p[idx]:.0f}p/kWh bonus) — pre-charged; yielding inverter control to Axle"
-                if flex_bonus_p[idx] > 0
-                else f"{lbl} — yielding inverter control to Axle cloud"
-            )
-        elif is_free:
-            w_type = "power_up" if is_flex_up else "free"
-            limit_val = 100 if chg_kw_act >= 0.5 else ""
-            lbl = flex_lbl or "Power Up"
-            reason_txt = f"{lbl} (0.0p) — charging {chg_kw_act:.1f} kW toward 100%"
+        if is_free:
+            w_type = "free"
+            limit_val: int | str = 100 if chg_kw_act >= 0.5 else ""
+            reason_txt = f"Free Electricity window (0.0p) — charging {chg_kw_act:.1f} kW toward 100%"
         elif is_intel:
             w_type = "intelligent"
             limit_val = 100 if chg_kw_act >= 0.5 else ""
@@ -1807,41 +1394,18 @@ def _solve_single_pairing_dp(
             w_type = "offpeak"
             limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = (
-                f"1h 100% cell-balancing hold ({chg_kw_act:.1f} kW float @ {p_imp:.1f}p)"
+                f"1h cell-balancing hold ({chg_kw_act:.1f} kW float @ {p_imp:.1f}p)"
                 if in_hold
-                else (
-                    f"Just-in-time off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
-                    if eff_op_mode == "jit"
-                    else f"Gentle off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
-                )
+                else f"Optimal off-peak charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
             )
         elif st_lbl == "📥":
             w_type = "offpeak"
             limit_val = block_target_pct if block_target_pct is not None else int(round(end_soc_pct))
             reason_txt = f"Optimal low-cost slot charge ({chg_kw_act:.1f} kW @ {p_imp:.1f}p → {end_soc_pct:.0f}%)"
-        elif is_flex_down:
-            w_type = "power_down"
-            limit_val = ""
-            lbl = flex_lbl or "Power Down"
-            base_p = base_export_p[idx]
-            bon_p = flex_bonus_p[idx]
-            reason_txt = (
-                f"{lbl} ({base_p:.1f}p + {bon_p:.0f}p bonus = {p_exp:.1f}p/kWh) — exporting {exp_kw_act:.1f} kW"
-                if exp_kw_act >= 0.5
-                else f"{lbl} (+{bon_p:.0f}p/kWh bonus) — holding floor / covering load"
-            )
         elif st_lbl == "📤":
             w_type = "peak"
             limit_val = ""
-            dwell_note = (
-                f", high-SoC dwell trim >{dwell_thresh_pct:.0f}%"
-                if (dwell_rate_p > 0.0 and slot_start_pct > dwell_thresh_pct + 0.5)
-                else ""
-            )
-            reason_txt = (
-                f"Optimal 48h DP export ({exp_kw_act:.1f} kW @ {p_exp:.1f}p/kWh, "
-                f"incl. {wear_cost_p:.1f}p wear{dwell_note})"
-            )
+            reason_txt = f"Optimal 48h DP export ({exp_kw_act:.1f} kW @ {p_exp:.1f}p/kWh, incl. {wear_cost_p:.1f}p wear)"
         elif in_hold and block_target_pct is not None:
             w_type = "offpeak"
             limit_val = block_target_pct
@@ -1857,9 +1421,6 @@ def _solve_single_pairing_dp(
                 "start_ms": epoch_ms,
                 "import_p": round(p_imp, 2),
                 "export_p": round(p_exp, 2),
-                "flex_bonus_p": round(flex_bonus_p[idx], 1),
-                "flex_yield": bool(is_flex_yield),
-                "flex_label": flex_lbl,
                 "state": st_lbl,
                 "kw": active_kw,
                 "limit": limit_val,
@@ -1879,7 +1440,7 @@ def _solve_single_pairing_dp(
         power_series.append([epoch_ms, round((grid_exp - grid_imp) / slot_hrs, 2)])
         charge_sched.append([epoch_ms, chg_kw_act if chg_kw_act >= 0.5 else 0.0])
         export_sched.append([epoch_ms, round(-exp_kw_act, 1) if exp_kw_act >= 0.5 else 0.0])
-        if idx == slots_per_day - 1:
+        if idx == 47:
             soc_end_today_kwh = soc_curr
 
     adjusted = list(raw_costs_p)
@@ -1907,7 +1468,7 @@ def _solve_single_pairing_dp(
     cost_running: list[list[Any]] = []
     cum_today_gbp = 0.0
 
-    for i in range(slots_per_day):
+    for i in range(48):
         c_gbp = adjusted[i] / 100.0
         cum_today_gbp += c_gbp
         rows[i]["cost"] = round(c_gbp, 2)
@@ -1916,7 +1477,7 @@ def _solve_single_pairing_dp(
         cost_running.append([rows[i]["start_ms"], round(cum_today_gbp, 2)])
 
     cum_trow_gbp = 0.0
-    for i in range(slots_per_day, num_slots):
+    for i in range(48, 96):
         c_gbp = raw_costs_p[i] / 100.0
         cum_trow_gbp += c_gbp
         rows[i]["cost"] = round(c_gbp, 2)
@@ -1931,7 +1492,7 @@ def _solve_single_pairing_dp(
 
     end_of_day_soc_pct = round(max(0.0, min(100.0, (soc_end_today_kwh / cap_kwh) * 100.0)), 1)
     end_of_48h_soc_pct = round(max(0.0, min(100.0, (soc_curr / cap_kwh) * 100.0)), 1)
-    today_soc_vals = [float(pt[1]) for pt in soc_series[:slots_per_day]] + [end_of_day_soc_pct]
+    today_soc_vals = [float(pt[1]) for pt in soc_series[:48]] + [end_of_day_soc_pct]
     min_soc_today_pct = round(min(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
     max_soc_today_pct = round(max(today_soc_vals), 1) if today_soc_vals else end_of_day_soc_pct
 
@@ -1939,134 +1500,9 @@ def _solve_single_pairing_dp(
     carryover_note = ""
     if carryover_kwh >= 3.0 and (
         soc_end_today_kwh >= midnight_start_kwh + 2.5
-        or (sum(import_p[slots_per_day:num_slots]) / float(slots_per_day)) > (sum(import_p[:slots_per_day]) / float(slots_per_day)) + 1.5
+        or (sum(import_p[48:96]) / 48.0) > (sum(import_p[:48]) / 48.0) + 1.5
     ):
         carryover_note = f"Holding +{carryover_kwh:.1f} kWh for tomorrow"
-
-    # Closed-loop P10 (Cloudy + High Load) & P90 (Sunny Solar) scenario rollouts along the optimal DP policy
-    soc_p10_series: list[list[Any]] = []
-    soc_p90_series: list[list[Any]] = []
-    min_soc_p10_pct: float | None = None
-    end_of_day_soc_p10_pct: float | None = None
-    end_of_day_soc_p90_pct: float | None = None
-    p10_peak_import_kwh = 0.0
-
-    if (
-        is_active_pairing
-        and solar_horizon_p10 is not None
-        and len(solar_horizon_p10) >= num_slots
-        and load_horizon_p10 is not None
-        and len(load_horizon_p10) >= num_slots
-    ):
-        def _rollout_closed_loop(
-            sc_solar: list[float], sc_load: list[float], track_peak_imp: bool = False
-        ) -> tuple[list[list[Any]], float, float, float]:
-            series: list[list[Any]] = []
-            sc_soc = midnight_start_kwh
-            eod_soc_kwh = midnight_start_kwh
-            min_future_pct = 100.0
-            peak_imp_acc = 0.0
-
-            for idx_s in range(num_slots):
-                slot_dt_s = start_sim_dt + datetime.timedelta(minutes=sm * idx_s)
-                ep_ms = int(slot_dt_s.timestamp() * 1000)
-
-                if snap_live and actual_usable and idx_s < t_now and idx_s < slots_per_day and actual_slots[idx_s].get("has_data"):
-                    act_row = actual_slots[idx_s]
-                    start_p = float(act_row["start_soc"]) if act_row.get("start_soc") is not None else round((sc_soc / cap_kwh) * 100.0, 1)
-                    series.append([ep_ms, round(max(0.0, min(100.0, start_p)), 1)])
-                    if act_row.get("end_soc") is not None:
-                        sc_soc = (float(act_row["end_soc"]) / 100.0) * cap_kwh
-                    if idx_s == slots_per_day - 1:
-                        eod_soc_kwh = sc_soc
-                    continue
-
-                if snap_live and idx_s == t_now:
-                    sc_soc = live_start_kwh
-
-                start_pct_s = round(max(0.0, min(100.0, (sc_soc / cap_kwh) * 100.0)), 1)
-                series.append([ep_ms, start_pct_s])
-                if idx_s >= t_now:
-                    min_future_pct = min(min_future_pct, start_pct_s)
-
-                s_hrs = t_now_rem_hrs if (snap_live and idx_s == t_now) else base_slot_hrs
-                f_rem = s_hrs / base_slot_hrs
-                pv_s = float(sc_solar[idx_s]) * f_rem
-                ld_s = float(sc_load[idx_s]) * f_rem
-                is_fr = free_session_horizon[idx_s]
-                is_in = intel_mask[idx_s]
-                is_op_s = offpeak_mask[idx_s]
-                is_pl = eff_import_p[idx_s] <= 0.0
-                is_bl = balance_slots[idx_s]
-                g_imp = 0.0
-
-                if is_fr:
-                    sc_soc, g_imp, _, _ = simulate_free_slot_step(
-                        sc_soc,
-                        pv_s,
-                        ld_s,
-                        min(free_overlap_hrs_horizon[idx_s], s_hrs),
-                        free_cap_import_kwh_horizon[idx_s] * f_rem,
-                        slot_temp_c=eff_temp_horizon[idx_s],
-                    )
-                else:
-                    s_n = max(0.0, min(max_s_float, sc_soc * inv_step))
-                    sl = int(s_n)
-                    sh = min(num_states - 1, sl + 1)
-                    wt = s_n - sl
-                    pl_a = policy[idx_s][sl]
-                    ph_a = policy[idx_s][sh]
-                    if (pl_a < 0.0 and ph_a > 0.0) or (pl_a > 0.0 and ph_a < 0.0):
-                        act_s = pl_a if wt < 0.5 else ph_a
-                    else:
-                        act_s = (1.0 - wt) * pl_a + wt * ph_a
-
-                    g_cap = cap_kwh if (is_in or is_pl or is_bl) else max_grid_charge_kwh
-                    c_pct = (sc_soc / max(0.1, cap_kwh)) * 100.0
-                    s_max_chg = interpolate_grid_kw(charge_grid_6x7, c_pct, eff_temp_horizon[idx_s], max_charge_rate_kw)
-                    s_max_exp = interpolate_grid_kw(discharge_grid_6x7, c_pct, eff_temp_horizon[idx_s], max_export_rate_kw)
-
-                    if act_s <= -0.5 and sc_soc < g_cap - 0.02:
-                        e_chg = min(abs(act_s), s_max_chg)
-                        c_req = min(e_chg * s_hrs, max(0.0, (g_cap - sc_soc) / eta_ac_to_dc))
-                        sc_soc += c_req * eta_ac_to_dc
-                        g_imp += c_req
-                        if pv_s > ld_s:
-                            sc_soc += min((pv_s - ld_s) * eta_bat_1way, cap_kwh - sc_soc)
-                        else:
-                            g_imp += ld_s - pv_s
-                    else:
-                        if act_s >= 0.5:
-                            e_exp = min(act_s, s_max_exp)
-                            g_exp_d = min(e_exp * s_hrs, max(0.0, sc_soc - floor_kwh) * eta_dc_to_ac)
-                            sc_soc -= g_exp_d / eta_dc_to_ac
-                        net_s = pv_s - ld_s
-                        if net_s > 0.0:
-                            sc_soc += min(net_s * eta_bat_1way, cap_kwh - sc_soc)
-                        else:
-                            h_batt = min(-net_s, max(0.0, sc_soc - floor_kwh) * eta_dc_to_ac)
-                            sc_soc -= h_batt / eta_dc_to_ac
-                            g_imp += (-net_s) - h_batt
-
-                sc_soc = max(0.0, min(cap_kwh, sc_soc))
-                if idx_s >= t_now:
-                    end_p_s = round((sc_soc / cap_kwh) * 100.0, 1)
-                    min_future_pct = min(min_future_pct, end_p_s)
-                    if track_peak_imp and (not is_fr) and (not is_op_s) and (not is_in) and eff_import_p[idx_s] > (cheap_ref_imp_p + 2.0):
-                        peak_imp_acc += g_imp
-                if idx_s == slots_per_day - 1:
-                    eod_soc_kwh = sc_soc
-
-            eod_pct = round(max(0.0, min(100.0, (eod_soc_kwh / cap_kwh) * 100.0)), 1)
-            return series, round(min_future_pct, 1), eod_pct, round(peak_imp_acc, 2)
-
-        soc_p10_series, min_soc_p10_pct, end_of_day_soc_p10_pct, p10_peak_import_kwh = _rollout_closed_loop(
-            solar_horizon_p10, load_horizon_p10, track_peak_imp=True
-        )
-        p90_sol_arr = solar_horizon_p90 if has_p90_solar else solar_horizon
-        soc_p90_series, _, end_of_day_soc_p90_pct, _ = _rollout_closed_loop(
-            p90_sol_arr, load_horizon, track_peak_imp=False  # type: ignore[arg-type]
-        )
 
     return {
         "pairing_id": rates_spec["pairing_id"],
@@ -2108,21 +1544,6 @@ def _solve_single_pairing_dp(
         "plan_tomorrow": plan_tomorrow,
         "charge_sched": charge_sched,
         "export_sched": export_sched,
-        "clipped_solar_48h_kwh": round(clipped_solar_48h_kwh, 2),
-        "dc_coupled_solar_clipping": clip_solar_enabled,
-        "curtailed_solar_48h_kwh": round(curtailed_solar_48h_kwh, 2),
-        "curtailed_slots_48h": curtailed_slots_48h,
-        "neg_export_curtail_enabled": bool(neg_export_curtail_enabled),
-        "slot_minutes": sm,
-        "slots_per_day": slots_per_day,
-        "stochastic_active": use_stochastic,
-        "stochastic_weights": [round(w_p50, 2), round(w_p10, 2), round(w_p90, 2)] if use_stochastic else None,
-        "soc_p10": soc_p10_series,
-        "soc_p90": soc_p90_series,
-        "min_soc_p10_pct": min_soc_p10_pct,
-        "end_of_day_soc_p10_pct": end_of_day_soc_p10_pct,
-        "end_of_day_soc_p90_pct": end_of_day_soc_p90_pct,
-        "p10_peak_import_kwh": p10_peak_import_kwh,
     }
 
 
@@ -2155,55 +1576,14 @@ def _execute_multi_tariff_worker(
     actual_spend_today_gbp: float,
     actual_rebate_today_gbp: float,
     actual_slots: list[dict[str, Any]],
-    charge_grid_6x7: list[list[float]] | None = None,
-    discharge_grid_6x7: list[list[float]] | None = None,
-    batt_temp_horizon: list[float] | None = None,
-    outdoor_temp_horizon: list[float] | None = None,
-    thermal_model: dict[str, Any] | None = None,
-    batt_temp_measured: bool = False,
-    inverter_eff: float | None = None,
-    battery_dc_rte: float | None = None,
-    flex_export_bonus_p_horizon: list[float] | None = None,
-    flex_power_up_mask: list[bool] | None = None,
-    flex_power_down_mask: list[bool] | None = None,
-    flex_vpp_yield_mask: list[bool] | None = None,
-    flex_event_labels: list[str] | None = None,
-    high_soc_dwell_penalty_p: float = 0.0,
-    offpeak_charge_mode: str | None = None,
-    dc_coupled_solar_clipping: bool = False,
-    ac_export_cap_kw: float | None = None,
-    neg_export_curtail_enabled: bool = False,
-    neg_export_curtail_threshold_p: float = 0.0,
-    slot_minutes: int = 30,
-    capacity_ceiling_kw: float = 0.0,
-    capacity_rate_minor_per_kw: float = 0.0,
-    capacity_night_weight: float = 1.0,
-    capacity_top_n: int = 1,
-    solar_horizon_p10: list[float] | None = None,
-    solar_horizon_p90: list[float] | None = None,
-    load_horizon_p10: list[float] | None = None,
-    stochastic_weights: tuple[float, float, float] | None = None,
 ) -> dict[str, Any]:
     """Run unified 48h DP across all configured tariff pairings in an executor thread."""
     start_sim_dt = datetime.datetime.fromtimestamp(start_sim_dt_ts)
-    sm = 15 if int(slot_minutes) == 15 else 30
-    num_slots = (1440 // sm) * 2
-    slot_hrs_base = sm / 60.0
     comparisons: dict[str, dict[str, Any]] = {}
-    self_heating_pass_used = False
-    active_temp_horizon = list(batt_temp_horizon) if batt_temp_horizon else [20.0] * num_slots
-    tm = thermal_model if isinstance(thermal_model, dict) else {}
-    can_self_heat = (
-        batt_temp_measured
-        and outdoor_temp_horizon is not None
-        and int(tm.get("heat_samples_count", 0)) >= 3
-        and float(tm.get("k_heat") or 0.0) > 0.0
-        and min(active_temp_horizon) < 18.0
-    )
 
     for spec in pairing_rate_specs:
         pid = str(spec["pairing_id"])
-        res = _solve_single_pairing_dp(
+        comparisons[pid] = _solve_single_pairing_dp(
             spec,
             start_sim_dt=start_sim_dt,
             midnight_start_kwh=midnight_start_kwh,
@@ -2232,121 +1612,7 @@ def _execute_multi_tariff_worker(
             actual_spend_today_gbp=actual_spend_today_gbp,
             actual_rebate_today_gbp=actual_rebate_today_gbp,
             actual_slots=actual_slots,
-            charge_grid_6x7=charge_grid_6x7,
-            discharge_grid_6x7=discharge_grid_6x7,
-            batt_temp_horizon=active_temp_horizon,
-            inverter_eff=inverter_eff,
-            battery_dc_rte=battery_dc_rte,
-            flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
-            flex_power_up_mask=flex_power_up_mask,
-            flex_power_down_mask=flex_power_down_mask,
-            flex_vpp_yield_mask=flex_vpp_yield_mask,
-            flex_event_labels=flex_event_labels,
-            high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
-            offpeak_charge_mode=offpeak_charge_mode,
-            dc_coupled_solar_clipping=dc_coupled_solar_clipping,
-            ac_export_cap_kw=ac_export_cap_kw,
-            neg_export_curtail_enabled=neg_export_curtail_enabled,
-            neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
-            slot_minutes=sm,
-            capacity_ceiling_kw=capacity_ceiling_kw,
-            capacity_rate_minor_per_kw=capacity_rate_minor_per_kw,
-            capacity_night_weight=capacity_night_weight,
-            capacity_top_n=capacity_top_n,
-            solar_horizon_p10=solar_horizon_p10 if pid == active_pairing_id else None,
-            solar_horizon_p90=solar_horizon_p90 if pid == active_pairing_id else None,
-            load_horizon_p10=load_horizon_p10 if pid == active_pairing_id else None,
-            stochastic_weights=stochastic_weights if pid == active_pairing_id else None,
         )
-
-        # Conditional Pass 2: roll pack self-heating forward along Pass 1 schedule when cold
-        if can_self_heat and charge_grid_6x7 is not None:
-            pwr_96 = [
-                max(
-                    abs(float(res["charge_sched"][i][1])) if i < len(res["charge_sched"]) else 0.0,
-                    abs(float(res["export_sched"][i][1])) if i < len(res["export_sched"]) else 0.0,
-                )
-                for i in range(num_slots)
-            ]
-            warmed_horizon = project_battery_temp_horizon(
-                active_temp_horizon[0],
-                outdoor_temp_horizon,
-                tm,
-                power_kw_horizon=pwr_96,
-                slot_hours=slot_hrs_base,
-                num_slots=num_slots,
-                is_measured=True,
-            )
-            rate_shifted = False
-            for i in range(num_slots):
-                if pwr_96[i] < 0.5:
-                    continue
-                r0 = interpolate_grid_kw(charge_grid_6x7, 65.0, active_temp_horizon[i], max_charge_rate_kw)
-                r1 = interpolate_grid_kw(charge_grid_6x7, 65.0, warmed_horizon[i], max_charge_rate_kw)
-                if abs(r1 - r0) >= max(0.15, r0 * 0.05):
-                    rate_shifted = True
-                    break
-            if rate_shifted:
-                res = _solve_single_pairing_dp(
-                    spec,
-                    start_sim_dt=start_sim_dt,
-                    midnight_start_kwh=midnight_start_kwh,
-                    live_start_kwh=live_start_kwh,
-                    battery_capacity_kwh=battery_capacity_kwh,
-                    floor_kwh=floor_kwh,
-                    max_grid_charge_kwh=max_grid_charge_kwh,
-                    max_charge_rate_kw=max_charge_rate_kw,
-                    max_export_rate_kw=max_export_rate_kw,
-                    efficiency_loss=efficiency_loss,
-                    arbitrage_margin_pct=arbitrage_margin_pct,
-                    wear_cost_p=wear_cost_p,
-                    gentle_offpeak_enabled=gentle_offpeak_enabled,
-                    offpeak_hold_hours=offpeak_hold_hours,
-                    peak_arbitrage_enabled=peak_arbitrage_enabled,
-                    weekly_balance_needed=weekly_balance_needed,
-                    load_horizon=load_horizon,
-                    solar_horizon=solar_horizon,
-                    free_session_horizon=free_session_horizon,
-                    free_overlap_hrs_horizon=free_overlap_hrs_horizon,
-                    free_cap_import_kwh_horizon=free_cap_import_kwh_horizon,
-                    intelligent_slot_horizon=intelligent_slot_horizon,
-                    t_now=t_now,
-                    t_now_rem_hrs=t_now_rem_hrs,
-                    is_active_pairing=(pid == active_pairing_id),
-                    actual_spend_today_gbp=actual_spend_today_gbp,
-                    actual_rebate_today_gbp=actual_rebate_today_gbp,
-                    actual_slots=actual_slots,
-                    charge_grid_6x7=charge_grid_6x7,
-                    discharge_grid_6x7=discharge_grid_6x7,
-                    batt_temp_horizon=warmed_horizon,
-                    inverter_eff=inverter_eff,
-                    battery_dc_rte=battery_dc_rte,
-                    flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
-                    flex_power_up_mask=flex_power_up_mask,
-                    flex_power_down_mask=flex_power_down_mask,
-                    flex_vpp_yield_mask=flex_vpp_yield_mask,
-                    flex_event_labels=flex_event_labels,
-                    high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
-                    offpeak_charge_mode=offpeak_charge_mode,
-                    dc_coupled_solar_clipping=dc_coupled_solar_clipping,
-                    ac_export_cap_kw=ac_export_cap_kw,
-                    neg_export_curtail_enabled=neg_export_curtail_enabled,
-                    neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
-                    slot_minutes=sm,
-                    capacity_ceiling_kw=capacity_ceiling_kw,
-                    capacity_rate_minor_per_kw=capacity_rate_minor_per_kw,
-                    capacity_night_weight=capacity_night_weight,
-                    capacity_top_n=capacity_top_n,
-                    solar_horizon_p10=solar_horizon_p10 if pid == active_pairing_id else None,
-                    solar_horizon_p90=solar_horizon_p90 if pid == active_pairing_id else None,
-                    load_horizon_p10=load_horizon_p10 if pid == active_pairing_id else None,
-                    stochastic_weights=stochastic_weights if pid == active_pairing_id else None,
-                )
-                if pid == active_pairing_id:
-                    self_heating_pass_used = True
-                    active_temp_horizon = warmed_horizon
-
-        comparisons[pid] = res
 
     best_today_id = min(
         comparisons.keys(), key=lambda k: comparisons[k]["today_net_gbp"]
@@ -2390,9 +1656,6 @@ def _execute_multi_tariff_worker(
         "best_today_pairing_id": best_today_id,
         "best_48h_pairing_id": best_48h_id,
         "active_res": active_res,
-        "self_heating_pass_used": self_heating_pass_used,
-        "batt_temp_min_48h": round(min(active_temp_horizon), 1),
-        "batt_temp_max_48h": round(max(active_temp_horizon), 1),
     }
 
 
@@ -2420,44 +1683,17 @@ async def async_run_simulation(
     region = str(cfg.get("tariff_region") or "C")
     enable_agile_forecast = bool(cfg.get("enable_agile_forecast", False))
 
-    from ..adapters.tariffs.eu_spot_adapter import detect_active_slot_minutes
-
-    active_slot_min = detect_active_slot_minutes(coordinator, base_date=start_sim_dt.date())
-    slots_per_day = 1440 // active_slot_min
-    num_slots = slots_per_day * 2
-    base_slot_hrs = active_slot_min / 60.0
-    slots_per_hr = 60 // active_slot_min
-
-    is_offgrid_mode = bool(getattr(coordinator, "is_offgrid_mode", False))
     resolved_map: dict[str, ResolvedTariffRates] = {}
-    if is_offgrid_mode:
-        from .offgrid_generator import (
-            build_offgrid_rate_spec,
-            compute_auto_bulk_cutoff_soc,
-            get_generator_rated_kw,
-        )
-
-        og_rates = build_offgrid_rate_spec(
+    for pid in pairing_ids:
+        resolved_map[pid] = resolve_pairing_rates(
             coordinator,
+            pid,
             start_sim_dt,
-            num_slots=num_slots,
-            slot_minutes=active_slot_min,
+            region=region,
+            enable_agile_forecast=enable_agile_forecast,
+            is_active_pairing=(pid == active_pairing_id),
+            num_slots=96,
         )
-        active_pairing_id = og_rates.pairing_id
-        pairing_ids = [og_rates.pairing_id]
-        resolved_map[active_pairing_id] = og_rates
-    else:
-        for pid in pairing_ids:
-            resolved_map[pid] = resolve_pairing_rates(
-                coordinator,
-                pid,
-                start_sim_dt,
-                region=region,
-                enable_agile_forecast=enable_agile_forecast,
-                is_active_pairing=(pid == active_pairing_id),
-                num_slots=num_slots,
-                slot_minutes=active_slot_min,
-            )
 
     if test_override_active:
         preset_map = dict(SPIKE_REPLAY_EXPORT_PRESET) if test_spike_preset else {}
@@ -2467,8 +1703,8 @@ async def async_run_simulation(
         for pid, r_obj in resolved_map.items():
             if pid != active_pairing_id and not r_obj.export_is_dynamic:
                 continue
-            for idx in range(slots_per_day):
-                slot_time = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
+            for idx in range(48):
+                slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
                 if isinstance(override_export_rates, list) and idx < len(override_export_rates):
                     r_obj.export_p[idx] = float(override_export_rates[idx])
                 else:
@@ -2478,8 +1714,8 @@ async def async_run_simulation(
                     elif test_spike_preset:
                         r_obj.export_p[idx] = 20.0
                 r_obj.confirmed_export_mask[idx] = True
-            for idx in range(slots_per_day, num_slots):
-                r_obj.export_p[idx] = r_obj.export_p[idx - slots_per_day]
+            for idx in range(48, 96):
+                r_obj.export_p[idx] = r_obj.export_p[idx - 48]
                 r_obj.confirmed_export_mask[idx] = True
 
     active_rates = resolved_map[active_pairing_id]
@@ -2487,108 +1723,33 @@ async def async_run_simulation(
     wear_cost_raw = float(controls.get("battery_wear_cost", DEFAULT_BATTERY_WEAR_COST_GBP))
     wear_cost_p = wear_cost_raw * 100.0 if wear_cost_raw < 1.0 else wear_cost_raw
 
-    battery_cap_kwh, inverter_eff, battery_dc_rte = get_effective_split_efficiencies(
-        coordinator
-    )
-    efficiency = round((inverter_eff * inverter_eff) * battery_dc_rte, 4)
+    battery_cap_kwh, efficiency = get_effective_battery_params(coordinator)
     max_charge_kw = float(controls.get("max_charge_rate", 20.0))
-    physical_export_cap_kw = max(
-        0.0, float(controls.get("max_export_rate", DEFAULT_MAX_EXPORT_RATE_KW))
-    )
-    max_export_kw = physical_export_cap_kw
-    dc_coupled_solar_clipping = (
-        str(coordinator.config.get(CONF_PV_COUPLING, DEFAULT_PV_COUPLING)).strip().lower()
-        == PV_COUPLING_DC
-    )
-    neg_export_curtail_enabled = bool(
-        coordinator.config.get(
-            CONF_ENABLE_NEG_EXPORT_CURTAILMENT,
-            DEFAULT_ENABLE_NEG_EXPORT_CURTAILMENT,
-        )
-    )
-    neg_export_curtail_threshold_p = float(
-        coordinator.config.get(
-            CONF_NEG_EXPORT_CURTAIL_THRESHOLD_P,
-            DEFAULT_NEG_EXPORT_CURTAIL_THRESHOLD_P,
-        )
-    )
-    batt_temp_c, batt_temp_measured = get_battery_temp_c(coordinator)
-    charge_grid_6x7, discharge_grid_6x7, _, _, _, _ = build_effective_rate_grid(
-        coordinator
-    )
-    outdoor_temp_horizon = await _async_build_outdoor_temp_horizon(
-        coordinator, start_sim_dt, slot_minutes=active_slot_min
-    )
-    bl_state = coordinator.storage.data.get("battery_learning", {})
-    thermal_model = (
-        dict(bl_state.get("thermal_model") or {})
-        if isinstance(bl_state, dict)
-        else {}
-    )
-    batt_temp_horizon = project_battery_temp_horizon(
-        batt_temp_c,
-        outdoor_temp_horizon,
-        thermal_model,
-        slot_hours=base_slot_hrs,
-        num_slots=num_slots,
-        is_measured=batt_temp_measured,
-    )
     arbitrage_margin_pct = float(controls.get("arbitrage_margin", 10.0))
-    high_soc_dwell_penalty_p = max(
-        0.0,
-        float(
-            controls.get(
-                "high_soc_dwell_penalty", DEFAULT_HIGH_SOC_DWELL_PENALTY_P
-            )
-        ),
-    )
-    offpeak_charge_mode = resolve_offpeak_charge_mode(controls)
-    gentle_offpeak_enabled = offpeak_charge_mode == "gentle"
+    gentle_offpeak_enabled = bool(controls.get("gentle_offpeak_charging", True))
     peak_arbitrage_enabled = bool(controls.get("peak_arbitrage_topup", False))
     free_cap_kwh = float(controls.get("free_energy_cap", 0.0))
     solar_estimate_mode = str(
         controls.get("solar_forecast_estimate", DEFAULT_SOLAR_FORECAST_ESTIMATE)
     )
 
-    from .plan_overrides import get_active_plan_override
-
-    from .dispatcher import _resolve_effective_hw_min_soc
-
-    plan_ov = get_active_plan_override(coordinator, now=now)
-    _, floor_pct = _resolve_effective_hw_min_soc(
-        coordinator, float(controls.get("min_target_soc", 20.0))
-    )
-    if plan_ov and plan_ov.get("min_soc_floor_pct") is not None:
-        floor_pct = max(floor_pct, float(plan_ov["min_soc_floor_pct"]))
+    floor_pct = float(controls.get("min_target_soc", 20.0))
     floor_kwh = (floor_pct / 100.0) * battery_cap_kwh
 
-    raw_max_grid_soc = float(controls.get("max_grid_charge_soc", 95.0))
-    if plan_ov and plan_ov.get("target_soc_pct") is not None:
-        raw_max_grid_soc = max(raw_max_grid_soc, float(plan_ov["target_soc_pct"]))
     max_grid_soc = max(
-        min(100.0, floor_pct + 5.0),
-        min(100.0, raw_max_grid_soc),
+        floor_pct + 5.0,
+        min(100.0, float(controls.get("max_grid_charge_soc", 95.0))),
     )
-    charge_only_mode = bool(getattr(coordinator, "is_charge_only_mode", False))
-    if is_offgrid_mode:
-        max_export_kw = 0.0
-        _og_bulk = compute_auto_bulk_cutoff_soc(coordinator, now=now)
-        max_grid_soc = max(min(100.0, floor_pct + 5.0), min(max_grid_soc, float(_og_bulk["bulk_cutoff_soc"])))
-        max_charge_kw = min(max_charge_kw, get_generator_rated_kw(coordinator))
-    elif charge_only_mode or (plan_ov and plan_ov.get("block_export")):
-        max_export_kw = 0.0
     max_grid_charge_kwh = (max_grid_soc / 100.0) * battery_cap_kwh
 
     weekly_balance_enabled = bool(controls.get("weekly_balance_enabled", True))
     solar_balanced_recently = _is_solar_balanced_recently(coordinator, now)
     weekly_balance_needed = weekly_balance_enabled and (not solar_balanced_recently)
 
-    live_soc_raw = coordinator.get_float_or_none(CONF_BATTERY_SOC)
-    soc_cold_start_fallback = live_soc_raw is None
-    live_start_pct = float(live_soc_raw) if live_soc_raw is not None else 50.0
+    live_start_pct = coordinator.get_float(CONF_BATTERY_SOC, 50.0)
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
 
-    clock_slot = min(num_slots - 1, max(0, int((now.hour * 60 + now.minute) // active_slot_min)))
+    clock_slot = min(95, max(0, int((now.hour * 60 + now.minute) / 30)))
     midnight_start_pct = await _async_resolve_midnight_soc_pct(
         coordinator,
         start_sim_dt,
@@ -2608,103 +1769,37 @@ async def async_run_simulation(
     actual_spend_gbp = coordinator.get_float(CONF_ACTUAL_SPEND_TODAY, native_spend)
     actual_rebate_gbp = coordinator.get_float(CONF_ACTUAL_REBATE_TODAY, native_rebate)
 
-    flex_events = get_effective_flexibility_events(coordinator, now=now)
-    flex_payload = get_flexibility_payload(coordinator, now=now)
-    coordinator.data["flexibility"] = flex_payload
     free_sessions = extract_free_energy_sessions(coordinator)
-    free_session_horizon = [False] * num_slots
-    free_overlap_hrs_horizon = [0.0] * num_slots
-    free_cap_import_kwh_horizon = [0.0] * num_slots
-    flex_export_bonus_p_horizon = [0.0] * num_slots
-    flex_power_up_mask = [False] * num_slots
-    flex_power_down_mask = [False] * num_slots
-    flex_vpp_yield_mask = [False] * num_slots
-    flex_event_labels = [""] * num_slots
+    free_session_horizon = [False] * 96
+    free_overlap_hrs_horizon = [0.0] * 96
+    free_cap_import_kwh_horizon = [0.0] * 96
 
-    for idx in range(num_slots):
-        slot_start = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
-        slot_end = slot_start + datetime.timedelta(minutes=active_slot_min)
-        covered_by_flex_up = False
-
-        for ev in flex_events:
-            ov_start = max(slot_start, ev.start)
-            ov_end = min(slot_end, ev.end)
-            if ov_end <= ov_start:
-                continue
-            ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
-            if not flex_event_labels[idx]:
-                flex_event_labels[idx] = ev.label
-            if ev.provider == "axle" and ev.dispatch_mode == "events_only":
-                flex_vpp_yield_mask[idx] = True
-            if ev.direction == "power_up":
-                covered_by_flex_up = True
-                flex_power_up_mask[idx] = True
+    for idx in range(96):
+        slot_start = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+        slot_end = slot_start + datetime.timedelta(minutes=30)
+        for s_start, s_end in free_sessions:
+            ov_start = max(slot_start, s_start)
+            ov_end = min(slot_end, s_end)
+            if ov_end > ov_start:
+                ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
                 free_session_horizon[idx] = True
                 free_overlap_hrs_horizon[idx] = min(
-                    base_slot_hrs, max(free_overlap_hrs_horizon[idx], ov_hrs)
+                    0.5, free_overlap_hrs_horizon[idx] + ov_hrs
                 )
-                eff_ev_cap = resolve_session_import_cap_kwh(ev, free_cap_kwh)
-                if eff_ev_cap > 0.0:
-                    sess_hrs = max(0.0833, (ev.end - ev.start).total_seconds() / 3600.0)
+                if free_cap_kwh > 0.0:
+                    sess_hrs = max(0.0833, (s_end - s_start).total_seconds() / 3600.0)
                     capped_kw = min(
-                        30.0, (eff_ev_cap * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
+                        30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
                     )
-                    free_cap_import_kwh_horizon[idx] = capped_kw * ov_hrs
-                else:
-                    # Explicitly uncapped (e.g. Octopus Power Up or Axle Import)
-                    free_cap_import_kwh_horizon[idx] = 0.0
-            elif ev.direction == "power_down":
-                flex_power_down_mask[idx] = True
-                eff_bonus = (
-                    float(ev.effective_reward_p_per_kwh)
-                    if (
-                        ev.provider == "octopus"
-                        and ev.baseline_days_sampled >= 3
-                        and ev.effective_reward_p_per_kwh is not None
-                    )
-                    else float(ev.reward_p_per_kwh)
-                )
-                flex_export_bonus_p_horizon[idx] = max(
-                    flex_export_bonus_p_horizon[idx], eff_bonus
-                )
-
-        if not covered_by_flex_up:
-            for s_start, s_end in free_sessions:
-                ov_start = max(slot_start, s_start)
-                ov_end = min(slot_end, s_end)
-                if ov_end > ov_start:
-                    ov_hrs = (ov_end - ov_start).total_seconds() / 3600.0
-                    free_session_horizon[idx] = True
-                    free_overlap_hrs_horizon[idx] = min(
-                        base_slot_hrs, free_overlap_hrs_horizon[idx] + ov_hrs
-                    )
-                    if free_cap_kwh > 0.0:
-                        sess_hrs = max(0.0833, (s_end - s_start).total_seconds() / 3600.0)
-                        capped_kw = min(
-                            30.0, (free_cap_kwh * FREE_ENERGY_SAFETY_MARGIN) / sess_hrs
-                        )
-                        free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
+                    free_cap_import_kwh_horizon[idx] += capped_kw * ov_hrs
 
     intelligent_slot_horizon = (
-        [False] * num_slots
+        [False] * 96
         if test_override_active
-        else _extract_intelligent_dispatch_horizon(
-            coordinator, start_sim_dt, clock_slot, slot_minutes=active_slot_min
-        )
+        else _extract_intelligent_dispatch_horizon(coordinator, start_sim_dt, clock_slot)
     )
 
-    outdoor_hourly_48 = (
-        [outdoor_temp_horizon[min(num_slots - 1, h * slots_per_hr)] for h in range(48)]
-        if outdoor_temp_horizon and len(outdoor_temp_horizon) >= num_slots
-        else None
-    )
-    house_load_hourly_48, load_model_meta = build_load_forecast_horizon(
-        coordinator,
-        start_sim_dt,
-        hours=48,
-        outdoor_temp_horizon_hourly=outdoor_hourly_48,
-        now=now,
-    )
+    house_load_hourly = coordinator.storage.data.get("hourly_load_profile", [1.0] * 24)
     enable_hp_quarantine = coordinator.heat_pump_enabled and bool(
         controls.get("hp_quarantine", True)
     )
@@ -2718,74 +1813,40 @@ async def async_run_simulation(
                     row.get("elec_demand_kwh", 0.0)
                 )
 
-    risk_mode, risk_weights = resolve_risk_scenario_weights(solar_estimate_mode)
-    p10_load_scale = float(load_model_meta.get("p10_load_scale", 1.10) or 1.10)
-    p10_load_buffer_pct = float(load_model_meta.get("p10_load_buffer_pct", 10.0) or 10.0)
-    p10_load_source = str(load_model_meta.get("p10_load_source") or "default")
-    p10_load_days_sampled = int(load_model_meta.get("p10_load_days_sampled", 0) or 0)
-
-    def _extract_48h_pv(mode_override: str | None) -> list[float]:
-        d0 = extract_solcast_hourly(
-            coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True, estimate_mode=mode_override
-        )
-        d1 = extract_solcast_hourly(
-            coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True, estimate_mode=mode_override
-        )
-        if sum(d1) == 0.0:
-            d1 = list(d0)
-        return d0 + d1
-
-    if risk_weights is not None:
-        solcast_hourly = _extract_48h_pv("P50 (Expected)")
-    else:
-        solcast_hourly = _extract_48h_pv(solar_estimate_mode)
-
-    solcast_hourly_p10 = _extract_48h_pv("P10 (Conservative)")
-    solcast_hourly_p90 = _extract_48h_pv("P90 (Optimistic)")
-
-    has_native_solar_bands = any(
-        abs(solcast_hourly[h] - solcast_hourly_p10[h]) > 0.03
-        or abs(solcast_hourly_p90[h] - solcast_hourly[h]) > 0.03
-        for h in range(48)
+    pv_today = extract_solcast_hourly(coordinator, CONF_SOLCAST_TODAY, apply_local_damping=True)
+    pv_tomorrow = extract_solcast_hourly(
+        coordinator, CONF_SOLCAST_TOMORROW, apply_local_damping=True
     )
-    solar_bands_synthesized = False
-    if not has_native_solar_bands and sum(solcast_hourly) > 0.2:
-        solcast_hourly_p10 = [round(v * 0.85, 4) for v in solcast_hourly]
-        solcast_hourly_p90 = [round(v * 1.15, 4) for v in solcast_hourly]
-        solar_bands_synthesized = True
+    if sum(pv_tomorrow) == 0.0:
+        pv_tomorrow = list(pv_today)
+    solcast_hourly = pv_today + pv_tomorrow
 
-    load_horizon = [0.0] * num_slots
-    load_horizon_p10 = [0.0] * num_slots
-    solar_horizon = [0.0] * num_slots
-    solar_horizon_p10 = [0.0] * num_slots
-    solar_horizon_p90 = [0.0] * num_slots
-    for idx in range(num_slots):
-        slot_time = start_sim_dt + datetime.timedelta(minutes=active_slot_min * idx)
-        hr_idx = min(47, idx // slots_per_hr)
-        base_slot = float(house_load_hourly_48[hr_idx]) / float(slots_per_hr)
+    load_horizon = [0.0] * 96
+    solar_horizon = [0.0] * 96
+    for idx in range(96):
+        slot_time = start_sim_dt + datetime.timedelta(minutes=30 * idx)
+        hr = slot_time.hour
+        hr_idx = min(47, idx // 2)
+        base_slot = float(house_load_hourly[hr]) / 2.0
         hp_slot = (
-            (hp_hourly_map.get(slot_time.strftime("%Y-%m-%d %H"), 0.0) / float(slots_per_hr))
+            (hp_hourly_map.get(slot_time.strftime("%Y-%m-%d %H"), 0.0) / 2.0)
             if enable_hp_quarantine
             else 0.0
         )
         load_horizon[idx] = base_slot + hp_slot
-        load_horizon_p10[idx] = (base_slot * p10_load_scale) + hp_slot
-        solar_horizon[idx] = solcast_hourly[hr_idx] / float(slots_per_hr)
-        solar_horizon_p10[idx] = min(solar_horizon[idx], solcast_hourly_p10[hr_idx] / float(slots_per_hr))
-        solar_horizon_p90[idx] = max(solar_horizon[idx], solcast_hourly_p90[hr_idx] / float(slots_per_hr))
+        solar_horizon[idx] = solcast_hourly[hr_idx] / 2.0
 
     t_now = 0 if test_override_active else clock_slot
-    slot_sec = float(active_slot_min * 60)
-    elapsed_in_slot_sec = ((now.minute % active_slot_min) * 60) + now.second
+    elapsed_in_slot_sec = ((now.minute % 30) * 60) + now.second
     t_now_rem_hrs = (
-        base_slot_hrs
+        0.5
         if t_now == 0
-        else max(0.05, min(base_slot_hrs, (slot_sec - elapsed_in_slot_sec) / 3600.0))
+        else max(0.05, min(0.5, (1800.0 - elapsed_in_slot_sec) / 3600.0))
     )
 
     actual_slots = (
-        empty_slot_actuals(slots_per_day)
-        if (test_override_active or active_slot_min == 15)
+        empty_slot_actuals()
+        if test_override_active
         else await _async_resolve_today_slot_actuals(
             coordinator,
             start_sim_dt,
@@ -2815,18 +1876,9 @@ async def async_run_simulation(
             "export_is_dynamic": r.export_is_dynamic,
             "supports_smart_slots": r.supports_smart_slots,
             "forecast_slots_count": r.forecast_slots_count,
-            "slot_minutes": r.slot_minutes,
         }
         for r in resolved_map.values()
     ]
-
-    from .capacity_tariff import get_capacity_tariff_snapshot
-
-    cap_snap = get_capacity_tariff_snapshot(coordinator)
-    cap_dp_ceiling_kw = float(cap_snap["active_ceiling_kw"]) if cap_snap.get("enabled") else 0.0
-    cap_dp_rate_minor = float(cap_snap.get("rate_minor_per_kw_month") or 0.0) if cap_snap.get("enabled") else 0.0
-    cap_dp_night_weight = float(cap_snap.get("night_weight") or 1.0)
-    cap_dp_top_n = int(cap_snap.get("top_n") or 1)
 
     sim = await coordinator.hass.async_add_executor_job(
         _execute_multi_tariff_worker,
@@ -2839,7 +1891,7 @@ async def async_run_simulation(
         floor_kwh,
         max_grid_charge_kwh,
         max_charge_kw,
-        max_export_kw,
+        DEFAULT_MAX_EXPORT_RATE_KW,
         efficiency,
         arbitrage_margin_pct,
         wear_cost_p,
@@ -2858,194 +1910,10 @@ async def async_run_simulation(
         actual_spend_gbp,
         actual_rebate_gbp,
         actual_slots,
-        charge_grid_6x7,
-        discharge_grid_6x7,
-        batt_temp_horizon,
-        outdoor_temp_horizon,
-        thermal_model,
-        batt_temp_measured,
-        inverter_eff,
-        battery_dc_rte,
-        flex_export_bonus_p_horizon,
-        flex_power_up_mask,
-        flex_power_down_mask,
-        flex_vpp_yield_mask,
-        flex_event_labels,
-        high_soc_dwell_penalty_p,
-        offpeak_charge_mode,
-        dc_coupled_solar_clipping,
-        physical_export_cap_kw,
-        neg_export_curtail_enabled,
-        neg_export_curtail_threshold_p,
-        active_slot_min,
-        cap_dp_ceiling_kw,
-        cap_dp_rate_minor,
-        cap_dp_night_weight,
-        cap_dp_top_n,
-        solar_horizon_p10,
-        solar_horizon_p90,
-        load_horizon_p10,
-        risk_weights,
     )
 
     comparisons: dict[str, dict[str, Any]] = sim["comparisons"]
     active_res: dict[str, Any] = sim["active_res"]
-
-    # Layer Joint 48h EV Charge Planner on top of Pass 1 House Battery DP (House DP First!)
-    ev_plan_payload: dict[str, Any] | None = None
-    if getattr(coordinator, "ev_enabled", False) and not test_override_active:
-        from .ev_planner import plan_ev_48h
-
-        ev_attrs_live = coordinator.data.get("ev_status_attrs")
-        ev_connected_now = bool(isinstance(ev_attrs_live, dict) and ev_attrs_live.get("charger_connected"))
-        det_vid = ev_attrs_live.get("detected_vehicle_id") if isinstance(ev_attrs_live, dict) else None
-        is_guest_now = det_vid == "guest"
-        det_veh_dict = None
-        if ev_connected_now and det_vid and not is_guest_now and isinstance(ev_attrs_live, dict):
-            for v in ev_attrs_live.get("vehicles") or []:
-                if isinstance(v, dict) and str(v.get("id")) == str(det_vid):
-                    det_veh_dict = v
-                    break
-        caps_live = ev_attrs_live.get("charger_capabilities") if isinstance(ev_attrs_live, dict) else {}
-        ch_min_a = int((caps_live or {}).get("min_amps") or 6)
-        ch_max_a = int((caps_live or {}).get("max_amps") or 32)
-        sess_kwh_live = float(ev_attrs_live.get("session_kwh") or 0.0) if isinstance(ev_attrs_live, dict) else 0.0
-        pass1_combined_rows = list(active_res.get("plan") or []) + list(active_res.get("plan_tomorrow") or [])
-        active_spec = next(
-            (s for s in pairing_rate_specs if s["pairing_id"] == active_pairing_id),
-            pairing_rate_specs[0],
-        )
-        ev_plan_payload = plan_ev_48h(
-            coordinator,
-            now=now,
-            start_sim_dt=start_sim_dt,
-            slot_minutes=active_slot_min,
-            t_now=t_now,
-            import_p=active_spec["import_p"],
-            export_p=active_spec["export_p"],
-            offpeak_mask=active_spec["offpeak_mask"],
-            free_session_horizon=free_session_horizon,
-            intelligent_slot_horizon=intelligent_slot_horizon,
-            solar_horizon=solar_horizon,
-            load_horizon=load_horizon,
-            outdoor_temp_horizon=outdoor_temp_horizon,
-            pass1_rows=pass1_combined_rows,
-            charger_connected=ev_connected_now,
-            detected_veh=det_veh_dict,
-            is_guest=is_guest_now,
-            session_kwh=sess_kwh_live,
-            charger_min_amps=ch_min_a,
-            charger_max_amps=ch_max_a,
-        )
-        coordinator.data["ev_plan"] = ev_plan_payload
-        coordinator.data["ev_planned_slot_active"] = bool(ev_plan_payload.get("active_now", False))
-
-        slot_ev_solar_kw = ev_plan_payload.get("slot_ev_solar_kw") or []
-        slot_ev_ac_out_peak_kw = ev_plan_payload.get("slot_ev_ac_out_peak_kw") or []
-        needs_pass2 = bool(
-            ev_plan_payload.get("active")
-            and (
-                any(x >= 0.1 for x in slot_ev_solar_kw)
-                or any(x >= 0.1 for x in slot_ev_ac_out_peak_kw)
-            )
-        )
-        if needs_pass2:
-            p2_solar = [
-                max(0.0, solar_horizon[i] - (slot_ev_solar_kw[i] * base_slot_hrs))
-                if i < len(slot_ev_solar_kw)
-                else solar_horizon[i]
-                for i in range(num_slots)
-            ]
-            p2_load = [
-                load_horizon[i] + (slot_ev_ac_out_peak_kw[i] * base_slot_hrs)
-                if i < len(slot_ev_ac_out_peak_kw)
-                else load_horizon[i]
-                for i in range(num_slots)
-            ]
-            active_res = await coordinator.hass.async_add_executor_job(
-                lambda: _solve_single_pairing_dp(
-                    active_spec,
-                    start_sim_dt=start_sim_dt,
-                    midnight_start_kwh=midnight_start_kwh,
-                    live_start_kwh=live_start_kwh,
-                    battery_capacity_kwh=battery_cap_kwh,
-                    floor_kwh=floor_kwh,
-                    max_grid_charge_kwh=max_grid_charge_kwh,
-                    max_charge_rate_kw=max_charge_kw,
-                    max_export_rate_kw=max_export_kw,
-                    efficiency_loss=efficiency,
-                    arbitrage_margin_pct=arbitrage_margin_pct,
-                    wear_cost_p=wear_cost_p,
-                    gentle_offpeak_enabled=gentle_offpeak_enabled,
-                    offpeak_hold_hours=DEFAULT_OFFPEAK_HOLD_HOURS,
-                    peak_arbitrage_enabled=peak_arbitrage_enabled,
-                    weekly_balance_needed=weekly_balance_needed,
-                    load_horizon=p2_load,
-                    solar_horizon=p2_solar,
-                    free_session_horizon=free_session_horizon,
-                    free_overlap_hrs_horizon=free_overlap_hrs_horizon,
-                    free_cap_import_kwh_horizon=free_cap_import_kwh_horizon,
-                    intelligent_slot_horizon=intelligent_slot_horizon,
-                    t_now=t_now,
-                    t_now_rem_hrs=t_now_rem_hrs,
-                    is_active_pairing=True,
-                    actual_spend_today_gbp=actual_spend_gbp,
-                    actual_rebate_today_gbp=actual_rebate_gbp,
-                    actual_slots=actual_slots,
-                    charge_grid_6x7=charge_grid_6x7,
-                    discharge_grid_6x7=discharge_grid_6x7,
-                    batt_temp_horizon=batt_temp_horizon,
-                    inverter_eff=inverter_eff,
-                    battery_dc_rte=battery_dc_rte,
-                    flex_export_bonus_p_horizon=flex_export_bonus_p_horizon,
-                    flex_power_up_mask=flex_power_up_mask,
-                    flex_power_down_mask=flex_power_down_mask,
-                    flex_vpp_yield_mask=flex_vpp_yield_mask,
-                    flex_event_labels=flex_event_labels,
-                    high_soc_dwell_penalty_p=high_soc_dwell_penalty_p,
-                    offpeak_charge_mode=offpeak_charge_mode,
-                    dc_coupled_solar_clipping=dc_coupled_solar_clipping,
-                    ac_export_cap_kw=physical_export_cap_kw,
-                    neg_export_curtail_enabled=neg_export_curtail_enabled,
-                    neg_export_curtail_threshold_p=neg_export_curtail_threshold_p,
-                    slot_minutes=active_slot_min,
-                    capacity_ceiling_kw=cap_dp_ceiling_kw,
-                    capacity_rate_minor_per_kw=cap_dp_rate_minor,
-                    capacity_night_weight=cap_dp_night_weight,
-                    capacity_top_n=cap_dp_top_n,
-                    solar_horizon_p10=[
-                        max(0.0, solar_horizon_p10[i] - (slot_ev_solar_kw[i] * base_slot_hrs))
-                        if i < len(slot_ev_solar_kw)
-                        else solar_horizon_p10[i]
-                        for i in range(num_slots)
-                    ],
-                    solar_horizon_p90=[
-                        max(0.0, solar_horizon_p90[i] - (slot_ev_solar_kw[i] * base_slot_hrs))
-                        if i < len(slot_ev_solar_kw)
-                        else solar_horizon_p90[i]
-                        for i in range(num_slots)
-                    ],
-                    load_horizon_p10=[
-                        load_horizon_p10[i] + (slot_ev_ac_out_peak_kw[i] * base_slot_hrs)
-                        if i < len(slot_ev_ac_out_peak_kw)
-                        else load_horizon_p10[i]
-                        for i in range(num_slots)
-                    ],
-                    stochastic_weights=risk_weights,
-                )
-            )
-            comparisons[active_pairing_id] = active_res
-
-        slot_ev_g = ev_plan_payload.get("slot_ev_grid_kw") or []
-        slot_ev_s = ev_plan_payload.get("slot_ev_solar_kw") or []
-        slot_ev_src = ev_plan_payload.get("slot_ev_source") or []
-        for idx_r, row in enumerate(list(active_res.get("plan") or []) + list(active_res.get("plan_tomorrow") or [])):
-            if idx_r < len(slot_ev_g):
-                ev_kw_r = round(float(slot_ev_g[idx_r]) + float(slot_ev_s[idx_r]), 1)
-                if ev_kw_r >= 0.5:
-                    row["ev_kw"] = ev_kw_r
-                    row["ev_source"] = str(slot_ev_src[idx_r] or "planned")
-                    row["ev_vehicle"] = ev_plan_payload.get("vehicle_name")
 
     coordinator.data["tariff_comparisons"] = comparisons
     coordinator.data["active_tariff_rates"] = active_rates
@@ -3071,32 +1939,12 @@ async def async_run_simulation(
     t2_res = comparisons.get("octopus_agile__agile_out") or active_res
     t3_res = active_res
 
-    min_p10_pct = active_res.get("min_soc_p10_pct")
-    eod_p10_pct = active_res.get("end_of_day_soc_p10_pct")
-    eod_p90_pct = active_res.get("end_of_day_soc_p90_pct")
-    p10_peak_imp = float(active_res.get("p10_peak_import_kwh") or 0.0)
-    if risk_weights is not None:
-        w_lbl = f"{int(round(risk_weights[0]*100))}/{int(round(risk_weights[1]*100))}/{int(round(risk_weights[2]*100))}"
-        m_lbl = "Cautious" if risk_mode == "stochastic_cautious" else "Balanced"
-        p10_note = f" · Cloudy P10 min {min_p10_pct:.0f}%" if min_p10_pct is not None else ""
-        risk_summary = (
-            f"Stochastic {m_lbl} ({w_lbl}) · Auto P10 load +{p10_load_buffer_pct:.0f}% "
-            f"({p10_load_source}){p10_note}"
-        )
-    else:
-        risk_summary = f"Deterministic {solar_estimate_mode} (single trajectory)"
-
     duration_ms = round((time.time() - bench_start) * 1000.0, 1)
     coordinator.data["simulator_state"] = (
         "Test Replay" if test_override_active else "Calculated"
     )
     coordinator.data["simulator_attrs"] = {
         "last_recalculated": now.strftime("%H:%M"),
-        "slot_minutes": active_slot_min,
-        "slots_per_day": slots_per_day,
-        "capacity_tariff_enabled": bool(cap_snap.get("enabled", False)),
-        "capacity_peak_ceiling_kw": round(cap_dp_ceiling_kw, 2),
-        "charge_only_mode": charge_only_mode,
         "execution_time_ms": duration_ms,
         "test_override_active": test_override_active,
         "peak_arbitrage_enabled": peak_arbitrage_enabled,
@@ -3104,8 +1952,6 @@ async def async_run_simulation(
         "agile_forecast_enabled": enable_agile_forecast,
         "solar_forecast_estimate": solar_estimate_mode,
         "max_grid_charge_soc": round(max_grid_soc, 1),
-        "high_soc_dwell_penalty_p": round(high_soc_dwell_penalty_p, 2),
-        "high_soc_dwell_threshold_pct": round(min(HIGH_SOC_DWELL_CAP_PCT, max_grid_soc), 1),
         "weekly_balance_enabled": weekly_balance_enabled,
         "solar_balanced_recently": solar_balanced_recently,
         "weekly_balance_scheduled": active_res["weekly_balance_active"],
@@ -3119,48 +1965,20 @@ async def async_run_simulation(
         "active_track": "t3",
         "effective_battery_capacity_kwh": round(battery_cap_kwh, 2),
         "effective_round_trip_efficiency": round(efficiency, 4),
-        "effective_inverter_efficiency": round(inverter_eff, 4),
-        "effective_battery_dc_rte": round(battery_dc_rte, 4),
-        "battery_soc_cold_start_fallback": soc_cold_start_fallback,
-        "battery_temp_c": round(batt_temp_c, 1),
-        "battery_temp_measured": batt_temp_measured,
-        "battery_temp_min_48h": sim.get("batt_temp_min_48h", round(batt_temp_c, 1)),
-        "battery_temp_max_48h": sim.get("batt_temp_max_48h", round(batt_temp_c, 1)),
-        "self_heating_pass_used": bool(sim.get("self_heating_pass_used", False)),
         "midnight_start_soc_pct": round(midnight_start_pct, 1),
         "end_of_day_soc_pct": active_res["end_of_day_soc_pct"],
         "end_of_48h_soc_pct": active_res["end_of_48h_soc_pct"],
         "has_tomorrow_export_rates": active_rates.has_tomorrow_export_confirmed,
         "has_tomorrow_import_rates": active_rates.has_tomorrow_import_confirmed,
         "free_energy_sessions_count": len(free_sessions),
-        "flexibility_events": list(flex_payload.get("events") or []),
-        "flexibility_active_count": int(flex_payload.get("active_count", 0)),
         "free_energy_import_cap_kwh": free_cap_kwh,
         "peak_charge_trigger_p": active_res["peak_charge_trigger_p"],
         "break_even_export_p": active_res["break_even_export_p"],
         "wear_cost_p": round(wear_cost_p, 2),
-        "offpeak_charge_mode": offpeak_charge_mode,
-        "load_day_type": load_model_meta["active_day_type"],
-        "load_drift_factor": load_model_meta["drift"]["factor"],
-        "load_thermal_active": load_model_meta["thermal"]["active"],
         "gentle_offpeak_enabled": gentle_offpeak_enabled,
         "offpeak_hold_hours": DEFAULT_OFFPEAK_HOLD_HOURS,
         "active_track_actual_slots_used": active_res["actual_slots_used"],
-        "risk_optimization_mode": risk_mode,
-        "risk_weights": list(risk_weights) if risk_weights is not None else None,
-        "p10_load_scale": p10_load_scale,
-        "p10_load_buffer_pct": p10_load_buffer_pct,
-        "p10_load_source": p10_load_source,
-        "p10_load_days_sampled": p10_load_days_sampled,
-        "solar_bands_synthesized": solar_bands_synthesized,
-        "min_soc_p10_pct": min_p10_pct,
-        "end_of_day_soc_p10_pct": eod_p10_pct,
-        "end_of_day_soc_p90_pct": eod_p90_pct,
-        "p10_peak_import_kwh": round(p10_peak_imp, 2),
-        "risk_summary": risk_summary,
         "active_soc": active_res["soc"],
-        "active_soc_p10": active_res.get("soc_p10") or [],
-        "active_soc_p90": active_res.get("soc_p90") or [],
         "active_power": active_res["power"],
         "active_cost_running": active_res["cost_running"],
         "active_plan": active_res["plan"],
@@ -3177,21 +1995,4 @@ async def async_run_simulation(
         "t3_plan_tomorrow": t3_res["plan_tomorrow"],
         "t3_charge_sched": t3_res["charge_sched"],
         "t3_export_sched": t3_res["export_sched"],
-        "ev_plan": (
-            {
-                "active": ev_plan_payload.get("active", False),
-                "plugged_in": ev_plan_payload.get("plugged_in", False),
-                "active_now": ev_plan_payload.get("active_now", False),
-                "vehicle_name": ev_plan_payload.get("vehicle_name"),
-                "ready_by_label": ev_plan_payload.get("ready_by_label"),
-                "planned_kwh": ev_plan_payload.get("planned_kwh", 0.0),
-                "shortfall_kwh": ev_plan_payload.get("shortfall_kwh", 0.0),
-                "est_cost_gbp": ev_plan_payload.get("est_cost_gbp", 0.0),
-                "avg_rate_p": ev_plan_payload.get("avg_rate_p"),
-                "summary": ev_plan_payload.get("summary", ""),
-                "next_cheapest_preview": ev_plan_payload.get("next_cheapest_preview"),
-            }
-            if isinstance(ev_plan_payload, dict)
-            else None
-        ),
     }
