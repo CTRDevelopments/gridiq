@@ -124,7 +124,7 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
   * **Remote EMS Startup Sequence:** Turns Remote EMS ON first and waits through the brief `unavailable` pause on `remote_ems_control_mode` before writing modes.
   * **No `100%` Discharge Cutoff Forced-Import Bug:** On SigenStor firmware, setting `discharge_cut_off_state_of_charge = 100%` triggers full-rate forced grid charging. For `HOLD_BATTERY`, GridIQ switches to `Maximum Self Consumption` and sets `ess_max_discharging_limit = 0 kW` instead (never writing `> 95%` discharge cutoff) and automatically restores rated discharge power on `SELF_USE`.
   * **Daylight PV-First vs. Night Grid/ESS-First:** Picks `Command Charging/Discharging (PV First)` during daylight and `Grid First` / `ESS First` at night.
-  * **`0xFFFFFFFF` Placeholder Filtering:** Ignores Sigenergy's `4,294,967.295 kW` placeholder 'not set' value cleanly on read and restore.
+  * **`0xFFFFFFFF` Placeholder Filtering & Rated-Max Limit Restore:** Ignores Sigenergy's `4,294,967.295 kW` placeholder 'not set' value cleanly on read, and automatically lifts capped charge/discharge limits (e.g. `1.0 kW` after a partial export or `0.0 kW` after Hold) back to the entity's rated `max` on `SELF_USE` and `SAFE_PARK` when the original baseline was unset.
   * **Grid Outage Auto-Detection:** GridIQ automatically detects `sensor.sigen_plant_grid_connection_status` (`sigen` platform) and recognizes `"On Grid"`, `"Off Grid"`, `"Off Grid (Auto)"`, and `"Off Grid (Manual)"` states for Grid Outage Protection and the 90-day backup log.
 
 ---

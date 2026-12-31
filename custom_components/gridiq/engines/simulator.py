@@ -2552,8 +2552,12 @@ async def async_run_simulation(
 
     from .plan_overrides import get_active_plan_override
 
+    from .dispatcher import _resolve_effective_hw_min_soc
+
     plan_ov = get_active_plan_override(coordinator, now=now)
-    floor_pct = float(controls.get("min_target_soc", 20.0))
+    _, floor_pct = _resolve_effective_hw_min_soc(
+        coordinator, float(controls.get("min_target_soc", 20.0))
+    )
     if plan_ov and plan_ov.get("min_soc_floor_pct") is not None:
         floor_pct = max(floor_pct, float(plan_ov["min_soc_floor_pct"]))
     floor_kwh = (floor_pct / 100.0) * battery_cap_kwh

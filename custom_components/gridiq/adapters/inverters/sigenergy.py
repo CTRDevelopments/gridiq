@@ -112,6 +112,31 @@ def sanitize_sigen_limit_kw(raw_val: float | None) -> float | None:
     return raw_val
 
 
+def _is_sigen_unset_sentinel(raw_val: float | None) -> bool:
+    """Return True when raw_val is Sigenergy's 0xFFFFFFFF placeholder 'not set' value."""
+    if raw_val is None:
+        return False
+    try:
+        return float(raw_val) >= _SIGEN_UNSET_SENTINEL_KW
+    except (ValueError, TypeError):
+        return False
+
+
+def _resolve_sigen_entity_max_kw(hass: HomeAssistant, entity_id: str) -> float | None:
+    """Read a valid, sanitized rated `max` attribute from a Sigenergy limit number entity."""
+    st = hass.states.get(entity_id)
+    max_attr = (st.attributes if st and st.attributes else {}).get("max")
+    if max_attr is None:
+        return None
+    try:
+        max_val = sanitize_sigen_limit_kw(float(max_attr))
+        if max_val is not None and max_val > 0.1:
+            return max_val
+    except (ValueError, TypeError):
+        pass
+    return None
+
+
 class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
     """Auto-detected adapter for Sigenergy SigenStor via `TypQxQ/Sigenergy-Local-Modbus` (`sigen`).
 
@@ -654,40 +679,37 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                     if ok:
                         actions.append(f"ems_mode={opt}")
                         any_ok = True
-            if chg_eid:
-                rest_chg = sanitize_sigen_limit_kw(intent.restore_charge_limit)
-                if rest_chg is not None:
+            for lim_eid, raw_restore, act_prefix in (
+                (chg_eid, intent.restore_charge_limit, "chg_lim"),
+                (dis_eid, intent.restore_discharge_limit, "dis_lim"),
+            ):
+                if not lim_eid:
+                    continue
+                rest_val = sanitize_sigen_limit_kw(raw_restore)
+                if rest_val is not None:
                     ok, changed = await self._async_set_number(
-                        hass, chg_eid, rest_chg, tolerance=0.05
+                        hass, lim_eid, rest_val, tolerance=0.05
                     )
                     if ok and changed:
-                        actions.append(f"chg_lim={rest_chg:.2f}")
+                        actions.append(f"{act_prefix}={rest_val:.2f}")
                     any_ok = any_ok or ok
-            if dis_eid:
-                rest_dis = sanitize_sigen_limit_kw(intent.restore_discharge_limit)
-                if rest_dis is not None:
-                    ok, changed = await self._async_set_number(
-                        hass, dis_eid, rest_dis, tolerance=0.05
-                    )
-                    if ok and changed:
-                        actions.append(f"dis_lim={rest_dis:.2f}")
-                    any_ok = any_ok or ok
-                elif intent.intent == InverterIntentType.SELF_USE:
-                    curr_dis = read_float(hass, dis_eid)
-                    st_dis = hass.states.get(dis_eid)
-                    max_attr = (st_dis.attributes if st_dis and st_dis.attributes else {}).get("max")
-                    if curr_dis is not None and curr_dis <= 0.05 and max_attr is not None:
-                        try:
-                            max_val = sanitize_sigen_limit_kw(float(max_attr))
-                            if max_val is not None and max_val > 0.1:
-                                ok, changed = await self._async_set_number(
-                                    hass, dis_eid, max_val, tolerance=0.05
-                                )
-                                if ok and changed:
-                                    actions.append(f"dis_lim={max_val:.2f}")
-                                any_ok = any_ok or ok
-                        except (ValueError, TypeError):
-                            pass
+                elif (
+                    intent.intent == InverterIntentType.SELF_USE
+                    or _is_sigen_unset_sentinel(raw_restore)
+                ):
+                    # Baseline was Sigenergy's unset 0xFFFFFFFF (no limit) or omitted on SELF_USE:
+                    # if the entity is currently capped below rated max (e.g. 0 kW from HOLD or
+                    # 1.0 kW from FORCE_EXPORT / throttled FORCE_CHARGE), lift it back to entity `max`.
+                    # Leave untouched if the entity is already at Sigenergy's native unset sentinel.
+                    curr_lim = sanitize_sigen_limit_kw(read_float(hass, lim_eid))
+                    max_val = _resolve_sigen_entity_max_kw(hass, lim_eid)
+                    if curr_lim is not None and max_val is not None and curr_lim < (max_val - 0.05):
+                        ok, changed = await self._async_set_number(
+                            hass, lim_eid, max_val, tolerance=0.05
+                        )
+                        if ok and changed:
+                            actions.append(f"{act_prefix}={max_val:.2f}")
+                        any_ok = any_ok or ok
             any_ok = (
                 await self._async_write_sigen_min_soc(
                     hass, config, intent.target_soc_pct, actions, is_hold=False

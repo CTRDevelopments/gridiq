@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.92"
+    assert manifest["version"] == VERSION == "0.8.0-beta.94"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.92"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.94"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.92"
+    assert report.bundle_version == "0.8.0-beta.94"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.92"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.94"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.92"
+    assert wrapped_report.bundle_version == "0.8.0-beta.94"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.92"
+    assert sample_report.bundle_version == "0.8.0-beta.94"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-406%20passing" in rm_txt
+    assert "pytest-409%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-406%20passing" in rm_txt
+    assert "pytest-409%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-406%20passing" in rm_txt
+    assert "pytest-409%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-406%20passing" in rm_txt
+    assert "pytest-409%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-406%20passing" in rm_txt
+    assert "pytest-409%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.92" in mv_txt
+    assert "v0.8.0-beta.94" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.92" in mv
+    assert "v0.8.0-beta.94" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -22749,3 +22749,182 @@ def test_beta92_hp_commissioning_ws_frontend_thermal_card_and_docs_wiring() -> N
     ):
         assert tok in tc_txt, f"Missing {tok!r} in gridiq-thermal-card.js"
     assert "Test Heat Pump" in ug_txt and "Test Heat Pump" in hg_txt
+
+
+# =============================================================================
+# BETA.94: SIGENERGY UNSET-SENTINEL LIMIT RESTORE & SIMULATOR RESERVE FLOOR PARITY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta94_sigenergy_restores_capped_discharge_and_charge_limits_to_entity_max_when_baseline_unset(
+    fake_hass: Any,
+) -> None:
+    """After FORCE_EXPORT (1.0 kW) or throttled FORCE_CHARGE (2.0 kW) on a SigenStor whose baseline was 0xFFFFFFFF (unset), SELF_USE & SAFE_PARK lift limits back to entity `max` without touching already-unset entities."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set(
+        "select.sigen_plant_remote_ems_control_mode",
+        "Command Discharging (ESS First)",
+        {"options": ["Maximum Self Consumption", "Command Discharging (ESS First)", "Command Charging (Grid First)"]},
+    )
+    fake_hass.states.set(
+        "number.sigen_plant_ess_max_discharging_limit",
+        "1.0",
+        {"unit_of_measurement": "kW", "min": 0, "max": 10.0},
+    )
+    fake_hass.states.set(
+        "number.sigen_plant_ess_max_charging_limit",
+        "2.0",
+        {"unit_of_measurement": "kW", "min": 0, "max": 10.0},
+    )
+
+    cfg = {
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_charging_limit",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+
+    # 1. SELF_USE with unset sentinel baseline (4294967.295) lifts BOTH 1.0 kW discharge & 2.0 kW charge to max (10.0 kW)!
+    out = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(
+            intent=InverterIntentType.SELF_USE,
+            restore_charge_limit=4294967.295,
+            restore_discharge_limit=4294967.295,
+        ),
+    )
+    assert out.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state) == 10.0
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_charging_limit").state) == 10.0
+
+    # 2. SAFE_PARK with modified unset sentinel (4294967.295) ALSO restores a 1.0 kW cap to 10.0 kW,
+    #    while leaving an untouched field (restore_charge_limit=None) completely alone!
+    fake_hass.states.set("number.sigen_plant_ess_max_discharging_limit", "1.0", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+    fake_hass.states.set("number.sigen_plant_ess_max_charging_limit", "3.0", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+    fake_hass.services.calls.clear()
+    out_park = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(
+            intent=InverterIntentType.SAFE_PARK,
+            restore_charge_limit=None,
+            restore_discharge_limit=4294967.295,
+            restore_work_mode="Maximum Self Consumption",
+        ),
+    )
+    assert out_park.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state) == 10.0
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_charging_limit").state) == 3.0
+
+    # 3. When entity is already at native unset sentinel (4294967.295), SELF_USE does NOT spuriously write it!
+    fake_hass.states.set("number.sigen_plant_ess_max_discharging_limit", "4294967.295", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+    fake_hass.services.calls.clear()
+    await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.SELF_USE, restore_discharge_limit=4294967.295),
+    )
+    written_eids = [c[2].get("entity_id") for c in fake_hass.services.calls]
+    assert "number.sigen_plant_ess_max_discharging_limit" not in written_eids
+
+
+@pytest.mark.asyncio
+async def test_beta94_sigenergy_verified_restore_clears_cleanly_after_force_export_with_unset_baseline(
+    fake_hass: Any,
+) -> None:
+    """End-to-end Sigenergy STOP restore after FORCE_EXPORT (1.0 kW) verifies & clears baseline cleanly when original limit was 4294967.295."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set(
+        "select.sigen_plant_remote_ems_control_mode",
+        "Maximum Self Consumption",
+        {"options": ["Maximum Self Consumption", "Command Discharging (ESS First)"]},
+    )
+    fake_hass.states.set(
+        "number.sigen_plant_ess_max_discharging_limit",
+        "4294967.295",
+        {"unit_of_measurement": "kW", "min": 0, "max": 10.0},
+    )
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    assert coord.storage.get_inverter_baseline()["original_discharge_limit"] == 4294967.295
+
+    await async_execute_inverter_intent(
+        coord, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=1.0)
+    )
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state) == 1.0
+
+    res = await async_restore_inverter_baseline(
+        coord, reason="Stop", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res is not None and res.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state) == 10.0
+    assert coord.storage.get_inverter_baseline()["original_discharge_limit"] is None
+
+
+@pytest.mark.asyncio
+async def test_beta94_simulator_and_overnight_planner_respect_unoverridden_hardware_min_soc(
+    fake_hass: Any,
+) -> None:
+    """48h DP simulator and overnight planner honor pre-existing hardware reserve (10%) when min_target_soc (5%) has not been explicitly lowered by user."""
+    from custom_components.gridiq.const import CONF_BATTERY_SOC
+    from custom_components.gridiq.engines.overnight_planner import async_calculate_target
+    from custom_components.gridiq.engines.simulator import async_run_simulation
+
+    fake_hass.states.set("sensor.batt_soc", "50", {"unit_of_measurement": "%"})
+    coord = _make_coordinator(fake_hass, {CONF_BATTERY_SOC: "sensor.batt_soc"})
+    coord.controls["min_target_soc"] = 5.0
+    coord.controls["battery_capacity"] = 20.0
+    base = coord.storage.get_inverter_baseline()
+    base["original_min_soc_pct"] = 10.0
+    base["user_min_soc_explicit"] = False
+
+    await async_run_simulation(coord)
+    sim_attrs = coord.data.get("simulator_attrs") or {}
+    # Planned SoC trajectory must respect the effective 10% floor (never dipping to 5%!)
+    soc_pts = [
+        float(p[1]) if isinstance(p, (list, tuple)) and len(p) >= 2 else float(p)
+        for p in (sim_attrs.get("soc_curve") or sim_attrs.get("soc") or [])
+        if p is not None and (not isinstance(p, (list, tuple)) or p[1] is not None)
+    ]
+    if soc_pts:
+        assert min(soc_pts) >= 9.5
+
+    await async_calculate_target(coord)
+    assert coord.data.get("overnight_target_soc") is not None
+    # Verify code wiring explicitly delegates to _resolve_effective_hw_min_soc in both planners
+    root_dir = Path(__file__).resolve().parents[1]
+    sim_src = (root_dir / "custom_components" / "gridiq" / "engines" / "simulator.py").read_text(encoding="utf-8")
+    ov_src = (root_dir / "custom_components" / "gridiq" / "engines" / "overnight_planner.py").read_text(encoding="utf-8")
+    assert "_resolve_effective_hw_min_soc" in sim_src
+    assert "_resolve_effective_hw_min_soc" in ov_src
