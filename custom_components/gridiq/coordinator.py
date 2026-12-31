@@ -39,7 +39,10 @@ from .const import (
     DEFAULT_COUPLED_MAX_BOOST_C,
     DEFAULT_COUPLED_MAX_COAST_C,
     DEFAULT_COUPLED_MIN_SAVING_GBP,
+    DEFAULT_COUPLED_ADAPTIVE_SEARCH,
     DEFAULT_COUPLED_THERMAL_EXECUTE,
+    DEFAULT_DHW_SMART_SLOT_BOOST,
+    DEFAULT_DIVERTER_CHEAP_BOOST_MODE,
     DEFAULT_THERMAL_PREHEAT_ENABLED,
     OFFGRID_SCENE_HOME,
     OFFGRID_SCENE_CAMPERVAN,
@@ -440,6 +443,21 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self.storage.get_persisted_control("coupled_thermal_execute")
                 if self.storage.has_persisted_control("coupled_thermal_execute")
                 else DEFAULT_COUPLED_THERMAL_EXECUTE
+            ),
+            "coupled_adaptive_search": bool(
+                self.storage.get_persisted_control("coupled_adaptive_search")
+                if self.storage.has_persisted_control("coupled_adaptive_search")
+                else DEFAULT_COUPLED_ADAPTIVE_SEARCH
+            ),
+            "dhw_smart_slot_boost": bool(
+                self.storage.get_persisted_control("dhw_smart_slot_boost")
+                if self.storage.has_persisted_control("dhw_smart_slot_boost")
+                else DEFAULT_DHW_SMART_SLOT_BOOST
+            ),
+            "diverter_cheap_boost_mode": str(
+                self.storage.get_persisted_control("diverter_cheap_boost_mode")
+                if self.storage.has_persisted_control("diverter_cheap_boost_mode")
+                else DEFAULT_DIVERTER_CHEAP_BOOST_MODE
             ),
             "coupled_max_boost_c": float(
                 self.storage.get_persisted_control("coupled_max_boost_c")
@@ -2877,6 +2895,18 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             await async_run_dhw_optimizer(self)
         except ImportError:
             _LOGGER.debug("GridIQ DHW optimizer module not yet installed")
+        self.async_set_updated_data(self.data)
+
+    async def async_evaluate_cheap_dhw_and_immersion(self) -> None:
+        """Evaluate & trigger/cancel smart-slot or free-energy DHW & immersion boosts."""
+        if not self.heat_pump_enabled:
+            return
+        try:
+            from .engines.dhw_engine import async_evaluate_cheap_slot_dhw_and_immersion
+
+            await async_evaluate_cheap_slot_dhw_and_immersion(self)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("GridIQ cheap-slot DHW/immersion check skipped: %s", err)
         self.async_set_updated_data(self.data)
 
     async def async_trigger_dhw_boost(self) -> None:

@@ -37,7 +37,9 @@ from .const import (
     OFFPEAK_MODE_FULL,
     OFFPEAK_MODE_GENTLE,
     OFFPEAK_MODE_JIT,
+    DEFAULT_DIVERTER_CHEAP_BOOST_MODE,
     DEFAULT_EV_DUAL_PRIORITY,
+    DIVERTER_CHEAP_BOOST_MODES,
     EV_DUAL_PRIORITY_MODES,
     EV_MODES,
     ROOM_MOD_MODES,
@@ -246,6 +248,17 @@ SELECTS: tuple[GridIQSelectDescription, ...] = (
         default_option="Heater 1",
         requires_hp=True,
         requires_diverter=True,
+    ),
+    GridIQSelectDescription(
+        key="diverter_cheap_boost_mode",
+        name="Immersion Boost on Cheap/Free Slots",
+        icon="mdi:lightning-bolt-circle",
+        options=DIVERTER_CHEAP_BOOST_MODES,
+        control_key="diverter_cheap_boost_mode",
+        default_option=DEFAULT_DIVERTER_CHEAP_BOOST_MODE,
+        requires_hp=True,
+        requires_diverter=True,
+        trigger_thermal=True,
     ),
 )
 

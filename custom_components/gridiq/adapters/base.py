@@ -78,8 +78,10 @@ class HeatPumpIntentType(StrEnum):
     SET_HEATING_CURVE = "set_heating_curve"
     SET_ROOM_MODULATION = "set_room_modulation"
     BOOST_DHW = "boost_dhw"
+    CANCEL_DHW_BOOST = "cancel_dhw_boost"
     SET_DHW_TEMP = "set_dhw_temp"
     BOOST_DIVERTER = "boost_diverter"
+    CANCEL_DIVERTER = "cancel_diverter"
     PAUSE_HEATING = "pause_heating"
     RESUME_AUTO = "resume_auto"
 

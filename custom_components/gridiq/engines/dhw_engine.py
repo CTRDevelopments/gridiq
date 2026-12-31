@@ -697,9 +697,13 @@ async def async_evaluate_diverter_export_guard(
         coordinator.data["dhw_result_attrs"] = attrs
         return {"active": False, "action": "disabled"}
 
-    if is_entity_owned_dump(coordinator, div_eid):
+    if is_entity_owned_dump(coordinator, div_eid) or is_diverter_owned_by_cheap_boost(coordinator):
         attrs["diverter_export_guard_active"] = False
-        attrs["diverter_export_guard_reason"] = "Allowed (GridIQ dump active)"
+        attrs["diverter_export_guard_reason"] = (
+            "Allowed (GridIQ cheap/free immersion boost active)"
+            if is_diverter_owned_by_cheap_boost(coordinator)
+            else "Allowed (GridIQ dump active)"
+        )
         coordinator.data["dhw_result_attrs"] = attrs
         return {"active": False, "action": "owned_dump"}
 
@@ -776,3 +780,441 @@ async def async_evaluate_diverter_export_guard(
         )
     coordinator.data["dhw_result_attrs"] = attrs
     return {"active": True, "action": "stopped" if ok else "write_failed", "reason": reason_txt}
+
+
+def _get_cheap_dhw_boost_state(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Return persisted ownership state for GridIQ-triggered cheap/free DHW & immersion boosts."""
+    default_st = {
+        "dhw_owned": False,
+        "dhw_ends_at": None,
+        "dhw_source": "",
+        "dhw_started_at": None,
+        "diverter_owned": False,
+        "diverter_ends_at": None,
+        "diverter_source": "",
+        "diverter_started_at": None,
+    }
+    if not hasattr(coordinator, "storage") or not isinstance(coordinator.storage.data, dict):
+        return default_st
+    st = coordinator.storage.data.setdefault("cheap_dhw_boost_state", dict(default_st))
+    if not isinstance(st, dict):
+        st = dict(default_st)
+        coordinator.storage.data["cheap_dhw_boost_state"] = st
+    for k, v in default_st.items():
+        st.setdefault(k, v)
+    return st
+
+
+def is_diverter_owned_by_cheap_boost(coordinator: GridIQCoordinator) -> bool:
+    """Return True while GridIQ owns an active cheap/free-energy immersion boost."""
+    st = _get_cheap_dhw_boost_state(coordinator)
+    return bool(st.get("diverter_owned", False))
+
+
+def _resolve_active_cheap_window(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime,
+    import_rate_p: float | None = None,
+    free_energy_active: bool = False,
+    smart_slot_active: bool = False,
+    free_cap_kwh: float = 0.0,
+    free_used_kwh: float = 0.0,
+) -> dict[str, Any]:
+    """Identify whether a verified free, negative, or paid smart-charge window is active right now."""
+    from .flexibility import get_active_power_up_event
+    from .helpers import extract_free_energy_sessions, parse_local_naive
+
+    active_pu = get_active_power_up_event(coordinator, now=now)
+    if isinstance(active_pu, dict):
+        et = parse_local_naive(active_pu.get("end"))
+        rem_min = max(0.0, (et - now).total_seconds() / 60.0) if et is not None else 30.0
+        is_capped = bool(active_pu.get("is_capped_session", False))
+        cap_kwh = float(active_pu.get("session_import_cap_kwh") or free_cap_kwh or 0.0) if is_capped else 0.0
+        used_kwh = float(free_used_kwh or 0.0)
+        rem_cap = max(0.0, cap_kwh - used_kwh) if (is_capped and cap_kwh > 0.0) else None
+        return {
+            "active": True,
+            "kind": "free",
+            "label": str(active_pu.get("title") or "Free Energy Session"),
+            "ends_at": et,
+            "remaining_mins": rem_min,
+            "remaining_cap_kwh": rem_cap,
+            "is_capped": bool(is_capped and cap_kwh > 0.0),
+        }
+
+    for st_dt, et_dt in extract_free_energy_sessions(coordinator):
+        if st_dt <= now < et_dt:
+            rem_min = max(0.0, (et_dt - now).total_seconds() / 60.0)
+            rem_cap = max(0.0, free_cap_kwh - free_used_kwh) if free_cap_kwh > 0.0 else None
+            return {
+                "active": True,
+                "kind": "free",
+                "label": "Free Energy Session",
+                "ends_at": et_dt,
+                "remaining_mins": rem_min,
+                "remaining_cap_kwh": rem_cap,
+                "is_capped": bool(free_cap_kwh > 0.0),
+            }
+
+    if free_energy_active:
+        next_half = now.replace(second=0, microsecond=0) + datetime.timedelta(minutes=30 - (now.minute % 30))
+        rem_cap = max(0.0, free_cap_kwh - free_used_kwh) if free_cap_kwh > 0.0 else None
+        return {
+            "active": True,
+            "kind": "free",
+            "label": "Free Energy Window",
+            "ends_at": next_half,
+            "remaining_mins": max(0.0, (next_half - now).total_seconds() / 60.0),
+            "remaining_cap_kwh": rem_cap,
+            "is_capped": bool(free_cap_kwh > 0.0),
+        }
+
+    live_imp = import_rate_p
+    if live_imp is None:
+        raw_r = coordinator.data.get("active_import_rate")
+        if raw_r is not None:
+            try:
+                rv = float(raw_r)
+                live_imp = rv * 100.0 if abs(rv) <= 1.5 else rv
+            except (TypeError, ValueError):
+                live_imp = None
+    if live_imp is not None and live_imp <= 0.0:
+        next_half = now.replace(second=0, microsecond=0) + datetime.timedelta(minutes=30 - (now.minute % 30))
+        return {
+            "active": True,
+            "kind": "negative",
+            "label": f"Negative Rate ({live_imp:.1f}p)",
+            "ends_at": next_half,
+            "remaining_mins": max(0.0, (next_half - now).total_seconds() / 60.0),
+            "remaining_cap_kwh": None,
+            "is_capped": False,
+        }
+
+    ev_attrs = coordinator.data.get("ev_status_attrs") or {}
+    is_smart = bool(smart_slot_active or coordinator.data.get("smart_slot_active", False) or ev_attrs.get("smart_slot_active", False))
+    if is_smart:
+        et_slot: datetime.datetime | None = None
+        for slot in (ev_attrs.get("planned_dispatches") or []):
+            if not isinstance(slot, dict):
+                continue
+            s_dt = parse_local_naive(slot.get("start"))
+            e_dt = parse_local_naive(slot.get("end"))
+            if s_dt is not None and e_dt is not None and s_dt <= now < e_dt:
+                et_slot = e_dt
+                break
+        if et_slot is None:
+            et_slot = now.replace(second=0, microsecond=0) + datetime.timedelta(minutes=30 - (now.minute % 30))
+        return {
+            "active": True,
+            "kind": "smart_slot",
+            "label": "Verified Smart Charge Slot",
+            "ends_at": et_slot,
+            "remaining_mins": max(0.0, (et_slot - now).total_seconds() / 60.0),
+            "remaining_cap_kwh": None,
+            "is_capped": False,
+        }
+
+    return {
+        "active": False,
+        "kind": "none",
+        "label": "",
+        "ends_at": None,
+        "remaining_mins": 0.0,
+        "remaining_cap_kwh": None,
+        "is_capped": False,
+    }
+
+
+async def async_evaluate_cheap_slot_dhw_and_immersion(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime | None = None,
+    import_rate_p: float | None = None,
+    free_energy_active: bool = False,
+    smart_slot_active: bool = False,
+    free_cap_kwh: float = 0.0,
+    free_used_kwh: float = 0.0,
+    shadow_active: bool = False,
+    grid_outage_active: bool = False,
+) -> dict[str, Any]:
+    """Start & cleanly cancel GridIQ-owned DHW (eBUSd HwcSFMode) & immersion boosts during cheap/free slots."""
+    from ..const import (
+        DEFAULT_DHW_SMART_SLOT_BOOST,
+        DEFAULT_DIVERTER_CHEAP_BOOST_MODE,
+        MIN_CHEAP_DHW_BOOST_MINS,
+    )
+    from .decision_timeline import record_decision_event
+    from .helpers import parse_local_naive
+    from .smart_loads import is_entity_shed_by_phase_assist
+
+    if not coordinator.heat_pump_enabled:
+        return {"dhw_action": "disabled", "immersion_action": "disabled"}
+
+    if now is None:
+        now = dt_util.now().replace(tzinfo=None, microsecond=0)
+    elif now.tzinfo is not None:
+        now = now.replace(tzinfo=None, microsecond=0)
+
+    controls = coordinator.controls
+    st = _get_cheap_dhw_boost_state(coordinator)
+    adapter = resolve_heatpump_adapter(coordinator.config)
+    caps = adapter.effective_capabilities(coordinator.config)
+    attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+
+    win = _resolve_active_cheap_window(
+        coordinator,
+        now=now,
+        import_rate_p=import_rate_p,
+        free_energy_active=free_energy_active,
+        smart_slot_active=smart_slot_active,
+        free_cap_kwh=free_cap_kwh,
+        free_used_kwh=free_used_kwh,
+    )
+
+    mpc_on = bool(controls.get("mpc_master_switch", False))
+    dhw_opt_in = bool(controls.get("dhw_smart_slot_boost", DEFAULT_DHW_SMART_SLOT_BOOST))
+    imm_mode = str(controls.get("diverter_cheap_boost_mode", DEFAULT_DIVERTER_CHEAP_BOOST_MODE) or "Off")
+    div_eid = str(coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+    div_target = str(
+        controls.get("diverter_boost_target")
+        or coordinator.config.get(CONF_DIVERTER_BOOST_TARGET)
+        or DEFAULT_DIVERTER_BOOST_TARGET
+    )
+    pa_attrs = coordinator.data.get("phase_assist_attrs") or {}
+    pa_overloaded = bool(pa_attrs.get("overloaded", False) or pa_attrs.get("offgrid_overloaded", False))
+    state_dirty = False
+
+    dhw_action = "idle"
+    dhw_status = "Off" if not dhw_opt_in else "Standby"
+    dhw_ends_dt = parse_local_naive(st.get("dhw_ends_at"))
+    dhw_cap_ok = (win["remaining_cap_kwh"] is None) or (float(win["remaining_cap_kwh"]) >= 1.5)
+
+    if st.get("dhw_owned"):
+        must_cancel_dhw = (
+            grid_outage_active
+            or pa_overloaded
+            or not dhw_opt_in
+            or not mpc_on
+            or (not win["active"])
+            or (not dhw_cap_ok)
+            or (dhw_ends_dt is not None and now >= dhw_ends_dt)
+        )
+        if must_cancel_dhw:
+            cancel_reason = (
+                "Grid outage active"
+                if grid_outage_active
+                else (
+                    "PhaseAssist overload guard"
+                    if pa_overloaded
+                    else (
+                        "Free-energy import cap reached"
+                        if not dhw_cap_ok
+                        else f"Ended {st.get('dhw_source') or 'cheap-slot'} DHW boost cleanly"
+                    )
+                )
+            )
+            outcome = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DHW_BOOST,
+                    reason=cancel_reason,
+                ),
+            )
+            st["dhw_owned"] = False
+            st["dhw_ends_at"] = None
+            st["dhw_source"] = ""
+            st["dhw_started_at"] = None
+            state_dirty = True
+            dhw_action = "cancelled" if outcome.applied else "cancel_cleared"
+            dhw_status = f"Cancelled ({cancel_reason})"
+            record_decision_event(
+                coordinator,
+                category="thermal",
+                title="Cheap-Slot DHW Boost Ended",
+                detail=f"{cancel_reason} — {outcome.decision_summary}",
+                severity="info",
+                dedupe_key="cheap_dhw_boost",
+                signature="cancelled",
+            )
+        else:
+            if win["ends_at"] is not None:
+                st["dhw_ends_at"] = win["ends_at"].isoformat()
+                state_dirty = True
+            dhw_action = "active"
+            dhw_status = f"Boosting ({win['label']} · {int(round(win['remaining_mins']))}m left)"
+    elif dhw_opt_in and win["active"]:
+        if not mpc_on or caps.is_advisory_only:
+            dhw_action = "blocked_shadow"
+            dhw_status = "Would boost (Shadow Mode)"
+        elif grid_outage_active or pa_overloaded:
+            dhw_action = "blocked_safety"
+            dhw_status = "Paused (Grid outage / PhaseAssist)"
+        elif not dhw_cap_ok:
+            dhw_action = "blocked_cap"
+            dhw_status = "Skipped (Free energy cap nearly full)"
+        elif float(win["remaining_mins"]) < float(MIN_CHEAP_DHW_BOOST_MINS):
+            dhw_action = "blocked_short_window"
+            dhw_status = f"Skipped (<{MIN_CHEAP_DHW_BOOST_MINS}m remaining)"
+        elif caps.supports_dhw_boost:
+            outcome = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.BOOST_DHW,
+                    reason=f"Triggered 1x DHW charge for {win['label']} ({int(round(win['remaining_mins']))}m left).",
+                ),
+            )
+            if outcome.applied:
+                st["dhw_owned"] = True
+                st["dhw_started_at"] = now.isoformat()
+                st["dhw_ends_at"] = win["ends_at"].isoformat() if win["ends_at"] is not None else None
+                st["dhw_source"] = win["label"]
+                state_dirty = True
+                dhw_action = "started"
+                dhw_status = f"Active ({win['label']} · {int(round(win['remaining_mins']))}m left)"
+                record_decision_event(
+                    coordinator,
+                    category="thermal",
+                    title=f"Cheap-Slot DHW Boost Started ({win['label']})",
+                    detail=outcome.decision_summary,
+                    severity="info",
+                    dedupe_key="cheap_dhw_boost",
+                    signature=f"started_{win['kind']}",
+                )
+            else:
+                dhw_action = "failed"
+                dhw_status = outcome.decision_summary
+
+    imm_action = "idle"
+    imm_status = "Off" if imm_mode == "Off" else "Standby"
+    imm_allowed_window = (
+        win["active"]
+        and (
+            (imm_mode == "Free & Negative Only" and win["kind"] in ("free", "negative"))
+            or (imm_mode == "Free + Paid Smart Slots" and win["kind"] in ("free", "negative", "smart_slot"))
+        )
+    )
+    imm_cap_ok = (win["remaining_cap_kwh"] is None) or (float(win["remaining_cap_kwh"]) >= 2.0)
+    imm_shed = bool(div_eid and is_entity_shed_by_phase_assist(coordinator, div_eid))
+    div_ends_dt = parse_local_naive(st.get("diverter_ends_at"))
+
+    if st.get("diverter_owned"):
+        must_cancel_imm = (
+            grid_outage_active
+            or pa_overloaded
+            or imm_shed
+            or (not div_eid)
+            or (imm_mode == "Off")
+            or (not imm_allowed_window)
+            or (not imm_cap_ok)
+            or (div_ends_dt is not None and now >= div_ends_dt)
+        )
+        if must_cancel_imm:
+            cancel_reason = (
+                "Grid outage active"
+                if grid_outage_active
+                else (
+                    "PhaseAssist overload shed"
+                    if (pa_overloaded or imm_shed)
+                    else (
+                        "Free-energy import cap reached"
+                        if not imm_cap_ok
+                        else f"Ended {st.get('diverter_source') or 'cheap-slot'} immersion boost"
+                    )
+                )
+            )
+            outcome = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.CANCEL_DIVERTER,
+                    diverter_target=div_target,
+                    duration_mins=0,
+                    reason=cancel_reason,
+                ),
+            )
+            st["diverter_owned"] = False
+            st["diverter_ends_at"] = None
+            st["diverter_source"] = ""
+            st["diverter_started_at"] = None
+            state_dirty = True
+            imm_action = "cancelled" if outcome.applied else "cancel_cleared"
+            imm_status = f"Cancelled ({cancel_reason})"
+            record_decision_event(
+                coordinator,
+                category="thermal",
+                title="Cheap-Slot Immersion Boost Ended",
+                detail=f"{cancel_reason} — {outcome.decision_summary}",
+                severity="info",
+                dedupe_key="cheap_immersion_boost",
+                signature="cancelled",
+            )
+        else:
+            if win["ends_at"] is not None:
+                st["diverter_ends_at"] = win["ends_at"].isoformat()
+                state_dirty = True
+            imm_action = "active"
+            imm_status = f"Boosting ({win['label']} · {int(round(win['remaining_mins']))}m left)"
+    elif div_eid and imm_allowed_window:
+        if shadow_active:
+            imm_action = "blocked_shadow"
+            imm_status = f"Would boost immersion ({win['label']} · Shadow Mode)"
+        elif grid_outage_active or pa_overloaded or imm_shed:
+            imm_action = "blocked_safety"
+            imm_status = "Paused (Grid outage / PhaseAssist)"
+        elif not imm_cap_ok:
+            imm_action = "blocked_cap"
+            imm_status = "Skipped (Spare cap reserved for higher-COP loads)"
+        elif float(win["remaining_mins"]) < float(MIN_CHEAP_DHW_BOOST_MINS):
+            imm_action = "blocked_short_window"
+            imm_status = f"Skipped (<{MIN_CHEAP_DHW_BOOST_MINS}m remaining)"
+        else:
+            boost_mins = max(MIN_CHEAP_DHW_BOOST_MINS, min(180, int(round(win["remaining_mins"]))))
+            outcome = await adapter.async_execute_intent(
+                coordinator.hass,
+                coordinator.config,
+                HeatPumpIntent(
+                    intent=HeatPumpIntentType.BOOST_DIVERTER,
+                    diverter_target=div_target,
+                    duration_mins=boost_mins,
+                    reason=f"Triggered tank immersion boost ({div_target}, {boost_mins}m) for {win['label']}.",
+                ),
+            )
+            if outcome.applied:
+                st["diverter_owned"] = True
+                st["diverter_started_at"] = now.isoformat()
+                st["diverter_ends_at"] = win["ends_at"].isoformat() if win["ends_at"] is not None else None
+                st["diverter_source"] = win["label"]
+                state_dirty = True
+                imm_action = "started"
+                imm_status = f"Active ({win['label']} · {boost_mins}m)"
+                record_decision_event(
+                    coordinator,
+                    category="thermal",
+                    title=f"Cheap-Slot Immersion Boost Started ({win['label']})",
+                    detail=outcome.decision_summary,
+                    severity="info",
+                    dedupe_key="cheap_immersion_boost",
+                    signature=f"started_{win['kind']}",
+                )
+            else:
+                imm_action = "failed"
+                imm_status = outcome.decision_summary
+
+    if state_dirty and hasattr(coordinator, "storage"):
+        await coordinator.storage.async_save()
+
+    attrs["smart_dhw_boost_active"] = bool(st.get("dhw_owned", False))
+    attrs["smart_dhw_boost_status"] = dhw_status
+    attrs["smart_immersion_boost_active"] = bool(st.get("diverter_owned", False))
+    attrs["smart_immersion_boost_status"] = imm_status
+    coordinator.data["dhw_result_attrs"] = attrs
+    return {
+        "dhw_action": dhw_action,
+        "dhw_status": dhw_status,
+        "immersion_action": imm_action,
+        "immersion_status": imm_status,
+        "window": win,
+    }

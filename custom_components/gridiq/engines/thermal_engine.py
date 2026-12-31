@@ -1162,8 +1162,8 @@ async def async_run_mpc(coordinator: GridIQCoordinator) -> None:
         and bool(coupled_snap.get("active_execute_eligible", False))
         and coupled_snap.get("active_target_c") is not None
     ):
-        max_b = max(0.0, min(1.5, float(controls.get("coupled_max_boost_c", 0.5))))
-        max_c = max(0.0, min(1.0, float(controls.get("coupled_max_coast_c", 0.5))))
+        max_b = max(0.0, min(2.0, float(controls.get("coupled_max_boost_c", 0.5))))
+        max_c = max(0.0, min(1.5, float(controls.get("coupled_max_coast_c", 0.5))))
         cand_t = float(coupled_snap["active_target_c"])
         t_target = round(max(t_day - max_c, min(t_day + max_b, cand_t)), 1)
         active_mode = f"Coupled: {coupled_snap.get('recommended_label', 'Optimal')}"

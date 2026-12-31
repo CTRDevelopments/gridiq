@@ -2068,6 +2068,21 @@ async def async_execute_dispatch(coordinator: GridIQCoordinator) -> None:
             shadow_active=bool(shadow_info["active"]),
             dispatcher_enabled=bool(controls.get("dispatcher_enable", True)),
         )
+    if coordinator.heat_pump_enabled:
+        from .dhw_engine import async_evaluate_cheap_slot_dhw_and_immersion
+        _disp_free_cap = float(controls.get("free_energy_cap", 0.0) or 0.0)
+        _disp_free_used = float((coordinator.data.get("dispatcher_attrs") or {}).get("free_energy_session_used_kwh", 0.0) or 0.0)
+        await async_evaluate_cheap_slot_dhw_and_immersion(
+            coordinator,
+            now=now,
+            import_rate_p=_live_imp_p,
+            free_energy_active=_free_up,
+            smart_slot_active=bool(coordinator.data.get("smart_slot_active", False)),
+            free_cap_kwh=_disp_free_cap,
+            free_used_kwh=_disp_free_used,
+            shadow_active=bool(shadow_info["active"]),
+            grid_outage_active=bool((coordinator.data.get("grid_outage") or {}).get("active", False)),
+        )
     if coordinator.config.get(CONF_DIVERTER_BOOST_ENTITY):
         from .dhw_engine import async_evaluate_diverter_export_guard
         _off_p_div = float(controls.get("offpeak_buy_price", 0.066))

@@ -66,6 +66,7 @@ _STRATEGY_LABELS: dict[str, str] = {
     "flat": "Flat Steady",
     "gentle_shift": "Gentle Tariff Shift",
     "deep_shift": "Deep / Solar Shift",
+    "adaptive": "Adaptive Optimal",
 }
 
 
@@ -641,6 +642,427 @@ def _score_candidate_dp(
     return float(res.get("total_48h_net_gbp", 0.0)), min_soc
 
 
+
+
+def _compute_dhw_standing_loss_adj_gbp(
+    *,
+    dhw_hour: int,
+    draw_hour: float,
+    standing_u_w_k: float,
+    dhw_setpoint_c: float,
+    avg_dhw_cop: float,
+    imp_48: list[float],
+) -> float:
+    """Price overnight/pre-draw-off cylinder heat loss (in £ over 48h) between charge end and expected draw-off."""
+    wait_hrs = (draw_hour - float((dhw_hour + 1) % 24)) % 24.0
+    if wait_hrs <= 0.5:
+        return 0.0
+    delta_t_amb = max(15.0, float(dhw_setpoint_c) - 20.0)
+    loss_therm_kwh_per_day = (max(0.4, standing_u_w_k) * delta_t_amb * wait_hrs) / 1000.0
+    cop_eff = max(1.8, avg_dhw_cop)
+    p_low = max(0.0, _percentile(sorted(imp_48), 0.25)) if imp_48 else 15.0
+    return round(2.0 * (loss_therm_kwh_per_day / cop_eff) * (p_low / 100.0), 4)
+
+
+def _build_adaptive_space_targets(
+    pattern_id: str,
+    rolling: list[dict[str, Any]],
+    imp_48: list[float],
+    cheap_48: list[bool],
+    *,
+    t_standard: float,
+    boost_c: float,
+    coast_c: float,
+    solcast_matrix: dict[str, float],
+    gamma: float,
+) -> tuple[list[float], list[str], float, float]:
+    """Generate comfort-bounded multi-pulse / overnight-banking / solar-surfing schedules with min 2h blocks."""
+    sorted_imp = sorted(imp_48)
+    med_p = _percentile(sorted_imp, 0.5)
+    low_p = _percentile(sorted_imp, 0.25)
+    high_p = _percentile(sorted_imp, 0.75)
+    spread_p = (max(imp_48) - min(imp_48)) if imp_48 else 0.0
+    is_flat = spread_p < 1.0
+    oats = [float(slot.get("temp_out") or 10.0) for slot in rolling]
+    oat_65 = _percentile(sorted(oats), 0.65) if oats else 12.0
+
+    raw_states: list[int] = []
+    for h, slot in enumerate(rolling):
+        dt_str = str(slot["datetime"])
+        hr = datetime.datetime.fromisoformat(dt_str).hour
+        p_h = imp_48[h] if h < len(imp_48) else med_p
+        is_cheap = bool(cheap_48[h]) if h < len(cheap_48) else (p_h <= low_p)
+        is_peak = (not is_flat) and (p_h >= max(med_p * 1.20, high_p))
+        solar_w = float(solcast_matrix.get(dt_str, 0.0)) * gamma
+        is_midday_mild = (11 <= hr <= 15) and (oats[h] >= oat_65 or solar_w >= 650.0)
+
+        if pattern_id == "overnight_bank":
+            if (is_cheap or (0 <= hr <= 5 and p_h <= low_p + 1.0)) and boost_c > 0.0:
+                raw_states.append(1)
+            elif is_peak and coast_c > 0.0:
+                raw_states.append(-1)
+            else:
+                raw_states.append(0)
+        elif pattern_id == "two_pulse_coast":
+            if is_cheap and boost_c > 0.0:
+                raw_states.append(1)
+            elif is_midday_mild and (not is_peak) and boost_c > 0.0:
+                raw_states.append(1)
+            elif (is_peak or (7 <= hr <= 10 and not is_cheap) or (16 <= hr <= 19 and not is_cheap)) and coast_c > 0.0:
+                raw_states.append(-1)
+            else:
+                raw_states.append(0)
+        else:
+            if is_midday_mild and (not is_peak) and boost_c > 0.0:
+                raw_states.append(1)
+            elif (is_peak or (0 <= hr <= 4 and is_flat)) and coast_c > 0.0:
+                raw_states.append(-1)
+            else:
+                raw_states.append(0)
+
+    smoothed = list(raw_states)
+    for i in range(1, len(smoothed) - 1):
+        if smoothed[i] == 1 and smoothed[i - 1] != 1 and smoothed[i + 1] != 1:
+            smoothed[i] = 0
+        elif smoothed[i] == -1 and smoothed[i - 1] == 1 and smoothed[i + 1] == 1:
+            smoothed[i] = 0
+
+    targets: list[float] = []
+    modes: list[str] = []
+    boost_used = 0.0
+    coast_used = 0.0
+    for st_v in smoothed:
+        if st_v > 0:
+            tgt = t_standard + boost_c
+            lbl = "Adaptive Pre-Heat"
+        elif st_v < 0:
+            tgt = t_standard - coast_c
+            lbl = "Adaptive Coast"
+        else:
+            tgt = t_standard
+            lbl = "Adaptive Hold"
+        tgt = round(max(14.0, min(26.0, tgt)), 2)
+        targets.append(tgt)
+        modes.append(lbl)
+        boost_used = max(boost_used, max(0.0, tgt - t_standard))
+        coast_used = max(coast_used, max(0.0, t_standard - tgt))
+    return targets, modes, round(boost_used, 2), round(coast_used, 2)
+
+
+async def _async_run_adaptive_thermal_search(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime,
+    start_hour_dt: datetime.datetime,
+    rolling: list[dict[str, Any]],
+    imp_48: list[float],
+    exp_48: list[float],
+    pv_48: list[float],
+    cheap_48: list[bool],
+    dp_ctx: dict[str, Any] | None,
+    topology: str,
+    live_t_in: float,
+    t_standard: float,
+    max_boost_c: float,
+    max_coast_c: float,
+    htc: float,
+    tau: float,
+    gamma: float,
+    curve: float,
+    summer_cutoff: float,
+    room_mod: str,
+    hp_max_kw: float,
+    min_comp_kw: float,
+    standby_kw: float,
+    space_cop_trim: float,
+    profile: HeatPumpProfile,
+    solcast_matrix: dict[str, float],
+    fallback_solar_fn: Any,
+    dhw_hour: int,
+    dhw_elec_kwh: float,
+    dhw_day2_elec_kwh: float,
+    dhw_dur_mins: float,
+    c_wh: float,
+    confidence_pct: int,
+) -> dict[str, Any] | None:
+    """2-stage adaptive Space + DHW risk-adjusted search (Stage 1 physics screen -> Stage 2 DP + P10 risk)."""
+    from ..const import DEFAULT_STRATEGY_APPETITE_PCT
+    from .thermal_learner import get_dhw_learning_summary
+
+    if not rolling or not imp_48:
+        return None
+
+    controls = coordinator.controls
+    appetite_pct = max(0.0, min(100.0, float(controls.get("strategy_appetite_pct", DEFAULT_STRATEGY_APPETITE_PCT))))
+    risk_lambda = 0.85 - 0.73 * (appetite_pct / 100.0)
+    if confidence_pct < 60:
+        risk_lambda = min(1.0, risk_lambda + (60 - confidence_pct) * 0.005)
+    risk_posture = "Cautious" if risk_lambda >= 0.65 else ("Savings-First" if risk_lambda <= 0.28 else "Balanced")
+
+    dhw_learn = get_dhw_learning_summary(coordinator)
+    standing_u = float(dhw_learn.get("standing_loss_u_w_k") or 2.2)
+    dhw_setpoint_c = float(controls.get("dhw_setpoint", 50.0))
+    is_wknd = now.weekday() >= 5
+    learned_draw_hr = (
+        dhw_learn.get("weekend_start_hour") if is_wknd else dhw_learn.get("weekday_start_hour")
+    ) or dhw_learn.get("learned_start_hour") or 7.0
+    draw_hour = float(learned_draw_hr)
+    avg_dhw_cop = float((coordinator.data.get("dhw_result_attrs") or {}).get("effective_dhw_cop") or 3.0)
+
+    cheapest_night_hr = min(
+        range(min(24, len(rolling))),
+        key=lambda i: (imp_48[i], abs(datetime.datetime.fromisoformat(str(rolling[i]["datetime"])).hour - 4)),
+    )
+    cheapest_dhw_clock = datetime.datetime.fromisoformat(str(rolling[cheapest_night_hr]["datetime"])).hour
+    midday_indices = [
+        i for i in range(min(24, len(rolling)))
+        if 11 <= datetime.datetime.fromisoformat(str(rolling[i]["datetime"])).hour <= 15
+    ]
+    warmest_midday_clock = (
+        datetime.datetime.fromisoformat(
+            str(rolling[max(midday_indices, key=lambda i: float(rolling[i].get("temp_out") or 10.0) + 0.002 * pv_48[i])]["datetime"])
+        ).hour
+        if midday_indices
+        else 13
+    )
+    dhw_candidates = sorted({int(dhw_hour) % 24, int(cheapest_dhw_clock) % 24, int(warmest_midday_clock) % 24})
+
+    pattern_labels = {
+        "overnight_bank": "Overnight Bank",
+        "two_pulse_coast": "2-Pulse + Coast",
+        "solar_cop_surf": "Solar / Mild COP",
+    }
+    depth_levels = [
+        (min(0.5, max_boost_c), min(0.5, max_coast_c)),
+        (max_boost_c, max_coast_c),
+    ]
+    if abs(depth_levels[0][0] - depth_levels[1][0]) < 0.05 and abs(depth_levels[0][1] - depth_levels[1][1]) < 0.05:
+        depth_levels = [depth_levels[1]]
+
+    penalty_end_dt = (dp_ctx["midnight_today"] + datetime.timedelta(hours=48)) if dp_ctx is not None else None
+    stage1_results: list[dict[str, Any]] = []
+
+    for pat_id in ("overnight_bank", "two_pulse_coast", "solar_cop_surf"):
+        for b_c, c_c in depth_levels:
+            targets, modes, b_used, c_used = _build_adaptive_space_targets(
+                pat_id,
+                rolling,
+                imp_48,
+                cheap_48,
+                t_standard=t_standard,
+                boost_c=b_c,
+                coast_c=c_c,
+                solcast_matrix=solcast_matrix,
+                gamma=gamma,
+            )
+            for cand_dhw_hr in dhw_candidates:
+                phys = _simulate_candidate_physics(
+                    rolling,
+                    targets,
+                    imp_48,
+                    live_t_in=live_t_in,
+                    htc=htc,
+                    tau=tau,
+                    gamma=gamma,
+                    curve=curve,
+                    summer_cutoff=summer_cutoff,
+                    room_mod=room_mod,
+                    hp_max_kw=hp_max_kw,
+                    min_comp_kw=min_comp_kw,
+                    standby_kw=standby_kw,
+                    space_cop_trim=space_cop_trim,
+                    profile=profile,
+                    solcast_matrix=solcast_matrix,
+                    fallback_solar_fn=fallback_solar_fn,
+                    now_date=now.date(),
+                    dhw_hour=cand_dhw_hr,
+                    dhw_elec_kwh=dhw_elec_kwh,
+                    dhw_day2_elec_kwh=dhw_day2_elec_kwh,
+                    dhw_dur_mins=dhw_dur_mins,
+                    penalty_end_dt=penalty_end_dt,
+                )
+                fast_cost = _score_candidate_direct(
+                    phys["hourly_elec_kwh"],
+                    imp_48,
+                    exp_48,
+                    pv_48,
+                    use_solar_opportunity_cost=(topology in ("hp_solar", "hp_solar_battery")),
+                )
+                dhw_loss_gbp = _compute_dhw_standing_loss_adj_gbp(
+                    dhw_hour=cand_dhw_hr,
+                    draw_hour=draw_hour,
+                    standing_u_w_k=standing_u,
+                    dhw_setpoint_c=dhw_setpoint_c,
+                    avg_dhw_cop=avg_dhw_cop,
+                    imp_48=imp_48,
+                )
+                bank_adj = _compute_thermal_bank_adjustment_gbp(
+                    t_standard=t_standard,
+                    end_temp_c=phys["end_temp_c"],
+                    c_wh=c_wh,
+                    avg_cop=phys["avg_cop"],
+                    imp_48=imp_48,
+                )
+                stage1_results.append({
+                    "pattern_id": pat_id,
+                    "pattern_label": pattern_labels[pat_id],
+                    "dhw_hour": cand_dhw_hr,
+                    "targets": targets,
+                    "modes": modes,
+                    "boost_used": b_used,
+                    "coast_used": c_used,
+                    "phys": phys,
+                    "dhw_loss_gbp": dhw_loss_gbp,
+                    "fast_total": fast_cost + bank_adj + dhw_loss_gbp + phys["backup_penalty_gbp"],
+                })
+
+    if not stage1_results:
+        return None
+
+    stage1_results.sort(key=lambda item: item["fast_total"])
+    finalists = stage1_results[:5]
+
+    rolling_p10 = [
+        {**slot, "temp_out": float(slot.get("temp_out") or 10.0) - 1.5}
+        for slot in rolling
+    ]
+    pv_48_p10 = [round(v * 0.55, 3) for v in pv_48]
+    dp_ctx_p10: dict[str, Any] | None = None
+    if dp_ctx is not None:
+        dp_ctx_p10 = dict(dp_ctx)
+        dp_ctx_p10["solar_horizon"] = [round(v * 0.55, 3) for v in dp_ctx["solar_horizon"]]
+        dp_ctx_p10["base_load_hourly"] = [round(v * 1.12, 3) for v in dp_ctx["base_load_hourly"]]
+
+    best_cand: dict[str, Any] | None = None
+    for cand in finalists:
+        phys = cand["phys"]
+        end_temp_aligned = phys["end_temp_c"]
+        min_soc_pct: float | None = None
+        if dp_ctx is not None:
+            dp_end_iso = (dp_ctx["midnight_today"] + datetime.timedelta(hours=47)).isoformat()
+            for r_idx, r_slot in enumerate(rolling):
+                if str(r_slot["datetime"]) == dp_end_iso and r_idx < len(phys["hourly_temps"]):
+                    end_temp_aligned = float(phys["hourly_temps"][r_idx])
+                    break
+            p50_cost, min_soc_pct = await coordinator.hass.async_add_executor_job(
+                _score_candidate_dp,
+                dp_ctx,
+                rolling,
+                phys["hourly_elec_kwh"],
+            )
+            scoring_mode = "coupled_battery_dp"
+            dp_end_dt = dp_ctx["midnight_today"] + datetime.timedelta(hours=48)
+            compared_hours = max(12.0, min(48.0, (dp_end_dt - start_hour_dt).total_seconds() / 3600.0))
+        else:
+            p50_cost = _score_candidate_direct(
+                phys["hourly_elec_kwh"],
+                imp_48,
+                exp_48,
+                pv_48,
+                use_solar_opportunity_cost=(topology == "hp_solar"),
+            )
+            scoring_mode = "solar_opportunity_cost" if topology == "hp_solar" else "direct_tariff"
+            compared_hours = float(max(12, len(rolling)))
+
+        phys_p10 = _simulate_candidate_physics(
+            rolling_p10,
+            cand["targets"],
+            imp_48,
+            live_t_in=live_t_in,
+            htc=htc,
+            tau=tau,
+            gamma=gamma * 0.6,
+            curve=curve,
+            summer_cutoff=summer_cutoff,
+            room_mod=room_mod,
+            hp_max_kw=hp_max_kw,
+            min_comp_kw=min_comp_kw,
+            standby_kw=standby_kw,
+            space_cop_trim=space_cop_trim,
+            profile=profile,
+            solcast_matrix={k: v * 0.55 for k, v in solcast_matrix.items()},
+            fallback_solar_fn=fallback_solar_fn,
+            now_date=now.date(),
+            dhw_hour=cand["dhw_hour"],
+            dhw_elec_kwh=dhw_elec_kwh * 1.08,
+            dhw_day2_elec_kwh=dhw_day2_elec_kwh * 1.08,
+            dhw_dur_mins=dhw_dur_mins,
+            penalty_end_dt=penalty_end_dt,
+        )
+        if dp_ctx_p10 is not None:
+            p10_cost, _ = await coordinator.hass.async_add_executor_job(
+                _score_candidate_dp,
+                dp_ctx_p10,
+                rolling_p10,
+                phys_p10["hourly_elec_kwh"],
+            )
+        else:
+            p10_cost = _score_candidate_direct(
+                phys_p10["hourly_elec_kwh"],
+                imp_48,
+                exp_48,
+                pv_48_p10,
+                use_solar_opportunity_cost=(topology == "hp_solar"),
+            )
+
+        bank_adj_gbp = _compute_thermal_bank_adjustment_gbp(
+            t_standard=t_standard,
+            end_temp_c=end_temp_aligned,
+            c_wh=c_wh,
+            avg_cop=phys["avg_cop"],
+            imp_48=imp_48,
+        )
+        downside_regret_gbp = max(0.0, p10_cost - p50_cost)
+        dhw_loss_gbp = float(cand["dhw_loss_gbp"])
+        net_48h_gbp = round(p50_cost + bank_adj_gbp + dhw_loss_gbp + phys["backup_penalty_gbp"], 2)
+        risk_score_gbp = round(net_48h_gbp + (risk_lambda * downside_regret_gbp), 4)
+
+        hourly_agenda_modes = [
+            {
+                "datetime": str(rolling[i]["datetime"]),
+                "mode": cand["modes"][i],
+                "target_c": round(float(cand["targets"][i]), 1),
+            }
+            for i in range(min(len(rolling), len(cand["modes"])))
+        ]
+        row = {
+            "id": "adaptive",
+            "label": _STRATEGY_LABELS["adaptive"],
+            "pattern_id": cand["pattern_id"],
+            "pattern_label": cand["pattern_label"],
+            "dhw_slot_hour": int(cand["dhw_hour"]),
+            "dhw_standing_loss_gbp": round(dhw_loss_gbp, 2),
+            "p10_regret_gbp": round(downside_regret_gbp, 2),
+            "risk_score_gbp": risk_score_gbp,
+            "risk_posture": risk_posture,
+            "net_48h_gbp": net_48h_gbp,
+            "energy_48h_gbp": round(p50_cost, 2),
+            "thermal_bank_adj_gbp": round(bank_adj_gbp, 2),
+            "backup_penalty_gbp": round(phys["backup_penalty_gbp"], 2),
+            "hp_kwh_48h": phys["total_elec_kwh"],
+            "avg_cop": phys["avg_cop"],
+            "min_temp_c": phys["min_temp_c"],
+            "max_temp_c": phys["max_temp_c"],
+            "end_temp_c": round(end_temp_aligned, 1),
+            "compared_hours": round(compared_hours, 1),
+            "boost_used_c": cand["boost_used"],
+            "coast_used_c": cand["coast_used"],
+            "min_soc_pct": min_soc_pct,
+            "within_comfort_band": bool(
+                cand["boost_used"] <= max_boost_c + 1e-6
+                and cand["coast_used"] <= max_coast_c + 1e-6
+            ),
+            "active_target_c": round(cand["targets"][0], 1) if cand["targets"] else round(t_standard, 1),
+            "active_mode": cand["modes"][0] if cand["modes"] else "Adaptive Hold",
+            "scoring_mode": scoring_mode,
+            "hourly_modes": hourly_agenda_modes,
+        }
+        if best_cand is None or row["risk_score_gbp"] < best_cand["risk_score_gbp"]:
+            best_cand = row
+
+    return best_cand
+
+
 async def async_evaluate_coupled_thermal(
     coordinator: GridIQCoordinator,
     *,
@@ -674,8 +1096,9 @@ async def async_evaluate_coupled_thermal(
     topology = resolve_thermal_topology(coordinator)
     controls = coordinator.controls
     execute_enabled = bool(controls.get("coupled_thermal_execute", False))
-    max_boost_c = max(0.0, min(1.5, float(controls.get("coupled_max_boost_c", DEFAULT_COUPLED_MAX_BOOST_C))))
-    max_coast_c = max(0.0, min(1.0, float(controls.get("coupled_max_coast_c", DEFAULT_COUPLED_MAX_COAST_C))))
+    adaptive_enabled = bool(controls.get("coupled_adaptive_search", False))
+    max_boost_c = max(0.0, min(2.0, float(controls.get("coupled_max_boost_c", DEFAULT_COUPLED_MAX_BOOST_C))))
+    max_coast_c = max(0.0, min(1.5, float(controls.get("coupled_max_coast_c", DEFAULT_COUPLED_MAX_COAST_C))))
     min_saving_gbp = max(0.0, min(2.0, float(controls.get("coupled_min_saving_gbp", DEFAULT_COUPLED_MIN_SAVING_GBP))))
     ledger = coordinator.storage.get_coupled_thermal_ledger()
     tl_meta = get_thermal_learner_payload(coordinator, now=now)
@@ -692,6 +1115,7 @@ async def async_evaluate_coupled_thermal(
             "reason": "tariff_not_configured",
             "topology": topology,
             "execute_enabled": False,
+            "adaptive_enabled": adaptive_enabled,
             "active_execute_eligible": False,
             "max_boost_c": round(max_boost_c, 1),
             "max_coast_c": round(max_coast_c, 1),
@@ -712,6 +1136,7 @@ async def async_evaluate_coupled_thermal(
             "reason": "rates_unavailable",
             "topology": topology,
             "execute_enabled": execute_enabled,
+            "adaptive_enabled": adaptive_enabled,
             "active_execute_eligible": False,
             "max_boost_c": round(max_boost_c, 1),
             "max_coast_c": round(max_coast_c, 1),
@@ -844,9 +1269,53 @@ async def async_evaluate_coupled_thermal(
             "active_target_c": round(targets[0], 1) if targets else round(t_standard, 1),
             "active_mode": modes[0] if modes else "Standard Rate",
             "scoring_mode": scoring_mode,
+            "hourly_modes": [
+                {"datetime": str(rolling[i]["datetime"]), "mode": modes[i], "target_c": round(float(targets[i]), 1)}
+                for i in range(min(len(rolling), len(modes)))
+            ],
         }
         candidates_out.append(row)
         raw_by_id[sid] = row
+
+    if adaptive_enabled:
+        adaptive_row = await _async_run_adaptive_thermal_search(
+            coordinator,
+            now=now,
+            start_hour_dt=start_hour_dt,
+            rolling=rolling,
+            imp_48=imp_48,
+            exp_48=exp_48,
+            pv_48=pv_48,
+            cheap_48=cheap_48,
+            dp_ctx=dp_ctx,
+            topology=topology,
+            live_t_in=live_t_in,
+            t_standard=t_standard,
+            max_boost_c=max_boost_c,
+            max_coast_c=max_coast_c,
+            htc=htc,
+            tau=tau,
+            gamma=gamma,
+            curve=curve,
+            summer_cutoff=summer_cutoff,
+            room_mod=room_mod,
+            hp_max_kw=hp_max_kw,
+            min_comp_kw=min_comp_kw,
+            standby_kw=standby_kw,
+            space_cop_trim=space_cop_trim,
+            profile=profile,
+            solcast_matrix=solcast_matrix,
+            fallback_solar_fn=fallback_solar_fn,
+            dhw_hour=dhw_hour,
+            dhw_elec_kwh=dhw_elec_kwh,
+            dhw_day2_elec_kwh=dhw_day2_elec_kwh,
+            dhw_dur_mins=dhw_dur_mins,
+            c_wh=c_wh,
+            confidence_pct=int(readiness["confidence_pct"]),
+        )
+        if adaptive_row is not None:
+            candidates_out.append(adaptive_row)
+            raw_by_id["adaptive"] = adaptive_row
 
     day_scale = 24.0 / max(12.0, float(candidates_out[0].get("compared_hours", 48.0) if candidates_out else 48.0))
     cur_cost = raw_by_id["current"]["net_48h_gbp"]
@@ -927,7 +1396,10 @@ async def async_evaluate_coupled_thermal(
         "topology": topology,
         "scoring_mode": rec_row["scoring_mode"],
         "execute_enabled": execute_enabled,
+        "adaptive_enabled": adaptive_enabled,
         "active_execute_eligible": bool(exec_eligible),
+        "recommended_hourly_modes": rec_row.get("hourly_modes") or [],
+        "recommended_dhw_hour": rec_row.get("dhw_slot_hour", dhw_hour),
         "recommended_id": recommended_id,
         "recommended_label": rec_row["label"],
         "best_overall_id": best_overall["id"],

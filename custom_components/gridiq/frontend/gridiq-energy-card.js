@@ -10985,7 +10985,31 @@ export function registerEnergyCard(shared) {
               ? String(r.time || '')
               : String(r.time || '').replace(/^[A-Za-z]{3}\s+/, '');
             const evAgendaTag = Number(r.ev_kw || 0) >= 0.5 ? ` · EV ${Number(r.ev_kw).toFixed(1)}kW${r.ev_vehicle ? ` (${r.ev_vehicle})` : ''}` : '';
-          const reasonTxt = (r.reason ? String(r.reason) : '') + evAgendaTag;
+            let thermalAgendaTag = '';
+            try {
+              const _ct = this._attr('predicted_hp', 'coupled_thermal', null) || (this._wsMeta && this._wsMeta.coupled_thermal) || null;
+              const _dhwA = (this._st('dhw_result') && this._st('dhw_result').attributes) || {};
+              const _slotHr = parseInt(String(timeStr || '').slice(0, 2), 10);
+              const _parts = [];
+              if (_ct && Array.isArray(_ct.recommended_hourly_modes) && Number.isFinite(_slotHr)) {
+                const _mRow = _ct.recommended_hourly_modes.find((hm) => {
+                  const dtS = String(hm && hm.datetime ? hm.datetime : '');
+                  return parseInt(dtS.slice(11, 13), 10) === _slotHr;
+                });
+                const _mLbl = String((_mRow && _mRow.mode) || '');
+                if (_mLbl.includes('Pre-Heat') || _mLbl.includes('Boost')) _parts.push(`HP Pre-Heat (${Number(_mRow.target_c).toFixed(1)}°C)`);
+                else if (_mLbl.includes('Coast')) _parts.push(`HP Coast (${Number(_mRow.target_c).toFixed(1)}°C)`);
+              }
+              const _dhwT = String(_dhwA.target_start_time || '');
+              const _dhwHr = _ct && _ct.recommended_dhw_hour != null ? Number(_ct.recommended_dhw_hour) : (_dhwT ? parseInt(_dhwT.slice(0, 2), 10) : NaN);
+              if (Number.isFinite(_slotHr) && Number.isFinite(_dhwHr) && _slotHr === _dhwHr) _parts.push('DHW Boost');
+              if (winType === 'free' || winType === 'power_up' || winType === 'intelligent') {
+                if (_dhwA.smart_dhw_boost_active) _parts.push('DHW 1x Boost');
+                if (_dhwA.smart_immersion_boost_active) _parts.push('Immersion');
+              }
+              if (_parts.length) thermalAgendaTag = ` · ${_parts.join(' · ')}`;
+            } catch (_e) {}
+            const reasonTxt = (r.reason ? String(r.reason) : '') + evAgendaTag + thermalAgendaTag;
             const rowKey = `${horizon}_${selectedId}_${r.time}`;
             const isSelected = this._agendaSelectedIdx === rowKey;
             const actTitle = reasonTxt ? ` title="${this._escHtml(reasonTxt)}"` : '';

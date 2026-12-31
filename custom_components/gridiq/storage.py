@@ -278,6 +278,16 @@ def _default_data() -> dict[str, Any]:
         "grid_outages": [],
         "pv_strings_daily": {},
         "pv_string_doctor": {},
+        "cheap_dhw_boost_state": {
+            "dhw_owned": False,
+            "dhw_ends_at": None,
+            "dhw_source": "",
+            "dhw_started_at": None,
+            "diverter_owned": False,
+            "diverter_ends_at": None,
+            "diverter_source": "",
+            "diverter_started_at": None,
+        },
         "grid_outage_banner_dismissed_id": "",
         # Rolling 24-hour causal Decision Timeline ("Why Did GridIQ Do That?")
         "decision_timeline": [],

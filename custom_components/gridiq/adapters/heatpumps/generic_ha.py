@@ -370,6 +370,8 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
         """Translate abstract HeatPumpIntent commands into generic HA service calls."""
         if intent.intent == HeatPumpIntentType.BOOST_DIVERTER:
             return await self._async_boost_diverter(hass, config, intent)
+        if intent.intent == HeatPumpIntentType.CANCEL_DIVERTER:
+            return await self._async_cancel_diverter(hass, config, intent)
 
         clim_eid = str(config.get(CONF_HP_CLIMATE_ENTITY) or "").strip()
         flow_eid = str(config.get(CONF_HP_FLOW_SETPOINT_ENTITY) or "").strip()
@@ -773,6 +775,52 @@ class GenericHAHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     or "Triggered DHW boost via Home Assistant entity.",
                 )
 
+            if intent.intent == HeatPumpIntentType.CANCEL_DHW_BOOST:
+                acted = False
+                if boost_eid:
+                    b_domain = boost_eid.split(".", 1)[0]
+                    if b_domain in ("switch", "input_boolean"):
+                        await hass.services.async_call(
+                            b_domain, "turn_off", {"entity_id": boost_eid}, blocking=True
+                        )
+                        acted = True
+                    elif b_domain == "select":
+                        st = hass.states.get(boost_eid)
+                        opts = list((st.attributes.get("options") or []) if st else [])
+                        chosen = next(
+                            (o for cand in ("auto", "eco", "normal", "off") for o in opts if str(o).lower() == cand),
+                            None,
+                        )
+                        if chosen is not None:
+                            await hass.services.async_call(
+                                "select", "select_option", {"entity_id": boost_eid, "option": chosen}, blocking=True
+                            )
+                            acted = True
+                elif wh_eid:
+                    wh_st = hass.states.get(wh_eid)
+                    op_list = list((wh_st.attributes.get("operation_list") or []) if wh_st else [])
+                    chosen_op = next(
+                        (op for cand in ("eco", "auto", "normal", "off") for op in op_list if str(op).lower() == cand),
+                        None,
+                    )
+                    if chosen_op is not None:
+                        await hass.services.async_call(
+                            "water_heater",
+                            "set_operation_mode",
+                            {"entity_id": wh_eid, "operation_mode": chosen_op},
+                            blocking=True,
+                        )
+                        acted = True
+                return DispatchOutcome(
+                    applied=acted,
+                    reason_code="ha_dhw_boost_cancelled" if acted else "dhw_cancel_unsupported",
+                    decision_summary=(
+                        intent.reason or "Cancelled DHW boost via Home Assistant entity."
+                        if acted
+                        else "Configured DHW boost entity does not support remote cancel."
+                    ),
+                )
+
             if intent.intent == HeatPumpIntentType.SET_DHW_TEMP:
                 if not wh_eid:
                     return DispatchOutcome(
@@ -915,6 +963,8 @@ class MonitorHeatPumpAdapter(SharedHeatPumpAdapterBase):
         """Refuse all heat pump writes in Monitor-Only mode while allowing standalone decoupled diverter control."""
         if intent.intent == HeatPumpIntentType.BOOST_DIVERTER:
             return await self._async_boost_diverter(hass, config, intent)
+        if intent.intent == HeatPumpIntentType.CANCEL_DIVERTER:
+            return await self._async_cancel_diverter(hass, config, intent)
         return DispatchOutcome(
             applied=False,
             reason_code="advisory_only",

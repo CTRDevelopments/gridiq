@@ -584,3 +584,89 @@ class SharedHeatPumpAdapterBase(BaseHeatPumpAdapter):
             reason_code="diverter_boosted",
             decision_summary=intent.reason or f"Triggered diverter boost via {eid}.",
         )
+
+    async def _async_cancel_diverter(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: HeatPumpIntent,
+    ) -> DispatchOutcome:
+        """Cancel an active GridIQ-owned immersion / solar diverter boost cleanly."""
+        eid = str(config.get(CONF_DIVERTER_BOOST_ENTITY) or "").strip()
+        if not eid:
+            return DispatchOutcome(
+                applied=False,
+                reason_code="diverter_not_configured",
+                decision_summary="No solar diverter boost entity configured.",
+            )
+
+        domain = eid.split(".", 1)[0] if "." in eid else ""
+        is_myenergi_eddi = (
+            "eddi" in eid.lower()
+            or get_entity_platform(hass, eid) == "myenergi"
+        )
+        try:
+            if is_myenergi_eddi and hass.services.has_service("myenergi", "myenergi_eddi_boost"):
+                boost_target = str(
+                    intent.diverter_target
+                    or config.get(CONF_DIVERTER_BOOST_TARGET)
+                    or DEFAULT_DIVERTER_BOOST_TARGET
+                ).strip()
+                await hass.services.async_call(
+                    "myenergi",
+                    "myenergi_eddi_boost",
+                    {"entity_id": eid, "target": boost_target, "time": 0},
+                    blocking=True,
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="eddi_diverter_cancelled",
+                    decision_summary=intent.reason or f"Cancelled myenergi Eddi boost ({boost_target}, 0 min) via {eid}.",
+                    details={"target": boost_target, "time": 0, "entity_id": eid},
+                )
+
+            if domain in ("switch", "input_boolean"):
+                await hass.services.async_call(
+                    domain, "turn_off", {"entity_id": eid}, blocking=True
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="diverter_switch_off",
+                    decision_summary=intent.reason or f"Turned off immersion switch {eid}.",
+                )
+            if domain == "select":
+                st = hass.states.get(eid)
+                opts = list((st.attributes.get("options") or []) if st else [])
+                target_opt = next(
+                    (
+                        o
+                        for cand in ("Normal", "Stopped", "Auto", "Off")
+                        for o in opts
+                        if str(o).lower() == cand.lower()
+                    ),
+                    None,
+                )
+                if target_opt is not None:
+                    await hass.services.async_call(
+                        "select",
+                        "select_option",
+                        {"entity_id": eid, "option": target_opt},
+                        blocking=True,
+                    )
+                    return DispatchOutcome(
+                        applied=True,
+                        reason_code="diverter_select_cancelled",
+                        decision_summary=intent.reason or f"Returned diverter {eid} to {target_opt}.",
+                    )
+            return DispatchOutcome(
+                applied=False,
+                reason_code="diverter_cancel_unsupported",
+                decision_summary=f"Diverter entity {eid} does not support remote cancel.",
+            )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ failed to cancel diverter %s: %s", eid, err)
+            return DispatchOutcome(
+                applied=False,
+                reason_code="diverter_cancel_failed",
+                decision_summary=f"Failed to cancel diverter boost: {err}",
+            )

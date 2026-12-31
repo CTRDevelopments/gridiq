@@ -1502,7 +1502,14 @@ export function registerThermalCard(shared) {
                   : (r.within_comfort_band
                     ? '<span class="tco-badge ok">In Band</span>'
                     : '<span class="tco-badge warn">Outside</span>');
-                const breakdownTip = `Energy ${fmtMoney(r.energy_48h_gbp || r.net_48h_gbp)} · Thermal bank ${Number(r.thermal_bank_adj_gbp || 0) >= 0 ? '+' : ''}${fmtMoney(r.thermal_bank_adj_gbp || 0)}${Number(r.backup_penalty_gbp || 0) > 0 ? ` · Backup ${fmtMoney(r.backup_penalty_gbp)}` : ''}`;
+                const isAdap = r.id === 'adaptive';
+                const dhwHrTxt = (isAdap && r.dhw_slot_hour != null) ? `DHW ${String(Number(r.dhw_slot_hour)).padStart(2, '0')}:00` : '';
+                const adapMeta = isAdap
+                  ? [r.pattern_label, dhwHrTxt, r.risk_posture ? `${r.risk_posture}` : ''].filter(Boolean).join(' · ')
+                  : '';
+                const p10Extra = (isAdap && Number(r.p10_regret_gbp || 0) > 0) ? ` · P10 Risk +${fmtMoney(r.p10_regret_gbp)}` : '';
+                const dhwLossExtra = (isAdap && Number(r.dhw_standing_loss_gbp || 0) > 0) ? ` · DHW Loss ${fmtMoney(r.dhw_standing_loss_gbp)}` : '';
+                const breakdownTip = `Energy ${fmtMoney(r.energy_48h_gbp || r.net_48h_gbp)} · Thermal bank ${Number(r.thermal_bank_adj_gbp || 0) >= 0 ? '+' : ''}${fmtMoney(r.thermal_bank_adj_gbp || 0)}${dhwLossExtra}${p10Extra}${Number(r.backup_penalty_gbp || 0) > 0 ? ` · Backup ${fmtMoney(r.backup_penalty_gbp)}` : ''}`;
                 const tempTxt = `${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C`;
                 const socSub = showMinSoc && r.min_soc_pct !== null && r.min_soc_pct !== undefined
                   ? `<div class="tco-sub">Min ${Number(r.min_soc_pct).toFixed(0)}% SoC</div>`
@@ -1511,7 +1518,7 @@ export function registerThermalCard(shared) {
                   <tr class="${isRec ? 'tco-row-rec' : ''}">
                     <td>
                       <div class="tco-name">${this._escHtml(r.label || r.id)}</div>
-                      <div class="tco-sub">${badge}</div>
+                      <div class="tco-sub">${badge}${adapMeta ? ` <span class="tco-sub-meta">${this._escHtml(adapMeta)}</span>` : ''}</div>
                     </td>
                     <td title="${this._escHtml(breakdownTip)}">
                       <div><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></div>
@@ -1869,10 +1876,16 @@ export function registerThermalCard(shared) {
       const hasDivGuard = Boolean(this._resolveEntityId('diverter_export_guard'));
       const divGuardOn = hasDivGuard && this._isOn('diverter_export_guard');
       const divGuardReason = String(this._attr('dhw_result', 'diverter_export_guard_reason', '') || '');
+      const dhwSmartOn = this._isOn('dhw_smart_slot_boost');
+      const dhwSmartSt = String(this._attr('dhw_result', 'smart_dhw_boost_status', dhwSmartOn ? 'Standby (≥15m slots)' : 'Off — manual / controller only') || '');
+      const immCheapMode = this._str('diverter_cheap_boost_mode', 'Off');
+      const immCheapOpts = (this._st('diverter_cheap_boost_mode')?.attributes?.options) || ['Off', 'Free & Negative Only', 'Free + Paid Smart Slots'];
+      const immCheapSt = String(this._attr('dhw_result', 'smart_immersion_boost_status', '') || '');
       const dhwBody = `
         ${dhwSimBannerHtml}
         ${(canControlDhw || hasDivGuard) ? `<div class="ctrl-grid-3" style="margin-bottom:10px;">
           ${canControlDhw ? `<div class="toggle-card ${dhwAutoOn ? 'on-green' : ''}" data-toggle="dhw_auto_schedule"><div><div class="ctrl-title">DHW Auto-Schedule</div><div class="ctrl-sub">${dhwAutoOn ? 'Auto-Boosting' : 'Advisory Only'}</div></div><div class="switch ${dhwAutoOn ? 'checked' : ''}"></div></div>` : ''}
+          ${canControlDhw ? `<div class="toggle-card ${dhwSmartOn ? 'on-green' : ''}" data-toggle="dhw_smart_slot_boost" data-tip="Triggers a native 1x hot water boost (Vaillant eBUSd HwcSFMode=load) during verified Free Energy, Negative-Rate, or Smart-Charge slots with ≥15 min remaining, and cancels cleanly (HwcSFMode=auto) when the slot ends. Leaves warm tanks untouched."><div><div class="ctrl-title">Smart / Free-Energy DHW Boost</div><div class="ctrl-sub">${this._escHtml(dhwSmartSt)}</div></div><div class="switch ${dhwSmartOn ? 'checked' : ''}"></div></div>` : ''}
           ${hasDivGuard ? `<div class="toggle-card ${divGuardOn ? 'on-green' : ''}" data-toggle="diverter_export_guard" data-tip="Automatically switches your solar diverter (e.g. Eddi) to Stopped during paid export so 1.0 COP immersion does not undercut your higher-COP heat pump. Preserves manual wall-unit boosts when status sensor is mapped."><div><div class="ctrl-title">Diverter Export Guard</div><div class="ctrl-sub">${divGuardOn ? (divGuardReason ? this._escHtml(divGuardReason) : 'Stopping uncommanded immersion during export') : 'Off — diverter manages surplus locally'}</div></div><div class="switch ${divGuardOn ? 'checked' : ''}"></div></div>` : ''}
         </div>` : ''}
         <div class="sliders-grid-3">
@@ -1881,6 +1894,7 @@ export function registerThermalCard(shared) {
           ${(dhwSched === 'Custom Time' && this._resolveEntityId('dhw_custom_start_hour')) ? `<div class="ctrl-box" data-tip="Pick the exact time of day GridIQ simulates your hot water cycle."><div class="slider-top"><span class="ctrl-label">Simulated DHW Start Time</span><span class="slider-val blue" data-fmt="hhmm">${dhwCustomFmt}</span></div><input type="range" min="0" max="23.5" step="0.5" value="${dhwCustomHr}" data-slider="dhw_custom_start_hour" /></div>` : ''}
           ${showDhwSizing ? `<div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Cylinder Volume</span><span class="slider-val blue" data-fmt="vol">${dhwVol.toFixed(0)} L</span></div><input type="range" min="150" max="500" step="10" value="${dhwVol}" data-slider="dhw_volume" /></div>` : ''}
           ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box"><label class="ctrl-label">Solar Diverter Element</label><select class="ctrl-select" data-select="diverter_boost_target">${diverterOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === diverterTarget ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
+          ${showDhwSizing && caps.supports_diverter_boost ? `<div class="ctrl-box" data-tip="Optionally turn on your tank immersion heater (Eddi exact-minute boost or switch) during Free/Negative or Smart Charge windows (≥15 min remaining) and cancel automatically when the slot ends.${immCheapSt ? ` Status: ${immCheapSt}` : ''}"><label class="ctrl-label">Immersion Boost on Cheap/Free Slots</label><select class="ctrl-select" data-select="diverter_cheap_boost_mode">${immCheapOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === immCheapMode ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select></div>` : ''}
         </div>
       `;
 
@@ -1908,6 +1922,7 @@ export function registerThermalCard(shared) {
       const ctMeta = this._getCoupledThermalMeta() || {};
       const tariffOk = this._isTariffConfigured();
       const ctExecOn = tariffOk && this._isOn('coupled_thermal_execute');
+      const ctAdapOn = tariffOk && this._isOn('coupled_adaptive_search');
       const ctBoost = this._num('coupled_max_boost_c', Number(ctMeta.max_boost_c ?? 0.5));
       const ctCoast = this._num('coupled_max_coast_c', Number(ctMeta.max_coast_c ?? 0.5));
       const ctMinSav = this._num('coupled_min_saving_gbp', Number(ctMeta.min_saving_gbp ?? 0.15));
@@ -1956,9 +1971,15 @@ export function registerThermalCard(shared) {
             </button>
           </div>
           ${ctConfirmHtml}
+          <div class="ctrl-grid-3" style="margin-top:8px;">
+            <div class="toggle-card ${ctAdapOn ? 'on-green' : ''}" data-toggle="coupled_adaptive_search" data-tip="Runs a 2-stage risk-adjusted search across multi-pulse (heat → coast → heat), overnight thermal banking, solar COP surfing, and DHW timing (with standing loss &amp; P10 downside risk). Simulates as a 5th row without forcing execution unless Auto-Execute is also ON.">
+              <div><div class="ctrl-title">Adaptive Search (Sim)</div><div class="ctrl-sub">${ctAdapOn ? 'Showing 5th Adaptive Optimal row' : 'Off — 4 standard templates'}</div></div>
+              <div class="switch ${ctAdapOn ? 'checked' : ''}"></div>
+            </div>
+          </div>
           <div class="sliders-grid-3" style="margin-top:10px;">
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C</span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C</span></div><input type="range" min="0" max="1.0" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C</span></div><input type="range" min="0" max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C</span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
             <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Daily Saving</span><span class="slider-val green">${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/d</span></div><input type="range" min="0" max="2.0" step="0.05" value="${ctMinSav.toFixed(2)}" data-slider="coupled_min_saving_gbp"></div>
           </div>
         `;

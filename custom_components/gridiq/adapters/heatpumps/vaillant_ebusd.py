@@ -475,6 +475,8 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
         """Translate abstract HeatPumpIntent commands into Vaillant eBUSd MQTT writes."""
         if intent.intent == HeatPumpIntentType.BOOST_DIVERTER:
             return await self._async_boost_diverter(hass, config, intent)
+        if intent.intent == HeatPumpIntentType.CANCEL_DIVERTER:
+            return await self._async_cancel_diverter(hass, config, intent)
 
         if not hass.services.has_service("mqtt", "publish"):
             return DispatchOutcome(
@@ -484,6 +486,9 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             )
 
         prefix = str(config.get(CONF_EBUSD_PREFIX, "ebusd")).strip("/") or "ebusd"
+        from ...engines.dhw_engine import _detect_ebusd_controller_circuit
+
+        circuit = _detect_ebusd_controller_circuit(hass) or "720"
 
         try:
             if intent.intent == HeatPumpIntentType.SET_FLOW_TEMP:
@@ -521,12 +526,12 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 if intent.restore_hvac_mode:
                     mode_payload = str(intent.restore_hvac_mode).strip().lower()
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/720/Hc1ManualOPMode/set", mode_payload
+                        hass, f"{prefix}/{circuit}/Hc1ManualOPMode/set", mode_payload
                     )
                 if intent.target_temp_c is not None:
                     room_val = max(5.0, min(30.0, round(float(intent.target_temp_c), 1)))
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/720/Hc1DayTemp/set", f"{room_val:.1f}"
+                        hass, f"{prefix}/{circuit}/Hc1DayTemp/set", f"{room_val:.1f}"
                     )
                 if intent.restore_flow_temp_c is not None:
                     flow_val = max(15.0, min(60.0, round(float(intent.restore_flow_temp_c), 1)))
@@ -536,7 +541,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 if intent.restore_heating_curve is not None:
                     curve_val = max(0.1, min(1.5, round(float(intent.restore_heating_curve), 2)))
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/720/Hc1HeatCurve/set", f"{curve_val:.2f}"
+                        hass, f"{prefix}/{circuit}/Hc1HeatCurve/set", f"{curve_val:.2f}"
                     )
                 if intent.verify_after_write and not self.verify_restored(hass, config, intent):
                     return DispatchOutcome(
@@ -558,7 +563,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     else 5.0
                 )
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/Hc1DayTemp/set", f"{setback:.1f}"
+                    hass, f"{prefix}/{circuit}/Hc1DayTemp/set", f"{setback:.1f}"
                 )
                 return DispatchOutcome(
                     applied=True,
@@ -576,10 +581,10 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 room_val = max(5.0, min(30.0, round(float(intent.target_temp_c), 1)))
                 if str(intent.modulation_mode or "").lower() == "manual":
                     await self._async_mqtt_publish(
-                        hass, f"{prefix}/720/Hc1ManualOPMode/set", "manual"
+                        hass, f"{prefix}/{circuit}/Hc1ManualOPMode/set", "manual"
                     )
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/Hc1DayTemp/set", f"{room_val:.1f}"
+                    hass, f"{prefix}/{circuit}/Hc1DayTemp/set", f"{room_val:.1f}"
                 )
                 return DispatchOutcome(
                     applied=True,
@@ -597,7 +602,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     )
                 curve_val = max(0.1, min(1.5, round(float(intent.heating_curve), 2)))
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/Hc1HeatCurve/set", f"{curve_val:.2f}"
+                    hass, f"{prefix}/{circuit}/Hc1HeatCurve/set", f"{curve_val:.2f}"
                 )
                 return DispatchOutcome(
                     applied=True,
@@ -608,7 +613,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
             if intent.intent == HeatPumpIntentType.SET_ROOM_MODULATION:
                 mode_str = str(intent.modulation_mode or "active").strip().lower()
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/Hc1RoomTempModKind/set", mode_str
+                    hass, f"{prefix}/{circuit}/Hc1RoomTempModKind/set", mode_str
                 )
                 return DispatchOutcome(
                     applied=True,
@@ -617,21 +622,26 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                 )
 
             if intent.intent == HeatPumpIntentType.BOOST_DHW:
-                setpoint = (
-                    float(intent.target_temp_c)
-                    if intent.target_temp_c is not None
-                    else 50.0
-                )
+                # Native one-time cylinder charge via HwcSFMode=load (leaves HwcOpMode & HwcTempDesired untouched)
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/HwcOPMode/set", "manual"
-                )
-                await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/HwcTempDesired/set", f"{setpoint:.1f}"
+                    hass, f"{prefix}/{circuit}/HwcSFMode/set", "load"
                 )
                 return DispatchOutcome(
                     applied=True,
                     reason_code="ebusd_dhw_boosted",
-                    decision_summary=intent.reason or f"Triggered Vaillant DHW boost to {setpoint:.0f}°C.",
+                    decision_summary=intent.reason or f"Triggered Vaillant 1x DHW charge ({circuit}/HwcSFMode = load).",
+                    details={"circuit": circuit, "topic": f"{prefix}/{circuit}/HwcSFMode/set", "payload": "load"},
+                )
+
+            if intent.intent == HeatPumpIntentType.CANCEL_DHW_BOOST:
+                await self._async_mqtt_publish(
+                    hass, f"{prefix}/{circuit}/HwcSFMode/set", "auto"
+                )
+                return DispatchOutcome(
+                    applied=True,
+                    reason_code="ebusd_dhw_boost_cancelled",
+                    decision_summary=intent.reason or f"Ended Vaillant DHW boost ({circuit}/HwcSFMode = auto).",
+                    details={"circuit": circuit, "topic": f"{prefix}/{circuit}/HwcSFMode/set", "payload": "auto"},
                 )
 
             if intent.intent == HeatPumpIntentType.SET_DHW_TEMP:
@@ -643,7 +653,7 @@ class VaillantEBUSDHeatPumpAdapter(SharedHeatPumpAdapterBase):
                     )
                 setpoint = max(35.0, min(65.0, round(float(intent.target_temp_c), 1)))
                 await self._async_mqtt_publish(
-                    hass, f"{prefix}/720/HwcTempDesired/set", f"{setpoint:.1f}"
+                    hass, f"{prefix}/{circuit}/HwcTempDesired/set", f"{setpoint:.1f}"
                 )
                 return DispatchOutcome(
                     applied=True,

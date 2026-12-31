@@ -23,7 +23,9 @@ from .const import (
     DEFAULT_MANUAL_RATE_OVERRIDE,
     DEFAULT_PHASE_ASSIST_ALERTS,
     DEFAULT_BATTERY_PREHEAT_ENABLED,
+    DEFAULT_COUPLED_ADAPTIVE_SEARCH,
     DEFAULT_COUPLED_THERMAL_EXECUTE,
+    DEFAULT_DHW_SMART_SLOT_BOOST,
     DEFAULT_DAILY_AUTO_OPTIMIZE_STRATEGY,
     DEFAULT_SHADOW_MODE,
     DEFAULT_SMART_LOAD_FORECASTER,
@@ -302,6 +304,22 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         default_on=DEFAULT_COUPLED_THERMAL_EXECUTE,
         requires_hp=True,
     ),
+    GridIQSwitchDescription(
+        key="coupled_adaptive_search",
+        name="Adaptive Heating & DHW Search (Sim)",
+        icon="mdi:auto-fix",
+        control_key="coupled_adaptive_search",
+        default_on=DEFAULT_COUPLED_ADAPTIVE_SEARCH,
+        requires_hp=True,
+    ),
+    GridIQSwitchDescription(
+        key="dhw_smart_slot_boost",
+        name="Smart / Free-Energy DHW Boost",
+        icon="mdi:water-boiler-auto",
+        control_key="dhw_smart_slot_boost",
+        default_on=DEFAULT_DHW_SMART_SLOT_BOOST,
+        requires_hp=True,
+    ),
 )
 
 
@@ -493,10 +511,13 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             await self.coordinator.async_run_mpc_loop()
             return
 
-        if self.entity_description.key == "coupled_thermal_execute":
+        if self.entity_description.key in ("coupled_thermal_execute", "coupled_adaptive_search"):
             await self.coordinator.async_predict_heatpump_load()
             if self.coordinator.controls.get("mpc_master_switch", False):
                 await self.coordinator.async_run_mpc_loop()
+            return
+        if self.entity_description.key == "dhw_smart_slot_boost":
+            await self.coordinator.async_evaluate_cheap_dhw_and_immersion()
             return
 
         if self.entity_description.key == "flex_auto_join_octoplus":
@@ -545,12 +566,13 @@ class GridIQSwitch(CoordinatorEntity[GridIQCoordinator], SwitchEntity, RestoreEn
             if was_on or self.coordinator.storage.get_heatpump_baseline().get("mpc_has_written"):
                 await self.coordinator.async_handback_mpc()
             await self.coordinator.async_optimize_dhw()
-        elif self.entity_description.key == "coupled_thermal_execute":
+        elif self.entity_description.key in ("coupled_thermal_execute", "coupled_adaptive_search"):
             await self.coordinator.async_predict_heatpump_load()
             if self.coordinator.controls.get("mpc_master_switch", False):
                 await self.coordinator.async_run_mpc_loop()
             return
-            await self.coordinator.async_predict_heatpump_load()
+        elif self.entity_description.key == "dhw_smart_slot_boost":
+            await self.coordinator.async_evaluate_cheap_dhw_and_immersion()
             return
 
         if (

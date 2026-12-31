@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.91"
+    assert manifest["version"] == VERSION == "0.8.0-beta.92"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.91"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.92"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.91"
+    assert report.bundle_version == "0.8.0-beta.92"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.91"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.92"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.91"
+    assert wrapped_report.bundle_version == "0.8.0-beta.92"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.91"
+    assert sample_report.bundle_version == "0.8.0-beta.92"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-396%20passing" in rm_txt
+    assert "pytest-402%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-396%20passing" in rm_txt
+    assert "pytest-402%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-396%20passing" in rm_txt
+    assert "pytest-402%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-396%20passing" in rm_txt
+    assert "pytest-402%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-396%20passing" in rm_txt
+    assert "pytest-402%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.91" in mv_txt
+    assert "v0.8.0-beta.92" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,285 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.91" in mv
+    assert "v0.8.0-beta.92" in mv
+
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.92: VAILLANT HwcSFMode START/CANCEL, CHEAP-SLOT DHW & IMMERSION, ADAPTIVE SEARCH
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta92_vaillant_ebusd_auto_circuit_and_hwcsfmode_load_auto(fake_hass: Any) -> None:
+    """Vaillant eBUSd auto-detects controller circuit (e.g. ctlv3) and uses HwcSFMode load/auto without writing HwcTempDesired."""
+    from custom_components.gridiq.adapters.base import HeatPumpIntent, HeatPumpIntentType
+    from custom_components.gridiq.adapters.heatpumps.vaillant_ebusd import VaillantEBUSDHeatPumpAdapter
+    from custom_components.gridiq.const import CONF_EBUSD_PREFIX
+
+    mqtt_calls: list[dict[str, Any]] = []
+    async def _cap_mqtt(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "mqtt" and service == "publish":
+            mqtt_calls.append(dict(data))
+
+    fake_hass.services.has_service = lambda d, s: (d == "mqtt" and s == "publish")
+    fake_hass.services.async_call = _cap_mqtt
+    fake_hass.states.set("sensor.ebusd_ctlv3_hwcstoragetemp", "42.0")
+
+    adapter = VaillantEBUSDHeatPumpAdapter()
+    cfg = {CONF_EBUSD_PREFIX: "ebusd"}
+
+    res_on = await adapter.async_execute_intent(
+        fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.BOOST_DHW, target_temp_c=50.0)
+    )
+    assert res_on.applied is True
+    assert mqtt_calls[-1] == {"topic": "ebusd/ctlv3/HwcSFMode/set", "payload": "load"}
+    assert not any("HwcTempDesired" in c["topic"] or "HwcOPMode" in c["topic"] for c in mqtt_calls)
+
+    res_off = await adapter.async_execute_intent(
+        fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.CANCEL_DHW_BOOST)
+    )
+    assert res_off.applied is True
+    assert mqtt_calls[-1] == {"topic": "ebusd/ctlv3/HwcSFMode/set", "payload": "auto"}
+
+
+@pytest.mark.asyncio
+async def test_beta92_cheap_slot_dhw_starts_on_30m_free_window_skips_short_and_cancels_at_end(fake_hass: Any) -> None:
+    """Smart/Free-Energy DHW boost fires when >=15m left, skips <15m windows, persists ownership, and cancels cleanly at slot end."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_evaluate_cheap_slot_dhw_and_immersion
+
+    mqtt_calls: list[dict[str, Any]] = []
+    async def _cap_mqtt(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "mqtt" and service == "publish":
+            mqtt_calls.append(dict(data))
+
+    fake_hass.services.has_service = lambda d, s: (d == "mqtt" and s == "publish")
+    fake_hass.services.async_call = _cap_mqtt
+    fake_hass.states.set("sensor.ebusd_basv_hwcstoragetemp", "41.0")
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+        },
+    )
+    coord.controls["mpc_master_switch"] = True
+    coord.controls["dhw_smart_slot_boost"] = True
+
+    now_short = _dt.datetime(2026, 12, 31, 13, 20, 0)
+    r_short = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_short, free_energy_active=True
+    )
+    assert r_short["dhw_action"] == "blocked_short_window"
+    assert len(mqtt_calls) == 0
+
+    now_start = _dt.datetime(2026, 12, 31, 13, 0, 0)
+    r_start = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_start, free_energy_active=True
+    )
+    assert r_start["dhw_action"] == "started"
+    assert mqtt_calls[-1] == {"topic": "ebusd/basv/HwcSFMode/set", "payload": "load"}
+    assert coord.storage.data["cheap_dhw_boost_state"]["dhw_owned"] is True
+
+    now_end = _dt.datetime(2026, 12, 31, 13, 30, 0)
+    r_end = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_end, free_energy_active=False
+    )
+    assert r_end["dhw_action"] == "cancelled"
+    assert mqtt_calls[-1] == {"topic": "ebusd/basv/HwcSFMode/set", "payload": "auto"}
+    assert coord.storage.data["cheap_dhw_boost_state"]["dhw_owned"] is False
+
+
+@pytest.mark.asyncio
+async def test_beta92_immersion_eddi_boost_mode_free_vs_paid_and_time_zero_cancel(fake_hass: Any) -> None:
+    """Immersion Boost respects 'Free & Negative Only' vs paid smart slots, passes exact remaining mins, cancels with time=0, and yields to Export Guard."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_DIVERTER_BOOST_ENTITY,
+        CONF_DIVERTER_BOOST_TARGET,
+        CONF_ENABLE_HEAT_PUMP,
+    )
+    from custom_components.gridiq.engines.dhw_engine import (
+        async_evaluate_cheap_slot_dhw_and_immersion,
+        async_evaluate_diverter_export_guard,
+    )
+
+    eddi_calls: list[dict[str, Any]] = []
+    async def _cap_eddi(domain: str, service: str, data: dict[str, Any], blocking: bool = False) -> None:
+        if domain == "myenergi" and service == "myenergi_eddi_boost":
+            eddi_calls.append(dict(data))
+
+    fake_hass.services.has_service = lambda d, s: (d == "myenergi" and s == "myenergi_eddi_boost")
+    fake_hass.services.async_call = _cap_eddi
+    fake_hass.states.set("select.myenergi_eddi_operating_mode", "Normal", {"options": ["Normal", "Stopped"]})
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_DIVERTER_BOOST_ENTITY: "select.myenergi_eddi_operating_mode",
+            CONF_DIVERTER_BOOST_TARGET: "Heater 1",
+        },
+    )
+    coord.controls["diverter_cheap_boost_mode"] = "Free & Negative Only"
+    coord.controls["diverter_export_guard"] = True
+
+    now_t = _dt.datetime(2026, 12, 31, 14, 0, 0)
+    r_paid = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_t, import_rate_p=7.0, smart_slot_active=True
+    )
+    assert r_paid["immersion_action"] == "idle"
+    assert len(eddi_calls) == 0
+
+    r_free = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=now_t, import_rate_p=0.0, free_energy_active=True
+    )
+    assert r_free["immersion_action"] == "started"
+    assert eddi_calls[-1] == {"entity_id": "select.myenergi_eddi_operating_mode", "target": "Heater 1", "time": 30}
+
+    eg_res = await async_evaluate_diverter_export_guard(
+        coord, export_rate_p=15.0, offpeak_buy_rate_p=6.6
+    )
+    assert eg_res["action"] == "owned_dump"
+
+    r_end = await async_evaluate_cheap_slot_dhw_and_immersion(
+        coord, now=_dt.datetime(2026, 12, 31, 14, 30, 0), import_rate_p=25.0, free_energy_active=False
+    )
+    assert r_end["immersion_action"] == "cancelled"
+    assert eddi_calls[-1]["time"] == 0
+
+
+@pytest.mark.asyncio
+async def test_beta92_adaptive_search_toggle_simulates_5th_row_respecting_widened_comfort_and_risk(fake_hass: Any) -> None:
+    """Turning Adaptive Search (Sim) ON emits a 5th 'adaptive' row bounded by widened comfort sliders (+2.0/-1.5C) with P10 risk & DHW slot."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_TARIFF_CONFIGURED,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import async_evaluate_coupled_thermal
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_TARIFF_CONFIGURED: True,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+        },
+    )
+    coord.controls["coupled_adaptive_search"] = True
+    coord.controls["coupled_thermal_execute"] = False
+    coord.controls["coupled_max_boost_c"] = 1.8
+    coord.controls["coupled_max_coast_c"] = 1.2
+
+    now = _dt.datetime(2026, 12, 31, 0, 0, 0)
+    rolling = [
+        {"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 5.0 + (4.0 if 11 <= (h % 24) <= 15 else 0.0), "condition": "cloudy"}
+        for h in range(48)
+    ]
+    res = await async_evaluate_coupled_thermal(
+        coord,
+        now=now,
+        start_hour_dt=now,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=20.5,
+        t_standard=20.5,
+        t_offpeak=21.0,
+        htc=180.0,
+        tau=65.0,
+        gamma=0.25,
+        curve=0.5,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _hr, _cond: 0.0,
+        offpeak_windows=[{"start": "00:00", "end": "06:00"}],
+        dhw_hour=4,
+        dhw_elec_kwh=1.8,
+        dhw_day2_elec_kwh=1.8,
+        dhw_dur_mins=45.0,
+    )
+    assert res["available"] is True
+    assert res["adaptive_enabled"] is True
+    assert res["execute_enabled"] is False
+    ids = [r["id"] for r in res["strategies"]]
+    assert ids == ["current", "flat", "gentle_shift", "deep_shift", "adaptive"]
+    adap = next(r for r in res["strategies"] if r["id"] == "adaptive")
+    assert adap["pattern_label"] in ("Overnight Bank", "2-Pulse + Coast", "Solar / Mild COP")
+    assert adap["boost_used_c"] <= 1.8 + 1e-6
+    assert adap["coast_used_c"] <= 1.2 + 1e-6
+    assert adap["p10_regret_gbp"] >= 0.0
+    assert 0 <= int(adap["dhw_slot_hour"]) <= 23
+
+
+def test_beta92_widened_sliders_new_entities_and_switch_cleanup() -> None:
+    """Verify widened coupled comfort sliders (+2.0/-1.5C), new switch/select definitions, and switch.py dead-code cleanup."""
+    from custom_components.gridiq.number import NUMBERS
+    from custom_components.gridiq.select import SELECTS
+    from custom_components.gridiq.switch import SWITCHES
+
+    num_by_k = {n.key: n for n in NUMBERS}
+    assert num_by_k["coupled_max_boost_c"].native_max_value == 2.0
+    assert num_by_k["coupled_max_coast_c"].native_max_value == 1.5
+
+    sw_keys = {s.key for s in SWITCHES}
+    assert "coupled_adaptive_search" in sw_keys
+    assert "dhw_smart_slot_boost" in sw_keys
+
+    sel_by_k = {s.key: s for s in SELECTS}
+    assert "diverter_cheap_boost_mode" in sel_by_k
+    assert sel_by_k["diverter_cheap_boost_mode"].options == ["Off", "Free & Negative Only", "Free + Paid Smart Slots"]
+
+
+def test_beta92_frontend_controls_energy_agenda_tags_and_docs_parity() -> None:
+    """Verify thermal card toggles/widened sliders, energy card Agenda tags, and updated docs/badge."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    hg = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+
+    for tok in (
+        'data-toggle="coupled_adaptive_search"',
+        'data-toggle="dhw_smart_slot_boost"',
+        'data-select="diverter_cheap_boost_mode"',
+        'max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"',
+        'max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"',
+        "P10 Risk",
+    ):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    for tok in ("HP Pre-Heat", "HP Coast", "DHW Boost", "Immersion"):
+        assert tok in ec, f"Missing {tok!r} in gridiq-energy-card.js"
+
+    assert "- **Live Tab:**" in ug and "- **Settings Tab:**" in ug
+    assert "Adaptive Search (Sim)" in ug and "HwcSFMode = load" in ug
+    assert "HwcSFMode/set = load" in hg and "myenergi.myenergi_eddi_boost" in hg
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
