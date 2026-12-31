@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.95"
+    assert manifest["version"] == VERSION == "0.8.0-beta.96"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.95"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.96"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.95"
+    assert report.bundle_version == "0.8.0-beta.96"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.95"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.96"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.95"
+    assert wrapped_report.bundle_version == "0.8.0-beta.96"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.95"
+    assert sample_report.bundle_version == "0.8.0-beta.96"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-415%20passing" in rm_txt
+    assert "pytest-422%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-415%20passing" in rm_txt
+    assert "pytest-422%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-415%20passing" in rm_txt
+    assert "pytest-422%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-415%20passing" in rm_txt
+    assert "pytest-422%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-415%20passing" in rm_txt
+    assert "pytest-422%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.95" in mv_txt
+    assert "v0.8.0-beta.96" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.95" in mv
+    assert "v0.8.0-beta.96" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -23184,3 +23184,364 @@ def test_beta95_energy_card_ledger_shows_apples_to_apples_soc_adjusted_actual_an
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.96: SIGENERGY FULL-RATE & HOUSE-LOAD EXPORT FIXES, 48H DP FORWARD-PASS
+#          PARITY, OAT-COP DHW SHIFTING, STAGE-2 DIVERSITY, P10 STRESS & UI FIX
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta96_sigenergy_full_rate_force_charge_uses_max_charge_rate_not_5kw(
+    fake_hass: Any,
+) -> None:
+    """When FORCE_CHARGE sends target_power_kw=None (full rate), Sigenergy uses intent.max_charge_rate_kw (e.g. 9.5 kW) or entity max instead of 5.0 kW."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set(
+        "select.sigen_plant_remote_ems_control_mode",
+        "Maximum Self Consumption",
+        {"options": ["Maximum Self Consumption", "Command Charging (Grid First)"]},
+    )
+    fake_hass.states.set(
+        "number.sigen_plant_ess_max_charging_limit",
+        "5.0",
+        {"unit_of_measurement": "kW", "min": 0, "max": 12.0},
+    )
+    cfg = {
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_charging_limit",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+
+    # 1. target_power_kw=None with max_charge_rate_kw=9.5 -> writes 9.5 kW (NOT 5.0 kW!)
+    out = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=None, max_charge_rate_kw=9.5),
+    )
+    assert out.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_charging_limit").state) == 9.5
+
+    # 2. Both target_power_kw=None and max_charge_rate_kw=None -> falls back to entity rated max (12.0 kW)
+    out2 = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=None, max_charge_rate_kw=None),
+    )
+    assert out2.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_charging_limit").state) == 12.0
+
+
+@pytest.mark.asyncio
+async def test_beta96_sigenergy_force_export_adds_net_house_load_and_conversion_headroom(
+    fake_hass: Any,
+) -> None:
+    """On Sigenergy FORCE_EXPORT with live house load mapped, ess_max_discharging_limit includes net house load (home - PV) + conversion headroom, clamped to entity max."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_HOME_POWER,
+        CONF_PV_POWER,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sigen_plant_remote_ems_enable", "on")
+    fake_hass.states.set(
+        "select.sigen_plant_remote_ems_control_mode",
+        "Maximum Self Consumption",
+        {"options": ["Maximum Self Consumption", "Command Discharging (ESS First)", "Command Discharging (PV First)"]},
+    )
+    fake_hass.states.set(
+        "number.sigen_plant_ess_max_discharging_limit",
+        "10.0",
+        {"unit_of_measurement": "kW", "min": 0, "max": 12.0},
+    )
+    fake_hass.states.set("sensor.sigen_plant_consumed_power", "1.9", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.sigen_plant_pv_power", "0.0", {"unit_of_measurement": "kW"})
+
+    cfg = {
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_plant_remote_ems_enable",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_plant_remote_ems_control_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_plant_ess_max_discharging_limit",
+        CONF_HOME_POWER: "sensor.sigen_plant_consumed_power",
+        CONF_PV_POWER: "sensor.sigen_plant_pv_power",
+    }
+    adapter = get_inverter_adapter(INVERTER_BACKEND_SIGENERGY)
+
+    # 1. Small export slot (0.8 kW export + 1.9 kW house) / 0.95 = 2.842 kW (never starves house!)
+    out_sm = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=0.8),
+    )
+    assert out_sm.applied is True
+    dis_val = float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state)
+    assert 2.75 <= dis_val <= 2.95
+
+    # 2. Large export slot (9.9 kW export + 1.9 kW house) / 0.95 = 12.42 -> clamped cleanly to entity max (12.0 kW)
+    out_lg = await adapter.async_execute_intent(
+        fake_hass,
+        cfg,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=9.9),
+    )
+    assert out_lg.applied is True
+    assert float(fake_hass.states.get("number.sigen_plant_ess_max_discharging_limit").state) == 12.0
+
+
+def test_beta96_dp_forward_pass_matches_split_efficiency_and_prevents_day2_overexport() -> None:
+    """_solve_single_pairing_dp forward extraction uses eta_ac_to_dc, eta_dc_to_ac, and eta_bat_1way so Day 2 never over-exports at 21p and buys back at 31.5p."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.simulator import _solve_single_pairing_dp
+
+    imp_96, exp_96, op_96, ld_96, pv_96 = [], [], [], [], []
+    for t in range(96):
+        hr = (t % 48) * 0.5
+        is_op = 0.5 <= hr < 5.5
+        op_96.append(is_op)
+        imp_96.append(8.5 if is_op else 31.47)
+        exp_96.append(22.0 if 16.0 <= hr < 19.0 else 11.0)
+        ld_96.append(0.25 if hr < 6 else (0.50 if 17 <= hr < 23.5 else 0.35))
+        pv_96.append(1.1 * (1.0 - abs(hr - 12.25) / 3.5) if 9.0 <= hr < 15.5 else 0.0)
+
+    rates = {
+        "pairing_id": "octopus_go_agile_outgoing",
+        "id": "octopus_go_agile_outgoing",
+        "label": "Octopus Go + Agile Outgoing",
+        "short_label": "Go + Agile Out",
+        "supplier": "Octopus",
+        "region": "B",
+        "import_source": "static",
+        "export_source": "api",
+        "forecast_slots_count": 96,
+        "import_p": imp_96,
+        "export_p": exp_96,
+        "offpeak_mask": op_96,
+        "standing_charge_p": 60.0,
+        "import_is_dynamic": False,
+        "export_is_dynamic": True,
+        "confirmed_import_mask": [True] * 96,
+        "confirmed_export_mask": [True] * 96,
+        "supports_smart_slots": False,
+        "flex_down_mask": [False] * 96,
+        "flex_up_mask": [False] * 96,
+        "vpp_yield_mask": [False] * 96,
+    }
+    res = _solve_single_pairing_dp(
+        rates,
+        start_sim_dt=_dt.datetime(2026, 12, 31, 0, 0),
+        midnight_start_kwh=2.0,
+        live_start_kwh=15.6,
+        battery_capacity_kwh=20.0,
+        floor_kwh=2.0,
+        max_grid_charge_kwh=20.0,
+        max_charge_rate_kw=10.0,
+        max_export_rate_kw=10.0,
+        efficiency_loss=0.88,
+        arbitrage_margin_pct=10.0,
+        wear_cost_p=1.0,
+        gentle_offpeak_enabled=True,
+        offpeak_hold_hours=0.0,
+        peak_arbitrage_enabled=False,
+        weekly_balance_needed=False,
+        load_horizon=ld_96,
+        solar_horizon=pv_96,
+        free_session_horizon=[False] * 96,
+        free_overlap_hrs_horizon=[0.0] * 96,
+        free_cap_import_kwh_horizon=[0.0] * 96,
+        intelligent_slot_horizon=[False] * 96,
+        t_now=31,
+        t_now_rem_hrs=0.33,
+        is_active_pairing=True,
+        actual_spend_today_gbp=0.0,
+        actual_rebate_today_gbp=0.0,
+        actual_slots=[],
+        inverter_eff=0.95,
+        battery_dc_rte=0.92,
+        high_soc_dwell_penalty_p=0.0,
+        slot_minutes=30,
+    )
+    # Day 2 evening (slots 86..94, i.e., 19:00..23:00) must NOT bottom out early at 10% after exporting!
+    day2_socs = [res["soc"][t][1] for t in range(86, 95)]
+    assert sum(1 for s in day2_socs if s <= 10.1) <= 1
+
+
+@pytest.mark.asyncio
+async def test_beta96_adaptive_dhw_shifts_from_0200_with_oat_cop_and_morning_draw_anchor(
+    fake_hass: Any,
+) -> None:
+    """Adaptive Optimal evaluates OAT-scaled DHW COP + morning shower draw-off anchor (not 02:00 timer) so DHW can shift away from 02:00."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_TARIFF_CONFIGURED,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import async_evaluate_coupled_thermal
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_TARIFF_CONFIGURED: True,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+        },
+    )
+    coord.controls["coupled_adaptive_search"] = True
+    # Seed learned controller timer at 02:00 — standing loss must NOT treat 02:00 as morning shower draw-off!
+    from custom_components.gridiq.engines.thermal_learner import get_thermal_learning_state
+    tl = get_thermal_learning_state(coord)
+    tl["dhw_run_hours_weekday"] = [2.0, 2.0, 2.0]
+    tl["dhw_loss_u_w_k"] = 3.5
+    tl["dhw_loss_samples"] = 5
+
+    now = _dt.datetime(2026, 12, 31, 0, 0, 0)
+    # 02:00 is cold (1°C), 05:00 is milder (4°C), 13:00 is warm (11°C)
+    rolling = []
+    for h in range(48):
+        clk = h % 24
+        oat = 1.0 if clk <= 3 else (4.0 if clk <= 6 else (11.0 if 11 <= clk <= 15 else 5.0))
+        rolling.append({"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": oat, "condition": "cloudy"})
+
+    res = await async_evaluate_coupled_thermal(
+        coord,
+        now=now,
+        start_hour_dt=now,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.0,
+        htc=160.0,
+        tau=60.0,
+        gamma=0.25,
+        curve=0.5,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _hr, _cond: 0.0,
+        offpeak_windows=[{"start": "00:00", "end": "06:00"}],
+        dhw_hour=2,
+        dhw_elec_kwh=2.5,
+        dhw_day2_elec_kwh=2.5,
+        dhw_dur_mins=45.0,
+    )
+    adap = next(r for r in res["strategies"] if r["id"] == "adaptive")
+    # Late off-peak (05:00) beats 02:00 on BOTH warmer OAT COP and lower pre-07:00 standing loss!
+    assert int(adap["dhw_slot_hour"]) != 2
+
+
+@pytest.mark.asyncio
+async def test_beta96_all_five_strategies_emit_p10_stress_and_robustness_badges(
+    fake_hass: Any,
+) -> None:
+    """Every row in 48-Hour Strategy Comparison receives side-by-side P10 stress delta and Robust/Moderate/Fragile classification."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_ENABLE_INVERTER_BATTERY,
+        CONF_ENABLE_SOLAR_PV,
+        CONF_TARIFF_CONFIGURED,
+    )
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_coopt import async_evaluate_coupled_thermal
+
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_TARIFF_CONFIGURED: True,
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_ENABLE_INVERTER_BATTERY: False,
+            CONF_ENABLE_SOLAR_PV: False,
+        },
+    )
+    coord.controls["coupled_adaptive_search"] = True
+
+    now = _dt.datetime(2026, 12, 31, 0, 0, 0)
+    rolling = [
+        {"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 5.0, "condition": "cloudy"}
+        for h in range(48)
+    ]
+    res = await async_evaluate_coupled_thermal(
+        coord,
+        now=now,
+        start_hour_dt=now,
+        rolling=rolling,
+        master_cache={},
+        live_t_in=21.0,
+        t_standard=21.0,
+        t_offpeak=21.5,
+        htc=180.0,
+        tau=65.0,
+        gamma=0.25,
+        curve=0.5,
+        summer_cutoff=17.0,
+        room_mod="Active",
+        hp_max_kw=7.0,
+        min_comp_kw=0.45,
+        standby_kw=0.05,
+        space_cop_trim=1.0,
+        profile=get_heatpump_profile("Vaillant aroTHERM plus 7kW"),
+        solcast_matrix={},
+        fallback_solar_fn=lambda _hr, _cond: 0.0,
+        offpeak_windows=[{"start": "00:00", "end": "06:00"}],
+        dhw_hour=4,
+        dhw_elec_kwh=1.8,
+        dhw_day2_elec_kwh=1.8,
+        dhw_dur_mins=45.0,
+    )
+    assert len(res["strategies"]) == 5
+    for row in res["strategies"]:
+        assert row["p10_regret_gbp"] is not None and row["p10_regret_gbp"] >= 0.0
+        assert row["robustness"] in ("Robust", "Moderate", "Fragile")
+
+
+def test_beta96_boost_dhw_icon_wrapped_and_robustness_badges_in_thermal_card() -> None:
+    """Boost DHW button wraps its icon in <span class="act-icon"> (fixing giant black running man) and table displays P10 stress & robustness badges."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    # Running man path removed & tuningActions wrapped in .act-icon
+    assert "M13.5 5.5c1.1 0 2-.9 2-2" not in tc
+    assert '<span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">' in tc
+    # Side-by-side P10 stress & Fragile badge CSS present
+    assert ".tco-badge.frag" in tc
+    assert "P10 +${this._escHtml(fmtMoney(p10Reg))}" in tc
+    assert "Cold+Cloudy P10 stress test" in tc
+
+
+def test_beta96_docs_and_badge_parity() -> None:
+    """README badge and Hardware Guide reflect beta.96 test count and Sigenergy full-rate + house-load export fixes."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    hg = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+    assert "House-Load Export Compensation" in hg

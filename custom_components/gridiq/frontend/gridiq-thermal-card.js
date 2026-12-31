@@ -1618,27 +1618,34 @@ export function registerThermalCard(shared) {
                 const adapMeta = isAdap
                   ? [r.pattern_label, dhwHrTxt, r.risk_posture ? `${r.risk_posture}` : ''].filter(Boolean).join(' · ')
                   : '';
-                const p10Extra = (isAdap && Number(r.p10_regret_gbp || 0) > 0) ? ` · P10 Risk +${fmtMoney(r.p10_regret_gbp)}` : '';
-                const dhwLossExtra = (isAdap && Number(r.dhw_standing_loss_gbp || 0) > 0) ? ` · DHW Loss ${fmtMoney(r.dhw_standing_loss_gbp)}` : '';
+                const p10Reg = r.p10_regret_gbp != null ? Number(r.p10_regret_gbp) : null;
+                const p10Soc = r.p10_min_soc_pct != null ? Number(r.p10_min_soc_pct) : null;
+                const robLbl = String(r.robustness || '');
+                const robCls = robLbl === 'Robust' ? 'ok' : (robLbl === 'Fragile' ? 'frag' : 'warn');
+                const robChip = robLbl ? `<span class="tco-badge ${robCls}" title="Cold+Cloudy P10 stress test (-2°C, 55% solar, +12% load): +${fmtMoney(p10Reg || 0)} downside${p10Soc !== null ? ` · P10 Min ${p10Soc.toFixed(0)}% SoC` : ''}">${this._escHtml(robLbl)}</span>` : '';
+                const p10Extra = p10Reg !== null ? ` · P10 Risk +${fmtMoney(p10Reg)}${p10Soc !== null ? ` (Min ${p10Soc.toFixed(0)}% SoC)` : ''}` : '';
+                const dhwLossExtra = (isAdap && Math.abs(Number(r.dhw_standing_loss_gbp || 0)) >= 0.01) ? ` · DHW Loss ${Number(r.dhw_standing_loss_gbp) >= 0 ? '+' : ''}${fmtMoney(r.dhw_standing_loss_gbp)}` : '';
                 const breakdownTip = `Energy ${fmtMoney(r.energy_48h_gbp || r.net_48h_gbp)} · Thermal bank ${Number(r.thermal_bank_adj_gbp || 0) >= 0 ? '+' : ''}${fmtMoney(r.thermal_bank_adj_gbp || 0)}${dhwLossExtra}${p10Extra}${Number(r.backup_penalty_gbp || 0) > 0 ? ` · Backup ${fmtMoney(r.backup_penalty_gbp)}` : ''}`;
                 const tempTxt = `${Number(r.min_temp_c || 0).toFixed(1)}–${Number(r.max_temp_c || 0).toFixed(1)}°C`;
                 const activeOv = this._resolveOverlayStrategy();
                 const isPlotted = Boolean(activeOv && activeOv.id === r.id);
                 const winSum = this._summarizeStrategyWindows(r);
                 const plotChip = isPlotted ? '<span class="tco-badge plot">Plotted</span>' : '';
+                const stressSub = p10Reg !== null ? `<div class="tco-sub tco-muted">P10 +${this._escHtml(fmtMoney(p10Reg))}</div>` : '';
                 const socSub = showMinSoc && r.min_soc_pct !== null && r.min_soc_pct !== undefined
-                  ? `<div class="tco-sub">Min ${Number(r.min_soc_pct).toFixed(0)}% SoC</div>`
+                  ? `<div class="tco-sub">Min ${Number(r.min_soc_pct).toFixed(0)}%${p10Soc !== null ? ` (P10 ${p10Soc.toFixed(0)}%)` : ''} SoC</div>`
                   : '';
                 return `
                   <tr class="${isRec ? 'tco-row-rec' : ''}${isPlotted ? ' tco-row-sel' : ''}" data-tco-select="${this._escHtml(r.id)}" title="Click to plot ${this._escHtml(r.label || r.id)} Pre-Heat, Coast &amp; DHW windows on the 48h chart above">
                     <td>
                       <div class="tco-name">${this._escHtml(r.label || r.id)}</div>
-                      <div class="tco-sub">${badge} ${plotChip}${adapMeta ? ` <span class="tco-sub-meta">${this._escHtml(adapMeta)}</span>` : ''}</div>
+                      <div class="tco-sub">${badge} ${robChip} ${plotChip}${adapMeta ? ` <span class="tco-sub-meta">${this._escHtml(adapMeta)}</span>` : ''}</div>
                       ${winSum ? `<div class="tco-win-sum">${this._escHtml(winSum)}</div>` : ''}
                     </td>
                     <td title="${this._escHtml(breakdownTip)}">
                       <div><strong>${this._escHtml(fmtMoney(r.net_48h_gbp))}</strong></div>
                       <div class="tco-sub tco-${dCls}">${this._escHtml(dTxt)}</div>
+                      ${stressSub}
                     </td>
                     <td>${Number(r.hp_kwh_48h || 0).toFixed(1)}</td>
                     <td>${r.avg_cop ? Number(r.avg_cop).toFixed(2) : '—'}</td>
@@ -1846,7 +1853,7 @@ export function registerThermalCard(shared) {
           label: 'Boost DHW',
           color: '#FF5252',
           tip: 'Forces the heat pump to heat the DHW cylinder to target setpoint immediately.',
-          svg: '<svg viewBox="0 0 24 24"><path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7"/></svg>',
+          svg: '<svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/><path d="M13 10.5l-2.5 4h2l-.5 3 2.5-4h-2z" fill="#111827"/></svg>',
         });
       }
 
@@ -2110,7 +2117,7 @@ export function registerThermalCard(shared) {
         </div>
 
         ${tuningActions.length ? `<div class="actions-row-5" style="margin-top:12px;">
-          ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}" style="--btn-col:${a.color}">${a.svg}<span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
+          ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
         </div>` : ''}
 
         ${this._renderHpCommissioningBox(mpcOn, caps)}
@@ -2829,6 +2836,7 @@ export function registerThermalCard(shared) {
         .tco-badge.rec { background:rgba(34,197,94,0.18); color:var(--giq-green-txt); border:1px solid rgba(34,197,94,0.38); }
         .tco-badge.ok { background:rgba(56,189,248,0.14); color:var(--giq-cyan-txt); border:1px solid rgba(56,189,248,0.30); }
         .tco-badge.warn { background:rgba(245,158,11,0.16); color:var(--giq-amber-txt); border:1px solid rgba(245,158,11,0.34); }
+        .tco-badge.frag { background:rgba(244,67,54,0.16); color:var(--giq-red-txt); border:1px solid rgba(244,67,54,0.38); }
         .tco-ledger { display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:9px; font-size:11.5px; color:var(--giq-text-mid); }
         .tco-blur-wrap { position:relative; border-radius:12px; overflow:hidden; min-height:165px; }
         .tco-blur-bg { filter:blur(3px); opacity:0.32; pointer-events:none; user-select:none; }

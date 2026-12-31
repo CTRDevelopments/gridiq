@@ -757,11 +757,13 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else 5.0
-            )
+            if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+                target_kw = float(intent.target_power_kw)
+            elif intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+                target_kw = float(intent.max_charge_rate_kw)
+            else:
+                ent_max = _resolve_sigen_entity_max_kw(hass, chg_eid) if chg_eid else None
+                target_kw = ent_max if ent_max is not None else 5.0
             if chg_soc_eid and intent.target_soc_pct is not None:
                 c_soc = max(20.0, min(100.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
@@ -791,11 +793,30 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else 5.0
+            if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+                target_kw = float(intent.target_power_kw)
+            elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+                target_kw = float(intent.max_export_rate_kw)
+            else:
+                ent_max = _resolve_sigen_entity_max_kw(hass, dis_eid) if dis_eid else None
+                target_kw = ent_max if ent_max is not None else 5.0
+
+            # SigenStor `ess_max_discharging_limit` caps total battery discharge (house load + conversion
+            # losses come out FIRST before surplus exports to grid). Add net live house load (home - PV)
+            # and ~5% DC->AC conversion headroom so small exports never cap the battery below house load
+            # and large exports deliver closer to planned grid export (clamped to entity rated `max`).
+            gross_dis_kw = target_kw
+            has_load_sensor = bool(
+                config.get(CONF_HOME_POWER)
+                or config.get(CONF_PHASE_L1)
+                or config.get(CONF_PHASE_L2)
+                or config.get(CONF_PHASE_L3)
             )
+            if has_load_sensor:
+                tel = self.read_telemetry(hass, config)
+                net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+                gross_dis_kw = round((target_kw + net_house_kw) / 0.95, 3)
+
             any_ok = (
                 await self._async_write_sigen_min_soc(
                     hass, config, intent.target_soc_pct, actions, is_hold=False
@@ -803,7 +824,7 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
                 or any_ok
             )
             if dis_eid:
-                val = self._convert_kw_to_entity_units(hass, dis_eid, target_kw)
+                val = self._convert_kw_to_entity_units(hass, dis_eid, gross_dis_kw)
                 ok, _ = await self._async_set_number(hass, dis_eid, val, tolerance=0.05)
                 if ok:
                     actions.append(f"dis_lim={val}")

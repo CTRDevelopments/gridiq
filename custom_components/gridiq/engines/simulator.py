@@ -1392,8 +1392,9 @@ def _solve_single_pairing_dp(
                 ld_t,
                 min(free_overlap_hrs_horizon[t], slot_hrs),
                 free_cap_import_kwh_horizon[t] * frac_rem,
+                slot_temp_c=eff_temp_horizon[t],
             )
-            plan_chg_kw[t] = round((act_chg / eff) / slot_hrs, 1)
+            plan_chg_kw[t] = round((act_chg / eta_ac_to_dc) / slot_hrs, 1)
             plan_exp_kw[t] = 0.0
         else:
             s_norm = max(0.0, min(max_s_float, soc_sim * inv_step))
@@ -1410,30 +1411,42 @@ def _solve_single_pairing_dp(
             grid_cap_kwh = (
                 cap_kwh if (is_intel or is_plunge or is_bal) else max_grid_charge_kwh
             )
+            sim_soc_pct = (soc_sim / max(0.1, cap_kwh)) * 100.0
+            slot_max_chg_f = interpolate_grid_kw(
+                charge_grid_6x7, sim_soc_pct, eff_temp_horizon[t], max_charge_rate_kw
+            )
+            slot_max_exp_f = interpolate_grid_kw(
+                discharge_grid_6x7, sim_soc_pct, eff_temp_horizon[t], max_export_rate_kw
+            )
             if opt_act <= -0.5:
-                plan_chg_kw[t] = round(abs(opt_act), 1)
+                plan_chg_kw[t] = round(min(abs(opt_act), slot_max_chg_f), 1)
                 chg_req = min(
                     plan_chg_kw[t] * slot_hrs,
-                    max(0.0, (grid_cap_kwh - soc_sim) / eff),
+                    max(0.0, (grid_cap_kwh - soc_sim) / eta_ac_to_dc),
                 )
-                soc_sim += chg_req * eff
+                soc_sim += chg_req * eta_ac_to_dc
                 if pv_t > ld_t:
-                    soc_sim += min(pv_t - ld_t, cap_kwh - soc_sim)
+                    soc_sim += min((pv_t - ld_t) * eta_bat_1way, cap_kwh - soc_sim)
             elif opt_act >= 0.5:
-                plan_exp_kw[t] = round(opt_act, 1)
-                act_dis = min(plan_exp_kw[t] * slot_hrs, max(0.0, soc_sim - floor_kwh))
-                soc_sim -= act_dis
+                plan_exp_kw[t] = round(min(opt_act, slot_max_exp_f), 1)
+                grid_exp_delta = min(
+                    plan_exp_kw[t] * slot_hrs,
+                    max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac,
+                )
+                soc_sim -= grid_exp_delta / eta_dc_to_ac
                 net = pv_t - ld_t
                 if net > 0.0:
-                    soc_sim += min(net, cap_kwh - soc_sim)
+                    soc_sim += min(net * eta_bat_1way, cap_kwh - soc_sim)
                 else:
-                    soc_sim -= min(-net, max(0.0, soc_sim - floor_kwh))
+                    house_ac = min(-net, max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac)
+                    soc_sim -= house_ac / eta_dc_to_ac
             else:
                 net = pv_t - ld_t
                 if net > 0.0:
-                    soc_sim += min(net, cap_kwh - soc_sim)
+                    soc_sim += min(net * eta_bat_1way, cap_kwh - soc_sim)
                 else:
-                    soc_sim -= min(-net, max(0.0, soc_sim - floor_kwh))
+                    house_ac = min(-net, max(0.0, soc_sim - floor_kwh) * eta_dc_to_ac)
+                    soc_sim -= house_ac / eta_dc_to_ac
 
         dp_end_soc_kwh[t] = soc_sim
 
