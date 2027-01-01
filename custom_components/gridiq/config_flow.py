@@ -922,9 +922,13 @@ def _resolve_slot_vehicle_adapter_id(
 
 
 def _validate_inverter_required_fields(
-    config: dict[str, Any], backend_id: str, phase_mode: str
+    config: dict[str, Any],
+    backend_id: str,
+    phase_mode: str,
+    *,
+    require_ac_rating: bool = False,
 ) -> dict[str, str]:
-    """Validate mandatory telemetry fields for the chosen inverter and supply topology."""
+    """Validate mandatory telemetry fields (and Inverter Continuous AC Rating) for the Inverter form."""
     errors: dict[str, str] = {}
     for req_key in _REQUIRED_BASE_CORE_KEYS:
         if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_LUXPOWER:
@@ -956,6 +960,15 @@ def _validate_inverter_required_fields(
                 errors[CONF_GRID_POWER] = "required_entity"
             if not config.get(CONF_HOME_POWER):
                 errors[CONF_HOME_POWER] = "required_entity"
+
+    if require_ac_rating:
+        raw_ac = config.get(CONF_INVERTER_OFFGRID_LIMIT_KW)
+        try:
+            ac_val = float(raw_ac) if raw_ac not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            ac_val = 0.0
+        if ac_val <= 0.0:
+            errors[CONF_INVERTER_OFFGRID_LIMIT_KW] = "required_inverter_ac_rating"
 
     return errors
 
@@ -1511,16 +1524,25 @@ def _unified_inverter_schema(
                 _opt(CONF_EXPORT_LIMIT_ENTITY): _entity_sel(["number", "input_number", "switch", "input_boolean", "select"]),
             }
         )
-        schema[
-            vol.Optional(
-                CONF_INVERTER_OFFGRID_LIMIT_KW,
-                default=float(defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW, DEFAULT_INVERTER_OFFGRID_LIMIT_KW) or DEFAULT_INVERTER_OFFGRID_LIMIT_KW),
-            )
-        ] = selector.NumberSelector(
-            selector.NumberSelectorConfig(
-                min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
-            )
+    raw_inv_ac = defaults.get(CONF_INVERTER_OFFGRID_LIMIT_KW)
+    inv_ac_default: float | None = None
+    if raw_inv_ac not in (None, ""):
+        try:
+            parsed_ac = float(raw_inv_ac)
+            if parsed_ac > 0.0:
+                inv_ac_default = parsed_ac
+        except (TypeError, ValueError):
+            inv_ac_default = None
+    inv_ac_key = (
+        vol.Optional(CONF_INVERTER_OFFGRID_LIMIT_KW, default=inv_ac_default)
+        if inv_ac_default is not None
+        else vol.Optional(CONF_INVERTER_OFFGRID_LIMIT_KW)
+    )
+    schema[inv_ac_key] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=1.0, max=30.0, step=0.5, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX
         )
+    )
 
     return vol.Schema(schema)
 
@@ -3709,8 +3731,10 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             self._data.update(user_input)
+            if CONF_INVERTER_OFFGRID_LIMIT_KW not in user_input:
+                self._data.pop(CONF_INVERTER_OFFGRID_LIMIT_KW, None)
             errors = _validate_inverter_required_fields(
-                self._data, backend_id, phase_mode
+                self._data, backend_id, phase_mode, require_ac_rating=True
             )
             if not errors:
                 return await self.async_step_tariffs()
@@ -4245,12 +4269,20 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             coord = (hass.data.get(DOMAIN) or {}).get(self.config_entry.entry_id)
             controls = getattr(coord, "controls", None)
             if isinstance(controls, dict):
+                persisted_ctrls = (
+                    (getattr(coord, "storage", None).data or {}).get("persisted_controls") or {}
+                    if getattr(coord, "storage", None) is not None
+                    else {}
+                )
                 for ctrl_k, conf_k in (
                     ("main_fuse_amps", CONF_MAIN_FUSE_AMPS),
                     ("phase_assist_margin_pct", CONF_PHASE_ASSIST_MARGIN_PCT),
                     ("inverter_passthrough_amps", CONF_INVERTER_PASSTHROUGH_AMPS),
                     ("inverter_offgrid_limit_kw", CONF_INVERTER_OFFGRID_LIMIT_KW),
                 ):
+                    if conf_k == CONF_INVERTER_OFFGRID_LIMIT_KW:
+                        if conf_k not in merged and ctrl_k not in persisted_ctrls:
+                            continue
                     if ctrl_k in controls and controls[ctrl_k] is not None:
                         merged[conf_k] = float(controls[ctrl_k])
         merged.update(self._updated)
@@ -4344,6 +4376,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_GRID_SWITCH_POSITION,
                 CONF_GRID_OUTAGE_SENSOR,
                 CONF_EXPORT_LIMIT_ENTITY,
+                CONF_INVERTER_OFFGRID_LIMIT_KW,
             ]
             if prev_phase == PHASE_THREE:
                 visible_optional.extend(_REQUIRED_THREE_PHASE_KEYS)
@@ -4454,7 +4487,7 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
 
             merged = self._current_config()
             errors = _validate_inverter_required_fields(
-                merged, new_backend, new_phase
+                merged, new_backend, new_phase, require_ac_rating=True
             )
 
             if not errors:

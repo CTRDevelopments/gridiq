@@ -11111,7 +11111,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.103"
+    assert manifest["version"] == VERSION == "0.8.0-beta.104"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11279,7 +11279,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.103"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.104"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11310,7 +11310,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.103"
+    assert report.bundle_version == "0.8.0-beta.104"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11320,16 +11320,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.103"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.104"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.103"
+    assert wrapped_report.bundle_version == "0.8.0-beta.104"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.103"
+    assert sample_report.bundle_version == "0.8.0-beta.104"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18319,7 +18319,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-457%20passing" in rm_txt
+    assert "pytest-461%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18474,7 +18474,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-457%20passing" in rm_txt
+    assert "pytest-461%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18524,7 +18524,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-457%20passing" in rm_txt
+    assert "pytest-461%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18574,7 +18574,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-457%20passing" in rm_txt
+    assert "pytest-461%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18632,7 +18632,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-457%20passing" in rm_txt
+    assert "pytest-461%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22125,7 +22125,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.103" in mv_txt
+    assert "v0.8.0-beta.104" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22277,7 +22277,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.103" in mv
+    assert "v0.8.0-beta.104" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -25237,6 +25237,182 @@ def test_beta103_record_inverter_intent_writes_tracks_hold_zero_compensated_expo
     root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.104: PERSISTENT RESTART-SAFE RTE LOOPS + TURN-AROUND CLOSING, LEARNED DC
+#           & INVERTER EFF UI VISIBILITY, THERMAL TAB ORDER ALIGNMENT & BLANK
+#           REQUIRED INVERTER CONTINUOUS AC RATING IN CONFIG/OPTIONS FLOW
+# =============================================================================
+
+
+def test_beta104_rte_loop_survives_ha_restart_and_closes_on_cycle_turnaround(
+    fake_hass: Any,
+) -> None:
+    """In-progress RTE loop persists in storage across a simulated HA restart (<=30m gap), closes cleanly at next-night turnaround within +-5% of start SoC, and learns AC RTE, Battery DC RTE & Inverter Eff."""
+    import datetime as _dt
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_PV_POWER,
+    )
+    from custom_components.gridiq.engines.battery_learner import (
+        get_effective_split_efficiencies,
+        update_battery_learning,
+    )
+
+    cfg = {
+        CONF_BATTERY_SOC: "sensor.b_soc",
+        CONF_BATTERY_POWER: "sensor.b_dc",
+        CONF_GRID_POWER: "sensor.b_grid",
+        CONF_PV_POWER: "sensor.b_pv",
+        CONF_HOME_POWER: "sensor.b_home",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    coord.controls["battery_capacity"] = 20.0
+    coord.controls["apply_learned_battery"] = True
+
+    def _step(c: Any, t: _dt.datetime, soc: float, dc_kw: float, grid_kw: float, home_kw: float) -> None:
+        fake_hass.states.set("sensor.b_soc", str(soc), {"unit_of_measurement": "%"})
+        fake_hass.states.set("sensor.b_dc", str(dc_kw), {"unit_of_measurement": "kW"})
+        fake_hass.states.set("sensor.b_grid", str(grid_kw), {"unit_of_measurement": "kW"})
+        fake_hass.states.set("sensor.b_pv", "0.0", {"unit_of_measurement": "kW"})
+        fake_hass.states.set("sensor.b_home", str(home_kw), {"unit_of_measurement": "kW"})
+        update_battery_learning(c, t)
+
+    t0 = _dt.datetime(2026, 6, 15, 0, 0)
+    for k in range(25):
+        _step(coord, t0 + _dt.timedelta(minutes=5 * k), 20.0 + (2.5 * k), 6.0, 6.3, 0.0)
+
+    saved_loop = coord.storage.data["battery_learning"].get("active_rte_loop")
+    assert isinstance(saved_loop, dict) and saved_loop.get("active") is True
+    assert saved_loop["peak_soc"] >= 80.0
+
+    saved_storage = dict(coord.storage.data)
+    coord2 = _make_coordinator(fake_hass, cfg)
+    coord2.controls["battery_capacity"] = 20.0
+    coord2.controls["apply_learned_battery"] = True
+    coord2.storage.data = saved_storage
+
+    t_res = t0 + _dt.timedelta(minutes=130)
+    _step(coord2, t_res, 80.0, -5.5, -5.2, 0.0)
+    assert getattr(coord2, "_batt_loop_active", False) is True
+
+    for k in range(1, 24):
+        soc_now = max(22.0, 80.0 - (2.52 * k))
+        _step(coord2, t_res + _dt.timedelta(minutes=5 * k), soc_now, -5.5, -5.2, 0.0)
+
+    t_turn = t_res + _dt.timedelta(minutes=120)
+    _step(coord2, t_turn, 22.5, 6.0, 6.3, 0.0)
+
+    bl = coord2.storage.data["battery_learning"]
+    assert bl["rte_samples_count"] == 1
+    assert bl["learned_rte"] is not None
+    assert bl["learned_dc_rte"] is not None
+    assert bl["learned_inverter_eff"] is not None
+    _, eff_inv, eff_dc = get_effective_split_efficiencies(coord2)
+    assert eff_dc == pytest.approx(bl["learned_dc_rte"], abs=0.001)
+    assert eff_inv == pytest.approx(bl["learned_inverter_eff"], abs=0.001)
+
+
+def test_beta104_inverter_ac_rating_blank_by_default_and_required_on_config_and_options_forms(
+    fake_hass: Any,
+) -> None:
+    """CONF_INVERTER_OFFGRID_LIMIT_KW defaults to blank (never 7.0) on both setup & options forms, does not leak default 7.0 from coordinator.controls, and fails validation until set."""
+    import voluptuous as vol
+    from custom_components.gridiq.config_flow import (
+        GridIQOptionsFlowHandler,
+        _unified_inverter_schema,
+        _validate_inverter_required_fields,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_INVERTER_OFFGRID_LIMIT_KW,
+        CONF_PV_DAILY,
+        CONF_PV_POWER,
+        DOMAIN,
+        INVERTER_BACKEND_SIGENERGY,
+        PHASE_SINGLE,
+    )
+
+    for is_opt in (False, True):
+        sch = _unified_inverter_schema({CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY}, is_options=is_opt)
+        ac_keys = [k for k in sch.schema.keys() if getattr(k, "schema", None) == CONF_INVERTER_OFFGRID_LIMIT_KW]
+        assert len(ac_keys) == 1, f"Missing CONF_INVERTER_OFFGRID_LIMIT_KW when is_options={is_opt}"
+        assert ac_keys[0].default in (vol.UNDEFINED, None), f"Expected blank default, got {ac_keys[0].default!r}"
+
+    base_cfg = {
+        CONF_BATTERY_SOC: "sensor.soc",
+        CONF_BATTERY_POWER: "sensor.batt",
+        CONF_PV_POWER: "sensor.pv",
+        CONF_PV_DAILY: "sensor.pv_d",
+        CONF_GRID_POWER: "sensor.grid",
+        CONF_HOME_POWER: "sensor.home",
+    }
+    errs_missing = _validate_inverter_required_fields(
+        base_cfg, INVERTER_BACKEND_SIGENERGY, PHASE_SINGLE, require_ac_rating=True
+    )
+    assert errs_missing.get(CONF_INVERTER_OFFGRID_LIMIT_KW) == "required_inverter_ac_rating"
+
+    errs_ok = _validate_inverter_required_fields(
+        {**base_cfg, CONF_INVERTER_OFFGRID_LIMIT_KW: 10.0},
+        INVERTER_BACKEND_SIGENERGY,
+        PHASE_SINGLE,
+        require_ac_rating=True,
+    )
+    assert CONF_INVERTER_OFFGRID_LIMIT_KW not in errs_ok
+
+    coord = _make_coordinator(fake_hass, {CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY})
+    entry = types.SimpleNamespace(entry_id="test_e1", data={CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY}, options={})
+    fake_hass.data.setdefault(DOMAIN, {})["test_e1"] = coord
+    flow = GridIQOptionsFlowHandler()
+    flow.config_entry = entry
+    flow.hass = fake_hass
+    cur = flow._current_config()
+    assert CONF_INVERTER_OFFGRID_LIMIT_KW not in cur
+
+    coord.storage.set_persisted_control("inverter_offgrid_limit_kw", 10.0)
+    coord.controls["inverter_offgrid_limit_kw"] = 10.0
+    assert flow._current_config().get(CONF_INVERTER_OFFGRID_LIMIT_KW) == 10.0
+
+
+def test_beta104_thermal_tab_order_aligned_with_energy_and_ev_cards() -> None:
+    """GridIQ Thermal card places Learning before Settings to match Energy and EV cards."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    idx_learn = tc.index('data-thermal-sub="calibration">Learning</button>')
+    idx_sett = tc.index('data-thermal-sub="tuning">Settings</button>')
+    assert idx_learn < idx_sett
+
+
+def test_beta104_energy_card_learned_dc_and_inv_eff_display_and_translations_parity() -> None:
+    """Energy card surfaces learned DC & Inverter efficiency badges and combined AC nominal, translations include required_inverter_ac_rating, and README badge matches test count."""
+    import json as _json
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    assert "learned_dc_rte_pct" in ec
+    assert "learned_inverter_eff_pct" in ec
+    assert "Learned ${Number(learnedDcRteAttr).toFixed(1)}%" in ec
+    assert "Learned ${Number(learnedInvEffAttr).toFixed(1)}%" in ec
+    assert "Nominal <strong>${combinedAcRtePct}%</strong>" in ec
+    assert "required_inverter_ac_rating" in en["config"]["error"]
+    assert "required_inverter_ac_rating" in en["options"]["error"]
+    assert "(default 7.0 kW)" not in en["config"]["step"]["inverter"]["data_description"]["inverter_offgrid_limit_kw"]
+
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm

@@ -3246,8 +3246,8 @@ export function registerThermalCard(shared) {
               <div class="tabs">
                 <button class="tab-btn" data-thermal-sub="overview">Live</button>
                 <button class="tab-btn" data-thermal-sub="prediction">Prediction</button>
-                <button class="tab-btn" data-thermal-sub="tuning">Settings</button>
                 <button class="tab-btn" data-thermal-sub="calibration">Learning</button>
+                <button class="tab-btn" data-thermal-sub="tuning">Settings</button>
               </div>
             </div>
             <div class="card-body"></div>

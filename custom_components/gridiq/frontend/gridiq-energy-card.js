@@ -12166,6 +12166,10 @@ export function registerEnergyCard(shared) {
       );
       const rteSamples = Number(this._attr('learned_battery_rte', 'samples_count', 0)) || 0;
       const loopTracking = Boolean(this._attr('learned_battery_rte', 'closed_loop_tracking', false));
+      const learnedDcRteAttr = this._attr('learned_battery_rte', 'learned_dc_rte_pct', null);
+      const learnedInvEffAttr = this._attr('learned_battery_rte', 'learned_inverter_eff_pct', null);
+      const hasLearnedDcRte = learnedDcRteAttr != null && Number.isFinite(Number(learnedDcRteAttr));
+      const hasLearnedInvEff = learnedInvEffAttr != null && Number.isFinite(Number(learnedInvEffAttr));
 
       const applyLearnedState = this._st('apply_learned_battery');
       const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
@@ -12367,10 +12371,10 @@ export function registerEnergyCard(shared) {
                 <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
                 <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
               </div>
-              <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+              <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles (persisted across restarts) and decomposed into Battery DC Efficiency and Inverter AC↔DC Efficiency.">
                 <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
                 <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
-                <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+                <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${combinedAcRtePct}%</strong>${hasLearnedDcRte ? ` · DC <strong>${Number(learnedDcRteAttr).toFixed(1)}%</strong>` : ''}${hasLearnedInvEff ? ` · Inv <strong>${Number(learnedInvEffAttr).toFixed(1)}%</strong>` : ''}${loopTracking ? ' · Loop active' : ''}</div>
               </div>
               ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
                 <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>
@@ -12424,8 +12428,8 @@ export function registerEnergyCard(shared) {
               ${this._renderPenceStepper({ key: 'battery_wear_cost', label: 'Battery Wear Cost', valueGbp: wearCost, colorClass: 'amber', unit: '/kWh', maxP: 25, stepBtn: 0.1 })}
               ${hasDwellPen ? `<div class="ctrl-box" data-tip="Virtual hourly penalty (p/kWh/h) for holding energy above ${dwellThreshPct}% SoC (auto-linked to min(90%, Max Grid Charge SoC)). Pushes charging just-in-time and trims the top slice early when export spreads are flat. Bypassed during Weekly 100% Balance and Power Up windows. Guide: 0.00 Off · 0.05–0.10p LFP · 0.20–0.50p NMC."><div class="slider-top"><span class="ctrl-label">Full-Charge Penalty (&gt;${dwellThreshPct}%)</span><span class="slider-val amber" data-fmt="dwell">${dwellPen > 0 ? `${dwellPen.toFixed(2)}p/kWh/h` : 'Off'}</span></div><input type="range" min="0" max="1" step="0.05" value="${dwellPen}" data-slider="high_soc_dwell_penalty" /></div>` : ''}
               <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Minimum Profit Margin</span><span class="slider-val purple" data-fmt="pct">${arbMargin.toFixed(0)}%</span></div><input type="range" min="0" max="50" step="1" value="${arbMargin}" data-slider="arbitrage_margin" /></div>
-              ${hasInvEff ? `<div class="ctrl-box" data-tip="Single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
-              <div class="ctrl-box" data-tip="Battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC round-trip efficiency: ${combinedAcRtePct}%."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
+              ${hasInvEff ? `<div class="ctrl-box" data-tip="Nominal single-leg inverter AC↔DC conversion efficiency (~96%). Applied once on AC charge and once on AC discharge; bypassed for DC-coupled solar PV charging. Automatically learned from completed RTE loops when Apply Learned Battery Stats is ON."><div class="slider-top"><span class="ctrl-label">Inverter AC↔DC Eff.${(applyLearnedOn && hasLearnedInvEff) ? ` <small style="color:var(--giq-green-txt);font-weight:700;">Learned ${Number(learnedInvEffAttr).toFixed(1)}%</small>` : ''}</span><span class="slider-val cyan" data-fmt="eff">${(invEff * 100).toFixed(0)}% (${invEff.toFixed(2)})</span></div><input type="range" min="0.80" max="1.0" step="0.01" value="${invEff}" data-slider="inverter_efficiency" /></div>` : ''}
+              <div class="ctrl-box" data-tip="Nominal battery DC electrochemical round-trip efficiency (~92% DC RTE ≈ 96% each way). Combined AC-to-AC nominal: ${combinedAcRtePct}%. Automatically learned from completed RTE loops when Apply Learned Battery Stats is ON."><div class="slider-top"><span class="ctrl-label">Battery DC Efficiency${(applyLearnedOn && hasLearnedDcRte) ? ` <small style="color:var(--giq-green-txt);font-weight:700;">Learned ${Number(learnedDcRteAttr).toFixed(1)}%</small>` : ''}</span><span class="slider-val green" data-fmt="eff">${(rte * 100).toFixed(0)}% (${rte.toFixed(2)})</span></div><input type="range" min="0.5" max="1.0" step="0.01" value="${rte}" data-slider="round_trip_efficiency" /></div>
             </div>
           `;
 
@@ -12539,7 +12543,9 @@ export function registerEnergyCard(shared) {
     _renderLearningTab() {
       const cs = this._ctrlSections || {};
       const battCap = this._num('battery_capacity', 77);
+      const invEff = this._num('inverter_efficiency', 0.96);
       const rte = this._num('round_trip_efficiency', 0.92);
+      const combinedAcRtePct = (invEff * invEff * rte * 100).toFixed(1);
       const learnedCapSt = this._st('learned_battery_capacity');
       const learnedCapRaw = learnedCapSt ? parseFloat(learnedCapSt.state) : NaN;
       const hasLearnedCap = Boolean(
@@ -12558,6 +12564,10 @@ export function registerEnergyCard(shared) {
       );
       const rteSamples = Number(this._attr('learned_battery_rte', 'samples_count', 0)) || 0;
       const loopTracking = Boolean(this._attr('learned_battery_rte', 'closed_loop_tracking', false));
+      const learnedDcRteAttr = this._attr('learned_battery_rte', 'learned_dc_rte_pct', null);
+      const learnedInvEffAttr = this._attr('learned_battery_rte', 'learned_inverter_eff_pct', null);
+      const hasLearnedDcRte = learnedDcRteAttr != null && Number.isFinite(Number(learnedDcRteAttr));
+      const hasLearnedInvEff = learnedInvEffAttr != null && Number.isFinite(Number(learnedInvEffAttr));
       const applyLearnedState = this._st('apply_learned_battery');
       const hasApplyLearned = Boolean(applyLearnedState && applyLearnedState.state !== 'unavailable');
       const applyLearnedOn = this._isOn('apply_learned_battery');
@@ -12610,10 +12620,10 @@ export function registerEnergyCard(shared) {
             <div class="stat-val ${hasLearnedCap ? 'green' : 'cyan'}">${hasLearnedCap ? `${learnedCapRaw.toFixed(2)} kWh` : 'Learning…'}</div>
             <div class="stat-sub">${capSamples} cycle${capSamples === 1 ? '' : 's'} · Nominal <strong>${battCap.toFixed(0)} kWh</strong>${segDir !== 'idle' ? ` · ${this._escHtml(segDir)}` : ''}</div>
           </div>
-          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles returning to ±1% of start SoC.">
+          <div class="stat-tile" data-tip="End-to-end round-trip efficiency (AC-in to AC-out) learned from closed-loop ≥25% SoC cycles (persisted across restarts) and decomposed into Battery DC Efficiency and Inverter AC↔DC Efficiency.">
             <div class="stat-label">LEARNED ROUND-TRIP EFF.</div>
             <div class="stat-val ${hasLearnedRte ? 'green' : 'cyan'}">${hasLearnedRte ? `${learnedRteRaw.toFixed(1)}%` : 'Learning…'}</div>
-            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${(rte * 100).toFixed(0)}%</strong>${loopTracking ? ' · Loop active' : ''}</div>
+            <div class="stat-sub">${rteSamples} loop${rteSamples === 1 ? '' : 's'} · Nominal <strong>${combinedAcRtePct}%</strong>${hasLearnedDcRte ? ` · DC <strong>${Number(learnedDcRteAttr).toFixed(1)}%</strong>` : ''}${hasLearnedInvEff ? ` · Inv <strong>${Number(learnedInvEffAttr).toFixed(1)}%</strong>` : ''}${loopTracking ? ' · Loop active' : ''}</div>
           </div>
           ${hasApplyLearned ? `<div class="toggle-card ${applyLearnedOn ? 'on-green' : ''}" data-toggle="apply_learned_battery" data-tip="When enabled, GridIQ feeds learned usable capacity, round-trip efficiency, and SoC × Temperature rate curves into the 48h simulator, overnight target planner, and gentle charging.">
             <div><div class="ctrl-title">Apply Learned Battery Stats</div><div class="ctrl-sub">${applyLearnedOn ? ((hasLearnedCap || hasLearnedRte) ? 'Active in Planner & Simulator' : 'Armed (nominal until 1st cycle)') : 'Shadow Mode (Read-Only)'}</div></div>

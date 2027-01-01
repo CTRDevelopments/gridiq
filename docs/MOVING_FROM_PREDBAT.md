@@ -1,6 +1,6 @@
 # Moving from Predbat to GridIQ
 
-> **Last updated for:** GridIQ `v0.8.0-beta.103`  
+> **Last updated for:** GridIQ `v0.8.0-beta.104`  
 > **Living guide:** This document is maintained alongside every GridIQ release so Predbat users always have an accurate, honest, and up-to-date comparison and migration walkthrough.
 
 Predbat is a pioneering, widely used home battery optimizer for Home Assistant, and it continues to evolve quickly (with its standalone Home Assistant Add-on, redesigned web UI, LoadML forecasting, and direct cloud inverter APIs). If you are curious about trying **GridIQ**—whether to move to a zero-YAML native Home Assistant integration, let the optimizer learn your home's physics automatically, or coordinate your battery together with a **heat pump, EV wallbox, main-fuse PhaseAssist, smart loads, and grid outage protection**—you can test GridIQ **side-by-side in read-only Shadow Mode** without stopping Predbat or changing a single inverter setting.

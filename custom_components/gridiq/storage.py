@@ -252,6 +252,7 @@ def _default_data() -> dict[str, Any]:
             "rte_samples_count": 0,
             "capacity_runs": [],
             "rte_runs": [],
+            "active_rte_loop": None,
             "rate_curves": {"charge": {}, "discharge": {}},
             "thermal_model": {
                 "c0": None,

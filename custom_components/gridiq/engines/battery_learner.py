@@ -33,6 +33,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _MIN_SWING_PCT = 25.0
 _MAX_SAMPLE_GAP_HRS = 0.25
+_MAX_RESTART_GAP_HRS = 0.50
+_MAX_RESTART_SOC_JUMP_PCT = 4.0
 _ACTIVE_POWER_THRESHOLD_KW = 0.4
 _CAPACITY_OUTLIER_BAND = 0.15
 _MIN_VALID_RTE = 0.65
@@ -675,6 +677,7 @@ def _ensure_learning_bucket(coordinator: GridIQCoordinator) -> dict[str, Any]:
     bucket.setdefault("rte_samples_count", 0)
     bucket.setdefault("capacity_runs", [])
     bucket.setdefault("rte_runs", [])
+    bucket.setdefault("active_rte_loop", None)
     curves = bucket.setdefault("rate_curves", {})
     if not isinstance(curves, dict):
         curves = {}
@@ -1188,6 +1191,155 @@ def _finalize_capacity_segment(
     return True
 
 
+def _hydrate_persisted_rte_loop(
+    coordinator: GridIQCoordinator,
+    bucket: dict[str, Any],
+    now: datetime.datetime,
+    curr_soc: float,
+) -> bool:
+    """Restore an in-progress RTE closed loop from persistent storage after an HA restart."""
+    if getattr(coordinator, "_batt_loop_active", False):
+        return True
+    saved = bucket.get("active_rte_loop")
+    if not isinstance(saved, dict) or not saved.get("active"):
+        return False
+    try:
+        last_ts_raw = saved.get("last_ts")
+        last_soc = float(saved.get("last_soc"))
+        last_ts = datetime.datetime.fromisoformat(str(last_ts_raw))
+        gap_hrs = (now - last_ts).total_seconds() / 3600.0
+        if gap_hrs < 0.0 or gap_hrs > _MAX_RESTART_GAP_HRS or abs(curr_soc - last_soc) > _MAX_RESTART_SOC_JUMP_PCT:
+            bucket["active_rte_loop"] = None
+            return False
+        coordinator._batt_loop_active = True
+        coordinator._batt_loop_start_soc = float(saved["start_soc"])
+        coordinator._batt_loop_peak_soc = max(float(saved["peak_soc"]), curr_soc)
+        coordinator._batt_loop_ac_in_kwh = float(saved.get("ac_in_kwh", 0.0))
+        coordinator._batt_loop_ac_out_kwh = float(saved.get("ac_out_kwh", 0.0))
+        coordinator._batt_loop_dc_in_kwh = float(saved.get("dc_in_kwh", 0.0))
+        coordinator._batt_loop_dc_out_kwh = float(saved.get("dc_out_kwh", 0.0))
+        coordinator._batt_loop_hours = float(saved.get("loop_hours", 0.0))
+        return True
+    except (ValueError, TypeError, KeyError):
+        bucket["active_rte_loop"] = None
+        return False
+
+
+def _save_active_rte_loop(
+    coordinator: GridIQCoordinator,
+    bucket: dict[str, Any],
+    now: datetime.datetime,
+    curr_soc: float,
+) -> None:
+    """Mirror live in-progress RTE loop accumulators into persistent storage."""
+    if not getattr(coordinator, "_batt_loop_active", False):
+        bucket["active_rte_loop"] = None
+        return
+    bucket["active_rte_loop"] = {
+        "active": True,
+        "start_soc": round(float(getattr(coordinator, "_batt_loop_start_soc", curr_soc)), 2),
+        "peak_soc": round(float(getattr(coordinator, "_batt_loop_peak_soc", curr_soc)), 2),
+        "ac_in_kwh": round(float(getattr(coordinator, "_batt_loop_ac_in_kwh", 0.0)), 4),
+        "ac_out_kwh": round(float(getattr(coordinator, "_batt_loop_ac_out_kwh", 0.0)), 4),
+        "dc_in_kwh": round(float(getattr(coordinator, "_batt_loop_dc_in_kwh", 0.0)), 4),
+        "dc_out_kwh": round(float(getattr(coordinator, "_batt_loop_dc_out_kwh", 0.0)), 4),
+        "loop_hours": round(float(getattr(coordinator, "_batt_loop_hours", 0.0)), 3),
+        "last_ts": now.isoformat(timespec="seconds"),
+        "last_soc": round(float(curr_soc), 2),
+    }
+
+
+def _finalize_rte_loop(
+    coordinator: GridIQCoordinator,
+    bucket: dict[str, Any],
+    *,
+    now: datetime.datetime,
+    start_soc: float,
+    peak_soc: float,
+    end_soc: float,
+    ac_in: float,
+    ac_out: float,
+    dc_in: float,
+    dc_out: float,
+) -> bool:
+    """Record a completed closed-loop RTE sample (decomposing AC RTE, Battery DC RTE & Inverter Eff.)."""
+    cap_ref = float(
+        bucket.get("learned_capacity_kwh")
+        or coordinator.controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH)
+    )
+    residual_dc_kwh = ((end_soc - start_soc) / 100.0) * cap_ref
+    adj_ac_out = ac_out + (residual_dc_kwh * 0.95)
+    adj_dc_out = dc_out + residual_dc_kwh
+    if ac_in <= 2.0 or adj_ac_out <= 1.0:
+        return False
+    est_rte = adj_ac_out / ac_in
+    if not (_MIN_VALID_RTE <= est_rte <= _MAX_VALID_RTE):
+        return False
+
+    prev_rte = bucket.get("learned_rte")
+    smoothed_rte = (
+        est_rte
+        if prev_rte is None
+        else ((1.0 - _EWMA_ALPHA) * float(prev_rte)) + (_EWMA_ALPHA * est_rte)
+    )
+    bucket["learned_rte"] = round(smoothed_rte, 4)
+    bucket["rte_samples_count"] = int(bucket.get("rte_samples_count", 0)) + 1
+
+    est_dc_rte: float | None = None
+    est_inv_eff: float | None = None
+    if dc_in > 1.5 and adj_dc_out > 0.8:
+        cand_dc = adj_dc_out / dc_in
+        if _MIN_VALID_DC_RTE <= cand_dc <= _MAX_VALID_DC_RTE:
+            est_dc_rte = cand_dc
+            prev_dc = bucket.get("learned_dc_rte")
+            sm_dc = (
+                est_dc_rte
+                if prev_dc is None
+                else ((1.0 - _EWMA_ALPHA) * float(prev_dc)) + (_EWMA_ALPHA * est_dc_rte)
+            )
+            bucket["learned_dc_rte"] = round(sm_dc, 4)
+            cand_inv = math.sqrt(est_rte / est_dc_rte)
+            if _MIN_VALID_INV_EFF <= cand_inv <= _MAX_VALID_INV_EFF:
+                est_inv_eff = cand_inv
+                prev_inv = bucket.get("learned_inverter_eff")
+                sm_inv = (
+                    est_inv_eff
+                    if prev_inv is None
+                    else ((1.0 - _EWMA_ALPHA) * float(prev_inv)) + (_EWMA_ALPHA * est_inv_eff)
+                )
+                bucket["learned_inverter_eff"] = round(sm_inv, 4)
+
+    rte_runs: list[dict[str, Any]] = bucket.setdefault("rte_runs", [])
+    rte_runs.append(
+        {
+            "date": now.strftime("%Y-%m-%d %H:%M"),
+            "start_soc": round(start_soc, 1),
+            "peak_soc": round(peak_soc, 1),
+            "end_soc": round(end_soc, 1),
+            "ac_in_kwh": round(ac_in, 2),
+            "ac_out_kwh": round(adj_ac_out, 2),
+            "measured_rte_pct": round(est_rte * 100.0, 1),
+            "smoothed_rte_pct": round(smoothed_rte * 100.0, 1),
+            "measured_dc_rte_pct": round(est_dc_rte * 100.0, 1) if est_dc_rte is not None else None,
+            "measured_inv_eff_pct": round(est_inv_eff * 100.0, 1) if est_inv_eff is not None else None,
+        }
+    )
+    if len(rte_runs) > 10:
+        del rte_runs[:-10]
+
+    _LOGGER.info(
+        "GridIQ learned battery RTE sample: %.1f%% (DC=%s%%, Inv=%s%%, swing %.1f%% -> %.1f%% -> %.1f%%, smoothed=%.1f%%)",
+        est_rte * 100.0,
+        f"{est_dc_rte * 100.0:.1f}" if est_dc_rte is not None else "n/a",
+        f"{est_inv_eff * 100.0:.1f}" if est_inv_eff is not None else "n/a",
+        start_soc,
+        peak_soc,
+        end_soc,
+        smoothed_rte * 100.0,
+    )
+    return True
+
+
 def update_battery_learning(
     coordinator: GridIQCoordinator, now: datetime.datetime | None = None
 ) -> bool:
@@ -1219,21 +1371,32 @@ def update_battery_learning(
     coordinator._batt_learn_prev_ac_kw = ac_batt_kw
 
     if prev_ts is None or prev_soc is None:
+        if _hydrate_persisted_rte_loop(coordinator, bucket, now, curr_soc):
+            _save_active_rte_loop(coordinator, bucket, now, curr_soc)
         _publish_learning_telemetry(coordinator, bucket, now)
         return False
 
     dt_hrs = (now - prev_ts).total_seconds() / 3600.0
     if dt_hrs <= 0.0 or dt_hrs > _MAX_SAMPLE_GAP_HRS:
         coordinator._batt_seg_dir = None
-        coordinator._batt_loop_active = False
         coordinator._batt_therm_idle_active = False
         coordinator._batt_therm_act_active = False
+        if not (
+            0.0 < dt_hrs <= _MAX_RESTART_GAP_HRS
+            and abs(curr_soc - prev_soc) <= _MAX_RESTART_SOC_JUMP_PCT
+            and getattr(coordinator, "_batt_loop_active", False)
+        ):
+            coordinator._batt_loop_active = False
+            bucket["active_rte_loop"] = None
+        else:
+            _save_active_rte_loop(coordinator, bucket, now, curr_soc)
         _publish_learning_telemetry(coordinator, bucket, now)
         return False
 
     if abs(curr_soc - prev_soc) > 12.0:
         coordinator._batt_seg_dir = None
         coordinator._batt_loop_active = False
+        bucket["active_rte_loop"] = None
         _publish_learning_telemetry(coordinator, bucket, now)
         return False
 
@@ -1370,26 +1533,61 @@ def update_battery_learning(
     # -------------------------------------------------------------------------
     loop_active = bool(getattr(coordinator, "_batt_loop_active", False))
     if not loop_active:
+        loop_active = _hydrate_persisted_rte_loop(coordinator, bucket, now, prev_soc)
+
+    def _start_new_rte_loop(s_soc: float, p_soc: float) -> None:
+        coordinator._batt_loop_active = True
+        coordinator._batt_loop_start_soc = s_soc
+        coordinator._batt_loop_peak_soc = max(s_soc, p_soc)
+        coordinator._batt_loop_ac_in_kwh = 0.0
+        coordinator._batt_loop_ac_out_kwh = 0.0
+        coordinator._batt_loop_dc_in_kwh = 0.0
+        coordinator._batt_loop_dc_out_kwh = 0.0
+        coordinator._batt_loop_hours = 0.0
+
+    if not loop_active:
         if avg_dc_kw >= 0.5:
-            coordinator._batt_loop_active = True
-            coordinator._batt_loop_start_soc = prev_soc
-            coordinator._batt_loop_peak_soc = max(prev_soc, curr_soc)
-            coordinator._batt_loop_ac_in_kwh = 0.0
-            coordinator._batt_loop_ac_out_kwh = 0.0
-            coordinator._batt_loop_dc_in_kwh = 0.0
-            coordinator._batt_loop_dc_out_kwh = 0.0
-            coordinator._batt_loop_hours = 0.0
+            _start_new_rte_loop(prev_soc, curr_soc)
             loop_active = True
 
     if loop_active:
-        loop_hours = float(getattr(coordinator, "_batt_loop_hours", 0.0)) + dt_hrs
+        loop_hours = float(getattr(coordinator, "_batt_loop_hours", 0.0))
         ac_in = float(getattr(coordinator, "_batt_loop_ac_in_kwh", 0.0))
         ac_out = float(getattr(coordinator, "_batt_loop_ac_out_kwh", 0.0))
         dc_in = float(getattr(coordinator, "_batt_loop_dc_in_kwh", 0.0))
         dc_out = float(getattr(coordinator, "_batt_loop_dc_out_kwh", 0.0))
         start_soc = float(getattr(coordinator, "_batt_loop_start_soc", curr_soc))
-        peak_soc = max(float(getattr(coordinator, "_batt_loop_peak_soc", curr_soc)), curr_soc)
+        peak_soc = float(getattr(coordinator, "_batt_loop_peak_soc", curr_soc))
+        prev_swing_pct = peak_soc - start_soc
 
+        is_turnaround_close = (
+            (avg_dc_kw >= 0.5 or batt_dc_kw >= 0.5)
+            and prev_swing_pct >= _MIN_SWING_PCT
+            and (peak_soc - prev_soc) >= (0.80 * prev_swing_pct)
+            and (start_soc - 5.0) <= prev_soc <= (start_soc + 5.0)
+        )
+        if is_turnaround_close:
+            if _finalize_rte_loop(
+                coordinator,
+                bucket,
+                now=now,
+                start_soc=start_soc,
+                peak_soc=peak_soc,
+                end_soc=prev_soc,
+                ac_in=ac_in,
+                ac_out=ac_out,
+                dc_in=dc_in,
+                dc_out=dc_out,
+            ):
+                dirty = True
+            _start_new_rte_loop(prev_soc, curr_soc)
+            loop_hours = 0.0
+            ac_in = ac_out = dc_in = dc_out = 0.0
+            start_soc = prev_soc
+            peak_soc = max(prev_soc, curr_soc)
+
+        loop_hours += dt_hrs
+        peak_soc = max(peak_soc, curr_soc)
         if avg_ac_kw > 0.0:
             ac_in += avg_ac_kw * dt_hrs
         elif avg_ac_kw < 0.0:
@@ -1408,80 +1606,31 @@ def update_battery_learning(
         coordinator._batt_loop_peak_soc = peak_soc
 
         swing_pct = peak_soc - start_soc
-        if swing_pct >= _MIN_SWING_PCT and curr_soc <= (start_soc + 1.0) and avg_dc_kw <= 0.0:
-            cap_ref = float(
-                bucket.get("learned_capacity_kwh")
-                or coordinator.controls.get("battery_capacity", DEFAULT_BATTERY_SIZE_KWH)
-            )
-            residual_dc_kwh = ((curr_soc - start_soc) / 100.0) * cap_ref
-            adj_ac_out = ac_out + (residual_dc_kwh * 0.95)
-            adj_dc_out = dc_out + residual_dc_kwh
-            if ac_in > 2.0 and adj_ac_out > 1.0:
-                est_rte = adj_ac_out / ac_in
-                if _MIN_VALID_RTE <= est_rte <= _MAX_VALID_RTE:
-                    prev_rte = bucket.get("learned_rte")
-                    smoothed_rte = (
-                        est_rte
-                        if prev_rte is None
-                        else ((1.0 - _EWMA_ALPHA) * float(prev_rte)) + (_EWMA_ALPHA * est_rte)
-                    )
-                    bucket["learned_rte"] = round(smoothed_rte, 4)
-                    bucket["rte_samples_count"] = int(bucket.get("rte_samples_count", 0)) + 1
-
-                    # Decompose DC battery RTE vs Inverter AC<->DC leg efficiency
-                    est_dc_rte: float | None = None
-                    est_inv_eff: float | None = None
-                    if dc_in > 1.5 and adj_dc_out > 0.8:
-                        cand_dc = adj_dc_out / dc_in
-                        if _MIN_VALID_DC_RTE <= cand_dc <= _MAX_VALID_DC_RTE:
-                            est_dc_rte = cand_dc
-                            prev_dc = bucket.get("learned_dc_rte")
-                            sm_dc = (
-                                est_dc_rte
-                                if prev_dc is None
-                                else ((1.0 - _EWMA_ALPHA) * float(prev_dc)) + (_EWMA_ALPHA * est_dc_rte)
-                            )
-                            bucket["learned_dc_rte"] = round(sm_dc, 4)
-                            cand_inv = math.sqrt(est_rte / est_dc_rte)
-                            if _MIN_VALID_INV_EFF <= cand_inv <= _MAX_VALID_INV_EFF:
-                                est_inv_eff = cand_inv
-                                prev_inv = bucket.get("learned_inverter_eff")
-                                sm_inv = (
-                                    est_inv_eff
-                                    if prev_inv is None
-                                    else ((1.0 - _EWMA_ALPHA) * float(prev_inv)) + (_EWMA_ALPHA * est_inv_eff)
-                                )
-                                bucket["learned_inverter_eff"] = round(sm_inv, 4)
-
-                    rte_runs: list[dict[str, Any]] = bucket.setdefault("rte_runs", [])
-                    rte_runs.append(
-                        {
-                            "date": now.strftime("%Y-%m-%d %H:%M"),
-                            "start_soc": round(start_soc, 1),
-                            "peak_soc": round(peak_soc, 1),
-                            "end_soc": round(curr_soc, 1),
-                            "ac_in_kwh": round(ac_in, 2),
-                            "ac_out_kwh": round(adj_ac_out, 2),
-                            "measured_rte_pct": round(est_rte * 100.0, 1),
-                            "smoothed_rte_pct": round(smoothed_rte * 100.0, 1),
-                            "measured_dc_rte_pct": round(est_dc_rte * 100.0, 1) if est_dc_rte is not None else None,
-                            "measured_inv_eff_pct": round(est_inv_eff * 100.0, 1) if est_inv_eff is not None else None,
-                        }
-                    )
-                    if len(rte_runs) > 10:
-                        del rte_runs[:-10]
-
-                    _LOGGER.info(
-                        "GridIQ learned battery RTE sample: %.1f%% (swing %.1f%% -> %.1f%%, smoothed=%.1f%%)",
-                        est_rte * 100.0,
-                        start_soc,
-                        peak_soc,
-                        smoothed_rte * 100.0,
-                    )
-                    dirty = True
+        if (
+            swing_pct >= _MIN_SWING_PCT
+            and (start_soc - 5.0) <= curr_soc <= (start_soc + 1.0)
+            and avg_dc_kw <= 0.0
+        ):
+            if _finalize_rte_loop(
+                coordinator,
+                bucket,
+                now=now,
+                start_soc=start_soc,
+                peak_soc=peak_soc,
+                end_soc=curr_soc,
+                ac_in=ac_in,
+                ac_out=ac_out,
+                dc_in=dc_in,
+                dc_out=dc_out,
+            ):
+                dirty = True
             coordinator._batt_loop_active = False
-        elif loop_hours > _MAX_LOOP_HOURS or curr_soc < (start_soc - 2.5):
+            bucket["active_rte_loop"] = None
+        elif loop_hours > _MAX_LOOP_HOURS or curr_soc < (start_soc - 6.0):
             coordinator._batt_loop_active = False
+            bucket["active_rte_loop"] = None
+        else:
+            _save_active_rte_loop(coordinator, bucket, now, curr_soc)
 
     _publish_learning_telemetry(coordinator, bucket, now)
     return dirty
