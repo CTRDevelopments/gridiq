@@ -9085,6 +9085,203 @@ export function registerEnergyCard(shared) {
       }
     }
 
+    async _fetchPlanExplainerInfo(force = false) {
+      if (!this._hass || !this._nativeMode) return;
+      if (this._peInfo && !force) return;
+      try {
+        const msg = { type: 'gridiq/get_plan_explainer_info' };
+        if (this._wsEntryId) msg.entry_id = this._wsEntryId;
+        const res = await this._hass.callWS(msg);
+        if (res && Array.isArray(res.agents)) {
+          this._peInfo = res;
+          if (!this._peAgentId) this._peAgentId = res.default_agent_id || 'gridiq_builtin';
+        }
+      } catch (_e) {
+        // Ignore transient WS errors
+      } finally {
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    async _askPlanExplainer(question, topic = null) {
+      if (!this._hass || !this._nativeMode || this._peBusy) return;
+      const qTxt = String(question || '').trim();
+      if (!qTxt && !topic) return;
+      this._peBusy = true;
+      this._peInput = '';
+      this._lastWatchedSig = '';
+      this._render();
+      try {
+        const msg = {
+          type: 'gridiq/ask_plan_explainer',
+          question: qTxt,
+          topic: topic || null,
+          agent_id: this._peAgentId || 'auto',
+        };
+        if (this._wsEntryId) msg.entry_id = this._wsEntryId;
+        const res = await this._hass.callWS(msg);
+        if (res && res.answer) {
+          const hist = Array.isArray(this._peMessages) ? [...this._peMessages] : [];
+          hist.push({
+            question: res.question || qTxt,
+            answer: res.answer,
+            agent_label: res.agent_label || 'GridIQ Instant',
+            time: res.time || '',
+          });
+          this._peMessages = hist.slice(-8);
+          if (this._peSpeakReplies && typeof window !== 'undefined' && window.speechSynthesis) {
+            try {
+              window.speechSynthesis.cancel();
+              const clean = String(res.answer).replace(/[*_`#•]/g, ' ').replace(/\s+/g, ' ').trim();
+              const utt = new SpeechSynthesisUtterance(clean);
+              window.speechSynthesis.speak(utt);
+            } catch (_se) {}
+          }
+        }
+      } catch (_e) {
+        const hist = Array.isArray(this._peMessages) ? [...this._peMessages] : [];
+        hist.push({
+          question: qTxt || 'Plan Question',
+          answer: 'Could not reach the plan explainer right now. Please try again.',
+          agent_label: 'System',
+          time: '',
+        });
+        this._peMessages = hist.slice(-8);
+      } finally {
+        this._peBusy = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _togglePlanExplainerMic() {
+      if (typeof window === 'undefined') return;
+      const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Rec) return;
+      if (this._peListening && this._peRec) {
+        try { this._peRec.stop(); } catch (_e) {}
+        this._peListening = false;
+        this._lastWatchedSig = '';
+        this._render();
+        return;
+      }
+      try {
+        const rec = new Rec();
+        rec.lang = (typeof navigator !== 'undefined' && navigator.language) ? navigator.language : 'en-GB';
+        rec.interimResults = false;
+        rec.maxAlternatives = 1;
+        this._peRec = rec;
+        this._peListening = true;
+        this._lastWatchedSig = '';
+        this._render();
+        rec.onresult = (ev) => {
+          const transcript = ev && ev.results && ev.results[0] && ev.results[0][0] ? String(ev.results[0][0].transcript || '').trim() : '';
+          this._peListening = false;
+          if (transcript) {
+            this._askPlanExplainer(transcript, null);
+          } else {
+            this._lastWatchedSig = '';
+            this._render();
+          }
+        };
+        rec.onerror = () => {
+          this._peListening = false;
+          this._lastWatchedSig = '';
+          this._render();
+        };
+        rec.onend = () => {
+          this._peListening = false;
+          this._lastWatchedSig = '';
+          this._render();
+        };
+        rec.start();
+      } catch (_e) {
+        this._peListening = false;
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
+    _renderPlanExplainerDrawer() {
+      if (!this._nativeMode) return '';
+      const open = Boolean(this._peDrawerOpen);
+      const info = this._peInfo || {
+        agents: [{ agent_id: 'gridiq_builtin', name: 'GridIQ Instant (Zero-LLM · Local)', provider: 'Built-In', is_llm: false }],
+        default_agent_id: 'gridiq_builtin',
+        has_llm_agent: false,
+        quick_topics: [
+          { id: 'why_now', label: 'Why this action now?' },
+          { id: 'why_export_stop', label: 'Why stop exporting?' },
+          { id: 'next_charge', label: 'Next charge & target?' },
+          { id: 'ev_status', label: 'Why is EV paused/charging?' },
+          { id: 'savings_check', label: "Today's savings & score?" },
+          { id: 'health_check', label: 'Any warnings or conflicts?' },
+        ],
+      };
+      const curAgentId = this._peAgentId || info.default_agent_id || 'gridiq_builtin';
+      const curAgent = (info.agents || []).find((a) => a.agent_id === curAgentId) || info.agents[0];
+      const pillSummary = info.has_llm_agent && curAgent && curAgent.is_llm
+        ? `${curAgent.provider} · Ready`
+        : 'Built-In Instant · Ask Anything';
+      const hasMic = Boolean(typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition));
+      const hasTts = Boolean(typeof window !== 'undefined' && window.speechSynthesis);
+      const msgs = Array.isArray(this._peMessages) ? this._peMessages : [];
+      const formatAns = (raw) => this._escHtml(String(raw || ''))
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\n/g, '<br>');
+
+      const msgsHtml = msgs.length
+        ? msgs.map((m) => `
+            <div style="padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.07);margin-bottom:7px;">
+              <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:4px;">
+                <strong style="font-size:12px;color:var(--giq-cyan-txt);">Q: ${this._escHtml(m.question || '')}</strong>
+                <span style="font-size:10px;color:var(--giq-text-mid);white-space:nowrap;">${this._escHtml(m.agent_label || '')}${m.time ? ` · ${this._escHtml(m.time)}` : ''}</span>
+              </div>
+              <div style="font-size:12px;line-height:1.48;color:var(--giq-text-hi);">${formatAns(m.answer)}</div>
+            </div>
+          `).join('')
+        : `<div style="padding:8px 4px;font-size:12px;color:var(--giq-text-mid);">Tap any quick question above or type/speak a question about your 48-hour plan. Works instantly offline with zero LLM setup, or automatically uses your connected HA Gemini, Claude, ChatGPT, or LAN Ollama agent.</div>`;
+
+      return `
+        <div class="ctrl-acc ${open ? 'open' : ''}" style="margin:12px 0;">
+          <button type="button" class="ctrl-acc-head" data-pe-toggle aria-expanded="${open ? 'true' : 'false'}">
+            <div class="ctrl-acc-left">
+              <span class="ctrl-acc-title">Explain This Plan</span>
+              <span class="ctrl-acc-summary">${this._escHtml(pillSummary)}</span>
+            </div>
+            <span class="ctrl-acc-chev">${open ? '▴' : '▾'}</span>
+          </button>
+          ${open ? `
+            <div class="ctrl-acc-body">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span style="font-size:11px;color:var(--giq-text-mid);font-weight:600;">Engine:</span>
+                  <select data-pe-agent style="background:var(--giq-surf-2);color:var(--giq-text-hi);border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:4px 8px;font-size:11.5px;">
+                    ${(info.agents || []).map((a) => `<option value="${this._escHtml(a.agent_id)}" ${a.agent_id === curAgentId ? 'selected' : ''}>${this._escHtml(a.name)}</option>`).join('')}
+                  </select>
+                </div>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  ${hasTts ? `<button type="button" class="seg-btn ${this._peSpeakReplies ? 'active' : ''}" data-pe-speak title="Read answers aloud in browser">🔊 ${this._peSpeakReplies ? 'Voice On' : 'Voice'}</button>` : ''}
+                  ${msgs.length ? '<button type="button" class="seg-btn" data-pe-clear>Clear</button>' : ''}
+                </div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;">
+                ${(info.quick_topics || []).map((t) => `<button type="button" class="pill-btn" style="font-size:11px;padding:4px 10px;border-radius:999px;" data-pe-topic="${this._escHtml(t.id)}" ${this._peBusy ? 'disabled' : ''}>${this._escHtml(t.label)}</button>`).join('')}
+              </div>
+              <div style="max-height:280px;overflow-y:auto;margin-bottom:8px;">${msgsHtml}</div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input type="text" data-pe-input value="${this._escHtml(this._peInput || '')}" placeholder="${this._peListening ? 'Listening… speak your question' : 'Ask why it stopped exporting, next charge, EV status…'}" style="flex:1;min-width:0;background:var(--giq-surf-2);color:var(--giq-text-hi);border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:7px 10px;font-size:12px;" ${this._peBusy ? 'disabled' : ''} />
+                ${hasMic ? `<button type="button" class="pill-btn" style="padding:6px 10px;border-radius:10px;${this._peListening ? 'background:rgba(239,68,68,0.22);border-color:rgba(239,68,68,0.55);color:#FCA5A5;' : ''}" data-pe-mic title="Speak your question">${this._peListening ? '⏹' : '🎤'}</button>` : ''}
+                <button type="button" class="pill-btn" style="padding:6px 12px;border-radius:10px;background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:var(--giq-cyan-txt);" data-pe-send ${this._peBusy ? 'disabled' : ''}>${this._peBusy ? 'Thinking…' : 'Ask'}</button>
+              </div>
+              ${!info.has_llm_agent ? `<div style="margin-top:6px;font-size:10.5px;color:var(--giq-text-mid);opacity:0.85;">Tip: Add Google Gemini, OpenAI, Anthropic Claude, or a LAN Ollama agent in <strong>HA Settings → Devices &amp; Services</strong> to unlock open-ended AI chat (and whole-home voice via HA Assist).</div>` : ''}
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
     async _fetchDecisionTimeline(force = false) {
       if (!this._hass || !this._nativeMode) return;
       if (this._tlLoading && !force) return;
@@ -11107,6 +11304,7 @@ export function registerEnergyCard(shared) {
         </div>
 
         ${this._getOffGridMeta().enabled ? '' : this._renderRatesTab(true)}
+        ${this._renderPlanExplainerDrawer()}
         ${this._renderDecisionTimelineDrawer()}
         ${this._renderFlexibilityDrawer()}
         ${this._renderEnergyPaceDrawer()}
@@ -13829,6 +14027,50 @@ export function registerEnergyCard(shared) {
         this._lastWatchedSig = '';
         this._render();
         this._fetchDecisionTimeline(true);
+      }));
+      bodyEl.querySelectorAll('[data-pe-toggle]').forEach((btn) => btn.addEventListener('click', () => {
+        this._peDrawerOpen = !this._peDrawerOpen;
+        this._lastWatchedSig = '';
+        this._render();
+        if (this._peDrawerOpen) this._fetchPlanExplainerInfo(true);
+      }));
+      bodyEl.querySelectorAll('[data-pe-agent]').forEach((sel) => sel.addEventListener('change', (e) => {
+        this._peAgentId = e.target.value || 'gridiq_builtin';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pe-topic]').forEach((btn) => btn.addEventListener('click', () => {
+        const tid = btn.getAttribute('data-pe-topic') || '';
+        const lbl = btn.textContent || tid;
+        if (tid) this._askPlanExplainer(lbl, tid);
+      }));
+      bodyEl.querySelectorAll('[data-pe-input]').forEach((inp) => {
+        inp.addEventListener('input', (e) => { this._peInput = e.target.value; });
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && String(inp.value || '').trim()) {
+            e.preventDefault();
+            this._askPlanExplainer(inp.value, null);
+          }
+        });
+      });
+      bodyEl.querySelectorAll('[data-pe-send]').forEach((btn) => btn.addEventListener('click', () => {
+        const inp = bodyEl.querySelector('[data-pe-input]');
+        const q = inp ? String(inp.value || '').trim() : String(this._peInput || '').trim();
+        if (q) this._askPlanExplainer(q, null);
+      }));
+      bodyEl.querySelectorAll('[data-pe-mic]').forEach((btn) => btn.addEventListener('click', () => this._togglePlanExplainerMic()));
+      bodyEl.querySelectorAll('[data-pe-speak]').forEach((btn) => btn.addEventListener('click', () => {
+        this._peSpeakReplies = !this._peSpeakReplies;
+        if (!this._peSpeakReplies && typeof window !== 'undefined' && window.speechSynthesis) {
+          try { window.speechSynthesis.cancel(); } catch (_e) {}
+        }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-pe-clear]').forEach((btn) => btn.addEventListener('click', () => {
+        this._peMessages = [];
+        this._lastWatchedSig = '';
+        this._render();
       }));
       bodyEl.querySelectorAll('[data-tl-toggle]').forEach((btn) => btn.addEventListener('click', () => {
         this._tlDrawerOpen = !this._tlDrawerOpen;

@@ -11111,7 +11111,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.105"
+    assert manifest["version"] == VERSION == "0.8.0-beta.106"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11279,7 +11279,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.105"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.106"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11310,7 +11310,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.105"
+    assert report.bundle_version == "0.8.0-beta.106"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11320,16 +11320,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.105"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.106"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.105"
+    assert wrapped_report.bundle_version == "0.8.0-beta.106"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.105"
+    assert sample_report.bundle_version == "0.8.0-beta.106"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18319,7 +18319,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-464%20passing" in rm_txt
+    assert "pytest-469%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18474,7 +18474,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-464%20passing" in rm_txt
+    assert "pytest-469%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18524,7 +18524,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-464%20passing" in rm_txt
+    assert "pytest-469%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18574,7 +18574,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-464%20passing" in rm_txt
+    assert "pytest-469%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18632,7 +18632,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-464%20passing" in rm_txt
+    assert "pytest-469%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22125,7 +22125,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.105" in mv_txt
+    assert "v0.8.0-beta.106" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22277,7 +22277,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.105" in mv
+    assert "v0.8.0-beta.106" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -25523,6 +25523,171 @@ async def test_beta105_cross_brand_forced_work_mode_sanitization_preserves_passi
 
 def test_beta105_readme_badge_parity() -> None:
     """README test count badge and body match actual pytest function count at beta.105."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.106: SAVINGS LEDGER DOUBLE-COUNTED RTE FIX + HYBRID "EXPLAIN THIS PLAN"
+#           DRAWER (ZERO-LLM INSTANT + HA CONVERSATION AGENT AUTO-SELECT + MIC)
+#           + ROUNDED THERMAL CALIBRATION ADVISOR PILLS
+# =============================================================================
+
+
+def test_beta106_savings_ledger_never_double_counts_battery_cycling_losses_into_oracle_load(
+    fake_hass: Any,
+) -> None:
+    """When a large battery cycles 50+ kWh/day at ~89% RTE, metered import-export includes ~6 kWh of battery heat losses; record_completed_day_ledger must NOT scale load_48 upward into that loss band so Oracle stays <= Actual."""
+    from custom_components.gridiq.engines.billing import empty_slot_actuals
+    from custom_components.gridiq.engines.savings_ledger import record_completed_day_ledger
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["battery_capacity"] = 77.0
+    coord.controls["min_target_soc"] = 10.0
+    coord.controls["max_grid_charge_soc"] = 100.0
+    coord.controls["max_charge_rate"] = 10.0
+    coord.controls["max_export_rate"] = 10.0
+    coord.controls["inverter_efficiency"] = 0.96
+    coord.controls["round_trip_efficiency"] = 0.96
+
+    slots = empty_slot_actuals()
+    for i in range(48):
+        slots[i]["has_data"] = True
+        slots[i]["pv_kwh"] = 0.0
+        slots[i]["load_kwh"] = 1.0
+        slots[i]["start_soc"] = 91.0 if i == 12 else 20.0
+        slots[i]["end_soc"] = 91.0 if i == 11 else 20.0
+
+    prev_day = {
+        "date": "2026-12-29",
+        "spend_gbp": 0.60 + (64.5 * 0.07),
+        "rebate_gbp": 10.0 * 0.15,
+        "standing_charge_gbp": 0.60,
+        "import_kwh": 64.5,
+        "export_kwh": 10.0,
+        "start_soc_pct": 20.0,
+        "start_soc_slot": 0,
+        "end_soc_pct": 20.0,
+        "live_ticks": 288,
+        "shadow_ticks": 0,
+        "override_ticks": 0,
+        "slot_import_rates_p": [7.0 if i < 16 else 28.0 for i in range(48)],
+        "slot_export_rates_p": [15.0] * 48,
+        "slot_actuals": slots,
+    }
+    rec = record_completed_day_ledger(coord, prev_day)
+    assert rec is not None
+    assert rec["load_kwh"] == pytest.approx(48.0, abs=0.2)
+    assert rec["oracle_net_gbp"] <= rec["actual_adj_net_gbp"] + 0.05
+
+
+def test_beta106_plan_explainer_auto_selects_connected_llm_agent_or_falls_back_to_builtin(
+    fake_hass: Any,
+) -> None:
+    """list_available_conversation_agents skips basic conversation.home_assistant, defaults to GridIQ Instant when none exist, and auto-selects Gemini/Ollama/Claude when connected."""
+    from custom_components.gridiq.engines.plan_explainer import (
+        BUILTIN_AGENT_ID,
+        list_available_conversation_agents,
+    )
+
+    fake_hass.states.set("conversation.home_assistant", "unknown", {"friendly_name": "Home Assistant"})
+    info0 = list_available_conversation_agents(fake_hass)
+    assert info0["has_llm_agent"] is False
+    assert info0["default_agent_id"] == BUILTIN_AGENT_ID
+
+    fake_hass.states.set("conversation.google_generative_ai", "unknown", {"friendly_name": "Google Generative AI"})
+    fake_hass.states.set("conversation.ollama_qwen3", "unknown", {"friendly_name": "Ollama Qwen3"})
+    info1 = list_available_conversation_agents(fake_hass)
+    assert info1["has_llm_agent"] is True
+    assert info1["default_agent_id"] == "conversation.google_generative_ai"
+    providers = {a["agent_id"]: a["provider"] for a in info1["agents"]}
+    assert providers["conversation.google_generative_ai"] == "Google Gemini"
+    assert providers["conversation.ollama_qwen3"] == "Ollama (Local)"
+
+
+@pytest.mark.asyncio
+async def test_beta106_plan_explainer_deterministic_topics_and_llm_call_with_graceful_fallback(
+    fake_hass: Any,
+) -> None:
+    """Built-In Instant explainer answers all 6 quick topics cleanly; LLM mode invokes conversation.process and falls back cleanly on error."""
+    from custom_components.gridiq.engines.plan_explainer import (
+        BUILTIN_AGENT_ID,
+        QUICK_EXPLAIN_TOPICS,
+        async_explain_plan,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["min_target_soc"] = 20.0
+    coord.controls["max_export_rate"] = 10.0
+
+    for t in QUICK_EXPLAIN_TOPICS:
+        res = await async_explain_plan(coord, topic=t["id"], agent_id=BUILTIN_AGENT_ID)
+        assert res["ok"] is True
+        assert res["mode"] == "builtin"
+        assert len(res["answer"]) > 15
+
+    fake_hass.states.set("conversation.google_gemini", "unknown", {"friendly_name": "Gemini"})
+    captured: list[dict[str, Any]] = []
+
+    async def _mock_call(domain: str, service: str, data: dict[str, Any] | None = None, **kw: Any) -> Any:
+        if domain == "conversation" and service == "process":
+            captured.append(dict(data or {}))
+            return {"response": {"speech": {"plain": {"speech": "Export paused at 31% to cover evening peak load."}}}}
+        return None
+
+    fake_hass.services.async_call = _mock_call
+    res_llm = await async_explain_plan(coord, question="Why did it stop exporting at 31%?", agent_id="auto")
+    assert res_llm["mode"] == "llm"
+    assert res_llm["fallback_used"] is False
+    assert "31%" in res_llm["answer"]
+    assert captured and captured[0]["agent_id"] == "conversation.google_gemini"
+    assert "GRIDIQ_STATE_JSON" in captured[0]["text"]
+
+    async def _failing_call(*a: Any, **kw: Any) -> Any:
+        raise RuntimeError("cloud offline")
+
+    fake_hass.services.async_call = _failing_call
+    res_fb = await async_explain_plan(coord, question="Why did export stop?", agent_id="conversation.google_gemini")
+    assert res_fb["ok"] is True
+    assert res_fb["fallback_used"] is True
+    assert res_fb["mode"] == "builtin_fallback"
+
+
+def test_beta106_thermal_advisor_rounded_pills_and_energy_card_explainer_mic_wiring() -> None:
+    """Thermal advisor uses rounded pill-badge chips (border-radius:999px) and Energy card wires Explain This Plan drawer, Quick Chips, Agent Picker, Mic & Speak toggle."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    init_txt = (root_dir / "custom_components" / "gridiq" / "__init__.py").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+
+    assert "border-radius:999px;display:inline-flex;align-items:center;gap:4px;" in tc
+    for tok in (
+        "_renderPlanExplainerDrawer",
+        "_fetchPlanExplainerInfo",
+        "_askPlanExplainer",
+        "_togglePlanExplainerMic",
+        "gridiq/get_plan_explainer_info",
+        "gridiq/ask_plan_explainer",
+        "data-pe-toggle",
+        "data-pe-agent",
+        "data-pe-topic",
+        "data-pe-mic",
+        "data-pe-speak",
+    ):
+        assert tok in ec, f"Missing {tok!r} in gridiq-energy-card.js"
+    assert '"gridiq/get_plan_explainer_info"' in init_txt
+    assert '"gridiq/ask_plan_explainer"' in init_txt
+    assert 'Explain This Plan' in ug
+
+
+def test_beta106_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at beta.106."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")

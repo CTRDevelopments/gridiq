@@ -2321,6 +2321,55 @@ async def _ws_set_coupled_thermal_execute(
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): "gridiq/get_plan_explainer_info",
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_get_plan_explainer_info(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Return available HA LLM Conversation Agents and Quick-Explain topics."""
+    from .engines.plan_explainer import list_available_conversation_agents
+
+    connection.send_result(msg["id"], list_available_conversation_agents(hass))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/ask_plan_explainer",
+        vol.Optional("question", default=""): str,
+        vol.Optional("topic"): vol.Any(str, None),
+        vol.Optional("agent_id"): vol.Any(str, None),
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_ask_plan_explainer(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Answer a question about the 48h plan via GridIQ Instant or an HA LLM Conversation Agent."""
+    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    if coordinator is None:
+        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
+        return
+    from .engines.plan_explainer import async_explain_plan
+
+    res = await async_explain_plan(
+        coordinator,
+        question=str(msg.get("question") or ""),
+        topic=msg.get("topic"),
+        agent_id=msg.get("agent_id"),
+    )
+    connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): "gridiq/log_gen_service",
         vol.Optional("entry_id"): str,
     }
@@ -2400,6 +2449,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/set_thermal_learning", _ws_set_thermal_learning),
         ("gridiq/set_coupled_thermal_execute", _ws_set_coupled_thermal_execute),
         ("gridiq/log_gen_service", _ws_log_gen_service),
+        ("gridiq/get_plan_explainer_info", _ws_get_plan_explainer_info),
+        ("gridiq/ask_plan_explainer", _ws_ask_plan_explainer),
     ):
         if cmd_name not in ws_reg:
             websocket_api.async_register_command(hass, cmd_fn)

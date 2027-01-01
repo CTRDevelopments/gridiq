@@ -825,18 +825,48 @@ def record_completed_day_ledger(
     floor_soc = max(0.0, min(floor_soc, min(observed_socs)))
     max_grid_soc = min(100.0, max(max_grid_soc, max(observed_socs)))
 
-    # Reconcile integrated slot load_48 against metered daily energy conservation so instantaneous
-    # power integration drift cannot inflate Oracle load above what the meter actually billed.
+    # Expand Oracle charge/export power limits to observed slot peaks so Manual/Override days
+    # never artificially handicap the Hindsight Oracle below what the hardware actually delivered.
+    if has_48_slots:
+        for s in slots:
+            if not isinstance(s, dict):
+                continue
+            try:
+                obs_imp_kw = float(s.get("import_kwh", 0.0)) * 2.0
+                obs_exp_kw = float(s.get("export_kwh", 0.0)) * 2.0
+                if obs_imp_kw > max_chg:
+                    max_chg = min(60.0, obs_imp_kw)
+                if obs_exp_kw > max_exp:
+                    max_exp = min(60.0, obs_exp_kw)
+            except (TypeError, ValueError):
+                pass
+
+    # Reconcile integrated slot load_48 against metered daily energy conservation.
+    # Physics law: import - export + solar + delta_soc_ac = true_load + battery_cycling_losses (>= true_load).
+    # Therefore `metered_upper_kwh` is an UPPER BOUND on true household load:
+    # - Scaling DOWN when raw_load_total > metered_upper_kwh removes integration overestimate.
+    # - NEVER scale UP into the cycling-loss band, because that injects real battery heat losses
+    #   into load_48 and causes the Hindsight Oracle to pay RTE losses twice!
     raw_load_total = sum(load_48)
     if not is_partial_day and raw_load_total > 0.5 and (import_kwh > 0.1 or export_kwh > 0.1):
         eta_one = max(0.5, inv_eff * math.sqrt(max(0.5, dc_rte)))
+        eta_rt = max(0.55, min(0.99, eta_one * eta_one))
         delta_soc_kwh = ((start_soc - end_soc) / 100.0) * cap_kwh
         batt_ac_delivered = (delta_soc_kwh * eta_one) if delta_soc_kwh >= 0.0 else (delta_soc_kwh / eta_one)
-        metered_load_kwh = import_kwh - export_kwh + sum(solar_48) + batt_ac_delivered
-        if metered_load_kwh > 0.5:
-            scale = metered_load_kwh / raw_load_total
-            if 0.65 <= scale <= 1.35 and abs(scale - 1.0) > 0.01:
+        metered_upper_kwh = import_kwh - export_kwh + sum(solar_48) + batt_ac_delivered
+        if metered_upper_kwh > 0.5:
+            scale = metered_upper_kwh / raw_load_total
+            if 0.65 <= scale < 0.99:
                 load_48 = [round(v * scale, 5) for v in load_48]
+            elif scale > 1.0:
+                soc_span_kwh = ((max(observed_socs) - min(observed_socs)) / 100.0) * cap_kwh
+                plausible_cycle_kwh = max(soc_span_kwh, min(cap_kwh * 1.5, import_kwh + export_kwh))
+                est_cycle_loss_kwh = plausible_cycle_kwh * (1.0 - eta_rt)
+                net_load_floor_kwh = max(0.5, metered_upper_kwh - est_cycle_loss_kwh)
+                if raw_load_total < net_load_floor_kwh * 0.95:
+                    up_scale = net_load_floor_kwh / raw_load_total
+                    if 1.01 <= up_scale <= 1.35:
+                        load_48 = [round(v * up_scale, 5) for v in load_48]
 
     sh_ticks = int(prev_day.get("shadow_ticks", 0))
     ov_ticks = int(prev_day.get("override_ticks", 0))

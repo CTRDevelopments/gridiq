@@ -177,10 +177,10 @@ export function registerThermalCard(shared) {
             <div class="alert-title">${this._escHtml(adv.title || 'Calibration Opportunity')}</div>
             <div class="alert-sub" style="margin-top:3px;line-height:1.45;">${this._escHtml(adv.why || '')}</div>
             ${adv.what_it_does ? `<div class="alert-sub" style="margin-top:3px;opacity:0.85;"><strong>What happens:</strong> ${this._escHtml(adv.what_it_does)}</div>` : ''}
-            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;">
-              ${adv.temp_impact_label ? `<span class="pill-badge pill-cyan" style="font-size:10.5px;">🌡️ ${this._escHtml(adv.temp_impact_label)}</span>` : ''}
-              ${adv.cost_label ? `<span class="pill-badge pill-green" style="font-size:10.5px;">💷 ${this._escHtml(adv.cost_label)}</span>` : ''}
-              ${adv.window_label ? `<span class="pill-badge" style="font-size:10.5px;background:var(--giq-surf-2);color:var(--giq-text-mid);">🕒 ${this._escHtml(adv.window_label)}</span>` : ''}
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+              ${adv.temp_impact_label ? `<span class="pill-badge pill-cyan" style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;">🌡️ ${this._escHtml(adv.temp_impact_label)}</span>` : ''}
+              ${adv.cost_label ? `<span class="pill-badge pill-green" style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;">💷 ${this._escHtml(adv.cost_label)}</span>` : ''}
+              ${adv.window_label ? `<span class="pill-badge" style="font-size:11px;font-weight:600;padding:3px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;background:var(--giq-surf-2);border:1px solid rgba(255,255,255,0.12);color:var(--giq-text-mid);">🕒 ${this._escHtml(adv.window_label)}</span>` : ''}
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;">
               ${isConfirming ? `
