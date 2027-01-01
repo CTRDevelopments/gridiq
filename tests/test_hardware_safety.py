@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.109"
+    assert manifest["version"] == VERSION == "0.8.0-beta.110"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.109"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.110"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.109"
+    assert report.bundle_version == "0.8.0-beta.110"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.109"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.110"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.109"
+    assert wrapped_report.bundle_version == "0.8.0-beta.110"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.109"
+    assert sample_report.bundle_version == "0.8.0-beta.110"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-487%20passing" in rm_txt
+    assert "pytest-496%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-487%20passing" in rm_txt
+    assert "pytest-496%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-487%20passing" in rm_txt
+    assert "pytest-496%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-487%20passing" in rm_txt
+    assert "pytest-496%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-487%20passing" in rm_txt
+    assert "pytest-496%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.109" in mv_txt
+    assert "v0.8.0-beta.110" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.109" in mv
+    assert "v0.8.0-beta.110" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -26355,6 +26355,465 @@ def test_beta109_pytest_ini_and_permanent_thermal_advisor_image_link_and_hardwar
 
 def test_beta109_readme_badge_parity() -> None:
     """README test count badge matches actual pytest function count at beta.109."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.110: PHASE 2 NATIVE ZERO-TOUCH PLUG-IN & SUPPLEMENTAL BATTERY ADAPTERS
+#           (MARSTEK VENUS, ZENDURE SOLARFLOW, HOYMILES MS-A2, SESSY, ECOFLOW)
+#           WITH FULL FRENCK + SIGENERGY HARDENING & SECONDARY AUTO-DISCOVERY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta110_marstek_venus_discovery_rs485_deferred_restore_and_user_on_preserved(
+    fake_hass: Any,
+) -> None:
+    """Marstek Venus auto-discovers Modbus entities, enables RS485 before commands, writes BOTH ceiling & setpoint, restores RS485 LAST only if GridIQ enabled it, and preserves pre-enabled user RS485 ON."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.marstek_venus import MarstekVenusInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_MARSTEK_VENUS,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import _record_inverter_intent_writes
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="marstek_venus_modbus",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="marstek_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.marstek_battery_soc", "68", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.marstek_ac_power", "0", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("switch.marstek_rs485_control", "off")
+    _add("select.marstek_user_work_mode", "anti_feed", {"options": ["anti_feed", "manual", "force_charge", "force_discharge"]})
+    _add("number.marstek_power_setpoint", "0", {"unit_of_measurement": "W", "min": -2500, "max": 2500})
+    _add("number.marstek_max_discharge_power", "2500", {"unit_of_measurement": "W", "min": 0, "max": 2500})
+    _add("number.marstek_min_soc", "15", {"unit_of_measurement": "%", "min": 12, "max": 90})
+
+    adapter = MarstekVenusInverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.marstek_battery_soc"
+    assert disc[CONF_BATTERY_POWER] == "sensor.marstek_ac_power"
+    assert disc[CONF_PLUGIN_CONTROL_ENABLE_ENTITY] == "switch.marstek_rs485_control"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.marstek_user_work_mode"
+    assert disc[CONF_PLUGIN_POWER_SETPOINT_ENTITY] == "number.marstek_power_setpoint"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.marstek_max_discharge_power"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.marstek_min_soc"
+
+    cfg = {CONF_INVERTER_BACKEND: INVERTER_BACKEND_MARSTEK_VENUS, **disc}
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    exp_intent = InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=1.8)
+    _record_inverter_intent_writes(coord, adapter, exp_intent)
+    res = await adapter.async_execute_intent(fake_hass, cfg, exp_intent)
+    assert res.applied is True
+    assert fake_hass.states.get("switch.marstek_rs485_control").state == "on"
+    assert float(fake_hass.states.get("number.marstek_max_discharge_power").state) == 1800.0
+    assert float(fake_hass.states.get("number.marstek_power_setpoint").state) == 1800.0
+
+    fake_hass.services.calls.clear()
+    rest = await async_restore_inverter_baseline(coord, reason="Stop Test", clear_baseline=True, only_modified=True, schedule_retry=False)
+    assert rest is not None and rest.applied is True
+    assert float(fake_hass.states.get("number.marstek_power_setpoint").state) == 0.0
+    assert float(fake_hass.states.get("number.marstek_max_discharge_power").state) == 2500.0
+    assert fake_hass.states.get("select.marstek_user_work_mode").state == "anti_feed"
+    assert fake_hass.states.get("switch.marstek_rs485_control").state == "off"
+    call_eids = [c[2].get("entity_id") for c in fake_hass.services.calls]
+    assert call_eids.index("select.marstek_user_work_mode") < call_eids.index("switch.marstek_rs485_control")
+
+    # User already had RS485 ON -> Stop MUST preserve RS485 ON!
+    fake_hass.states.set("switch.marstek_rs485_control", "on")
+    coord2 = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord2)
+    _record_inverter_intent_writes(coord2, adapter, exp_intent)
+    await adapter.async_execute_intent(fake_hass, cfg, exp_intent)
+    await async_restore_inverter_baseline(coord2, reason="Stop Test User ON", clear_baseline=True, only_modified=True, schedule_retry=False)
+    assert fake_hass.states.get("switch.marstek_rs485_control").state == "on"
+
+
+@pytest.mark.asyncio
+async def test_beta110_zendure_solarflow_discovery_split_power_vendor_hems_guard_and_control(
+    fake_hass: Any,
+) -> None:
+    """Zendure SolarFlow discovers split pack power + PV + ac_mode + input/output limits + vendor HEMS switch, disables vendor HEMS before writing, and computes signed telemetry."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.zendure_solarflow import (
+        ZendureSolarFlowInverterAdapter,
+        check_zendure_vendor_hems_active,
+    )
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_CHARGE_POWER,
+        CONF_BATTERY_DISCHARGE_POWER,
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="zendure_ha",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="zen_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.solarflow_800_electric_level", "55", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.solarflow_800_pack_input_power", "0", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.solarflow_800_output_pack_power", "600", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.solarflow_800_solar_input_power", "450", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.solarflow_800_ac_mode", "Output", {"options": ["Input", "Output", "Standby"]})
+    _add("number.solarflow_800_input_limit", "0", {"unit_of_measurement": "W", "min": 0, "max": 1200})
+    _add("number.solarflow_800_output_limit", "400", {"unit_of_measurement": "W", "min": 0, "max": 800})
+    _add("switch.zendure_manager_hems", "on")
+
+    adapter = ZendureSolarFlowInverterAdapter()
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.solarflow_800_electric_level"
+    assert disc[CONF_BATTERY_CHARGE_POWER] == "sensor.solarflow_800_pack_input_power"
+    assert disc[CONF_BATTERY_DISCHARGE_POWER] == "sensor.solarflow_800_output_pack_power"
+    assert disc[CONF_PV_POWER] == "sensor.solarflow_800_solar_input_power"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.solarflow_800_ac_mode"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.solarflow_800_input_limit"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.solarflow_800_output_limit"
+    assert disc[CONF_PLUGIN_CONTROL_ENABLE_ENTITY] == "switch.zendure_manager_hems"
+
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.battery_power_kw == -0.6
+    assert tel.pv_power_kw == 0.45
+
+    is_conf, _ = check_zendure_vendor_hems_active(fake_hass, disc)
+    assert is_conf is True
+    res_chg = await adapter.async_execute_intent(
+        fake_hass,
+        disc,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=1.0),
+    )
+    assert res_chg.applied is True
+    assert fake_hass.states.get("switch.zendure_manager_hems").state == "off"
+    assert fake_hass.states.get("select.solarflow_800_ac_mode").state == "Input"
+    assert float(fake_hass.states.get("number.solarflow_800_input_limit").state) == 1000.0
+    assert float(fake_hass.states.get("number.solarflow_800_output_limit").state) == 0.0
+
+
+@pytest.mark.asyncio
+async def test_beta110_hoymiles_ms_a2_discovery_keepalive_dither_and_general_handback(
+    fake_hass: Any,
+) -> None:
+    """Hoymiles MS-A2 uses mqtt_ctrl + signed power_ctrl (- charge, + discharge), dithers ±0.1 W on consecutive identical writes so the 60s timeout never fires, and restores general on Safe Park."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.hoymiles_ms_a2 import HoymilesMSA2InverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("sensor.msa_2800_soc", "72", {"device_class": "battery", "unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.msa_2800_bat_p", "-350", {"device_class": "power", "unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.msa_2800_sys_pv_p", "520", {"device_class": "power", "unit_of_measurement": "W"})
+    fake_hass.states.set("select.msa_2800_ems_mode", "general", {"options": ["general", "mqtt_ctrl", "tou_plan"]})
+    fake_hass.states.set("number.msa_2800_power_ctrl", "0", {"unit_of_measurement": "W", "min": -1000, "max": 800, "step": 0.1})
+
+    adapter = HoymilesMSA2InverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.msa_2800_soc"
+    assert disc[CONF_BATTERY_POWER] == "sensor.msa_2800_bat_p"
+    assert disc[CONF_PV_POWER] == "sensor.msa_2800_sys_pv_p"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.msa_2800_ems_mode"
+    assert disc[CONF_PLUGIN_POWER_SETPOINT_ENTITY] == "number.msa_2800_power_ctrl"
+    assert adapter.effective_capabilities(disc).requires_keepalive_refresh is True
+
+    await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert fake_hass.states.get("select.msa_2800_ems_mode").state == "mqtt_ctrl"
+    assert float(fake_hass.states.get("number.msa_2800_power_ctrl").state) == 0.0
+    await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert float(fake_hass.states.get("number.msa_2800_power_ctrl").state) == pytest.approx(0.1, abs=0.01)
+
+    await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=0.8))
+    assert float(fake_hass.states.get("number.msa_2800_power_ctrl").state) == -800.0
+
+    await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.SAFE_PARK, restore_work_mode="general"))
+    assert float(fake_hass.states.get("number.msa_2800_power_ctrl").state) == 0.0
+    assert fake_hass.states.get("select.msa_2800_ems_mode").state == "general"
+
+
+@pytest.mark.asyncio
+async def test_beta110_sessy_discovery_open_api_signed_setpoint_and_nom_handback(
+    fake_hass: Any,
+) -> None:
+    """Sessy discovers state_of_charge, battery output_power (ignoring P1 grid meter), power_strategy, and power_setpoint, commands signed W in api strategy, and restores nom on Safe Park."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.sessy import SessyInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_GRID_POWER,
+        CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="sessy",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="sessy_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.sessy_state_of_charge", "64", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.sessy_output_power", "0", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.sessy_p1_power", "1200", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.sessy_power_strategy", "POWER_STRATEGY_NOM", {"options": ["POWER_STRATEGY_NOM", "POWER_STRATEGY_API", "POWER_STRATEGY_IDLE"]})
+    _add("number.sessy_power_setpoint", "0", {"unit_of_measurement": "W", "min": -2200, "max": 1700})
+
+    adapter = SessyInverterAdapter()
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.sessy_state_of_charge"
+    assert disc[CONF_BATTERY_POWER] == "sensor.sessy_output_power"
+    assert disc[CONF_GRID_POWER] == "sensor.sessy_p1_power"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.sessy_power_strategy"
+    assert disc[CONF_PLUGIN_POWER_SETPOINT_ENTITY] == "number.sessy_power_setpoint"
+
+    res_c = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=2.0))
+    assert res_c.applied is True
+    assert fake_hass.states.get("select.sessy_power_strategy").state == "POWER_STRATEGY_API"
+    assert float(fake_hass.states.get("number.sessy_power_setpoint").state) == -2000.0
+
+    res_e = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=1.5))
+    assert res_e.applied is True
+    assert float(fake_hass.states.get("number.sessy_power_setpoint").state) == 1500.0
+
+    res_p = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.SAFE_PARK, restore_work_mode="POWER_STRATEGY_NOM"))
+    assert res_p.applied is True
+    assert float(fake_hass.states.get("number.sessy_power_setpoint").state) == 0.0
+    assert fake_hass.states.get("select.sessy_power_strategy").state == "POWER_STRATEGY_NOM"
+
+
+@pytest.mark.asyncio
+async def test_beta110_ecoflow_powerocean_local_modbus_and_delta_split_power_discovery_and_deferred_restore(
+    fake_hass: Any,
+) -> None:
+    """EcoFlow discovers PowerOcean Local Modbus (modbus_control + battery_mode + signed battery_power + backup_reserve) and Delta/PowerStream split telemetry, restoring modbus_control LAST only if GridIQ enabled it."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.ecoflow import EcoFlowInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_SOC,
+        CONF_INVERTER_BACKEND,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_ECOFLOW,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import _record_inverter_intent_writes
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="ecoflow_energy",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="ef_po_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.powerocean_battery_soc", "74", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.powerocean_battery_power", "0", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.powerocean_solar_power", "1800", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("switch.powerocean_modbus_control", "off")
+    _add("select.powerocean_battery_mode", "Automatic", {"options": ["Automatic", "Hold", "Charge", "Discharge"]})
+    _add("number.powerocean_battery_power", "0", {"unit_of_measurement": "W", "min": -5000, "max": 5000})
+    _add("number.powerocean_backup_reserve", "20", {"unit_of_measurement": "%", "min": 5, "max": 95})
+
+    adapter = EcoFlowInverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.powerocean_battery_soc"
+    assert disc[CONF_PV_POWER] == "sensor.powerocean_solar_power"
+    assert disc[CONF_PLUGIN_CONTROL_ENABLE_ENTITY] == "switch.powerocean_modbus_control"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.powerocean_battery_mode"
+    assert disc[CONF_PLUGIN_POWER_SETPOINT_ENTITY] == "number.powerocean_battery_power"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.powerocean_backup_reserve"
+
+    cfg = {CONF_INVERTER_BACKEND: INVERTER_BACKEND_ECOFLOW, **disc}
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    chg_intent = InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0)
+    _record_inverter_intent_writes(coord, adapter, chg_intent)
+    res = await adapter.async_execute_intent(fake_hass, cfg, chg_intent)
+    assert res.applied is True
+    assert fake_hass.states.get("switch.powerocean_modbus_control").state == "on"
+    assert fake_hass.states.get("select.powerocean_battery_mode").state == "Charge"
+    assert float(fake_hass.states.get("number.powerocean_battery_power").state) == -3000.0
+
+    fake_hass.services.calls.clear()
+    rest = await async_restore_inverter_baseline(coord, reason="Stop EcoFlow", clear_baseline=True, only_modified=True, schedule_retry=False)
+    assert rest is not None and rest.applied is True
+    assert float(fake_hass.states.get("number.powerocean_battery_power").state) == 0.0
+    assert fake_hass.states.get("select.powerocean_battery_mode").state == "Automatic"
+    assert fake_hass.states.get("switch.powerocean_modbus_control").state == "off"
+    call_eids = [c[2].get("entity_id") for c in fake_hass.services.calls]
+    assert call_eids.index("select.powerocean_battery_mode") < call_eids.index("switch.powerocean_modbus_control")
+
+
+@pytest.mark.asyncio
+async def test_beta110_frenck_safe_park_never_overwrites_untouched_work_mode_across_all_five_plugin_adapters(
+    fake_hass: Any,
+) -> None:
+    """Frenck & Sigenergy safety parity: when SAFE_PARK has restore_work_mode=None, Marstek, Zendure, Hoymiles MS-A2, Sessy, and EcoFlow all leave user-edited or untouched work modes strictly untouched."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_ECOFLOW,
+        INVERTER_BACKEND_HOYMILES_MS_A2,
+        INVERTER_BACKEND_MARSTEK_VENUS,
+        INVERTER_BACKEND_SESSY,
+        INVERTER_BACKEND_ZENDURE_SOLARFLOW,
+    )
+
+    _install_state_applying_services(fake_hass)
+    cases = [
+        (INVERTER_BACKEND_MARSTEK_VENUS, "select.m_wm", "manual", ["anti_feed", "manual"]),
+        (INVERTER_BACKEND_ZENDURE_SOLARFLOW, "select.z_wm", "Output", ["Input", "Output", "Standby"]),
+        (INVERTER_BACKEND_HOYMILES_MS_A2, "select.h_wm", "tou_plan", ["general", "mqtt_ctrl", "tou_plan"]),
+        (INVERTER_BACKEND_SESSY, "select.s_wm", "POWER_STRATEGY_IDLE", ["POWER_STRATEGY_NOM", "POWER_STRATEGY_API", "POWER_STRATEGY_IDLE"]),
+        (INVERTER_BACKEND_ECOFLOW, "select.e_wm", "Hold", ["Automatic", "Hold", "Charge", "Discharge"]),
+    ]
+    for backend, eid, cur_mode, opts in cases:
+        fake_hass.states.set(eid, cur_mode, {"options": opts})
+        fake_hass.services.calls.clear()
+        adapter = get_inverter_adapter(backend)
+        await adapter.async_execute_intent(
+            fake_hass,
+            {CONF_WORK_MODE_ENTITY: eid},
+            InverterIntent(intent=InverterIntentType.SAFE_PARK, restore_work_mode=None),
+        )
+        assert fake_hass.states.get(eid).state == cur_mode, f"{backend} overwrote untouched work_mode!"
+        assert not any(c[2].get("entity_id") == eid for c in fake_hass.services.calls), f"{backend} called select on untouched work_mode!"
+
+
+@pytest.mark.asyncio
+async def test_beta110_secondary_battery_auto_discovers_all_five_plugin_adapters_in_options_flow(
+    fake_hass: Any,
+) -> None:
+    """Selecting Hoymiles MS-A2 (or EcoFlow / Marstek / Zendure / Sessy) in Secondary Battery Options Flow auto-populates sec_* sensors & setpoint/control entities via discover_secondary_battery_entities."""
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_SECONDARY_BATTERY,
+        CONF_SEC_BATTERY_SOC,
+        CONF_SEC_INVERTER_BACKEND,
+        CONF_SEC_POWER_SETPOINT_ENTITY,
+        CONF_SEC_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_HOYMILES_MS_A2,
+    )
+
+    fake_hass.states.set("sensor.msa_99_soc", "81", {"device_class": "battery", "unit_of_measurement": "%"})
+    fake_hass.states.set("select.msa_99_ems_mode", "general", {"options": ["general", "mqtt_ctrl"]})
+    fake_hass.states.set("number.msa_99_power_ctrl", "0", {"unit_of_measurement": "W"})
+
+    entry = types.SimpleNamespace(entry_id="sec_disc_1", data={"enable_inverter_battery": True}, options={})
+    flow = GridIQOptionsFlowHandler()
+    flow.config_entry = entry
+    flow.hass = fake_hass
+
+    res = await flow.async_step_secondary_battery(
+        {
+            CONF_ENABLE_SECONDARY_BATTERY: True,
+            CONF_SEC_INVERTER_BACKEND: INVERTER_BACKEND_HOYMILES_MS_A2,
+        }
+    )
+    assert res["type"] == "form" and res["step_id"] == "secondary_battery"
+    assert flow._updated[CONF_SEC_BATTERY_SOC] == "sensor.msa_99_soc"
+    assert flow._updated[CONF_SEC_WORK_MODE_ENTITY] == "select.msa_99_ems_mode"
+    assert flow._updated[CONF_SEC_POWER_SETPOINT_ENTITY] == "number.msa_99_power_ctrl"
+
+
+def test_beta110_all_five_plugin_adapters_registered_in_registry_outage_map_baseline_guard_and_docs() -> None:
+    """Marstek Venus, Zendure SolarFlow, Hoymiles MS-A2, Sessy, and EcoFlow are registered in adapter dropdown, outage map, forced-mode sanitizer, translations, and HARDWARE_GUIDE."""
+    import json as _json
+    from custom_components.gridiq.adapters.registry import get_inverter_select_options
+    from custom_components.gridiq.const import PLUGIN_BATTERY_BACKENDS
+    from custom_components.gridiq.engines.inverter_adapter import is_forced_override_work_mode
+
+    opts = {o["value"]: o["label"] for o in get_inverter_select_options()}
+    for bid in PLUGIN_BATTERY_BACKENDS:
+        assert bid in opts, f"Missing {bid} from inverter dropdown"
+
+    assert is_forced_override_work_mode("marstek_venus", "force_discharge") is True
+    assert is_forced_override_work_mode("marstek_venus", "anti_feed") is False
+    assert is_forced_override_work_mode("zendure_solarflow", "Input") is True
+    assert is_forced_override_work_mode("zendure_solarflow", "Standby") is False
+    assert is_forced_override_work_mode("hoymiles_ms_a2", "mqtt_ctrl") is True
+    assert is_forced_override_work_mode("hoymiles_ms_a2", "general") is False
+    assert is_forced_override_work_mode("sessy", "POWER_STRATEGY_API") is True
+    assert is_forced_override_work_mode("sessy", "POWER_STRATEGY_NOM") is False
+    assert is_forced_override_work_mode("ecoflow", "Charge") is True
+    assert is_forced_override_work_mode("ecoflow", "Automatic") is False
+
+    root_dir = Path(__file__).resolve().parents[1]
+    hw = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    for brand in ("Marstek Venus", "Zendure SolarFlow", "Hoymiles MS-A2", "Sessy", "EcoFlow"):
+        assert brand in hw
+    assert "plugin_power_setpoint_entity" in en["config"]["step"]["inverter"]["data"]
+    assert "rediscover_secondary_battery" in en["options"]["step"]["secondary_battery"]["data"]
+
+
+def test_beta110_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at beta.110."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")

@@ -474,6 +474,11 @@ _ADAPTER_OUTAGE_PLATFORMS: dict[str, tuple[str, ...]] = {
     "luxpower": ("luxpower", "luxpower_modbus", "luxpower_sna", "eg4_web_monitor", "solarman"),
     "solaredge": ("solaredge_modbus", "solaredge_modbus_multi", "solaredge"),
     "anker_solix": ("anker_solix",),
+    "marstek_venus": ("marstek_venus_modbus", "marstek_modbus_suite", "marstek_modbus", "marstek_local_api", "marstek"),
+    "zendure_solarflow": ("zendure_ha", "zendure_zensdk", "zendure"),
+    "hoymiles_ms_a2": ("hoymiles_ms_a2", "hoymiles_ms", "hoymiles", "mqtt"),
+    "sessy": ("sessy",),
+    "ecoflow": ("ecoflow_energy", "ecoflow_cloud", "ecoflow_local", "ecoflow_api", "ecoflow", "ef_ble"),
 }
 
 _OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (

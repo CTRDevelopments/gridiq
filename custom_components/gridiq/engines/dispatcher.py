@@ -46,6 +46,7 @@ from ..const import (
     DEFAULT_BATTERY_PREHEAT_TARGET_C,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_CONTROL_SCOPE,
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
     DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
@@ -817,14 +818,21 @@ async def async_restore_inverter_baseline(
         grid_relay_ok = False
 
     extra_origs = baseline.get("extra_originals") if isinstance(baseline.get("extra_originals"), dict) else {}
-    sigen_rem_eid = str(coordinator.config.get(CONF_SIGEN_REMOTE_EMS_SWITCH) or "").strip()
+    deferred_gate_eids = {
+        e
+        for e in (
+            str(coordinator.config.get(CONF_SIGEN_REMOTE_EMS_SWITCH) or "").strip(),
+            str(coordinator.config.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip(),
+        )
+        if e
+    }
     restore_extras_now: dict[str, Any] = {}
     deferred_extras: dict[str, Any] = {}
     for f_key in sorted(to_rewrite):
         if f_key.startswith("extra:"):
             eid = f_key[6:]
             if eid in extra_origs:
-                if sigen_rem_eid and eid == sigen_rem_eid:
+                if eid in deferred_gate_eids:
                     deferred_extras[eid] = extra_origs[eid]
                 else:
                     restore_extras_now[eid] = extra_origs[eid]

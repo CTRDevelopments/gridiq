@@ -113,7 +113,9 @@
           "anker_power_setpoint_entity": "Anker SOLIX Power Setpoint / Output Preset (Optional)",
           "battery_charge_power": "Battery Charging Power (Split Sensor)",
           "battery_discharge_power": "Battery Discharging Power (Split Sensor)",
-          "grid_outage_sensor": "Grid Outage / Backup Status Sensor (Optional)"
+          "grid_outage_sensor": "Grid Outage / Backup Status Sensor (Optional)",
+          "plugin_control_enable_entity": "External Control / RS485 / Modbus Enable or Vendor HEMS Entity",
+          "plugin_power_setpoint_entity": "Active Power Setpoint Entity (W)"
         },
         "data_description": {
           "battery_soc": "Current battery charge percentage (0–100%). Used for runway protection, overnight targets, and 48-hour simulations.",
@@ -193,7 +195,9 @@
           "anker_power_setpoint_entity": "Optional battery power setpoint (Local Modbus TCP) or system output preset (ha-anker-solix) used for active charge, hold, and export.",
           "battery_charge_power": "Optional separate positive charging power sensor (e.g. Anker SOLIX Official local Modbus).",
           "battery_discharge_power": "Optional separate positive discharging power sensor (combined as charge minus discharge).",
-          "grid_outage_sensor": "Optional gateway/inverter grid-status, Grid Lost alarm, EPS/backup sensor, or grid-side voltage/frequency sensor. Enables sub-second utility outage logging (90-day record), Live outage alert banners, and automatic backup protection."
+          "grid_outage_sensor": "Optional gateway/inverter grid-status, Grid Lost alarm, EPS/backup sensor, or grid-side voltage/frequency sensor. Enables sub-second utility outage logging (90-day record), Live outage alert banners, and automatic backup protection.",
+          "plugin_control_enable_entity": "Marstek RS485 Control Mode or EcoFlow PowerOcean Modbus Control switch (enabled before commands, restored last only if GridIQ enabled it), or Zendure Vendor HEMS / Smart Matching toggle (checked/disabled so GridIQ owns control cleanly).",
+          "plugin_power_setpoint_entity": "Signed or unsigned active power setpoint number entity (Marstek Venus, Hoymiles MS-A2 power_ctrl, Sessy power_setpoint, or EcoFlow PowerOcean battery_power)."
         }
       },
       "tariffs": {
@@ -645,7 +649,9 @@
           "anker_power_setpoint_entity": "Anker SOLIX Power Setpoint / Output Preset (Optional)",
           "battery_charge_power": "Battery Charging Power (Split Sensor)",
           "battery_discharge_power": "Battery Discharging Power (Split Sensor)",
-          "grid_outage_sensor": "Grid Outage / Backup Status Sensor (Optional)"
+          "grid_outage_sensor": "Grid Outage / Backup Status Sensor (Optional)",
+          "plugin_control_enable_entity": "External Control / RS485 / Modbus Enable or Vendor HEMS Entity",
+          "plugin_power_setpoint_entity": "Active Power Setpoint Entity (W)"
         },
         "data_description": {
           "solax_control_method": "Auto-Detect prefers RAM-only SolaX Gen4+ Mode 1 Remote Control (zero EEPROM wear), then Sofar HYD Passive Mode, then Standard Work Mode + Min SoC (Solis / Growatt / SolaX Gen2-3).",
@@ -691,7 +697,9 @@
           "export_limit_entity": "Optional writable export-limit number (W/kW/%), solar-sell/zero-export switch, or select entity. On Sigenergy SigenStor, enable and select number.sigen_plant_grid_export_limitation for millisecond CT-regulated pure grid export (like Victron Grid Setpoint) plus negative-price PV curtailment. Victron Modbus uses Regs 2706–2708 and Sunsynk/Deye uses Solar Sell automatically; SolaX export_control_user_limit is written only when switching on or off to protect EEPROM.",
           "anker_power_direction_entity": "Optional Charge / Discharge / Standby direction selector from the Anker SOLIX Official Local Modbus integration.",
           "anker_power_setpoint_entity": "Optional battery power setpoint (Local Modbus TCP) or system output preset (ha-anker-solix) used for active charge, hold, and export.",
-          "grid_outage_sensor": "Optional gateway/inverter grid-status, Grid Lost alarm, EPS/backup sensor, or grid-side voltage/frequency sensor. Enables sub-second utility outage logging (90-day record), Live outage alert banners, and automatic backup protection."
+          "grid_outage_sensor": "Optional gateway/inverter grid-status, Grid Lost alarm, EPS/backup sensor, or grid-side voltage/frequency sensor. Enables sub-second utility outage logging (90-day record), Live outage alert banners, and automatic backup protection.",
+          "plugin_control_enable_entity": "Marstek RS485 Control Mode or EcoFlow PowerOcean Modbus Control switch (enabled before commands, restored last only if GridIQ enabled it), or Zendure Vendor HEMS / Smart Matching toggle (checked/disabled so GridIQ owns control cleanly).",
+          "plugin_power_setpoint_entity": "Signed or unsigned active power setpoint number entity (Marstek Venus, Hoymiles MS-A2 power_ctrl, Sessy power_setpoint, or EcoFlow PowerOcean battery_power)."
         }
       },
       "tariffs": {
@@ -1251,12 +1259,16 @@
           "sec_efficiency_pct": "Secondary Round-Trip Efficiency (AC-to-AC)",
           "sec_priority_mode": "Dual-Battery Priority & Sleep Policy",
           "sec_wake_threshold_kw": "Secondary Wake-Up Load Threshold",
-          "sec_wiring_position": "Secondary AC Wiring Position"
+          "sec_wiring_position": "Secondary AC Wiring Position",
+          "rediscover_secondary_battery": "Auto-detect secondary battery entities on submit",
+          "sec_control_enable_entity": "Secondary External Control / RS485 / Modbus / Vendor HEMS Entity",
+          "sec_power_setpoint_entity": "Secondary Active Power Setpoint Entity (W)"
         },
         "data_description": {
           "sec_pv_power": "Optional: map if your secondary battery has its own solar panels attached (e.g. balcony solar or Anker/Zendure PV inputs) so GridIQ includes that generation in home PV and load learning.",
           "sec_wake_threshold_kw": "Secondary stays asleep in 0 W Hold below this house demand threshold to avoid idle inverter draw and dual-CT hunting.",
-          "sec_wiring_position": "Choose AC-Out if the secondary battery is wired onto your Primary inverter's backup/essential load circuit so GridIQ automatically parks it at 0 W during grid outages or off-grid islanding."
+          "sec_wiring_position": "Choose AC-Out if the secondary battery is wired onto your Primary inverter's backup/essential load circuit so GridIQ automatically parks it at 0 W during grid outages or off-grid islanding.",
+          "rediscover_secondary_battery": "Scans Home Assistant for your selected secondary battery brand (Marstek Venus, Zendure SolarFlow, Hoymiles MS-A2, Sessy, EcoFlow, Anker SOLIX, etc.) and fills matching entities automatically."
         }
       }
     }

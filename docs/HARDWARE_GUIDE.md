@@ -66,6 +66,11 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
 | **Sunsynk (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
 | **Deye (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
+| **Marstek Venus (`marstek_venus_modbus` / `marstek_modbus_suite`)** | ✅ Local | ✅ Auto | ✅ (`≥ 12%` floor) | ✅ (RS485 + dual limit/setpoint) | ✅ (`0 W` sleep) | ✅ (RS485 + dual limit/setpoint) | ❌ Omitted |
+| **Zendure SolarFlow (`zendure_ha` / `zenSDK` Local)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (`ac_mode` + `input_limit`) | ✅ (`0 W` + HEMS guard) | ✅ (`ac_mode` + `output_limit`) | ❌ Omitted |
+| **Hoymiles MS-A2 (`MQTT` Protocol V0.3)** | ✅ Local | ✅ Auto | ❌ Omitted | ✅ (`mqtt_ctrl` + `±0.1W` keepalive) | ✅ (`0 W` sleep) | ✅ (`mqtt_ctrl` + `±0.1W` keepalive) | ❌ Omitted |
+| **Sessy (`ha-sessy` Local Open API)** | ✅ Local | ✅ Auto | ❌ Omitted | ✅ (`api` + `-W` setpoint) | ✅ (`idle` / `0 W`) | ✅ (`api` + `+W` setpoint) | ❌ Omitted |
+| **EcoFlow (`ecoflow_energy` Local Modbus / `ecoflow_cloud` / `ecoflow_local` / `ef_ble`)** | ✅ Local (PowerOcean / Local) · Cloud | ✅ Auto | ✅ (1% steps) | ✅ (Mode + Setpoint / AC Charge) | ✅ (`Hold` / `0 W`) | ✅ (Mode + Setpoint / Custom Load) | ❌ Omitted |
 | **Generic Home Assistant Inverter** | Depends on HA | ✅ Auto | Optional | Optional | Optional | Optional | ❌ Omitted |
 
 *\*Force Export runs automatically in **Full Control (Charge & Export)** mode; it is skipped only if **Charge-Only Mode** is active, Max Export Rate `< 0.5 kW`, or Battery SoC `≤ 25%`. **Force Charge** is skipped if Battery SoC is already `≥ 92%`.*

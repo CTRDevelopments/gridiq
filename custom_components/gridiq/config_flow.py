@@ -539,6 +539,16 @@ from .const import (
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_ANKER_SOLIX,
+    PLUGIN_BATTERY_BACKENDS,
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW,
+    INVERTER_BACKEND_SESSY,
+    INVERTER_BACKEND_MARSTEK_VENUS,
+    INVERTER_BACKEND_HOYMILES_MS_A2,
+    INVERTER_BACKEND_ECOFLOW,
+    CONF_SEC_POWER_SETPOINT_ENTITY,
+    CONF_SEC_CONTROL_ENABLE_ENTITY,
+    CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
     INVERTER_BACKEND_DEYE,
     INVERTER_BACKEND_GROWATT,
     INVERTER_BACKEND_SOFAR,
@@ -744,6 +754,17 @@ _ANKER_SOLIX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_MIN_SOC_ENTITY,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
+)
+
+_PLUGIN_BATTERY_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+    CONF_WORK_MODE_ENTITY,
+    CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
 )
 
 _GOODWE_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
@@ -972,7 +993,7 @@ def _validate_inverter_required_fields(
         if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_LUXPOWER:
             if config.get(CONF_LUX_BATTERY_CHARGE_POWER) or config.get(CONF_LUX_BATTERY_DISCHARGE_POWER):
                 continue
-        if req_key == CONF_BATTERY_POWER and backend_id == INVERTER_BACKEND_ANKER_SOLIX:
+        if req_key == CONF_BATTERY_POWER and backend_id in (INVERTER_BACKEND_ANKER_SOLIX, INVERTER_BACKEND_ZENDURE_SOLARFLOW, INVERTER_BACKEND_ECOFLOW):
             if config.get(CONF_BATTERY_CHARGE_POWER) or config.get(CONF_BATTERY_DISCHARGE_POWER):
                 continue
         if not config.get(req_key):
@@ -987,7 +1008,7 @@ def _validate_inverter_required_fields(
         has_split_grid = bool(
             config.get(CONF_GRID_IMPORT_POWER) or config.get(CONF_GRID_EXPORT_POWER)
         )
-        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS, INVERTER_BACKEND_ANKER_SOLIX):
+        if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS, INVERTER_BACKEND_ANKER_SOLIX, *PLUGIN_BATTERY_BACKENDS):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
@@ -1085,7 +1106,7 @@ def _unified_inverter_schema(
     is_givenergy = backend == INVERTER_BACKEND_GIVENERGY
     is_foxess = backend == INVERTER_BACKEND_FOXESS
     is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_foxess or is_sunsynk_deye
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_foxess or is_sunsynk_deye or (backend in PLUGIN_BATTERY_BACKENDS)
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -1358,6 +1379,19 @@ def _unified_inverter_schema(
                 _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
                 _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+            }
+        )
+    elif backend in PLUGIN_BATTERY_BACKENDS:
+        schema.update(
+            {
+                _opt(CONF_PLUGIN_CONTROL_ENABLE_ENTITY): _entity_sel(["switch", "input_boolean", "select", "input_select"]),
+                _opt(CONF_WORK_MODE_ENTITY): _entity_sel(["select", "input_select"]),
+                _opt(CONF_PLUGIN_POWER_SETPOINT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_CHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+                _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+                _opt(CONF_FORCE_DISCHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
             }
         )
     elif backend == INVERTER_BACKEND_SIGENERGY:
@@ -2357,6 +2391,7 @@ def _secondary_battery_schema(defaults: dict[str, Any]) -> vol.Schema:
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
+                vol.Optional("rediscover_secondary_battery", default=False): selector.BooleanSelector(),
                 vol.Optional(
                     CONF_SEC_BATTERY_SOC,
                     description=_opt_suggested(defaults, CONF_SEC_BATTERY_SOC),
@@ -2374,9 +2409,17 @@ def _secondary_battery_schema(defaults: dict[str, Any]) -> vol.Schema:
                     description=_opt_suggested(defaults, CONF_SEC_PV_POWER),
                 ): _entity_sel("sensor"),
                 vol.Optional(
+                    CONF_SEC_CONTROL_ENABLE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_CONTROL_ENABLE_ENTITY),
+                ): _entity_sel(["switch", "input_boolean", "select", "input_select"]),
+                vol.Optional(
                     CONF_SEC_WORK_MODE_ENTITY,
                     description=_opt_suggested(defaults, CONF_SEC_WORK_MODE_ENTITY),
                 ): _entity_sel(["select", "input_select"]),
+                vol.Optional(
+                    CONF_SEC_POWER_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_POWER_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
                 vol.Optional(
                     CONF_SEC_MIN_SOC_ENTITY,
                     description=_opt_suggested(defaults, CONF_SEC_MIN_SOC_ENTITY),
@@ -4630,6 +4673,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_ANKER_SOLIX:
                 visible_optional.extend(_ANKER_SOLIX_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in PLUGIN_BATTERY_BACKENDS:
+                visible_optional.extend(_PLUGIN_BATTERY_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SIGENERGY:
                 visible_optional.extend(_SIGEN_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SOLAREDGE:
@@ -5654,19 +5699,35 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
         if user_input is not None:
             was_enabled = bool(current.get(CONF_ENABLE_SECONDARY_BATTERY, False))
             now_enabled = bool(user_input.get(CONF_ENABLE_SECONDARY_BATTERY, False))
+            prev_backend = str(current.get(CONF_SEC_INVERTER_BACKEND) or INVERTER_BACKEND_GENERIC)
+            new_backend = str(user_input.get(CONF_SEC_INVERTER_BACKEND) or prev_backend)
+            rediscover_sec = bool(user_input.get("rediscover_secondary_battery", False))
+            cleaned = {k: v for k, v in user_input.items() if k != "rediscover_secondary_battery"}
             opt_keys = (
                 CONF_SEC_BATTERY_SOC,
                 CONF_SEC_BATTERY_POWER,
                 CONF_SEC_PV_POWER,
+                CONF_SEC_CONTROL_ENABLE_ENTITY,
                 CONF_SEC_WORK_MODE_ENTITY,
+                CONF_SEC_POWER_SETPOINT_ENTITY,
                 CONF_SEC_MIN_SOC_ENTITY,
                 CONF_SEC_CHARGE_LIMIT_ENTITY,
                 CONF_SEC_DISCHARGE_LIMIT_ENTITY,
                 CONF_SEC_FORCE_CHARGE_SWITCH,
                 CONF_SEC_FORCE_DISCHARGE_SWITCH,
             ) if was_enabled else ()
-            self._store_step(user_input, opt_keys)
-            if now_enabled and not was_enabled:
+            self._store_step(cleaned, opt_keys)
+            if now_enabled and (not was_enabled or rediscover_sec or new_backend != prev_backend):
+                from .engines.secondary_battery import discover_secondary_battery_entities
+
+                found = discover_secondary_battery_entities(self.hass, new_backend)
+                if rediscover_sec:
+                    self._updated.update(found)
+                else:
+                    merged_pre = self._current_config()
+                    for k, v in found.items():
+                        if not merged_pre.get(k):
+                            self._updated[k] = v
                 return self.async_show_form(
                     step_id="secondary_battery",
                     data_schema=_secondary_battery_schema(self._current_config()),

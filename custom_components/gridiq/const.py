@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.109"
+VERSION = "0.8.0-beta.110"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -28,7 +28,20 @@ INVERTER_BACKEND_FOXESS = "foxess"
 INVERTER_BACKEND_SUNSYNK = "sunsynk"
 INVERTER_BACKEND_DEYE = "deye"
 INVERTER_BACKEND_ANKER_SOLIX = "anker_solix"
+INVERTER_BACKEND_MARSTEK_VENUS = "marstek_venus"
+INVERTER_BACKEND_ZENDURE_SOLARFLOW = "zendure_solarflow"
+INVERTER_BACKEND_HOYMILES_MS_A2 = "hoymiles_ms_a2"
+INVERTER_BACKEND_SESSY = "sessy"
+INVERTER_BACKEND_ECOFLOW = "ecoflow"
 INVERTER_BACKEND_GENERIC = "generic_manual"
+
+PLUGIN_BATTERY_BACKENDS = (
+    INVERTER_BACKEND_MARSTEK_VENUS,
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW,
+    INVERTER_BACKEND_HOYMILES_MS_A2,
+    INVERTER_BACKEND_SESSY,
+    INVERTER_BACKEND_ECOFLOW,
+)
 
 SOLAX_FAMILY_BACKENDS: tuple[str, ...] = (
     INVERTER_BACKEND_SOLAX_MODBUS,
@@ -106,6 +119,8 @@ CONF_SUNSYNK_PROG2_TIME_ENTITY = "sunsynk_prog2_time_entity"
 # Anker SOLIX (Official Local Modbus TCP `anker_solix_official` & Community `ha-anker-solix` / X1)
 CONF_ANKER_POWER_DIRECTION_ENTITY = "anker_power_direction_entity"
 CONF_ANKER_POWER_SETPOINT_ENTITY = "anker_power_setpoint_entity"
+CONF_PLUGIN_CONTROL_ENABLE_ENTITY = "plugin_control_enable_entity"
+CONF_PLUGIN_POWER_SETPOINT_ENTITY = "plugin_power_setpoint_entity"
 
 # EV Charger Backends, Wiring Positions & Vehicle Control Modes
 EV_BACKEND_VICTRON_GX = "victron_gx"
@@ -780,6 +795,8 @@ CONF_SEC_CHARGE_LIMIT_ENTITY = "sec_charge_power_limit_entity"
 CONF_SEC_DISCHARGE_LIMIT_ENTITY = "sec_discharge_power_limit_entity"
 CONF_SEC_FORCE_CHARGE_SWITCH = "sec_force_charge_switch_entity"
 CONF_SEC_FORCE_DISCHARGE_SWITCH = "sec_force_discharge_switch_entity"
+CONF_SEC_CONTROL_ENABLE_ENTITY = "sec_control_enable_entity"
+CONF_SEC_POWER_SETPOINT_ENTITY = "sec_power_setpoint_entity"
 CONF_SEC_BATTERY_CAPACITY_KWH = "sec_battery_capacity_kwh"
 CONF_SEC_MAX_CHARGE_KW = "sec_max_charge_kw"
 CONF_SEC_MAX_DISCHARGE_KW = "sec_max_discharge_kw"

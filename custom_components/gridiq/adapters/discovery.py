@@ -173,6 +173,51 @@ def collect_platform_candidates(
     return candidates
 
 
+def collect_candidates_with_state_fallback(
+    hass: HomeAssistant,
+    platforms: tuple[str, ...],
+    fallback_tokens: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
+    """Collect entity candidates for integration platforms, falling back to state token scan for MQTT/YAML."""
+    cands = collect_platform_candidates(hass, platforms=platforms)
+    seen = {c["entity_id"] for c in cands}
+    if not fallback_tokens:
+        return cands
+    all_states = hass.states.async_all() if hasattr(hass.states, "async_all") else []
+    for st in all_states:
+        eid = str(getattr(st, "entity_id", "") or "")
+        if not eid or eid in seen or "." not in eid:
+            continue
+        attrs = dict(st.attributes) if getattr(st, "attributes", None) else {}
+        fname = str(attrs.get("friendly_name") or "")
+        blob = f"{eid} {fname}".lower()
+        if not any(tok in blob for tok in fallback_tokens):
+            continue
+        domain = eid.split(".", 1)[0]
+        dclass = str(attrs.get("device_class") or "").lower()
+        unit = str(attrs.get("unit_of_measurement") or "").strip().lower()
+        raw_opts = attrs.get("options")
+        opts_l = tuple(str(o).strip().lower() for o in raw_opts) if isinstance(raw_opts, (list, tuple)) else ()
+        has_live = str(getattr(st, "state", "") or "").strip().lower() not in ("", "unknown", "unavailable", "none")
+        cands.append(
+            {
+                "entity_id": eid,
+                "domain": domain,
+                "platform": "state_fallback",
+                "device_id": None,
+                "device_class": dclass,
+                "unit": unit,
+                "blob": blob,
+                "has_live_state": has_live,
+                "options": tuple(str(o) for o in raw_opts) if isinstance(raw_opts, (list, tuple)) else (),
+                "options_lower": opts_l,
+                "attributes": attrs,
+            }
+        )
+        seen.add(eid)
+    return cands
+
+
 def is_power_candidate(item: dict[str, Any]) -> bool:
     """Return True if candidate represents an electrical power sensor (W, kW, MW)."""
     return bool(

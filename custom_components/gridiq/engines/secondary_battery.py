@@ -47,7 +47,10 @@ from ..const import (
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
     CONF_INVERTER_BACKEND,
     CONF_INVERT_BATTERY_POWER,
+    CONF_ANKER_POWER_SETPOINT_ENTITY,
     CONF_MIN_SOC_ENTITY,
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+    CONF_PLUGIN_POWER_SETPOINT_ENTITY,
     CONF_PV_POWER,
     CONF_SEC_BATTERY_CAPACITY_KWH,
     CONF_SEC_BATTERY_NAME,
@@ -57,8 +60,10 @@ from ..const import (
     CONF_SEC_DISCHARGE_LIMIT_ENTITY,
     CONF_SEC_EFFICIENCY_PCT,
     CONF_SEC_FORCE_CHARGE_SWITCH,
+    CONF_SEC_CONTROL_ENABLE_ENTITY,
     CONF_SEC_FORCE_DISCHARGE_SWITCH,
     CONF_SEC_INVERTER_BACKEND,
+    CONF_SEC_POWER_SETPOINT_ENTITY,
     CONF_SEC_INVERT_BATTERY_POWER,
     CONF_SEC_MAX_CHARGE_KW,
     CONF_SEC_MAX_DISCHARGE_KW,
@@ -146,12 +151,41 @@ def build_secondary_adapter_config(config: dict[str, Any]) -> dict[str, Any]:
         (CONF_SEC_DISCHARGE_LIMIT_ENTITY, CONF_DISCHARGE_POWER_LIMIT_ENTITY),
         (CONF_SEC_FORCE_CHARGE_SWITCH, CONF_FORCE_CHARGE_SWITCH_ENTITY),
         (CONF_SEC_FORCE_DISCHARGE_SWITCH, CONF_FORCE_DISCHARGE_SWITCH_ENTITY),
+        (CONF_SEC_CONTROL_ENABLE_ENTITY, CONF_PLUGIN_CONTROL_ENABLE_ENTITY),
+        (CONF_SEC_POWER_SETPOINT_ENTITY, CONF_PLUGIN_POWER_SETPOINT_ENTITY),
     )
     for sec_k, std_k in key_pairs:
         val = config.get(sec_k)
         if val:
             mapped[std_k] = val
+    if config.get(CONF_SEC_POWER_SETPOINT_ENTITY):
+        mapped[CONF_ANKER_POWER_SETPOINT_ENTITY] = config[CONF_SEC_POWER_SETPOINT_ENTITY]
     return mapped
+
+
+def discover_secondary_battery_entities(hass: HomeAssistant, backend_id: str) -> dict[str, Any]:
+    """Run zero-touch discovery for a chosen Secondary Battery adapter and map into `sec_*` keys."""
+    adapter = get_inverter_adapter(backend_id)
+    raw = adapter.discover(hass) or {}
+    out: dict[str, Any] = {}
+    rev_map = (
+        (CONF_BATTERY_SOC, CONF_SEC_BATTERY_SOC),
+        (CONF_BATTERY_POWER, CONF_SEC_BATTERY_POWER),
+        (CONF_PV_POWER, CONF_SEC_PV_POWER),
+        (CONF_WORK_MODE_ENTITY, CONF_SEC_WORK_MODE_ENTITY),
+        (CONF_MIN_SOC_ENTITY, CONF_SEC_MIN_SOC_ENTITY),
+        (CONF_CHARGE_POWER_LIMIT_ENTITY, CONF_SEC_CHARGE_LIMIT_ENTITY),
+        (CONF_DISCHARGE_POWER_LIMIT_ENTITY, CONF_SEC_DISCHARGE_LIMIT_ENTITY),
+        (CONF_FORCE_CHARGE_SWITCH_ENTITY, CONF_SEC_FORCE_CHARGE_SWITCH),
+        (CONF_FORCE_DISCHARGE_SWITCH_ENTITY, CONF_SEC_FORCE_DISCHARGE_SWITCH),
+        (CONF_PLUGIN_CONTROL_ENABLE_ENTITY, CONF_SEC_CONTROL_ENABLE_ENTITY),
+        (CONF_PLUGIN_POWER_SETPOINT_ENTITY, CONF_SEC_POWER_SETPOINT_ENTITY),
+        (CONF_ANKER_POWER_SETPOINT_ENTITY, CONF_SEC_POWER_SETPOINT_ENTITY),
+    )
+    for src_k, dst_k in rev_map:
+        if raw.get(src_k) and dst_k not in out:
+            out[dst_k] = raw[src_k]
+    return out
 
 
 def _read_kw_entity(hass: HomeAssistant, entity_id: str | None) -> float | None:
@@ -563,6 +597,17 @@ def capture_secondary_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str
                     baseline["original_work_mode"] = safe_wm
                     changed = True
 
+    ctrl_en_eid = str(sec_cfg.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip()
+    if ctrl_en_eid:
+        extra_origs = baseline.setdefault("extra_originals", {})
+        if ctrl_en_eid not in extra_origs:
+            raw_ce = _read_avail_state_str(hass, ctrl_en_eid)
+            if raw_ce is not None:
+                extra_origs[ctrl_en_eid] = (
+                    "on" if raw_ce.lower() in ("on", "true", "1", "enabled") else "off"
+                ) if ctrl_en_eid.startswith(("switch.", "input_boolean.")) else raw_ce
+                changed = True
+
     if changed:
         baseline["active_control"] = True
         if not baseline.get("captured_at"):
@@ -604,6 +649,9 @@ async def async_execute_secondary_intent(
         mods.append("charge_limit")
     if sec_cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and intent.intent in (InverterIntentType.FORCE_EXPORT, InverterIntentType.HOLD_BATTERY) and "discharge_limit" not in mods:
         mods.append("discharge_limit")
+    ctrl_en_eid = str(sec_cfg.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip()
+    if ctrl_en_eid and f"extra:{ctrl_en_eid}" not in mods:
+        mods.append(f"extra:{ctrl_en_eid}")
     baseline["active_control"] = True
 
     outcome = await adapter.async_execute_intent(coordinator.hass, sec_cfg, intent)
@@ -657,6 +705,18 @@ async def async_restore_secondary_baseline(
         verify_after_write=False,
     )
     outcome = await adapter.async_execute_intent(hass, sec_cfg, safe_park)
+
+    ctrl_en_eid = str(sec_cfg.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip()
+    extra_origs = baseline.get("extra_originals") if isinstance(baseline.get("extra_originals"), dict) else {}
+    if outcome.applied and ctrl_en_eid and f"extra:{ctrl_en_eid}" in mods and ctrl_en_eid in extra_origs:
+        orig_ce = extra_origs[ctrl_en_eid]
+        cur_ce = _read_avail_state_str(hass, ctrl_en_eid)
+        if ctrl_en_eid.startswith(("switch.", "input_boolean.")):
+            want_on = str(orig_ce).lower() == "on"
+            cur_on = str(cur_ce or "").lower() in ("on", "true", "1")
+            if cur_ce is not None and cur_on != want_on:
+                dom = ctrl_en_eid.split(".", 1)[0]
+                await hass.services.async_call(dom, "turn_on" if want_on else "turn_off", {"entity_id": ctrl_en_eid}, blocking=True)
 
     confirmed = bool(outcome.applied)
     if confirmed and restore_wm and wm_eid:

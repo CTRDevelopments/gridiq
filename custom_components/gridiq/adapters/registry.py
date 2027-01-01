@@ -52,6 +52,11 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_ANKER_SOLIX,
+    INVERTER_BACKEND_ECOFLOW,
+    INVERTER_BACKEND_HOYMILES_MS_A2,
+    INVERTER_BACKEND_MARSTEK_VENUS,
+    INVERTER_BACKEND_SESSY,
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW,
     INVERTER_BACKEND_DEYE,
     INVERTER_BACKEND_FOXESS,
     INVERTER_BACKEND_GIVENERGY,
@@ -89,6 +94,11 @@ from .heatpumps.vaillant_ebusd import (
 )
 from .inverters.generic_ha import GenericHAInverterAdapter
 from .inverters.anker_solix import AnkerSolixInverterAdapter
+from .inverters.ecoflow import EcoFlowInverterAdapter
+from .inverters.hoymiles_ms_a2 import HoymilesMSA2InverterAdapter
+from .inverters.marstek_venus import MarstekVenusInverterAdapter
+from .inverters.sessy import SessyInverterAdapter
+from .inverters.zendure_solarflow import ZendureSolarFlowInverterAdapter
 from .inverters.foxess import FoxESSInverterAdapter
 from .inverters.givenergy import GivEnergyInverterAdapter
 from .inverters.goodwe import GoodWeInverterAdapter
@@ -135,6 +145,11 @@ _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     SunsynkInverterAdapter(),
     DeyeInverterAdapter(),
     AnkerSolixInverterAdapter(),
+    MarstekVenusInverterAdapter(),
+    ZendureSolarFlowInverterAdapter(),
+    HoymilesMSA2InverterAdapter(),
+    SessyInverterAdapter(),
+    EcoFlowInverterAdapter(),
     VictronModbusInverterAdapter(),
     GenericHAInverterAdapter(),
 )

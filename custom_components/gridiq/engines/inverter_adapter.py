@@ -166,6 +166,14 @@ from ..const import (
     CONF_ANKER_POWER_SETPOINT_ENTITY,
     GRID_MODE_ON_GRID,
     INVERTER_BACKEND_ANKER_SOLIX,
+    PLUGIN_BATTERY_BACKENDS,
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW,
+    INVERTER_BACKEND_SESSY,
+    INVERTER_BACKEND_MARSTEK_VENUS,
+    INVERTER_BACKEND_HOYMILES_MS_A2,
+    INVERTER_BACKEND_ECOFLOW,
+    CONF_PLUGIN_POWER_SETPOINT_ENTITY,
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
     INVERTER_BACKEND_MODBUS,
     INVERTER_BACKEND_VICTRON_GX,
     SOLAX_FAMILY_BACKENDS,
@@ -273,6 +281,18 @@ _EXTRA_BASELINE_KEYS_BY_BACKEND: dict[str, tuple[str, ...]] = {
     INVERTER_BACKEND_ANKER_SOLIX: (
         CONF_FORCE_CHARGE_SWITCH_ENTITY,
     ),
+    INVERTER_BACKEND_MARSTEK_VENUS: (
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW: (
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+    ),
+    INVERTER_BACKEND_ECOFLOW: (
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
 }
 for _sun_id in SUNSYNK_DEYE_BACKENDS:
     _EXTRA_BASELINE_KEYS_BY_BACKEND[_sun_id] = (
@@ -376,6 +396,33 @@ _FORCED_OVERRIDE_WORK_MODE_TOKENS: dict[str, tuple[str, ...]] = {
         "force discharge",
         "forced discharge",
     ),
+    INVERTER_BACKEND_MARSTEK_VENUS: (
+        "force_charge",
+        "force charge",
+        "force_discharge",
+        "force discharge",
+        "manual",
+    ),
+    INVERTER_BACKEND_ZENDURE_SOLARFLOW: (
+        "input",
+        "input mode",
+        "ac_input",
+        "charge",
+    ),
+    INVERTER_BACKEND_HOYMILES_MS_A2: (
+        "mqtt_ctrl",
+        "tou_plan",
+    ),
+    INVERTER_BACKEND_SESSY: (
+        "api",
+        "power_strategy_api",
+    ),
+    INVERTER_BACKEND_ECOFLOW: (
+        "charge",
+        "discharge",
+        "force_charge",
+        "force_discharge",
+    ),
 }
 for _sx_b in SOLAX_FAMILY_BACKENDS:
     _FORCED_OVERRIDE_WORK_MODE_TOKENS[_sx_b] = (
@@ -444,6 +491,16 @@ def _resolve_safe_passive_self_use_mode(
         return resolve_select_option(hass, wm_eid, opts)
     if adapter.adapter_id in SOLAX_FAMILY_BACKENDS:
         return resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+    if adapter.adapter_id == INVERTER_BACKEND_MARSTEK_VENUS:
+        return resolve_select_option(hass, wm_eid, ("anti_feed", "anti-feed", "self_consumption", "auto"))
+    if adapter.adapter_id == INVERTER_BACKEND_ZENDURE_SOLARFLOW:
+        return resolve_select_option(hass, wm_eid, ("auto", "standby", "output"))
+    if adapter.adapter_id == INVERTER_BACKEND_HOYMILES_MS_A2:
+        return resolve_select_option(hass, wm_eid, ("general", "auto"))
+    if adapter.adapter_id == INVERTER_BACKEND_SESSY:
+        return resolve_select_option(hass, wm_eid, ("power_strategy_nom", "nom", "power_strategy_idle", "idle"))
+    if adapter.adapter_id == INVERTER_BACKEND_ECOFLOW:
+        return resolve_select_option(hass, wm_eid, ("automatic", "self-use", "self_use", "prioritize power supply", "auto"))
     if hasattr(adapter, "_resolve_mode_option"):
         return adapter._resolve_mode_option(hass, cfg, wm_eid, InverterIntentType.SELF_USE)
     return None
@@ -2223,6 +2280,8 @@ def has_grid_setpoint_readback(coordinator: GridIQCoordinator) -> bool:
         return True
     if adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX and cfg.get(CONF_ANKER_POWER_SETPOINT_ENTITY):
         return True
+    if adapter.adapter_id in PLUGIN_BATTERY_BACKENDS and cfg.get(CONF_PLUGIN_POWER_SETPOINT_ENTITY):
+        return True
     return False
 
 
@@ -2319,6 +2378,48 @@ def _record_inverter_intent_writes(
             storage.record_inverter_last_written("grid_setpoint", float(mag_sp))
         else:
             storage.record_inverter_last_written("grid_setpoint", 0.0)
+    elif adapter.adapter_id in PLUGIN_BATTERY_BACKENDS:
+        plug_sp_eid = str(cfg.get(CONF_PLUGIN_POWER_SETPOINT_ENTITY) or "").strip()
+        if plug_sp_eid:
+            st_sp = hass.states.get(plug_sp_eid)
+            attrs_sp = (st_sp.attributes or {}) if st_sp is not None else {}
+            unit_sp = str(attrs_sp.get("unit_of_measurement") or "W").strip().lower()
+            try:
+                is_signed = float(attrs_sp.get("min", 0.0)) < 0.0
+            except (ValueError, TypeError):
+                is_signed = adapter.adapter_id in (INVERTER_BACKEND_HOYMILES_MS_A2, INVERTER_BACKEND_SESSY)
+            if intent.intent == InverterIntentType.FORCE_CHARGE:
+                p_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0 or (float(intent.max_charge_rate_kw or 2.0) * 1000.0)
+                mag_sp = (p_w / 1000.0) if unit_sp == "kw" else p_w
+                storage.record_inverter_last_written("grid_setpoint", float(-mag_sp if is_signed else mag_sp))
+            elif intent.intent == InverterIntentType.FORCE_EXPORT:
+                p_w = abs(float(intent.target_power_kw or 0.0)) * 1000.0 or (float(intent.max_export_rate_kw or 2.0) * 1000.0)
+                mag_sp = (p_w / 1000.0) if unit_sp == "kw" else p_w
+                storage.record_inverter_last_written("grid_setpoint", float(mag_sp))
+            else:
+                storage.record_inverter_last_written("grid_setpoint", 0.0)
+        ctrl_en_eid = str(cfg.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip()
+        if ctrl_en_eid and intent.intent in (
+            InverterIntentType.HOLD_BATTERY,
+            InverterIntentType.FORCE_CHARGE,
+            InverterIntentType.FORCE_EXPORT,
+        ):
+            if adapter.adapter_id in (INVERTER_BACKEND_MARSTEK_VENUS, INVERTER_BACKEND_ECOFLOW) and ctrl_en_eid.startswith(("switch.", "input_boolean.")):
+                storage.mark_inverter_field_modified(f"extra:{ctrl_en_eid}")
+                storage.record_inverter_last_written(f"extra:{ctrl_en_eid}", "on")
+            elif adapter.adapter_id == INVERTER_BACKEND_ZENDURE_SOLARFLOW and ctrl_en_eid.startswith(("switch.", "input_boolean.")):
+                storage.mark_inverter_field_modified(f"extra:{ctrl_en_eid}")
+                storage.record_inverter_last_written(f"extra:{ctrl_en_eid}", "off")
+        wm_eid = adapter.get_work_mode_entity_id(cfg)
+        if wm_eid:
+            storage.mark_inverter_field_modified("work_mode")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and intent.intent == InverterIntentType.FORCE_CHARGE:
+            storage.mark_inverter_field_modified("charge_limit")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and intent.intent in (
+            InverterIntentType.FORCE_EXPORT,
+            InverterIntentType.HOLD_BATTERY,
+        ):
+            storage.mark_inverter_field_modified("discharge_limit")
 
     if solax_method == SOLAX_CTRL_MODE1:
         rc_mode_eid = str(cfg.get(CONF_SOLAX_RC_MODE_ENTITY) or "")
@@ -2847,6 +2948,11 @@ def reconcile_inverter_baseline(
         if has_grid_setpoint_readback(coordinator):
             if adapter.adapter_id == INVERTER_BACKEND_ANKER_SOLIX:
                 sp_eid = cfg.get(CONF_ANKER_POWER_SETPOINT_ENTITY)
+                st_sp = hass.states.get(str(sp_eid)) if sp_eid else None
+                u_sp = str((st_sp.attributes if st_sp else {}).get("unit_of_measurement") or "W").strip().lower()
+                sp_tol = 0.05 if u_sp == "kw" else 5.0
+            elif adapter.adapter_id in PLUGIN_BATTERY_BACKENDS:
+                sp_eid = cfg.get(CONF_PLUGIN_POWER_SETPOINT_ENTITY)
                 st_sp = hass.states.get(str(sp_eid)) if sp_eid else None
                 u_sp = str((st_sp.attributes if st_sp else {}).get("unit_of_measurement") or "W").strip().lower()
                 sp_tol = 0.05 if u_sp == "kw" else 5.0
