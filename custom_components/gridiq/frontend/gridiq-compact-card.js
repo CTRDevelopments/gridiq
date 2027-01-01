@@ -276,7 +276,7 @@ export function registerCompactCard(shared) {
           'dispatcher_enable', 'shadow_mode', 'ess_mode', 'control_scope',
           'dispatcher_sensor', 'simulator_sensor', 'battery_capacity', 'learned_battery_capacity',
           'apply_learned_battery', 'max_charge_rate', 'max_export_rate', 'max_grid_charge_soc',
-          'ev_status_sensor', 'ev_charger_power', 'ev_plugged_in', 'ev_soc',
+          'ev_status_sensor', 'ev_power', 'ev_detected_vehicle', 'ev_session_cost',
         ],
         fastKeys: [
           'battery_soc', 'battery_power', 'battery_charge_power', 'battery_discharge_power',
@@ -799,7 +799,7 @@ export function registerCompactCard(shared) {
       const hpFlowDur = ctx.hpKw > 2.2 ? '1.1s' : '1.8s';
       const fanDur = ctx.hpKw >= 2.5 ? '0.45s' : (ctx.hpKw >= 1.2 ? '0.68s' : '0.95s');
       const airDur = ctx.hpKw >= 2.5 ? '1.0s' : '1.6s';
-      const wbLed = ctx.evKw > 0.05 ? '#38bdf8' : (ctx.evStatusShort === 'Plugged In' ? '#22c55e' : '#64748b');
+      const wbLed = ctx.evCharging ? '#38bdf8' : (ctx.evPlugged ? '#22c55e' : '#64748b');
 
       const svgScene = scene === 'boat' ? `
         <g style="${hasSolar ? '' : 'display:none;'}">
@@ -1143,12 +1143,35 @@ export function registerCompactCard(shared) {
       const health = this._computeHealthMeta();
 
       const hasEv = Boolean(this._config.show_ev_card !== false && this._wsMeta && this._wsMeta.features && this._wsMeta.features.ev);
-      const evKw = hasEv ? Math.max(0, this._readKw('ev_charger_power')) : 0;
+      const evSt = hasEv ? this._st('ev_status_sensor') : null;
+      const evAttrs = (evSt && evSt.attributes) || {};
+      const evKw = hasEv
+        ? Math.max(0, evAttrs.ev_power_kw != null ? Number(evAttrs.ev_power_kw) : this._readKw('ev_power'))
+        : 0;
       const evName = (this._wsMeta && this._wsMeta.ev_meta && this._wsMeta.ev_meta.charger1_name) || 'EV Charger';
-      const evStatusRaw = hasEv ? this._str('ev_status_sensor', '') : '';
-      const evPlugged = hasEv && (this._isOn('ev_plugged_in') || evKw > 0.05 || /charg|plug|connect|wait|ready/i.test(evStatusRaw));
-      const evStatusShort = evKw > 0.05 ? 'Charging' : (evPlugged ? 'Plugged In' : (evStatusRaw || 'Idle'));
-      const evSessionKwh = Number(this._attr('ev_status_sensor', 'session_kwh', this._attr('ev_status_sensor', 'today_kwh', 0)) || 0);
+      const evStatusRaw = hasEv ? String((evSt && evSt.state) || evAttrs.charger_raw_status || '').trim() : '';
+      const evCharging = hasEv && (Boolean(evAttrs.charger_charging) || evKw >= 0.1);
+      const hasConnAttr = Object.prototype.hasOwnProperty.call(evAttrs, 'charger_connected');
+      const evPlugged = hasEv && (
+        evCharging
+        || (hasConnAttr
+          ? Boolean(evAttrs.charger_connected)
+          : (Boolean(evStatusRaw)
+            && !/(disconnect|disconnected|unplug|unplugged|empty|idle|offline|none|unknown|unavailable)/i.test(evStatusRaw)
+            && /(charging|plugged|connected|waiting)/i.test(evStatusRaw)))
+      );
+      const evVehNameRaw = String(evAttrs.detected_vehicle_name || '').trim();
+      const evVehName = (evPlugged && evVehNameRaw && !/^(disconnected|unplugged|none|unknown|empty)$/i.test(evVehNameRaw)) ? evVehNameRaw : '';
+      const evSocPct = (evPlugged && evAttrs.vehicle_soc_pct != null && Number.isFinite(Number(evAttrs.vehicle_soc_pct)))
+        ? Math.round(Number(evAttrs.vehicle_soc_pct))
+        : null;
+      const evStatusShort = evCharging ? 'Charging' : (evPlugged ? 'Plugged In' : 'Unplugged');
+      const evSessionKwh = Number(evAttrs.session_kwh || 0);
+      const evSubText = evCharging
+        ? [evVehName, evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `${evSessionKwh.toFixed(1)} kWh` : 'Charging active'].filter(Boolean).join(' · ')
+        : (evPlugged
+          ? [evVehName, evSocPct !== null ? `${evSocPct}%` : '', evSessionKwh > 0.05 ? `Session ${evSessionKwh.toFixed(1)} kWh` : 'Ready for next cheap window'].filter(Boolean).join(' · ')
+          : 'No vehicle plugged in');
 
       const showFlowTab = this._config.show_flow_tab !== false;
       const showTariffTab = this._config.show_tariff_tab !== false;
@@ -1192,7 +1215,7 @@ export function registerCompactCard(shared) {
 
       const ctx = {
         soc, battKw, gridKw, pvKw, homeKw, hpKw, capKwh, storedKwh, impP, expP,
-        netToday, saved30, battStateTxt, isIslanded, hideExport, evKw, evStatusShort,
+        netToday, saved30, battStateTxt, isIslanded, hideExport, evKw, evPlugged, evCharging, evStatusShort,
       };
 
       const overviewHtml = `
@@ -1304,11 +1327,11 @@ export function registerCompactCard(shared) {
           <div class="gc-ev-card">
             <div class="gc-ev-top">
               <span class="gc-batt-name">🚗 ${this._escHtml(evName)}</span>
-              <span class="gc-chip ${evKw > 0.05 || evPlugged ? 'ok' : ''}">${this._escHtml(evStatusShort)}</span>
+              <span class="gc-chip ${evCharging || evPlugged ? 'ok' : ''}">${this._escHtml(evStatusShort)}</span>
             </div>
             <div class="gc-ev-top">
               <span class="gc-ev-val">${this._escHtml(_fmtWattsOrKw(evKw))}</span>
-              <span class="gc-batt-meta">${evSessionKwh > 0.05 ? `Session ${evSessionKwh.toFixed(1)} kWh` : 'Ready for next cheap window'}</span>
+              <span class="gc-batt-meta">${this._escHtml(evSubText)}</span>
             </div>
           </div>
         ` : ''}
