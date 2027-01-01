@@ -62,6 +62,10 @@ from ..adapters.vehicles.base_vehicle import (
 from .helpers import reconcile_baseline_field
 from ..const import (
     CONF_EXPORT_LIMIT_ENTITY,
+    CONF_PHASE_L3,
+    CONF_PHASE_L2,
+    CONF_PHASE_L1,
+    CONF_HOME_POWER,
     CONF_EXPORT_RATE_SENSOR,
     CONF_IMPORT_RATE_SENSOR,
     CONF_CHARGE_POWER_LIMIT_ENTITY,
@@ -535,9 +539,12 @@ def _pre_record_sunsynk_deye_intent(
     target_kw: float | None,
     min_soc_val: float | None,
 ) -> None:
-    """Pre-record expected Sunsynk / Deye ToU & power limit writes for the conflict monitor."""
+    """Pre-record expected Sunsynk / Deye ToU & power limit writes for the conflict monitor (all intents & restores)."""
     hass = coordinator.hass
     cfg = coordinator.config
+    chg_eid = str(cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    dis_eid = str(cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    ms_eid = str(cfg.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) or "").strip()
 
     if intent_key in ("force_charge", "charge"):
         _record_expected_write(coordinator, CONF_SUNSYNK_USE_TIMER_ENTITY, True, adapter="inverter")
@@ -549,46 +556,53 @@ def _pre_record_sunsynk_deye_intent(
                 float(max(20.0, min(100.0, float(intent.target_soc_pct or 100.0)))),
                 adapter="inverter",
             )
-        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
-                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if chg_eid and hasattr(adapter, "resolve_force_charge_val"):
+            cp = adapter.resolve_force_charge_val(hass, cfg, intent)
+            if cp is not None:
+                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, cp[0], adapter="inverter")
     elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
         _record_expected_write(coordinator, CONF_SUNSYNK_USE_TIMER_ENTITY, True, adapter="inverter")
         _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
         _record_expected_write(coordinator, CONF_SUNSYNK_SOLAR_SELL_ENTITY, True, adapter="inverter")
-        if cfg.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_SUNSYNK_MAX_SELL_POWER_ENTITY]), float(target_kw)
-                )
-                _record_expected_write(coordinator, CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, val, adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
-                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if hasattr(adapter, "resolve_force_export_targets"):
+            ms_pair, dis_pair = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if ms_eid and ms_pair is not None:
+                _record_expected_write(coordinator, CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, ms_pair[0], adapter="inverter")
+            if dis_eid and dis_pair is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dis_pair[0], adapter="inverter")
         if min_soc_val is not None and cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
                 CONF_SUNSYNK_PROG1_SOC_ENTITY,
-                float(max(10.0, min(95.0, float(min_soc_val)))),
+                float(max(1.0, min(95.0, float(min_soc_val)))),
                 adapter="inverter",
             )
     elif intent_key in ("hold_battery", "hold"):
         _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+        if dis_eid:
             _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
     else:
+        allow_lift = intent_key != "safe_park"
         _record_expected_write(coordinator, CONF_SUNSYNK_PROG1_CHARGE_ENTITY, False, adapter="inverter")
+        if chg_eid and intent.restore_charge_limit is not None:
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, float(intent.restore_charge_limit), adapter="inverter")
+        if dis_eid and hasattr(adapter, "resolve_restore_limit_val"):
+            dis_r = adapter.resolve_restore_limit_val(
+                hass, dis_eid, intent.restore_discharge_limit, allow_max_lift=allow_lift, only_if_zero=True
+            )
+            if dis_r is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dis_r, adapter="inverter")
+        orig_snaps = getattr(adapter, "_orig_tou", None) or {}
+        if ms_eid and not intent.pv_curtailment_active and ms_eid in orig_snaps:
+            try:
+                _record_expected_write(coordinator, CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, float(orig_snaps[ms_eid]), adapter="inverter")
+            except (ValueError, TypeError):
+                pass
         if min_soc_val is not None and cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
                 CONF_SUNSYNK_PROG1_SOC_ENTITY,
-                float(max(10.0, min(95.0, float(min_soc_val)))),
+                float(max(1.0, min(95.0, float(min_soc_val)))),
                 adapter="inverter",
             )
 
@@ -601,9 +615,21 @@ def _pre_record_foxess_intent(
     target_kw: float | None,
     min_soc_val: float | None,
 ) -> None:
-    """Pre-record expected FoxESS Local Modbus writes for the conflict monitor."""
+    """Pre-record expected FoxESS Local Modbus writes for the conflict monitor (all intents & restores)."""
     hass = coordinator.hass
     cfg = coordinator.config
+    chg_eid = str(cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    dis_eid = str(cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+    exp_eid = adapter.has_numeric_export_limit(cfg) if hasattr(adapter, "has_numeric_export_limit") else ""
+
+    def _pre_rec_fox_exp(allow_lift: bool) -> None:
+        if exp_eid and not intent.pv_curtailment_active and hasattr(adapter, "resolve_restore_export_limit_val"):
+            re_v = adapter.resolve_restore_export_limit_val(
+                hass, cfg, exp_eid, intent.restore_export_limit,
+                max_export_rate_kw=intent.max_export_rate_kw, allow_max_lift=allow_lift,
+            )
+            if re_v is not None:
+                _record_expected_write(coordinator, CONF_EXPORT_LIMIT_ENTITY, re_v, adapter="inverter")
 
     if intent_key in ("force_charge", "charge"):
         if cfg.get(CONF_WORK_MODE_ENTITY):
@@ -615,21 +641,19 @@ def _pre_record_foxess_intent(
                 float(max(10.0, min(100.0, float(intent.target_soc_pct)))),
                 adapter="inverter",
             )
-        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
-                _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if chg_eid and hasattr(adapter, "resolve_force_charge_kw") and hasattr(adapter, "convert_kw_to_entity_units"):
+            val, _ = adapter.convert_kw_to_entity_units(hass, cfg, chg_eid, adapter.resolve_force_charge_kw(cfg, intent))
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        _pre_rec_fox_exp(allow_lift=True)
     elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
         if cfg.get(CONF_WORK_MODE_ENTITY):
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Force Discharge", adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
-                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
+        if hasattr(adapter, "resolve_force_export_targets"):
+            exp_pair, dis_pair = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if dis_eid and dis_pair is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dis_pair[0], adapter="inverter")
+            if exp_eid and exp_pair is not None:
+                _record_expected_write(coordinator, CONF_EXPORT_LIMIT_ENTITY, exp_pair[0], adapter="inverter")
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
@@ -640,11 +664,20 @@ def _pre_record_foxess_intent(
     elif intent_key in ("hold_battery", "hold"):
         if cfg.get(CONF_WORK_MODE_ENTITY):
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Back-up", adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+        if dis_eid:
             _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
+        _pre_rec_fox_exp(allow_lift=True)
     else:
+        allow_lift = intent_key != "safe_park"
         if cfg.get(CONF_WORK_MODE_ENTITY):
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Self Use", adapter="inverter")
+        if chg_eid and intent.restore_charge_limit is not None:
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, float(intent.restore_charge_limit), adapter="inverter")
+        if dis_eid and hasattr(adapter, "resolve_restore_limit_val"):
+            dr = adapter.resolve_restore_limit_val(hass, dis_eid, intent.restore_discharge_limit, allow_max_lift=allow_lift, only_if_zero=True)
+            if dr is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, dr, adapter="inverter")
+        _pre_rec_fox_exp(allow_lift=allow_lift)
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
@@ -662,7 +695,7 @@ def _pre_record_givenergy_intent(
     target_kw: float | None,
     min_soc_val: float | None,
 ) -> None:
-    """Pre-record expected GivEnergy (GivTCP / givenergy_local) writes for the conflict monitor."""
+    """Pre-record expected GivEnergy (GivTCP / givenergy_local) writes for the conflict monitor (all intents & restores)."""
     hass = coordinator.hass
     cfg = coordinator.config
 
@@ -675,11 +708,10 @@ def _pre_record_givenergy_intent(
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Eco", adapter="inverter")
         elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
             _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, True, adapter="inverter")
-        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "convert_kw_to_entity_units"):
+            eff_ckw = adapter.resolve_force_charge_kw(cfg, intent) if hasattr(adapter, "resolve_force_charge_kw") else float(target_kw or 0.0)
+            if eff_ckw > 0.0:
+                val, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), eff_ckw)
                 _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
         if cfg.get(CONF_GIV_CHARGE_TARGET_SOC_ENTITY) and intent.target_soc_pct is not None:
             t_soc = float(max(4.0, min(100.0, float(intent.target_soc_pct))))
@@ -697,11 +729,10 @@ def _pre_record_givenergy_intent(
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Timed Export", adapter="inverter")
         elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
             _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, False, adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "convert_kw_to_entity_units"):
+            eff_dkw = adapter.resolve_force_export_kw(hass, cfg, intent) if hasattr(adapter, "resolve_force_export_kw") else float(target_kw or 0.0)
+            if eff_dkw > 0.0:
+                val, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), eff_dkw)
                 _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
@@ -726,6 +757,22 @@ def _pre_record_givenergy_intent(
             _record_expected_write(coordinator, CONF_WORK_MODE_ENTITY, "Eco", adapter="inverter")
         elif cfg.get(CONF_GIV_ECO_SWITCH_ENTITY):
             _record_expected_write(coordinator, CONF_GIV_ECO_SWITCH_ENTITY, True, adapter="inverter")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and intent.restore_charge_limit is not None:
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, float(intent.restore_charge_limit), adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            if intent.restore_discharge_limit is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(intent.restore_discharge_limit), adapter="inverter")
+            elif intent_key != "safe_park":
+                dis_eid = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+                curr_d = read_float(hass, dis_eid)
+                st_d = hass.states.get(dis_eid)
+                mx_d = (st_d.attributes if st_d and st_d.attributes else {}).get("max")
+                if curr_d is not None and curr_d <= 0.1 and mx_d is not None:
+                    try:
+                        if float(mx_d) > 0.1:
+                            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(mx_d), adapter="inverter")
+                    except (ValueError, TypeError):
+                        pass
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
@@ -743,18 +790,17 @@ def _pre_record_luxpower_intent(
     target_kw: float | None,
     min_soc_val: float | None,
 ) -> None:
-    """Pre-record expected LuxPower Local Modbus switches & limits for the conflict monitor."""
+    """Pre-record expected LuxPower Local Modbus switches & limits for the conflict monitor (all intents & restores)."""
     hass = coordinator.hass
     cfg = coordinator.config
 
     if intent_key in ("force_charge", "charge"):
         _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, True, adapter="inverter")
         _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
-        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "convert_kw_to_entity_units"):
+            eff_ckw = adapter.resolve_force_charge_kw(cfg, intent) if hasattr(adapter, "resolve_force_charge_kw") else float(target_kw or 0.0)
+            if eff_ckw > 0.0:
+                val, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), eff_ckw)
                 _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
         if cfg.get(CONF_LUX_AC_CHARGE_SOC_ENTITY) and intent.target_soc_pct is not None:
             _record_expected_write(
@@ -766,17 +812,16 @@ def _pre_record_luxpower_intent(
     elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
         _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
         _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, True, adapter="inverter")
-        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and target_kw is not None and target_kw > 0.0:
-            if hasattr(adapter, "convert_kw_to_entity_units"):
-                val, _ = adapter.convert_kw_to_entity_units(
-                    hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-                )
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "convert_kw_to_entity_units"):
+            eff_dkw = adapter.resolve_force_export_kw(hass, cfg, intent) if hasattr(adapter, "resolve_force_export_kw") else float(target_kw or 0.0)
+            if eff_dkw > 0.0:
+                val, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), eff_dkw)
                 _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
                 CONF_MIN_SOC_ENTITY,
-                float(max(10.0, min(95.0, float(min_soc_val)))),
+                float(max(1.0, min(95.0, float(min_soc_val)))),
                 adapter="inverter",
             )
     elif intent_key in ("hold_battery", "hold"):
@@ -787,11 +832,27 @@ def _pre_record_luxpower_intent(
     else:
         _record_expected_write(coordinator, CONF_FORCE_CHARGE_SWITCH_ENTITY, False, adapter="inverter")
         _record_expected_write(coordinator, CONF_FORCE_DISCHARGE_SWITCH_ENTITY, False, adapter="inverter")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and intent.restore_charge_limit is not None:
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, float(intent.restore_charge_limit), adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            if intent.restore_discharge_limit is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(intent.restore_discharge_limit), adapter="inverter")
+            elif intent_key != "safe_park":
+                dis_eid = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+                curr_d = read_float(hass, dis_eid)
+                st_d = hass.states.get(dis_eid)
+                mx_d = (st_d.attributes if st_d and st_d.attributes else {}).get("max")
+                if curr_d is not None and curr_d <= 0.1 and mx_d is not None:
+                    try:
+                        if float(mx_d) > 0.1:
+                            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(mx_d), adapter="inverter")
+                    except (ValueError, TypeError):
+                        pass
         if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
             _record_expected_write(
                 coordinator,
                 CONF_MIN_SOC_ENTITY,
-                float(max(10.0, min(95.0, float(min_soc_val)))),
+                float(max(1.0, min(95.0, float(min_soc_val)))),
                 adapter="inverter",
             )
 
@@ -823,17 +884,35 @@ def _pre_record_solaredge_intent(
         if opt:
             _record_expected_write(coordinator, mode_key, opt, adapter="inverter")
 
-    if intent_key in ("force_charge", "charge") and target_kw is not None and target_kw > 0.0:
+    if intent_key in ("self_use", "safe_park", "idle", "normal"):
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and intent.restore_charge_limit is not None:
+            _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, float(intent.restore_charge_limit), adapter="inverter")
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            if intent.restore_discharge_limit is not None:
+                _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(intent.restore_discharge_limit), adapter="inverter")
+            elif intent_key != "safe_park":
+                dis_eid = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+                curr_d = read_float(hass, dis_eid)
+                st_d = hass.states.get(dis_eid)
+                mx_d = (st_d.attributes if st_d and st_d.attributes else {}).get("max")
+                if curr_d is not None and curr_d <= 10.0 and mx_d is not None:
+                    try:
+                        if float(mx_d) > 10.0:
+                            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, float(mx_d), adapter="inverter")
+                    except (ValueError, TypeError):
+                        pass
+    elif intent_key in ("hold_battery", "hold"):
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, 0.0, adapter="inverter")
+    elif intent_key in ("force_charge", "charge"):
         if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
-            val = adapter._convert_kw_to_entity_units(
-                hass, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-            )
+            eff_ckw = adapter.resolve_force_charge_kw(hass, cfg, intent) if hasattr(adapter, "resolve_force_charge_kw") else float(target_kw or 5.0)
+            val = adapter._convert_kw_to_entity_units(hass, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), eff_ckw)
             _record_expected_write(coordinator, CONF_CHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
-    elif intent_key in ("force_export", "export", "force_discharge", "discharge") and target_kw is not None and target_kw > 0.0:
+    elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
         if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and hasattr(adapter, "_convert_kw_to_entity_units"):
-            val = adapter._convert_kw_to_entity_units(
-                hass, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), float(target_kw)
-            )
+            eff_dkw = adapter.resolve_force_export_kw(hass, cfg, intent) if hasattr(adapter, "resolve_force_export_kw") else float(target_kw or 5.0)
+            val = adapter._convert_kw_to_entity_units(hass, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), eff_dkw)
             _record_expected_write(coordinator, CONF_DISCHARGE_POWER_LIMIT_ENTITY, val, adapter="inverter")
     if min_soc_val is not None and cfg.get(CONF_MIN_SOC_ENTITY):
         clamped = float(max(0.0, min(95.0, float(min_soc_val))))
@@ -1012,7 +1091,19 @@ def _pre_record_goodwe_intent(
                 _record_expected_write(coordinator, CONF_GOODWE_EMS_MODE_ENTITY, opt, adapter="inverter")
         elif intent_key in ("force_export", "export", "force_discharge", "discharge"):
             rated = adapter._resolve_rated_power_kw(hass, cfg) if hasattr(adapter, "_resolve_rated_power_kw") else 5.0
-            kw = float(target_kw) if (target_kw is not None and float(target_kw) > 0.0) else rated
+            kw = (
+                float(target_kw)
+                if (target_kw is not None and float(target_kw) > 0.0)
+                else (
+                    float(intent.max_export_rate_kw)
+                    if intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0
+                    else rated
+                )
+            )
+            if cfg.get(CONF_HOME_POWER) or cfg.get(CONF_PHASE_L1) or cfg.get(CONF_PHASE_L2) or cfg.get(CONF_PHASE_L3):
+                tel = adapter.read_telemetry(hass, cfg)
+                net_h = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+                kw = round((kw + net_h) / 0.95, 3)
             _record_expected_write(coordinator, CONF_GOODWE_EMS_POWER_ENTITY, float(round(kw * 1000.0)), adapter="inverter")
             opt = resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["force_export"])
             if opt:
@@ -2031,6 +2122,24 @@ def _record_inverter_intent_writes(
             storage.mark_inverter_field_modified("charge_limit")
             if raw_val is not None:
                 storage.record_inverter_last_written("charge_limit", raw_val)
+
+    if adapter.adapter_id == INVERTER_BACKEND_FOXESS and hasattr(adapter, "resolve_force_export_targets"):
+        if intent.intent == InverterIntentType.FORCE_EXPORT:
+            exp_p, dis_p = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if exp_p is not None:
+                storage.mark_inverter_field_modified("export_limit")
+                storage.record_inverter_last_written("export_limit", exp_p[0])
+            if dis_p is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", dis_p[0])
+        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", 0.0)
+        elif intent.intent == InverterIntentType.FORCE_CHARGE and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+            val_c, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(cfg, intent))
+            storage.mark_inverter_field_modified("charge_limit")
+            storage.record_inverter_last_written("charge_limit", val_c)
+        return
 
     if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_force_export_targets"):
         if intent.intent == InverterIntentType.FORCE_CHARGE and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):

@@ -466,7 +466,138 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
         if dis_lim:
             found[CONF_DISCHARGE_POWER_LIMIT_ENTITY] = dis_lim
 
+        exp_lim = match_best_entity(
+            cands,
+            domain="number",
+            include_any=("export_power_limit", "export_limit", "grid_export_limit"),
+            exclude=("charge", "discharge", "soc", "time", "period", "import"),
+        )
+        if exp_lim:
+            found[CONF_EXPORT_LIMIT_ENTITY] = exp_lim
+
         return found
+
+    @staticmethod
+    def has_numeric_export_limit(config: dict[str, Any]) -> str:
+        """Return configured numeric FoxESS export_power_limit entity_id, or empty string."""
+        eid = str(config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
+        if eid and eid.split(".", 1)[0] in ("number", "input_number"):
+            return eid
+        return ""
+
+    def resolve_restore_limit_val(
+        self,
+        hass: HomeAssistant,
+        lim_eid: str,
+        raw_restore: Any,
+        *,
+        allow_max_lift: bool,
+        only_if_zero: bool = True,
+    ) -> float | None:
+        """Return aligned value to restore a FoxESS charge/discharge limit entity, or None."""
+        if not lim_eid:
+            return None
+        if raw_restore is not None:
+            return float(self._compute_aligned_number_target(hass, lim_eid, float(raw_restore)))
+        if allow_max_lift:
+            curr_val = read_float(hass, lim_eid)
+            st = hass.states.get(lim_eid)
+            max_attr = (st.attributes if st and st.attributes else {}).get("max")
+            if curr_val is not None and max_attr is not None:
+                try:
+                    max_val = float(max_attr)
+                    if max_val > 0.1 and (
+                        (curr_val <= 0.1) if only_if_zero else (curr_val < max_val - 0.1)
+                    ):
+                        return float(self._compute_aligned_number_target(hass, lim_eid, max_val))
+                except (ValueError, TypeError):
+                    pass
+        return None
+
+    def resolve_restore_export_limit_val(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        exp_eid: str,
+        raw_restore: Any,
+        *,
+        max_export_rate_kw: float | None,
+        allow_max_lift: bool,
+    ) -> float | None:
+        """Return value to restore FoxESS numeric export_power_limit cleanly (respecting DNO ceiling)."""
+        if not exp_eid:
+            return None
+        if raw_restore is not None:
+            return float(self._compute_aligned_number_target(hass, exp_eid, float(raw_restore)))
+        if allow_max_lift:
+            curr_val = read_float(hass, exp_eid)
+            st = hass.states.get(exp_eid)
+            max_attr = (st.attributes if st and st.attributes else {}).get("max")
+            try:
+                max_val = float(max_attr) if max_attr is not None else None
+            except (ValueError, TypeError):
+                max_val = None
+            if max_export_rate_kw is not None and float(max_export_rate_kw) > 0.0:
+                target_u, _ = self.convert_kw_to_entity_units(hass, config, exp_eid, float(max_export_rate_kw))
+                if max_val is not None:
+                    target_u = min(target_u, max_val)
+            else:
+                target_u = max_val
+            if curr_val is not None and target_u is not None and curr_val < (target_u - 0.1):
+                return float(self._compute_aligned_number_target(hass, exp_eid, target_u))
+        return None
+
+    def resolve_force_charge_kw(self, config: dict[str, Any], intent: InverterIntent) -> float:
+        """Resolve FoxESS FORCE_CHARGE target kW (target -> max_charge_rate_kw -> rated kW)."""
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            return float(intent.target_power_kw)
+        if intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+            return float(intent.max_charge_rate_kw)
+        return float(config.get(CONF_FOX_RATED_POWER_KW) or DEFAULT_FOX_RATED_POWER_KW)
+
+    def resolve_force_export_targets(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
+        """Resolve ((exp_val, exp_tol), (dis_val, dis_tol)) for FoxESS FORCE_EXPORT."""
+        exp_eid = self.has_numeric_export_limit(config)
+        dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            target_kw = float(intent.target_power_kw)
+        elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+            target_kw = float(intent.max_export_rate_kw)
+        else:
+            target_kw = float(config.get(CONF_FOX_RATED_POWER_KW) or DEFAULT_FOX_RATED_POWER_KW)
+
+        if exp_eid:
+            if intent.restore_export_limit is not None:
+                try:
+                    dno_raw = float(intent.restore_export_limit)
+                    st_e = hass.states.get(exp_eid)
+                    u_e = str((st_e.attributes if st_e else {}).get("unit_of_measurement") or "").strip().lower()
+                    dno_kw = (dno_raw / 1000.0) if (u_e == "w" or (not u_e and dno_raw > 100.0)) else dno_raw
+                    if dno_kw > 0.0:
+                        target_kw = min(target_kw, dno_kw)
+                except (ValueError, TypeError):
+                    pass
+            if intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+                target_kw = min(target_kw, float(intent.max_export_rate_kw))
+            exp_val, exp_tol = self.convert_kw_to_entity_units(hass, config, exp_eid, target_kw)
+            dis_lift = self.resolve_restore_limit_val(
+                hass, dis_eid, intent.restore_discharge_limit, allow_max_lift=True, only_if_zero=False
+            )
+            return (exp_val, exp_tol), ((dis_lift, 0.5) if dis_lift is not None else None)
+
+        gross_dis_kw = target_kw
+        if config.get(CONF_HOME_POWER) or config.get(CONF_PHASE_L1) or config.get(CONF_PHASE_L2) or config.get(CONF_PHASE_L3):
+            tel = self.read_telemetry(hass, config)
+            net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+            gross_dis_kw = round((target_kw + net_house_kw) / 0.95, 3)
+        if not dis_eid:
+            return None, None
+        return None, self.convert_kw_to_entity_units(hass, config, dis_eid, gross_dis_kw)
 
     def convert_kw_to_entity_units(
         self,
@@ -586,8 +717,23 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
         max_soc_eid = str(config.get(CONF_FOX_MAX_SOC_ENTITY) or "").strip()
         chg_lim = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
         dis_lim = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        exp_lim = self.has_numeric_export_limit(config)
         actions: list[str] = []
         any_ok = False
+
+        async def _restore_fox_export_limit(allow_lift: bool) -> None:
+            nonlocal any_ok
+            if not exp_lim or intent.pv_curtailment_active:
+                return
+            rest_e = self.resolve_restore_export_limit_val(
+                hass, config, exp_lim, intent.restore_export_limit,
+                max_export_rate_kw=intent.max_export_rate_kw, allow_max_lift=allow_lift,
+            )
+            if rest_e is not None:
+                ok_e, chg_e = await self._async_set_number(hass, exp_lim, rest_e, tolerance=50.0 if rest_e > 100.0 else 0.05)
+                if ok_e and chg_e:
+                    actions.append(f"exp_lim={rest_e:g}")
+                any_ok = any_ok or ok_e
 
         # ------------------------------------------------------------------
         # 1. SELF_USE & SAFE_PARK
@@ -645,6 +791,8 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                         except (ValueError, TypeError):
                             pass
 
+            await _restore_fox_export_limit(allow_lift=(intent.intent == InverterIntentType.SELF_USE))
+
             if min_soc_eid and intent.target_soc_pct is not None:
                 clamped = max(_FOX_MIN_RESERVE_SOC, min(_FOX_MAX_RESERVE_SOC, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
@@ -697,6 +845,7 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append("dis_lim=0")
                     any_ok = True
 
+            await _restore_fox_export_limit(allow_lift=True)
             return DispatchOutcome(
                 applied=any_ok,
                 reason_code="foxess_hold" if any_ok else "foxess_write_failed",
@@ -708,11 +857,8 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
         # 3. FORCE_CHARGE (Work Mode = Force Charge + optional Charge Period 1)
         # ------------------------------------------------------------------
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else float(config.get(CONF_FOX_RATED_POWER_KW) or DEFAULT_FOX_RATED_POWER_KW)
-            )
+            target_kw = self.resolve_force_charge_kw(config, intent)
+            await _restore_fox_export_limit(allow_lift=True)
             if max_soc_eid and intent.target_soc_pct is not None:
                 t_soc = max(_FOX_MIN_RESERVE_SOC, min(100.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
@@ -758,11 +904,7 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
         # 4. FORCE_EXPORT (Force Discharge, fallback Feed-in First + 10-98% Min SoC)
         # ------------------------------------------------------------------
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else float(config.get(CONF_FOX_RATED_POWER_KW) or DEFAULT_FOX_RATED_POWER_KW)
-            )
+            exp_pair, dis_pair = self.resolve_force_export_targets(hass, config, intent)
             if self._charge_period_active:
                 await self._async_update_charge_period(
                     hass,
@@ -783,11 +925,18 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"min_soc={int(round(clamped))}%")
                 any_ok = any_ok or ok
 
-            if dis_lim:
-                val, tol = self.convert_kw_to_entity_units(hass, config, dis_lim, target_kw)
+            if dis_lim and dis_pair is not None:
+                val, tol = dis_pair
                 ok, _ = await self._async_set_number(hass, dis_lim, val, tolerance=tol)
                 if ok:
                     actions.append(f"dis_lim={val}")
+                    any_ok = True
+
+            if exp_lim and exp_pair is not None:
+                val_e, tol_e = exp_pair
+                ok, _ = await self._async_set_number(hass, exp_lim, val_e, tolerance=tol_e)
+                if ok:
+                    actions.append(f"exp_lim={val_e}")
                     any_ok = True
 
             if mode_eid:

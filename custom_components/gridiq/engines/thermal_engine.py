@@ -798,10 +798,30 @@ async def async_predict_hp(coordinator: GridIQCoordinator) -> None:
     )
     tl_payload = get_thermal_learner_payload(coordinator, now=now)
     coordinator.data["thermal_learner"] = tl_payload
+    cal_advisor = compute_calibration_advisor(
+        coordinator,
+        now=now,
+        rolling=rolling,
+        master_cache=master_cache,
+        solcast_matrix=solcast_matrix,
+        tl_payload=tl_payload,
+        caps=caps,
+        profile=profile,
+        live_t_in=live_t_in,
+        t_standard=t_standard,
+        htc=htc,
+        tau=tau,
+        gamma=gamma,
+        curve=curve,
+        summer_cutoff=summer_cutoff,
+        hp_max_kw=hp_max_kw,
+        space_cop_trim=space_cop_trim,
+    )
     coordinator.data["predicted_hp_attrs"] = {
         "last_recalculated": now.isoformat(),
         "horizon_hours": 48,
         "thermal_learner": tl_payload,
+        "calibration_advisor": cal_advisor,
         "heatpump_backend": adapter.adapter_id,
         "heatpump_adapter_name": adapter.display_name,
         "heatpump_capabilities": caps.to_dict(),
@@ -1755,6 +1775,302 @@ async def async_emitter_test(coordinator: GridIQCoordinator) -> None:
     )
 
 
+def _days_since_iso_date(raw: Any, now_date: datetime.date) -> int | None:
+    """Return whole days elapsed since an ISO date/datetime string, or None if missing/unparseable."""
+    if not raw:
+        return None
+    s = str(raw).strip()[:10]
+    try:
+        dt_d = datetime.date.fromisoformat(s)
+        return max(0, (now_date - dt_d).days)
+    except ValueError:
+        return None
+
+
+def _resolve_hourly_import_rates_p(coordinator: GridIQCoordinator, hours_dt: list[datetime.datetime]) -> list[float]:
+    """Return approximate hourly electricity import prices (p/kWh) for calibration cost predictions."""
+    sim_attrs = coordinator.data.get("simulator_attrs", {}) or {}
+    rates_raw = sim_attrs.get("import_rates") or []
+    rate_by_hour: dict[str, list[float]] = {}
+    for pt in rates_raw:
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            try:
+                ts_ms = int(pt[0])
+                p_val = float(pt[1])
+                key = datetime.datetime.fromtimestamp(ts_ms / 1000.0).strftime("%Y-%m-%dT%H")
+                rate_by_hour.setdefault(key, []).append(p_val)
+            except (ValueError, TypeError, OSError):
+                continue
+    fallback_p = 24.5
+    offpeak_windows = get_offpeak_windows(coordinator)
+    out: list[float] = []
+    for dt_obj in hours_dt:
+        key = dt_obj.strftime("%Y-%m-%dT%H")
+        if key in rate_by_hour:
+            vals = rate_by_hour[key]
+            out.append(sum(vals) / len(vals))
+        elif _is_slot_offpeak(dt_obj, offpeak_windows):
+            out.append(7.5)
+        else:
+            out.append(fallback_p)
+    return out
+
+
+def compute_calibration_advisor(
+    coordinator: GridIQCoordinator,
+    *,
+    now: datetime.datetime,
+    rolling: list[dict[str, Any]],
+    master_cache: dict[str, dict[str, Any]],
+    solcast_matrix: dict[str, float],
+    tl_payload: dict[str, Any],
+    caps: Any,
+    profile: Any,
+    live_t_in: float,
+    t_standard: float,
+    htc: float,
+    tau: float,
+    gamma: float,
+    curve: float,
+    summer_cutoff: float,
+    hp_max_kw: float,
+    space_cop_trim: float,
+) -> dict[str, Any]:
+    """Evaluate weather, solar, tariff, staleness, and comfort/cost guardrails to suggest at most one ideal calibration test."""
+    cal_active = bool(coordinator.controls.get("cal_test_active", False)) or bool(
+        coordinator.storage.get_calibration_test().get("active", False)
+    )
+    decay_armed = bool(coordinator.controls.get("decay_cal_armed", False))
+    if cal_active or decay_armed:
+        return {"available": False, "reason": "calibration_already_active"}
+
+    today_d = now.date()
+    curr_sym = "£"
+    try:
+        from ..currency import get_currency_symbol
+        curr_sym = str(get_currency_symbol(coordinator.config) or "£")
+    except Exception:
+        curr_sym = "£"
+
+    conf_pct = int(tl_payload.get("confidence_pct", 0) or 0)
+    mae_24 = ((tl_payload.get("accuracy") or {}).get("last_24h") or {}).get("temp_mae_c")
+    has_drift = (conf_pct < 75) or (mae_24 is not None and float(mae_24) > 0.45)
+
+    solar_runs = list(coordinator.storage.data.get("solar_gain_runs", []) or [])
+    tau_runs = list(coordinator.storage.data.get("tau_runs", []) or [])
+    last_solar_days = _days_since_iso_date(solar_runs[-1].get("date") if solar_runs else None, today_d)
+    last_tau_days = _days_since_iso_date(tau_runs[-1].get("date") if tau_runs else None, today_d)
+    last_step_days = _days_since_iso_date(coordinator.storage.data.get("last_step_test_date"), today_d)
+    last_emit_days = _days_since_iso_date(coordinator.storage.data.get("last_emitter_test_date"), today_d)
+
+    next24 = rolling[:24]
+    dts_24 = [datetime.datetime.fromisoformat(str(s["datetime"])) for s in next24]
+    imp_24 = _resolve_hourly_import_rates_p(coordinator, dts_24)
+
+    # 1. SOLAR GAIN CALIBRATOR
+    solar_armed = bool(coordinator.controls.get("solar_gain_cal_enable", False))
+    solar_needed = (not solar_armed) and (
+        len(solar_runs) < 3 or (last_solar_days is not None and last_solar_days >= 90)
+    )
+    if solar_needed and next24:
+        bright_slots: list[tuple[datetime.datetime, float, float]] = []
+        for slot, dt_o in zip(next24[:18], dts_24[:18]):
+            if not (9 <= dt_o.hour <= 16):
+                continue
+            dt_s = str(slot["datetime"])
+            pv_kw = float(solcast_matrix.get(dt_s, 0.0))
+            cond = str(slot.get("condition") or "").lower()
+            oat = float(slot.get("temp_out") or 10.0)
+            cache_row = master_cache.get(dt_s, {})
+            heat_kw = float(cache_row.get("energy_demand_kw", 0.0))
+            is_bright = pv_kw >= 2.0 or any(tok in cond for tok in ("sunny", "clear"))
+            is_idle_heat = heat_kw <= 0.15 or oat >= (summer_cutoff - 1.0)
+            if is_bright and is_idle_heat:
+                bright_slots.append((dt_o, pv_kw, oat))
+        if len(bright_slots) >= 2:
+            peak_pv = max(x[1] for x in bright_slots)
+            est_solar_w = min(3500.0, max(900.0, peak_pv * max(180.0, gamma)))
+            decay_3h = math.exp(-3.0 / max(10.0, tau))
+            avg_oat = sum(x[2] for x in bright_slots) / len(bright_slots)
+            t_asymp = avg_oat + ((400.0 + est_solar_w) / max(50.0, htc))
+            est_rise = max(0.2, min(1.5, (t_asymp - live_t_in) * (1.0 - decay_3h)))
+            win_start = bright_slots[0][0].strftime("%H:%M")
+            win_end = (bright_slots[-1][0] + datetime.timedelta(hours=1)).strftime("%H:%M")
+            reason_tag = (
+                f"Last solar calibration was {last_solar_days} days ago (seasonal sun angle refresh)."
+                if last_solar_days is not None and len(solar_runs) >= 3
+                else f"{len(solar_runs)} of 3 initial solar gain runs logged."
+            )
+            return {
+                "available": True,
+                "test_type": "solar_gain",
+                "title": "Good Window for Solar Gain Calibration",
+                "why": (
+                    f"Bright sunshine is forecast between {win_start}–{win_end} while space heating is naturally idle. "
+                    f"{reason_tag} Arming the passive Solar Gain Calibrator lets GridIQ measure how strongly sunshine warms your home without running the heat pump."
+                ),
+                "what_it_does": "Read-only observation — leaves heating untouched. Keep blinds/curtains open as normal.",
+                "temp_impact_label": f"Natural sun warmth (~+{est_rise:.1f}°C)",
+                "predicted_temp_delta_c": round(est_rise, 1),
+                "predicted_end_temp_c": round(live_t_in + est_rise, 1),
+                "cost_label": f"{curr_sym}0.00 (Free · Passive)",
+                "est_net_cost_gbp": 0.0,
+                "window_label": f"{win_start}–{win_end}",
+                "action_kind": "toggle",
+                "action_key": "solar_gain_cal_enable",
+                "action_label": "Arm Solar Gain Calibrator",
+                "requires_confirm": False,
+                "stale_reason": reason_tag,
+            }
+
+    can_decay = (not caps.is_advisory_only) and (caps.supports_room_temp_control or caps.supports_flow_temp_control)
+    can_step = (not caps.is_advisory_only) and caps.supports_room_temp_control
+    can_emitter = (not caps.is_advisory_only) and caps.supports_flow_temp_control
+
+    # 2. OVERNIGHT DECAY TEST
+    decay_needed = can_decay and (
+        len(tau_runs) < 3 or (last_tau_days is not None and last_tau_days >= 180 and has_drift)
+    )
+    if decay_needed and next24:
+        night_slots = [
+            (s, dt_o, p_i)
+            for s, dt_o, p_i in zip(next24, dts_24, imp_24)
+            if (dt_o.hour >= 22 or dt_o.hour < 6)
+        ][:8]
+        if len(night_slots) >= 6:
+            avg_night_oat = sum(float(x[0].get("temp_out") or 8.0) for x in night_slots) / len(night_slots)
+            delta_io = live_t_in - avg_night_oat
+            if delta_io >= 8.0:
+                dur_h = float(len(night_slots))
+                t_asymp_n = avg_night_oat + (400.0 / max(50.0, htc))
+                pred_end_t = t_asymp_n + (live_t_in - t_asymp_n) * math.exp(-dur_h / max(8.0, tau))
+                pred_drop = max(0.0, live_t_in - pred_end_t)
+                if pred_drop <= 2.5 and pred_end_t >= 17.5:
+                    c_kwh_k = (max(8.0, tau) * max(50.0, htc)) / 1000.0
+                    reheat_th_kwh = c_kwh_k * pred_drop
+                    morn_oat = float(night_slots[-1][0].get("temp_out") or avg_night_oat)
+                    fl_m = max(25.0, min(50.0, t_standard + curve * max(0.0, t_standard - morn_oat) * 1.15))
+                    cop_m = max(1.8, get_profile_cop(profile, morn_oat, fl_m) * space_cop_trim)
+                    morn_p = night_slots[-1][2]
+                    avoided_elec = sum(
+                        float(master_cache.get(str(x[0]["datetime"]), {}).get("elec_demand_kwh", 0.0)) * x[2]
+                        for x in night_slots
+                    )
+                    reheat_cost_p = (reheat_th_kwh / cop_m) * morn_p
+                    net_gbp = max(0.0, (reheat_cost_p - avoided_elec) / 100.0)
+                    reason_tag = (
+                        f"Last decay test was {last_tau_days} days ago and model accuracy has drifted."
+                        if last_tau_days is not None and len(tau_runs) >= 3
+                        else f"{len(tau_runs)} of 3 initial overnight decay runs logged."
+                    )
+                    return {
+                        "available": True,
+                        "test_type": "decay",
+                        "title": "Good Night Ahead for Overnight Decay Test",
+                        "why": (
+                            f"Tonight averages {avg_night_oat:.1f}°C outside ({delta_io:.1f}°C indoor-outdoor gap) — cool enough for a clean insulation measurement without making the house cold. {reason_tag}"
+                        ),
+                        "what_it_does": "Pauses space heating from sunset until sunrise, logs natural heat loss (Tau), then automatically restores your normal settings.",
+                        "temp_impact_label": f"~-{pred_drop:.1f}°C overnight (to ~{pred_end_t:.1f}°C by sunrise)",
+                        "predicted_temp_delta_c": round(-pred_drop, 1),
+                        "predicted_end_temp_c": round(pred_end_t, 1),
+                        "cost_label": f"Est. ~{curr_sym}{net_gbp:.2f} net",
+                        "est_net_cost_gbp": round(net_gbp, 2),
+                        "window_label": "Tonight (Sunset → Sunrise)",
+                        "action_kind": "button",
+                        "action_key": "btn_start_decay_test",
+                        "action_label": "Arm Overnight Decay Test",
+                        "requires_confirm": True,
+                        "stale_reason": reason_tag,
+                    }
+
+    # 3. STEP RESPONSE TEST
+    step_needed = can_step and (
+        (last_step_days is None and conf_pct < 75)
+        or (last_step_days is not None and last_step_days >= 180 and has_drift)
+    )
+    if step_needed and len(next24) >= 2:
+        oat_2h = (float(next24[0].get("temp_out") or 10.0) + float(next24[1].get("temp_out") or 10.0)) / 2.0
+        pv_2h = (float(solcast_matrix.get(str(next24[0]["datetime"]), 0.0)) + float(solcast_matrix.get(str(next24[1]["datetime"]), 0.0))) / 2.0
+        rate_2h = (imp_24[0] + imp_24[1]) / 2.0
+        if oat_2h <= (summer_cutoff - 3.0) and (rate_2h <= 18.0 or pv_2h >= 2.0):
+            fl_s = max(30.0, min(50.0, t_standard + curve * max(0.0, t_standard - oat_2h) * 1.25))
+            cop_s = max(1.8, get_profile_cop(profile, oat_2h, fl_s) * space_cop_trim)
+            elec_2h = (min(hp_max_kw, max(2.0, hp_max_kw * 0.75)) * 2.0) / cop_s
+            eff_rate_p = min(rate_2h, 10.0) if pv_2h >= 2.0 else rate_2h
+            est_cost_gbp = max(0.0, (elec_2h * eff_rate_p * 0.55) / 100.0)
+            net_q_w = max(500.0, (min(hp_max_kw, max(2.0, hp_max_kw * 0.75)) * 1000.0) - htc * max(0.0, live_t_in - oat_2h))
+            c_wh = max(1000.0, tau * htc)
+            est_rise = max(0.4, min(3.5, (net_q_w * 2.0) / c_wh))
+            if est_rise <= 2.5 and est_cost_gbp <= 1.00:
+                reason_tag = (
+                    f"Last step test was {last_step_days} days ago and model accuracy has drifted."
+                    if last_step_days is not None
+                    else f"Model readiness is {conf_pct}% and no step response test has been run yet."
+                )
+                cheap_note = f"surplus solar ({pv_2h:.1f} kW)" if pv_2h >= 2.0 else f"low tariff rate ({rate_2h:.1f}p/kWh)"
+                return {
+                    "available": True,
+                    "test_type": "step",
+                    "title": "Good Window for 2-Hour Step Response Test",
+                    "why": f"Cool outdoor air ({oat_2h:.1f}°C) paired with {cheap_note} makes the next 2 hours an inexpensive time to measure how fast your rooms heat up. {reason_tag}",
+                    "what_it_does": "Runs a controlled 2-hour heating boost to measure thermal mass response, then automatically restores your normal room target.",
+                    "temp_impact_label": f"~+{est_rise:.1f}°C warm-up (to ~{live_t_in + est_rise:.1f}°C)",
+                    "predicted_temp_delta_c": round(est_rise, 1),
+                    "predicted_end_temp_c": round(live_t_in + est_rise, 1),
+                    "cost_label": f"Est. ~{curr_sym}{est_cost_gbp:.2f} net",
+                    "est_net_cost_gbp": round(est_cost_gbp, 2),
+                    "window_label": "Next 2 Hours",
+                    "action_kind": "button",
+                    "action_key": "btn_run_step_test",
+                    "action_label": "Run 2h Step Test",
+                    "requires_confirm": True,
+                    "stale_reason": reason_tag,
+                }
+
+    # 4. EMITTER TEST
+    emitter_needed = can_emitter and (
+        (last_emit_days is None and conf_pct < 75)
+        or (last_emit_days is not None and last_emit_days >= 180 and has_drift)
+    )
+    if emitter_needed and len(next24) >= 2:
+        oat_2h = (float(next24[0].get("temp_out") or 10.0) + float(next24[1].get("temp_out") or 10.0)) / 2.0
+        pv_2h = (float(solcast_matrix.get(str(next24[0]["datetime"]), 0.0)) + float(solcast_matrix.get(str(next24[1]["datetime"]), 0.0))) / 2.0
+        rate_2h = (imp_24[0] + imp_24[1]) / 2.0
+        if oat_2h <= 12.0 and (rate_2h <= 18.0 or pv_2h >= 1.5):
+            cop_35 = max(2.2, get_profile_cop(profile, oat_2h, 35.0) * space_cop_trim)
+            est_th_2h = min(hp_max_kw * 2.0, max(2.0, (htc * max(4.0, live_t_in - oat_2h) / 1000.0) * 2.0))
+            eff_rate_p = min(rate_2h, 10.0) if pv_2h >= 1.5 else rate_2h
+            est_cost_gbp = max(0.0, ((est_th_2h / cop_35) * eff_rate_p) / 100.0)
+            if est_cost_gbp <= 1.00:
+                reason_tag = (
+                    f"Last emitter test was {last_emit_days} days ago and model accuracy has drifted."
+                    if last_emit_days is not None
+                    else f"Model readiness is {conf_pct}% and no 35°C emitter test has been run yet."
+                )
+                cheap_note = f"solar support ({pv_2h:.1f} kW)" if pv_2h >= 1.5 else f"low tariff rate ({rate_2h:.1f}p/kWh)"
+                return {
+                    "available": True,
+                    "test_type": "emitter",
+                    "title": "Good Window for 2-Hour Emitter Calibration",
+                    "why": f"Outdoor temperature ({oat_2h:.1f}°C) and {cheap_note} provide clean steady-state conditions to measure radiator / UFH heat output at 35°C flow. {reason_tag}",
+                    "what_it_does": "Holds flow temperature steady at 35°C for 2 hours to calibrate emitter heat output, then automatically restores your original settings.",
+                    "temp_impact_label": "Gentle indoor drift (~±0.4°C)",
+                    "predicted_temp_delta_c": 0.0,
+                    "predicted_end_temp_c": round(live_t_in, 1),
+                    "cost_label": f"Est. ~{curr_sym}{est_cost_gbp:.2f} (2h run)",
+                    "est_net_cost_gbp": round(est_cost_gbp, 2),
+                    "window_label": "Next 2 Hours",
+                    "action_kind": "button",
+                    "action_key": "btn_run_emitter_test",
+                    "action_label": "Run 2h Emitter Test",
+                    "requires_confirm": True,
+                    "stale_reason": reason_tag,
+                }
+
+    return {"available": False, "reason": "well_calibrated_or_no_ideal_window"}
+
+
 async def async_complete_active_calibration_test(coordinator: GridIQCoordinator) -> None:
     """Finish whichever calibration test is currently active and restore pre-test settings."""
     cal = coordinator.storage.get_calibration_test()
@@ -1769,6 +2085,8 @@ async def async_complete_active_calibration_test(coordinator: GridIQCoordinator)
         return
 
     saved = dict(cal)
+    coordinator.storage.record_calibration_test_date(test_type, dt_util.now().strftime("%Y-%m-%d"))
+    await coordinator.storage.async_save()
     await _async_restore_calibration_hvac(
         coordinator,
         saved,

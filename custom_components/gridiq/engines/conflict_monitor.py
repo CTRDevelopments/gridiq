@@ -307,6 +307,7 @@ class AdapterConflictMonitor:
             CONF_CHARGE_POWER_LIMIT_ENTITY,
             CONF_DISCHARGE_POWER_LIMIT_ENTITY,
             CONF_EXPORT_LIMIT_ENTITY,
+            CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
         }
         for conf_key, adapter, label, kind, tol, settle_sec, unit in _WATCH_SPECS:
             if adapter == "ev" and not self._coordinator.ev_enabled:

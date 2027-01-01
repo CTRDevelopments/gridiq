@@ -9400,7 +9400,7 @@ async def test_sunsynk_deye_force_charge_export_pv_safe_hold_and_safe_park_resto
     assert ("switch", "turn_off", {"entity_id": "switch.prog1_charge"}) in fake_hass.services.calls
     assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 0.0}) in fake_hass.services.calls
 
-    # 3. FORCE_EXPORT (3.9 kW @ 52V -> 75A, Solar Sell ON, Max Sell 3900W, Prog1 SoC 15%)
+    # 3. FORCE_EXPORT (3.9 kW: Solar Sell ON, Max Sell 3900W CT-regulated, dis_a lifted to 100A max so house loads never import, Prog1 SoC 15%)
     fake_hass.states.set("switch.prog1_charge", "off")
     fake_hass.states.set("number.dis_a", "0", {"unit_of_measurement": "A", "min": 0, "max": 100})
     fake_hass.services.calls.clear()
@@ -9410,7 +9410,7 @@ async def test_sunsynk_deye_force_charge_export_pv_safe_hold_and_safe_park_resto
     assert out_e.applied is True
     assert ("switch", "turn_on", {"entity_id": "switch.solar_sell"}) in fake_hass.services.calls
     assert ("number", "set_value", {"entity_id": "number.max_sell", "value": 3900.0}) in fake_hass.services.calls
-    assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 75.0}) in fake_hass.services.calls
+    assert ("number", "set_value", {"entity_id": "number.dis_a", "value": 100.0}) in fake_hass.services.calls
     assert ("number", "set_value", {"entity_id": "number.prog1_soc", "value": 15.0}) in fake_hass.services.calls
 
     # 4. SAFE_PARK restores original ToU times (01:00 / 05:00), Use Timer OFF, Solar Sell OFF, Max Sell 2000W!
@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.101"
+    assert manifest["version"] == VERSION == "0.8.0-beta.102"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.101"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.102"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.101"
+    assert report.bundle_version == "0.8.0-beta.102"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.101"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.102"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.101"
+    assert wrapped_report.bundle_version == "0.8.0-beta.102"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.101"
+    assert sample_report.bundle_version == "0.8.0-beta.102"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-443%20passing" in rm_txt
+    assert "pytest-450%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-443%20passing" in rm_txt
+    assert "pytest-450%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-443%20passing" in rm_txt
+    assert "pytest-450%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-443%20passing" in rm_txt
+    assert "pytest-450%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-443%20passing" in rm_txt
+    assert "pytest-450%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.101" in mv_txt
+    assert "v0.8.0-beta.102" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.101" in mv
+    assert "v0.8.0-beta.102" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -24501,3 +24501,349 @@ def test_beta101_every_frontend_slider_has_supported_data_fmt_and_coupled_units(
                     assert df in supported_fmts, f"Unsupported dynamic data-fmt {df!r} on {slider_key!r} in {js_path.name}"
             else:
                 assert raw_fmt in supported_fmts, f"Unsupported data-fmt {raw_fmt!r} on {slider_key!r} in {js_path.name}"
+
+
+# =============================================================================
+# BETA.102: MULTI-INVERTER ROLLOUT (CT EXPORT FOR FOXESS & SUNSYNK, HOUSE-LOAD
+#           COMPENSATION, CONFLICT MONITOR RESTORE PARITY, RAM-SAFE 12S FALLBACK)
+#           + SMART HEAT PUMP CALIBRATION ADVISOR (TEMP & £ COST + STALENESS)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta102_foxess_ct_export_uses_export_power_limit_lifts_discharge_and_restores_dno(
+    fake_hass: Any,
+) -> None:
+    """When FoxESS export_power_limit is mapped, FORCE_EXPORT sets exact CT export ceiling (clamped to DNO baseline), lifts dis_lim to max, and SELF_USE restores DNO baseline cleanly without false Conflict Monitor alarms."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_EXPORT_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_FOXESS,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("select.foxess_work_mode", "Self Use", {"options": ["Self Use", "Force Discharge", "Force Charge", "Back-up"]})
+    fake_hass.states.set("number.foxess_force_discharge_power", "4000", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+    fake_hass.states.set("number.foxess_export_power_limit", "8000", {"unit_of_measurement": "W", "min": 0, "max": 12000})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_FOXESS,
+        CONF_WORK_MODE_ENTITY: "select.foxess_work_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.foxess_force_discharge_power",
+        CONF_EXPORT_LIMIT_ENTITY: "number.foxess_export_power_limit",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    mon = AdapterConflictMonitor(coord)
+    mon.async_setup()
+    coord.conflict_monitor = mon
+    capture_inverter_baseline(coord)
+    assert coord.storage.get_inverter_baseline()["original_export_limit"] == 8000.0
+
+    out_exp = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_EXPORT,
+            target_power_kw=4.5,
+            max_export_rate_kw=10.0,
+            restore_discharge_limit=10000.0,
+            restore_export_limit=8000.0,
+        ),
+    )
+    assert out_exp.applied is True
+    assert float(fake_hass.states.get("number.foxess_export_power_limit").state) == 4500.0
+    assert float(fake_hass.states.get("number.foxess_force_discharge_power").state) == 10000.0
+
+    out_su = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.SELF_USE,
+            max_export_rate_kw=10.0,
+            restore_discharge_limit=10000.0,
+            restore_export_limit=8000.0,
+        ),
+    )
+    assert out_su.applied is True
+    assert float(fake_hass.states.get("number.foxess_export_power_limit").state) == 8000.0
+    assert float(mon._expectations["number.foxess_export_power_limit"].expected) == 8000.0
+
+
+@pytest.mark.asyncio
+async def test_beta102_sunsynk_max_sell_lifts_discharge_limit_and_conflict_monitor_kw_tolerance(
+    fake_hass: Any,
+) -> None:
+    """When Sunsynk/Deye max_sell_power is mapped, FORCE_EXPORT sets exact pure export on max_sell while lifting dis_lim to baseline/max (never starving house load), and conflict monitor uses unit-aware tolerance on max_sell."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sunsynk_solar_sell", "on")
+    fake_hass.states.set("number.sunsynk_max_sell_power", "8.0", {"unit_of_measurement": "kW", "min": 0, "max": 12.0})
+    fake_hass.states.set("number.sunsynk_max_discharge_current", "20", {"unit_of_measurement": "A", "min": 0, "max": 185})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SUNSYNK,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY: "switch.sunsynk_solar_sell",
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY: "number.sunsynk_max_sell_power",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sunsynk_max_discharge_current",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    mon = AdapterConflictMonitor(coord)
+    mon.async_setup()
+    coord.conflict_monitor = mon
+
+    assert mon._watched["number.sunsynk_max_sell_power"].tolerance == pytest.approx(0.15, abs=0.01)
+
+    out = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(
+            intent=InverterIntentType.FORCE_EXPORT,
+            target_power_kw=4.2,
+            max_export_rate_kw=8.0,
+            restore_discharge_limit=185.0,
+        ),
+    )
+    assert out.applied is True
+    assert float(fake_hass.states.get("number.sunsynk_max_sell_power").state) == pytest.approx(4.2, abs=0.1)
+    assert float(fake_hass.states.get("number.sunsynk_max_discharge_current").state) == 185.0
+
+    out_su = await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.SELF_USE, restore_discharge_limit=185.0),
+    )
+    assert out_su.applied is True
+    assert float(fake_hass.states.get("number.sunsynk_max_sell_power").state) == pytest.approx(8.0, abs=0.1)
+    assert float(mon._expectations["number.sunsynk_max_sell_power"].expected) == pytest.approx(8.0, abs=0.1)
+
+
+@pytest.mark.asyncio
+async def test_beta102_solaredge_and_givenergy_house_load_export_compensation_and_full_rate_fallback(
+    fake_hass: Any,
+) -> None:
+    """SolarEdge honors max_charge_rate_kw (not 5 kW hardcode) and adds live house load on FORCE_EXPORT; GivEnergy also compensates FORCE_EXPORT for house load and pre-records SELF_USE restores."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_GIVENERGY,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+    from custom_components.gridiq.engines.conflict_monitor import AdapterConflictMonitor
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("sensor.se_home", "3.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.se_pv", "0.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("select.se_cmd_mode", "Maximize Self Consumption", {"options": ["Maximize Self Consumption", "Charge from Solar Power and Grid", "Maximize Export"]})
+    fake_hass.states.set("number.se_chg_lim", "5000", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+    fake_hass.states.set("number.se_dis_lim", "0", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+
+    se_cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SOLAREDGE,
+        CONF_SE_COMMAND_MODE_ENTITY: "select.se_cmd_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.se_chg_lim",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.se_dis_lim",
+        CONF_HOME_POWER: "sensor.se_home",
+        CONF_PV_POWER: "sensor.se_pv",
+    }
+    se_coord = _make_coordinator(fake_hass, se_cfg)
+    se_mon = AdapterConflictMonitor(se_coord)
+    se_mon.async_setup()
+    se_coord.conflict_monitor = se_mon
+
+    await async_execute_inverter_intent(
+        se_coord,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=None, max_charge_rate_kw=8.5),
+    )
+    assert float(fake_hass.states.get("number.se_chg_lim").state) == 8500.0
+
+    await async_execute_inverter_intent(
+        se_coord,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=4.0),
+    )
+    assert float(fake_hass.states.get("number.se_dis_lim").state) == pytest.approx(7368.0, abs=30.0)
+
+    fake_hass.states.set("number.se_dis_lim", "0", {"unit_of_measurement": "W", "min": 0, "max": 10000})
+    await async_execute_inverter_intent(se_coord, InverterIntent(intent=InverterIntentType.SELF_USE))
+    assert float(fake_hass.states.get("number.se_dis_lim").state) == 10000.0
+    assert float(se_mon._expectations["number.se_dis_lim"].expected) == 10000.0
+
+    fake_hass.states.set("select.giv_mode", "Eco", {"options": ["Eco", "Timed Export"]})
+    fake_hass.states.set("number.giv_dis_lim", "6000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+    giv_coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_INVERTER_BACKEND: INVERTER_BACKEND_GIVENERGY,
+            CONF_WORK_MODE_ENTITY: "select.giv_mode",
+            CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.giv_dis_lim",
+            CONF_HOME_POWER: "sensor.se_home",
+            CONF_PV_POWER: "sensor.se_pv",
+        },
+    )
+    await async_execute_inverter_intent(
+        giv_coord,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=2.0),
+    )
+    assert float(fake_hass.states.get("number.giv_dis_lim").state) == pytest.approx(5263.0, abs=30.0)
+
+
+@pytest.mark.asyncio
+async def test_beta102_ram_safe_12s_fallback_fires_for_givenergy_but_excludes_foxess_and_sunsynk_with_max_sell(
+    fake_hass: Any,
+) -> None:
+    """Mid-slot load-spike refresh fires for RAM-safe GivEnergy fallback, but skips FoxESS (EEPROM) and skips Sunsynk when max_sell_power CT clamp is mapped."""
+    from custom_components.gridiq.const import (
+        CONF_GRID_POWER,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        INVERTER_BACKEND_FOXESS,
+        INVERTER_BACKEND_GIVENERGY,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+
+    fake_hass.states.set("sensor.h_home", "6.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.h_grid", "1.5", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.h_pv", "0.0", {"unit_of_measurement": "kW"})
+
+    def _run_trigger(backend: str, extra: dict[str, Any] | None = None) -> int:
+        cfg = {
+            CONF_INVERTER_BACKEND: backend,
+            CONF_HOME_POWER: "sensor.h_home",
+            CONF_GRID_POWER: "sensor.h_grid",
+            CONF_PV_POWER: "sensor.h_pv",
+            **(extra or {}),
+        }
+        coord = _make_coordinator(fake_hass, cfg)
+        coord.data["inverter_dispatch_attrs"] = {"intent": "force_export", "shadow_mode_active": False}
+        tasks: list[Any] = []
+        fake_hass.async_create_task = lambda coro: (tasks.append(coro), coro.close() if hasattr(coro, "close") else None)
+        coord._handle_phase_state_trigger(types.SimpleNamespace(data={}))
+        return len(tasks)
+
+    assert _run_trigger(INVERTER_BACKEND_GIVENERGY) == 1
+    assert _run_trigger(INVERTER_BACKEND_FOXESS) == 0
+    assert _run_trigger(INVERTER_BACKEND_SUNSYNK, {CONF_SUNSYNK_MAX_SELL_POWER_ENTITY: "number.sunsynk_max_sell_power"}) == 0
+    assert _run_trigger(INVERTER_BACKEND_SUNSYNK) == 1
+
+
+def test_beta102_calibration_advisor_solar_gain_opportunity_and_90d_seasonal_refresh(fake_hass: Any) -> None:
+    """Calibration Advisor suggests passive Solar Gain (£0.00) on bright idle-heating days when <3 runs OR >90 days old, and stays silent when well-calibrated & recent."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpCapabilities
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_engine import compute_calibration_advisor
+
+    coord = _make_coordinator(fake_hass, {})
+    now = _dt.datetime(2026, 6, 15, 9, 0)
+    rolling = [{"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 19.0, "condition": "sunny"} for h in range(24)]
+    solcast = {(now + _dt.timedelta(hours=h)).isoformat(): (4.5 if 1 <= h <= 5 else 0.0) for h in range(24)}
+    cache = {s["datetime"]: {"energy_demand_kw": 0.0, "elec_demand_kwh": 0.0} for s in rolling}
+    caps = HeatPumpCapabilities(is_advisory_only=True)
+    prof = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+
+    adv1 = compute_calibration_advisor(
+        coord, now=now, rolling=rolling, master_cache=cache, solcast_matrix=solcast,
+        tl_payload={"confidence_pct": 85, "accuracy": {"last_24h": {"temp_mae_c": 0.2}}},
+        caps=caps, profile=prof, live_t_in=21.0, t_standard=21.0, htc=180.0, tau=80.0,
+        gamma=400.0, curve=0.4, summer_cutoff=18.0, hp_max_kw=7.0, space_cop_trim=1.0,
+    )
+    assert adv1["available"] is True
+    assert adv1["test_type"] == "solar_gain"
+    assert adv1["est_net_cost_gbp"] == 0.0
+    assert adv1["requires_confirm"] is False
+
+    coord.storage.data["solar_gain_runs"] = [{"date": "2026-06-14"} for _ in range(6)]
+    adv2 = compute_calibration_advisor(
+        coord, now=now, rolling=rolling, master_cache=cache, solcast_matrix=solcast,
+        tl_payload={"confidence_pct": 85, "accuracy": {"last_24h": {"temp_mae_c": 0.2}}},
+        caps=caps, profile=prof, live_t_in=21.0, t_standard=21.0, htc=180.0, tau=80.0,
+        gamma=400.0, curve=0.4, summer_cutoff=18.0, hp_max_kw=7.0, space_cop_trim=1.0,
+    )
+    assert adv2["available"] is False
+
+    coord.storage.data["solar_gain_runs"] = [{"date": "2026-02-20"} for _ in range(6)]
+    adv3 = compute_calibration_advisor(
+        coord, now=now, rolling=rolling, master_cache=cache, solcast_matrix=solcast,
+        tl_payload={"confidence_pct": 85, "accuracy": {"last_24h": {"temp_mae_c": 0.2}}},
+        caps=caps, profile=prof, live_t_in=21.0, t_standard=21.0, htc=180.0, tau=80.0,
+        gamma=400.0, curve=0.4, summer_cutoff=18.0, hp_max_kw=7.0, space_cop_trim=1.0,
+    )
+    assert adv3["available"] is True
+    assert adv3["test_type"] == "solar_gain"
+    assert "days ago" in adv3["stale_reason"]
+
+
+def test_beta102_calibration_advisor_decay_guardrails_block_freezing_house_and_predict_temp_and_cost(
+    fake_hass: Any,
+) -> None:
+    """Overnight Decay recommendation predicts temp drop & net £ cost on mild-cool nights, and is strictly suppressed when house would drop >2.5°C or below 17.5°C."""
+    import datetime as _dt
+    from custom_components.gridiq.adapters.base import HeatPumpCapabilities
+    from custom_components.gridiq.engines.heatpump_profiles import get_heatpump_profile
+    from custom_components.gridiq.engines.thermal_engine import compute_calibration_advisor
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.data["solar_gain_runs"] = [{"date": "2026-12-20"} for _ in range(4)]
+    now = _dt.datetime(2026, 12, 31, 18, 0)
+    caps = HeatPumpCapabilities(is_advisory_only=False, supports_room_temp_control=True, supports_flow_temp_control=True)
+    prof = get_heatpump_profile("Vaillant aroTHERM plus 7kW")
+
+    rolling_ok = [{"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": 7.0, "condition": "cloudy"} for h in range(24)]
+    cache_ok = {s["datetime"]: {"energy_demand_kw": 2.0, "elec_demand_kwh": 0.6} for s in rolling_ok}
+    adv_ok = compute_calibration_advisor(
+        coord, now=now, rolling=rolling_ok, master_cache=cache_ok, solcast_matrix={},
+        tl_payload={"confidence_pct": 55, "accuracy": {"last_24h": {"temp_mae_c": 0.3}}},
+        caps=caps, profile=prof, live_t_in=21.0, t_standard=21.0, htc=180.0, tau=75.0,
+        gamma=300.0, curve=0.4, summer_cutoff=18.0, hp_max_kw=7.0, space_cop_trim=1.0,
+    )
+    assert adv_ok["available"] is True
+    assert adv_ok["test_type"] == "decay"
+    assert adv_ok["predicted_end_temp_c"] >= 17.5
+    assert abs(adv_ok["predicted_temp_delta_c"]) <= 2.5
+    assert adv_ok["requires_confirm"] is True
+
+    rolling_cold = [{"datetime": (now + _dt.timedelta(hours=h)).isoformat(), "temp_out": -2.0, "condition": "cloudy"} for h in range(24)]
+    adv_cold = compute_calibration_advisor(
+        coord, now=now, rolling=rolling_cold, master_cache=cache_ok, solcast_matrix={},
+        tl_payload={"confidence_pct": 55, "accuracy": {"last_24h": {"temp_mae_c": 0.3}}},
+        caps=caps, profile=prof, live_t_in=20.0, t_standard=20.0, htc=350.0, tau=15.0,
+        gamma=300.0, curve=0.6, summer_cutoff=18.0, hp_max_kw=7.0, space_cop_trim=1.0,
+    )
+    assert adv_cold.get("test_type") != "decay"
+
+
+def test_beta102_thermal_card_calibration_advisor_banner_and_docs_parity() -> None:
+    """Thermal card renders Calibration Advisor banner with Not today / Skip 90d & confirmation, and HARDWARE_GUIDE/USER_GUIDE/README match beta.102."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    hg = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    for tok in ("_renderCalibrationAdvisorBanner", "gridiq_cal_adv_mute", "data-cal-adv-start", "data-cal-adv-run", "_triggerAction", "Not today", "Skip 90d"):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+    assert "Recommended Best Practice — CT-Regulated Export via `Export Power Limit`" in hg
+    assert "Recommended Best Practice — CT-Regulated Export via `Max Sell Power`" in hg
+    assert "Smart Heat Pump Calibration Advisor" in ug
+
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm

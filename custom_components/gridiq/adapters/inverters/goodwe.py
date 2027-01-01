@@ -818,7 +818,11 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
             target_kw = (
                 float(intent.target_power_kw)
                 if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else self._resolve_rated_power_kw(hass, config)
+                else (
+                    float(intent.max_charge_rate_kw)
+                    if intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0
+                    else self._resolve_rated_power_kw(hass, config)
+                )
             )
             target_w = round(target_kw * 1000.0)
             if ems_pwr_eid:
@@ -847,8 +851,16 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
             target_kw = (
                 float(intent.target_power_kw)
                 if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else self._resolve_rated_power_kw(hass, config)
+                else (
+                    float(intent.max_export_rate_kw)
+                    if intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0
+                    else self._resolve_rated_power_kw(hass, config)
+                )
             )
+            if config.get(CONF_HOME_POWER) or config.get(CONF_PHASE_L1) or config.get(CONF_PHASE_L2) or config.get(CONF_PHASE_L3):
+                tel = self.read_telemetry(hass, config)
+                net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+                target_kw = round((target_kw + net_house_kw) / 0.95, 3)
             target_w = round(target_kw * 1000.0)
             if ems_pwr_eid:
                 # 100 W deadband protects GoodWe Flash/EEPROM from minor power ripples

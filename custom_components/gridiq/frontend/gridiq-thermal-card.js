@@ -51,6 +51,7 @@ export function registerThermalCard(shared) {
       this._thermalHistLastFetchMs = 0;
       this._thermalHistFetching = false;
       this._tlBusy = false;
+      this._calAdvConfirm = '';
     }
 
     connectedCallback() {
@@ -133,6 +134,67 @@ export function registerThermalCard(shared) {
       } catch (_e) {
         /* ignore private mode */
       }
+    }
+
+    _getCalAdvMutedMap() {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return {};
+        const raw = window.localStorage.getItem('gridiq_cal_adv_mute');
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+      } catch (_) { return {}; }
+    }
+
+    _setCalAdvMute(testType, days) {
+      if (!testType) return;
+      try {
+        const cur = this._getCalAdvMutedMap();
+        cur[testType] = Date.now() + (Number(days || 1) * 86400 * 1000);
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem('gridiq_cal_adv_mute', JSON.stringify(cur));
+        }
+      } catch (_) {}
+    }
+
+    _isCalAdvMuted(testType) {
+      if (!testType) return false;
+      const cur = this._getCalAdvMutedMap();
+      const until = Number(cur[testType] || 0);
+      return Number.isFinite(until) && until > Date.now();
+    }
+
+    _renderCalibrationAdvisorBanner() {
+      const adv = this._attr('predicted_hp', 'calibration_advisor', null);
+      if (!adv || !adv.available || !adv.test_type) return '';
+      if (this._isCalAdvMuted(adv.test_type)) return '';
+      const tType = String(adv.test_type);
+      const isConfirming = this._calAdvConfirm === tType;
+      const actLabel = this._escHtml(adv.action_label || 'Start Test');
+      return `
+        <div class="alert alert-blue" style="align-items:flex-start;">
+          <div class="alert-dot" style="margin-top:5px;"></div>
+          <div class="alert-body" style="width:100%;">
+            <div class="alert-title">${this._escHtml(adv.title || 'Calibration Opportunity')}</div>
+            <div class="alert-sub" style="margin-top:3px;line-height:1.45;">${this._escHtml(adv.why || '')}</div>
+            ${adv.what_it_does ? `<div class="alert-sub" style="margin-top:3px;opacity:0.85;"><strong>What happens:</strong> ${this._escHtml(adv.what_it_does)}</div>` : ''}
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;">
+              ${adv.temp_impact_label ? `<span class="pill-badge pill-cyan" style="font-size:10.5px;">🌡️ ${this._escHtml(adv.temp_impact_label)}</span>` : ''}
+              ${adv.cost_label ? `<span class="pill-badge pill-green" style="font-size:10.5px;">💷 ${this._escHtml(adv.cost_label)}</span>` : ''}
+              ${adv.window_label ? `<span class="pill-badge" style="font-size:10.5px;background:var(--giq-surf-2);color:var(--giq-text-mid);">🕒 ${this._escHtml(adv.window_label)}</span>` : ''}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;">
+              ${isConfirming ? `
+                <button type="button" class="pill-btn" style="background:rgba(16,185,129,0.2);border-color:rgba(16,185,129,0.45);color:var(--giq-green-txt);" data-cal-adv-run="${this._escHtml(tType)}" data-cal-adv-kind="${this._escHtml(adv.action_kind || 'button')}" data-cal-adv-key="${this._escHtml(adv.action_key || '')}">Confirm ${actLabel}</button>
+                <button type="button" class="pill-btn" data-cal-adv-cancel>Cancel</button>
+              ` : `
+                <button type="button" class="pill-btn" style="background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:var(--giq-cyan-txt);" data-cal-adv-start="${this._escHtml(tType)}" data-cal-adv-confirm="${adv.requires_confirm ? '1' : '0'}" data-cal-adv-kind="${this._escHtml(adv.action_kind || 'button')}" data-cal-adv-key="${this._escHtml(adv.action_key || '')}">${actLabel}</button>
+                <button type="button" class="pill-btn" data-cal-adv-mute="${this._escHtml(tType)}" data-cal-adv-days="1">Not today</button>
+                <button type="button" class="pill-btn" data-cal-adv-mute="${this._escHtml(tType)}" data-cal-adv-days="90">Skip 90d</button>
+              `}
+            </div>
+          </div>
+        </div>
+      `;
     }
 
     _getThermalLearnerMeta() {
@@ -1455,6 +1517,10 @@ export function registerThermalCard(shared) {
       const tAlerts = [];
       if (testActive) tAlerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Thermal Calibration Test Currently Active</div><div class="alert-sub">Automated envelope identification is running and will complete automatically at its scheduled deadline.</div></div></div>`);
       else if (decayArmed) tAlerts.push(`<div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Decay Test Armed for Sunset</div><div class="alert-sub">Heat pump will automatically pause at sunset to measure house Time Constant (Tau).</div></div></div>`);
+      else {
+        const calAdvHtml = this._renderCalibrationAdvisorBanner();
+        if (calAdvHtml) tAlerts.push(calAdvHtml);
+      }
       if (canControlMpc && this._st('mpc_master_switch') && !mpcOn) {
         const mpcTitle = caps.supports_flow_temp_control ? 'Smart Flow Control Disabled' : 'Smart Room Temp Control Disabled';
         tAlerts.push(`<div class="alert alert-red" data-toggle="mpc_master_switch"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${mpcTitle}</div><div class="alert-sub">Heat pump is following its native controller. Tap here to enable GridIQ MPC.</div></div></div>`);
@@ -3372,6 +3438,43 @@ export function registerThermalCard(shared) {
       bodyEl.querySelectorAll('[data-tco-clear]').forEach((btn) => btn.addEventListener('click', (e) => {
         e.stopPropagation();
         this._selectedCoupledId = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-adv-start]').forEach((btn) => btn.addEventListener('click', () => {
+        const tType = btn.dataset.calAdvStart || '';
+        const needConf = btn.dataset.calAdvConfirm === '1';
+        const kind = btn.dataset.calAdvKind || 'button';
+        const key = btn.dataset.calAdvKey || '';
+        if (needConf) {
+          this._calAdvConfirm = tType;
+          this._render();
+          return;
+        }
+        this._calAdvConfirm = '';
+        if (kind === 'toggle' && key) this._toggleEntity(key);
+        else if (key) this._triggerAction(key, 'gridiq.predict_heatpump_load');
+        this._setCalAdvMute(tType, 1);
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-adv-run]').forEach((btn) => btn.addEventListener('click', () => {
+        const tType = btn.dataset.calAdvRun || '';
+        const kind = btn.dataset.calAdvKind || 'button';
+        const key = btn.dataset.calAdvKey || '';
+        this._calAdvConfirm = '';
+        if (kind === 'toggle' && key) this._toggleEntity(key);
+        else if (key) this._triggerAction(key, 'gridiq.predict_heatpump_load');
+        this._setCalAdvMute(tType, 1);
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-adv-cancel]').forEach((btn) => btn.addEventListener('click', () => {
+        this._calAdvConfirm = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-cal-adv-mute]').forEach((btn) => btn.addEventListener('click', () => {
+        const tType = btn.dataset.calAdvMute || '';
+        const days = Number(btn.dataset.calAdvDays || 1);
+        this._calAdvConfirm = '';
+        this._setCalAdvMute(tType, days);
         this._render();
       }));
       bodyEl.querySelectorAll('[data-pred-horizon]').forEach((btn) => btn.addEventListener('click', () => {

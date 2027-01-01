@@ -142,6 +142,8 @@ def _default_data() -> dict[str, Any]:
         "solar_gain_gamma": DEFAULT_SOLAR_GAIN_GAMMA,
         "tau_runs": [],
         "solar_gain_runs": [],
+        "last_step_test_date": None,
+        "last_emitter_test_date": None,
         "daily_billing": {},
         # Last-known EV vehicle telemetry cache (preserves SoC display while car is asleep after HA restart)
         "ev_vehicle_cache": {},
@@ -1279,6 +1281,13 @@ class GridIQStorage:
         if len(runs) > 30:
             runs.pop(0)
         self.data["solar_gain_gamma"] = round(rolling_avg_gamma, 1)
+
+    def record_calibration_test_date(self, test_type: str, date_str: str) -> None:
+        """Record YYYY-MM-DD completion date for Step or Emitter active calibration tests."""
+        if test_type == "step":
+            self.data["last_step_test_date"] = str(date_str)[:10]
+        elif test_type == "emitter":
+            self.data["last_emitter_test_date"] = str(date_str)[:10]
 
     # -------------------------------------------------------------------------
     # ROLLING 48-SLOT NET GRID BASELINE LEDGER (OCTOPUS POWER UP / POWER DOWN)

@@ -779,6 +779,81 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                 return False
         return True
 
+    def resolve_restore_limit_val(
+        self,
+        hass: HomeAssistant,
+        lim_eid: str,
+        raw_restore: Any,
+        *,
+        allow_max_lift: bool,
+        only_if_zero: bool = True,
+    ) -> float | None:
+        """Return aligned value to restore a Sunsynk/Deye current/power limit entity."""
+        if not lim_eid:
+            return None
+        if raw_restore is not None:
+            return float(self._compute_aligned_number_target(hass, lim_eid, float(raw_restore)))
+        if allow_max_lift:
+            curr_d = read_float(hass, lim_eid)
+            st_d = hass.states.get(lim_eid)
+            mx_d = (st_d.attributes if st_d and st_d.attributes else {}).get("max")
+            if curr_d is not None and mx_d is not None:
+                try:
+                    mx_f = float(mx_d)
+                    if mx_f > 1.0 and ((curr_d <= 0.5) if only_if_zero else (curr_d < mx_f - 1.0)):
+                        return float(self._compute_aligned_number_target(hass, lim_eid, mx_f))
+                except (ValueError, TypeError):
+                    pass
+        return None
+
+    def resolve_force_charge_val(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> tuple[float, float] | None:
+        """Resolve (val, tol) for Sunsynk/Deye FORCE_CHARGE charge limit."""
+        chg_lim = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        if not chg_lim:
+            return None
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            return self.convert_kw_to_entity_units(hass, config, chg_lim, float(intent.target_power_kw))
+        if intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+            return self.convert_kw_to_entity_units(hass, config, chg_lim, float(intent.max_charge_rate_kw))
+        if intent.restore_charge_limit is not None:
+            return float(intent.restore_charge_limit), 1.0
+        return None
+
+    def resolve_force_export_targets(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        intent: InverterIntent,
+    ) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
+        """Resolve ((max_sell_val, tol), (dis_lim_val, tol)) for Sunsynk/Deye FORCE_EXPORT."""
+        max_sell = str(config.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) or "").strip()
+        dis_lim = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        target_kw = (
+            float(intent.target_power_kw)
+            if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0
+            else float(intent.max_export_rate_kw or 3.6)
+        )
+        if max_sell:
+            ms_pair = self.convert_kw_to_entity_units(hass, config, max_sell, target_kw)
+            dis_lift = self.resolve_restore_limit_val(
+                hass, dis_lim, intent.restore_discharge_limit, allow_max_lift=True, only_if_zero=False
+            )
+            return ms_pair, ((dis_lift, 1.0) if dis_lift is not None else None)
+
+        gross_dis_kw = target_kw
+        if config.get(CONF_HOME_POWER) or config.get(CONF_PHASE_L1) or config.get(CONF_PHASE_L2) or config.get(CONF_PHASE_L3):
+            tel = self.read_telemetry(hass, config)
+            net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+            gross_dis_kw = round((target_kw + net_house_kw) / 0.95, 3)
+        if not dis_lim:
+            return None, None
+        return None, self.convert_kw_to_entity_units(hass, config, dis_lim, gross_dis_kw)
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -855,6 +930,20 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                     any_ok = any_ok or ok
                     if ok and chg:
                         actions.append(f"soc={int(round(clamped))}%")
+            if (
+                intent.intent == InverterIntentType.SELF_USE
+                and max_sell
+                and not intent.pv_curtailment_active
+                and max_sell in self._orig_tou
+            ):
+                try:
+                    orig_ms = float(self._orig_tou[max_sell])
+                    ok_ms, chg_ms = await self._async_set_number(hass, max_sell, orig_ms, tolerance=50.0 if orig_ms > 100.0 else 0.05)
+                    any_ok = any_ok or ok_ms
+                    if ok_ms and chg_ms:
+                        actions.append(f"max_sell={orig_ms:g}")
+                except (ValueError, TypeError):
+                    pass
             if intent.intent == InverterIntentType.SAFE_PARK:
                 restored = await self._async_restore_tou_baseline(hass, config, actions)
                 any_ok = any_ok or restored
@@ -901,8 +990,9 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
         if intent.intent == InverterIntentType.FORCE_CHARGE:
             ok_tou = await self._async_ensure_24h_tou(hass, config, actions)
             any_ok = any_ok or ok_tou
-            if chg_lim and intent.target_power_kw is not None and intent.target_power_kw > 0.0:
-                val, tol = self.convert_kw_to_entity_units(hass, config, chg_lim, float(intent.target_power_kw))
+            chg_pair = self.resolve_force_charge_val(hass, config, intent)
+            if chg_lim and chg_pair is not None:
+                val, tol = chg_pair
                 ok, _ = await self._async_set_number(hass, chg_lim, val, tolerance=tol)
                 if ok:
                     actions.append(f"chg_lim={val:g}")
@@ -936,20 +1026,16 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok:
                     actions.append("solar_sell=on")
                     any_ok = True
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else float(intent.max_export_rate_kw or 3.6)
-            )
-            if max_sell:
+            ms_pair, dis_pair = self.resolve_force_export_targets(hass, config, intent)
+            if max_sell and ms_pair is not None:
                 self._snapshot_once(hass, max_sell)
-                val_w, tol_w = self.convert_kw_to_entity_units(hass, config, max_sell, target_kw)
+                val_w, tol_w = ms_pair
                 ok, _ = await self._async_set_number(hass, max_sell, val_w, tolerance=tol_w)
                 if ok:
                     actions.append(f"max_sell={val_w:g}")
                     any_ok = True
-            if dis_lim:
-                val_d, tol_d = self.convert_kw_to_entity_units(hass, config, dis_lim, target_kw)
+            if dis_lim and dis_pair is not None:
+                val_d, tol_d = dis_pair
                 ok, _ = await self._async_set_number(hass, dis_lim, val_d, tolerance=tol_d)
                 if ok:
                     actions.append(f"dis_lim={val_d:g}")

@@ -179,6 +179,12 @@ from .const import (
     DEFAULT_WEEKLY_BALANCE_ENABLED,
     DOMAIN,
     INVERTER_BACKEND_SIGENERGY,
+    INVERTER_BACKEND_SUNSYNK,
+    INVERTER_BACKEND_SOLAREDGE,
+    INVERTER_BACKEND_LUXPOWER,
+    INVERTER_BACKEND_GIVENERGY,
+    INVERTER_BACKEND_DEYE,
+    CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
     EV_MODES,
     PHASE_THREE,
     ROOM_MOD_MODES,
@@ -2173,13 +2179,31 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self.hass.async_create_task(self.async_run_ev_controller())
             return
 
+        _RAM_SAFE_EXPORT_FALLBACK_BACKENDS = (
+            INVERTER_BACKEND_SIGENERGY,
+            INVERTER_BACKEND_GIVENERGY,
+            INVERTER_BACKEND_LUXPOWER,
+            INVERTER_BACKEND_SOLAREDGE,
+            INVERTER_BACKEND_SUNSYNK,
+            INVERTER_BACKEND_DEYE,
+        )
         if (
-            self.inverter_backend == INVERTER_BACKEND_SIGENERGY
+            self.inverter_backend in _RAM_SAFE_EXPORT_FALLBACK_BACKENDS
             and self.controls.get("dispatcher_enable", True)
             and not getattr(self, "commissioning_active", False)
         ):
             exp_eid = str(self.config.get(CONF_EXPORT_LIMIT_ENTITY) or "").strip()
-            has_ct_export_lim = bool(exp_eid and exp_eid.split(".", 1)[0] in ("number", "input_number"))
+            has_ct_export_lim = bool(
+                (
+                    self.inverter_backend == INVERTER_BACKEND_SIGENERGY
+                    and exp_eid
+                    and exp_eid.split(".", 1)[0] in ("number", "input_number")
+                )
+                or (
+                    self.inverter_backend in (INVERTER_BACKEND_SUNSYNK, INVERTER_BACKEND_DEYE)
+                    and bool(str(self.config.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) or "").strip())
+                )
+            )
             disp_attrs = self.data.get("inverter_dispatch_attrs") or {}
             is_live_force_export = (
                 disp_attrs.get("intent") == "force_export"

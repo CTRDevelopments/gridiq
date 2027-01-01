@@ -49,6 +49,7 @@ from ..discovery import (
     collect_platform_candidates,
     match_best_entity,
     match_three_phase_family,
+    read_float,
     read_power_kw,
 )
 from .base_ha_entity import BaseHAEntityInverterAdapter
@@ -515,6 +516,49 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
             return round(max(0.0, float(kw_value)), 2)
         return float(round(max(0.0, float(kw_value)) * 1000.0))
 
+    def _resolve_se_entity_max_kw(self, hass: HomeAssistant, eid: str) -> float | None:
+        st = hass.states.get(eid) if eid else None
+        if st is None or not st.attributes:
+            return None
+        try:
+            mx = float(st.attributes.get("max"))
+            if mx <= 0.0:
+                return None
+            u = str(st.attributes.get("unit_of_measurement") or "").strip().lower()
+            return (mx / 1000.0) if (u == "w" or (not u and mx > 100.0)) else mx
+        except (ValueError, TypeError):
+            return None
+
+    def resolve_force_charge_kw(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> float:
+        """Resolve SolarEdge FORCE_CHARGE target kW (target -> max_charge_rate_kw -> entity max -> 5.0)."""
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            return float(intent.target_power_kw)
+        if intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+            return float(intent.max_charge_rate_kw)
+        chg_eid = str(config.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or "").strip()
+        ent_max = self._resolve_se_entity_max_kw(hass, chg_eid)
+        return ent_max if ent_max is not None else 5.0
+
+    def resolve_force_export_kw(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> float:
+        """Resolve SolarEdge gross battery discharge kW on FORCE_EXPORT (adds net house load)."""
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            target_kw = float(intent.target_power_kw)
+        elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+            target_kw = float(intent.max_export_rate_kw)
+        else:
+            dis_eid = str(config.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) or "").strip()
+            ent_max = self._resolve_se_entity_max_kw(hass, dis_eid)
+            target_kw = ent_max if ent_max is not None else 5.0
+        if config.get(CONF_HOME_POWER) or config.get(CONF_PHASE_L1) or config.get(CONF_PHASE_L2) or config.get(CONF_PHASE_L3):
+            tel = self.read_telemetry(hass, config)
+            net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+            return round((target_kw + net_house_kw) / 0.95, 3)
+        return target_kw
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -555,13 +599,28 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
                 if ok and changed:
                     actions.append(f"chg_lim={int(round(intent.restore_charge_limit))}")
                 any_ok = any_ok or ok
-            if dis_eid and intent.restore_discharge_limit is not None:
-                ok, changed = await self._async_set_number(
-                    hass, dis_eid, float(intent.restore_discharge_limit), tolerance=25.0
-                )
-                if ok and changed:
-                    actions.append(f"dis_lim={int(round(intent.restore_discharge_limit))}")
-                any_ok = any_ok or ok
+            if dis_eid:
+                if intent.restore_discharge_limit is not None:
+                    ok, changed = await self._async_set_number(
+                        hass, dis_eid, float(intent.restore_discharge_limit), tolerance=25.0
+                    )
+                    if ok and changed:
+                        actions.append(f"dis_lim={int(round(intent.restore_discharge_limit))}")
+                    any_ok = any_ok or ok
+                elif intent.intent == InverterIntentType.SELF_USE:
+                    curr_dis = read_float(hass, dis_eid)
+                    st_dis = hass.states.get(dis_eid)
+                    max_attr = (st_dis.attributes if st_dis and st_dis.attributes else {}).get("max")
+                    if curr_dis is not None and curr_dis <= 10.0 and max_attr is not None:
+                        try:
+                            mx_v = float(max_attr)
+                            if mx_v > 10.0:
+                                ok, changed = await self._async_set_number(hass, dis_eid, mx_v, tolerance=25.0)
+                                if ok and changed:
+                                    actions.append(f"dis_lim={int(round(mx_v))}")
+                                any_ok = any_ok or ok
+                        except (ValueError, TypeError):
+                            pass
             if mode_eid:
                 opt = (
                     intent.restore_work_mode
@@ -624,11 +683,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else 5.0
-            )
+            target_kw = self.resolve_force_charge_kw(hass, config, intent)
             await self._async_refresh_timeout(hass, config, actions)
             if chg_eid:
                 val = self._convert_kw_to_entity_units(hass, chg_eid, target_kw)
@@ -651,11 +706,7 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else 5.0
-            )
+            target_kw = self.resolve_force_export_kw(hass, config, intent)
             await self._async_refresh_timeout(hass, config, actions)
             if min_soc_eid and intent.target_soc_pct is not None:
                 clamped = max(0.0, min(95.0, float(intent.target_soc_pct)))

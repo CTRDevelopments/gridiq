@@ -778,6 +778,30 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
             actions.append(f"{label}={opt}")
         return ok
 
+    def resolve_force_charge_kw(self, config: dict[str, Any], intent: InverterIntent) -> float:
+        """Resolve GivEnergy FORCE_CHARGE target kW (target -> max_charge_rate_kw -> rated kW)."""
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            return float(intent.target_power_kw)
+        if intent.max_charge_rate_kw is not None and float(intent.max_charge_rate_kw) > 0.0:
+            return float(intent.max_charge_rate_kw)
+        return float(config.get(CONF_GIV_RATED_POWER_KW) or DEFAULT_GIV_RATED_POWER_KW)
+
+    def resolve_force_export_kw(
+        self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
+    ) -> float:
+        """Resolve GivEnergy gross battery discharge kW on FORCE_EXPORT (adds net house load)."""
+        if intent.target_power_kw is not None and float(intent.target_power_kw) > 0.0:
+            target_kw = float(intent.target_power_kw)
+        elif intent.max_export_rate_kw is not None and float(intent.max_export_rate_kw) > 0.0:
+            target_kw = float(intent.max_export_rate_kw)
+        else:
+            target_kw = float(config.get(CONF_GIV_RATED_POWER_KW) or DEFAULT_GIV_RATED_POWER_KW)
+        if config.get(CONF_HOME_POWER) or config.get(CONF_PHASE_L1) or config.get(CONF_PHASE_L2) or config.get(CONF_PHASE_L3):
+            tel = self.read_telemetry(hass, config)
+            net_house_kw = max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))
+            return round((target_kw + net_house_kw) / 0.95, 3)
+        return target_kw
+
     async def async_execute_intent(
         self,
         hass: HomeAssistant,
@@ -952,11 +976,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_CHARGE:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else float(config.get(CONF_GIV_RATED_POWER_KW) or DEFAULT_GIV_RATED_POWER_KW)
-            )
+            target_kw = self.resolve_force_charge_kw(config, intent)
             if dis_sw:
                 await self._async_set_switch(hass, dis_sw, False)
             if pause_eid:
@@ -1016,11 +1036,7 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
             )
 
         if intent.intent == InverterIntentType.FORCE_EXPORT:
-            target_kw = (
-                float(intent.target_power_kw)
-                if intent.target_power_kw is not None and intent.target_power_kw > 0.0
-                else float(config.get(CONF_GIV_RATED_POWER_KW) or DEFAULT_GIV_RATED_POWER_KW)
-            )
+            target_kw = self.resolve_force_export_kw(hass, config, intent)
             if chg_sw:
                 await self._async_set_switch(hass, chg_sw, False)
             if pause_eid:
