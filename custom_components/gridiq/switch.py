@@ -79,6 +79,8 @@ SWITCHES: tuple[GridIQSwitchDescription, ...] = (
         icon="mdi:ghost-outline",
         control_key="shadow_mode",
         default_on=DEFAULT_SHADOW_MODE,
+        trigger_overnight=True,
+        trigger_simulation=True,
         trigger_dispatch=True,
     ),
     GridIQSwitchDescription(

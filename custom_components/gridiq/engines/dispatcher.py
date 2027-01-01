@@ -163,11 +163,40 @@ def _snap_soc_5pct(soc_pct: float) -> int:
 def _resolve_effective_hw_min_soc(
     coordinator: GridIQCoordinator, terminal_floor_pct: float
 ) -> tuple[float, float]:
-    """Return (hw_min_soc_pct, effective_terminal_floor_pct) respecting pre-existing user reserve (1–100%)."""
+    """Return (hw_min_soc_pct, effective_terminal_floor_pct) respecting pre-existing user reserve (1–100%).
+
+    In Shadow Mode (before any live write baseline is captured), honors:
+    1. Explicit user Min SoC slider edits (`user_min_soc_explicit` or persisted `min_target_soc < 10%`), AND
+    2. Live read-only inverter Min SoC entity readback when available,
+    so Shadow Mode 48h plans match live plans identically instead of silently inflating to 10%.
+    """
     baseline = coordinator.storage.get_inverter_baseline()
     orig = baseline.get("original_min_soc_pct")
     user_explicit = bool(baseline.get("user_min_soc_explicit", False))
     floor_clamped = max(1.0, min(100.0, float(terminal_floor_pct)))
+
+    if not user_explicit:
+        persisted = (
+            (coordinator.storage.data or {}).get("persisted_controls") or {}
+            if getattr(coordinator, "storage", None) is not None
+            else {}
+        )
+        p_min = persisted.get("min_target_soc")
+        if p_min is not None:
+            try:
+                if float(p_min) < DEFAULT_HARDWARE_MIN_SOC:
+                    user_explicit = True
+            except (TypeError, ValueError):
+                pass
+
+    if orig is None:
+        try:
+            adapter = get_active_inverter_adapter(coordinator)
+            live_min = adapter.read_min_soc(coordinator.hass, coordinator.config)
+            if live_min is not None and 1.0 <= float(live_min) <= 100.0:
+                orig = float(live_min)
+        except Exception:  # noqa: BLE001
+            pass
 
     if orig is not None:
         orig_f = max(1.0, min(100.0, float(orig)))

@@ -576,9 +576,13 @@ class GridIQStorage:
         return inv
 
     def clear_inverter_baseline(self) -> None:
-        """Clear persisted inverter hardware baseline after removal/restore."""
+        """Clear persisted inverter hardware baseline after removal/restore (preserving explicit user Min SoC intent)."""
         hb = self.data.setdefault("hardware_baselines", {})
-        hb["inverter"] = _default_inverter_baseline()
+        prev = hb.get("inverter")
+        keep_explicit = bool(prev.get("user_min_soc_explicit", False)) if isinstance(prev, dict) else False
+        fresh = _default_inverter_baseline()
+        fresh["user_min_soc_explicit"] = keep_explicit
+        hb["inverter"] = fresh
 
     def mark_inverter_field_modified(self, field_name: str) -> None:
         """Record that GridIQ modified a specific inverter setting during active control."""

@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.1"
+    assert manifest["version"] == VERSION == "0.9.0-beta.2"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.1"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.2"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.1"
+    assert report.bundle_version == "0.9.0-beta.2"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.1"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.2"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.1"
+    assert wrapped_report.bundle_version == "0.9.0-beta.2"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.1"
+    assert sample_report.bundle_version == "0.9.0-beta.2"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-504%20passing" in rm_txt
+    assert "pytest-511%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-504%20passing" in rm_txt
+    assert "pytest-511%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-504%20passing" in rm_txt
+    assert "pytest-511%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-504%20passing" in rm_txt
+    assert "pytest-511%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-504%20passing" in rm_txt
+    assert "pytest-511%20passing" in rm_txt
 
 
 # =============================================================================
@@ -19209,7 +19209,7 @@ def test_beta73_compact_card_frontend_sign_fix_and_strategy() -> None:
     comp_txt = (front_dir / "gridiq-compact-card.js").read_text(encoding="utf-8")
     assert "customElements.define('gridiq-compact-card', GridIQCompactCard)" in comp_txt
     assert "customElements.define('gridiq-compact-card-editor', GridIQCompactCardEditor)" in comp_txt
-    assert "tile_4: 'health'" in comp_txt
+    assert "tile_4: 'home'" in comp_txt
     assert "data-gc-confirm=" in comp_txt
     assert "this._formatRateMinor(impP, 1, true)" in comp_txt
     assert "this._readBatteryPowerKw()" in comp_txt
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.1" in mv_txt
+    assert "v0.9.0-beta.2" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.1" in mv
+    assert "v0.9.0-beta.2" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -27222,6 +27222,168 @@ def test_beta111_all_four_whole_home_hybrids_registered_in_registry_outage_map_d
     for brand in ("Huawei SUN2000", "Fronius GEN24", "Enphase IQ Gateway", "Tesla Powerwall"):
         assert brand in hw
 
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# V0.9.0-BETA.2: THERMAL DHW RETURN PIPE + SHADOW MODE MIN SOC & INSTANT
+#                GO-LIVE REPLAN + UNIVERSAL W/KW FORMATTING + SINGLE-CARD
+#                SIMPLE / MONITOR-ONLY MODE (OVERVIEW | FLOW | TARIFF)
+# =============================================================================
+
+
+def test_v090_beta2_thermal_card_dhw_blue_return_pipe_reaches_heatpump_base() -> None:
+    """When DHW heating is active, the Thermal card blue return pipe (static & animated) extends all the way back to the heat pump base (464.0 560.0)."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "M 695.0 542.0 L 662.0 558.9" in tc
+    assert "Q 492.0 547.0 484.7 550.4 L 464.0 560.0" in tc
+    # Both static DHW return path and animated tvis-flow path extend all the way to (464.0 560.0)
+    assert tc.count("L 535.0 532.6 Q 532.0 531.0 528.6 531.4 L 527.4 531.6 Q 524.0 532.0 520.9 533.4 L 499.2 543.6 Q 492.0 547.0 484.7 550.4 L 464.0 560.0") >= 2
+
+
+def test_v090_beta2_shadow_mode_respects_3pct_min_soc_live_readback_and_persists_explicit_across_clear(
+    fake_hass: Any,
+) -> None:
+    """In Shadow Mode with no baseline stored, explicit 3% Min SoC (persisted or user_min_soc_explicit) and live read-only inverter min_soc are honored instead of falling back to 10%, and clear_inverter_baseline preserves user_min_soc_explicit."""
+    from custom_components.gridiq.const import CONF_INVERTER_BACKEND, CONF_MIN_SOC_ENTITY, INVERTER_BACKEND_GENERIC
+    from custom_components.gridiq.engines.dispatcher import _resolve_effective_hw_min_soc
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.set_persisted_control("min_target_soc", 3.0)
+    assert _resolve_effective_hw_min_soc(coord, 3.0) == (3.0, 3.0)
+
+    base = coord.storage.get_inverter_baseline()
+    base["user_min_soc_explicit"] = True
+    base["original_min_soc_pct"] = 20.0
+    coord.storage.clear_inverter_baseline()
+    assert coord.storage.get_inverter_baseline()["user_min_soc_explicit"] is True
+    assert coord.storage.get_inverter_baseline()["original_min_soc_pct"] is None
+    assert _resolve_effective_hw_min_soc(coord, 3.0) == (3.0, 3.0)
+
+    fake_hass.states.set("number.inv_min_soc", "5", {"unit_of_measurement": "%"})
+    coord2 = _make_coordinator(
+        fake_hass,
+        {CONF_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC, CONF_MIN_SOC_ENTITY: "number.inv_min_soc"},
+    )
+    assert _resolve_effective_hw_min_soc(coord2, 5.0) == (5.0, 5.0)
+
+
+@pytest.mark.asyncio
+async def test_v090_beta2_going_live_from_shadow_mode_immediately_recalculates_plan_via_switch_and_ws(
+    fake_hass: Any,
+) -> None:
+    """Toggling Shadow Mode OFF via either HA switch or gridiq/set_shadow_mode triggers immediate overnight target & 48h tariff simulation recalculation before dispatch."""
+    from custom_components.gridiq import _ws_set_shadow_mode
+    from custom_components.gridiq.const import DOMAIN
+    from custom_components.gridiq.switch import SWITCHES
+
+    sw_map = {d.key: d for d in SWITCHES}
+    assert sw_map["shadow_mode"].trigger_overnight is True
+    assert sw_map["shadow_mode"].trigger_simulation is True
+    assert sw_map["shadow_mode"].trigger_dispatch is True
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.controls["shadow_mode"] = True
+    for i in range(1, 10):
+        coord.storage.data["daily_usage_history"][f"2026-12-{i:02d}"] = [1.0] * 24
+
+    called: list[str] = []
+
+    async def _rec_ov() -> None:
+        called.append("overnight")
+
+    async def _rec_sim() -> None:
+        called.append("sim")
+
+    async def _rec_disp() -> None:
+        called.append("dispatch")
+
+    coord.async_calculate_overnight_target = _rec_ov
+    coord.async_run_tariff_simulation = _rec_sim
+    coord.async_run_dispatcher = _rec_disp
+    fake_hass.data.setdefault(DOMAIN, {})["sh_live_1"] = coord
+
+    results: list[Any] = []
+
+    class _Conn:
+        def send_result(self, mid: int, res: Any) -> None:
+            results.append((mid, res))
+
+        def send_error(self, mid: int, code: str, msg: str) -> None:
+            raise AssertionError(f"Unexpected WS error: {code} {msg}")
+
+    await _ws_set_shadow_mode(
+        fake_hass,
+        _Conn(),
+        {"id": 7, "type": "gridiq/set_shadow_mode", "enabled": False, "entry_id": "sh_live_1"},
+    )
+    assert called == ["overnight", "sim", "dispatch"]
+    assert results and results[-1][1]["shadow_mode"]["active"] is False
+
+
+def test_v090_beta2_universal_watts_below_1kw_formatter_and_energy_card_declutter() -> None:
+    """Base element exposes _fmtWattsOrKw (W < 1000 W, kW >= 1000 W), Energy card formats live power in W/kW, suppresses noisy read_only_no_control_entities notice, and supports hide toggles."""
+    root_dir = Path(__file__).resolve().parents[1]
+    front = root_dir / "custom_components" / "gridiq" / "frontend"
+    gb = (front / "gridiq-base.js").read_text(encoding="utf-8")
+    ec = (front / "gridiq-energy-card.js").read_text(encoding="utf-8")
+
+    assert "_fmtWattsOrKw(" in gb
+    assert "if (unitHint === 'kW') return this._fmtWattsOrKw(num, 2);" in ec
+    assert "Home Load: ${this._fmtWattsOrKw(t.demand.totalKw, 2)}" in ec
+    assert "data-gvis=\"n-home-val\">${this._fmtWattsOrKw(t.demand.totalKw, 2)}" in ec
+    assert "data-gvis=\"n-ev-val\">${this._fmtWattsOrKw(t.evKw, 2)}" in ec
+    assert "reasonCode !== 'read_only_no_control_entities'" in ec
+    for tok in ("hide_export", "hide_comparison", "hide_controls", "hide_agenda", "monitor_only"):
+        assert tok in ec, f"Missing {tok!r} toggle support in gridiq-energy-card.js"
+
+
+def test_v090_beta2_compact_card_single_card_tabs_centered_ring_numeric_tiles_and_health_strip() -> None:
+    """Simple Energy Card has Overview | Flow | Tariff tabs, real home-*.webp artwork, balanced 2x2 pills, strictly numeric KPI tiles, centered circular SoC ring, EV card, and System Health strip below Battery & EV."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-compact-card.js").read_text(encoding="utf-8")
+
+    for tok in (
+        "VALID_TILE4 = ['home', 'solar', 'online']",
+        "grid-template-columns: repeat(2, minmax(0, 1fr))",
+        "data-gc-tab=\"overview\"",
+        "data-gc-tab=\"flow\"",
+        "data-gc-tab=\"tariff\"",
+        "home-base.webp",
+        "gc-batt-center",
+        "gc-ico-badge",
+        "data-gc-health-strip",
+        "Device's own control",
+        "Monitor only",
+        "show_flow_tab",
+        "show_tariff_tab",
+        "show_ev_card",
+        "hide_export",
+        "monitor_mode",
+    ):
+        assert tok in cc, f"Missing {tok!r} in gridiq-compact-card.js"
+    assert cc.index("gc-batt-card") < cc.index("data-gc-health-strip")
+
+
+def test_v090_beta2_compact_card_health_not_in_tile4_numeric_options() -> None:
+    """Tile 4 dropdown in gridiq-compact-card-editor only exposes numeric KPI metrics (Home Load, Solar PV, Batteries Online)."""
+    root_dir = Path(__file__).resolve().parents[1]
+    cc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-compact-card.js").read_text(encoding="utf-8")
+    assert 'option value="health"' not in cc
+    assert 'option value="home"' in cc
+    assert 'option value="solar"' in cc
+    assert 'option value="online"' in cc
+
+
+def test_v090_beta2_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at v0.9.0-beta.2."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))

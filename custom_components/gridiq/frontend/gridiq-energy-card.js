@@ -1128,10 +1128,12 @@ export function registerEnergyCard(shared) {
     }
 
     _formatPower(val, unitHint = 'W') {
-      const abs = Math.abs(val);
-      if (unitHint === 'kW' || abs < 50) return `${val.toFixed(2)} kW`;
-      if (abs >= 1000) return `${(val / 1000).toFixed(2)} kW`;
-      return `${Math.round(val)} W`;
+      const num = Number(val || 0);
+      if (!Number.isFinite(num)) return '0 W';
+      if (unitHint === 'kW') return this._fmtWattsOrKw(num, 2);
+      const abs = Math.abs(num);
+      if (abs >= 1000) return `${(abs / 1000).toFixed(2)} kW`;
+      return `${Math.round(abs)} W`;
     }
 
     _formatCompactKw(kw) {
@@ -1142,7 +1144,7 @@ export function registerEnergyCard(shared) {
     }
 
     _formatDemandPartKw(kw) {
-      return kw < 0.005 ? '0.0 kW' : `${kw.toFixed(2)} kW`;
+      return this._fmtWattsOrKw(kw, 2);
     }
 
     _formatGridFlow(gridKw) {
@@ -4371,7 +4373,7 @@ export function registerEnergyCard(shared) {
       );
       this._applyShimmerInPlace(q('demand-tile'), q('demand-spinner'), demandShimmer);
       const demandValEl = q('demand-val');
-      if (demandValEl) demandValEl.textContent = `${demand.totalKw.toFixed(2)} kW`;
+      if (demandValEl) demandValEl.textContent = this._fmtWattsOrKw(demand.totalKw, 2);
       const demandBarEl = q('demand-bar');
       if (demandBarEl) demandBarEl.innerHTML = this._renderDemandBarHtml(demand);
       const demandSubEl = q('demand-sub');
@@ -7116,7 +7118,9 @@ export function registerEnergyCard(shared) {
     }
 
     _renderRatesTab(embedded = false) {
-      const mode = this._ratesMode;
+      const hideExport = Boolean(this._config && this._config.hide_export);
+      const hideComparison = Boolean(this._config && this._config.hide_comparison);
+      const mode = hideExport ? 'import' : this._ratesMode;
       const horizon = this._ratesHorizon;
       const isToday = horizon === 'Today';
       const now = new Date();
@@ -7203,13 +7207,13 @@ export function registerEnergyCard(shared) {
         ${testReplay ? `<div class="alerts-stack"><div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Test Replay Rates Active (Offline Simulation)</div><div class="alert-sub">Showing replayed spike rates from simulator. Run Tariff Sim normally to restore live rates.</div></div></div></div>` : ''}
         ${forecastCount > 0 && !testReplay ? `<div class="alerts-stack"><div class="alert alert-blue"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">${confirmedCount} Confirmed · ${forecastCount} Forecast / Unconfirmed Slots</div><div class="alert-sub">${selectedPlan.forecast_slots_count > 0 ? 'Unconfirmed Agile slots are stitched from agileforecast.co.uk (dashed bars).' : 'Next-day dynamic rates publish around 16:00 UK time; dashed bars show fallback estimates.'}</div></div></div></div>` : ''}
 
-        ${pairingSelectorHtml}
+        ${hideComparison ? '' : pairingSelectorHtml}
 
         <div class="filter-bar">
-          <div class="seg-group">
+          ${hideExport ? '' : `<div class="seg-group">
             <button class="seg-btn ${mode === 'export' ? 'active' : ''}" data-rates-mode="export">Export</button>
             <button class="seg-btn ${mode === 'import' ? 'active' : ''}" data-rates-mode="import">Import</button>
-          </div>
+          </div>`}
           <div class="seg-group">
             <button class="seg-btn ${horizon === 'Today' ? 'active' : ''}" data-rates-horizon="Today">Today</button>
             <button class="seg-btn ${horizon === 'Tomorrow' ? 'active' : ''}" data-rates-horizon="Tomorrow">Tomorrow</button>
@@ -7258,7 +7262,7 @@ export function registerEnergyCard(shared) {
       const accsHtml = [
         embedded ? wrapRateAcc('curve', 'Import &amp; Export Rates Curve', curvePill, Boolean(rs.curve), curveInnerHtml, '') : '',
         wrapRateAcc('ledger', 'Verified Savings &amp; Daily Score Ledger', lgPill, Boolean(rs.ledger), this._renderSavingsLedgerBody(), lgCls),
-        wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
+        hideComparison ? '' : wrapRateAcc('whatif', 'What-If Scenario Sandbox &amp; Strategy Optimizer', wiPill, Boolean(rs.whatif), this._renderWhatIfSandboxBody(), wiCls),
         wrapRateAcc('schedule', 'Half-Hourly Rate Schedule', schedSummary, Boolean(rs.schedule), `
               <div class="diag-strip" style="margin-top:0;margin-bottom:10px;padding-top:0;border-top:none;">
                 <span class="rates-legend-inline">
@@ -10167,7 +10171,7 @@ export function registerEnergyCard(shared) {
       }
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here to resume Auto.</div></div></div>`);
-      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && reasonCode !== 'read_only_no_control_entities' && !(this._config && this._config.monitor_only) && decisionSummary) {
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
       }
       const ogMeta = this._getOffGridMeta();
@@ -10322,7 +10326,7 @@ export function registerEnergyCard(shared) {
                 <div class="gvis-box-val" data-gvis="grid-val">${this._escHtml(gridValTxt)}</div>
                 <div class="gvis-box-sub" data-gvis="grid-sub">${this._escHtml(ogOn ? ogGenSub : t.phaseSub)}</div>
                 <div class="gvis-box-home-row">
-                  <span class="gvis-box-home-val" data-gvis="grid-home-val">Home Load: ${t.demand.totalKw.toFixed(1)} kW</span>
+                  <span class="gvis-box-home-val" data-gvis="grid-home-val">Home Load: ${this._fmtWattsOrKw(t.demand.totalKw, 2)}</span>
                   <span class="gvis-box-home-pace" data-gvis="grid-home-pace">${this._escHtml(`${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim())}</span>
                 </div>
               </div>
@@ -10573,7 +10577,7 @@ export function registerEnergyCard(shared) {
                 </div>
                 <div class="gvis-node c-hp ${t.hasHp ? '' : 'gvis-hidden'}" data-gvis="node-hp" data-nav="controls" style="left:81%;top:50%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#fb923c"></span>HEAT PUMP</span>
-                  <span class="gvis-hn-val" data-gvis="n-hp-val">${t.hpKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-val" data-gvis="n-hp-val">${this._fmtWattsOrKw(t.hpKw, 2)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-hp-sub">${this._escHtml(t.hpShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-hp-det">${this._escHtml(t.hpDetail)}</span>
                 </div>
@@ -10585,15 +10589,15 @@ export function registerEnergyCard(shared) {
                 </div>
                 <div class="gvis-node c-cyan ${t.hasEv ? '' : 'gvis-hidden'}" data-gvis="node-ev" data-nav="controls" style="left:20%;top:77%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:${t.wbLed}"></span>EV WALLBOX</span>
-                  <span class="gvis-hn-val" data-gvis="n-ev-val">${t.evKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-val" data-gvis="n-ev-val">${this._fmtWattsOrKw(t.evKw, 2)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-ev-sub">${this._escHtml(t.evShortSub)}</span>
                   <span class="gvis-hn-detail" data-gvis="n-ev-det">${this._escHtml(t.evStatus)}</span>
                 </div>
                 <div class="gvis-node c-home" data-gvis="node-home" data-nav="agenda" style="left:48%;top:86%;">
                   <span class="gvis-hn-lbl"><span class="gvis-hn-dot" style="background:#cbd5e1"></span>HOME LOAD</span>
-                  <span class="gvis-hn-val" data-gvis="n-home-val">${t.demand.totalKw.toFixed(1)} kW</span>
+                  <span class="gvis-hn-val" data-gvis="n-home-val">${this._fmtWattsOrKw(t.demand.totalKw, 2)}</span>
                   <span class="gvis-hn-sub" data-gvis="n-home-sub">${this._escHtml(`${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim())}</span>
-                  <span class="gvis-hn-detail" data-gvis="n-home-det">Base house: ${t.demand.householdKw.toFixed(2)} kW</span>
+                  <span class="gvis-hn-detail" data-gvis="n-home-det">Base house: ${this._fmtWattsOrKw(t.demand.householdKw, 2)}</span>
                 </div>
               </div>
               </div>
@@ -10615,7 +10619,7 @@ export function registerEnergyCard(shared) {
                   <span class="gvis-box-title">EV Wallbox</span>
                   <span class="gvis-tag ${t.evTagCls}" data-gvis="ev-tag">${this._escHtml(t.evTag)}</span>
                 </div>
-                <div class="gvis-box-val" data-gvis="ev-val">${t.evKw.toFixed(1)} kW</div>
+                <div class="gvis-box-val" data-gvis="ev-val">${this._fmtWattsOrKw(t.evKw, 2)}</div>
                 <div class="gvis-box-sub" data-gvis="ev-sub">${this._escHtml(t.evLongSub)}</div>
               </div>
 
@@ -10778,9 +10782,9 @@ export function registerEnergyCard(shared) {
       setShow('tether-glow', t.hasEv && t.evKw > 0.1);
       const wl = g('wb-led'); if (wl) wl.setAttribute('stroke', t.wbLed);
       const et = g('ev-tag'); if (et) { et.textContent = t.evTag; et.className = `gvis-tag ${t.evTagCls}`; }
-      setTxt('ev-val', `${t.evKw.toFixed(1)} kW`);
+      setTxt('ev-val', this._fmtWattsOrKw(t.evKw, 2));
       setTxt('ev-sub', t.evLongSub);
-      setTxt('n-ev-val', `${t.evKw.toFixed(1)} kW`);
+      setTxt('n-ev-val', this._fmtWattsOrKw(t.evKw, 2));
       setTxt('n-ev-sub', t.evShortSub);
       setTxt('n-ev-det', t.evStatus);
 
@@ -10803,9 +10807,9 @@ export function registerEnergyCard(shared) {
         if (t.hpRunning) air.querySelectorAll('.gvis-hp-wisp').forEach((p) => p.style.setProperty('--gvis-air-dur', `${(t.fanDurSec * 2.1).toFixed(2)}s`));
       }
       setTxt('hp-tag', t.hpTag);
-      setTxt('hp-val', `${t.hpKw.toFixed(2)} kW · ${t.hpShortSub}`);
+      setTxt('hp-val', `${this._fmtWattsOrKw(t.hpKw, 2)} · ${t.hpShortSub}`);
       setTxt('hp-sub', t.hpDetail);
-      setTxt('n-hp-val', `${t.hpKw.toFixed(1)} kW`);
+      setTxt('n-hp-val', this._fmtWattsOrKw(t.hpKw, 2));
       setTxt('n-hp-sub', t.hpShortSub);
       setTxt('n-hp-det', t.hpDetail);
 
@@ -10831,7 +10835,7 @@ export function registerEnergyCard(shared) {
         const gt = g('grid-tag'); if (gt) { gt.textContent = ogGen.fault_active ? 'START FAULT' : (ogGenRunning ? 'RUNNING' : (ogGen.in_favourable_hours === false ? 'QUIET HOURS' : 'STANDBY')); gt.className = `gvis-tag ${ogGen.fault_active || ogGenRunning ? 'amber' : 'purple'}`; }
         setTxt('grid-val', ogGenRunning ? `${ogGenKw.toFixed(1)} kW · Generating` : ogGenStatus);
         setTxt('grid-sub', ogGenSub);
-        setTxt('grid-home-val', `Home Load: ${t.demand.totalKw.toFixed(1)} kW`);
+        setTxt('grid-home-val', `Home Load: ${this._fmtWattsOrKw(t.demand.totalKw, 2)}`);
         setTxt('grid-home-pace', `${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim());
         const ng = g('node-grid'); if (ng) { ng.classList.remove('c-island', 'c-battery', 'c-cyan', 'c-solar'); ng.classList.add(ogGenRunning ? 'c-solar' : 'c-island'); }
         const ngd = g('n-grid-dot'); if (ngd) ngd.style.background = ogGenRunning ? '#f59e0b' : '#a855f7';
@@ -10856,7 +10860,7 @@ export function registerEnergyCard(shared) {
         const gt = g('grid-tag'); if (gt) { gt.textContent = t.isOffGrid ? 'RELAY OPEN' : (t.isExporting ? `EXPORT ${this._formatRateMinor(t.expRateP, 1)}` : (t.impRateP !== null ? `IMPORT ${this._formatRateMinor(t.impRateP, 1)}` : 'GRID')); gt.className = `gvis-tag ${t.isOffGrid ? 'purple' : (t.isExporting ? 'green' : '')}`; }
         setTxt('grid-val', t.isOffGrid ? '0 W · Islanded' : t.gridFlow.text);
         setTxt('grid-sub', t.phaseSub);
-        setTxt('grid-home-val', `Home Load: ${t.demand.totalKw.toFixed(1)} kW`);
+        setTxt('grid-home-val', `Home Load: ${this._fmtWattsOrKw(t.demand.totalKw, 2)}`);
         setTxt('grid-home-pace', `${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim());
         const ng = g('node-grid'); if (ng) { ng.classList.remove('c-island', 'c-battery', 'c-cyan', 'c-solar'); ng.classList.add(t.isOffGrid ? 'c-island' : (t.isExporting ? 'c-battery' : 'c-cyan')); }
         const ngd = g('n-grid-dot'); if (ngd) ngd.style.background = t.isOffGrid ? '#a855f7' : gridColor;
@@ -10869,9 +10873,9 @@ export function registerEnergyCard(shared) {
       setTxt('n-batt-val', t.battValTxt);
       setTxt('n-batt-sub', t.battPlanSub);
       setTxt('n-batt-det', `${t.capKwh.toFixed(1)} kWh bank · Reserve ${t.floorPct.toFixed(0)}%`);
-      setTxt('n-home-val', `${t.demand.totalKw.toFixed(1)} kW`);
+      setTxt('n-home-val', this._fmtWattsOrKw(t.demand.totalKw, 2));
       setTxt('n-home-sub', `${t.loadPaceTxt} pace ${t.loadDeltaTxt}`.trim());
-      setTxt('n-home-det', `Base house: ${t.demand.householdKw.toFixed(2)} kW`);
+      setTxt('n-home-det', `Base house: ${this._fmtWattsOrKw(t.demand.householdKw, 2)}`);
 
       // PhaseAssist Shield Ring
       setShow('pa-shield', t.paTier >= 1);
@@ -10962,7 +10966,7 @@ export function registerEnergyCard(shared) {
       }
       if ((hasValidDispSwitch && !dispatcherLive) || activeMode === 'Stop') {
         alerts.push(`<div class="alert alert-red" data-action="resume-auto"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">GridIQ Control Stopped — Manual Mode Active</div><div class="alert-sub">Automated export and inverter switching are paused. Tap here or select Auto to resume.</div></div></div>`);
-      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && decisionSummary) {
+      } else if (hwApplied === false && reasonCode !== 'advisory_only' && reasonCode !== 'shadow_mode' && reasonCode !== 'read_only_no_control_entities' && !(this._config && this._config.monitor_only) && decisionSummary) {
         alerts.push(`<div class="alert alert-amber"><div class="alert-dot"></div><div class="alert-body"><div class="alert-title">Inverter Dispatch Notice</div><div class="alert-sub">${this._escHtml(decisionSummary)}</div></div></div>`);
       }
       if (freeActive) {
@@ -11077,7 +11081,7 @@ export function registerEnergyCard(shared) {
             <div class="stat-tile${demandShimmer.active ? ' has-shimmer' : ''}" data-live="demand-tile"${this._formatShimmerStyleAttr(demandShimmer)}${demandShimmer.tip ? ` data-tip="${this._escHtml(demandShimmer.tip)}"` : ''}>
               <div class="shimmer-ring"><div class="shimmer-spinner" data-live="demand-spinner" style="--shim-delay:${demandShimmer.delaySec.toFixed(3)}s;"></div></div>
               <div class="stat-label">TOTAL DEMAND</div>
-              <div class="stat-val blue" data-live="demand-val">${demand.totalKw.toFixed(2)} kW</div>
+              <div class="stat-val blue" data-live="demand-val">${this._fmtWattsOrKw(demand.totalKw, 2)}</div>
               <div class="demand-bar" data-live="demand-bar">${this._renderDemandBarHtml(demand)}</div>
               <div class="demand-legend" data-live="demand-sub">${this._renderDemandLegendHtml(demand)}</div>
             </div>
@@ -13108,10 +13112,10 @@ export function registerEnergyCard(shared) {
               <div class="gvis-header-right">
                 <div class="tabs">
                   <button class="tab-btn" data-tab="live">Live</button>
-                  <button class="tab-btn" data-tab="agenda">Agenda</button>
+                  ${(this._config && this._config.hide_agenda) ? '' : '<button class="tab-btn" data-tab="agenda">Agenda</button>'}
                   ${showSolarTab ? '<button class="tab-btn" data-tab="solar">Solar</button>' : ''}
-                  <button class="tab-btn" data-tab="learning">Learning</button>
-                  <button class="tab-btn" data-tab="controls">Settings</button>
+                  ${(this._config && this._config.monitor_only) ? '' : '<button class="tab-btn" data-tab="learning">Learning</button>'}
+                  ${(this._config && (this._config.hide_controls || this._config.monitor_only)) ? '' : '<button class="tab-btn" data-tab="controls">Settings</button>'}
                 </div>
               </div>
             </div>

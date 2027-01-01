@@ -937,6 +937,21 @@ export class GridIQBaseElement extends HTMLElement {
     return Math.abs(raw) > 50 ? raw / 1000 : raw;
   }
 
+  _fmtWattsOrKw(kw, decimals = 2) {
+    const num = Number(kw || 0);
+    if (!Number.isFinite(num)) return '0 W';
+    const absKw = Math.abs(num);
+    if (absKw >= 1.0) return `${absKw.toFixed(decimals)} kW`;
+    return `${Math.round(absKw * 1000)} W`;
+  }
+
+  _fmtSignedWattsOrKw(kw, decimals = 2) {
+    const num = Number(kw || 0);
+    if (!Number.isFinite(num) || Math.abs(num) < 0.0005) return '0 W';
+    const sign = num > 0 ? '+' : '-';
+    return `${sign}${this._fmtWattsOrKw(num, decimals)}`;
+  }
+
   _readBatteryPowerKw() {
     // Returns GridIQ internal sign convention: >0 charging, <0 discharging.
     const bt = (this._wsMeta && this._wsMeta.battery_telemetry) || {};

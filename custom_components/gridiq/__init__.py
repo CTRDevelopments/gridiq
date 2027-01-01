@@ -1362,6 +1362,9 @@ async def _ws_set_shadow_mode(
     await coordinator.storage.async_save()
     status = get_shadow_mode_status(coordinator)
     coordinator.data["shadow_mode"] = status
+    if not enabled:
+        await coordinator.async_calculate_overnight_target()
+        await coordinator.async_run_tariff_simulation()
     await coordinator.async_run_dispatcher()
     coordinator.async_set_updated_data(coordinator.data)
     connection.send_result(msg["id"], {"shadow_mode": status})
