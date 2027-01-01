@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.110"
+    assert manifest["version"] == VERSION == "0.9.0-beta.1"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.110"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.1"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.110"
+    assert report.bundle_version == "0.9.0-beta.1"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.110"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.1"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.110"
+    assert wrapped_report.bundle_version == "0.9.0-beta.1"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.110"
+    assert sample_report.bundle_version == "0.9.0-beta.1"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-496%20passing" in rm_txt
+    assert "pytest-504%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-496%20passing" in rm_txt
+    assert "pytest-504%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-496%20passing" in rm_txt
+    assert "pytest-504%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-496%20passing" in rm_txt
+    assert "pytest-504%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-496%20passing" in rm_txt
+    assert "pytest-504%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.110" in mv_txt
+    assert "v0.9.0-beta.1" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.110" in mv
+    assert "v0.9.0-beta.1" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -26816,6 +26816,412 @@ def test_beta110_readme_badge_parity() -> None:
     """README test count badge matches actual pytest function count at beta.110."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.111: DECOUPLED MANUAL BOOST DHW + INLINE FEEDBACK + MAJOR WHOLE-HOME
+#           HYBRID INVERTERS (HUAWEI SUN2000/LUNA2000, FRONIUS GEN24,
+#           ENPHASE IQ BATTERY, TESLA POWERWALL) WITH FRENCK SAFETY PARITY
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta111_manual_boost_dhw_decoupled_from_space_shadow_mode_with_hysteresis_note_and_guards(
+    fake_hass: Any,
+) -> None:
+    """Manual Boost DHW fires on Vaillant eBUSd even while space heating stays in Shadow Mode (mpc_master_switch=False), adds a 5 °C hysteresis hint when tank is already warm, and still blocks Monitor-Only or Grid Outage."""
+    from custom_components.gridiq.const import (
+        CONF_DHW_CYLINDER_TEMP,
+        CONF_EBUSD_PREFIX,
+        CONF_ENABLE_HEAT_PUMP,
+        CONF_HEATPUMP_BACKEND,
+        HEATPUMP_BACKEND_MONITOR,
+        HEATPUMP_BACKEND_VAILLANT_EBUSD,
+    )
+    from custom_components.gridiq.engines.dhw_engine import async_boost_dhw
+
+    fake_hass.states.set("sensor.dhw_temp", "51.5", {"unit_of_measurement": "°C"})
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_VAILLANT_EBUSD,
+            CONF_EBUSD_PREFIX: "ebusd",
+            CONF_DHW_CYLINDER_TEMP: "sensor.dhw_temp",
+        },
+    )
+    coord.controls["mpc_master_switch"] = False
+    coord.controls["dhw_setpoint"] = 50.0
+
+    await async_boost_dhw(coord)
+    mqtt_calls = [c for c in fake_hass.services.calls if c[0] == "mqtt" and c[1] == "publish"]
+    assert mqtt_calls, "Expected MQTT HwcSFMode/set = load publish even with space heating in Shadow Mode"
+    assert mqtt_calls[-1][2]["payload"] == "load"
+    attrs = coord.data["dhw_result_attrs"]
+    assert attrs["last_boost_applied"] is True
+    assert attrs["last_boost_reason_code"] == "ebusd_dhw_boosted"
+    assert "within 5°C" in attrs["last_boost_summary"]
+    assert bool(attrs.get("last_boost_time"))
+
+    fake_hass.services.calls.clear()
+    coord.data["grid_outage"] = {"active": True}
+    await async_boost_dhw(coord)
+    assert coord.data["dhw_result_attrs"]["last_boost_applied"] is False
+    assert coord.data["dhw_result_attrs"]["last_boost_reason_code"] == "grid_outage_active"
+    assert len(fake_hass.services.calls) == 0
+
+    coord_mon = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_HEAT_PUMP: True,
+            CONF_HEATPUMP_BACKEND: HEATPUMP_BACKEND_MONITOR,
+        },
+    )
+    await async_boost_dhw(coord_mon)
+    assert coord_mon.data["dhw_result_attrs"]["last_boost_applied"] is False
+    assert coord_mon.data["dhw_result_attrs"]["last_boost_reason_code"] == "monitor_only_backend"
+
+
+def test_beta111_thermal_card_watches_dhw_result_and_renders_inline_boost_feedback() -> None:
+    """GridIQ Thermal card watches dhw_result on the Settings tab and renders inline Boost DHW feedback."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    assert "'dhw_setpoint', 'dhw_volume', 'dhw_result', 'dhw_cylinder_temp'" in tc
+    assert "data-dhw-boost-feedback" in tc
+    assert "last_boost_summary" in tc
+    assert "last_boost_time" in tc
+
+
+@pytest.mark.asyncio
+async def test_beta111_huawei_sun2000_luna2000_discovery_grid_polarity_charge_export_and_safe_park(
+    fake_hass: Any,
+) -> None:
+    """Huawei SUN2000/LUNA2000 auto-discovers huawei_solar entities, sets invert_grid_power on power_meter_active_power, executes Hold/Charge/Export, and restores BOTH charge & zeroed discharge limits cleanly on Stop."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.huawei_solar import HuaweiSolarInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_GRID_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_INVERT_GRID_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_HUAWEI_SOLAR,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import _record_inverter_intent_writes
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="huawei_solar",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="hw_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.battery_state_of_capacity", "62", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.battery_charge_discharge_power", "1500", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.inverter_input_power", "3200", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.power_meter_active_power", "-1200", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.battery_working_mode", "maximise_self_consumption", {"options": ["maximise_self_consumption", "time_of_use_luna2000", "fully_fed_to_grid"]})
+    _add("switch.battery_charge_from_grid", "off")
+    _add("number.battery_end_of_discharge_soc", "15", {"unit_of_measurement": "%", "min": 0, "max": 20})
+    _add("number.battery_maximum_charging_power", "5000", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+    _add("number.battery_maximum_discharging_power", "5000", {"unit_of_measurement": "W", "min": 0, "max": 5000})
+
+    adapter = HuaweiSolarInverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.battery_state_of_capacity"
+    assert disc[CONF_BATTERY_POWER] == "sensor.battery_charge_discharge_power"
+    assert disc[CONF_PV_POWER] == "sensor.inverter_input_power"
+    assert disc[CONF_GRID_POWER] == "sensor.power_meter_active_power"
+    assert disc[CONF_INVERT_GRID_POWER] is True
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.battery_working_mode"
+    assert disc[CONF_FORCE_CHARGE_SWITCH_ENTITY] == "switch.battery_charge_from_grid"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.battery_end_of_discharge_soc"
+    assert disc[CONF_CHARGE_POWER_LIMIT_ENTITY] == "number.battery_maximum_charging_power"
+    assert disc[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.battery_maximum_discharging_power"
+
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.grid_power_kw == pytest.approx(1.2, abs=0.01)
+
+    cfg = {CONF_INVERTER_BACKEND: INVERTER_BACKEND_HUAWEI_SOLAR, **disc}
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    chg_intent = InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.5)
+    _record_inverter_intent_writes(coord, adapter, chg_intent)
+    res_c = await adapter.async_execute_intent(fake_hass, cfg, chg_intent)
+    assert res_c.applied is True
+    assert fake_hass.states.get("switch.battery_charge_from_grid").state == "on"
+    assert float(fake_hass.states.get("number.battery_maximum_charging_power").state) == 3500.0
+    assert float(fake_hass.states.get("number.battery_maximum_discharging_power").state) == 0.0
+
+    rest = await async_restore_inverter_baseline(coord, reason="Stop Huawei", clear_baseline=True, only_modified=True, schedule_retry=False)
+    assert rest is not None and rest.applied is True
+    assert fake_hass.states.get("switch.battery_charge_from_grid").state == "off"
+    assert fake_hass.states.get("select.battery_working_mode").state == "maximise_self_consumption"
+    assert float(fake_hass.states.get("number.battery_maximum_charging_power").state) == 5000.0
+    assert float(fake_hass.states.get("number.battery_maximum_discharging_power").state) == 5000.0
+
+
+@pytest.mark.asyncio
+async def test_beta111_fronius_gen24_discovery_polarity_readonly_fallback_and_modbus_control(
+    fake_hass: Any,
+) -> None:
+    """Fronius auto-inverts power_battery, normalizes negative power_load, degrades cleanly to Read-Only on Solar API, and writes Modbus/SunSpec controls when mapped."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.fronius import FroniusInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="fronius",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="fr_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.solarnet_state_of_charge", "58", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.solarnet_power_battery", "2000", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.solarnet_power_load", "-1450", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.solarnet_power_grid", "500", {"device_class": "power", "unit_of_measurement": "W"})
+
+    adapter = FroniusInverterAdapter()
+    disc_ro = adapter.discover(fake_hass)
+    assert disc_ro[CONF_BATTERY_SOC] == "sensor.solarnet_state_of_charge"
+    assert disc_ro[CONF_BATTERY_POWER] == "sensor.solarnet_power_battery"
+    assert disc_ro[CONF_INVERT_BATTERY_POWER] is True
+    assert disc_ro[CONF_HOME_POWER] == "sensor.solarnet_power_load"
+
+    tel = adapter.read_telemetry(fake_hass, disc_ro)
+    assert tel.battery_power_kw == pytest.approx(-2.0, abs=0.01)
+    assert tel.home_power_kw == pytest.approx(1.45, abs=0.01)
+
+    ro_out = await adapter.async_execute_intent(fake_hass, disc_ro, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert ro_out.applied is False and ro_out.reason_code == "read_only_no_control_entities"
+
+    _add("select.fronius_storage_control_mode", "automatic", {"options": ["automatic", "charge_limit", "discharge_limit"]})
+    _add("number.fronius_maximum_discharge_power", "6000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+    disc_rw = adapter.discover(fake_hass)
+    assert disc_rw[CONF_WORK_MODE_ENTITY] == "select.fronius_storage_control_mode"
+    assert disc_rw[CONF_DISCHARGE_POWER_LIMIT_ENTITY] == "number.fronius_maximum_discharge_power"
+
+    rw_out = await adapter.async_execute_intent(fake_hass, disc_rw, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert rw_out.applied is True
+    assert float(fake_hass.states.get("number.fronius_maximum_discharge_power").state) == 0.0
+    assert fake_hass.states.get("select.fronius_storage_control_mode").state == "discharge_limit"
+
+
+@pytest.mark.asyncio
+async def test_beta111_enphase_envoy_discovery_polarity_and_storage_mode_control(
+    fake_hass: Any,
+) -> None:
+    """Enphase IQ Battery discovers Core enphase_envoy entities, inverts battery power, controls storage_mode + reserve_battery_level + charge_from_grid, and restores cleanly."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.enphase_envoy import EnphaseEnvoyInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PV_POWER,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="enphase_envoy",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="enp_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.envoy_123_battery", "70", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.envoy_123_aggregate_battery_power", "-1800", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("sensor.envoy_123_current_power_production", "2600", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.envoy_123_storage_mode", "self_consumption", {"options": ["self_consumption", "savings", "backup"]})
+    _add("number.envoy_123_reserve_battery_level", "20", {"unit_of_measurement": "%", "min": 5, "max": 100})
+    _add("switch.envoy_123_charge_from_grid", "off")
+
+    adapter = EnphaseEnvoyInverterAdapter()
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.envoy_123_battery"
+    assert disc[CONF_BATTERY_POWER] == "sensor.envoy_123_aggregate_battery_power"
+    assert disc[CONF_INVERT_BATTERY_POWER] is True
+    assert disc[CONF_PV_POWER] == "sensor.envoy_123_current_power_production"
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.envoy_123_storage_mode"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.envoy_123_reserve_battery_level"
+    assert disc[CONF_FORCE_CHARGE_SWITCH_ENTITY] == "switch.envoy_123_charge_from_grid"
+
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.battery_power_kw == pytest.approx(1.8, abs=0.01)
+
+    res_chg = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_soc_pct=95.0))
+    assert res_chg.applied is True
+    assert fake_hass.states.get("switch.envoy_123_charge_from_grid").state == "on"
+    assert float(fake_hass.states.get("number.envoy_123_reserve_battery_level").state) == 95.0
+    assert fake_hass.states.get("select.envoy_123_storage_mode").state == "backup"
+
+    res_exp = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_soc_pct=20.0))
+    assert res_exp.applied is True
+    assert fake_hass.states.get("select.envoy_123_storage_mode").state == "savings"
+
+
+@pytest.mark.asyncio
+async def test_beta111_tesla_powerwall_discovery_excludes_vehicles_and_executes_fleet_controls(
+    fake_hass: Any,
+) -> None:
+    """Tesla Powerwall ignores Tesla vehicle entities during discovery, inverts battery power, controls operation_mode + backup_reserve + allow_charging_from_grid + allow_export, and respects Frenck SAFE_PARK."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.inverters.tesla_powerwall import TeslaPowerwallInverterAdapter
+    from custom_components.gridiq.const import (
+        CONF_BATTERY_POWER,
+        CONF_BATTERY_SOC,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_INVERT_BATTERY_POWER,
+        CONF_MIN_SOC_ENTITY,
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    ent_reg = er.async_get(fake_hass)
+
+    def _add(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".", 1)[0], platform="teslemetry",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="pw_1",
+            original_name=eid, name=None,
+            device_class=(attrs or {}).get("device_class"),
+            original_device_class=(attrs or {}).get("device_class"),
+            unit_of_measurement=(attrs or {}).get("unit_of_measurement"),
+        )
+
+    _add("sensor.model_3_battery_level", "88", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.powerwall_percentage_charged", "65", {"device_class": "battery", "unit_of_measurement": "%"})
+    _add("sensor.powerwall_battery_power", "3000", {"device_class": "power", "unit_of_measurement": "W"})
+    _add("select.powerwall_operation_mode", "self_consumption", {"options": ["self_consumption", "autonomous", "backup"]})
+    _add("number.powerwall_backup_reserve", "20", {"unit_of_measurement": "%", "min": 0, "max": 100})
+    _add("switch.powerwall_allow_charging_from_grid", "off")
+    _add("select.powerwall_allow_export", "pv_only", {"options": ["pv_only", "battery_ok", "never"]})
+
+    adapter = TeslaPowerwallInverterAdapter()
+    assert adapter.is_available(fake_hass) is True
+    disc = adapter.discover(fake_hass)
+    assert disc[CONF_BATTERY_SOC] == "sensor.powerwall_percentage_charged"
+    assert disc[CONF_BATTERY_POWER] == "sensor.powerwall_battery_power"
+    assert disc[CONF_INVERT_BATTERY_POWER] is True
+    assert disc[CONF_WORK_MODE_ENTITY] == "select.powerwall_operation_mode"
+    assert disc[CONF_MIN_SOC_ENTITY] == "number.powerwall_backup_reserve"
+    assert disc[CONF_FORCE_CHARGE_SWITCH_ENTITY] == "switch.powerwall_allow_charging_from_grid"
+    assert disc[CONF_PLUGIN_CONTROL_ENABLE_ENTITY] == "select.powerwall_allow_export"
+
+    tel = adapter.read_telemetry(fake_hass, disc)
+    assert tel.battery_power_kw == pytest.approx(-3.0, abs=0.01)
+
+    res_exp = await adapter.async_execute_intent(fake_hass, disc, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_soc_pct=20.0))
+    assert res_exp.applied is True
+    assert fake_hass.states.get("select.powerwall_operation_mode").state == "autonomous"
+    assert fake_hass.states.get("select.powerwall_allow_export").state == "battery_ok"
+
+
+@pytest.mark.asyncio
+async def test_beta111_frenck_safe_park_never_overwrites_untouched_work_mode_across_all_four_whole_home_hybrids(
+    fake_hass: Any,
+) -> None:
+    """Frenck safety parity: when SAFE_PARK runs with restore_work_mode=None, Huawei, Fronius, Enphase, and Tesla Powerwall all leave user-edited/untouched modes strictly untouched."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_ENPHASE_ENVOY,
+        INVERTER_BACKEND_FRONIUS,
+        INVERTER_BACKEND_HUAWEI_SOLAR,
+        INVERTER_BACKEND_TESLA_POWERWALL,
+    )
+
+    _install_state_applying_services(fake_hass)
+    cases = [
+        (INVERTER_BACKEND_HUAWEI_SOLAR, "select.hw_m", "time_of_use_luna2000", ["maximise_self_consumption", "time_of_use_luna2000"]),
+        (INVERTER_BACKEND_FRONIUS, "select.fr_m", "discharge_limit", ["automatic", "discharge_limit"]),
+        (INVERTER_BACKEND_ENPHASE_ENVOY, "select.enp_m", "savings", ["self_consumption", "savings", "backup"]),
+        (INVERTER_BACKEND_TESLA_POWERWALL, "select.pw_m", "autonomous", ["self_consumption", "autonomous", "backup"]),
+    ]
+    for backend, eid, cur_mode, opts in cases:
+        fake_hass.states.set(eid, cur_mode, {"options": opts})
+        fake_hass.services.calls.clear()
+        adapter = get_inverter_adapter(backend)
+        await adapter.async_execute_intent(
+            fake_hass,
+            {CONF_WORK_MODE_ENTITY: eid},
+            InverterIntent(intent=InverterIntentType.SAFE_PARK, restore_work_mode=None),
+        )
+        assert fake_hass.states.get(eid).state == cur_mode, f"{backend} overwrote untouched work_mode!"
+        assert not any(c[2].get("entity_id") == eid for c in fake_hass.services.calls), f"{backend} called select on untouched work_mode!"
+
+
+def test_beta111_all_four_whole_home_hybrids_registered_in_registry_outage_map_docs_and_badge_parity() -> None:
+    """Huawei, Fronius, Enphase, and Tesla Powerwall are registered in adapter dropdown, outage map, forced-mode sanitizer, HARDWARE_GUIDE, and README badge matches 504 tests."""
+    import re
+    from custom_components.gridiq.adapters.registry import get_inverter_select_options
+    from custom_components.gridiq.const import WHOLE_HOME_HYBRID_BACKENDS
+    from custom_components.gridiq.engines.inverter_adapter import is_forced_override_work_mode
+
+    opts = {o["value"]: o["label"] for o in get_inverter_select_options()}
+    for bid in WHOLE_HOME_HYBRID_BACKENDS:
+        assert bid in opts, f"Missing {bid} from inverter dropdown"
+
+    assert is_forced_override_work_mode("huawei_solar", "fully_fed_to_grid") is True
+    assert is_forced_override_work_mode("huawei_solar", "maximise_self_consumption") is False
+    assert is_forced_override_work_mode("fronius", "force_discharge") is True
+    assert is_forced_override_work_mode("fronius", "automatic") is False
+
+    root_dir = Path(__file__).resolve().parents[1]
+    hw = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    for brand in ("Huawei SUN2000", "Fronius GEN24", "Enphase IQ Gateway", "Tesla Powerwall"):
+        assert brand in hw
+
     rm = (root_dir / "README.md").read_text(encoding="utf-8")
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))

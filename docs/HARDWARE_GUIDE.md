@@ -66,6 +66,10 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **LuxPower Local Modbus** | ✅ Local | ✅ Auto *(split/signed)* | ✅ (On-Grid EOD) | ✅ *(Slot 1 auto-open)* | ✅ (`0` dis. limit) | ✅ *(Slot 1 auto-open)* | ❌ Omitted |
 | **Sunsynk (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
 | **Deye (Local Modbus / MQTT)** | ✅ Local | ✅ Auto | ✅ (`Prog1 SoC`) | ✅ (`Use Timer` + `Prog1`) | ✅ (`0A` dis. / PV-Safe) | ✅ (`Solar Sell` + `Max Sell`) | ❌ Omitted |
+| **Huawei SUN2000 / LUNA2000 (`wlcrs/huawei_solar`)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (Grid Charge + Limit) | ✅ (`0 W` dis. limit) | ✅ (Fully Fed + Limit) | ❌ Omitted |
+| **Fronius GEN24 / Symo (`fronius` Core + Modbus/SunSpec)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (Modbus / SunSpec) | ✅ (`0 W` dis. limit) | ✅ (Modbus / SunSpec) | ❌ Omitted |
+| **Enphase IQ Gateway / IQ Battery (`enphase_envoy` Core)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (`charge_from_grid`) | ✅ (`backup` mode) | ✅ (`savings` mode) | ❌ Omitted |
+| **Tesla Powerwall 2 / 3 (`teslemetry` / `tesla_fleet` / Core)** | ✅ Local Telemetry · Fleet Write | ✅ Auto | ✅ (`backup_reserve`) | ✅ (`allow_charging_from_grid`) | ✅ (`backup` / `100%`) | ✅ (`autonomous` + `battery_ok`) | ❌ Omitted |
 | **Marstek Venus (`marstek_venus_modbus` / `marstek_modbus_suite`)** | ✅ Local | ✅ Auto | ✅ (`≥ 12%` floor) | ✅ (RS485 + dual limit/setpoint) | ✅ (`0 W` sleep) | ✅ (RS485 + dual limit/setpoint) | ❌ Omitted |
 | **Zendure SolarFlow (`zendure_ha` / `zenSDK` Local)** | ✅ Local | ✅ Auto | ✅ (1% steps) | ✅ (`ac_mode` + `input_limit`) | ✅ (`0 W` + HEMS guard) | ✅ (`ac_mode` + `output_limit`) | ❌ Omitted |
 | **Hoymiles MS-A2 (`MQTT` Protocol V0.3)** | ✅ Local | ✅ Auto | ❌ Omitted | ✅ (`mqtt_ctrl` + `±0.1W` keepalive) | ✅ (`0 W` sleep) | ✅ (`mqtt_ctrl` + `±0.1W` keepalive) | ❌ Omitted |

@@ -52,6 +52,10 @@ from ..const import (
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_ANKER_SOLIX,
+    INVERTER_BACKEND_ENPHASE_ENVOY,
+    INVERTER_BACKEND_FRONIUS,
+    INVERTER_BACKEND_HUAWEI_SOLAR,
+    INVERTER_BACKEND_TESLA_POWERWALL,
     INVERTER_BACKEND_ECOFLOW,
     INVERTER_BACKEND_HOYMILES_MS_A2,
     INVERTER_BACKEND_MARSTEK_VENUS,
@@ -94,6 +98,10 @@ from .heatpumps.vaillant_ebusd import (
 )
 from .inverters.generic_ha import GenericHAInverterAdapter
 from .inverters.anker_solix import AnkerSolixInverterAdapter
+from .inverters.enphase_envoy import EnphaseEnvoyInverterAdapter
+from .inverters.fronius import FroniusInverterAdapter
+from .inverters.huawei_solar import HuaweiSolarInverterAdapter
+from .inverters.tesla_powerwall import TeslaPowerwallInverterAdapter
 from .inverters.ecoflow import EcoFlowInverterAdapter
 from .inverters.hoymiles_ms_a2 import HoymilesMSA2InverterAdapter
 from .inverters.marstek_venus import MarstekVenusInverterAdapter
@@ -144,6 +152,10 @@ _INVERTER_ADAPTERS: tuple[BaseInverterAdapter, ...] = (
     LuxPowerInverterAdapter(),
     SunsynkInverterAdapter(),
     DeyeInverterAdapter(),
+    HuaweiSolarInverterAdapter(),
+    FroniusInverterAdapter(),
+    EnphaseEnvoyInverterAdapter(),
+    TeslaPowerwallInverterAdapter(),
     AnkerSolixInverterAdapter(),
     MarstekVenusInverterAdapter(),
     ZendureSolarFlowInverterAdapter(),

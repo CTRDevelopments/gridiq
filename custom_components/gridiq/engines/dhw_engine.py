@@ -577,18 +577,48 @@ async def async_run_dhw_optimizer(coordinator: GridIQCoordinator) -> None:
 
 
 async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
-    """Trigger immediate DHW cylinder charge via the active heat pump adapter (blocked in Shadow Mode)."""
+    """Trigger immediate 1x DHW cylinder charge via the active writable heat pump adapter.
+
+    Decoupled from continuous space-heating Shadow Mode (`mpc_master_switch`) so homeowners
+    using Vaillant eBUSd or writable HA heat pump controls can trigger a manual hot water
+    boost without enabling space-heating overrides. Still safely blocked on Monitor-Only
+    backends or during an active Grid Power Outage.
+    """
+    from .decision_timeline import record_decision_event
+
     adapter = resolve_heatpump_adapter(coordinator.config)
-    if not bool(coordinator.controls.get("mpc_master_switch", False)):
-        attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
-        attrs["last_boost_applied"] = False
-        attrs["last_boost_reason_code"] = "shadow_mode_active"
-        attrs["last_boost_summary"] = (
-            "Blocked DHW boost — Heat Pump Control Mode is in Shadow / Autonomous (Read-Only)."
+    caps = adapter.effective_capabilities(coordinator.config)
+    now_str = dt_util.now().strftime("%H:%M:%S")
+    attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
+
+    if caps.is_advisory_only or not caps.supports_dhw_boost:
+        msg = (
+            "Blocked DHW boost — Heat Pump Integration is set to Monitor-Only (switch to Vaillant eBUSd or HA Entities to write)."
+            if caps.is_advisory_only
+            else f"Blocked DHW boost — {adapter.display_name} has no writable DHW boost control mapped."
         )
+        attrs["last_boost_applied"] = False
+        attrs["last_boost_reason_code"] = "monitor_only_backend"
+        attrs["last_boost_summary"] = msg
+        attrs["last_boost_time"] = now_str
         coordinator.data["dhw_result_attrs"] = attrs
         return
-    setpoint = float(coordinator.controls.get("dhw_setpoint", 50.0))
+
+    grid_outage_active = bool((coordinator.data.get("grid_outage") or {}).get("active", False))
+    if grid_outage_active:
+        msg = "Blocked DHW boost — Grid Power Outage is active."
+        attrs["last_boost_applied"] = False
+        attrs["last_boost_reason_code"] = "grid_outage_active"
+        attrs["last_boost_summary"] = msg
+        attrs["last_boost_time"] = now_str
+        coordinator.data["dhw_result_attrs"] = attrs
+        return
+
+    setpoint = float(
+        attrs.get("controller_dhw_setpoint_c")
+        or coordinator.controls.get("dhw_setpoint", 50.0)
+    )
+    cyl_temp = coordinator.get_float_or_none(CONF_DHW_CYLINDER_TEMP)
 
     outcome = await adapter.async_execute_intent(
         coordinator.hass,
@@ -596,23 +626,39 @@ async def async_boost_dhw(coordinator: GridIQCoordinator) -> None:
         HeatPumpIntent(
             intent=HeatPumpIntentType.BOOST_DHW,
             target_temp_c=setpoint,
-            reason=f"Triggered DHW boost to {setpoint:.0f}°C.",
+            reason=f"Triggered 1x DHW boost ({setpoint:.0f}°C target).",
         ),
     )
+
+    summary = str(outcome.decision_summary or "")
+    if outcome.applied and cyl_temp is not None and cyl_temp >= (setpoint - 5.0):
+        summary = (
+            f"{summary} Note: tank is already {cyl_temp:.1f}°C (within 5°C of {setpoint:.0f}°C target — "
+            "heat pump hysteresis may keep the compressor idle until it cools)."
+        )
 
     if not outcome.applied:
         _LOGGER.info(
             "GridIQ DHW boost (%s): %s (%s)",
             adapter.adapter_id,
-            outcome.decision_summary,
+            summary,
             outcome.reason_code,
         )
 
-    attrs = dict(coordinator.data.get("dhw_result_attrs") or {})
-    attrs["last_boost_applied"] = outcome.applied
-    attrs["last_boost_reason_code"] = outcome.reason_code
-    attrs["last_boost_summary"] = outcome.decision_summary
+    attrs["last_boost_applied"] = bool(outcome.applied)
+    attrs["last_boost_reason_code"] = str(outcome.reason_code or "")
+    attrs["last_boost_summary"] = summary
+    attrs["last_boost_time"] = now_str
     coordinator.data["dhw_result_attrs"] = attrs
+    record_decision_event(
+        coordinator,
+        category="thermal",
+        title="Manual DHW Boost Sent" if outcome.applied else "Manual DHW Boost Failed",
+        detail=summary,
+        severity="info" if outcome.applied else "warning",
+        dedupe_key="manual_dhw_boost",
+        signature=f"{outcome.applied}:{outcome.reason_code}:{now_str}",
+    )
 
 
 async def async_boost_diverter(coordinator: GridIQCoordinator) -> None:

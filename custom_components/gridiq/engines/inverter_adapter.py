@@ -166,6 +166,11 @@ from ..const import (
     CONF_ANKER_POWER_SETPOINT_ENTITY,
     GRID_MODE_ON_GRID,
     INVERTER_BACKEND_ANKER_SOLIX,
+    WHOLE_HOME_HYBRID_BACKENDS,
+    INVERTER_BACKEND_TESLA_POWERWALL,
+    INVERTER_BACKEND_HUAWEI_SOLAR,
+    INVERTER_BACKEND_FRONIUS,
+    INVERTER_BACKEND_ENPHASE_ENVOY,
     PLUGIN_BATTERY_BACKENDS,
     INVERTER_BACKEND_ZENDURE_SOLARFLOW,
     INVERTER_BACKEND_SESSY,
@@ -292,6 +297,19 @@ _EXTRA_BASELINE_KEYS_BY_BACKEND: dict[str, tuple[str, ...]] = {
     INVERTER_BACKEND_ECOFLOW: (
         CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
         CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_HUAWEI_SOLAR: (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_FRONIUS: (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_ENPHASE_ENVOY: (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_TESLA_POWERWALL: (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
     ),
 }
 for _sun_id in SUNSYNK_DEYE_BACKENDS:
@@ -423,6 +441,16 @@ _FORCED_OVERRIDE_WORK_MODE_TOKENS: dict[str, tuple[str, ...]] = {
         "force_charge",
         "force_discharge",
     ),
+    INVERTER_BACKEND_HUAWEI_SOLAR: (
+        "fully_fed_to_grid",
+        "fully fed to grid",
+    ),
+    INVERTER_BACKEND_FRONIUS: (
+        "force_charge",
+        "force charge",
+        "force_discharge",
+        "force discharge",
+    ),
 }
 for _sx_b in SOLAX_FAMILY_BACKENDS:
     _FORCED_OVERRIDE_WORK_MODE_TOKENS[_sx_b] = (
@@ -501,6 +529,14 @@ def _resolve_safe_passive_self_use_mode(
         return resolve_select_option(hass, wm_eid, ("power_strategy_nom", "nom", "power_strategy_idle", "idle"))
     if adapter.adapter_id == INVERTER_BACKEND_ECOFLOW:
         return resolve_select_option(hass, wm_eid, ("automatic", "self-use", "self_use", "prioritize power supply", "auto"))
+    if adapter.adapter_id == INVERTER_BACKEND_HUAWEI_SOLAR:
+        return resolve_select_option(hass, wm_eid, ("maximise_self_consumption", "maximum_self_consumption", "self_consumption"))
+    if adapter.adapter_id == INVERTER_BACKEND_FRONIUS:
+        return resolve_select_option(hass, wm_eid, ("automatic", "auto", "self_consumption"))
+    if adapter.adapter_id == INVERTER_BACKEND_ENPHASE_ENVOY:
+        return resolve_select_option(hass, wm_eid, ("self_consumption", "self-consumption"))
+    if adapter.adapter_id == INVERTER_BACKEND_TESLA_POWERWALL:
+        return resolve_select_option(hass, wm_eid, ("self_consumption", "self-powered"))
     if hasattr(adapter, "_resolve_mode_option"):
         return adapter._resolve_mode_option(hass, cfg, wm_eid, InverterIntentType.SELF_USE)
     return None
@@ -2418,8 +2454,44 @@ def _record_inverter_intent_writes(
         if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and intent.intent in (
             InverterIntentType.FORCE_EXPORT,
             InverterIntentType.HOLD_BATTERY,
+            InverterIntentType.FORCE_CHARGE,
         ):
             storage.mark_inverter_field_modified("discharge_limit")
+    elif adapter.adapter_id in WHOLE_HOME_HYBRID_BACKENDS:
+        wm_eid = adapter.get_work_mode_entity_id(cfg)
+        if wm_eid:
+            storage.mark_inverter_field_modified("work_mode")
+        chg_sw_eid = str(cfg.get(CONF_FORCE_CHARGE_SWITCH_ENTITY) or "").strip()
+        if chg_sw_eid and intent.intent in (InverterIntentType.FORCE_CHARGE, InverterIntentType.SELF_USE, InverterIntentType.HOLD_BATTERY):
+            storage.mark_inverter_field_modified(f"extra:{chg_sw_eid}")
+            storage.record_inverter_last_written(f"extra:{chg_sw_eid}", "on" if intent.intent == InverterIntentType.FORCE_CHARGE else "off")
+        exp_sel_eid = str(cfg.get(CONF_PLUGIN_CONTROL_ENABLE_ENTITY) or "").strip()
+        if exp_sel_eid and adapter.adapter_id == INVERTER_BACKEND_TESLA_POWERWALL:
+            storage.mark_inverter_field_modified(f"extra:{exp_sel_eid}")
+        if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) and intent.intent == InverterIntentType.FORCE_CHARGE:
+            storage.mark_inverter_field_modified("charge_limit")
+            if intent.target_power_kw is not None:
+                c_eid = str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY])
+                st_c = hass.states.get(c_eid)
+                u_c = str((st_c.attributes or {}).get("unit_of_measurement") or "W").strip().lower() if st_c else "w"
+                c_val = abs(float(intent.target_power_kw)) if u_c == "kw" else abs(float(intent.target_power_kw)) * 1000.0
+                storage.record_inverter_last_written("charge_limit", round(c_val, 3))
+        if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY) and (
+            intent.intent in (InverterIntentType.FORCE_EXPORT, InverterIntentType.HOLD_BATTERY)
+            or (
+                adapter.adapter_id == INVERTER_BACKEND_HUAWEI_SOLAR
+                and intent.intent == InverterIntentType.FORCE_CHARGE
+            )
+        ):
+            storage.mark_inverter_field_modified("discharge_limit")
+            if intent.intent in (InverterIntentType.HOLD_BATTERY, InverterIntentType.FORCE_CHARGE):
+                storage.record_inverter_last_written("discharge_limit", 0.0)
+            elif intent.target_power_kw is not None:
+                d_eid = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
+                st_d = hass.states.get(d_eid)
+                u_d = str((st_d.attributes or {}).get("unit_of_measurement") or "W").strip().lower() if st_d else "w"
+                d_val = abs(float(intent.target_power_kw)) if u_d == "kw" else abs(float(intent.target_power_kw)) * 1000.0
+                storage.record_inverter_last_written("discharge_limit", round(d_val, 3))
 
     if solax_method == SOLAX_CTRL_MODE1:
         rc_mode_eid = str(cfg.get(CONF_SOLAX_RC_MODE_ENTITY) or "")

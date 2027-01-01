@@ -479,6 +479,10 @@ _ADAPTER_OUTAGE_PLATFORMS: dict[str, tuple[str, ...]] = {
     "hoymiles_ms_a2": ("hoymiles_ms_a2", "hoymiles_ms", "hoymiles", "mqtt"),
     "sessy": ("sessy",),
     "ecoflow": ("ecoflow_energy", "ecoflow_cloud", "ecoflow_local", "ecoflow_api", "ecoflow", "ef_ble"),
+    "huawei_solar": ("huawei_solar",),
+    "fronius": ("fronius", "fronius_modbus", "fronius_gen24_modbus", "sunspec"),
+    "enphase_envoy": ("enphase_envoy",),
+    "tesla_powerwall": ("powerwall", "teslemetry", "tesla_fleet", "tesla_custom"),
 }
 
 _OUTAGE_STATUS_INCLUDE: tuple[str, ...] = (

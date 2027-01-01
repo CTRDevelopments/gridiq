@@ -539,6 +539,11 @@ from .const import (
     INVERTER_BACKEND_SIGENERGY,
     INVERTER_BACKEND_SOLAREDGE,
     INVERTER_BACKEND_ANKER_SOLIX,
+    WHOLE_HOME_HYBRID_BACKENDS,
+    INVERTER_BACKEND_TESLA_POWERWALL,
+    INVERTER_BACKEND_HUAWEI_SOLAR,
+    INVERTER_BACKEND_FRONIUS,
+    INVERTER_BACKEND_ENPHASE_ENVOY,
     PLUGIN_BATTERY_BACKENDS,
     INVERTER_BACKEND_ZENDURE_SOLARFLOW,
     INVERTER_BACKEND_SESSY,
@@ -754,6 +759,15 @@ _ANKER_SOLIX_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
     CONF_DISCHARGE_POWER_LIMIT_ENTITY,
     CONF_MIN_SOC_ENTITY,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
+)
+
+_WHOLE_HOME_HYBRID_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
+    CONF_WORK_MODE_ENTITY,
+    CONF_MIN_SOC_ENTITY,
+    CONF_CHARGE_POWER_LIMIT_ENTITY,
+    CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+    CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    CONF_PLUGIN_CONTROL_ENABLE_ENTITY,
 )
 
 _PLUGIN_BATTERY_OPTIONAL_CONTROL_KEYS: tuple[str, ...] = (
@@ -1011,7 +1025,7 @@ def _validate_inverter_required_fields(
         if backend_id in (INVERTER_BACKEND_GENERIC, INVERTER_BACKEND_LUXPOWER, INVERTER_BACKEND_GIVENERGY, INVERTER_BACKEND_FOXESS, INVERTER_BACKEND_ANKER_SOLIX, *PLUGIN_BATTERY_BACKENDS):
             if not has_signed_grid and not has_split_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
-        elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
+        elif backend_id in (*SOLAX_FAMILY_BACKENDS, *SUNSYNK_DEYE_BACKENDS, *WHOLE_HOME_HYBRID_BACKENDS, INVERTER_BACKEND_GOODWE, INVERTER_BACKEND_SIGENERGY, INVERTER_BACKEND_SOLAREDGE):
             if not has_signed_grid:
                 errors[CONF_GRID_POWER] = "required_entity"
         else:
@@ -1106,7 +1120,7 @@ def _unified_inverter_schema(
     is_givenergy = backend == INVERTER_BACKEND_GIVENERGY
     is_foxess = backend == INVERTER_BACKEND_FOXESS
     is_sunsynk_deye = backend in SUNSYNK_DEYE_BACKENDS
-    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_foxess or is_sunsynk_deye or (backend in PLUGIN_BATTERY_BACKENDS)
+    show_polarity = is_generic or is_solax or is_goodwe or is_sigen or is_solaredge or is_luxpower or is_givenergy or is_foxess or is_sunsynk_deye or (backend in PLUGIN_BATTERY_BACKENDS) or (backend in WHOLE_HOME_HYBRID_BACKENDS)
     schema: dict[Any, Any] = {}
 
     def _req_or_opt(conf_key: str) -> Any:
@@ -1381,6 +1395,18 @@ def _unified_inverter_schema(
                 _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
             }
         )
+    elif backend in WHOLE_HOME_HYBRID_BACKENDS:
+        hybrid_fields: dict[Any, Any] = {
+            _opt(CONF_WORK_MODE_ENTITY): _entity_sel(["select", "input_select"]),
+            _opt(CONF_MIN_SOC_ENTITY): _entity_sel(["number", "input_number"]),
+            _opt(CONF_FORCE_CHARGE_SWITCH_ENTITY): _entity_sel(["switch", "input_boolean"]),
+        }
+        if backend in (INVERTER_BACKEND_HUAWEI_SOLAR, INVERTER_BACKEND_FRONIUS):
+            hybrid_fields[_opt(CONF_CHARGE_POWER_LIMIT_ENTITY)] = _entity_sel(["number", "input_number"])
+            hybrid_fields[_opt(CONF_DISCHARGE_POWER_LIMIT_ENTITY)] = _entity_sel(["number", "input_number"])
+        if backend == INVERTER_BACKEND_TESLA_POWERWALL:
+            hybrid_fields[_opt(CONF_PLUGIN_CONTROL_ENABLE_ENTITY)] = _entity_sel(["select", "input_select"])
+        schema.update(hybrid_fields)
     elif backend in PLUGIN_BATTERY_BACKENDS:
         schema.update(
             {
@@ -4673,6 +4699,8 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 visible_optional.extend(_GOODWE_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_ANKER_SOLIX:
                 visible_optional.extend(_ANKER_SOLIX_OPTIONAL_CONTROL_KEYS)
+            elif prev_backend in WHOLE_HOME_HYBRID_BACKENDS:
+                visible_optional.extend(_WHOLE_HOME_HYBRID_OPTIONAL_CONTROL_KEYS)
             elif prev_backend in PLUGIN_BATTERY_BACKENDS:
                 visible_optional.extend(_PLUGIN_BATTERY_OPTIONAL_CONTROL_KEYS)
             elif prev_backend == INVERTER_BACKEND_SIGENERGY:

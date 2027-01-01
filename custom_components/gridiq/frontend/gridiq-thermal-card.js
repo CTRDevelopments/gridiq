@@ -604,7 +604,7 @@ export function registerThermalCard(shared) {
           'hp_room_mod', 'hp_dhw_schedule', 'dhw_custom_start_hour', 'hp_curve_auto_sync', 'diverter_boost_target', 'diverter_export_guard', 'diverter_status_entity',
           'target_temp_offpeak', 'target_temp_day', 'target_temp_cooling', 'target_flow_cooling',
           'hp_heating_curve', 'hp_summer_cutoff', 'hp_max_output', 'design_htc',
-          'dhw_setpoint', 'dhw_volume',
+          'dhw_setpoint', 'dhw_volume', 'dhw_result', 'dhw_cylinder_temp',
         ];
       } else {
         keys = [
@@ -2252,6 +2252,15 @@ export function registerThermalCard(shared) {
         ${tuningActions.length ? `<div class="actions-row-5" style="margin-top:12px;">
           ${tuningActions.map((a) => `<button class="act-btn" data-btn-key="${this._escHtml(a.btnKey)}" data-svc="${this._escHtml(a.svc)}" data-label="${this._escHtml(a.label)}" data-tip="${this._escHtml(a.tip)}"><span class="act-icon" style="color:${a.color}">${a.svg}</span><span class="act-lbl">${this._escHtml(a.label)}</span></button>`).join('')}
         </div>` : ''}
+        ${(() => {
+          const bSum = String(this._attr('dhw_result', 'last_boost_summary', '') || '').trim();
+          if (!bSum || !tuningActions.length) return '';
+          const bOk = Boolean(this._attr('dhw_result', 'last_boost_applied', false));
+          const bTime = String(this._attr('dhw_result', 'last_boost_time', '') || '').trim();
+          const bCls = bOk ? 'alert-green' : 'alert-amber';
+          const bIcon = bOk ? '✓' : '⚠';
+          return `<div class="alert ${bCls}" style="margin-top:8px;padding:8px 12px;font-size:11.5px;line-height:1.45;" data-dhw-boost-feedback><strong>${bIcon} DHW Boost${bTime ? ` (${this._escHtml(bTime)})` : ''}:</strong> ${this._escHtml(bSum)}</div>`;
+        })()}
 
         ${this._renderHpCommissioningBox(mpcOn, caps)}
 
