@@ -696,19 +696,46 @@ export function registerCompactCard(shared) {
         .gc-health-title { font-size: 12.5px; font-weight: 750; color: var(--giq-ink); }
         .gc-health-sub { font-size: 11px; color: var(--giq-text-mid); }
         .gc-flow-stage {
-          position: relative; width: 100%; aspect-ratio: 4 / 3.4; min-height: 290px;
+          position: relative; width: 100%;
+          display: flex; align-items: center; justify-content: center;
           border-radius: 15px; background: #0d121a; border: 1px solid var(--giq-bdr-1); overflow: hidden;
         }
+        .gc-flow-canvas {
+          position: relative; width: 100%; aspect-ratio: 4 / 3;
+        }
         .gc-flow-img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+        .gc-flow-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+        @keyframes gcFlowFwd { from { stroke-dashoffset: 36; } to { stroke-dashoffset: 0; } }
+        @keyframes gcFlowRev { from { stroke-dashoffset: 0; } to { stroke-dashoffset: 36; } }
+        @keyframes gcLedPulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+        @keyframes gcHpSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+        @keyframes gcHpAir {
+          0% { stroke-dashoffset: 18; opacity: 0; }
+          25% { opacity: 0.72; }
+          80% { opacity: 0.45; }
+          100% { stroke-dashoffset: 0; opacity: 0; }
+        }
+        .gc-flow-dash {
+          stroke-dasharray: 8 28;
+          stroke-linecap: round;
+          animation: gcFlowFwd var(--gc-dur, 1.8s) linear infinite;
+        }
+        .gc-flow-dash.rev { animation-name: gcFlowRev; }
+        .gc-led-pulse { animation: gcLedPulse 1.4s ease-in-out infinite; }
+        .gc-hp-rotor { transform-origin: 0px 0px; animation: gcHpSpin var(--gc-fan-dur, 0.7s) linear infinite; }
+        .gc-hp-rotor.paused { animation-play-state: paused; }
+        .gc-hp-wisp { stroke-dasharray: 6 14; stroke-linecap: round; animation: gcHpAir var(--gc-air-dur, 1.6s) linear infinite; }
         .gc-fnode {
           position: absolute; background: rgba(13, 18, 26, 0.88);
           border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 10px;
-          padding: 5px 8px; text-align: center; min-width: 88px; backdrop-filter: blur(4px);
+          padding: 5px 8px; text-align: center; min-width: 84px; backdrop-filter: blur(4px);
+          z-index: 2;
         }
         .gc-fnode.amber { border-color: rgba(245, 158, 11, 0.65); }
         .gc-fnode.green { border-color: rgba(34, 197, 94, 0.65); }
         .gc-fnode.blue { border-color: rgba(56, 189, 248, 0.65); }
         .gc-fnode.purple { border-color: rgba(168, 85, 247, 0.65); }
+        .gc-fnode.orange { border-color: rgba(251, 146, 60, 0.65); }
         .gc-fn-lbl { font-size: 8.5px; font-weight: 800; letter-spacing: 0.05em; color: #94a3b8; text-transform: uppercase; }
         .gc-fn-val { font-size: 13.5px; font-weight: 800; color: #f8fafc; line-height: 1.2; font-variant-numeric: tabular-nums; }
         .gc-fn-sub { font-size: 9px; color: #94a3b8; }
@@ -726,7 +753,10 @@ export function registerCompactCard(shared) {
 
     _renderFlowTabHtml(ctx) {
       const ogMeta = (this._wsMeta && this._wsMeta.offgrid) || {};
-      const scene = String(ogMeta.scene || 'home').toLowerCase();
+      const ogOn = Boolean(ogMeta.enabled);
+      const ogGen = ogMeta.gen || {};
+      const ogGenRunning = Boolean(ogOn && ogGen.running);
+      const scene = ogOn ? String(ogMeta.scene || 'home').toLowerCase() : 'home';
       const hasSolar = Boolean(this._wsMeta && this._wsMeta.features ? this._wsMeta.features.solar_pv : (ctx.pvKw > 0.01));
       const hasEv = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.ev);
       const hasHp = Boolean(this._wsMeta && this._wsMeta.features && this._wsMeta.features.heat_pump);
@@ -736,17 +766,184 @@ export function registerCompactCard(shared) {
         if (hasSolar) layers.push(`<img class="gc-flow-img" src="${COMPACT_ASSET_URLS.solar}" alt="" />`);
         if (hasEv) layers.push(`<img class="gc-flow-img" src="${COMPACT_ASSET_URLS.ev}" alt="" />`);
         if (hasHp) layers.push(`<img class="gc-flow-img" src="${COMPACT_ASSET_URLS.hp}" alt="" />`);
+        if (ogOn) layers.push(`<img class="gc-flow-img" src="${COMPACT_ASSET_URLS.homeGen}" alt="" />`);
       } else if (hasHp) {
         layers.push(`<img class="gc-flow-img" src="${scene === 'boat' ? COMPACT_ASSET_URLS.boatHp : COMPACT_ASSET_URLS.campervanHp}" alt="" />`);
       }
 
       const pvDaily = Math.max(0, this._num('pv_daily', 0));
       const gridCostTxt = ctx.netToday !== null ? this._formatSignedMoney(ctx.netToday, 2, false) : '—';
-      const gridRateSub = ctx.isIslanded
-        ? 'Islanded'
-        : (ctx.gridKw < -0.03
-          ? (ctx.hideExport ? 'Exporting' : `Export${ctx.expP !== null ? ` · ${this._formatRateMinor(ctx.expP, 1)}` : ''}`)
-          : `Import${ctx.impP !== null ? ` · ${this._formatRateMinor(ctx.impP, 1)}` : ''}`);
+      const isExporting = !ctx.isIslanded && ctx.gridKw < -0.03;
+      const isImporting = !ctx.isIslanded && ctx.gridKw > 0.03;
+      const gridColor = isExporting ? '#22c55e' : '#38bdf8';
+      const gridFilter = isExporting ? 'url(#gcGlowGreen)' : 'url(#gcGlowCyan)';
+      const gridNodeCls = ogOn ? (ogGenRunning ? 'amber' : 'purple') : (ctx.isIslanded ? 'purple' : (isExporting ? 'green' : 'blue'));
+      const gridValCol = ogOn ? (ogGenRunning ? '#fbbf24' : '#c084fc') : (ctx.isIslanded ? '#c084fc' : gridColor);
+      const gridRateSub = ogOn
+        ? (ogGenRunning ? 'Generator running' : 'Generator standby')
+        : (ctx.isIslanded
+          ? 'Islanded'
+          : (isExporting
+            ? (ctx.hideExport ? 'Exporting' : `Export${ctx.expP !== null ? ` · ${this._formatRateMinor(ctx.expP, 1)}` : ''}`)
+            : `Import${ctx.impP !== null ? ` · ${this._formatRateMinor(ctx.impP, 1)}` : ''}`));
+
+      const hasSoc = ctx.soc !== null;
+      const battF = hasSoc ? Math.max(0.06, Math.min(1, ctx.soc / 100)) : 0.06;
+      const byL = (573 - (573 - 529) * battF).toFixed(1);
+      const byR = (565 - (565 - 521) * battF).toFixed(1);
+      const battShowFlow = Math.abs(ctx.battKw) >= 0.03;
+      const battRev = ctx.battKw > 0.03; // charge: Inverter(712) -> Battery(680)
+      const solFlowDur = ctx.pvKw > 4 ? '1.1s' : '2.0s';
+      const evFlowDur = ctx.evKw > 7 ? '1.0s' : '1.6s';
+      const hpRunning = hasHp && ctx.hpKw > 0.08;
+      const hpFlowDur = ctx.hpKw > 2.2 ? '1.1s' : '1.8s';
+      const fanDur = ctx.hpKw >= 2.5 ? '0.45s' : (ctx.hpKw >= 1.2 ? '0.68s' : '0.95s');
+      const airDur = ctx.hpKw >= 2.5 ? '1.0s' : '1.6s';
+      const wbLed = ctx.evKw > 0.05 ? '#38bdf8' : (ctx.evStatusShort === 'Plugged In' ? '#22c55e' : '#64748b');
+
+      const svgScene = scene === 'boat' ? `
+        <g style="${hasSolar ? '' : 'display:none;'}">
+          <path d="M 552 380 L 596 358 L 664 392 L 678 392" fill="none" stroke="#f59e0b" stroke-opacity="0.28" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${solFlowDur};${ctx.pvKw > 0.05 ? '' : 'display:none;'}" d="M 552 380 L 596 358 L 664 392 L 678 392" fill="none" stroke="#fbbf24" stroke-width="4.2" stroke-linejoin="round" filter="url(#gcGlowAmber)"/>
+          <circle cx="552" cy="380" r="4" fill="#fbbf24" opacity="0.92"/>
+        </g>
+        <g style="${hasHp ? '' : 'display:none;'}">
+          <path d="M 692 372 L 692 350 L 666 337" fill="none" stroke="#fb923c" stroke-opacity="0.32" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${hpFlowDur};${hpRunning ? '' : 'display:none;'}" d="M 692 372 L 692 350 L 666 337" fill="none" stroke="#fb923c" stroke-width="4.0" stroke-linejoin="round" filter="url(#gcGlowOrange)"/>
+          <circle cx="666" cy="337" r="4" fill="#fb923c" opacity="0.95"/>
+        </g>
+        <g>
+          <path d="M 652 460 L 682 445 L 682 426" fill="none" stroke="#22c55e" stroke-opacity="0.30" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 652 460 L 682 445 L 682 426" fill="none" stroke="#4ade80" stroke-width="4.2" stroke-linejoin="round" filter="url(#gcGlowGreen)"/>
+          <polygon points="622,490 656,473 656,450 622,467" fill="rgba(15,23,42,0.58)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+          <polygon points="623,489 ${(623 + 32 * battF).toFixed(1)},${(489 - 16 * battF).toFixed(1)} ${(623 + 32 * battF).toFixed(1)},${(468 - 16 * battF).toFixed(1)} 623,468" fill="#22c55e" fill-opacity="0.90" filter="url(#gcGlowGreen)"/>
+          <g transform="translate(640, 522)">
+            <rect x="-30" y="-12" width="60" height="24" rx="12" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.5"/>
+            <text x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="15" font-weight="800">${hasSoc ? `${Math.round(ctx.soc)}%` : '—'}</text>
+          </g>
+        </g>
+        <g>
+          <path d="M 800 370 L 826 383 L 700 446 L 700 426" fill="none" stroke="#a855f7" stroke-opacity="0.42" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="${ogGenRunning ? '' : 'display:none;'}" d="M 800 370 L 826 383 L 700 446 L 700 426" fill="none" stroke="#c084fc" stroke-width="4.4" stroke-linejoin="round" filter="url(#gcGlowPurple)"/>
+          <circle cx="800" cy="370" r="4.8" fill="rgba(15,23,42,0.92)" stroke="${ogGenRunning ? '#c084fc' : '#a855f7'}" stroke-width="2"/>
+        </g>
+      ` : (scene === 'campervan' ? `
+        <g style="${hasSolar ? '' : 'display:none;'}">
+          <path d="M 590 272 L 590 422 L 626 440" fill="none" stroke="#f59e0b" stroke-opacity="0.28" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${solFlowDur};${ctx.pvKw > 0.05 ? '' : 'display:none;'}" d="M 590 272 L 590 422 L 626 440" fill="none" stroke="#fbbf24" stroke-width="4.2" stroke-linejoin="round" filter="url(#gcGlowAmber)"/>
+          <circle cx="590" cy="272" r="4" fill="#fbbf24" opacity="0.92"/>
+        </g>
+        <g style="${hasHp ? '' : 'display:none;'}">
+          <path d="M 652 405 L 652 336 L 716 304" fill="none" stroke="#fb923c" stroke-opacity="0.32" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${hpFlowDur};${hpRunning ? '' : 'display:none;'}" d="M 652 405 L 652 336 L 716 304" fill="none" stroke="#fb923c" stroke-width="4.0" stroke-linejoin="round" filter="url(#gcGlowOrange)"/>
+          <circle cx="716" cy="304" r="4" fill="#fb923c" opacity="0.95"/>
+        </g>
+        <g>
+          <path d="M 648 486 L 648 518" fill="none" stroke="#22c55e" stroke-opacity="0.30" stroke-width="3.4" stroke-linecap="round"/>
+          <path class="gc-flow-dash ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 648 486 L 648 518" fill="none" stroke="#4ade80" stroke-width="4.2" filter="url(#gcGlowGreen)"/>
+          <polygon points="615,548 672,576 672,542 615,514" fill="rgba(15,23,42,0.52)" stroke="rgba(255,255,255,0.20)" stroke-width="1"/>
+          <polygon points="616,547 ${(616 + 55 * battF).toFixed(1)},${(547 + 27 * battF).toFixed(1)} ${(616 + 55 * battF).toFixed(1)},${(515 + 27 * battF).toFixed(1)} 616,515" fill="#22c55e" fill-opacity="0.88" filter="url(#gcGlowGreen)"/>
+          <g transform="translate(644, 608)">
+            <rect x="-30" y="-12" width="60" height="24" rx="12" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.5"/>
+            <text x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="15" font-weight="800">${hasSoc ? `${Math.round(ctx.soc)}%` : '—'}</text>
+          </g>
+        </g>
+        <g>
+          <path d="M 798 534 L 698 584 L 698 500 L 662 482" fill="none" stroke="#a855f7" stroke-opacity="0.42" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="${ogGenRunning ? '' : 'display:none;'}" d="M 798 534 L 698 584 L 698 500 L 662 482" fill="none" stroke="#c084fc" stroke-width="4.4" stroke-linejoin="round" filter="url(#gcGlowPurple)"/>
+          <circle cx="798" cy="534" r="4.8" fill="rgba(15,23,42,0.92)" stroke="${ogGenRunning ? '#c084fc' : '#a855f7'}" stroke-width="2"/>
+        </g>
+      ` : `
+        <!-- Hairline leader pins linking floating badges to hardware -->
+        <g data-gc-flow-pins stroke="rgba(148,163,184,0.38)" stroke-width="1.6" stroke-dasharray="4 4">
+          <line style="${hasSolar ? '' : 'display:none;'}" x1="576" y1="138" x2="545" y2="338" />
+          <line x1="940" y1="248" x2="672" y2="514" />
+          <line style="${hasHp ? '' : 'display:none;'}" x1="965" y1="470" x2="844" y2="520" />
+          <line style="${hasEv ? '' : 'display:none;'}" x1="175" y1="730" x2="366" y2="578" />
+          <line x1="576" y1="730" x2="582" y2="565" />
+          <line x1="960" y1="730" x2="878" y2="652" />
+        </g>
+
+        <!-- 1. Solar Conduit -->
+        <g data-gc-flow-solar style="${hasSolar ? '' : 'display:none;'}">
+          <path d="M 570 434 L 620 460 L 620 518 L 724 466 L 724 513" fill="none" stroke="#f59e0b" stroke-opacity="0.24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${solFlowDur};${ctx.pvKw > 0.05 ? '' : 'display:none;'}" d="M 570 434 L 620 460 L 620 518 L 724 466 L 724 513" fill="none" stroke="#fbbf24" stroke-width="4.2" stroke-linejoin="round" filter="url(#gcGlowAmber)"/>
+          <circle cx="570" cy="434" r="4" fill="#fbbf24" opacity="0.9"/>
+        </g>
+
+        <!-- 2. Battery Bridge + Isometric SoC Fill + Badge -->
+        <g data-gc-flow-batt>
+          <path d="M 680 546 L 712 530" fill="none" stroke="#22c55e" stroke-opacity="0.30" stroke-width="3.4" stroke-linecap="round"/>
+          <path class="gc-flow-dash ${battRev ? 'rev' : ''}" style="${battShowFlow ? '' : 'display:none;'}" d="M 680 546 L 712 530" fill="none" stroke="#4ade80" stroke-width="4.4" filter="url(#gcGlowGreen)"/>
+          <polygon points="655,574 673,565 673,520 655,529" fill="rgba(15,23,42,0.52)" stroke="rgba(255,255,255,0.22)" stroke-width="1"/>
+          <polygon points="656,573 672,565 672,${byR} 656,${byL}" fill="#22c55e" fill-opacity="0.88" filter="url(#gcGlowGreen)"/>
+          <g transform="translate(664, 606)">
+            <rect x="-30" y="-12" width="60" height="24" rx="12" fill="rgba(10,16,28,0.94)" stroke="rgba(34,197,94,0.72)" stroke-width="1.5"/>
+            <text x="0" y="5" text-anchor="middle" fill="#bbf7d0" font-size="15" font-weight="800">${hasSoc ? `${Math.round(ctx.soc)}%` : '—'}</text>
+          </g>
+        </g>
+
+        <!-- 3. EV Conduit + 3D Wallbox + Tethered Cable -->
+        <g data-gc-flow-ev style="${hasEv ? '' : 'display:none;'}">
+          <path d="M 718 558 L 718 577 L 620 627 L 502 566 L 484 557 L 484 540" fill="none" stroke="#38bdf8" stroke-opacity="0.24" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${evFlowDur};${ctx.evKw > 0.05 ? '' : 'display:none;'}" d="M 718 558 L 718 577 L 620 627 L 502 566 L 484 557 L 484 540" fill="none" stroke="#38bdf8" stroke-width="4.2" stroke-linejoin="round" filter="url(#gcGlowCyan)"/>
+          <path d="M 480 539 C 480 554, 468 564, 456 561" fill="none" stroke="#1e293b" stroke-width="4.2" stroke-linecap="round"/>
+          <path style="${ctx.evKw > 0.05 ? '' : 'display:none;'}" d="M 480 539 C 480 554, 468 564, 456 561" fill="none" stroke="#38bdf8" stroke-opacity="0.88" stroke-width="2.2" stroke-linecap="round" filter="url(#gcGlowCyan)"/>
+          <g>
+            <polygon points="474,507 478,505 478,537 474,539" fill="#5e697a"/>
+            <polygon points="474,507 478,505 493,513 489,515" fill="#d8e1ec"/>
+            <polygon points="474,507 489,515 489,543 474,535" fill="#a8b4c4" stroke="rgba(255,255,255,0.28)" stroke-width="0.7"/>
+            <polygon points="476.5,511 486.5,516.2 486.5,536.5 476.5,531.3" fill="#1b2434"/>
+            <line class="gc-led-pulse" x1="478.2" y1="517.5" x2="484.8" y2="520.9" stroke="${wbLed}" stroke-width="2.4" stroke-linecap="round" filter="url(#gcGlowCyan)"/>
+            <circle cx="481.5" cy="528.5" r="2.2" fill="#0f172a" stroke="#64748b" stroke-width="0.9"/>
+          </g>
+        </g>
+
+        <!-- 4. Heat Pump Conduit + Spinning Fan + Airflow Wisps -->
+        <g data-gc-flow-hp style="${hasHp ? '' : 'display:none;'}">
+          <path d="M 736 534 L 789 508 L 804 518" fill="none" stroke="#fb923c" stroke-opacity="0.26" stroke-width="3.0" stroke-linejoin="round" stroke-linecap="round"/>
+          <path class="gc-flow-dash" style="--gc-dur:${hpFlowDur};${hpRunning ? '' : 'display:none;'}" d="M 736 534 L 789 508 L 804 518" fill="none" stroke="#fb923c" stroke-width="3.8" stroke-linejoin="round" filter="url(#gcGlowOrange)"/>
+          <circle cx="804" cy="518" r="4" fill="#fb923c" opacity="0.9"/>
+          <g transform="matrix(0.88, -0.44, 0, 0.96, 822.8, 529.6)">
+            <circle cx="0" cy="0" r="13.2" fill="#131a24" stroke="#2d3848" stroke-width="1.2"/>
+            <circle cx="0" cy="0" r="11.8" fill="#0d131c"/>
+            <g class="gc-hp-rotor ${hpRunning ? '' : 'paused'}" style="--gc-fan-dur:${fanDur};">
+              <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45"/>
+              <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45" transform="rotate(120)"/>
+              <path d="M 0,-2.2 C 3.6,-3.2 9.4,-6.8 10.8,-3.0 C 11.7,-0.4 7.4,2.8 2.2,1.6 Z" fill="#6b7a90" stroke="#94a3b8" stroke-width="0.45" transform="rotate(240)"/>
+              <circle cx="0" cy="0" r="3.1" fill="#334155" stroke="#94a3b8" stroke-width="0.7"/>
+            </g>
+            <circle cx="0" cy="0" r="10.4" fill="none" stroke="rgba(148,163,184,0.35)" stroke-width="0.65"/>
+          </g>
+          <g style="${hpRunning ? '' : 'display:none;'}" fill="none" stroke="#93c5fd" stroke-width="1.35">
+            <path class="gc-hp-wisp" d="M 831 524 Q 842 528 852 533" style="--gc-air-dur:${airDur};animation-delay:0s;"/>
+            <path class="gc-hp-wisp" d="M 826 534 Q 838 540 849 546" style="--gc-air-dur:${airDur};animation-delay:0.45s;"/>
+          </g>
+        </g>
+
+        <!-- 5. Grid Feed (Bidirectional Export/Import) or Off-Grid Generator / Islanded Relay -->
+        ${ogOn ? `
+          <g data-gc-flow-grid>
+            <path d="M 718 659 L 672 636 L 758 593 L 728 578 L 728 556" fill="none" stroke="#a855f7" stroke-opacity="0.44" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+            <path class="gc-flow-dash" style="${ogGenRunning ? '' : 'display:none;'}" d="M 718 659 L 672 636 L 758 593 L 728 578 L 728 556" fill="none" stroke="#c084fc" stroke-width="4.4" stroke-linejoin="round" filter="url(#gcGlowPurple)"/>
+            <circle cx="718" cy="659" r="4.8" fill="rgba(15,23,42,0.92)" stroke="${ogGenRunning ? '#c084fc' : '#a855f7'}" stroke-width="2"/>
+          </g>
+        ` : (ctx.isIslanded ? `
+          <g data-gc-flow-grid>
+            <path d="M 728 556 L 728 574 L 782 601" fill="none" stroke="#a855f7" stroke-width="3.2" stroke-linecap="round" filter="url(#gcGlowPurple)"/>
+            <path d="M 822 622 L 874 648" fill="none" stroke="#64748b" stroke-width="2.6" stroke-dasharray="5 5" stroke-linecap="round"/>
+            <line x1="782" y1="601" x2="814" y2="594" stroke="#c084fc" stroke-width="3.6" stroke-linecap="round" filter="url(#gcGlowPurple)"/>
+            <circle cx="782" cy="601" r="4.5" fill="#c084fc"/>
+            <circle cx="822" cy="622" r="4.5" fill="#475569" stroke="#a855f7" stroke-width="1.5"/>
+          </g>
+        ` : `
+          <g data-gc-flow-grid>
+            <path d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-opacity="0.28" stroke-width="3.6" stroke-linejoin="round" stroke-linecap="round"/>
+            <path class="gc-flow-dash ${isExporting ? '' : 'rev'}" style="${isExporting || isImporting ? '' : 'display:none;'}" d="M 728 556 L 728 574 L 874 648" fill="none" stroke="${gridColor}" stroke-width="4.4" stroke-linejoin="round" filter="${gridFilter}"/>
+            <circle cx="878" cy="650" r="6" fill="rgba(15,23,42,0.9)" stroke="${gridColor}" stroke-width="2"/>
+          </g>
+        `)}
+      `);
 
       return `
         <div class="gc-health-strip" style="padding:8px 12px;font-size:11.5px;">
@@ -755,35 +952,64 @@ export function registerCompactCard(shared) {
           <span><span class="gc-dot" style="display:inline-block;background:#4ade80;margin-right:5px;"></span>Today <strong>${this._escHtml(gridCostTxt)}</strong></span>
         </div>
         <div class="gc-flow-stage">
-          ${layers.join('')}
-          ${hasSolar ? `
-            <div class="gc-fnode amber" style="top:10px;left:50%;transform:translateX(-50%);">
-              <div class="gc-fn-lbl">Solar PV</div>
-              <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.pvKw))}</div>
-              <div class="gc-fn-sub">${pvDaily.toFixed(1)} kWh today</div>
+          <div class="gc-flow-canvas">
+            ${layers.join('')}
+            <svg class="gc-flow-svg" viewBox="0 0 1152 864" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
+              <defs>
+                <filter id="gcGlowAmber" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="gcGlowCyan" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="gcGlowGreen" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="gcGlowOrange" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+                <filter id="gcGlowPurple" x="-40%" y="-40%" width="180%" height="180%">
+                  <feGaussianBlur stdDeviation="6" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+                </filter>
+              </defs>
+              ${svgScene}
+            </svg>
+            ${hasSolar ? `
+              <div class="gc-fnode amber" style="top:3%;left:50%;transform:translateX(-50%);">
+                <div class="gc-fn-lbl">Solar PV</div>
+                <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.pvKw))}</div>
+                <div class="gc-fn-sub">${pvDaily.toFixed(1)} kWh today</div>
+              </div>
+            ` : ''}
+            <div class="gc-fnode green" style="top:${hasHp ? '16%' : '22%'};right:8px;">
+              <div class="gc-fn-lbl">Battery</div>
+              <div class="gc-fn-val" style="color:#4ade80;">${hasSoc ? `${Math.round(ctx.soc)}%` : '—'} · ${this._escHtml(_fmtWattsOrKw(ctx.battKw))}</div>
+              <div class="gc-fn-sub">${this._escHtml(ctx.battStateTxt)}${ctx.storedKwh !== null ? ` · ${ctx.storedKwh.toFixed(1)} kWh` : ''}</div>
             </div>
-          ` : ''}
-          <div class="gc-fnode green" style="top:24%;right:10px;">
-            <div class="gc-fn-lbl">Battery</div>
-            <div class="gc-fn-val" style="color:#4ade80;">${ctx.soc !== null ? `${Math.round(ctx.soc)}%` : '—'} · ${this._escHtml(_fmtWattsOrKw(ctx.battKw))}</div>
-            <div class="gc-fn-sub">${this._escHtml(ctx.battStateTxt)}${ctx.storedKwh !== null ? ` · ${ctx.storedKwh.toFixed(1)} kWh` : ''}</div>
-          </div>
-          ${hasEv ? `
-            <div class="gc-fnode purple" style="bottom:10px;left:10px;">
-              <div class="gc-fn-lbl">EV Charger</div>
-              <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.evKw))}</div>
-              <div class="gc-fn-sub">${this._escHtml(ctx.evStatusShort)}</div>
+            ${hasHp ? `
+              <div class="gc-fnode orange" style="top:46%;right:8px;">
+                <div class="gc-fn-lbl">Heat Pump</div>
+                <div class="gc-fn-val" style="color:#fb923c;">${this._escHtml(_fmtWattsOrKw(ctx.hpKw))}</div>
+                <div class="gc-fn-sub">${hpRunning ? 'Running' : 'Standby'}</div>
+              </div>
+            ` : ''}
+            ${hasEv ? `
+              <div class="gc-fnode purple" style="bottom:8px;left:8px;">
+                <div class="gc-fn-lbl">EV Charger</div>
+                <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.evKw))}</div>
+                <div class="gc-fn-sub">${this._escHtml(ctx.evStatusShort)}</div>
+              </div>
+            ` : ''}
+            <div class="gc-fnode" style="bottom:8px;left:50%;transform:translateX(-50%);border-color:rgba(226,232,240,0.42);">
+              <div class="gc-fn-lbl">Home Load</div>
+              <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.homeKw))}</div>
+              <div class="gc-fn-sub">Live power</div>
             </div>
-          ` : ''}
-          <div class="gc-fnode" style="bottom:10px;left:50%;transform:translateX(-50%);border-color:rgba(226,232,240,0.42);">
-            <div class="gc-fn-lbl">Home Load</div>
-            <div class="gc-fn-val">${this._escHtml(_fmtWattsOrKw(ctx.homeKw))}</div>
-            <div class="gc-fn-sub">Live power</div>
-          </div>
-          <div class="gc-fnode blue" style="bottom:10px;right:10px;">
-            <div class="gc-fn-lbl">Grid</div>
-            <div class="gc-fn-val" style="color:#38bdf8;">${this._escHtml(ctx.isIslanded ? '0 W' : _fmtWattsOrKw(ctx.gridKw))}</div>
-            <div class="gc-fn-sub">${this._escHtml(gridRateSub)}</div>
+            <div class="gc-fnode ${gridNodeCls}" style="bottom:8px;right:8px;">
+              <div class="gc-fn-lbl">${ogOn ? 'Generator' : 'Grid'}</div>
+              <div class="gc-fn-val" style="color:${gridValCol};">${this._escHtml(ogOn ? _fmtWattsOrKw(Number(ogGen.power_kw || 0)) : (ctx.isIslanded ? '0 W' : _fmtWattsOrKw(ctx.gridKw)))}</div>
+              <div class="gc-fn-sub">${this._escHtml(gridRateSub)}</div>
+            </div>
           </div>
         </div>
       `;
@@ -876,6 +1102,7 @@ export function registerCompactCard(shared) {
       const gridKw = this._readKw('grid_power');
       const pvKw = Math.max(0, this._readKw('pv_power'));
       const homeKw = Math.max(0, this._readKw('home_power'));
+      const hpKw = Math.max(0, this._readKw('heat_pump_power'));
       const capKwh = this._getCapacityKwh();
       const storedKwh = soc !== null && capKwh > 0 ? (soc / 100) * capKwh : null;
 
@@ -964,7 +1191,7 @@ export function registerCompactCard(shared) {
         : '';
 
       const ctx = {
-        soc, battKw, gridKw, pvKw, homeKw, capKwh, storedKwh, impP, expP,
+        soc, battKw, gridKw, pvKw, homeKw, hpKw, capKwh, storedKwh, impP, expP,
         netToday, saved30, battStateTxt, isIslanded, hideExport, evKw, evStatusShort,
       };
 
