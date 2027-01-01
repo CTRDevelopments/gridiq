@@ -181,7 +181,7 @@ from .engines.what_if import (
     get_optimize_progress,
     get_what_if_defaults,
 )
-from .engines.heatpump_profiles import get_profile_summary
+from .engines.heatpump_profiles import get_heatpump_models_by_manufacturer, get_profile_summary
 from .engines.offgrid_generator import async_log_generator_service
 from .engines.thermal_learner import (
     async_bootstrap_thermal_learner_from_history,
@@ -614,6 +614,32 @@ def _resolve_target_coordinators(
     return list(coordinators.values())
 
 
+def _build_secondary_battery_ws_meta(coordinator: GridIQCoordinator) -> dict[str, Any]:
+    """Return live Secondary Battery summary for the Energy card (enabled=False when unconfigured)."""
+    from .engines.secondary_battery import is_secondary_battery_enabled, read_secondary_battery_telemetry
+
+    if not is_secondary_battery_enabled(coordinator.config):
+        return {"enabled": False}
+    live = coordinator.data.get("secondary_battery")
+    tel = read_secondary_battery_telemetry(coordinator)
+    return {
+        "enabled": True,
+        "online": tel.online,
+        "name": tel.name,
+        "backend_id": tel.backend_id,
+        "soc_pct": tel.soc_pct,
+        "battery_power_kw": tel.battery_power_kw,
+        "pv_power_kw": tel.pv_power_kw,
+        "capacity_kwh": tel.capacity_kwh,
+        "max_charge_kw": tel.max_charge_kw,
+        "max_discharge_kw": tel.max_discharge_kw,
+        "priority_mode": tel.priority_mode,
+        "wiring_position": tel.wiring_position,
+        "role_status": (live.get("role_status") if isinstance(live, dict) and live.get("role_status") else ("Ready" if tel.online else "Offline")),
+        "allocated_kw": float(live.get("allocated_kw", 0.0)) if isinstance(live, dict) else 0.0,
+    }
+
+
 def _resolve_ws_coordinator(
     hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
@@ -803,7 +829,9 @@ def _ws_get_config(
                     or cfg.get(CONF_DIVERTER_BOOST_ENTITY)
                 ),
                 "floor_area_m2": cfg.get(CONF_HOME_FLOOR_AREA_M2),
+                "models_by_manufacturer": get_heatpump_models_by_manufacturer(),
             },
+            "secondary_battery": _build_secondary_battery_ws_meta(coordinator),
             "thermal_learner": get_thermal_learner_payload(coordinator),
             "tariff_configured": bool(getattr(coordinator, "tariff_configured", True)),
             "coupled_thermal": coordinator.data.get("coupled_thermal") or None,

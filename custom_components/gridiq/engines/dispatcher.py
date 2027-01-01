@@ -47,6 +47,7 @@ from ..const import (
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_CONTROL_SCOPE,
     CONF_SIGEN_REMOTE_EMS_SWITCH,
+    DEFAULT_MAX_CHARGE_RATE_KW,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
@@ -588,6 +589,42 @@ async def _dispatch_inverter_intent(
     # Never write Minimum SoC until original_min_soc_pct has actually been read and saved
     baseline = coordinator.storage.get_inverter_baseline()
     min_soc_readable = baseline.get("original_min_soc_pct") is not None
+    from .secondary_battery import (
+        async_execute_secondary_intent,
+        compute_dual_battery_split,
+        is_secondary_battery_enabled,
+        read_secondary_battery_telemetry,
+    )
+
+    sec_split_intent: InverterIntent | None = None
+    sec_split_meta: dict[str, Any] = {"enabled": False}
+    if is_secondary_battery_enabled(coordinator.config) and intent.intent != InverterIntentType.SAFE_PARK:
+        sec_tel = read_secondary_battery_telemetry(coordinator)
+        p_tel = read_inverter_telemetry(coordinator)
+        grid_pos_now = int(coordinator.data.get("grid_connection_mode_int", 1) or 1)
+        outage_now = bool((coordinator.data.get("grid_outage") or {}).get("active", False))
+        p_inv_eff = float(coordinator.controls.get("inverter_efficiency", 0.96) or 0.96)
+        p_dc_eff = float(coordinator.controls.get("round_trip_efficiency", 0.92) or 0.92)
+        p_rte_pct = (p_inv_eff * p_inv_eff * p_dc_eff) * 100.0
+        p_chg_max = float(coordinator.controls.get("max_charge_rate", DEFAULT_MAX_CHARGE_RATE_KW) or DEFAULT_MAX_CHARGE_RATE_KW)
+        p_dis_max = float(coordinator.controls.get("inverter_offgrid_limit_kw", 7.0) or 7.0) * (3.0 if getattr(coordinator, "is_three_phase", False) else 1.0)
+        p_floor = float(coordinator.controls.get("min_target_soc", 15.0) or 15.0)
+        net_home_kw = max(0.0, float(p_tel.home_power_kw) - max(0.0, float(p_tel.pv_power_kw)))
+        intent, sec_split_intent, sec_split_meta = compute_dual_battery_split(
+            primary_intent=intent,
+            primary_soc_pct=p_tel.battery_soc_pct,
+            primary_eff_pct=p_rte_pct,
+            primary_max_charge_kw=p_chg_max,
+            primary_max_discharge_kw=p_dis_max,
+            primary_floor_pct=p_floor,
+            net_home_demand_kw=net_home_kw,
+            secondary=sec_tel,
+            is_islanded=(grid_pos_now == 2),
+            grid_outage_active=outage_now,
+        )
+        if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw is not None:
+            signed_export_kw = float(intent.target_power_kw)
+
     eff_intent = intent
     eff_min_soc_pct = min_soc_pct
     if intent.intent != InverterIntentType.SAFE_PARK and not min_soc_readable:
@@ -638,6 +675,9 @@ async def _dispatch_inverter_intent(
         and (snapped_soc_pct % 5 == 0)
     ):
         coordinator.controls["battery_min_soc"] = f"{snapped_soc_pct}%"
+
+    if sec_split_meta.get("enabled"):
+        await async_execute_secondary_intent(coordinator, sec_split_intent, sec_split_meta)
 
     return outcome
 
@@ -715,7 +755,22 @@ async def async_restore_inverter_baseline(
         baseline["restore_pending"] = False
         if clear_baseline:
             storage.clear_inverter_baseline()
+        from .secondary_battery import async_restore_secondary_baseline
+
+        await async_restore_secondary_baseline(
+            coordinator,
+            reason=reason,
+            clear_baseline=clear_baseline,
+        )
         return None
+
+    from .secondary_battery import async_restore_secondary_baseline
+
+    await async_restore_secondary_baseline(
+        coordinator,
+        reason=reason,
+        clear_baseline=clear_baseline,
+    )
 
     adapter = get_active_inverter_adapter(coordinator)
 

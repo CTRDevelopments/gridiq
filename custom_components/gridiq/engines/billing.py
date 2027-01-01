@@ -662,8 +662,11 @@ def update_billing_in_memory(
     # Avoids mixing discrete grid energy meters with live DC battery watts so neither inverter
     # AC<->DC conversion heat losses nor export-meter step jitter inflate ledger load_kwh.
     inv_tel = read_inverter_telemetry(coordinator)
-    curr_pv_kw = max(0.0, inv_tel.pv_power_kw)
-    curr_batt_kw = inv_tel.battery_power_kw  # signed DC side (+ charging / - discharging)
+    from .secondary_battery import read_secondary_battery_telemetry
+
+    sec_tel = read_secondary_battery_telemetry(coordinator)
+    curr_pv_kw = max(0.0, inv_tel.pv_power_kw) + (sec_tel.pv_power_kw if sec_tel.enabled else 0.0)
+    curr_batt_kw = inv_tel.battery_power_kw + (sec_tel.battery_power_kw if (sec_tel.enabled and sec_tel.online) else 0.0)
     curr_home_kw = max(0.0, inv_tel.home_power_kw)
     coordinator.data["total_home_power_kw"] = round(inv_tel.home_power_kw, 3)
     coordinator.data["total_grid_power_kw"] = round(inv_tel.grid_power_kw, 3)

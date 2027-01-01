@@ -259,6 +259,10 @@ GridIQ separates **how it connects to your heat pump** from **which COP physics 
 | **Mitsubishi Ecodan 11.2 kW** | `PUZ-WM112VAA` | R32 | `A7/W35 4.70` · `A-7/W35 3.00` · `SCOP W35 4.78` / `W55 3.34` | Mitsubishi Electric UK Ecodan R32 Monobloc Datasheet (BS EN 14511) |
 | **Daikin Altherma 3 8 kW** | `ERGA08EAV3A` | R32 | `A7/W35 4.60` · `SCOP W35 4.61` · `EER A35/W7 3.14` | Daikin Europe Altherma 3 R Technical Data (EN 14511) |
 | **Samsung EHS Mono HT 8 kW** | `AE080BXYDEG/EU` | R32 | `A7/W35 5.00` · `A7/W55 3.20` (flash-injection scroll) | Samsung Climate Solutions EHS Mono HT Quiet Technical Data Book (EN 14511) |
+| **Samsung EHS Mono HT 12 kW** | `AE120BXYDEG/EU` | R32 | `A7/W35 5.11` · `A7/W55 3.40` · `SCOP W35 4.75` (flash-injection) | Samsung Climate Solutions EHS Mono HT Quiet Technical Data Book (EN 14511 / MCS) |
+| **Samsung EHS Mono HT 14 kW** | `AE140BXYDEG/EU` | R32 | `A7/W35 5.05` · `A7/W55 3.35` · `SCOP W35 4.68` · `EER A35/W18 4.46` | Samsung Climate Solutions EHS Mono HT Quiet Technical Data Book (EN 14511 / MCS) |
+| **Samsung EHS Mono R290 5 / 8 / 12 / 16 kW** | `AE050CXYBEK/EU` · `AE080CXYBEK/EU` · `AE120CXYBEK/EU` · `AE160CXYBEK/EU` | R290 | `A7/W35 5.05 / 4.91 / 4.80 / 4.50` · `A7/W55 3.10 / 3.00 / 3.00 / 2.85` (75 °C max flow) | Samsung Climate Solutions EHS Mono R290 Technical Data Book (EN 14511) |
+| **Samsung EHS Mono R32 Gen 6 5 / 8 / 12 / 16 kW** | `AE050RXYDEG/EU` · `AE080RXYDEG/EU` · `AE120RXYDEG/EU` · `AE160RXYDEG/EU` | R32 | `A7/W35 4.85 / 4.52 / 4.53 / 4.42` · `A7/W55 2.83 / 2.81 / 3.03 / 2.90` | Samsung Climate Solutions EHS Mono Gen 6 Technical Data Book (EN 14511) |
 | **Grant Aerona³ 10 kW** | `HPID10R32` | R32 | `A7/W35 5.28` (`11.1/2.10 kW`) · `A7/W55 3.12` (`10.5/3.37 kW`) | Grant UK Aerona³ R32 Technical Datasheet (BS EN 14511) |
 | **Generic / Custom ASHP** | `Custom` | R32/R290 | `A7/W35 4.80` · `A-7/W35 2.60` (manual kW capacity slider enabled) | Modeled Mid-Range R32/R290 ASHP Baseline |
 

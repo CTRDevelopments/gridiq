@@ -2659,6 +2659,26 @@ async def async_run_simulation(
     live_soc_raw = coordinator.get_float_or_none(CONF_BATTERY_SOC)
     soc_cold_start_fallback = live_soc_raw is None
     live_start_pct = float(live_soc_raw) if live_soc_raw is not None else 50.0
+    from .secondary_battery import get_composite_battery_params
+
+    comp_batt = get_composite_battery_params(
+        coordinator,
+        primary_cap_kwh=battery_cap_kwh,
+        primary_soc_pct=live_start_pct if not soc_cold_start_fallback else None,
+        primary_max_charge_kw=max_charge_kw,
+        primary_max_export_kw=max_export_kw,
+        primary_inv_ac_kw=inverter_ac_cap_kw,
+        primary_floor_pct=floor_pct,
+    )
+    if comp_batt["enabled"] and comp_batt["online"]:
+        battery_cap_kwh = float(comp_batt["total_cap_kwh"])
+        if comp_batt["composite_soc_pct"] is not None:
+            live_start_pct = float(comp_batt["composite_soc_pct"])
+        max_charge_kw = float(comp_batt["total_max_charge_kw"])
+        inverter_ac_cap_kw = comp_batt["total_inv_ac_kw"]
+        floor_pct = float(comp_batt["composite_floor_pct"])
+        floor_kwh = (floor_pct / 100.0) * battery_cap_kwh
+        max_grid_charge_kwh = (max_grid_soc / 100.0) * battery_cap_kwh
     live_start_kwh = (live_start_pct / 100.0) * battery_cap_kwh
 
     clock_slot = min(num_slots - 1, max(0, int((now.hour * 60 + now.minute) // active_slot_min)))

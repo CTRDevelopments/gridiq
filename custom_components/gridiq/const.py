@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.8.0-beta.108"
+VERSION = "0.8.0-beta.109"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -464,6 +464,7 @@ CONF_HEATPUMP_BACKEND = "heatpump_backend"
 CONF_HP_CONTROL_MODE = "hp_control_mode"
 HP_CONTROL_MODE_SHADOW = "shadow"
 HP_CONTROL_MODE_ACTIVE = "active"
+CONF_HEATPUMP_MANUFACTURER = "heatpump_manufacturer"
 CONF_HEATPUMP_MODEL = "heatpump_model"
 CONF_WEATHER_ENTITY = "weather_entity"
 CONF_INDOOR_TEMP = "indoor_temp"
@@ -764,3 +765,44 @@ GRID_MODE_ON_GRID = 3
 # Victron EVCS Modbus Holding Registers
 REG_EVCS_AC_POSITION = 5026
 REG_EVCS_CONTROL_VIA_DISPLAY = 5050
+
+# Universal 1+1 Secondary Battery / Supplemental Inverter (v0.8.0-beta.109)
+CONF_ENABLE_SECONDARY_BATTERY = "enable_secondary_battery"
+CONF_SEC_BATTERY_NAME = "sec_battery_name"
+CONF_SEC_INVERTER_BACKEND = "sec_inverter_backend"
+CONF_SEC_BATTERY_SOC = "sec_battery_soc"
+CONF_SEC_BATTERY_POWER = "sec_battery_power"
+CONF_SEC_PV_POWER = "sec_pv_power"
+CONF_SEC_INVERT_BATTERY_POWER = "sec_invert_battery_power"
+CONF_SEC_WORK_MODE_ENTITY = "sec_work_mode_entity"
+CONF_SEC_MIN_SOC_ENTITY = "sec_min_soc_entity"
+CONF_SEC_CHARGE_LIMIT_ENTITY = "sec_charge_power_limit_entity"
+CONF_SEC_DISCHARGE_LIMIT_ENTITY = "sec_discharge_power_limit_entity"
+CONF_SEC_FORCE_CHARGE_SWITCH = "sec_force_charge_switch_entity"
+CONF_SEC_FORCE_DISCHARGE_SWITCH = "sec_force_discharge_switch_entity"
+CONF_SEC_BATTERY_CAPACITY_KWH = "sec_battery_capacity_kwh"
+CONF_SEC_MAX_CHARGE_KW = "sec_max_charge_kw"
+CONF_SEC_MAX_DISCHARGE_KW = "sec_max_discharge_kw"
+CONF_SEC_MIN_SOC_PCT = "sec_min_soc_pct"
+CONF_SEC_MAX_SOC_PCT = "sec_max_soc_pct"
+CONF_SEC_EFFICIENCY_PCT = "sec_efficiency_pct"
+CONF_SEC_PRIORITY_MODE = "sec_priority_mode"
+CONF_SEC_WAKE_THRESHOLD_KW = "sec_wake_threshold_kw"
+CONF_SEC_WIRING_POSITION = "sec_wiring_position"
+
+SEC_PRIORITY_PRIMARY_FIRST = "primary_first"
+SEC_PRIORITY_HIGHEST_EFF = "highest_efficiency"
+SEC_PRIORITY_BALANCED_SOC = "balanced_soc"
+SEC_WIRING_AC_IN = "ac_in"
+SEC_WIRING_AC_OUT = "ac_out"
+
+DEFAULT_SEC_BATTERY_NAME = "Secondary Battery"
+DEFAULT_SEC_BATTERY_CAPACITY_KWH = 5.1
+DEFAULT_SEC_MAX_CHARGE_KW = 2.5
+DEFAULT_SEC_MAX_DISCHARGE_KW = 2.5
+DEFAULT_SEC_MIN_SOC_PCT = 10.0
+DEFAULT_SEC_MAX_SOC_PCT = 100.0
+DEFAULT_SEC_EFFICIENCY_PCT = 90.0
+DEFAULT_SEC_PRIORITY_MODE = SEC_PRIORITY_PRIMARY_FIRST
+DEFAULT_SEC_WAKE_THRESHOLD_KW = 1.5
+DEFAULT_SEC_WIRING_POSITION = SEC_WIRING_AC_IN

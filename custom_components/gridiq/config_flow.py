@@ -327,6 +327,44 @@ from .const import (
     HP_CONTROL_MODE_ACTIVE,
     HP_CONTROL_MODE_SHADOW,
     CONF_HEATPUMP_MODEL,
+    SEC_WIRING_AC_OUT,
+    SEC_WIRING_AC_IN,
+    SEC_PRIORITY_PRIMARY_FIRST,
+    SEC_PRIORITY_HIGHEST_EFF,
+    SEC_PRIORITY_BALANCED_SOC,
+    DEFAULT_SEC_WIRING_POSITION,
+    DEFAULT_SEC_WAKE_THRESHOLD_KW,
+    DEFAULT_SEC_PRIORITY_MODE,
+    DEFAULT_SEC_MIN_SOC_PCT,
+    DEFAULT_SEC_MAX_SOC_PCT,
+    DEFAULT_SEC_MAX_DISCHARGE_KW,
+    DEFAULT_SEC_MAX_CHARGE_KW,
+    DEFAULT_SEC_EFFICIENCY_PCT,
+    DEFAULT_SEC_BATTERY_NAME,
+    DEFAULT_SEC_BATTERY_CAPACITY_KWH,
+    CONF_SEC_WIRING_POSITION,
+    CONF_SEC_WAKE_THRESHOLD_KW,
+    CONF_SEC_PRIORITY_MODE,
+    CONF_SEC_EFFICIENCY_PCT,
+    CONF_SEC_MAX_SOC_PCT,
+    CONF_SEC_MIN_SOC_PCT,
+    CONF_SEC_MAX_DISCHARGE_KW,
+    CONF_SEC_MAX_CHARGE_KW,
+    CONF_SEC_BATTERY_CAPACITY_KWH,
+    CONF_SEC_FORCE_DISCHARGE_SWITCH,
+    CONF_SEC_FORCE_CHARGE_SWITCH,
+    CONF_SEC_DISCHARGE_LIMIT_ENTITY,
+    CONF_SEC_CHARGE_LIMIT_ENTITY,
+    CONF_SEC_MIN_SOC_ENTITY,
+    CONF_SEC_WORK_MODE_ENTITY,
+    CONF_SEC_INVERT_BATTERY_POWER,
+    CONF_SEC_PV_POWER,
+    CONF_SEC_BATTERY_POWER,
+    CONF_SEC_BATTERY_SOC,
+    CONF_SEC_INVERTER_BACKEND,
+    CONF_SEC_BATTERY_NAME,
+    CONF_ENABLE_SECONDARY_BATTERY,
+    CONF_HEATPUMP_MANUFACTURER,
     CONF_HOME_POWER,
     CONF_HP_CLIMATE_ENTITY,
     CONF_HP_COOLING_ENABLED,
@@ -526,7 +564,7 @@ from .const import (
     WEEKDAY_KEYS,
 )
 from .engines.ev_profiles import EV_PROFILE_CUSTOM, get_ev_profile, get_ev_profile_select_options, guess_ev_profile_id_from_name
-from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS
+from .engines.heatpump_profiles import HEATPUMP_MODEL_OPTIONS, get_heatpump_manufacturers, get_manufacturer_for_model, get_models_for_manufacturer
 from .engines.helpers import (
     format_offpeak_window,
     format_offpeak_windows_summary,
@@ -2296,6 +2334,141 @@ def _offpeak_remove_schema(windows: list[dict[str, Any]]) -> vol.Schema:
     )
 
 
+def _secondary_battery_schema(defaults: dict[str, Any]) -> vol.Schema:
+    """Optional 1+1 Secondary Battery / Supplemental AC-Coupled Inverter schema."""
+    enabled = bool(defaults.get(CONF_ENABLE_SECONDARY_BATTERY, False))
+    sec_backend = str(defaults.get(CONF_SEC_INVERTER_BACKEND) or INVERTER_BACKEND_GENERIC)
+    schema: dict[Any, Any] = {
+        vol.Required(CONF_ENABLE_SECONDARY_BATTERY, default=enabled): selector.BooleanSelector(),
+    }
+    if enabled:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_SEC_BATTERY_NAME,
+                    default=str(defaults.get(CONF_SEC_BATTERY_NAME) or DEFAULT_SEC_BATTERY_NAME),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_SEC_INVERTER_BACKEND,
+                    default=sec_backend,
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=get_inverter_select_options(),
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_SEC_BATTERY_SOC,
+                    description=_opt_suggested(defaults, CONF_SEC_BATTERY_SOC),
+                ): _entity_sel("sensor"),
+                vol.Optional(
+                    CONF_SEC_BATTERY_POWER,
+                    description=_opt_suggested(defaults, CONF_SEC_BATTERY_POWER),
+                ): _entity_sel("sensor"),
+                vol.Optional(
+                    CONF_SEC_INVERT_BATTERY_POWER,
+                    default=bool(defaults.get(CONF_SEC_INVERT_BATTERY_POWER, False)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_SEC_PV_POWER,
+                    description=_opt_suggested(defaults, CONF_SEC_PV_POWER),
+                ): _entity_sel("sensor"),
+                vol.Optional(
+                    CONF_SEC_WORK_MODE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_WORK_MODE_ENTITY),
+                ): _entity_sel(["select", "input_select"]),
+                vol.Optional(
+                    CONF_SEC_MIN_SOC_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_MIN_SOC_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_SEC_CHARGE_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_CHARGE_LIMIT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_SEC_DISCHARGE_LIMIT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_SEC_DISCHARGE_LIMIT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_SEC_FORCE_CHARGE_SWITCH,
+                    description=_opt_suggested(defaults, CONF_SEC_FORCE_CHARGE_SWITCH),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_SEC_FORCE_DISCHARGE_SWITCH,
+                    description=_opt_suggested(defaults, CONF_SEC_FORCE_DISCHARGE_SWITCH),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Required(
+                    CONF_SEC_BATTERY_CAPACITY_KWH,
+                    default=float(defaults.get(CONF_SEC_BATTERY_CAPACITY_KWH, DEFAULT_SEC_BATTERY_CAPACITY_KWH) or DEFAULT_SEC_BATTERY_CAPACITY_KWH),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0.5, max=100.0, step=0.1, unit_of_measurement="kWh", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_MAX_CHARGE_KW,
+                    default=float(defaults.get(CONF_SEC_MAX_CHARGE_KW, DEFAULT_SEC_MAX_CHARGE_KW) or DEFAULT_SEC_MAX_CHARGE_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0.2, max=30.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_MAX_DISCHARGE_KW,
+                    default=float(defaults.get(CONF_SEC_MAX_DISCHARGE_KW, DEFAULT_SEC_MAX_DISCHARGE_KW) or DEFAULT_SEC_MAX_DISCHARGE_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0.2, max=30.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_MIN_SOC_PCT,
+                    default=float(defaults.get(CONF_SEC_MIN_SOC_PCT, DEFAULT_SEC_MIN_SOC_PCT) or DEFAULT_SEC_MIN_SOC_PCT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=1.0, max=80.0, step=1.0, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_MAX_SOC_PCT,
+                    default=float(defaults.get(CONF_SEC_MAX_SOC_PCT, DEFAULT_SEC_MAX_SOC_PCT) or DEFAULT_SEC_MAX_SOC_PCT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=50.0, max=100.0, step=1.0, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_EFFICIENCY_PCT,
+                    default=float(defaults.get(CONF_SEC_EFFICIENCY_PCT, DEFAULT_SEC_EFFICIENCY_PCT) or DEFAULT_SEC_EFFICIENCY_PCT),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=60.0, max=99.0, step=0.5, unit_of_measurement="%", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_PRIORITY_MODE,
+                    default=str(defaults.get(CONF_SEC_PRIORITY_MODE) or DEFAULT_SEC_PRIORITY_MODE),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": SEC_PRIORITY_PRIMARY_FIRST, "label": "Primary First (Keep Secondary Asleep at Low Loads — Recommended)"},
+                            {"value": SEC_PRIORITY_HIGHEST_EFF, "label": "Highest Efficiency First (Prioritize Higher RTE Inverter)"},
+                            {"value": SEC_PRIORITY_BALANCED_SOC, "label": "Balanced Share (Cycle Both Batteries Together)"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_SEC_WAKE_THRESHOLD_KW,
+                    default=float(defaults.get(CONF_SEC_WAKE_THRESHOLD_KW, DEFAULT_SEC_WAKE_THRESHOLD_KW) or DEFAULT_SEC_WAKE_THRESHOLD_KW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0.0, max=15.0, step=0.2, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+                ),
+                vol.Required(
+                    CONF_SEC_WIRING_POSITION,
+                    default=str(defaults.get(CONF_SEC_WIRING_POSITION) or DEFAULT_SEC_WIRING_POSITION),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            {"value": SEC_WIRING_AC_IN, "label": "Grid Side / Parallel (AC-In)"},
+                            {"value": SEC_WIRING_AC_OUT, "label": "Backup / Essential Load Side (AC-Out — Parks at 0 W When Islanded)"},
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+            }
+        )
+    return vol.Schema(schema)
+
+
 def _thermal_schema(
     defaults: dict[str, Any], *, is_options: bool = False
 ) -> vol.Schema:
@@ -2353,11 +2526,43 @@ def _thermal_schema(
                 )
             ),
             vol.Required(
-                CONF_HEATPUMP_MODEL,
-                default=defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL),
+                CONF_HEATPUMP_MANUFACTURER,
+                default=str(
+                    defaults.get(CONF_HEATPUMP_MANUFACTURER)
+                    or get_manufacturer_for_model(defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+                ),
             ): selector.SelectSelector(
                 selector.SelectSelectorConfig(
-                    options=HEATPUMP_MODEL_OPTIONS,
+                    options=get_heatpump_manufacturers(),
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_HEATPUMP_MODEL,
+                default=(
+                    defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL)
+                    if defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL)
+                    in get_models_for_manufacturer(
+                        str(
+                            defaults.get(CONF_HEATPUMP_MANUFACTURER)
+                            or get_manufacturer_for_model(defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+                        )
+                    )
+                    else get_models_for_manufacturer(
+                        str(
+                            defaults.get(CONF_HEATPUMP_MANUFACTURER)
+                            or get_manufacturer_for_model(defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+                        )
+                    )[0]
+                ),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=get_models_for_manufacturer(
+                        str(
+                            defaults.get(CONF_HEATPUMP_MANUFACTURER)
+                            or get_manufacturer_for_model(defaults.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+                        )
+                    ),
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             ),
@@ -4050,12 +4255,28 @@ class GridIQConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 user_input.get("rediscover_heatpump", False)
                 or user_input.get(CONF_VAILLANT_EBUSD_AUTODETECT, False)
             )
+            prev_mfr = str(
+                self._data.get(CONF_HEATPUMP_MANUFACTURER)
+                or get_manufacturer_for_model(self._data.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+            )
+            new_mfr = str(user_input.get(CONF_HEATPUMP_MANUFACTURER) or prev_mfr)
             cleaned_input = {
                 k: v
                 for k, v in user_input.items()
                 if k not in ("rediscover_heatpump", CONF_VAILLANT_EBUSD_AUTODETECT)
             }
             self._data.update(cleaned_input)
+            if new_mfr != prev_mfr:
+                mfr_models = get_models_for_manufacturer(new_mfr)
+                if self._data.get(CONF_HEATPUMP_MODEL) not in mfr_models:
+                    self._data[CONF_HEATPUMP_MODEL] = mfr_models[0]
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(self._data, is_options=False),
+                    description_placeholders={
+                        "thermal_hint": f"Filtered Heat Pump Model list to {new_mfr} ({len(mfr_models)} model(s)). Pick your model and click Submit."
+                    },
+                )
 
             if rediscover_hp:
                 found = get_heatpump_adapter(new_backend).discover(self.hass)
@@ -4314,7 +4535,10 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             self._current_config().get(CONF_ACTIVE_TARIFF_PAIRING)
             or DEFAULT_ACTIVE_TARIFF_PAIRING
         )
-        menu_options = ["inverter", "tariffs"]
+        menu_options = ["inverter"]
+        if bool(self._current_config().get(CONF_ENABLE_INVERTER_BATTERY, True)):
+            menu_options.append("secondary_battery")
+        menu_options.append("tariffs")
         if get_pairing(active_pid).is_custom:
             menu_options.append("offpeak_periods")
         if bool(self._current_config().get(CONF_ENABLE_SOLAR_PV, True)):
@@ -4831,7 +5055,20 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
             visible_optional.extend(_MONITOR_READONLY_TELEMETRY_KEYS)
             visible_optional.extend((CONF_DIVERTER_BOOST_ENTITY, CONF_DIVERTER_STATUS_ENTITY))
 
+            prev_mfr = str(
+                current.get(CONF_HEATPUMP_MANUFACTURER)
+                or get_manufacturer_for_model(current.get(CONF_HEATPUMP_MODEL, DEFAULT_HEATPUMP_MODEL))
+            )
+            new_mfr = str(user_input.get(CONF_HEATPUMP_MANUFACTURER) or prev_mfr)
             self._store_step(user_input, tuple(visible_optional))
+            if new_mfr != prev_mfr:
+                mfr_models = get_models_for_manufacturer(new_mfr)
+                if self._current_config().get(CONF_HEATPUMP_MODEL) not in mfr_models:
+                    self._updated[CONF_HEATPUMP_MODEL] = mfr_models[0]
+                return self.async_show_form(
+                    step_id="thermal",
+                    data_schema=_thermal_schema(self._current_config(), is_options=True),
+                )
 
             if rediscover_hp:
                 found = get_heatpump_adapter(new_backend).discover(self.hass)
@@ -5408,6 +5645,38 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                 }
             )
         return self.async_show_form(step_id="health_alerts", data_schema=vol.Schema(schema_dict))
+
+    async def async_step_secondary_battery(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Optional 1+1 Secondary Battery / Supplemental Inverter configuration."""
+        current = self._current_config()
+        if user_input is not None:
+            was_enabled = bool(current.get(CONF_ENABLE_SECONDARY_BATTERY, False))
+            now_enabled = bool(user_input.get(CONF_ENABLE_SECONDARY_BATTERY, False))
+            opt_keys = (
+                CONF_SEC_BATTERY_SOC,
+                CONF_SEC_BATTERY_POWER,
+                CONF_SEC_PV_POWER,
+                CONF_SEC_WORK_MODE_ENTITY,
+                CONF_SEC_MIN_SOC_ENTITY,
+                CONF_SEC_CHARGE_LIMIT_ENTITY,
+                CONF_SEC_DISCHARGE_LIMIT_ENTITY,
+                CONF_SEC_FORCE_CHARGE_SWITCH,
+                CONF_SEC_FORCE_DISCHARGE_SWITCH,
+            ) if was_enabled else ()
+            self._store_step(user_input, opt_keys)
+            if now_enabled and not was_enabled:
+                return self.async_show_form(
+                    step_id="secondary_battery",
+                    data_schema=_secondary_battery_schema(self._current_config()),
+                )
+            return await self.async_step_section_saved()
+
+        return self.async_show_form(
+            step_id="secondary_battery",
+            data_schema=_secondary_battery_schema(current),
+        )
 
     async def async_step_ai_assist(
         self, user_input: dict[str, Any] | None = None

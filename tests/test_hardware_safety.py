@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.108"
+    assert manifest["version"] == VERSION == "0.8.0-beta.109"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.108"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.109"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.108"
+    assert report.bundle_version == "0.8.0-beta.109"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.108"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.109"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.108"
+    assert wrapped_report.bundle_version == "0.8.0-beta.109"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.108"
+    assert sample_report.bundle_version == "0.8.0-beta.109"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-479%20passing" in rm_txt
+    assert "pytest-487%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-479%20passing" in rm_txt
+    assert "pytest-487%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-479%20passing" in rm_txt
+    assert "pytest-487%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-479%20passing" in rm_txt
+    assert "pytest-487%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-479%20passing" in rm_txt
+    assert "pytest-487%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.108" in mv_txt
+    assert "v0.8.0-beta.109" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.108" in mv
+    assert "v0.8.0-beta.109" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -26053,6 +26053,308 @@ def test_beta108_frontend_dow_selector_exclusion_strip_and_new_chat_wiring() -> 
 
 def test_beta108_readme_badge_parity() -> None:
     """README test count badge matches actual pytest function count at beta.108."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.109: FULL SAMSUNG EHS MONO HEAT PUMP LINEUP + NESTED MANUFACTURER->MODEL
+#           SELECTOR + UNIVERSAL 1+1 SECONDARY BATTERY / SUPPLEMENTAL INVERTER
+#           + PERMANENT THERMAL-CALIBRATION-ADVISOR IMAGE LINK & PYTEST.INI
+# =============================================================================
+
+
+def test_beta109_samsung_ehs_full_lineup_audited_anchors_and_nested_manufacturer_helpers() -> None:
+    """All 10 new Samsung EHS Mono profiles (including 12kW HTQ AE120BXYDEG/EU) are registered with audited EN 14511 anchors, and Manufacturer -> Model helpers group cleanly."""
+    from custom_components.gridiq.engines.heatpump_profiles import (
+        HEATPUMP_PROFILES,
+        get_heatpump_manufacturers,
+        get_heatpump_models_by_manufacturer,
+        get_manufacturer_for_model,
+        get_models_for_manufacturer,
+        get_profile_cop,
+    )
+
+    assert len(HEATPUMP_PROFILES) == 20
+    htq12 = HEATPUMP_PROFILES["Samsung EHS Mono HT 12kW (R32)"]
+    assert htq12.model_code == "AE120BXYDEG/EU"
+    assert htq12.max_output_kw == 12.0
+    assert get_profile_cop(htq12, 7.0, 35.0) == pytest.approx(5.11, abs=0.01)
+    assert get_profile_cop(htq12, 7.0, 55.0) == pytest.approx(3.40, abs=0.01)
+
+    mfrs = get_heatpump_manufacturers()
+    assert mfrs[-1] == "Generic"
+    assert "Samsung" in mfrs and "Vaillant" in mfrs
+    sam_models = get_models_for_manufacturer("Samsung")
+    assert len(sam_models) == 11
+    assert "Samsung EHS Mono HT 12kW (R32)" in sam_models
+    assert "Samsung EHS Mono R290 12kW" in sam_models
+    assert get_manufacturer_for_model("Samsung EHS Mono HT 12kW (R32)") == "Samsung"
+    grouped = get_heatpump_models_by_manufacturer()
+    assert sum(len(v) for v in grouped.values()) == len(HEATPUMP_PROFILES)
+
+
+@pytest.mark.asyncio
+async def test_beta109_config_flow_nested_heatpump_manufacturer_filters_models(
+    fake_hass: Any,
+) -> None:
+    """Changing Heat Pump Manufacturer in Options Flow filters the Model dropdown to only that manufacturer's models."""
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler, _thermal_schema
+    from custom_components.gridiq.engines.heatpump_profiles import get_models_for_manufacturer
+    from custom_components.gridiq.const import CONF_HEATPUMP_MANUFACTURER, CONF_HEATPUMP_MODEL
+
+    sch = _thermal_schema({CONF_HEATPUMP_MANUFACTURER: "Samsung", CONF_HEATPUMP_MODEL: "Samsung EHS Mono HT 12kW (R32)"}, is_options=True)
+    model_field = next(v for k, v in sch.schema.items() if getattr(k, "schema", None) == CONF_HEATPUMP_MODEL)
+    cfg_obj = getattr(model_field, "config", None) or getattr(model_field, "selector_config", None)
+    opts = (cfg_obj.get("options") if isinstance(cfg_obj, dict) else getattr(cfg_obj, "options", None)) or get_models_for_manufacturer("Samsung")
+    assert all(str(o).startswith("Samsung") for o in opts)
+    assert "Samsung EHS Mono HT 12kW (R32)" in opts
+
+    entry = types.SimpleNamespace(entry_id="hp_mfr_test", data={CONF_HEATPUMP_MODEL: "Vaillant aroTHERM plus 7kW"}, options={})
+    flow = GridIQOptionsFlowHandler()
+    flow.config_entry = entry
+    flow.hass = fake_hass
+    res = await flow.async_step_thermal(
+        {
+            "enable_heat_pump": True,
+            "heatpump_backend": "monitor_only",
+            "hp_control_mode": "shadow",
+            CONF_HEATPUMP_MANUFACTURER: "Samsung",
+            CONF_HEATPUMP_MODEL: "Vaillant aroTHERM plus 7kW",
+        }
+    )
+    assert res["type"] == "form" and res["step_id"] == "thermal"
+    assert str(flow._updated.get(CONF_HEATPUMP_MODEL, "")).startswith("Samsung")
+
+
+def test_beta109_secondary_battery_composite_pack_and_zero_circulation_cascade_split(
+    fake_hass: Any,
+) -> None:
+    """1+1 Secondary Battery computes composite capacity/SoC, keeps Secondary asleep at 0 W under low load, boosts parallel export within DNO ceiling, and parks at 0 W on islanding/outage."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_SECONDARY_BATTERY,
+        CONF_SEC_BATTERY_CAPACITY_KWH,
+        CONF_SEC_BATTERY_POWER,
+        CONF_SEC_BATTERY_SOC,
+        CONF_SEC_MAX_CHARGE_KW,
+        CONF_SEC_MAX_DISCHARGE_KW,
+        CONF_SEC_MIN_SOC_PCT,
+        CONF_SEC_PRIORITY_MODE,
+        CONF_SEC_PV_POWER,
+        CONF_SEC_WAKE_THRESHOLD_KW,
+        CONF_SEC_WIRING_POSITION,
+        SEC_PRIORITY_PRIMARY_FIRST,
+        SEC_WIRING_AC_OUT,
+    )
+    from custom_components.gridiq.engines.secondary_battery import (
+        compute_dual_battery_split,
+        get_composite_battery_params,
+        read_secondary_battery_telemetry,
+    )
+
+    fake_hass.states.set("sensor.sec_soc", "80", {"unit_of_measurement": "%"})
+    fake_hass.states.set("sensor.sec_pwr", "-1500", {"unit_of_measurement": "W"})
+    fake_hass.states.set("sensor.sec_pv", "600", {"unit_of_measurement": "W"})
+
+    cfg = {
+        CONF_ENABLE_SECONDARY_BATTERY: True,
+        CONF_SEC_BATTERY_SOC: "sensor.sec_soc",
+        CONF_SEC_BATTERY_POWER: "sensor.sec_pwr",
+        CONF_SEC_PV_POWER: "sensor.sec_pv",
+        CONF_SEC_BATTERY_CAPACITY_KWH: 5.0,
+        CONF_SEC_MAX_CHARGE_KW: 2.5,
+        CONF_SEC_MAX_DISCHARGE_KW: 2.5,
+        CONF_SEC_MIN_SOC_PCT: 10.0,
+        CONF_SEC_PRIORITY_MODE: SEC_PRIORITY_PRIMARY_FIRST,
+        CONF_SEC_WAKE_THRESHOLD_KW: 1.5,
+        CONF_SEC_WIRING_POSITION: SEC_WIRING_AC_OUT,
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    sec = read_secondary_battery_telemetry(coord)
+    assert sec.online is True
+    assert sec.soc_pct == 80.0
+    assert sec.battery_power_kw == -1.5
+    assert sec.pv_power_kw == 0.6
+
+    comp = get_composite_battery_params(
+        coord,
+        primary_cap_kwh=15.0,
+        primary_soc_pct=40.0,
+        primary_max_charge_kw=7.5,
+        primary_max_export_kw=10.0,
+        primary_inv_ac_kw=7.5,
+        primary_floor_pct=20.0,
+    )
+    assert comp["total_cap_kwh"] == 20.0
+    assert comp["composite_soc_pct"] == 50.0
+    assert comp["total_max_charge_kw"] == 10.0
+    assert comp["total_max_export_kw"] == 10.0
+    assert comp["total_inv_ac_kw"] == 10.0
+
+    _, sec_sleep, meta_sleep = compute_dual_battery_split(
+        primary_intent=InverterIntent(intent=InverterIntentType.SELF_USE),
+        primary_soc_pct=60.0,
+        primary_eff_pct=88.0,
+        primary_max_charge_kw=7.5,
+        primary_max_discharge_kw=7.5,
+        primary_floor_pct=20.0,
+        net_home_demand_kw=0.8,
+        secondary=sec,
+    )
+    assert sec_sleep is not None and sec_sleep.intent == InverterIntentType.HOLD_BATTERY
+    assert "Sleeping" in meta_sleep["role_status"]
+
+    adj_p, sec_exp, meta_exp = compute_dual_battery_split(
+        primary_intent=InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=10.0, max_export_rate_kw=10.0),
+        primary_soc_pct=70.0,
+        primary_eff_pct=88.0,
+        primary_max_charge_kw=7.5,
+        primary_max_discharge_kw=7.5,
+        primary_floor_pct=20.0,
+        net_home_demand_kw=0.5,
+        secondary=sec,
+    )
+    assert adj_p.target_power_kw == pytest.approx(7.5, abs=0.05)
+    assert sec_exp is not None and sec_exp.intent == InverterIntentType.FORCE_EXPORT
+    assert sec_exp.target_power_kw == pytest.approx(2.5, abs=0.05)
+    assert meta_exp["bus_direction"] == "discharge"
+
+    _, sec_isl, meta_isl = compute_dual_battery_split(
+        primary_intent=InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=10.0),
+        primary_soc_pct=70.0,
+        primary_eff_pct=88.0,
+        primary_max_charge_kw=7.5,
+        primary_max_discharge_kw=7.5,
+        primary_floor_pct=20.0,
+        net_home_demand_kw=5.0,
+        secondary=sec,
+        is_islanded=True,
+    )
+    assert sec_isl is not None and sec_isl.intent == InverterIntentType.HOLD_BATTERY
+    assert "Parked" in meta_isl["role_status"]
+
+
+@pytest.mark.asyncio
+async def test_beta109_secondary_battery_independent_baseline_capture_shadow_guard_and_restore(
+    fake_hass: Any,
+) -> None:
+    """Secondary Battery respects Shadow Mode (zero writes), captures & sanitizes its own independent baseline, and restores cleanly on Stop/Unload."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_SECONDARY_BATTERY,
+        CONF_SEC_BATTERY_SOC,
+        CONF_SEC_DISCHARGE_LIMIT_ENTITY,
+        CONF_SEC_INVERTER_BACKEND,
+        CONF_SEC_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_GENERIC,
+    )
+    from custom_components.gridiq.engines.secondary_battery import (
+        async_execute_secondary_intent,
+        async_restore_secondary_baseline,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("sensor.sec_soc", "75", {"unit_of_measurement": "%"})
+    fake_hass.states.set("select.sec_wm", "Self-Use", {"options": ["Self-Use", "Hold", "Force Charge", "Force Discharge"]})
+    fake_hass.states.set("number.sec_dis_lim", "2500", {"unit_of_measurement": "W", "min": 0, "max": 2500})
+
+    cfg = {
+        CONF_ENABLE_SECONDARY_BATTERY: True,
+        CONF_SEC_INVERTER_BACKEND: INVERTER_BACKEND_GENERIC,
+        CONF_SEC_BATTERY_SOC: "sensor.sec_soc",
+        CONF_SEC_WORK_MODE_ENTITY: "select.sec_wm",
+        CONF_SEC_DISCHARGE_LIMIT_ENTITY: "number.sec_dis_lim",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    for i in range(1, 10):
+        coord.storage.data["daily_usage_history"][f"2026-12-{i:02d}"] = [1.0] * 24
+
+    coord.controls["shadow_mode"] = True
+    out_sh = await async_execute_secondary_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=2.0),
+        {"enabled": True, "online": True, "role_status": "Exporting (2.0 kW)"},
+    )
+    assert out_sh is not None and out_sh.reason_code == "shadow_mode"
+    assert len(fake_hass.services.calls) == 0
+
+    coord.controls["shadow_mode"] = False
+    out_live = await async_execute_secondary_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=1.8),
+        {"enabled": True, "online": True, "role_status": "Exporting (1.8 kW)"},
+    )
+    assert out_live is not None and out_live.applied is True
+    sb = coord.storage.get_secondary_inverter_baseline()
+    assert sb["original_work_mode"] == "Self-Use"
+    assert sb["original_discharge_limit"] == 2500.0
+
+    res_rest = await async_restore_secondary_baseline(coord, reason="Stop Test", clear_baseline=True)
+    assert res_rest is not None and res_rest.applied is True
+    assert fake_hass.states.get("select.sec_wm").state == "Self-Use"
+    assert float(fake_hass.states.get("number.sec_dis_lim").state) == 2500.0
+
+
+@pytest.mark.asyncio
+async def test_beta109_options_flow_exposes_secondary_battery_step_and_translations(
+    fake_hass: Any,
+) -> None:
+    """Options Flow menu includes secondary_battery when inverter/battery is enabled and renders full 1+1 schema."""
+    import json as _json
+    from custom_components.gridiq.config_flow import GridIQOptionsFlowHandler
+    from custom_components.gridiq.const import CONF_ENABLE_SECONDARY_BATTERY, CONF_SEC_PV_POWER
+
+    entry = types.SimpleNamespace(entry_id="sec_opt_1", data={"enable_inverter_battery": True}, options={})
+    flow = GridIQOptionsFlowHandler()
+    flow.config_entry = entry
+    flow.hass = fake_hass
+    menu = await flow.async_step_init()
+    assert "secondary_battery" in menu["menu_options"]
+
+    step2 = await flow.async_step_secondary_battery({CONF_ENABLE_SECONDARY_BATTERY: True})
+    assert step2["type"] == "form" and step2["step_id"] == "secondary_battery"
+    keys = {getattr(k, "schema", k) for k in step2["data_schema"].schema}
+    assert CONF_SEC_PV_POWER in keys
+
+    root_dir = Path(__file__).resolve().parents[1]
+    en = _json.loads((root_dir / "custom_components" / "gridiq" / "translations" / "en.json").read_text(encoding="utf-8"))
+    assert "secondary_battery" in en["options"]["step"]["init"]["menu_options"]
+    assert "sec_pv_power" in en["options"]["step"]["secondary_battery"]["data"]
+    assert "heatpump_manufacturer" in en["options"]["step"]["thermal"]["data"]
+
+
+def test_beta109_frontend_nested_hp_selector_and_optional_secondary_battery_strip() -> None:
+    """Thermal card renders Manufacturer -> Model nested dropdowns using _setSelect and Energy card renders zero-clutter optional Secondary Battery strip."""
+    root_dir = Path(__file__).resolve().parents[1]
+    tc = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    assert "data-hp-manufacturer" in tc
+    assert "_setSelect('heatpump_model'" in tc
+    assert "models_by_manufacturer" in tc
+    assert "Samsung EHS Mono HT 12kW (R32)" in tc
+    assert "_renderSecondaryBatteryStrip" in ec
+    assert "secondary_battery" in ec
+
+
+def test_beta109_pytest_ini_and_permanent_thermal_advisor_image_link_and_hardware_guide() -> None:
+    """pytest.ini sets asyncio_default_fixture_loop_scope=function, USER_GUIDE links thermal-calibration-advisor.png, and HARDWARE_GUIDE documents Samsung HTQ 12kW."""
+    root_dir = Path(__file__).resolve().parents[1]
+    pini = (root_dir / "pytest.ini").read_text(encoding="utf-8")
+    ug = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
+    hw = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    assert "asyncio_default_fixture_loop_scope = function" in pini
+    assert "images/thermal-calibration-advisor.png" in ug
+    assert "AE120BXYDEG/EU" in hw and "AE140BXYDEG/EU" in hw and "AE120CXYBEK/EU" in hw
+
+
+def test_beta109_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at beta.109."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")

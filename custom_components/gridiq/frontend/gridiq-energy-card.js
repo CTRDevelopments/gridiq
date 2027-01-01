@@ -10880,9 +10880,34 @@ export function registerEnergyCard(shared) {
       this._syncVisualResponsiveClasses();
     }
 
+    _renderSecondaryBatteryStrip() {
+      const sb = this._wsMeta && this._wsMeta.secondary_battery;
+      if (!sb || !sb.enabled) return '';
+      const online = Boolean(sb.online);
+      const socTxt = sb.soc_pct != null ? `${Number(sb.soc_pct).toFixed(0)}%` : '—';
+      const pwrKw = Number(sb.battery_power_kw || 0);
+      const pwrTxt = Math.abs(pwrKw) >= 0.05 ? `${pwrKw > 0 ? '+' : ''}${pwrKw.toFixed(2)} kW` : '0.0 kW';
+      const pvKw = Number(sb.pv_power_kw || 0);
+      const pvTxt = pvKw >= 0.05 ? ` · PV ${pvKw.toFixed(2)} kW` : '';
+      const roleTxt = String(sb.role_status || (online ? 'Ready' : 'Offline'));
+      const dotColor = !online ? '#FF5252' : (Math.abs(pwrKw) >= 0.1 ? '#00E676' : '#40C4FF');
+      return `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px 0;padding:8px 12px;border-radius:11px;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.22);font-size:12px;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="width:8px;height:8px;border-radius:999px;background:${dotColor};display:inline-block;"></span>
+            <strong>${this._escHtml(sb.name || 'Secondary Battery')}</strong>
+            <span style="color:var(--giq-cyan-txt);font-weight:700;">${socTxt}</span>
+            <span style="color:var(--giq-text-mid);">${Number(sb.capacity_kwh || 0).toFixed(1)} kWh · ${pwrTxt}${pvTxt}</span>
+          </div>
+          <span style="font-size:11px;font-weight:600;color:var(--giq-text-mid);background:var(--giq-surf-2);padding:2px 9px;border-radius:999px;border:1px solid rgba(255,255,255,0.10);">${this._escHtml(roleTxt)}</span>
+        </div>
+      `;
+    }
+
     _renderLiveTab() {
-      if (this._liveView === 'visual') return this._renderVisualLiveTab();
-      return this._renderClassicLiveTab();
+      const secStrip = this._renderSecondaryBatteryStrip();
+      const inner = this._liveView === 'visual' ? this._renderVisualLiveTab() : this._renderClassicLiveTab();
+      return secStrip ? `${secStrip}${inner}` : inner;
     }
 
     _renderClassicLiveTab() {

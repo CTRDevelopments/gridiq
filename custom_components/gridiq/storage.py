@@ -276,6 +276,7 @@ def _default_data() -> dict[str, Any]:
         # Persisted original hardware settings captured before GridIQ's first write
         "hardware_baselines": {
             "inverter": _default_inverter_baseline(),
+            "secondary_inverter": _default_inverter_baseline(),
             "heatpump": _default_heatpump_baseline(),
         },
         # Persisted thermal calibration test state & original HVAC snapshot
@@ -548,6 +549,22 @@ class GridIQStorage:
         if manual_override_note is not None:
             state["manual_override_note"] = str(manual_override_note)
         return state
+
+    def get_secondary_inverter_baseline(self) -> dict[str, Any]:
+        """Return persisted pre-control baseline for the optional Secondary Battery / Inverter."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        cur = hb.get("secondary_inverter")
+        if not isinstance(cur, dict):
+            cur = _default_inverter_baseline()
+            hb["secondary_inverter"] = cur
+        for k, v in _default_inverter_baseline().items():
+            cur.setdefault(k, dict(v) if isinstance(v, dict) else (list(v) if isinstance(v, list) else v))
+        return cur
+
+    def clear_secondary_inverter_baseline(self) -> None:
+        """Reset Secondary Battery baseline after confirmed restore."""
+        hb = self.data.setdefault("hardware_baselines", {})
+        hb["secondary_inverter"] = _default_inverter_baseline()
 
     def get_inverter_baseline(self) -> dict[str, Any]:
         """Return persisted original inverter reserve and power-limit snapshot."""

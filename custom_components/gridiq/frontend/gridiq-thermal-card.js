@@ -1900,9 +1900,41 @@ export function registerThermalCard(shared) {
         'Mitsubishi Ecodan 11.2kW (R32)',
         'Daikin Altherma 3 8kW (R32)',
         'Samsung EHS Mono HT 8kW (R32)',
+        'Samsung EHS Mono HT 12kW (R32)',
+        'Samsung EHS Mono HT 14kW (R32)',
+        'Samsung EHS Mono R290 5kW',
+        'Samsung EHS Mono R290 8kW',
+        'Samsung EHS Mono R290 12kW',
+        'Samsung EHS Mono R290 16kW',
+        'Samsung EHS Mono R32 5kW (Gen 6)',
+        'Samsung EHS Mono R32 8kW (Gen 6)',
+        'Samsung EHS Mono R32 12kW (Gen 6)',
+        'Samsung EHS Mono R32 16kW (Gen 6)',
         'Grant Aerona³ 10kW (R32)',
         'Generic / Custom ASHP',
       ];
+      const mfrGroupMap = {};
+      const wsMfrMap = this._wsMeta && this._wsMeta.thermal_meta && this._wsMeta.thermal_meta.models_by_manufacturer;
+      if (wsMfrMap && typeof wsMfrMap === 'object' && Object.keys(wsMfrMap).length > 0) {
+        Object.entries(wsMfrMap).forEach(([k, arr]) => {
+          if (Array.isArray(arr) && arr.length) mfrGroupMap[k] = arr;
+        });
+      } else {
+        modelOpts.forEach((m) => {
+          const s = String(m || '');
+          const mfr = s.startsWith('Vaillant') ? 'Vaillant'
+            : (s.startsWith('Mitsubishi') ? 'Mitsubishi'
+              : (s.startsWith('Daikin') ? 'Daikin'
+                : (s.startsWith('Samsung') ? 'Samsung'
+                  : (s.startsWith('Grant') ? 'Grant' : 'Generic'))));
+          if (!mfrGroupMap[mfr]) mfrGroupMap[mfr] = [];
+          mfrGroupMap[mfr].push(s);
+        });
+      }
+      const mfrList = Object.keys(mfrGroupMap);
+      const curMfrFromModel = mfrList.find((k) => (mfrGroupMap[k] || []).includes(hpModel)) || mfrList[0] || 'Vaillant';
+      const activeHpMfr = (this._hpMfrSel && mfrGroupMap[this._hpMfrSel]) ? this._hpMfrSel : curMfrFromModel;
+      const filteredModelOpts = (mfrGroupMap[activeHpMfr] && mfrGroupMap[activeHpMfr].length) ? mfrGroupMap[activeHpMfr] : modelOpts;
 
       const wsProfile = (this._wsMeta && this._wsMeta.heatpump_profile) || {};
       const isCustomProfile =
@@ -2120,9 +2152,12 @@ export function registerThermalCard(shared) {
       const profileBody = `
         <div class="ctrl-grid-3" style="margin-bottom:10px;">
           <div class="toggle-card ${quarantineOn ? 'on-green' : ''}" data-toggle="hp_quarantine" data-tip="Reserves battery charge for predicted peak-tariff heat pump demand."><div><div class="ctrl-title">HP Battery Reserve</div><div class="ctrl-sub">${quarantineOn ? 'Protected' : 'Off'}</div></div><div class="switch ${quarantineOn ? 'checked' : ''}"></div></div>
-          <div class="ctrl-box no-mb" data-tip="Select your heat pump model's EN 14511 COP curve for daily electricity demand forecasting (works in Shadow / Autonomous and active control modes).">
-            <label class="ctrl-label">COP Performance Profile</label>
-            <select class="ctrl-select" data-select="heatpump_model">${modelOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === hpModel ? 'selected' : ''}>${this._escHtml(o)}</option>`).join('')}</select>
+          <div class="ctrl-box no-mb" data-tip="Pick your heat pump manufacturer first, then select your exact EN 14511 model curve for daily electricity demand forecasting.">
+            <label class="ctrl-label">COP Performance Profile (Brand &amp; Model)</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <select class="ctrl-select" style="flex:0 1 120px;min-width:105px;" data-hp-manufacturer aria-label="Heat Pump Manufacturer">${mfrList.map((m) => `<option value="${this._escHtml(m)}" ${m === activeHpMfr ? 'selected' : ''}>${this._escHtml(m)}</option>`).join('')}</select>
+              <select class="ctrl-select" style="flex:1 1 160px;min-width:140px;" data-select="heatpump_model" aria-label="Heat Pump Model">${filteredModelOpts.map((o) => `<option value="${this._escHtml(o)}" ${o === hpModel ? 'selected' : ''}>${this._escHtml(o.replace(new RegExp('^' + activeHpMfr + '\\s+', 'i'), ''))}</option>`).join('')}</select>
+            </div>
           </div>
           ${capacityCardHtml}
         </div>
@@ -3315,6 +3350,24 @@ export function registerThermalCard(shared) {
       else html = this._renderCalibrationTab();
 
       bodyEl.innerHTML = `${this._renderAdapterWarningBanner('thermal')}${html}`;
+      bodyEl.querySelectorAll('[data-hp-manufacturer]').forEach((sel) => sel.addEventListener('change', (e) => {
+        const chosenMfr = String(e.target.value || '');
+        this._hpMfrSel = chosenMfr;
+        const wsMfrMap = this._wsMeta && this._wsMeta.thermal_meta && this._wsMeta.thermal_meta.models_by_manufacturer;
+        let candModels = (wsMfrMap && Array.isArray(wsMfrMap[chosenMfr])) ? wsMfrMap[chosenMfr] : [];
+        if (!candModels.length) {
+          const allOpts = this._st('heatpump_model')?.attributes?.options || [];
+          candModels = allOpts.filter((o) => String(o).toLowerCase().startsWith(chosenMfr.toLowerCase()));
+        }
+        if (candModels.length) {
+          const curM = this._str('heatpump_model', '');
+          if (!candModels.includes(curM)) {
+            this._setSelect('heatpump_model', candModels[0]);
+          }
+        }
+        this._lastWatchedSig = '';
+        this._render();
+      }));
       this._bindCommonEvents(bodyEl);
       bodyEl.querySelectorAll('[data-th-view-set]').forEach((btn) => btn.addEventListener('click', () => {
         const nextV = btn.dataset.thViewSet;
