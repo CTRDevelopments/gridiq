@@ -1400,22 +1400,24 @@ class SolaxModbusInverterAdapter(BaseHAEntityInverterAdapter):
         any_ok = False
 
         if heat_eid and heat_eid in self._orig_heat_state:
-            orig_h = self._orig_heat_state.pop(heat_eid)
+            orig_h = self._orig_heat_state[heat_eid]
             orig_is_on = orig_h.strip().lower() in ("on", "enabled", "enable", "true", "1", "active")
             ok_h, chg_h = await self._async_set_heating_enable_entity(hass, heat_eid, orig_is_on)
             any_ok = any_ok or ok_h
-            if ok_h and chg_h:
-                actions.append(f"restored_heating={orig_h}")
+            if ok_h:
+                self._orig_heat_state.pop(heat_eid, None)
+                if chg_h:
+                    actions.append(f"restored_heating={orig_h}")
 
         for w_eid in (s1_eid, e1_eid):
             if w_eid and w_eid in self._orig_heat_state:
-                orig_w = self._orig_heat_state.pop(w_eid)
+                orig_w = self._orig_heat_state[w_eid]
                 ok_w, chg_w = await self._async_set_heating_window_entity(hass, w_eid, orig_w)
                 any_ok = any_ok or ok_w
-                if ok_w and chg_w:
-                    actions.append(f"restored_{w_eid.split('.')[-1]}={orig_w[:5]}")
-
-        self._orig_heat_state.clear()
+                if ok_w:
+                    self._orig_heat_state.pop(w_eid, None)
+                    if chg_w:
+                        actions.append(f"restored_{w_eid.split('.')[-1]}={orig_w[:5]}")
         return DispatchOutcome(
             applied=any_ok,
             reason_code="solax_preheat_restored" if any_ok else "solax_preheat_restore_noop",

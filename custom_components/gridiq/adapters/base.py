@@ -272,6 +272,7 @@ class InverterIntent:
     restore_discharge_limit: float | None = None
     restore_export_limit: Any = None
     restore_work_mode: str | None = None
+    restore_extras: dict[str, Any] | None = None
     pv_curtailment_active: bool = False
     reason: str = ""
     verify_after_write: bool = True

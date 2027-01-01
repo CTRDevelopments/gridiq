@@ -762,16 +762,17 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if intent.intent == InverterIntentType.SELF_USE:
                 await self._async_ensure_general_op_mode_for_ems(hass, config, actions)
-            opt = (
-                intent.restore_work_mode
-                if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
-                else resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["self_use"])
-            )
-            if opt:
-                ok, _ = await self._async_set_select(hass, ems_mode_eid, opt)
-                if ok:
-                    actions.append(f"ems_mode={opt}")
-                    any_ok = True
+            if intent.intent != InverterIntentType.SAFE_PARK or intent.restore_work_mode:
+                opt = (
+                    intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK
+                    else resolve_select_option(hass, ems_mode_eid, _GOODWE_EMS_OPTIONS["self_use"])
+                )
+                if opt:
+                    ok, _ = await self._async_set_select(hass, ems_mode_eid, opt)
+                    if ok:
+                        actions.append(f"ems_mode={opt}")
+                        any_ok = True
             if ems_pwr_eid and intent.restore_charge_limit is not None:
                 ok, changed = await self._async_restore_raw_limit(
                     hass, ems_pwr_eid, intent.restore_charge_limit
@@ -910,10 +911,10 @@ class GoodWeInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"ems_mode={auto_opt}")
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
-            if op_mode_eid:
+            if op_mode_eid and (intent.intent != InverterIntentType.SAFE_PARK or intent.restore_work_mode):
                 opt = (
                     intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK
                     else resolve_select_option(hass, op_mode_eid, _GOODWE_OP_OPTIONS["self_use"])
                 )
                 if opt:

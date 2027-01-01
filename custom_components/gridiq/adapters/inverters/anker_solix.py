@@ -594,8 +594,6 @@ class AnkerSolixInverterAdapter(BaseHAEntityInverterAdapter):
                 )
             if mode_eid and intent.restore_work_mode:
                 all_ok = all_ok and await _set_mode("self_use", explicit=intent.restore_work_mode)
-            elif mode_eid and not intent.restore_work_mode:
-                all_ok = all_ok and await _set_mode("self_use")
             applied_ok = bool(all_ok)
             return DispatchOutcome(
                 applied=applied_ok,

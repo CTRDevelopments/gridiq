@@ -842,10 +842,10 @@ class SigenergyInverterAdapter(BaseHAEntityInverterAdapter):
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
             if intent.intent == InverterIntentType.SELF_USE:
                 await self._async_ensure_remote_ems_enabled(hass, config, actions)
-            if mode_eid:
+            if mode_eid and (intent.intent != InverterIntentType.SAFE_PARK or intent.restore_work_mode):
                 opt = (
                     intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK
                     else self.resolve_ems_option(hass, config, mode_eid, intent.intent)
                 )
                 if opt:

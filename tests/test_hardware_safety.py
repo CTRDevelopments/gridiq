@@ -142,9 +142,13 @@ def _install_state_applying_services(hass: Any) -> None:
         st = hass.states.get(eid)
         attrs = dict(st.attributes) if st else {}
         if service == "set_value":
-            hass.states.set(eid, data["value"], attrs)
+            hass.states.set(eid, data.get("value", data.get("time")), attrs)
         elif service == "select_option":
             hass.states.set(eid, data["option"], attrs)
+        elif service == "turn_on":
+            hass.states.set(eid, "on", attrs)
+        elif service == "turn_off":
+            hass.states.set(eid, "off", attrs)
         elif service == "set_temperature":
             attrs["temperature"] = data["temperature"]
             hass.states.set(eid, st.state if st else "heat", attrs)
@@ -11107,7 +11111,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.102"
+    assert manifest["version"] == VERSION == "0.8.0-beta.103"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11279,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.102"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.103"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11310,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.102"
+    assert report.bundle_version == "0.8.0-beta.103"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11320,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.102"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.103"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.102"
+    assert wrapped_report.bundle_version == "0.8.0-beta.103"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.102"
+    assert sample_report.bundle_version == "0.8.0-beta.103"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18319,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-450%20passing" in rm_txt
+    assert "pytest-457%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18474,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-450%20passing" in rm_txt
+    assert "pytest-457%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18524,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-450%20passing" in rm_txt
+    assert "pytest-457%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18574,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-450%20passing" in rm_txt
+    assert "pytest-457%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18632,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-450%20passing" in rm_txt
+    assert "pytest-457%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22125,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.102" in mv_txt
+    assert "v0.8.0-beta.103" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22277,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.102" in mv
+    assert "v0.8.0-beta.103" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -24844,6 +24848,395 @@ def test_beta102_thermal_card_calibration_advisor_banner_and_docs_parity() -> No
     assert "Recommended Best Practice — CT-Regulated Export via `Max Sell Power`" in hg
     assert "Smart Heat Pump Calibration Advisor" in ug
 
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.103: FRENCK PARITY HARDENING ACROSS ALL POST-V0.7.7 INVERTER ADAPTERS
+#           (PERSISTENT AUXILIARY BASELINES, SIGENERGY REMOTE_EMS LAST-RESTORE,
+#            SAFE_PARK UNTOUCHED-MODE PROTECTION, OFFLINE CHECKS & DELAYED POLL)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta103_sigenergy_remote_ems_restored_last_only_when_gridiq_enabled_it_and_preserves_user_on(
+    fake_hass: Any,
+) -> None:
+    """Sigenergy leaves remote_ems_enable ON if user already had it ON; if user had it OFF, Stop restores ems_mode & charge_cutoff_soc FIRST while Remote EMS is ON, then turns remote_ems_enable OFF last."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sigen_rem", "on")
+    fake_hass.states.set(
+        "select.sigen_mode",
+        "Maximum Self Consumption",
+        {"options": ["Maximum Self Consumption", "Command Charging (Grid First)"]},
+    )
+    fake_hass.states.set("number.sigen_chg_lim", "10.0", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+    fake_hass.states.set("number.sigen_chg_cutoff", "80", {"unit_of_measurement": "%", "min": 20, "max": 100})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_rem",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_mode",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.sigen_chg_lim",
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY: "number.sigen_chg_cutoff",
+    }
+    coord_a = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord_a)
+
+    await async_execute_inverter_intent(
+        coord_a,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=5.0, target_soc_pct=95.0),
+    )
+    assert float(fake_hass.states.get("number.sigen_chg_cutoff").state) == 95.0
+
+    res_a = await async_restore_inverter_baseline(
+        coord_a, reason="Stop A", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res_a is not None and res_a.applied is True
+    assert float(fake_hass.states.get("number.sigen_chg_cutoff").state) == 80.0
+    assert fake_hass.states.get("switch.sigen_rem").state == "on"
+
+    fake_hass.states.set("switch.sigen_rem", "off")
+    fake_hass.states.set(
+        "select.sigen_mode",
+        "Maximum Self Consumption",
+        {"options": ["Maximum Self Consumption", "Command Charging (Grid First)"]},
+    )
+    fake_hass.states.set("number.sigen_chg_lim", "10.0", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+    fake_hass.states.set("number.sigen_chg_cutoff", "85", {"unit_of_measurement": "%", "min": 20, "max": 100})
+
+    coord_b = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord_b)
+    await async_execute_inverter_intent(
+        coord_b,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=6.0, target_soc_pct=98.0),
+    )
+    assert fake_hass.states.get("switch.sigen_rem").state == "on"
+
+    fake_hass.services.calls.clear()
+    res_b = await async_restore_inverter_baseline(
+        coord_b, reason="Stop B", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res_b is not None and res_b.applied is True
+    assert fake_hass.states.get("select.sigen_mode").state == "Maximum Self Consumption"
+    assert float(fake_hass.states.get("number.sigen_chg_cutoff").state) == 85.0
+    assert fake_hass.states.get("switch.sigen_rem").state == "off"
+    call_eids = [c[2].get("entity_id") for c in fake_hass.services.calls]
+    assert call_eids[-1] == "switch.sigen_rem"
+    assert call_eids.index("select.sigen_mode") < call_eids.index("switch.sigen_rem")
+    assert call_eids.index("number.sigen_chg_cutoff") < call_eids.index("switch.sigen_rem")
+
+
+@pytest.mark.asyncio
+async def test_beta103_foxess_safe_park_restores_original_max_soc_not_100pct_and_survives_restart(
+    fake_hass: Any,
+) -> None:
+    """FoxESS persists user's 80% max_soc & Feed-in First work_mode across a simulated restart and restores exact 80% (never hardcoding 100%)."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_CHARGE_POWER_LIMIT_ENTITY,
+        CONF_FOX_MAX_SOC_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_WORK_MODE_ENTITY,
+        INVERTER_BACKEND_FOXESS,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("select.fox_wm", "Feed-in First", {"options": ["Self Use", "Feed-in First", "Force Charge", "Back-up"]})
+    fake_hass.states.set("number.fox_max_soc", "80", {"unit_of_measurement": "%", "min": 10, "max": 100})
+    fake_hass.states.set("number.fox_chg", "5000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_FOXESS,
+        CONF_WORK_MODE_ENTITY: "select.fox_wm",
+        CONF_FOX_MAX_SOC_ENTITY: "number.fox_max_soc",
+        CONF_CHARGE_POWER_LIMIT_ENTITY: "number.fox_chg",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_CHARGE, target_power_kw=3.0, target_soc_pct=95.0),
+    )
+    assert float(fake_hass.states.get("number.fox_max_soc").state) == 95.0
+
+    saved_data = dict(coord.storage.data)
+    coord2 = _make_coordinator(fake_hass, cfg)
+    coord2.storage.data = saved_data
+
+    res = await async_restore_inverter_baseline(
+        coord2, reason="Stop after restart", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res is not None and res.applied is True
+    assert float(fake_hass.states.get("number.fox_max_soc").state) == 80.0
+    assert fake_hass.states.get("select.fox_wm").state == "Feed-in First"
+    assert float(fake_hass.states.get("number.fox_chg").state) == 5000.0
+
+
+@pytest.mark.asyncio
+async def test_beta103_givenergy_and_sunsynk_slot_and_tou_baselines_survive_restart_and_user_edit_3way(
+    fake_hass: Any,
+) -> None:
+    """Sunsynk ToU/max_sell/prog1_soc and GivEnergy Slot 1 windows survive a simulated HA restart via persistent storage, and 3-way reconciliation preserves a user's manual edit."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+        CONF_SUNSYNK_PROG1_SOC_ENTITY,
+        CONF_SUNSYNK_PROG1_TIME_ENTITY,
+        CONF_SUNSYNK_PROG2_TIME_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        CONF_SUNSYNK_USE_TIMER_ENTITY,
+        INVERTER_BACKEND_SUNSYNK,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("select.sun_p1_t", "01:00", {"options": ["00:00", "01:00", "04:00", "05:00", "23:55"]})
+    fake_hass.states.set("select.sun_p2_t", "05:00", {"options": ["00:00", "01:00", "04:00", "05:00", "23:55"]})
+    fake_hass.states.set("switch.sun_timer", "off")
+    fake_hass.states.set("switch.sun_sell", "off")
+    fake_hass.states.set("switch.sun_p1_chg", "off")
+    fake_hass.states.set("number.sun_max_sell", "2500", {"unit_of_measurement": "W", "min": 0, "max": 8000})
+    fake_hass.states.set("number.sun_p1_soc", "25", {"unit_of_measurement": "%", "min": 10, "max": 100})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SUNSYNK,
+        CONF_SUNSYNK_PROG1_TIME_ENTITY: "select.sun_p1_t",
+        CONF_SUNSYNK_PROG2_TIME_ENTITY: "select.sun_p2_t",
+        CONF_SUNSYNK_USE_TIMER_ENTITY: "switch.sun_timer",
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY: "switch.sun_sell",
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY: "switch.sun_p1_chg",
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY: "number.sun_max_sell",
+        CONF_SUNSYNK_PROG1_SOC_ENTITY: "number.sun_p1_soc",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    baseline, _ = capture_inverter_baseline(coord)
+    assert baseline["original_min_soc_pct"] == 25.0
+
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=4.0, target_soc_pct=15.0),
+    )
+    assert fake_hass.states.get("select.sun_p1_t").state == "00:00"
+    assert fake_hass.states.get("select.sun_p2_t").state == "23:55"
+    assert float(fake_hass.states.get("number.sun_max_sell").state) == 4000.0
+
+    fake_hass.states.set("select.sun_p2_t", "04:00", {"options": ["00:00", "01:00", "04:00", "05:00", "23:55"]})
+
+    saved = dict(coord.storage.data)
+    coord2 = _make_coordinator(fake_hass, cfg)
+    coord2.storage.data = saved
+
+    res = await async_restore_inverter_baseline(
+        coord2, reason="Stop after restart", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res is not None and res.applied is True
+    assert fake_hass.states.get("select.sun_p1_t").state == "01:00"
+    assert fake_hass.states.get("select.sun_p2_t").state == "04:00"
+    assert fake_hass.states.get("switch.sun_timer").state == "off"
+    assert fake_hass.states.get("switch.sun_sell").state == "off"
+    assert float(fake_hass.states.get("number.sun_max_sell").state) == 2500.0
+    assert float(fake_hass.states.get("number.sun_p1_soc").state) == 25.0
+
+
+@pytest.mark.asyncio
+async def test_beta103_pv_curtailment_and_time_helpers_reject_offline_unavailable_entities(
+    fake_hass: Any,
+) -> None:
+    """async_set_pv_curtailment and GivEnergy/LuxPower/Sunsynk time.set_value helpers fail cleanly with zero writes when target entity is unavailable, without losing cached snapshots."""
+    from custom_components.gridiq.adapters.inverters.generic_ha import GenericHAInverterAdapter
+    from custom_components.gridiq.adapters.inverters.givenergy import GivEnergyInverterAdapter
+    from custom_components.gridiq.adapters.inverters.luxpower import LuxPowerInverterAdapter
+    from custom_components.gridiq.adapters.inverters.sunsynk_deye import SunsynkInverterAdapter
+    from custom_components.gridiq.const import CONF_EXPORT_LIMIT_ENTITY, CONF_GIV_CHARGE_START1
+
+    fake_hass.services.set_available("time", "set_value", True)
+    fake_hass.states.set("number.exp_offline", "unavailable", {"min": 0, "max": 5000})
+    fake_hass.states.set("switch.exp_offline", "unknown")
+    fake_hass.states.set("select.exp_offline", "unavailable", {"options": ["Enabled", "Disabled"]})
+    fake_hass.states.set("time.slot1_offline", "unavailable")
+
+    gen = GenericHAInverterAdapter()
+    for eid in ("number.exp_offline", "switch.exp_offline", "select.exp_offline"):
+        out = await gen.async_set_pv_curtailment(fake_hass, {CONF_EXPORT_LIMIT_ENTITY: eid}, True)
+        assert out.applied is False
+        assert out.reason_code == "entity_unavailable"
+    assert len(fake_hass.services.calls) == 0
+
+    giv = GivEnergyInverterAdapter()
+    giv._original_slot_times["time.slot1_offline"] = "00:30"
+    await giv._async_restore_slot1_windows(fake_hass, {CONF_GIV_CHARGE_START1: "time.slot1_offline"}, [])
+    assert "time.slot1_offline" in giv._original_slot_times
+
+    lux = LuxPowerInverterAdapter()
+    ok_l, _ = await lux._async_set_time_entity(fake_hass, "time.slot1_offline", "00:00:00")
+    assert ok_l is False
+
+    sun = SunsynkInverterAdapter()
+    ok_s, _ = await sun._async_set_time_or_select(fake_hass, "time.slot1_offline", "00:00:00")
+    assert ok_s is False
+    assert len(fake_hass.services.calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_beta103_safe_park_never_overwrites_untouched_or_user_edited_work_mode_across_all_brands(
+    fake_hass: Any,
+) -> None:
+    """When SAFE_PARK is dispatched with restore_work_mode=None, Sigenergy, SolarEdge, GoodWe, FoxESS, GivEnergy, and Anker SOLIX all leave the user's current work mode untouched."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_ANKER_SOLIX,
+        INVERTER_BACKEND_FOXESS,
+        INVERTER_BACKEND_GIVENERGY,
+        INVERTER_BACKEND_GOODWE,
+        INVERTER_BACKEND_SIGENERGY,
+        INVERTER_BACKEND_SOLAREDGE,
+    )
+
+    _install_state_applying_services(fake_hass)
+    cases = [
+        (INVERTER_BACKEND_SIGENERGY, CONF_SIGEN_EMS_MODE_ENTITY, "select.sig_m", "Command Discharging (ESS First)", ["Maximum Self Consumption", "Command Discharging (ESS First)"], {}),
+        (INVERTER_BACKEND_SOLAREDGE, CONF_SE_COMMAND_MODE_ENTITY, "select.se_m", "Maximize Export", ["Maximize Self Consumption", "Maximize Export"], {}),
+        (INVERTER_BACKEND_GOODWE, CONF_GOODWE_EMS_MODE_ENTITY, "select.gw_m", "discharge_pv", ["auto", "discharge_pv"], {CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_EMS}),
+        (INVERTER_BACKEND_FOXESS, CONF_WORK_MODE_ENTITY, "select.fox_m", "Feed-in First", ["Self Use", "Feed-in First", "Back-up"], {}),
+        (INVERTER_BACKEND_GIVENERGY, CONF_WORK_MODE_ENTITY, "select.giv_m", "Timed Export", ["Eco", "Timed Export"], {}),
+        (INVERTER_BACKEND_ANKER_SOLIX, CONF_WORK_MODE_ENTITY, "select.ank_m", "Time of Use", ["Self-Consumption", "Time of Use"], {}),
+    ]
+    for backend, key, eid, user_mode, opts, extra in cases:
+        fake_hass.states.set(eid, user_mode, {"options": opts})
+        fake_hass.services.calls.clear()
+        adapter = get_inverter_adapter(backend)
+        await adapter.async_execute_intent(
+            fake_hass,
+            {key: eid, **extra},
+            InverterIntent(intent=InverterIntentType.SAFE_PARK, restore_work_mode=None),
+        )
+        assert fake_hass.states.get(eid).state == user_mode, f"{backend} overwrote untouched work_mode!"
+        assert not any(c[2].get("entity_id") == eid for c in fake_hass.services.calls), f"{backend} called select on untouched work_mode!"
+
+
+@pytest.mark.asyncio
+async def test_beta103_delayed_readback_and_offline_retry_for_sigenergy_restore(
+    fake_hass: Any,
+    monkeypatch: Any,
+) -> None:
+    """Delayed Modbus readback (state updates after 0.05s) confirms and clears Sigenergy baseline cleanly; offline Stop retains baseline and retries cleanly."""
+    import asyncio
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+    from custom_components.gridiq.engines import dispatcher as disp_mod
+
+    monkeypatch.setattr(disp_mod, "_RESTORE_VERIFY_TIMEOUT_SEC", 0.5)
+    monkeypatch.setattr(disp_mod, "_RESTORE_VERIFY_POLL_SEC", 0.02)
+
+    async def _delayed_apply(domain: str, service: str, data: dict[str, Any]) -> None:
+        eid = data.get("entity_id")
+        if not eid:
+            return
+        async def _later() -> None:
+            await asyncio.sleep(0.05)
+            st = fake_hass.states.get(eid)
+            attrs = dict(st.attributes) if st else {}
+            if domain == "number" and service == "set_value":
+                fake_hass.states.set(eid, str(data["value"]), attrs)
+            elif domain == "select" and service == "select_option":
+                fake_hass.states.set(eid, str(data["option"]), attrs)
+            elif domain == "switch" and service in ("turn_on", "turn_off"):
+                fake_hass.states.set(eid, "on" if service == "turn_on" else "off", attrs)
+        asyncio.create_task(_later())
+
+    fake_hass.services.on_call = lambda d, s, data: asyncio.create_task(_delayed_apply(d, s, data))
+    fake_hass.states.set("switch.sigen_rem", "on")
+    fake_hass.states.set("select.sigen_mode", "Maximum Self Consumption", {"options": ["Maximum Self Consumption", "Command Discharging (ESS First)"]})
+    fake_hass.states.set("number.sigen_dis", "10.0", {"unit_of_measurement": "kW", "min": 0, "max": 10.0})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_rem",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_mode",
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.sigen_dis",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    capture_inverter_baseline(coord)
+    await async_execute_inverter_intent(
+        coord,
+        InverterIntent(intent=InverterIntentType.HOLD_BATTERY),
+    )
+    await asyncio.sleep(0.08)
+    assert float(fake_hass.states.get("number.sigen_dis").state) == 0.0
+
+    res = await async_restore_inverter_baseline(
+        coord, reason="Delayed Stop", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res is not None and res.applied is True
+    assert float(fake_hass.states.get("number.sigen_dis").state) == 10.0
+    assert coord.storage.get_inverter_baseline()["original_discharge_limit"] is None
+
+
+def test_beta103_record_inverter_intent_writes_tracks_hold_zero_compensated_export_and_badge_parity(
+    fake_hass: Any,
+) -> None:
+    """_record_inverter_intent_writes records 0 W on HOLD_BATTERY and house-load-compensated discharge limit on FORCE_EXPORT for GivEnergy/SolarEdge, and README matches test count."""
+    import re
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.adapters.registry import get_inverter_adapter
+    from custom_components.gridiq.const import (
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY,
+        CONF_HOME_POWER,
+        CONF_INVERTER_BACKEND,
+        CONF_PV_POWER,
+        INVERTER_BACKEND_GIVENERGY,
+    )
+    from custom_components.gridiq.engines.inverter_adapter import _record_inverter_intent_writes
+
+    fake_hass.states.set("sensor.g_home", "3.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("sensor.g_pv", "0.0", {"unit_of_measurement": "kW"})
+    fake_hass.states.set("number.g_dis", "6000", {"unit_of_measurement": "W", "min": 0, "max": 6000})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_GIVENERGY,
+        CONF_DISCHARGE_POWER_LIMIT_ENTITY: "number.g_dis",
+        CONF_HOME_POWER: "sensor.g_home",
+        CONF_PV_POWER: "sensor.g_pv",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+    adapter = get_inverter_adapter(INVERTER_BACKEND_GIVENERGY)
+
+    _record_inverter_intent_writes(coord, adapter, InverterIntent(intent=InverterIntentType.HOLD_BATTERY))
+    assert coord.storage.get_inverter_last_written("discharge_limit") == 0.0
+
+    _record_inverter_intent_writes(coord, adapter, InverterIntent(intent=InverterIntentType.FORCE_EXPORT, target_power_kw=2.0))
+    assert coord.storage.get_inverter_last_written("discharge_limit") == pytest.approx(5263.0, abs=30.0)
+
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm

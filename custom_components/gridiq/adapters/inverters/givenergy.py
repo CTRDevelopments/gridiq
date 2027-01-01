@@ -703,6 +703,9 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
         domain = entity_id.split(".", 1)[0]
         if domain != "time":
             return False, False
+        st_t = hass.states.get(entity_id)
+        if st_t is None or str(st_t.state).strip().lower() in ("unknown", "unavailable", ""):
+            return False, False
         try:
             await hass.services.async_call(
                 "time",
@@ -754,10 +757,12 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
             eid = str(config.get(key) or "").strip()
             if not eid or eid not in self._original_slot_times:
                 continue
-            orig = self._original_slot_times.pop(eid)
+            orig = self._original_slot_times[eid]
             ok, changed = await self._async_set_slot_time(hass, eid, orig)
-            if ok and changed:
-                actions.append(f"restored_{key}={orig}")
+            if ok:
+                self._original_slot_times.pop(eid, None)
+                if changed:
+                    actions.append(f"restored_{key}={orig}")
 
     async def _async_select_matched(
         self,
@@ -858,11 +863,18 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
                 )
                 any_ok = any_ok or ok
             if mode_eid:
-                ok = await self._async_select_matched(
-                    hass, mode_eid, ("Eco", "Self Consumption", "Dynamic"), actions, "mode"
-                )
-                any_ok = any_ok or ok
-            elif eco_sw:
+                if intent.intent == InverterIntentType.SAFE_PARK:
+                    if intent.restore_work_mode:
+                        ok, _ = await self._async_set_select(hass, mode_eid, intent.restore_work_mode)
+                        if ok:
+                            actions.append(f"mode={intent.restore_work_mode}")
+                            any_ok = True
+                else:
+                    ok = await self._async_select_matched(
+                        hass, mode_eid, ("Eco", "Self Consumption", "Dynamic"), actions, "mode"
+                    )
+                    any_ok = any_ok or ok
+            elif eco_sw and intent.intent != InverterIntentType.SAFE_PARK:
                 ok, changed = await self._async_set_switch(hass, eco_sw, True)
                 if ok:
                     any_ok = True
@@ -912,7 +924,12 @@ class GivEnergyInverterAdapter(BaseHAEntityInverterAdapter):
                 any_ok = any_ok or ok
 
             if intent.intent == InverterIntentType.SAFE_PARK:
-                await self._async_restore_slot1_windows(hass, config, actions)
+                if intent.restore_extras is None:
+                    await self._async_restore_slot1_windows(hass, config, actions)
+                else:
+                    for _k in list(self._original_slot_times.keys()):
+                        if _k not in intent.restore_extras:
+                            self._original_slot_times.pop(_k, None)
 
             return DispatchOutcome(
                 applied=any_ok,

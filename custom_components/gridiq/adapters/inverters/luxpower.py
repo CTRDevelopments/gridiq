@@ -644,6 +644,9 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
         self, hass: HomeAssistant, entity_id: str, target_hhmmss: str
     ) -> tuple[bool, bool]:
         """Set a Home Assistant `time.*` entity only if it differs from target_hhmmss (zero EEPROM wear)."""
+        st_t = hass.states.get(entity_id)
+        if st_t is None or str(st_t.state).strip().lower() in ("unknown", "unavailable", ""):
+            return False, False
         curr = _normalize_hhmmss(read_str(hass, entity_id))
         if curr == target_hhmmss:
             return True, False
@@ -694,10 +697,12 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
             eid = str(config.get(key) or "").strip()
             if not eid or eid not in self._original_slot_times:
                 continue
-            orig = self._original_slot_times.pop(eid)
+            orig = self._original_slot_times[eid]
             ok, changed = await self._async_set_time_entity(hass, eid, orig)
-            if ok and changed:
-                actions.append(f"restored_{key}={orig[:5]}")
+            if ok:
+                self._original_slot_times.pop(eid, None)
+                if changed:
+                    actions.append(f"restored_{key}={orig[:5]}")
 
     def resolve_force_charge_kw(self, config: dict[str, Any], intent: InverterIntent) -> float:
         """Resolve LuxPower FORCE_CHARGE target kW (target -> max_charge_rate_kw -> rated kW)."""
@@ -809,7 +814,12 @@ class LuxPowerInverterAdapter(BaseHAEntityInverterAdapter):
                     actions.append(f"eod_soc={int(round(clamped))}%")
                 any_ok = any_ok or ok
             if intent.intent == InverterIntentType.SAFE_PARK:
-                await self._async_restore_slot1_windows(hass, config, actions)
+                if intent.restore_extras is None:
+                    await self._async_restore_slot1_windows(hass, config, actions)
+                else:
+                    for _k in list(self._original_slot_times.keys()):
+                        if _k not in intent.restore_extras:
+                            self._original_slot_times.pop(_k, None)
             return DispatchOutcome(
                 applied=any_ok,
                 reason_code="luxpower_self_use" if any_ok else "luxpower_write_failed",

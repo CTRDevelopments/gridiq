@@ -992,9 +992,17 @@ class BaseHAEntityInverterAdapter(BaseInverterAdapter):
             )
         dom = eid.split(".", 1)[0]
         low = eid.lower()
+        st_cur = hass.states.get(eid)
+        if st_cur is None or str(st_cur.state).strip().lower() in ("unknown", "unavailable", ""):
+            return DispatchOutcome(
+                applied=False,
+                reason_code="entity_unavailable",
+                decision_summary=f"Export limit entity {eid} is unavailable; skipping write.",
+                details={"entity_id": eid},
+            )
         try:
             if dom in ("number", "input_number"):
-                st = hass.states.get(eid)
+                st = st_cur
                 attrs = (st.attributes or {}) if st else {}
                 min_v = float(attrs.get("min", 0.0) or 0.0)
                 max_v = float(attrs.get("max", 10000.0) or 10000.0)

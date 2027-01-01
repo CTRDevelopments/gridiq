@@ -621,10 +621,10 @@ class SolarEdgeInverterAdapter(BaseHAEntityInverterAdapter):
                                 any_ok = any_ok or ok
                         except (ValueError, TypeError):
                             pass
-            if mode_eid:
+            if mode_eid and (intent.intent != InverterIntentType.SAFE_PARK or intent.restore_work_mode):
                 opt = (
                     intent.restore_work_mode
-                    if intent.intent == InverterIntentType.SAFE_PARK and intent.restore_work_mode
+                    if intent.intent == InverterIntentType.SAFE_PARK
                     else self.resolve_mode_option(hass, mode_eid, intent.intent)
                 )
                 if opt:

@@ -127,6 +127,7 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
     def __init__(self) -> None:
         super().__init__()
         self._charge_period_active: bool = False
+        self._orig_max_soc: float | None = None
 
     def is_available(self, hass: HomeAssistant) -> bool:
         """Detect FoxESS only when `foxess_modbus` entities exist in Home Assistant."""
@@ -752,10 +753,17 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                 any_ok = any_ok or ok_cp
 
             if mode_eid:
-                ok = await self._async_select_mode(
-                    hass, mode_eid, ("Self Use", "Self-Use", "SelfUse"), actions
-                )
-                any_ok = any_ok or ok
+                if intent.intent == InverterIntentType.SAFE_PARK:
+                    if intent.restore_work_mode:
+                        ok, _ = await self._async_set_select(hass, mode_eid, intent.restore_work_mode)
+                        if ok:
+                            actions.append(f"mode={intent.restore_work_mode}")
+                            any_ok = True
+                else:
+                    ok = await self._async_select_mode(
+                        hass, mode_eid, ("Self Use", "Self-Use", "SelfUse"), actions
+                    )
+                    any_ok = any_ok or ok
 
             if chg_lim and intent.restore_charge_limit is not None:
                 ok, changed = await self._async_set_number(
@@ -803,12 +811,23 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
                 any_ok = any_ok or ok
 
             if max_soc_eid and intent.intent == InverterIntentType.SAFE_PARK:
-                ok, changed = await self._async_set_number(
-                    hass, max_soc_eid, 100.0, step_override=1.0, tolerance=0.5
-                )
-                if ok and changed:
-                    actions.append("max_soc=100%")
-                any_ok = any_ok or ok
+                restore_mx = None
+                if isinstance(intent.restore_extras, dict) and max_soc_eid in intent.restore_extras:
+                    try:
+                        restore_mx = float(intent.restore_extras[max_soc_eid])
+                    except (ValueError, TypeError):
+                        restore_mx = None
+                elif intent.restore_extras is None and self._orig_max_soc is not None:
+                    restore_mx = float(self._orig_max_soc)
+                if restore_mx is not None:
+                    ok, changed = await self._async_set_number(
+                        hass, max_soc_eid, restore_mx, step_override=1.0, tolerance=0.5
+                    )
+                    if ok:
+                        self._orig_max_soc = None
+                        if changed:
+                            actions.append(f"max_soc={int(round(restore_mx))}%")
+                        any_ok = True
 
             return DispatchOutcome(
                 applied=any_ok,
@@ -860,6 +879,10 @@ class FoxESSInverterAdapter(BaseHAEntityInverterAdapter):
             target_kw = self.resolve_force_charge_kw(config, intent)
             await _restore_fox_export_limit(allow_lift=True)
             if max_soc_eid and intent.target_soc_pct is not None:
+                if self._orig_max_soc is None:
+                    cur_mx = read_float(hass, max_soc_eid)
+                    if cur_mx is not None and 10.0 <= cur_mx <= 100.0:
+                        self._orig_max_soc = float(cur_mx)
                 t_soc = max(_FOX_MIN_RESERVE_SOC, min(100.0, float(intent.target_soc_pct)))
                 ok, changed = await self._async_set_number(
                     hass, max_soc_eid, t_soc, step_override=1.0, tolerance=0.5

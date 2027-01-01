@@ -136,6 +136,20 @@ from ..const import (
     CONF_SUNSYNK_USE_TIMER_ENTITY,
     CONF_STANDING_CHARGE_SENSOR,
     CONF_WORK_MODE_ENTITY,
+    CONF_SOLAX_HEATING_END1_ENTITY,
+    CONF_SOLAX_HEATING_START1_ENTITY,
+    CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    CONF_SUNSYNK_PROG2_TIME_ENTITY,
+    CONF_SUNSYNK_PROG1_TIME_ENTITY,
+    CONF_LUX_DISCHARGE_END1,
+    CONF_LUX_DISCHARGE_START1,
+    CONF_LUX_AC_CHARGE_END1,
+    CONF_LUX_AC_CHARGE_START1,
+    CONF_GIV_DISCHARGE_END1,
+    CONF_GIV_DISCHARGE_START1,
+    CONF_GIV_CHARGE_END1,
+    CONF_GIV_CHARGE_START1,
+    CONF_FOX_CHARGE_PERIOD_INVERTER_ID,
     EV_BACKEND_OHME,
     EV_BACKEND_VICTRON_GX,
     GOODWE_CTRL_EMS,
@@ -217,6 +231,96 @@ def _record_grid_mode_expected(
         )
 
 
+_EXTRA_BASELINE_KEYS_BY_BACKEND: dict[str, tuple[str, ...]] = {
+    INVERTER_BACKEND_SIGENERGY: (
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY,
+    ),
+    INVERTER_BACKEND_FOXESS: (
+        CONF_FOX_MAX_SOC_ENTITY,
+    ),
+    INVERTER_BACKEND_GIVENERGY: (
+        CONF_GIV_CHARGE_START1,
+        CONF_GIV_CHARGE_END1,
+        CONF_GIV_DISCHARGE_START1,
+        CONF_GIV_DISCHARGE_END1,
+        CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
+        CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY,
+        CONF_GIV_PAUSE_MODE_ENTITY,
+        CONF_GIV_ECO_SWITCH_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_LUXPOWER: (
+        CONF_LUX_AC_CHARGE_START1,
+        CONF_LUX_AC_CHARGE_END1,
+        CONF_LUX_DISCHARGE_START1,
+        CONF_LUX_DISCHARGE_END1,
+        CONF_LUX_AC_CHARGE_SOC_ENTITY,
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+        CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    ),
+    INVERTER_BACKEND_SOLAREDGE: (
+        CONF_SE_CONTROL_MODE_ENTITY,
+        CONF_SE_AC_CHARGE_POLICY_ENTITY,
+    ),
+    INVERTER_BACKEND_GOODWE: (
+        CONF_GOODWE_ECO_SOC_ENTITY,
+        CONF_GOODWE_ECO_POWER_ENTITY,
+    ),
+    INVERTER_BACKEND_ANKER_SOLIX: (
+        CONF_FORCE_CHARGE_SWITCH_ENTITY,
+    ),
+}
+for _sun_id in SUNSYNK_DEYE_BACKENDS:
+    _EXTRA_BASELINE_KEYS_BY_BACKEND[_sun_id] = (
+        CONF_SUNSYNK_PROG1_TIME_ENTITY,
+        CONF_SUNSYNK_PROG2_TIME_ENTITY,
+        CONF_SUNSYNK_USE_TIMER_ENTITY,
+        CONF_SUNSYNK_SOLAR_SELL_ENTITY,
+        CONF_SUNSYNK_MAX_SELL_POWER_ENTITY,
+        CONF_SUNSYNK_PROG1_CHARGE_ENTITY,
+    )
+for _sx_id in SOLAX_FAMILY_BACKENDS:
+    _EXTRA_BASELINE_KEYS_BY_BACKEND[_sx_id] = (
+        CONF_SOLAX_BATTERY_HEATING_ENTITY,
+        CONF_SOLAX_HEATING_START1_ENTITY,
+        CONF_SOLAX_HEATING_END1_ENTITY,
+    )
+
+
+def _norm_extra_hhmm(raw: Any) -> str | None:
+    """Normalize time/select slot string to HH:MM for comparison."""
+    s = str(raw or "").strip()
+    if not s or ":" not in s:
+        return None
+    parts = s.split(":")
+    try:
+        hh = int(parts[0])
+        mm = int(parts[1])
+        if 0 <= hh <= 23 and 0 <= mm <= 59:
+            return f"{hh:02d}:{mm:02d}"
+    except (ValueError, IndexError):
+        return None
+    return None
+
+
+def _read_extra_entity_val(hass: HomeAssistant, eid: str) -> Any:
+    """Read current available value of an auxiliary entity (float for numbers, str for switches/selects/times)."""
+    raw = _read_avail_state_str(hass, eid)
+    if raw is None:
+        return None
+    dom = eid.split(".", 1)[0]
+    if dom in ("number", "input_number"):
+        try:
+            return round(float(raw), 3)
+        except (ValueError, TypeError):
+            return None
+    if dom in ("switch", "input_boolean"):
+        return "on" if raw.lower() in ("on", "true", "1", "enabled", "enable", "yes") else "off"
+    return raw
+
+
 def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str, Any], bool]:
     """Snapshot original inverter Min SoC, power limits, and work mode before GridIQ's first write.
 
@@ -267,6 +371,15 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
             wm_val = read_str(hass, str(wm_eid))
             if wm_val:
                 baseline["original_work_mode"] = wm_val
+                changed = True
+
+    for extra_conf_key in _EXTRA_BASELINE_KEYS_BY_BACKEND.get(adapter.adapter_id, ()):
+        extra_eid = str(cfg.get(extra_conf_key) or "").strip()
+        if not extra_eid:
+            continue
+        cur_extra = _read_extra_entity_val(hass, extra_eid)
+        if cur_extra is not None:
+            if coordinator.storage.save_inverter_extra_original(extra_eid, cur_extra):
                 changed = True
 
     if changed:
@@ -2087,7 +2200,44 @@ def _record_inverter_intent_writes(
     wm_eid = adapter.get_work_mode_entity_id(cfg)
     if wm_eid:
         wm_opt = None
-        if hasattr(adapter, "_resolve_mode_option") and not solax_method:
+        if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_ems_option"):
+            wm_opt = adapter.resolve_ems_option(hass, cfg, str(wm_eid), intent.intent)
+        elif adapter.adapter_id == INVERTER_BACKEND_SOLAREDGE and hasattr(adapter, "resolve_mode_option"):
+            wm_opt = adapter.resolve_mode_option(hass, str(wm_eid), intent.intent)
+        elif adapter.adapter_id == INVERTER_BACKEND_FOXESS:
+            fox_prefs = {
+                InverterIntentType.SELF_USE: ("Self Use", "Self-Use", "SelfUse"),
+                InverterIntentType.HOLD_BATTERY: ("Back-up", "Backup", "Back Up"),
+                InverterIntentType.FORCE_CHARGE: ("Force Charge", "Forced Charge", "Back-up"),
+                InverterIntentType.FORCE_EXPORT: ("Force Discharge", "Forced Discharge", "Feed-in First", "Feed-in Priority"),
+            }
+            wm_opt = resolve_select_option(hass, str(wm_eid), fox_prefs.get(intent.intent, ("Self Use",)))
+        elif adapter.adapter_id == INVERTER_BACKEND_GIVENERGY:
+            giv_prefs = {
+                InverterIntentType.FORCE_EXPORT: ("Timed Export", "Export", "Timed Discharge"),
+            }
+            wm_opt = resolve_select_option(hass, str(wm_eid), giv_prefs.get(intent.intent, ("Eco", "Self Consumption", "Dynamic")))
+        elif adapter.adapter_id == INVERTER_BACKEND_GOODWE:
+            gw_m = adapter._effective_control_method(cfg) if hasattr(adapter, "_effective_control_method") else ""
+            if gw_m == GOODWE_CTRL_EMS:
+                if intent.intent == InverterIntentType.FORCE_CHARGE and hasattr(adapter, "resolve_ems_charge_option"):
+                    wm_opt = adapter.resolve_ems_charge_option(hass, cfg, str(wm_eid))
+                else:
+                    gw_k = {
+                        InverterIntentType.SELF_USE: "self_use",
+                        InverterIntentType.HOLD_BATTERY: "hold",
+                        InverterIntentType.FORCE_EXPORT: "force_export",
+                    }.get(intent.intent, "self_use")
+                    wm_opt = resolve_select_option(hass, str(wm_eid), _GOODWE_EMS_OPTIONS[gw_k])
+            else:
+                gw_k = {
+                    InverterIntentType.SELF_USE: "self_use",
+                    InverterIntentType.HOLD_BATTERY: "hold",
+                    InverterIntentType.FORCE_CHARGE: "force_charge",
+                    InverterIntentType.FORCE_EXPORT: "force_export",
+                }.get(intent.intent, "self_use")
+                wm_opt = resolve_select_option(hass, str(wm_eid), _GOODWE_OP_OPTIONS[gw_k])
+        elif hasattr(adapter, "_resolve_mode_option") and not solax_method:
             wm_opt = adapter._resolve_mode_option(hass, cfg, str(wm_eid), intent.intent)
         elif solax_method:
             key_map = {
@@ -2102,12 +2252,220 @@ def _record_inverter_intent_writes(
         if wm_opt:
             storage.record_inverter_last_written("work_mode", wm_opt)
 
-    # Anker setpoint mode never writes charge/discharge power limit entities
+    def _rec_extra(conf_k: str, written_val: Any) -> None:
+        e = str(cfg.get(conf_k) or "").strip()
+        if e and written_val is not None:
+            storage.record_inverter_extra_last_written(e, written_val)
+
     if anker_custom and anker_sp_eid:
+        if cfg.get(CONF_FORCE_CHARGE_SWITCH_ENTITY) and intent.intent == InverterIntentType.FORCE_CHARGE:
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "on")
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_force_export_targets"):
+        rem_sw = str(cfg.get(CONF_SIGEN_REMOTE_EMS_SWITCH) or "").strip()
+        if rem_sw:
+            orig_rem = storage.get_inverter_extra_original(rem_sw)
+            if str(orig_rem or "").strip().lower() == "off":
+                storage.record_inverter_extra_last_written(rem_sw, "on")
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            if cfg.get(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY) and intent.target_soc_pct is not None:
+                _rec_extra(CONF_SIGEN_CHARGE_CUTOFF_SOC_ENTITY, round(max(20.0, min(100.0, float(intent.target_soc_pct))), 1))
+            if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                chg_v = adapter.resolve_force_charge_value(hass, cfg, intent)
+                if chg_v is not None:
+                    storage.mark_inverter_field_modified("charge_limit")
+                    storage.record_inverter_last_written("charge_limit", chg_v)
+        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", 0.0)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            exp_v, dis_v = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if exp_v is not None:
+                storage.mark_inverter_field_modified("export_limit")
+                storage.record_inverter_last_written("export_limit", exp_v)
+            if dis_v is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", dis_v)
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_FOXESS and hasattr(adapter, "resolve_force_export_targets"):
+        if intent.intent == InverterIntentType.FORCE_EXPORT:
+            exp_p, dis_p = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if exp_p is not None:
+                storage.mark_inverter_field_modified("export_limit")
+                storage.record_inverter_last_written("export_limit", exp_p[0])
+            if dis_p is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", dis_p[0])
+        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", 0.0)
+        elif intent.intent == InverterIntentType.FORCE_CHARGE:
+            if cfg.get(CONF_FOX_MAX_SOC_ENTITY) and intent.target_soc_pct is not None:
+                _rec_extra(CONF_FOX_MAX_SOC_ENTITY, round(max(10.0, min(100.0, float(intent.target_soc_pct))), 1))
+            if cfg.get(CONF_FOX_CHARGE_PERIOD_INVERTER_ID):
+                storage.mark_inverter_field_modified("fox_charge_period")
+            if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                val_c, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(cfg, intent))
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", val_c)
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_GIVENERGY and hasattr(adapter, "resolve_force_export_kw"):
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            _rec_extra(CONF_GIV_CHARGE_START1, "00:00")
+            _rec_extra(CONF_GIV_CHARGE_END1, "23:59")
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "on")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "off")
+            if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+                _rec_extra(CONF_GIV_PAUSE_MODE_ENTITY, resolve_select_option(hass, str(cfg[CONF_GIV_PAUSE_MODE_ENTITY]), ("Disabled", "Not Paused", "Off")) or "Disabled")
+            if cfg.get(CONF_GIV_ECO_SWITCH_ENTITY) and not cfg.get(CONF_WORK_MODE_ENTITY):
+                _rec_extra(CONF_GIV_ECO_SWITCH_ENTITY, "on")
+            if cfg.get(CONF_GIV_CHARGE_TARGET_SOC_ENTITY) and intent.target_soc_pct is not None:
+                t_s = round(max(4.0, min(100.0, float(intent.target_soc_pct))), 1)
+                _rec_extra(CONF_GIV_CHARGE_TARGET_SOC_ENTITY, t_s)
+                _rec_extra(CONF_GIV_CHARGE_TARGET_SWITCH_ENTITY, "on" if t_s < 99.5 else "off")
+            if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                val_c, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(cfg, intent))
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", val_c)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            _rec_extra(CONF_GIV_DISCHARGE_START1, "00:00")
+            _rec_extra(CONF_GIV_DISCHARGE_END1, "23:59")
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "off")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "on")
+            if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+                _rec_extra(CONF_GIV_PAUSE_MODE_ENTITY, resolve_select_option(hass, str(cfg[CONF_GIV_PAUSE_MODE_ENTITY]), ("Disabled", "Not Paused", "Off")) or "Disabled")
+            if cfg.get(CONF_GIV_ECO_SWITCH_ENTITY) and not cfg.get(CONF_WORK_MODE_ENTITY):
+                _rec_extra(CONF_GIV_ECO_SWITCH_ENTITY, "off")
+            if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                val_d, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_export_kw(hass, cfg, intent))
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", val_d)
+        elif intent.intent == InverterIntentType.HOLD_BATTERY:
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "off")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "off")
+            if cfg.get(CONF_GIV_PAUSE_MODE_ENTITY):
+                _rec_extra(CONF_GIV_PAUSE_MODE_ENTITY, resolve_select_option(hass, str(cfg[CONF_GIV_PAUSE_MODE_ENTITY]), ("PauseDischarge", "Pause Discharge", "PauseBoth", "Pause Both")) or "PauseDischarge")
+            if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", 0.0)
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_LUXPOWER and hasattr(adapter, "resolve_force_export_kw"):
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            _rec_extra(CONF_LUX_AC_CHARGE_START1, "00:00")
+            _rec_extra(CONF_LUX_AC_CHARGE_END1, "23:59")
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "on")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "off")
+            if cfg.get(CONF_LUX_AC_CHARGE_SOC_ENTITY) and intent.target_soc_pct is not None:
+                _rec_extra(CONF_LUX_AC_CHARGE_SOC_ENTITY, round(max(20.0, min(100.0, float(intent.target_soc_pct))), 1))
+            if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                val_c, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(cfg, intent))
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", val_c)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            _rec_extra(CONF_LUX_DISCHARGE_START1, "00:00")
+            _rec_extra(CONF_LUX_DISCHARGE_END1, "23:59")
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "off")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "on")
+            if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                val_d, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_export_kw(hass, cfg, intent))
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", val_d)
+        elif intent.intent == InverterIntentType.HOLD_BATTERY:
+            _rec_extra(CONF_FORCE_CHARGE_SWITCH_ENTITY, "off")
+            _rec_extra(CONF_FORCE_DISCHARGE_SWITCH_ENTITY, "off")
+            if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", 0.0)
+        return
+
+    if adapter.adapter_id in SUNSYNK_DEYE_BACKENDS and hasattr(adapter, "resolve_force_export_targets"):
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            _rec_extra(CONF_SUNSYNK_PROG1_TIME_ENTITY, "00:00")
+            _rec_extra(CONF_SUNSYNK_PROG2_TIME_ENTITY, "23:55")
+            _rec_extra(CONF_SUNSYNK_USE_TIMER_ENTITY, "on")
+            _rec_extra(CONF_SUNSYNK_PROG1_CHARGE_ENTITY, "on")
+            cp = adapter.resolve_force_charge_val(hass, cfg, intent)
+            if cp is not None and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", cp[0])
+        elif intent.intent == InverterIntentType.FORCE_EXPORT:
+            _rec_extra(CONF_SUNSYNK_PROG1_TIME_ENTITY, "00:00")
+            _rec_extra(CONF_SUNSYNK_PROG2_TIME_ENTITY, "23:55")
+            _rec_extra(CONF_SUNSYNK_USE_TIMER_ENTITY, "on")
+            _rec_extra(CONF_SUNSYNK_PROG1_CHARGE_ENTITY, "off")
+            _rec_extra(CONF_SUNSYNK_SOLAR_SELL_ENTITY, "on")
+            ms_p, dis_p = adapter.resolve_force_export_targets(hass, cfg, intent)
+            if ms_p is not None and cfg.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY):
+                _rec_extra(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY, ms_p[0])
+            if dis_p is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", dis_p[0])
+        elif intent.intent == InverterIntentType.HOLD_BATTERY:
+            _rec_extra(CONF_SUNSYNK_PROG1_CHARGE_ENTITY, "off")
+            if cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+                storage.mark_inverter_field_modified("discharge_limit")
+                storage.record_inverter_last_written("discharge_limit", 0.0)
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_SOLAREDGE and hasattr(adapter, "resolve_force_export_kw"):
+        if cfg.get(CONF_SE_CONTROL_MODE_ENTITY):
+            rc_opt = resolve_select_option(hass, str(cfg[CONF_SE_CONTROL_MODE_ENTITY]), ("Remote Control", "4"))
+            if rc_opt:
+                _rec_extra(CONF_SE_CONTROL_MODE_ENTITY, rc_opt)
+        if intent.intent == InverterIntentType.FORCE_CHARGE:
+            if cfg.get(CONF_SE_AC_CHARGE_POLICY_ENTITY):
+                ac_opt = resolve_select_option(hass, str(cfg[CONF_SE_AC_CHARGE_POLICY_ENTITY]), ("Always Allowed", "Always", "Unlimited"))
+                if ac_opt:
+                    _rec_extra(CONF_SE_AC_CHARGE_POLICY_ENTITY, ac_opt)
+            if cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
+                val_c = adapter._convert_kw_to_entity_units(hass, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(hass, cfg, intent))
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", val_c)
+        elif intent.intent == InverterIntentType.FORCE_EXPORT and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            val_d = adapter._convert_kw_to_entity_units(hass, str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_export_kw(hass, cfg, intent))
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", val_d)
+        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
+            storage.mark_inverter_field_modified("discharge_limit")
+            storage.record_inverter_last_written("discharge_limit", 0.0)
+        return
+
+    if adapter.adapter_id == INVERTER_BACKEND_GOODWE:
+        gw_m = adapter._effective_control_method(cfg) if hasattr(adapter, "_effective_control_method") else ""
+        if gw_m == GOODWE_CTRL_EMS and cfg.get(CONF_GOODWE_EMS_POWER_ENTITY):
+            if intent.intent == InverterIntentType.HOLD_BATTERY:
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", 0.0)
+            elif intent.intent == InverterIntentType.FORCE_CHARGE:
+                rated = adapter._resolve_rated_power_kw(hass, cfg) if hasattr(adapter, "_resolve_rated_power_kw") else 5.0
+                ckw = float(intent.target_power_kw) if (intent.target_power_kw and intent.target_power_kw > 0.0) else (float(intent.max_charge_rate_kw) if (intent.max_charge_rate_kw and intent.max_charge_rate_kw > 0.0) else rated)
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", float(round(ckw * 1000.0)))
+            elif intent.intent == InverterIntentType.FORCE_EXPORT:
+                rated = adapter._resolve_rated_power_kw(hass, cfg) if hasattr(adapter, "_resolve_rated_power_kw") else 5.0
+                dkw = float(intent.target_power_kw) if (intent.target_power_kw and intent.target_power_kw > 0.0) else (float(intent.max_export_rate_kw) if (intent.max_export_rate_kw and intent.max_export_rate_kw > 0.0) else rated)
+                if cfg.get(CONF_HOME_POWER) or cfg.get(CONF_PHASE_L1) or cfg.get(CONF_PHASE_L2) or cfg.get(CONF_PHASE_L3):
+                    tel = adapter.read_telemetry(hass, cfg)
+                    dkw = round((dkw + max(0.0, float(tel.home_power_kw) - max(0.0, float(tel.pv_power_kw)))) / 0.95, 3)
+                storage.mark_inverter_field_modified("charge_limit")
+                storage.record_inverter_last_written("charge_limit", float(round(dkw * 1000.0)))
+        else:
+            if intent.intent == InverterIntentType.FORCE_CHARGE:
+                if cfg.get(CONF_GOODWE_ECO_SOC_ENTITY) and intent.target_soc_pct is not None:
+                    _rec_extra(CONF_GOODWE_ECO_SOC_ENTITY, round(max(10.0, min(100.0, float(intent.target_soc_pct))), 1))
+                if cfg.get(CONF_GOODWE_ECO_POWER_ENTITY) and hasattr(adapter, "compute_eco_power_pct"):
+                    _rec_extra(CONF_GOODWE_ECO_POWER_ENTITY, float(adapter.compute_eco_power_pct(hass, cfg, intent.target_power_kw)))
+            elif intent.intent == InverterIntentType.FORCE_EXPORT:
+                if cfg.get(CONF_GOODWE_ECO_POWER_ENTITY) and hasattr(adapter, "compute_eco_power_pct"):
+                    _rec_extra(CONF_GOODWE_ECO_POWER_ENTITY, float(adapter.compute_eco_power_pct(hass, cfg, intent.target_power_kw)))
         return
 
     if intent.intent == InverterIntentType.FORCE_CHARGE and intent.target_power_kw:
-        chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY) or cfg.get(CONF_GOODWE_EMS_POWER_ENTITY)
+        chg_eid = cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY)
         if chg_eid:
             chg_eid_s = str(chg_eid)
             chg_st = hass.states.get(chg_eid_s)
@@ -2122,43 +2480,6 @@ def _record_inverter_intent_writes(
             storage.mark_inverter_field_modified("charge_limit")
             if raw_val is not None:
                 storage.record_inverter_last_written("charge_limit", raw_val)
-
-    if adapter.adapter_id == INVERTER_BACKEND_FOXESS and hasattr(adapter, "resolve_force_export_targets"):
-        if intent.intent == InverterIntentType.FORCE_EXPORT:
-            exp_p, dis_p = adapter.resolve_force_export_targets(hass, cfg, intent)
-            if exp_p is not None:
-                storage.mark_inverter_field_modified("export_limit")
-                storage.record_inverter_last_written("export_limit", exp_p[0])
-            if dis_p is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-                storage.mark_inverter_field_modified("discharge_limit")
-                storage.record_inverter_last_written("discharge_limit", dis_p[0])
-        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-            storage.mark_inverter_field_modified("discharge_limit")
-            storage.record_inverter_last_written("discharge_limit", 0.0)
-        elif intent.intent == InverterIntentType.FORCE_CHARGE and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
-            val_c, _ = adapter.convert_kw_to_entity_units(hass, cfg, str(cfg[CONF_CHARGE_POWER_LIMIT_ENTITY]), adapter.resolve_force_charge_kw(cfg, intent))
-            storage.mark_inverter_field_modified("charge_limit")
-            storage.record_inverter_last_written("charge_limit", val_c)
-        return
-
-    if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_force_export_targets"):
-        if intent.intent == InverterIntentType.FORCE_CHARGE and cfg.get(CONF_CHARGE_POWER_LIMIT_ENTITY):
-            chg_v = adapter.resolve_force_charge_value(hass, cfg, intent)
-            if chg_v is not None:
-                storage.mark_inverter_field_modified("charge_limit")
-                storage.record_inverter_last_written("charge_limit", chg_v)
-        elif intent.intent == InverterIntentType.HOLD_BATTERY and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-            storage.mark_inverter_field_modified("discharge_limit")
-            storage.record_inverter_last_written("discharge_limit", 0.0)
-        elif intent.intent == InverterIntentType.FORCE_EXPORT:
-            exp_v, dis_v = adapter.resolve_force_export_targets(hass, cfg, intent)
-            if exp_v is not None:
-                storage.mark_inverter_field_modified("export_limit")
-                storage.record_inverter_last_written("export_limit", exp_v)
-            if dis_v is not None and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
-                storage.mark_inverter_field_modified("discharge_limit")
-                storage.record_inverter_last_written("discharge_limit", dis_v)
-        return
 
     if intent.intent == InverterIntentType.FORCE_EXPORT and intent.target_power_kw and cfg.get(CONF_DISCHARGE_POWER_LIMIT_ENTITY):
         dis_eid_s = str(cfg[CONF_DISCHARGE_POWER_LIMIT_ENTITY])
@@ -2238,7 +2559,11 @@ def reconcile_inverter_baseline(
     min_soc_eid = (
         cfg.get(CONF_GX_MIN_SOC_ENTITY)
         if adapter.adapter_id == INVERTER_BACKEND_VICTRON_GX
-        else cfg.get(CONF_MIN_SOC_ENTITY)
+        else (
+            cfg.get(CONF_MIN_SOC_ENTITY) or cfg.get(CONF_SUNSYNK_PROG1_SOC_ENTITY)
+            if adapter.adapter_id in SUNSYNK_DEYE_BACKENDS
+            else cfg.get(CONF_MIN_SOC_ENTITY)
+        )
     )
     if _tracked("min_soc", orig_soc):
         if orig_soc is None or not min_soc_eid:
@@ -2378,7 +2703,99 @@ def reconcile_inverter_baseline(
                 storage.clear_inverter_field(gm_key)
                 changed = True
 
+    # 7. Persistent brand-specific auxiliary entities (`extra:<entity_id>`) & FoxESS charge period
+    extra_origs = baseline.get("extra_originals") if isinstance(baseline.get("extra_originals"), dict) else {}
+    extra_lws = baseline.get("extra_last_written") if isinstance(baseline.get("extra_last_written"), dict) else {}
+    extra_keys = {f[6:] for f in modified if f.startswith("extra:")}
+    if not only_modified:
+        extra_keys |= set(extra_origs.keys())
+    for eid in sorted(extra_keys):
+        f_name = f"extra:{eid}"
+        orig_v = extra_origs.get(eid)
+        if orig_v is None:
+            if clear_resolved and f_name in modified:
+                storage.clear_inverter_field(f_name)
+                changed = True
+            continue
+        lw_v = extra_lws.get(eid)
+        cur_v = _read_extra_entity_val(hass, eid)
+        dom = eid.split(".", 1)[0]
+        if dom in ("number", "input_number"):
+            st_e = hass.states.get(eid)
+            u_e = str((st_e.attributes if st_e else {}).get("unit_of_measurement") or "").strip().lower()
+            tol_e = 5.0 if u_e == "w" else (0.5 if u_e == "%" else (1.0 if u_e == "a" else 0.05))
+            _handle(f_name, reconcile_baseline_field(cur_v, float(orig_v), lw_v, tol=tol_e))
+        elif dom == "time" or _norm_extra_hhmm(orig_v) is not None:
+            cur_n = _norm_extra_hhmm(cur_v) if cur_v is not None else None
+            orig_n = _norm_extra_hhmm(orig_v) or str(orig_v)
+            lw_n = _norm_extra_hhmm(lw_v) if lw_v is not None else lw_v
+            _handle(f_name, reconcile_baseline_field(cur_n, orig_n, lw_n, is_str=True))
+        else:
+            _handle(f_name, reconcile_baseline_field(cur_v, str(orig_v), str(lw_v) if lw_v is not None else None, is_str=True))
+
+    if "fox_charge_period" in modified and adapter.adapter_id == INVERTER_BACKEND_FOXESS and cfg.get(CONF_FOX_CHARGE_PERIOD_INVERTER_ID):
+        to_rewrite.add("fox_charge_period")
+
     return to_rewrite, offline, changed
+
+
+async def async_restore_inverter_extra_entities(
+    coordinator: GridIQCoordinator,
+    restore_extras: dict[str, Any],
+) -> bool:
+    """Restore persisted brand-specific auxiliary entities with availability checks and conflict-monitor sync."""
+    if not restore_extras:
+        return True
+    hass = coordinator.hass
+    monitor = getattr(coordinator, "conflict_monitor", None)
+    all_ok = True
+
+    for eid, orig_v in restore_extras.items():
+        st = hass.states.get(eid)
+        if st is None or str(st.state).strip().lower() in ("unknown", "unavailable", ""):
+            all_ok = False
+            continue
+        dom = eid.split(".", 1)[0]
+        try:
+            if dom in ("number", "input_number"):
+                target_f = float(orig_v)
+                if monitor is not None:
+                    monitor.record_expected_write(entity_id=eid, expected=target_f, adapter="inverter")
+                cur_f = read_float(hass, eid)
+                u_e = str((st.attributes or {}).get("unit_of_measurement") or "").strip().lower()
+                tol_e = 5.0 if u_e == "w" else (0.5 if u_e == "%" else (1.0 if u_e == "a" else 0.05))
+                if cur_f is None or abs(cur_f - target_f) > tol_e:
+                    await hass.services.async_call(dom, "set_value", {"entity_id": eid, "value": target_f}, blocking=True)
+            elif dom in ("switch", "input_boolean"):
+                want_on = str(orig_v).strip().lower() in ("on", "true", "1", "enabled", "enable", "yes")
+                if monitor is not None:
+                    monitor.record_expected_write(entity_id=eid, expected=want_on, adapter="inverter")
+                cur_on = str(st.state).strip().lower() == "on"
+                if cur_on != want_on:
+                    await hass.services.async_call(dom, "turn_on" if want_on else "turn_off", {"entity_id": eid}, blocking=True)
+            elif dom == "time":
+                hhmm = _norm_extra_hhmm(orig_v)
+                t_str = f"{hhmm}:00" if hhmm else str(orig_v)
+                cur_hhmm = _norm_extra_hhmm(st.state)
+                if not hhmm or cur_hhmm != hhmm:
+                    await hass.services.async_call("time", "set_value", {"entity_id": eid, "time": t_str}, blocking=True)
+            elif dom == "select":
+                opts = [str(o) for o in ((st.attributes or {}).get("options") or [])]
+                chosen = str(orig_v)
+                orig_hm = _norm_extra_hhmm(orig_v)
+                if opts and chosen not in opts:
+                    if orig_hm:
+                        chosen = next((o for o in opts if _norm_extra_hhmm(o) == orig_hm), chosen)
+                    else:
+                        chosen = next((o for o in opts if o.strip().lower() == chosen.strip().lower()), chosen)
+                if monitor is not None:
+                    monitor.record_expected_write(entity_id=eid, expected=chosen, adapter="inverter")
+                if str(st.state).strip().lower() != chosen.strip().lower():
+                    await hass.services.async_call("select", "select_option", {"entity_id": eid, "option": chosen}, blocking=True)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("GridIQ failed restoring auxiliary entity %s -> %s: %s", eid, orig_v, err)
+            all_ok = False
+    return all_ok
 
 
 async def async_execute_inverter_intent(

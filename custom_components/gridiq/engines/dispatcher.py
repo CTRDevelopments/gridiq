@@ -46,6 +46,7 @@ from ..const import (
     DEFAULT_BATTERY_PREHEAT_TARGET_C,
     DEFAULT_HARDWARE_MIN_SOC,
     DEFAULT_CONTROL_SCOPE,
+    CONF_SIGEN_REMOTE_EMS_SWITCH,
     DEFAULT_MAX_EXPORT_RATE_KW,
     DEFAULT_MAX_GRID_CHARGE_SOC,
     DEFAULT_OFFPEAK_FINISH_BUFFER_MIN,
@@ -97,6 +98,7 @@ from .helpers import (
 from .inverter_adapter import (
     async_execute_inverter_intent,
     async_restore_battery_preheat,
+    async_restore_inverter_extra_entities,
     async_restore_pv_curtailment,
     async_set_battery_preheat,
     async_set_pv_curtailment,
@@ -701,7 +703,7 @@ async def async_restore_inverter_baseline(
             "original_work_mode",
             "original_export_limit",
         )
-    ) or bool(baseline.get("pv_curtailment_active"))
+    ) or bool(baseline.get("pv_curtailment_active")) or bool(baseline.get("extra_originals"))
     modified = storage.get_modified_inverter_fields()
     if (
         not has_saved
@@ -759,6 +761,19 @@ async def async_restore_inverter_baseline(
     elif "grid_mode" in offline or "vebus_mode" in offline:
         grid_relay_ok = False
 
+    extra_origs = baseline.get("extra_originals") if isinstance(baseline.get("extra_originals"), dict) else {}
+    sigen_rem_eid = str(coordinator.config.get(CONF_SIGEN_REMOTE_EMS_SWITCH) or "").strip()
+    restore_extras_now: dict[str, Any] = {}
+    deferred_extras: dict[str, Any] = {}
+    for f_key in sorted(to_rewrite):
+        if f_key.startswith("extra:"):
+            eid = f_key[6:]
+            if eid in extra_origs:
+                if sigen_rem_eid and eid == sigen_rem_eid:
+                    deferred_extras[eid] = extra_origs[eid]
+                else:
+                    restore_extras_now[eid] = extra_origs[eid]
+
     safe_park_intent = InverterIntent(
         intent=InverterIntentType.SAFE_PARK,
         target_power_kw=None,
@@ -768,18 +783,27 @@ async def async_restore_inverter_baseline(
         restore_discharge_limit=restore_dis,
         restore_export_limit=restore_exp,
         restore_work_mode=restore_wm,
+        restore_extras=restore_extras_now,
         pv_curtailment_active=bool(baseline.get("pv_curtailment_active", False)),
         reason=reason,
         verify_after_write=False,
     )
 
-    non_relay_rw = to_rewrite - {"grid_mode", "vebus_mode"}
-    if non_relay_rw:
+    core_non_relay_rw = {
+        f for f in to_rewrite if f not in ("grid_mode", "vebus_mode") and not f.startswith("extra:")
+    }
+    if core_non_relay_rw:
         outcome = await _dispatch_inverter_intent(
             coordinator,
             safe_park_intent,
             signed_export_kw=0.0,
             min_soc_pct=restore_soc,
+        )
+    elif restore_extras_now or deferred_extras:
+        outcome = DispatchOutcome(
+            applied=True,
+            reason_code="safe_park_extras_only",
+            decision_summary=reason,
         )
     elif offline:
         outcome = DispatchOutcome(
@@ -794,6 +818,10 @@ async def async_restore_inverter_baseline(
             decision_summary=reason,
         )
 
+    extras_ok = True
+    if restore_extras_now:
+        extras_ok = await async_restore_inverter_extra_entities(coordinator, restore_extras_now)
+
     await async_restore_battery_preheat(coordinator, reason=reason)
     curt_ok = True
     if curt_pending:
@@ -801,22 +829,26 @@ async def async_restore_inverter_baseline(
         curt_ok = bool(curt_out.applied)
 
     if outcome.reason_code == "advisory_only":
-        confirmed = bool(curt_ok)
+        confirmed = bool(curt_ok and extras_ok)
         rem_rewrite: set[str] = set()
         rem_offline: set[str] = set()
     else:
-        write_ok = bool(grid_relay_ok and outcome.applied and curt_ok)
+        write_ok = bool(grid_relay_ok and outcome.applied and curt_ok and extras_ok)
         sp_has_rb = has_grid_setpoint_readback(coordinator)
         if write_ok and "grid_setpoint" in to_rewrite and not sp_has_rb:
             storage.clear_inverter_field("grid_setpoint")
+        if write_ok and "fox_charge_period" in to_rewrite:
+            storage.clear_inverter_field("fox_charge_period")
 
+        deferred_field_keys = {f"extra:{eid}" for eid in deferred_extras}
         rem_rewrite, rem_offline, poll_changed = reconcile_inverter_baseline(
             coordinator, only_modified=only_modified, clear_resolved=True
         )
-        if write_ok and rem_rewrite and not rem_offline and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
+        non_def_rw = rem_rewrite - deferred_field_keys
+        if write_ok and non_def_rw and not rem_offline and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
             loop = asyncio.get_running_loop()
             deadline = loop.time() + _RESTORE_VERIFY_TIMEOUT_SEC
-            while rem_rewrite and not rem_offline:
+            while non_def_rw and not rem_offline:
                 remaining_s = deadline - loop.time()
                 if remaining_s <= 0:
                     break
@@ -825,6 +857,29 @@ async def async_restore_inverter_baseline(
                     coordinator, only_modified=only_modified, clear_resolved=True
                 )
                 poll_changed = poll_changed or step_changed
+                non_def_rw = rem_rewrite - deferred_field_keys
+
+        # Restore deferred master handover switches (e.g. Sigenergy remote_ems_enable OFF)
+        # ONLY AFTER all primary settings & limits are confirmed restored!
+        if deferred_extras and write_ok and not non_def_rw and not rem_offline:
+            def_ok = await async_restore_inverter_extra_entities(coordinator, deferred_extras)
+            write_ok = write_ok and def_ok
+            rem_rewrite, rem_offline, def_changed = reconcile_inverter_baseline(
+                coordinator, only_modified=only_modified, clear_resolved=True
+            )
+            poll_changed = poll_changed or def_changed
+            if write_ok and rem_rewrite and not rem_offline and _RESTORE_VERIFY_TIMEOUT_SEC > 0:
+                loop = asyncio.get_running_loop()
+                deadline = loop.time() + _RESTORE_VERIFY_TIMEOUT_SEC
+                while rem_rewrite and not rem_offline:
+                    remaining_s = deadline - loop.time()
+                    if remaining_s <= 0:
+                        break
+                    await asyncio.sleep(min(_RESTORE_VERIFY_POLL_SEC, remaining_s))
+                    rem_rewrite, rem_offline, step_changed = reconcile_inverter_baseline(
+                        coordinator, only_modified=only_modified, clear_resolved=True
+                    )
+                    poll_changed = poll_changed or step_changed
 
         if write_ok and "grid_setpoint" in rem_rewrite and not sp_has_rb:
             storage.clear_inverter_field("grid_setpoint")

@@ -41,6 +41,8 @@ def _default_inverter_baseline() -> dict[str, Any]:
         "pv_curtailment_active": False,
         "modified_fields": [],
         "last_written": {},
+        "extra_originals": {},
+        "extra_last_written": {},
         "user_min_soc_explicit": False,
         "active_control": False,
         "restore_pending": False,
@@ -591,9 +593,55 @@ class GridIQStorage:
         lw = inv.get("last_written")
         return lw.get(field_name) if isinstance(lw, dict) else None
 
+    def save_inverter_extra_original(self, entity_id: str, value: Any) -> bool:
+        """Persist pre-control original value for a brand-specific auxiliary entity once."""
+        eid = str(entity_id or "").strip()
+        if not eid or value is None:
+            return False
+        inv = self.get_inverter_baseline()
+        ex = inv.get("extra_originals")
+        if not isinstance(ex, dict):
+            ex = {}
+            inv["extra_originals"] = ex
+        if eid in ex:
+            return False
+        ex[eid] = value
+        return True
+
+    def record_inverter_extra_last_written(self, entity_id: str, value: Any) -> None:
+        """Mark an auxiliary entity modified and persist GridIQ's last written value before writing."""
+        eid = str(entity_id or "").strip()
+        if not eid or value is None:
+            return
+        inv = self.get_inverter_baseline()
+        elw = inv.get("extra_last_written")
+        if not isinstance(elw, dict):
+            elw = {}
+            inv["extra_last_written"] = elw
+        elw[eid] = value
+        self.mark_inverter_field_modified(f"extra:{eid}")
+
+    def get_inverter_extra_original(self, entity_id: str) -> Any:
+        inv = self.get_inverter_baseline()
+        ex = inv.get("extra_originals")
+        return ex.get(str(entity_id)) if isinstance(ex, dict) else None
+
+    def get_inverter_extra_last_written(self, entity_id: str) -> Any:
+        inv = self.get_inverter_baseline()
+        elw = inv.get("extra_last_written")
+        return elw.get(str(entity_id)) if isinstance(elw, dict) else None
+
     def clear_inverter_field(self, field_name: str) -> None:
         """Clear saved baseline, modified flag, and last_written value for one inverter field."""
         inv = self.get_inverter_baseline()
+        if field_name.startswith("extra:"):
+            eid = field_name[6:]
+            ex = inv.get("extra_originals")
+            if isinstance(ex, dict):
+                ex.pop(eid, None)
+            elw = inv.get("extra_last_written")
+            if isinstance(elw, dict):
+                elw.pop(eid, None)
         orig_map = {
             "min_soc": "original_min_soc_pct",
             "charge_limit": "original_charge_limit",

@@ -665,6 +665,9 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
             return await self._async_set_select(hass, entity_id, chosen)
 
         if dom == "time":
+            st_t = hass.states.get(entity_id)
+            if st_t is None or str(st_t.state).strip().lower() in ("unknown", "unavailable", ""):
+                return False, False
             curr = _normalize_hhmmss(read_str(hass, entity_id))
             if curr == target_hhmmss:
                 return True, False
@@ -726,35 +729,50 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
         ):
             eid = str(config.get(key) or "").strip()
             if eid and eid in self._orig_tou:
-                orig = self._orig_tou.pop(eid)
+                orig = self._orig_tou[eid]
                 ok, chg = await self._async_set_time_or_select(
                     hass, eid, _normalize_hhmmss(orig) or orig
                 )
                 any_ok = any_ok or ok
-                if ok and chg:
-                    actions.append(f"restored_{key}={orig[:5]}")
+                if ok:
+                    self._orig_tou.pop(eid, None)
+                    if chg:
+                        actions.append(f"restored_{key}={orig[:5]}")
 
         for key in (CONF_SUNSYNK_SOLAR_SELL_ENTITY, CONF_SUNSYNK_USE_TIMER_ENTITY):
             eid = str(config.get(key) or "").strip()
             if eid and eid in self._orig_tou:
-                orig = self._orig_tou.pop(eid)
+                orig = self._orig_tou[eid]
                 orig_on = orig.strip().lower() in ("on", "enabled", "enable", "true", "1", "yes")
                 ok, chg = await self._async_set_bool_or_select(hass, eid, orig_on)
                 any_ok = any_ok or ok
-                if ok and chg:
-                    actions.append(f"restored_{key}={orig}")
+                if ok:
+                    self._orig_tou.pop(eid, None)
+                    if chg:
+                        actions.append(f"restored_{key}={orig}")
 
         max_sell_eid = str(config.get(CONF_SUNSYNK_MAX_SELL_POWER_ENTITY) or "").strip()
         if max_sell_eid and max_sell_eid in self._orig_tou:
-            orig_s = self._orig_tou.pop(max_sell_eid)
+            orig_s = self._orig_tou[max_sell_eid]
             try:
-                ok, chg = await self._async_set_number(hass, max_sell_eid, float(orig_s), tolerance=50.0)
+                orig_f = float(orig_s)
+                ok, chg = await self._async_set_number(hass, max_sell_eid, orig_f, tolerance=50.0 if orig_f > 100.0 else 0.05)
                 any_ok = any_ok or ok
-                if ok and chg:
-                    actions.append(f"restored_max_sell={orig_s}")
+                if ok:
+                    self._orig_tou.pop(max_sell_eid, None)
+                    if chg:
+                        actions.append(f"restored_max_sell={orig_s}")
             except ValueError:
-                pass
+                self._orig_tou.pop(max_sell_eid, None)
         return any_ok
+
+    def read_min_soc(self, hass: HomeAssistant, config: dict[str, Any]) -> float | None:
+        """Read current reserve SoC from min_soc_entity or Prog1 Target SoC fallback."""
+        eid = str(config.get(CONF_MIN_SOC_ENTITY) or config.get(CONF_SUNSYNK_PROG1_SOC_ENTITY) or "").strip()
+        if not eid:
+            return None
+        val = read_float(hass, eid)
+        return val if (val is not None and 0.0 <= val <= 100.0) else None
 
     def verify_restored(
         self, hass: HomeAssistant, config: dict[str, Any], intent: InverterIntent
@@ -886,7 +904,7 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
         any_ok = False
 
         if intent.intent in (InverterIntentType.SELF_USE, InverterIntentType.SAFE_PARK):
-            if chg_sw:
+            if chg_sw and (intent.intent != InverterIntentType.SAFE_PARK or intent.restore_extras is None):
                 ok, chg = await self._async_set_bool_or_select(hass, chg_sw, False)
                 any_ok = any_ok or ok
                 if ok and chg:
@@ -945,8 +963,13 @@ class BaseSunsynkDeyeInverterAdapter(BaseHAEntityInverterAdapter):
                 except (ValueError, TypeError):
                     pass
             if intent.intent == InverterIntentType.SAFE_PARK:
-                restored = await self._async_restore_tou_baseline(hass, config, actions)
-                any_ok = any_ok or restored
+                if intent.restore_extras is None:
+                    restored = await self._async_restore_tou_baseline(hass, config, actions)
+                    any_ok = any_ok or restored
+                else:
+                    for _k in list(self._orig_tou.keys()):
+                        if _k not in intent.restore_extras:
+                            self._orig_tou.pop(_k, None)
             return DispatchOutcome(
                 applied=any_ok,
                 reason_code=f"{self.adapter_id}_self_use" if any_ok else f"{self.adapter_id}_write_failed",
