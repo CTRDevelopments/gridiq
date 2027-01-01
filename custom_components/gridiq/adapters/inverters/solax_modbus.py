@@ -149,14 +149,15 @@ def resolve_select_option(
     if not options:
         return None
 
+    norm_cands = [str(w).strip().lower() for w in candidates if str(w).strip()]
     # Exact case-insensitive match first
-    for want in candidates:
+    for want in norm_cands:
         for opt in options:
             if str(opt).strip().lower() == want:
                 return str(opt)
 
     # Substring match fallback (e.g. "Self-Use - No Timed Charge/Discharge")
-    for want in candidates:
+    for want in norm_cands:
         for opt in options:
             opt_norm = str(opt).strip().lower()
             if want in opt_norm:

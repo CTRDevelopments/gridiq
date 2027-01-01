@@ -11111,7 +11111,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.104"
+    assert manifest["version"] == VERSION == "0.8.0-beta.105"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11279,7 +11279,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.104"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.105"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11310,7 +11310,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.104"
+    assert report.bundle_version == "0.8.0-beta.105"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11320,16 +11320,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.104"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.105"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.104"
+    assert wrapped_report.bundle_version == "0.8.0-beta.105"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.104"
+    assert sample_report.bundle_version == "0.8.0-beta.105"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18319,7 +18319,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-461%20passing" in rm_txt
+    assert "pytest-464%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18474,7 +18474,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-461%20passing" in rm_txt
+    assert "pytest-464%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18524,7 +18524,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-461%20passing" in rm_txt
+    assert "pytest-464%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18574,7 +18574,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-461%20passing" in rm_txt
+    assert "pytest-464%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18632,7 +18632,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-461%20passing" in rm_txt
+    assert "pytest-464%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22125,7 +22125,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.104" in mv_txt
+    assert "v0.8.0-beta.105" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22277,7 +22277,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.104" in mv
+    assert "v0.8.0-beta.105" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -25413,6 +25413,120 @@ def test_beta104_energy_card_learned_dc_and_inv_eff_display_and_translations_par
     assert "required_inverter_ac_rating" in en["options"]["error"]
     assert "(default 7.0 kW)" not in en["config"]["step"]["inverter"]["data_description"]["inverter_offgrid_limit_kw"]
 
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.105: SAFE PASSIVE BASELINE WORK-MODE GUARD (NEVER SAVE OR RESTORE ACTIVE
+#           FORCED CHARGE / DISCHARGE OVERRIDE MODES ON STOP OR SHADOW MODE)
+# =============================================================================
+
+
+@pytest.mark.asyncio
+async def test_beta105_sigenergy_never_saves_or_restores_command_discharging_baseline(
+    fake_hass: Any,
+) -> None:
+    """If Sigenergy is in 'Command Discharging (ESS First)' when GridIQ takes over (e.g. migrating from an existing HA automation), baseline saves 'Maximum Self Consumption' instead — and legacy stored Command baselines are healed on Stop/Shadow Mode."""
+    from custom_components.gridiq.adapters.base import InverterIntent, InverterIntentType
+    from custom_components.gridiq.const import (
+        CONF_INVERTER_BACKEND,
+        CONF_SIGEN_EMS_MODE_ENTITY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH,
+        INVERTER_BACKEND_SIGENERGY,
+    )
+
+    _install_state_applying_services(fake_hass)
+    sigen_opts = [
+        "Maximum Self Consumption",
+        "Standby",
+        "Command Charging (Grid First)",
+        "Command Discharging (ESS First)",
+    ]
+    fake_hass.states.set("switch.sigen_rem", "on")
+    fake_hass.states.set("select.sigen_mode", "Command Discharging (ESS First)", {"options": sigen_opts})
+
+    cfg = {
+        CONF_INVERTER_BACKEND: INVERTER_BACKEND_SIGENERGY,
+        CONF_SIGEN_REMOTE_EMS_SWITCH: "switch.sigen_rem",
+        CONF_SIGEN_EMS_MODE_ENTITY: "select.sigen_mode",
+    }
+    coord = _make_coordinator(fake_hass, cfg)
+
+    # 1. Capture-time sanitization: never stores "Command Discharging (ESS First)" as baseline!
+    baseline, changed = capture_inverter_baseline(coord)
+    assert changed is True
+    assert baseline["original_work_mode"] == "Maximum Self Consumption"
+
+    # 2. Restore-time healing: simulate a tester upgrading from beta.104 who ALREADY had
+    #    "Command Discharging (ESS First)" persisted in .storage from an earlier takeover!
+    coord2 = _make_coordinator(fake_hass, cfg)
+    b2 = coord2.storage.get_inverter_baseline()
+    b2["original_work_mode"] = "Command Discharging (ESS First)"
+    b2["active_control"] = True
+    coord2.storage.mark_inverter_field_modified("work_mode")
+    coord2.storage.record_inverter_last_written("work_mode", "Command Discharging (ESS First)")
+    fake_hass.states.set("select.sigen_mode", "Command Discharging (ESS First)", {"options": sigen_opts})
+
+    res = await async_restore_inverter_baseline(
+        coord2, reason="Shadow Mode Enabled", clear_baseline=True, only_modified=True, schedule_retry=False
+    )
+    assert res is not None and res.applied is True
+    assert fake_hass.states.get("select.sigen_mode").state == "Maximum Self Consumption"
+
+    # 3. Passive user modes (like "Standby") are STILL preserved verbatim!
+    fake_hass.states.set("select.sigen_mode", "Standby", {"options": sigen_opts})
+    coord3 = _make_coordinator(fake_hass, cfg)
+    b3, _ = capture_inverter_baseline(coord3)
+    assert b3["original_work_mode"] == "Standby"
+
+
+@pytest.mark.asyncio
+async def test_beta105_cross_brand_forced_work_mode_sanitization_preserves_passive_modes(
+    fake_hass: Any,
+) -> None:
+    """FoxESS, GoodWe EMS, SolarEdge, and SolaX sanitize active Force Charge/Discharge modes to safe passive Self-Use while preserving passive modes like Feed-in First or Back-up."""
+    from custom_components.gridiq.const import (
+        CONF_GOODWE_CONTROL_METHOD,
+        CONF_GOODWE_EMS_MODE_ENTITY,
+        CONF_INVERTER_BACKEND,
+        CONF_SE_COMMAND_MODE_ENTITY,
+        CONF_WORK_MODE_ENTITY,
+        GOODWE_CTRL_EMS,
+        INVERTER_BACKEND_FOXESS,
+        INVERTER_BACKEND_GOODWE,
+        INVERTER_BACKEND_SOLAREDGE,
+        INVERTER_BACKEND_SOLAX_MODBUS,
+    )
+
+    cases = [
+        # (backend, key, eid, forced_mode, passive_mode, options, expected_safe, extra)
+        (INVERTER_BACKEND_FOXESS, CONF_WORK_MODE_ENTITY, "select.f_m", "Force Discharge", "Feed-in First", ["Self Use", "Feed-in First", "Back-up", "Force Charge", "Force Discharge"], "Self Use", {}),
+        (INVERTER_BACKEND_GOODWE, CONF_GOODWE_EMS_MODE_ENTITY, "select.g_m", "discharge_pv", "battery_standby", ["auto", "battery_standby", "charge_pv", "discharge_pv"], "auto", {CONF_GOODWE_CONTROL_METHOD: GOODWE_CTRL_EMS}),
+        (INVERTER_BACKEND_SOLAREDGE, CONF_SE_COMMAND_MODE_ENTITY, "select.s_m", "Maximize Export", "Charge from Solar Power Only", ["Maximize Self Consumption", "Charge from Solar Power Only", "Maximize Export"], "Maximize Self Consumption", {}),
+        (INVERTER_BACKEND_SOLAX_MODBUS, CONF_WORK_MODE_ENTITY, "select.x_m", "Force Charge", "Back Up Mode", ["Self Use", "Back Up Mode", "Force Charge"], "Self Use", {}),
+    ]
+    for backend, key, eid, forced_m, passive_m, opts, expected_safe, extra in cases:
+        cfg = {CONF_INVERTER_BACKEND: backend, key: eid, **extra}
+
+        fake_hass.states.set(eid, forced_m, {"options": opts})
+        c_forced = _make_coordinator(fake_hass, cfg)
+        b_forced, _ = capture_inverter_baseline(c_forced)
+        assert b_forced["original_work_mode"] == expected_safe, f"{backend} saved forced mode {forced_m!r}!"
+
+        fake_hass.states.set(eid, passive_m, {"options": opts})
+        c_pass = _make_coordinator(fake_hass, cfg)
+        b_pass, _ = capture_inverter_baseline(c_pass)
+        assert b_pass["original_work_mode"] == passive_m, f"{backend} altered passive mode {passive_m!r}!"
+
+
+def test_beta105_readme_badge_parity() -> None:
+    """README test count badge and body match actual pytest function count at beta.105."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm
     assert f"**{actual_tests} `pytest` tests**" in rm

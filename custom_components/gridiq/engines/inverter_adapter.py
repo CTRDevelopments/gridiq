@@ -94,6 +94,8 @@ from ..const import (
     CONF_EV_MODE_ENTITY,
     CONF_FORCE_CHARGE_SWITCH_ENTITY,
     CONF_FORCE_DISCHARGE_SWITCH_ENTITY,
+    CONF_MODE_OPT_FORCE_DISCHARGE,
+    CONF_MODE_OPT_FORCE_CHARGE,
     CONF_FREE_ENERGY_CALENDAR,
     CONF_FOX_MAX_SOC_ENTITY,
     CONF_GIV_CHARGE_TARGET_SOC_ENTITY,
@@ -321,6 +323,165 @@ def _read_extra_entity_val(hass: HomeAssistant, eid: str) -> Any:
     return raw
 
 
+_FORCED_OVERRIDE_WORK_MODE_TOKENS: dict[str, tuple[str, ...]] = {
+    INVERTER_BACKEND_SIGENERGY: (
+        "command charging",
+        "command discharging",
+    ),
+    INVERTER_BACKEND_FOXESS: (
+        "force charge",
+        "forced charge",
+        "force discharge",
+        "forced discharge",
+    ),
+    INVERTER_BACKEND_GOODWE: (
+        "charge_pv",
+        "charge pv",
+        "buy_power",
+        "buy power",
+        "charge_battery",
+        "charge battery",
+        "charge_bat",
+        "import_ac",
+        "import ac",
+        "discharge_pv",
+        "discharge pv",
+        "sell_power",
+        "sell power",
+        "export_ac",
+        "export ac",
+        "discharge_battery",
+        "discharge battery",
+        "eco_charge",
+        "eco charge",
+        "eco_discharge",
+        "eco discharge",
+    ),
+    INVERTER_BACKEND_SOLAREDGE: (
+        "charge from solar power and grid",
+        "charge from solar power & grid",
+        "charge from pv and ac",
+        "charge from solar and grid",
+        "charge from pv + ac",
+        "discharge to maximize export",
+        "discharge to maximise export",
+        "maximize export",
+        "maximise export",
+    ),
+    INVERTER_BACKEND_GIVENERGY: (
+        "timed export",
+        "timed discharge",
+        "force charge",
+        "forced charge",
+        "force discharge",
+        "forced discharge",
+    ),
+}
+for _sx_b in SOLAX_FAMILY_BACKENDS:
+    _FORCED_OVERRIDE_WORK_MODE_TOKENS[_sx_b] = (
+        "force charge",
+        "forced charge",
+        "force discharge",
+        "forced discharge",
+        "force time use",
+    )
+
+_GENERIC_FORCED_WORK_MODE_TOKENS: tuple[str, ...] = (
+    "force charge",
+    "forced charge",
+    "force discharge",
+    "forced discharge",
+    "command charging",
+    "command discharging",
+)
+
+
+def is_forced_override_work_mode(
+    adapter_id: str,
+    raw_mode: str | None,
+    config: dict[str, Any] | None = None,
+) -> bool:
+    """Return True when raw_mode is an active forced-charge / forced-discharge override
+    that should never be saved or restored as an unmanaged resting baseline.
+
+    Passive resting modes (Self-Use, Maximum Self Consumption, Standby, Back-up,
+    Feed-in First, Time of Use, Eco, Off, etc.) always return False and are preserved verbatim.
+    """
+    mode_l = str(raw_mode or "").strip().lower()
+    if not mode_l:
+        return False
+    tokens = _FORCED_OVERRIDE_WORK_MODE_TOKENS.get(adapter_id, _GENERIC_FORCED_WORK_MODE_TOKENS)
+    if any(tok in mode_l for tok in tokens):
+        return True
+    if config:
+        for opt_k in (CONF_MODE_OPT_FORCE_CHARGE, CONF_MODE_OPT_FORCE_DISCHARGE):
+            cfg_opt = str(config.get(opt_k) or "").strip().lower()
+            if cfg_opt and mode_l == cfg_opt:
+                return True
+    return False
+
+
+def _resolve_safe_passive_self_use_mode(
+    hass: HomeAssistant,
+    adapter: BaseInverterAdapter,
+    cfg: dict[str, Any],
+    wm_eid: str,
+) -> str | None:
+    """Resolve the active adapter's safe passive Self-Use option on wm_eid."""
+    if not wm_eid:
+        return None
+    if adapter.adapter_id == INVERTER_BACKEND_SIGENERGY and hasattr(adapter, "resolve_ems_option"):
+        return adapter.resolve_ems_option(hass, cfg, wm_eid, InverterIntentType.SELF_USE)
+    if adapter.adapter_id == INVERTER_BACKEND_SOLAREDGE and hasattr(adapter, "resolve_mode_option"):
+        return adapter.resolve_mode_option(hass, wm_eid, InverterIntentType.SELF_USE)
+    if adapter.adapter_id == INVERTER_BACKEND_FOXESS:
+        return resolve_select_option(hass, wm_eid, ("self use", "self-use", "selfuse"))
+    if adapter.adapter_id == INVERTER_BACKEND_GIVENERGY:
+        return resolve_select_option(hass, wm_eid, ("eco", "self consumption", "dynamic"))
+    if adapter.adapter_id == INVERTER_BACKEND_GOODWE:
+        gw_m = adapter._effective_control_method(cfg) if hasattr(adapter, "_effective_control_method") else ""
+        opts = _GOODWE_EMS_OPTIONS["self_use"] if gw_m == GOODWE_CTRL_EMS else _GOODWE_OP_OPTIONS["self_use"]
+        return resolve_select_option(hass, wm_eid, opts)
+    if adapter.adapter_id in SOLAX_FAMILY_BACKENDS:
+        return resolve_select_option(hass, wm_eid, _WORK_MODE_OPTIONS["self_use"])
+    if hasattr(adapter, "_resolve_mode_option"):
+        return adapter._resolve_mode_option(hass, cfg, wm_eid, InverterIntentType.SELF_USE)
+    return None
+
+
+def sanitize_baseline_work_mode(
+    hass: HomeAssistant,
+    adapter: BaseInverterAdapter,
+    cfg: dict[str, Any],
+    wm_eid: str,
+    raw_mode: str | None,
+) -> tuple[str | None, bool]:
+    """Replace an active forced-override work mode with the adapter's safe passive Self-Use mode.
+
+    Returns (sanitized_mode, was_sanitized). Passive user modes are returned untouched.
+    """
+    if not raw_mode or not is_forced_override_work_mode(adapter.adapter_id, raw_mode, cfg):
+        return raw_mode, False
+    safe_opt = _resolve_safe_passive_self_use_mode(hass, adapter, cfg, wm_eid)
+    if safe_opt:
+        _LOGGER.info(
+            "GridIQ baseline (%s): refusing to save/restore active forced mode '%s' on %s — "
+            "substituting safe passive mode '%s'",
+            adapter.adapter_id,
+            raw_mode,
+            wm_eid,
+            safe_opt,
+        )
+        return safe_opt, True
+    _LOGGER.info(
+        "GridIQ baseline (%s): skipping active forced mode '%s' on %s (no passive Self-Use option found)",
+        adapter.adapter_id,
+        raw_mode,
+        wm_eid,
+    )
+    return None, True
+
+
 def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str, Any], bool]:
     """Snapshot original inverter Min SoC, power limits, and work mode before GridIQ's first write.
 
@@ -370,8 +531,10 @@ def capture_inverter_baseline(coordinator: GridIQCoordinator) -> tuple[dict[str,
         if wm_eid:
             wm_val = read_str(hass, str(wm_eid))
             if wm_val:
-                baseline["original_work_mode"] = wm_val
-                changed = True
+                safe_wm, _ = sanitize_baseline_work_mode(hass, adapter, cfg, str(wm_eid), wm_val)
+                if safe_wm:
+                    baseline["original_work_mode"] = safe_wm
+                    changed = True
 
     for extra_conf_key in _EXTRA_BASELINE_KEYS_BY_BACKEND.get(adapter.adapter_id, ()):
         extra_eid = str(cfg.get(extra_conf_key) or "").strip()
@@ -2639,9 +2802,15 @@ def reconcile_inverter_baseline(
                     lw_lim = storage.get_inverter_last_written(f_name)
                     _handle(f_name, reconcile_baseline_field(cur_lim, exp_lim, lw_lim, tol=tol))
 
-    # 3. Work Mode (respects brand-specific get_work_mode_entity_id)
+    # 3. Work Mode (respects brand-specific get_work_mode_entity_id & heals legacy forced-mode baselines)
     orig_wm = baseline.get("original_work_mode")
     wm_eid = adapter.get_work_mode_entity_id(cfg)
+    if orig_wm and wm_eid:
+        healed_wm, was_healed = sanitize_baseline_work_mode(hass, adapter, cfg, str(wm_eid), str(orig_wm))
+        if was_healed:
+            baseline["original_work_mode"] = healed_wm
+            orig_wm = healed_wm
+            changed = True
     if _tracked("work_mode", orig_wm):
         if orig_wm is None or not wm_eid:
             if clear_resolved and "work_mode" in modified:
@@ -2650,7 +2819,12 @@ def reconcile_inverter_baseline(
         else:
             cur_wm = _read_avail_state_str(hass, str(wm_eid))
             lw_wm = storage.get_inverter_last_written("work_mode")
-            _handle("work_mode", reconcile_baseline_field(cur_wm, orig_wm, lw_wm, is_str=True))
+            # If the inverter is currently stranded in a forced override mode while restoring
+            # (e.g. captured from a prior automation before GridIQ wrote), always switch it to safe Self-Use.
+            if cur_wm and lw_wm is None and is_forced_override_work_mode(adapter.adapter_id, cur_wm, cfg):
+                _handle("work_mode", "rewrite")
+            else:
+                _handle("work_mode", reconcile_baseline_field(cur_wm, orig_wm, lw_wm, is_str=True))
 
     # 4. SolaX Mode 1 Remote Control Mode
     if solax_method == SOLAX_CTRL_MODE1 and "rc_mode" in modified:
