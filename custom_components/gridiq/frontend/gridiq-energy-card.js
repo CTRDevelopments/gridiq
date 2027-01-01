@@ -9267,13 +9267,13 @@ export function registerEnergyCard(shared) {
                 </div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;">
-                ${(info.quick_topics || []).map((t) => `<button type="button" class="pill-btn" style="font-size:11px;padding:4px 10px;border-radius:999px;" data-pe-topic="${this._escHtml(t.id)}" ${this._peBusy ? 'disabled' : ''}>${this._escHtml(t.label)}</button>`).join('')}
+                ${(info.quick_topics || []).map((t) => `<button type="button" class="ac-btn" style="font-size:11px;padding:5px 11px;border-radius:999px;" data-pe-topic="${this._escHtml(t.id)}" ${this._peBusy ? 'disabled' : ''}>${this._escHtml(t.label)}</button>`).join('')}
               </div>
               <div style="max-height:280px;overflow-y:auto;margin-bottom:8px;">${msgsHtml}</div>
               <div style="display:flex;gap:6px;align-items:center;">
                 <input type="text" data-pe-input value="${this._escHtml(this._peInput || '')}" placeholder="${this._peListening ? 'Listening… speak your question' : 'Ask why it stopped exporting, next charge, EV status…'}" style="flex:1;min-width:0;background:var(--giq-surf-2);color:var(--giq-text-hi);border:1px solid rgba(255,255,255,0.14);border-radius:10px;padding:7px 10px;font-size:12px;" ${this._peBusy ? 'disabled' : ''} />
-                ${hasMic ? `<button type="button" class="pill-btn" style="padding:6px 10px;border-radius:10px;${this._peListening ? 'background:rgba(239,68,68,0.22);border-color:rgba(239,68,68,0.55);color:#FCA5A5;' : ''}" data-pe-mic title="Speak your question">${this._peListening ? '⏹' : '🎤'}</button>` : ''}
-                <button type="button" class="pill-btn" style="padding:6px 12px;border-radius:10px;background:rgba(56,189,248,0.16);border-color:rgba(56,189,248,0.4);color:var(--giq-cyan-txt);" data-pe-send ${this._peBusy ? 'disabled' : ''}>${this._peBusy ? 'Thinking…' : 'Ask'}</button>
+                ${hasMic ? `<button type="button" class="ac-btn" style="padding:6px 10px;border-radius:10px;${this._peListening ? 'background:rgba(239,68,68,0.22);border-color:rgba(239,68,68,0.55);color:#FCA5A5;' : ''}" data-pe-mic title="Speak your question">${this._peListening ? '⏹' : '🎤'}</button>` : ''}
+                <button type="button" class="ac-btn ac-btn-primary" style="padding:6px 14px;border-radius:10px;" data-pe-send ${this._peBusy ? 'disabled' : ''}>${this._peBusy ? 'Thinking…' : 'Ask'}</button>
               </div>
               ${!info.has_llm_agent ? `<div style="margin-top:6px;font-size:10.5px;color:var(--giq-text-mid);opacity:0.85;">Tip: Add Google Gemini, OpenAI, Anthropic Claude, or a LAN Ollama agent in <strong>HA Settings → Devices &amp; Services</strong> to unlock open-ended AI chat (and whole-home voice via HA Assist).</div>` : ''}
             </div>

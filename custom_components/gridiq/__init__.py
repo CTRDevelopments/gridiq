@@ -2219,9 +2219,8 @@ async def _ws_reset_thermal_learner(
     msg: dict[str, Any],
 ) -> None:
     """Reset passive thermal learner samples, SPF ledger & calibration history."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     payload = await async_reset_thermal_learner(coordinator)
     coordinator.data["thermal_learner"] = payload
@@ -2242,9 +2241,8 @@ async def _ws_bootstrap_thermal_learner(
     msg: dict[str, Any],
 ) -> None:
     """Scan up to 14 days of HA recorder history to seed passive thermal learner immediately."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     payload = await async_bootstrap_thermal_learner_from_history(coordinator, days=int(msg.get("days", 14)))
     coordinator.data["thermal_learner"] = payload
@@ -2265,9 +2263,8 @@ async def _ws_set_thermal_learning(
     msg: dict[str, Any],
 ) -> None:
     """Pause or resume passive thermal learning."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     tl = get_thermal_learning_state(coordinator)
     tl["enabled"] = bool(msg["enabled"])
@@ -2292,9 +2289,8 @@ async def _ws_set_coupled_thermal_execute(
     msg: dict[str, Any],
 ) -> None:
     """Enable or disable opt-in execution of the winning coupled thermal strategy."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     want = bool(msg["enabled"])
     if want and not getattr(coordinator, "tariff_configured", True):
@@ -2353,9 +2349,8 @@ async def _ws_ask_plan_explainer(
     msg: dict[str, Any],
 ) -> None:
     """Answer a question about the 48h plan via GridIQ Instant or an HA LLM Conversation Agent."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     from .engines.plan_explainer import async_explain_plan
 
@@ -2381,9 +2376,8 @@ async def _ws_log_gen_service(
     msg: dict[str, Any],
 ) -> None:
     """Record completed generator oil change / service & reset service-hour counter."""
-    coordinator = _resolve_ws_coordinator(hass, msg.get("entry_id"))
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
-        connection.send_error(msg["id"], "not_found", "GridIQ coordinator not found")
         return
     res = await async_log_generator_service(coordinator)
     connection.send_result(msg["id"], res)
