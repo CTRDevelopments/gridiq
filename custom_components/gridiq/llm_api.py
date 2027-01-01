@@ -57,12 +57,15 @@ _LOGGER = logging.getLogger(__name__)
 _TIME_HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 API_PROMPT = (
-    "You have read-only access to GridIQ Energy Controller telemetry, 24h causal decisions, "
-    "48h optimization plans, verified savings vs Basic Off-Peak Timer & Standard Tariff, and "
-    "Tier 2 health checks. You CANNOT change settings, toggle modes, or send hardware commands. "
-    "Use `gridiq_explain_decisions` with `around_time` (e.g. '16:30') to answer 'why did GridIQ...' "
-    "questions, `gridiq_get_plan` for upcoming charge/export schedules, and "
-    "`gridiq_get_savings_summary` for financial results."
+    "You have read-only access to GridIQ Energy Controller live status, 24-hour decision log, "
+    "48-hour energy plan, verified savings vs a Basic Off-Peak Timer and Standard Tariff, "
+    "system health checks, and a configuration review audit. You CANNOT change settings, toggle modes, "
+    "or send hardware commands. Use `gridiq_explain_decisions` with `around_time` (e.g. '16:30') to "
+    "answer 'why did GridIQ...' questions, `gridiq_get_plan` for upcoming charge/export schedules, "
+    "`gridiq_get_savings_summary` for today's running bill and verified daily scores, and "
+    "`gridiq_review_setup` when asked to review settings or tuning. Always reply in plain, everyday "
+    "English for homeowners: say 'Best Possible' instead of 'Oracle', 'Daily Score' instead of "
+    "'hindsight score', '48-hour schedule' instead of 'DP', and 'heating control' instead of 'MPC'."
 )
 
 
@@ -513,20 +516,48 @@ def build_savings_summary(
     *,
     days_limit: int = 7,
 ) -> dict[str, Any]:
-    """Return verified savings vs Basic Timer & Standard Tariff plus Tariff Watchdog summary."""
+    """Return today's running bill plus verified savings vs Basic Timer & Standard Tariff and Tariff Watchdog."""
     lim = max(1, min(30, int(days_limit or 7)))
     lg = get_savings_ledger_payload(coordinator)
     yday = lg.get("yesterday")
     wd = lg.get("tariff_watchdog") or {}
     recent_days = list(lg.get("days") or [])[-lim:]
 
+    # Live running totals for today so AI assistants always see today's bill (not "unavailable")
+    data = coordinator.data if isinstance(getattr(coordinator, "data", None), dict) else {}
+    stor = getattr(coordinator, "storage", None)
+    billing = ((stor.data or {}).get("daily_billing") or {}) if stor is not None else {}
+    today_spend = data.get("daily_electricity_spend_gbp")
+    today_rebate = data.get("daily_electricity_rebate_gbp")
+    today_net = data.get("daily_net_electricity_cost_gbp")
+    if today_spend is None and isinstance(billing, dict) and billing.get("date"):
+        st_chg = float(billing.get("standing_charge_gbp", 0.0) or 0.0)
+        today_spend = round(float(billing.get("import_cost_gbp", 0.0) or 0.0) + st_chg, 2)
+    if today_rebate is None and isinstance(billing, dict) and billing.get("date"):
+        today_rebate = round(float(billing.get("rebate_gbp", 0.0) or 0.0), 2)
+    if today_net is None and (today_spend is not None or today_rebate is not None):
+        today_net = round(float(today_spend or 0.0) - float(today_rebate or 0.0), 2)
+
+    today_summary: dict[str, Any] | None = None
+    if today_net is not None or (isinstance(billing, dict) and billing.get("date")):
+        today_summary = {
+            "date": str(billing.get("date") or ""),
+            "spend_gbp": round(float(today_spend or 0.0), 2),
+            "export_credit_gbp": round(float(today_rebate or 0.0), 2),
+            "net_cost_gbp": round(float(today_net or 0.0), 2),
+            "import_kwh": round(float(billing.get("import_kwh", 0.0) or 0.0), 2),
+            "export_kwh": round(float(billing.get("export_kwh", 0.0) or 0.0), 2),
+            "note": "Running total for today so far; verified Daily Score is calculated at midnight.",
+        }
+
     return {
         "entry_id": getattr(coordinator.entry, "entry_id", "unknown"),
+        "today": today_summary,
         "live_days_30d": lg.get("live_days_30d", 0),
         "shadow_days_30d": lg.get("shadow_days_30d", 0),
         "avg_score_30d": lg.get("avg_score_30d"),
         "avg_grade_30d": lg.get("avg_grade_30d"),
-        "avg_regret_30d_gbp": lg.get("avg_regret_30d_gbp"),
+        "avg_gap_to_best_possible_30d_gbp": lg.get("avg_regret_30d_gbp"),
         "gridiq_gain_vs_basic_timer_30d_gbp": lg.get("gridiq_gain_vs_basic_timer_30d_gbp", 0.0),
         "basic_timer_legacy_days_30d": lg.get("basic_timer_legacy_days_30d", 0),
         "total_savings_vs_standard_tariff_30d_gbp": lg.get("total_savings_vs_standard_tariff_30d_gbp", 0.0),
@@ -537,11 +568,12 @@ def build_savings_summary(
             {
                 "date": yday.get("date"),
                 "operating_mode": yday.get("operating_mode"),
-                "actual_net_gbp": yday.get("actual_net_gbp"),
-                "oracle_net_gbp": yday.get("oracle_net_gbp"),
-                "score_pct": yday.get("score_pct"),
+                "actual_net_gbp": yday.get("actual_adj_net_gbp", yday.get("actual_net_gbp")),
+                "cash_net_gbp": yday.get("actual_net_gbp"),
+                "best_possible_net_gbp": yday.get("oracle_net_gbp"),
+                "daily_score_pct": yday.get("score_pct"),
                 "grade": yday.get("grade"),
-                "regret_gbp": yday.get("regret_gbp"),
+                "gap_to_best_possible_gbp": yday.get("regret_gbp"),
                 "savings_vs_standard_tariff_gbp": yday.get("savings_vs_standard_tariff_gbp"),
                 "gridiq_gain_vs_basic_timer_gbp": yday.get("gridiq_gain_vs_basic_timer_gbp"),
                 "basic_timer_legacy_fallback": bool(yday.get("basic_timer_legacy_fallback", False)),
@@ -660,7 +692,7 @@ if ha_llm is not None:
         name = "gridiq_explain_decisions"
         title = "Explain GridIQ Decisions"
         description = (
-            "Explain GridIQ's recent decisions from the 24-hour causal Decision Timeline "
+            "Explain GridIQ's recent decisions from the 24-hour Decision Timeline "
             "(e.g. 'Why did GridIQ export at 16:30?' or 'Why did the EV pause?'). Supports "
             "optional category and HH:MM around_time filtering. Strictly read-only."
         )
@@ -739,9 +771,9 @@ if ha_llm is not None:
         name = "gridiq_get_savings_summary"
         title = "Get GridIQ Savings Summary"
         description = (
-            "Get GridIQ's verified rolling 30-day savings against a Basic Off-Peak Timer and "
-            "Regional Standard Variable flat tariff, yesterday's Oracle hindsight score & grade, "
-            "and 30-day Tariff Watchdog switching recommendation. Strictly read-only."
+            "Get today's running electricity cost and export credit, verified rolling 30-day savings "
+            "against a Basic Off-Peak Timer and Standard Variable tariff, yesterday's Daily Score, "
+            "grade, and Best Possible benchmark, plus the 30-day Tariff Watchdog comparison. Strictly read-only."
         )
         parameters = vol.Schema(
             {
@@ -773,8 +805,8 @@ if ha_llm is not None:
         name = "gridiq_get_health_check"
         title = "Run GridIQ Health Check"
         description = (
-            "Run GridIQ's read-only Tier 2 Health Check (telemetry sensors, power balance polarity, "
-            "dispatch readiness, adapter conflicts, tariff rates, HA 16 KB recorder hygiene, and "
+            "Run GridIQ's read-only System Health Check (telemetry sensors, power direction checks, "
+            "dispatch readiness, external app conflicts, tariff rates, recorder health, and "
             "commissioning scorecard status). Strictly read-only."
         )
         parameters = vol.Schema(
@@ -796,8 +828,40 @@ if ha_llm is not None:
             except HomeAssistantError as err:
                 return _wrap_tool_result({"error": str(err)})
 
+    class GridIQReviewSetupTool(_BaseGridIQReadOnlyTool):
+        """Read-only configuration & tuning audit ('Review my GridIQ setup')."""
+
+        name = "gridiq_review_setup"
+        title = "Review GridIQ Setup & Tuning"
+        description = (
+            "Run a read-only audit of the homeowner's GridIQ settings and tuning (inverter AC rating vs "
+            "export limit, battery efficiency learning, wear cost vs tariff spread, Tariff Watchdog "
+            "opportunities, Shadow Mode, holiday/unusual load exclusions, thermal calibration, and health "
+            "warnings). Strictly read-only."
+        )
+        parameters = vol.Schema(
+            {
+                vol.Optional("entry_id"): str,
+            }
+        )
+
+        async def async_call(
+            self,
+            hass: HomeAssistant,
+            tool_input: Any,
+            llm_context: Any,
+        ) -> Any:
+            args = getattr(tool_input, "tool_args", {}) or {}
+            try:
+                coord = _resolve_coordinator(hass, args.get("entry_id"), require_llm_enabled=True)
+                from .engines.plan_explainer import build_setup_review
+
+                return _wrap_tool_result(build_setup_review(coord))
+            except HomeAssistantError as err:
+                return _wrap_tool_result({"error": str(err)})
+
     class GridIQReadOnlyAPI(ha_llm.API):
-        """Scoped read-only Home Assistant LLM API exposing GridIQ's 5 explanation tools."""
+        """Scoped read-only Home Assistant LLM API exposing GridIQ's 6 explanation & audit tools."""
 
         def __init__(self, hass: HomeAssistant) -> None:
             super().__init__(hass=hass, id=LLM_API_ID, name=LLM_API_NAME)
@@ -807,6 +871,7 @@ if ha_llm is not None:
                 GridIQGetPlanTool(),
                 GridIQGetSavingsSummaryTool(),
                 GridIQGetHealthCheckTool(),
+                GridIQReviewSetupTool(),
             ]
 
         async def async_get_api_instance(self, llm_context: Any) -> Any:

@@ -7250,7 +7250,7 @@ export function registerEnergyCard(shared) {
       const lgPill = _lgY
         ? (_lgY.operating_mode === 'shadow'
           ? `Shadow Potential: +£${Number(_lgY.shadow_potential_gbp || 0).toFixed(2)} (${_lg.total_days_logged}d)`
-          : `Yesterday: ${Number(_lgY.score_pct || 0).toFixed(0)}% (${_lgY.grade || ''}) · £${Number(_lgY.regret_gbp || 0).toFixed(2)} from Oracle`)
+          : `Yesterday: ${Number(_lgY.score_pct || 0).toFixed(0)}% (${_lgY.grade || ''}) · £${Number(_lgY.regret_gbp || 0).toFixed(2)} from Best Possible`)
         : 'Awaiting 1st Midnight Rollover';
       const lgCls = _lgY && _lgY.operating_mode !== 'shadow' && Number(_lgY.score_pct || 0) >= 85 ? 'ok' : '';
       const schedSummary = `${visibleSlots.length} slots · ${bestSlot ? `Best ${bestSlot.rateP.toFixed(2)}p @ ${bestSlot.time}` : 'Awaiting rates'}`;
@@ -8285,7 +8285,7 @@ export function registerEnergyCard(shared) {
         const showTick = n <= 10 || idx === 0 || idx === n - 1 || idx % Math.ceil(n / 7) === 0;
         const tip = isSh
           ? `${d.date} · Shadow Mode · Potential +£${Number(d.shadow_potential_gbp || 0).toFixed(2)}`
-          : `${d.date} · ${Number(d.score_pct || 0).toFixed(0)}% (${d.grade}) · £${Number(d.regret_gbp || 0).toFixed(2)} from Oracle · ${d.reason_label || ''}`;
+          : `${d.date} · ${Number(d.score_pct || 0).toFixed(0)}% (${d.grade}) · £${Number(d.regret_gbp || 0).toFixed(2)} from Best Possible · ${d.reason_label || ''}`;
         return `<g><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2.5" fill="${fill}"><title>${this._escHtml(tip)}</title></rect>${showTick ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="8.5" fill="rgba(255,255,255,0.55)">${this._escHtml(lblDate)}</text>` : ''}</g>`;
       }).join('');
 
@@ -8500,7 +8500,7 @@ export function registerEnergyCard(shared) {
         const cashSubHtml = (!isPartial && Math.abs(socAdj) >= 0.05)
           ? `<div style="font-size:9.5px;color:var(--giq-text-lo);line-height:1.15;">cash ${this._fmtGbp(d.actual_net_gbp)}</div>`
           : '';
-        const oracleTip = `Perfect-hindsight SoC-adjusted optimum (apples-to-apples with Actual SoC-adjusted ${this._fmtGbp(actDisplayVal)})`;
+        const oracleTip = `Best Possible daily cost adjusted for battery charge level (apples-to-apples with Actual ${this._fmtGbp(actDisplayVal)})`;
         return `
           <tr>
             <td>${this._escHtml(d.date)}</td>
@@ -9113,15 +9113,23 @@ export function registerEnergyCard(shared) {
       this._lastWatchedSig = '';
       this._render();
       try {
+        const prevHist = Array.isArray(this._peMessages)
+          ? this._peMessages.slice(-2).map((m) => ({ q: m.question || '', a: m.answer || '' }))
+          : [];
         const msg = {
           type: 'gridiq/ask_plan_explainer',
           question: qTxt,
           topic: topic || null,
           agent_id: this._peAgentId || 'auto',
+          conversation_id: this._peConversationId || null,
+          history: prevHist,
+          last_topic: this._peLastTopic || null,
         };
         if (this._wsEntryId) msg.entry_id = this._wsEntryId;
         const res = await this._hass.callWS(msg);
         if (res && res.answer) {
+          if (res.conversation_id) this._peConversationId = res.conversation_id;
+          if (res.topic) this._peLastTopic = res.topic;
           const hist = Array.isArray(this._peMessages) ? [...this._peMessages] : [];
           hist.push({
             question: res.question || qTxt,
@@ -9129,7 +9137,7 @@ export function registerEnergyCard(shared) {
             agent_label: res.agent_label || 'GridIQ Instant',
             time: res.time || '',
           });
-          this._peMessages = hist.slice(-8);
+          this._peMessages = hist.slice(-10);
           if (this._peSpeakReplies && typeof window !== 'undefined' && window.speechSynthesis) {
             try {
               window.speechSynthesis.cancel();
@@ -9217,6 +9225,7 @@ export function registerEnergyCard(shared) {
           { id: 'ev_status', label: 'Why is EV paused/charging?' },
           { id: 'savings_check', label: "Today's savings & score?" },
           { id: 'health_check', label: 'Any warnings or conflicts?' },
+          { id: 'review_setup', label: 'Review my setup' },
         ],
       };
       const curAgentId = this._peAgentId || info.default_agent_id || 'gridiq_builtin';
@@ -9263,7 +9272,7 @@ export function registerEnergyCard(shared) {
                 </div>
                 <div style="display:flex;gap:6px;align-items:center;">
                   ${hasTts ? `<button type="button" class="seg-btn ${this._peSpeakReplies ? 'active' : ''}" data-pe-speak title="Read answers aloud in browser">🔊 ${this._peSpeakReplies ? 'Voice On' : 'Voice'}</button>` : ''}
-                  ${msgs.length ? '<button type="button" class="seg-btn" data-pe-clear>Clear</button>' : ''}
+                  ${msgs.length ? '<button type="button" class="seg-btn" data-pe-clear title="Start a fresh conversation">New Chat</button>' : ''}
                 </div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:9px;">
@@ -11622,6 +11631,12 @@ export function registerEnergyCard(shared) {
       const we = Array.isArray(snap.weekend_profile) && snap.weekend_profile.length === 24 ? snap.weekend_profile : new Array(24).fill(1);
       const fc = Array.isArray(snap.today_forecast) && snap.today_forecast.length === 24 ? snap.today_forecast : wk;
       const act = Array.isArray(snap.today_actual) && snap.today_actual.length === 24 ? snap.today_actual : new Array(24).fill(0);
+      const dowProfiles = (snap && typeof snap.dow_profiles === 'object' && snap.dow_profiles) ? snap.dow_profiles : {};
+      const dowDaily = (snap && typeof snap.dow_daily_kwh === 'object' && snap.dow_daily_kwh) ? snap.dow_daily_kwh : {};
+      const dowDays = (snap && typeof snap.dow_days === 'object' && snap.dow_days) ? snap.dow_days : {};
+      const selDow = this._loadDowSel || 'all';
+      const dowArr = (selDow !== 'all' && Array.isArray(dowProfiles[selDow]) && dowProfiles[selDow].length === 24) ? dowProfiles[selDow] : null;
+      const dowLabelMap = { mon: 'Mon', tue: 'Tue', wed: 'Wed', thu: 'Thu', fri: 'Fri', sat: 'Sat', sun: 'Sun' };
       const curHr = new Date().getHours();
 
       const W = 480;
@@ -11632,7 +11647,7 @@ export function registerEnergyCard(shared) {
       const padB = 26;
       const plotW = W - padL - padR;
       const plotH = H - padT - padB;
-      const maxVal = Math.max(1.5, ...wk, ...we, ...fc, ...act) * 1.12;
+      const maxVal = Math.max(1.5, ...wk, ...we, ...fc, ...act, ...(dowArr || [])) * 1.12;
 
       const xFor = (h) => padL + ((h + 0.5) / 24) * plotW;
       const yFor = (v) => padT + plotH - (Math.max(0, v) / maxVal) * plotH;
@@ -11669,8 +11684,9 @@ export function registerEnergyCard(shared) {
           <svg viewBox="0 0 ${W} ${H}" class="surf-svg" aria-label="24-Hour Household Load Curves">
             ${gridLines}
             ${actBars}
-            <path d="${polyPath(wk)}" fill="none" stroke="#4dd0e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-            <path d="${polyPath(we)}" fill="none" stroke="#b388ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${polyPath(wk)}" fill="none" stroke="#4dd0e1" stroke-width="${dowArr ? '1.2' : '2'}" stroke-opacity="${dowArr ? '0.45' : '1'}" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="${polyPath(we)}" fill="none" stroke="#b388ff" stroke-width="${dowArr ? '1.2' : '2'}" stroke-opacity="${dowArr ? '0.45' : '1'}" stroke-linecap="round" stroke-linejoin="round" />
+            ${dowArr ? `<path d="${polyPath(dowArr)}" fill="none" stroke="#ff8a65" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />` : ''}
             <path d="${polyPath(fc)}" fill="none" stroke="#ffd54f" stroke-width="2.1" stroke-dasharray="4.5 3" stroke-linecap="round" stroke-linejoin="round" />
             <line x1="${curX.toFixed(1)}" y1="${padT}" x2="${curX.toFixed(1)}" y2="${padT + plotH}" stroke="rgba(255,213,79,0.28)" stroke-width="1" stroke-dasharray="2 2" />
             <circle cx="${curX.toFixed(1)}" cy="${curY.toFixed(1)}" r="4.2" fill="#ffd54f" stroke="#111318" stroke-width="1.4">
@@ -11679,16 +11695,73 @@ export function registerEnergyCard(shared) {
             ${xTicks}
           </svg>
           <div class="surf-caption" style="flex-wrap:wrap;gap:8px;">
-            <span><span style="color:var(--giq-teal-txt)">━</span> Weekday (${Number(snap.weekday_daily_kwh || 0).toFixed(1)} kWh) · <span style="color:var(--giq-purple-txt)">━</span> Weekend (${Number(snap.weekend_daily_kwh || 0).toFixed(1)} kWh)</span>
+            <span>${dowArr ? `<span style="color:#ff8a65">━</span> <strong>${dowLabelMap[selDow] || selDow}</strong> (${Number(dowDaily[selDow] || 0).toFixed(1)} kWh · ${Number(dowDays[selDow] || 0)}d) · ` : ''}<span style="color:var(--giq-teal-txt)">━</span> Weekday (${Number(snap.weekday_daily_kwh || 0).toFixed(1)} kWh) · <span style="color:var(--giq-purple-txt)">━</span> Weekend (${Number(snap.weekend_daily_kwh || 0).toFixed(1)} kWh)</span>
             <span><span style="color:var(--giq-amber-txt)">╌</span> Today Forecast (${Number(snap.today_forecast_kwh || 0).toFixed(1)} kWh) · <span style="color:var(--giq-green-txt)">▮</span> Actuals</span>
           </div>
         </div>
       `;
     }
 
+    async _toggleLoadDayExclusion(dateStr, currentlyExcluded) {
+      if (!this._hass || !this._nativeMode || !dateStr) return;
+      try {
+        const msg = {
+          type: 'gridiq/toggle_load_day_exclusion',
+          date: dateStr,
+          exclude: !currentlyExcluded,
+        };
+        if (this._wsMeta && this._wsMeta.entry_id) msg.entry_id = this._wsMeta.entry_id;
+        const res = await this._hass.callWS(msg);
+        if (res && res.load_learning) {
+          this._loadLearningData = res.load_learning;
+        }
+      } catch (_e) {
+        // Ignore transient WS errors
+      } finally {
+        this._lastWatchedSig = '';
+        this._render();
+      }
+    }
+
     _renderLoadLearningVisual(snap) {
       const dayView = this._resolveActiveLoadDayView(snap);
       const view3d = this._loadPlotView !== '2d';
+      const selDow = this._loadDowSel || 'all';
+      const dowList = [
+        { k: 'all', l: 'Wk / We' },
+        { k: 'mon', l: 'Mon' },
+        { k: 'tue', l: 'Tue' },
+        { k: 'wed', l: 'Wed' },
+        { k: 'thu', l: 'Thu' },
+        { k: 'fri', l: 'Fri' },
+        { k: 'sat', l: 'Sat' },
+        { k: 'sun', l: 'Sun' },
+      ];
+      const dowDays = (snap && typeof snap.dow_days === 'object' && snap.dow_days) ? snap.dow_days : {};
+      const recentDays = Array.isArray(snap.recent_days) ? snap.recent_days : [];
+      const exclCnt = Number(snap.excluded_days_count || 0);
+
+      const recentStripHtml = recentDays.length
+        ? `
+          <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.025);border:1px solid rgba(255,255,255,0.07);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span style="font-size:11px;font-weight:700;color:var(--giq-text-hi);">Recent Days · Holiday &amp; Unusual-Day Filter</span>
+              <span style="font-size:10.5px;color:var(--giq-text-mid);">${exclCnt > 0 ? `${exclCnt} excluded from baseline · ` : ''}Tap any day to exclude or re-include</span>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;">
+              ${recentDays.slice(0, 14).map((d) => {
+                const isEx = Boolean(d.excluded);
+                const badge = isEx ? ` · ${this._escHtml(d.reason_label || 'Excluded')}` : '';
+                const stStyle = isEx
+                  ? 'background:rgba(245,158,11,0.14);border-color:rgba(245,158,11,0.45);color:var(--giq-amber-txt);text-decoration:line-through;'
+                  : '';
+                return `<button type="button" class="ac-btn" style="font-size:10.5px;padding:3px 9px;border-radius:999px;${stStyle}" data-load-excl-date="${this._escHtml(d.date)}" data-load-excl-cur="${isEx ? '1' : '0'}" title="${isEx ? 'Click to re-include this day in 7-day learning' : 'Click to exclude this holiday or unusual day from learning'}">${this._escHtml(d.label || d.date)} · ${Number(d.total_kwh || 0).toFixed(1)} kWh${badge}</button>`;
+              }).join('')}
+            </div>
+          </div>
+        `
+        : '';
+
       return `
         <div style="margin-top:10px;">
           <div class="bl-toolbar">
@@ -11696,7 +11769,7 @@ export function registerEnergyCard(shared) {
               ${view3d ? `
                 <button type="button" class="seg-btn ${dayView === 'weekday' ? 'active' : ''}" data-load-day="weekday">Weekday</button>
                 <button type="button" class="seg-btn ${dayView === 'weekend' ? 'active' : ''}" data-load-day="weekend">Weekend</button>
-              ` : '<span style="font-size:11px;color:var(--giq-text-mid);padding:0 6px;">24h Residual Base Load (excl. EV / HP / Diverter)</span>'}
+              ` : dowList.map((d) => `<button type="button" class="seg-btn ${selDow === d.k ? 'active' : ''}" data-load-dow="${d.k}" title="${d.k === 'all' ? 'Weekday vs Weekend averages' : `${d.l} learned profile (${Number(dowDays[d.k] || 0)} clean days)`}">${d.l}</button>`).join('')}
             </div>
             <div class="seg-group">
               <button type="button" class="seg-btn ${view3d ? 'active' : ''}" data-load-view="3d">3D Surface</button>
@@ -11706,6 +11779,7 @@ export function registerEnergyCard(shared) {
             </div>
           </div>
           ${view3d ? this._buildLoadSurface3DSvg(snap) : this._buildLoadCurves2DSvg(snap)}
+          ${recentStripHtml}
         </div>
       `;
     }
@@ -13451,6 +13525,16 @@ export function registerEnergyCard(shared) {
         this._lastWatchedSig = '';
         this._render();
       }));
+      bodyEl.querySelectorAll('[data-load-dow]').forEach((btn) => btn.addEventListener('click', () => {
+        this._loadDowSel = btn.dataset.loadDow || 'all';
+        this._lastWatchedSig = '';
+        this._render();
+      }));
+      bodyEl.querySelectorAll('[data-load-excl-date]').forEach((btn) => btn.addEventListener('click', () => {
+        const dt = btn.getAttribute('data-load-excl-date') || '';
+        const isEx = btn.getAttribute('data-load-excl-cur') === '1';
+        if (dt) this._toggleLoadDayExclusion(dt, isEx);
+      }));
       bodyEl.querySelectorAll('[data-load-view]').forEach((btn) => btn.addEventListener('click', () => {
         this._loadPlotView = btn.dataset.loadView;
         this._lastWatchedSig = '';
@@ -14036,6 +14120,7 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-pe-agent]').forEach((sel) => sel.addEventListener('change', (e) => {
         this._peAgentId = e.target.value || 'gridiq_builtin';
+        this._peConversationId = null;
         this._lastWatchedSig = '';
         this._render();
       }));
@@ -14069,6 +14154,8 @@ export function registerEnergyCard(shared) {
       }));
       bodyEl.querySelectorAll('[data-pe-clear]').forEach((btn) => btn.addEventListener('click', () => {
         this._peMessages = [];
+        this._peConversationId = null;
+        this._peLastTopic = null;
         this._lastWatchedSig = '';
         this._render();
       }));

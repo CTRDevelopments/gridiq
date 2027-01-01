@@ -2665,14 +2665,20 @@ class GridIQCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             resolve_day_type,
         )
         live_out_temp = get_live_outdoor_temp_c(self)
-        today_day_type, _, _ = resolve_day_type(self.hass, now.date(), today_date=now.date())
+        today_day_type, today_is_holiday, _ = resolve_day_type(self.hass, now.date(), today_date=now.date())
+        stored_day_type = "holiday" if (today_is_holiday and now.date().weekday() < 5) else today_day_type
         self.storage.update_hourly_usage(
             date_str,
             now.hour,
             self._usage_hour_accum_kwh,
             outdoor_temp_c=live_out_temp,
-            day_type=today_day_type,
+            day_type=stored_day_type,
         )
+        from .engines.plan_overrides import get_active_plan_override
+
+        _ov_rec = get_active_plan_override(self, now=now)
+        if _ov_rec and str(_ov_rec.get("preset") or "") in ("guests", "away"):
+            self.storage.record_override_usage_hours(date_str, str(_ov_rec["preset"]), elapsed_hrs)
         await self.storage.async_save()
 
         today_vals = self.storage.data.get("today_hourly_usage", [0.0] * 24)

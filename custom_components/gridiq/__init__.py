@@ -2339,6 +2339,9 @@ async def _ws_get_plan_explainer_info(
         vol.Optional("question", default=""): str,
         vol.Optional("topic"): vol.Any(str, None),
         vol.Optional("agent_id"): vol.Any(str, None),
+        vol.Optional("conversation_id"): vol.Any(str, None),
+        vol.Optional("history"): vol.Any(list, None),
+        vol.Optional("last_topic"): vol.Any(str, None),
         vol.Optional("entry_id"): str,
     }
 )
@@ -2348,7 +2351,7 @@ async def _ws_ask_plan_explainer(
     connection: websocket_api.ActiveConnection,
     msg: dict[str, Any],
 ) -> None:
-    """Answer a question about the 48h plan via GridIQ Instant or an HA LLM Conversation Agent."""
+    """Answer a question about the 48h plan via GridIQ Instant or a multi-turn HA LLM Agent."""
     coordinator = _resolve_ws_coordinator(hass, connection, msg)
     if coordinator is None:
         return
@@ -2359,8 +2362,40 @@ async def _ws_ask_plan_explainer(
         question=str(msg.get("question") or ""),
         topic=msg.get("topic"),
         agent_id=msg.get("agent_id"),
+        conversation_id=msg.get("conversation_id"),
+        history=msg.get("history"),
+        last_topic=msg.get("last_topic"),
     )
     connection.send_result(msg["id"], res)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): "gridiq/toggle_load_day_exclusion",
+        vol.Required("date"): str,
+        vol.Required("exclude"): bool,
+        vol.Optional("entry_id"): str,
+    }
+)
+@websocket_api.async_response
+async def _ws_toggle_load_day_exclusion(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> None:
+    """Manually exclude or re-include a calendar day in 7-day Household Load Learning."""
+    coordinator = _resolve_ws_coordinator(hass, connection, msg)
+    if coordinator is None:
+        return
+    d_str = str(msg["date"]).strip()
+    want_exclude = bool(msg["exclude"])
+    coordinator.storage.set_usage_day_exclusion(d_str, "manual" if want_exclude else "include")
+    await coordinator.storage.async_save()
+    from .engines.load_forecaster import get_load_learning_payload
+
+    payload = get_load_learning_payload(coordinator)
+    coordinator.data["load_learning"] = payload
+    connection.send_result(msg["id"], {"ok": True, "load_learning": payload})
 
 
 @websocket_api.websocket_command(
@@ -2445,6 +2480,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ("gridiq/log_gen_service", _ws_log_gen_service),
         ("gridiq/get_plan_explainer_info", _ws_get_plan_explainer_info),
         ("gridiq/ask_plan_explainer", _ws_ask_plan_explainer),
+        ("gridiq/toggle_load_day_exclusion", _ws_toggle_load_day_exclusion),
     ):
         if cmd_name not in ws_reg:
             websocket_api.async_register_command(hass, cmd_fn)

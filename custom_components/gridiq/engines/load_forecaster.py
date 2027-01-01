@@ -31,6 +31,12 @@ _MAX_THERMAL_SLOPE_KW_PER_C = 0.35
 _DRIFT_MIN_HOURS = 3
 _DRIFT_MIN_BASELINE_KWH = 1.5
 _DRIFT_DECAY_HOURS = 8.0
+_DOW_KEYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_DOW_LABELS: tuple[str, ...] = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_DOW_SHRINKAGE_K = 2.0
+_ANOMALY_DEV_FRAC = 0.40
+_ANOMALY_MIN_NORMAL_DAYS = 6
+_OVERRIDE_EXCLUDE_MIN_HOURS = 4.0
 
 LOAD_SURFACE_TEMP_MIDS: list[float] = [-2.5, 2.5, 7.5, 12.5, 17.5, 22.5]
 LOAD_SURFACE_TEMP_LABELS: list[str] = ["<0°C", "0–5°C", "5–10°C", "10–15°C", "15–20°C", "≥20°C"]
@@ -214,13 +220,11 @@ def compute_load_model(
         for h in range(24)
     ]
 
-    wk_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
-    we_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
-    all_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
-    weekday_dates: set[str] = set()
-    weekend_dates: set[str] = set()
-    parsed_days: list[tuple[str, datetime.date, str, float, list[float], list[float | None] | None]] = []
+    excl_hist: dict[str, str] = store.get("excluded_usage_days") or {}
+    ov_hrs_hist: dict[str, dict[str, float]] = store.get("override_usage_hours") or {}
 
+    # Pass 1: collect candidate days & evaluate Holiday / Plan-Override / Manual flags
+    raw_days: list[dict[str, Any]] = []
     for d_str, vals in history.items():
         if d_str == today_str or not isinstance(vals, list) or len(vals) != 24:
             continue
@@ -229,41 +233,119 @@ def compute_load_model(
         except ValueError:
             continue
         age_days = max(0, (today_date - d_obj).days)
-        if age_days > 45:
+        if age_days > 60:
             continue
+        active_hrs = sum(1 for h in range(24) if float(vals[h] or 0.0) > 0.01)
+        if active_hrs == 0:
+            continue
+        day_total = round(sum(max(0.0, float(vals[h] or 0.0)) for h in range(24)), 2)
         weight = math.pow(0.5, age_days / _RECENCY_HALF_LIFE_DAYS)
+        dow_idx = d_obj.weekday()
+        cal_parent = "weekend" if dow_idx >= 5 else "weekday"
         stored_type = types_hist.get(d_str)
+        is_hol_day = stored_type == "holiday"
         if stored_type in ("weekday", "weekend"):
-            d_type = stored_type
+            parent_type = stored_type
         else:
-            d_type = "weekend" if d_obj.weekday() >= 5 else "weekday"
+            parent_type = cal_parent
 
-        day_has_data = False
+        manual_flag = excl_hist.get(d_str)
+        ov_row = ov_hrs_hist.get(d_str) if isinstance(ov_hrs_hist.get(d_str), dict) else {}
+        ov_guests_h = float(ov_row.get("guests", 0.0) or 0.0)
+        ov_away_h = float(ov_row.get("away", 0.0) or 0.0)
+
+        excl_reason: str | None = None
+        if manual_flag == "manual":
+            excl_reason = "manual"
+        elif manual_flag != "include":
+            if is_hol_day:
+                excl_reason = "holiday"
+            elif ov_guests_h >= _OVERRIDE_EXCLUDE_MIN_HOURS:
+                excl_reason = "guests"
+            elif ov_away_h >= _OVERRIDE_EXCLUDE_MIN_HOURS:
+                excl_reason = "away"
+
+        t_arr = temps_hist.get(d_str)
+        raw_days.append(
+            {
+                "date": d_str,
+                "d_obj": d_obj,
+                "dow_idx": dow_idx,
+                "parent_type": parent_type,
+                "weight": weight,
+                "vals": vals,
+                "t_arr": t_arr if (isinstance(t_arr, list) and len(t_arr) == 24) else None,
+                "active_hrs": active_hrs,
+                "total_kwh": day_total,
+                "manual_flag": manual_flag,
+                "excl_reason": excl_reason,
+            }
+        )
+
+    # Pass 2: Automatic +-40% whole-day anomaly guard per parent bucket (catches Twixmas / hosting spikes)
+    for p_kind in ("weekday", "weekend"):
+        complete_totals = sorted(
+            r["total_kwh"]
+            for r in raw_days
+            if r["parent_type"] == p_kind
+            and r["excl_reason"] is None
+            and r["active_hrs"] >= 18
+            and r["total_kwh"] > 0.5
+        )
+        if len(complete_totals) >= _ANOMALY_MIN_NORMAL_DAYS:
+            mid = len(complete_totals) // 2
+            med = (
+                complete_totals[mid]
+                if len(complete_totals) % 2 == 1
+                else 0.5 * (complete_totals[mid - 1] + complete_totals[mid])
+            )
+            lo_cut = med * (1.0 - _ANOMALY_DEV_FRAC)
+            hi_cut = med * (1.0 + _ANOMALY_DEV_FRAC)
+            for r in raw_days:
+                if (
+                    r["parent_type"] == p_kind
+                    and r["excl_reason"] is None
+                    and r["manual_flag"] != "include"
+                    and r["active_hrs"] >= 18
+                    and (r["total_kwh"] < lo_cut or r["total_kwh"] > hi_cut)
+                ):
+                    r["excl_reason"] = "anomaly"
+
+    wk_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
+    we_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
+    all_buckets: list[list[tuple[float, float]]] = [[] for _ in range(24)]
+    dow_buckets: list[list[list[tuple[float, float]]]] = [[[] for _ in range(24)] for _ in range(7)]
+    weekday_dates: set[str] = set()
+    weekend_dates: set[str] = set()
+    dow_dates: list[set[str]] = [set() for _ in range(7)]
+    parsed_days: list[tuple[str, datetime.date, str, float, list[float], list[float | None] | None]] = []
+    excluded_days_count = 0
+
+    for r in raw_days:
+        if r["excl_reason"] is not None:
+            excluded_days_count += 1
+            continue
+        d_str = r["date"]
+        d_obj = r["d_obj"]
+        d_type = r["parent_type"]
+        dow_idx = r["dow_idx"]
+        weight = r["weight"]
+        vals = r["vals"]
         for h in range(24):
             v = float(vals[h] or 0.0)
             if v > 0.01:
-                day_has_data = True
                 all_buckets[h].append((v, weight))
+                dow_buckets[dow_idx][h].append((v, weight))
                 if d_type == "weekend":
                     we_buckets[h].append((v, weight))
                 else:
                     wk_buckets[h].append((v, weight))
-        if day_has_data:
-            if d_type == "weekend":
-                weekend_dates.add(d_str)
-            else:
-                weekday_dates.add(d_str)
-            t_arr = temps_hist.get(d_str)
-            parsed_days.append(
-                (
-                    d_str,
-                    d_obj,
-                    d_type,
-                    weight,
-                    vals,
-                    t_arr if (isinstance(t_arr, list) and len(t_arr) == 24) else None,
-                )
-            )
+        if d_type == "weekend":
+            weekend_dates.add(d_str)
+        else:
+            weekday_dates.add(d_str)
+        dow_dates[dow_idx].add(d_str)
+        parsed_days.append((d_str, d_obj, d_type, weight, vals, r["t_arr"]))
 
     combined_profile = [
         round(_weighted_trimmed_mean(all_buckets[h]), 3)
@@ -293,6 +375,50 @@ def compute_load_model(
 
         weekday_profile.append(round(max(0.05, wk_val), 3))
         weekend_profile.append(round(max(0.05, we_val), 3))
+
+    # Build 7 individual Mon..Sun profiles with smooth sample-count shrinkage toward parent Weekday/Weekend
+    dow_profiles_by_idx: list[list[float]] = []
+    for dow_idx in range(7):
+        parent_arr = weekend_profile if dow_idx >= 5 else weekday_profile
+        prof: list[float] = []
+        for h in range(24):
+            pts = dow_buckets[dow_idx][h]
+            n_pts = len(pts)
+            if n_pts > 0:
+                raw_d = _weighted_trimmed_mean(pts)
+                w_d = n_pts / (n_pts + _DOW_SHRINKAGE_K)
+                blended = (w_d * raw_d) + ((1.0 - w_d) * parent_arr[h])
+            else:
+                blended = parent_arr[h]
+            prof.append(round(max(0.05, blended), 3))
+        dow_profiles_by_idx.append(prof)
+
+    dow_profiles: dict[str, list[float]] = {_DOW_KEYS[i]: dow_profiles_by_idx[i] for i in range(7)}
+    dow_days: dict[str, int] = {_DOW_KEYS[i]: len(dow_dates[i]) for i in range(7)}
+
+    reason_labels = {
+        "manual": "Excluded",
+        "holiday": "Holiday",
+        "guests": "Guests",
+        "away": "Away",
+        "anomaly": "Unusual Day",
+    }
+    recent_days_meta: list[dict[str, Any]] = []
+    for r in sorted(raw_days, key=lambda x: x["date"], reverse=True)[:21]:
+        d_obj = r["d_obj"]
+        ex_r = r["excl_reason"]
+        recent_days_meta.append(
+            {
+                "date": r["date"],
+                "label": d_obj.strftime("%a %d %b"),
+                "dow_key": _DOW_KEYS[r["dow_idx"]],
+                "total_kwh": round(float(r["total_kwh"]), 1),
+                "excluded": ex_r is not None,
+                "reason": ex_r or "normal",
+                "reason_label": reason_labels.get(ex_r, "Included") if ex_r else "Included",
+                "manual_override": r["manual_flag"],
+            }
+        )
 
     heat_band_samples: dict[str, list[tuple[float, float, float]]] = {
         "overnight": [],
@@ -399,12 +525,20 @@ def compute_load_model(
     ov_load_mult = float(ov.get("load_scale_mult", 1.0)) if ov else 1.0
     scale_mult = max(0.30, min(2.00, (scaling_pct / 100.0) * ov_load_mult))
 
-    def _eval_base_plus_thermal(d_type: str, hour: int, temp_c: float | None) -> float:
-        base_val = (
-            weekend_profile[hour]
-            if d_type == "weekend"
-            else weekday_profile[hour]
-        )
+    def _eval_base_plus_thermal(
+        d_type: str,
+        hour: int,
+        temp_c: float | None,
+        dow_idx: int | None = None,
+    ) -> float:
+        if dow_idx is not None and 0 <= dow_idx < 7:
+            base_val = dow_profiles_by_idx[dow_idx][hour]
+        else:
+            base_val = (
+                weekend_profile[hour]
+                if d_type == "weekend"
+                else weekday_profile[hour]
+            )
         if temp_c is None or not thermal_active:
             return base_val
         band = _hour_to_band(hour)
@@ -435,7 +569,8 @@ def compute_load_model(
             if (isinstance(today_temps, list) and h < len(today_temps) and today_temps[h] is not None)
             else live_temp_c
         )
-        exp_v = _eval_base_plus_thermal(active_day_type, h, t_h)
+        today_dow_idx = 6 if is_holiday else today_date.weekday()
+        exp_v = _eval_base_plus_thermal(active_day_type, h, t_h, dow_idx=today_dow_idx)
         if exp_v > 0.01:
             completed_hours += 1
             actual_sum += obs_v
@@ -495,6 +630,11 @@ def compute_load_model(
         "weekend_profile": weekend_profile,
         "weekday_days": len(weekday_dates),
         "weekend_days": len(weekend_dates),
+        "dow_profiles": dow_profiles,
+        "dow_days": dow_days,
+        "active_dow_key": _DOW_KEYS[6 if is_holiday else today_date.weekday()],
+        "excluded_days_count": excluded_days_count,
+        "recent_days": recent_days_meta,
         "active_day_type": active_day_type,
         "is_holiday": is_holiday,
         "workday_entity": workday_eid,
@@ -548,17 +688,25 @@ def predict_hourly_load_kwh(
 
     d_date = slot_dt.date()
     today_date: datetime.date = model["today_date"]
+    is_hol = False
     if d_date == today_date:
         d_type = str(model["active_day_type"])
+        is_hol = bool(model.get("is_holiday", False))
     elif day_type_cache is not None and d_date in day_type_cache:
-        d_type = day_type_cache[d_date]
+        cached = day_type_cache[d_date]
+        if cached == "holiday":
+            d_type = "weekend"
+            is_hol = True
+        else:
+            d_type = cached
     else:
-        d_type, _, _ = resolve_day_type(hass, d_date, today_date=today_date)
+        d_type, is_hol, _ = resolve_day_type(hass, d_date, today_date=today_date)
         if day_type_cache is not None:
-            day_type_cache[d_date] = d_type
+            day_type_cache[d_date] = "holiday" if is_hol else d_type
 
+    dow_idx = 6 if is_hol else d_date.weekday()
     t_c = outdoor_temp_c if outdoor_temp_c is not None else model["live_temp_c"]
-    base_therm = model["_eval_base_plus_thermal"](d_type, hr, t_c)
+    base_therm = model["_eval_base_plus_thermal"](d_type, hr, t_c, dow_idx=dow_idx)
 
     drift_mult = 1.0
     drift = model["drift"]
@@ -668,6 +816,19 @@ def get_load_learning_payload(
         "weekday_profile": [round(v * scale_mult, 3) for v in model["weekday_profile"]],
         "weekend_profile": [round(v * scale_mult, 3) for v in model["weekend_profile"]],
         "combined_profile": [round(v * scale_mult, 3) for v in model["combined_profile"]],
+        "dow_profiles": {
+            k: [round(v * scale_mult, 3) for v in arr]
+            for k, arr in (model.get("dow_profiles") or {}).items()
+        },
+        "dow_daily_kwh": {
+            k: round(sum(arr) * scale_mult, 1)
+            for k, arr in (model.get("dow_profiles") or {}).items()
+        },
+        "dow_days": dict(model.get("dow_days") or {}),
+        "active_dow_key": model.get("active_dow_key") or _DOW_KEYS[model["today_date"].weekday()],
+        "tomorrow_dow_key": _DOW_KEYS[6 if tmrw_is_holiday else tmrw_date.weekday()],
+        "excluded_days_count": int(model.get("excluded_days_count", 0)),
+        "recent_days": list(model.get("recent_days") or []),
         "today_forecast": today_forecast,
         "today_actual": model["today_actual"],
         "thermal": {

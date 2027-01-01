@@ -4084,7 +4084,8 @@ def test_load_forecaster_weekday_weekend_split_and_symmetric_outlier_rejection(
         coord.storage.data["daily_usage_history"][d_str] = vals
 
     model = compute_load_model(coord, now=now)
-    assert model["weekday_days"] >= 10
+    assert model["weekday_days"] >= 9
+    assert model["excluded_days_count"] == 2
     assert model["weekend_days"] >= 4
     assert 0.72 <= model["weekday_profile"][10] <= 0.88
     assert 1.50 <= model["weekend_profile"][10] <= 1.70
@@ -11111,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.107"
+    assert manifest["version"] == VERSION == "0.8.0-beta.108"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11279,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.107"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.108"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11310,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.107"
+    assert report.bundle_version == "0.8.0-beta.108"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11320,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.107"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.108"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.107"
+    assert wrapped_report.bundle_version == "0.8.0-beta.108"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.107"
+    assert sample_report.bundle_version == "0.8.0-beta.108"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -12656,6 +12657,7 @@ async def test_beta42_llm_api_toggle_gating_live_disable_and_unload_cleanup(
         "gridiq_get_plan",
         "gridiq_get_savings_summary",
         "gridiq_get_health_check",
+        "gridiq_review_setup",
     }
     for t in instance.tools:
         assert t.integration == DOMAIN
@@ -18319,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-472%20passing" in rm_txt
+    assert "pytest-479%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18474,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-472%20passing" in rm_txt
+    assert "pytest-479%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18524,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-472%20passing" in rm_txt
+    assert "pytest-479%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18574,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-472%20passing" in rm_txt
+    assert "pytest-479%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18632,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-472%20passing" in rm_txt
+    assert "pytest-479%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22125,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.107" in mv_txt
+    assert "v0.8.0-beta.108" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22277,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.107" in mv
+    assert "v0.8.0-beta.108" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -25779,6 +25781,278 @@ def test_beta107_plan_explainer_uses_dark_theme_ac_btn_not_undefined_pill_btn() 
 
 def test_beta107_readme_badge_parity() -> None:
     """README test count badge matches actual pytest function count at beta.107."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    rm = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm
+    assert f"**{actual_tests} `pytest` tests**" in rm
+
+
+# =============================================================================
+# BETA.108: 7-DAY-OF-WEEK LOAD PROFILES + 4-LAYER HOLIDAY/ANOMALY SHIELD +
+#           MULTI-TURN AI CHAT + READ-ONLY "REVIEW MY SETUP" AUDIT +
+#           PLAIN-ENGLISH AI/UI SWEEP + LIVE TODAY SAVINGS IN AI CONTEXT
+# =============================================================================
+
+
+def test_beta108_seven_day_load_profiles_and_smooth_shrinkage_blending(
+    fake_hass: Any,
+) -> None:
+    """Load forecaster learns individual Mon..Sun curves over 56 days with smooth shrinkage toward Weekday/Weekend so distinct WFH/laundry days (e.g. Wednesday) forecast accurately."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.load_forecaster import (
+        compute_load_model,
+        get_load_learning_payload,
+        predict_hourly_load_kwh,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now = _dt.datetime(2026, 12, 16, 12, 0)  # Wednesday
+    # Seed 5 weeks of normal weekdays (1.0 kWh/h) EXCEPT Wednesdays (1.35 kWh/h, within +-40% normal range!)
+    for w in range(1, 6):
+        for offset in range(7):
+            d = (now.date() - _dt.timedelta(days=w * 7 + offset))
+            d_str = d.isoformat()
+            if d.weekday() == 2:  # Wednesday WFH day
+                vals = [1.35] * 24
+                d_type = "weekday"
+            elif d.weekday() >= 5:
+                vals = [1.60] * 24
+                d_type = "weekend"
+            else:
+                vals = [1.00] * 24
+                d_type = "weekday"
+            coord.storage.data["daily_usage_history"][d_str] = vals
+            coord.storage.data["daily_usage_day_types"][d_str] = d_type
+
+    model = compute_load_model(coord, now=now)
+    payload = get_load_learning_payload(coord, now=now)
+    assert set(payload["dow_profiles"].keys()) == {"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+    assert payload["dow_daily_kwh"]["wed"] > payload["dow_daily_kwh"]["tue"] + 4.0
+    assert payload["dow_days"]["wed"] == 5
+
+    # Next Wednesday forecasts higher than next Tuesday
+    wed_pred = predict_hourly_load_kwh(model, fake_hass, _dt.datetime(2026, 12, 23, 14, 0))
+    tue_pred = predict_hourly_load_kwh(model, fake_hass, _dt.datetime(2026, 12, 22, 14, 0))
+    assert wed_pred > tue_pred + 0.15
+
+
+def test_beta108_four_layer_holiday_override_anomaly_and_manual_exclusion_shield(
+    fake_hass: Any,
+) -> None:
+    """Public holidays ('holiday'), Guests/Away override days (>=4h), +-40% anomaly days (Twixmas), and manual UI exclusions are all isolated from baseline training while holidays forecast as Sunday."""
+    import datetime as _dt
+    from custom_components.gridiq.engines.load_forecaster import (
+        compute_load_model,
+        get_load_learning_payload,
+    )
+
+    coord = _make_coordinator(fake_hass, {})
+    now = _dt.datetime(2027, 1, 2, 10, 0)
+
+    # Seed 8 clean weekdays at 1.0 kWh/h (24 kWh/day) + 4 clean weekends at 1.5 kWh/h (36 kWh/day)
+    clean_dates = []
+    for back in range(10, 30):
+        d = now.date() - _dt.timedelta(days=back)
+        is_we = d.weekday() >= 5
+        coord.storage.data["daily_usage_history"][d.isoformat()] = [1.5 if is_we else 1.0] * 24
+        coord.storage.data["daily_usage_day_types"][d.isoformat()] = "weekend" if is_we else "weekday"
+        clean_dates.append(d.isoformat())
+
+    # 1. Christmas Day (Thu 25 Dec): tagged 'holiday' with 3.0 kWh/h (72 kWh!) -> must NOT pollute weekday or weekend!
+    coord.storage.data["daily_usage_history"]["2026-12-25"] = [3.0] * 24
+    coord.storage.data["daily_usage_day_types"]["2026-12-25"] = "holiday"
+
+    # 2. Guests Plan Override active >= 4h on Mon 28 Dec (2.2 kWh/h) -> auto-excluded!
+    coord.storage.data["daily_usage_history"]["2026-12-28"] = [2.2] * 24
+    coord.storage.data["daily_usage_day_types"]["2026-12-28"] = "weekday"
+    coord.storage.record_override_usage_hours("2026-12-28", "guests", 6.0)
+
+    # 3. Unmarked Twixmas anomaly on Tue 29 Dec (2.5 kWh/h = 60 kWh vs 24 kWh median -> +150% > +40%) -> auto-excluded!
+    coord.storage.data["daily_usage_history"]["2026-12-29"] = [2.5] * 24
+    coord.storage.data["daily_usage_day_types"]["2026-12-29"] = "weekday"
+
+    # 4. Manual exclusion on Wed 30 Dec (1.15 kWh/h, within normal band, manually clicked off)
+    coord.storage.data["daily_usage_history"]["2026-12-30"] = [1.15] * 24
+    coord.storage.data["daily_usage_day_types"]["2026-12-30"] = "weekday"
+    coord.storage.set_usage_day_exclusion("2026-12-30", "manual")
+
+    payload = get_load_learning_payload(coord, now=now)
+    assert payload["excluded_days_count"] == 4
+    # Baseline weekday profile stays completely uncorrupted (~24.0 kWh/day, NOT inflated by 72/60 kWh Christmas spikes!)
+    assert payload["weekday_daily_kwh"] == pytest.approx(24.0, abs=0.5)
+    assert payload["weekend_daily_kwh"] == pytest.approx(36.0, abs=0.5)
+
+    by_date = {r["date"]: r for r in payload["recent_days"]}
+    assert by_date["2026-12-25"]["excluded"] is True and by_date["2026-12-25"]["reason"] == "holiday"
+    assert by_date["2026-12-28"]["excluded"] is True and by_date["2026-12-28"]["reason"] == "guests"
+    assert by_date["2026-12-29"]["excluded"] is True and by_date["2026-12-29"]["reason"] == "anomaly"
+    assert by_date["2026-12-30"]["excluded"] is True and by_date["2026-12-30"]["reason"] == "manual"
+
+    # User force-includes 2026-12-29 -> count drops to 3 cleanly
+    coord.storage.set_usage_day_exclusion("2026-12-29", "include")
+    model2 = compute_load_model(coord, now=now)
+    assert model2["excluded_days_count"] == 3
+
+
+@pytest.mark.asyncio
+async def test_beta108_ws_toggle_load_day_exclusion_updates_storage_and_returns_payload(
+    fake_hass: Any,
+) -> None:
+    """gridiq/toggle_load_day_exclusion WebSocket handler toggles day exclusion cleanly using 3-arg coordinator resolution."""
+    from custom_components.gridiq import _ws_toggle_load_day_exclusion
+    from custom_components.gridiq.const import DOMAIN
+
+    coord = _make_coordinator(fake_hass, {})
+    coord.storage.data["daily_usage_history"]["2026-12-24"] = [2.0] * 24
+    fake_hass.data.setdefault(DOMAIN, {})["entry_108"] = coord
+
+    results: list[tuple[int, Any]] = []
+
+    class _Conn:
+        def send_result(self, mid: int, res: Any) -> None:
+            results.append((mid, res))
+
+        def send_error(self, mid: int, code: str, msg: str) -> None:
+            raise AssertionError(f"Unexpected WS error: {code} {msg}")
+
+    await _ws_toggle_load_day_exclusion(
+        fake_hass,
+        _Conn(),
+        {"id": 11, "type": "gridiq/toggle_load_day_exclusion", "date": "2026-12-24", "exclude": True, "entry_id": "entry_108"},
+    )
+    assert results and results[-1][1]["ok"] is True
+    assert coord.storage.data["excluded_usage_days"]["2026-12-24"] == "manual"
+    assert results[-1][1]["load_learning"]["excluded_days_count"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_beta108_multi_turn_chat_conversation_id_and_setup_review_tool(
+    fake_hass: Any,
+) -> None:
+    """Explain This Plan preserves HA conversation_id across follow-up turns, exposes 'Review my setup' both in Built-In Instant & as the 6th read-only LLM tool (gridiq_review_setup), and includes live today's running bill."""
+    from homeassistant.helpers import llm as ha_llm
+    from custom_components.gridiq.const import (
+        CONF_ENABLE_LLM_API,
+        DOMAIN,
+        LLM_API_ID,
+    )
+    from custom_components.gridiq.engines.plan_explainer import (
+        BUILTIN_AGENT_ID,
+        async_explain_plan,
+        build_setup_review,
+    )
+    from custom_components.gridiq.llm_api import build_savings_summary, sync_llm_api_registration
+
+    coord = _make_coordinator(fake_hass, {CONF_ENABLE_LLM_API: True})
+    coord.controls["max_export_rate"] = 10.0
+    coord.controls["inverter_offgrid_limit_kw"] = 7.0
+    coord.data["daily_electricity_spend_gbp"] = 2.15
+    coord.data["daily_electricity_rebate_gbp"] = 0.65
+    coord.data["daily_net_electricity_cost_gbp"] = 1.50
+    coord.storage.data["daily_billing"] = {"date": "2027-01-01", "import_kwh": 18.4, "export_kwh": 4.3}
+
+    # 1. Live today's running bill is populated in build_savings_summary (never "unavailable"!)
+    sv = build_savings_summary(coord, days_limit=7)
+    assert sv["today"] is not None
+    assert sv["today"]["net_cost_gbp"] == 1.50
+    assert sv["today"]["export_credit_gbp"] == 0.65
+
+    # 2. Setup Review catches unconfigured Inverter AC Rating & works via Built-In Instant and 6th LLM tool
+    rev = build_setup_review(coord)
+    assert rev["read_only"] is True
+    assert any(f["area"] == "Inverter AC Rating" for f in rev["findings"])
+
+    res_bi = await async_explain_plan(coord, topic="review_setup", agent_id=BUILTIN_AGENT_ID)
+    assert res_bi["ok"] is True
+    assert "Inverter AC Rating" in res_bi["answer"]
+
+    fake_hass.data.setdefault(DOMAIN, {})[coord.entry.entry_id] = coord
+    assert sync_llm_api_registration(fake_hass) is True
+    ctx = ha_llm.LLMContext(platform="conversation")
+    inst = await fake_hass._llm_apis[LLM_API_ID].async_get_api_instance(ctx)
+    tools = {t.name: t for t in inst.tools}
+    assert "gridiq_review_setup" in tools
+    tool_rev = (await tools["gridiq_review_setup"].async_call(fake_hass, ha_llm.ToolInput("gridiq_review_setup", {}), ctx)).data
+    assert tool_rev["read_only"] is True and tool_rev["findings_count"] >= 1
+
+    # 3. Multi-turn chat passes conversation_id on turn 2!
+    fake_hass.states.set("conversation.google_gemini", "unknown", {"friendly_name": "Google AI Conversation"})
+    sent_calls: list[dict[str, Any]] = []
+
+    async def _mock_conv(domain: str, service: str, data: dict[str, Any] | None = None, **kw: Any) -> Any:
+        if domain == "conversation" and service == "process":
+            sent_calls.append(dict(data or {}))
+            return {
+                "conversation_id": "conv_abc_123",
+                "response": {"speech": {"plain": {"speech": "Today's running net cost is £1.50."}}},
+            }
+        return None
+
+    fake_hass.services.async_call = _mock_conv
+    t1 = await async_explain_plan(coord, question="Today's savings & score?", agent_id="auto")
+    assert t1["conversation_id"] == "conv_abc_123"
+    assert "conversation_id" not in sent_calls[0]
+
+    t2 = await async_explain_plan(
+        coord,
+        question="What about my setup?",
+        agent_id="auto",
+        conversation_id=t1["conversation_id"],
+    )
+    assert t2["conversation_id"] == "conv_abc_123"
+    assert sent_calls[1].get("conversation_id") == "conv_abc_123"
+    assert "setup_review" in sent_calls[1]["text"]
+
+
+def test_beta108_plain_english_sweep_removes_oracle_and_hindsight_from_llm_and_ui() -> None:
+    """No exposed AI tool description, LLM prompt, savings summary key, or Energy card ledger tooltip leaks 'Oracle' or 'hindsight' jargon."""
+    from custom_components.gridiq.llm_api import (
+        API_PROMPT,
+        GridIQGetHealthCheckTool,
+        GridIQGetSavingsSummaryTool,
+        GridIQReviewSetupTool,
+    )
+
+    root_dir = Path(__file__).resolve().parents[1]
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    pe = (root_dir / "custom_components" / "gridiq" / "engines" / "plan_explainer.py").read_text(encoding="utf-8")
+
+    # LLM tool descriptions & prompt use plain English ("Best Possible", "Daily Score")
+    assert "oracle" not in GridIQGetSavingsSummaryTool.description.lower()
+    assert "hindsight" not in GridIQGetSavingsSummaryTool.description.lower()
+    assert "Best Possible" in GridIQGetSavingsSummaryTool.description
+    assert "tier 2" not in GridIQGetHealthCheckTool.description.lower()
+    assert "Best Possible" in API_PROMPT
+    assert "Review my setup" in pe
+    assert "gridiq_review_setup" == GridIQReviewSetupTool.name
+
+    # Frontend Energy card no longer shows "from Oracle" or "Perfect-hindsight" to homeowners
+    assert "from Oracle" not in ec
+    assert "Perfect-hindsight" not in ec
+    assert "from Best Possible" in ec
+
+
+def test_beta108_frontend_dow_selector_exclusion_strip_and_new_chat_wiring() -> None:
+    """Energy card wires Mon..Sun day selector, Recent Days exclusion chip strip, New Chat button, and multi-turn conversation_id."""
+    root_dir = Path(__file__).resolve().parents[1]
+    ec = (root_dir / "custom_components" / "gridiq" / "frontend" / "gridiq-energy-card.js").read_text(encoding="utf-8")
+    for tok in (
+        "data-load-dow",
+        "data-load-excl-date",
+        "_toggleLoadDayExclusion",
+        "gridiq/toggle_load_day_exclusion",
+        "_peConversationId",
+        "New Chat",
+        "Review my setup",
+    ):
+        assert tok in ec, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+def test_beta108_readme_badge_parity() -> None:
+    """README test count badge matches actual pytest function count at beta.108."""
     import re
     root_dir = Path(__file__).resolve().parents[1]
     rm = (root_dir / "README.md").read_text(encoding="utf-8")

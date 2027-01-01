@@ -106,6 +106,8 @@ def _default_data() -> dict[str, Any]:
         "daily_usage_temps": {},
         # Date-keyed day-type tags {"YYYY-MM-DD": "weekday" | "weekend"}
         "daily_usage_day_types": {},
+        "excluded_usage_days": {},
+        "override_usage_hours": {},
         # Today's incremental hourly household usage [24 floats]
         "today_hourly_usage": [0.0] * 24,
         # 24-hour solar forecast damping multipliers (0.0 .. 1.0)
@@ -1290,9 +1292,11 @@ class GridIQStorage:
                 temps_hist[date_str] = t_arr
             t_arr[hour] = round(float(outdoor_temp_c), 1)
 
-        if day_type in ("weekday", "weekend"):
+        if day_type in ("weekday", "weekend", "holiday"):
             types_hist[date_str] = day_type
 
+        excl_map: dict[str, str] = self.data.setdefault("excluded_usage_days", {})
+        ov_hrs_map: dict[str, dict[str, float]] = self.data.setdefault("override_usage_hours", {})
         keep_days = max(LOAD_HISTORY_MAX_DAYS, int(history_days or LOAD_HISTORY_MAX_DAYS))
         sorted_dates = sorted(history.keys())
         while len(sorted_dates) > keep_days:
@@ -1300,6 +1304,8 @@ class GridIQStorage:
             history.pop(oldest, None)
             temps_hist.pop(oldest, None)
             types_hist.pop(oldest, None)
+            excl_map.pop(oldest, None)
+            ov_hrs_map.pop(oldest, None)
 
         profile = [0.0] * 24
         counts = [0] * 24
@@ -1314,6 +1320,38 @@ class GridIQStorage:
             round(profile[h] / counts[h], 3) if counts[h] > 0 else current_profile[h]
             for h in range(24)
         ]
+
+    def set_usage_day_exclusion(self, date_str: str, mode: str | None) -> dict[str, str]:
+        """Mark a usage history day manually excluded ('manual'), force-included ('include'), or auto (None)."""
+        d_key = str(date_str or "").strip()
+        excl = self.data.setdefault("excluded_usage_days", {})
+        if not isinstance(excl, dict):
+            excl = {}
+            self.data["excluded_usage_days"] = excl
+        if not d_key:
+            return excl
+        if mode in ("manual", "include"):
+            excl[d_key] = mode
+        else:
+            excl.pop(d_key, None)
+        return excl
+
+    def record_override_usage_hours(self, date_str: str, preset: str, hours: float) -> float:
+        """Accumulate hours spent in a load-distorting Plan Override (guests/away) for a calendar day."""
+        d_key = str(date_str or "").strip()
+        p_key = str(preset or "").strip().lower()
+        if not d_key or p_key not in ("guests", "away") or hours <= 0.0:
+            return 0.0
+        ov_map = self.data.setdefault("override_usage_hours", {})
+        if not isinstance(ov_map, dict):
+            ov_map = {}
+            self.data["override_usage_hours"] = ov_map
+        row = ov_map.get(d_key)
+        if not isinstance(row, dict):
+            row = {}
+            ov_map[d_key] = row
+        row[p_key] = round(float(row.get(p_key, 0.0)) + float(hours), 3)
+        return row[p_key]
 
     def append_tau_run(self, run: dict[str, Any], rolling_avg_tau: float) -> None:
         """Append a thermal decay calibration run and update rolling Tau."""
