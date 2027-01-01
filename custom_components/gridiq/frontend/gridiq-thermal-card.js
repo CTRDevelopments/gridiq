@@ -2133,9 +2133,9 @@ export function registerThermalCard(shared) {
             </div>
           </div>
           <div class="sliders-grid-3" style="margin-top:10px;">
-            <div class="ctrl-box" data-tip="Upper comfort ceiling above Standard Day Temp (${sumDay.toFixed(1)}°C → max ${ctMaxTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber">+${ctBoost.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(max ${ctMaxTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
-            <div class="ctrl-box" data-tip="Lower comfort floor below Standard Day Temp (${sumDay.toFixed(1)}°C → min ${ctMinTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan">-${ctCoast.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(min ${ctMinTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
-            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Daily Saving</span><span class="slider-val green">${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/d</span></div><input type="range" min="0" max="2.0" step="0.05" value="${ctMinSav.toFixed(2)}" data-slider="coupled_min_saving_gbp"></div>
+            <div class="ctrl-box" data-tip="Upper comfort ceiling above Standard Day Temp (${sumDay.toFixed(1)}°C → max ${ctMaxTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Pre-Heat Boost</span><span class="slider-val amber" data-fmt="boostc" data-base="${sumDay.toFixed(1)}">+${ctBoost.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(max ${ctMaxTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="2.0" step="0.1" value="${ctBoost.toFixed(1)}" data-slider="coupled_max_boost_c"></div>
+            <div class="ctrl-box" data-tip="Lower comfort floor below Standard Day Temp (${sumDay.toFixed(1)}°C → min ${ctMinTemp.toFixed(1)}°C)."><div class="slider-top"><span class="ctrl-label">Max Peak Coast</span><span class="slider-val cyan" data-fmt="coastc" data-base="${sumDay.toFixed(1)}">-${ctCoast.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(min ${ctMinTemp.toFixed(1)}°C)</small></span></div><input type="range" min="0" max="1.5" step="0.1" value="${ctCoast.toFixed(1)}" data-slider="coupled_max_coast_c"></div>
+            <div class="ctrl-box"><div class="slider-top"><span class="ctrl-label">Min Daily Saving</span><span class="slider-val green" data-fmt="curr_day" data-curr="${this._escHtml(ctCurr)}">${this._escHtml(ctCurr)}${ctMinSav.toFixed(2)}/d</span></div><input type="range" min="0" max="2.0" step="0.05" value="${ctMinSav.toFixed(2)}" data-slider="coupled_min_saving_gbp"></div>
           </div>
         `;
 
@@ -2713,7 +2713,7 @@ export function registerThermalCard(shared) {
         </div>
         ${this._st('design_htc') ? `
           <div class="ctrl-box no-mb" data-tip="Starting design heat loss baseline (Watts lost per °C indoor-outdoor delta). Passive Learning refines the active HTC from this anchor.">
-            <div class="slider-top"><span class="ctrl-label">Design Heat Loss Baseline (HTC)</span><span class="slider-val purple" data-fmt="raw">${designHtc.toFixed(0)} W/°C</span></div>
+            <div class="slider-top"><span class="ctrl-label">Design Heat Loss Baseline (HTC)</span><span class="slider-val purple" data-fmt="htc">${designHtc.toFixed(0)} W/°C</span></div>
             <input type="range" min="100" max="800" step="10" value="${designHtc}" data-slider="design_htc" />
           </div>` : ''}
       `;

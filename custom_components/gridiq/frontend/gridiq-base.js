@@ -1184,7 +1184,7 @@ export class GridIQBaseElement extends HTMLElement {
           const fmt = label.dataset.fmt;
           if (fmt === 'cap') label.textContent = v > 0 ? `${v.toFixed(1)} kWh` : 'Uncapped';
           else if (fmt === 'kwh') label.textContent = `${v.toFixed(0)} kWh`;
-          else if (fmt === 'kw') label.textContent = `${v.toFixed(1)} kW`;
+          else if (fmt === 'kw' || fmt === 'kw1') label.textContent = `${v.toFixed(1)} kW`;
           else if (fmt === 'invac3') label.textContent = `${v.toFixed(1)} kW/ph · ${(v * 3).toFixed(1)} kW`;
           else if (fmt === 'w') label.textContent = `${v.toFixed(0)} W`;
           else if (fmt === 'p') label.textContent = `${v.toFixed(0)}p/kWh`;
@@ -1196,6 +1196,27 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'amps1p') label.textContent = `${v.toFixed(0)} A · ${((v * 230) / 1000).toFixed(1)} kW`;
           else if (fmt === 'temp' || fmt === 'deg1') label.textContent = `${v.toFixed(1)}°C`;
           else if (fmt === 'deg0') label.textContent = `${v.toFixed(0)}°C`;
+          else if (fmt === 'boostc') {
+            const base = parseFloat(label.dataset.base);
+            if (Number.isFinite(base)) {
+              label.innerHTML = `+${v.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(max ${(base + v).toFixed(1)}°C)</small>`;
+            } else {
+              label.textContent = `+${v.toFixed(1)}°C`;
+            }
+          }
+          else if (fmt === 'coastc') {
+            const base = parseFloat(label.dataset.base);
+            if (Number.isFinite(base)) {
+              label.innerHTML = `-${v.toFixed(1)}°C <small style="opacity:0.75;font-weight:600;">(min ${(base - v).toFixed(1)}°C)</small>`;
+            } else {
+              label.textContent = `-${v.toFixed(1)}°C`;
+            }
+          }
+          else if (fmt === 'curr_day') {
+            const sym = label.dataset.curr || '£';
+            label.textContent = `${sym}${v.toFixed(2)}/d`;
+          }
+          else if (fmt === 'htc') label.textContent = `${v.toFixed(0)} W/°C`;
           else if (fmt === 'liters' || fmt === 'vol') label.textContent = `${v.toFixed(0)} L`;
           else if (fmt === 'hhmm') {
             const hh = Math.floor(v);
@@ -1209,6 +1230,7 @@ export class GridIQBaseElement extends HTMLElement {
           else if (fmt === 'mins') label.textContent = `${v.toFixed(0)} min`;
           else if (fmt === 'fuseamps') label.textContent = v > 0 ? `${v.toFixed(0)} A · ${(v * 0.23).toFixed(1)} kW/ph` : 'Off';
           else if (fmt === 'raw') label.textContent = v.toFixed(0);
+          else if (fmt === 'pct') label.textContent = `${v.toFixed(0)}%`;
           else label.textContent = `${v.toFixed(0)}%`;
         }
       });

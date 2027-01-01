@@ -11107,7 +11107,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.8.0-beta.100"
+    assert manifest["version"] == VERSION == "0.8.0-beta.101"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11275,7 +11275,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.100"
+    assert diag["integration"]["version"] == VERSION == "0.8.0-beta.101"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11306,7 +11306,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.8.0-beta.100"
+    assert report.bundle_version == "0.8.0-beta.101"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11316,16 +11316,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.100"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.8.0-beta.101"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.8.0-beta.100"
+    assert wrapped_report.bundle_version == "0.8.0-beta.101"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.8.0-beta.100"
+    assert sample_report.bundle_version == "0.8.0-beta.101"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18315,7 +18315,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-442%20passing" in rm_txt
+    assert "pytest-443%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18470,7 +18470,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-442%20passing" in rm_txt
+    assert "pytest-443%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18520,7 +18520,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-442%20passing" in rm_txt
+    assert "pytest-443%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18570,7 +18570,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-442%20passing" in rm_txt
+    assert "pytest-443%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18628,7 +18628,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-442%20passing" in rm_txt
+    assert "pytest-443%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22121,7 +22121,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.8.0-beta.100" in mv_txt
+    assert "v0.8.0-beta.101" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22273,7 +22273,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.8.0-beta.100" in mv
+    assert "v0.8.0-beta.101" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -24453,3 +24453,51 @@ def test_beta100_energy_card_dismissible_savings_support_and_settings_footer() -
         "not affiliated with Octopus Energy",
     ):
         assert tok in ec, f"Missing {tok!r} in gridiq-energy-card.js"
+
+
+# =============================================================================
+# BETA.101: SLIDER LIVE UNIT FORMATTERS (PRE-HEAT BOOST, PEAK COAST, MIN DAILY
+#           SAVING, HP THERMAL CAPACITY & HTC) + ALL-CARD DATA-FMT PARITY
+# =============================================================================
+
+
+def test_beta101_every_frontend_slider_has_supported_data_fmt_and_coupled_units() -> None:
+    """Every data-slider across all GridIQ frontend JS cards must declare a data-fmt supported by gridiq-base.js so dragging never swaps units to %."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    front_dir = root_dir / "custom_components" / "gridiq" / "frontend"
+    gb = (front_dir / "gridiq-base.js").read_text(encoding="utf-8")
+    tc = (front_dir / "gridiq-thermal-card.js").read_text(encoding="utf-8")
+
+    supported_fmts = set(re.findall(r"fmt === '([^']+)'", gb))
+    for req_fmt in ("boostc", "coastc", "curr_day", "kw1", "htc", "pct"):
+        assert req_fmt in supported_fmts, f"Missing {req_fmt!r} handler in gridiq-base.js"
+
+    for tok in (
+        'data-fmt="boostc" data-base="${sumDay.toFixed(1)}"',
+        'data-fmt="coastc" data-base="${sumDay.toFixed(1)}"',
+        'data-fmt="curr_day" data-curr="${this._escHtml(ctCurr)}"',
+        'data-fmt="htc"',
+    ):
+        assert tok in tc, f"Missing {tok!r} in gridiq-thermal-card.js"
+
+    # Scan every .slider-val across all frontend cards to ensure every declared data-fmt is supported
+    for js_path in sorted(front_dir.glob("*.js")):
+        txt = js_path.read_text(encoding="utf-8")
+        for m in re.finditer(r'<div class="ctrl-box"[^>]*>.*?data-slider="([^"]+)"', txt, re.S):
+            block = m.group(0)
+            slider_key = m.group(1)
+            # Only check the innermost ctrl-box containing this slider
+            last_box_idx = block.rfind('<div class="ctrl-box"')
+            inner = block[last_box_idx:]
+            fmt_m = re.search(r'data-fmt="([^"]+)"', inner)
+            assert fmt_m is not None, f"Slider {slider_key!r} in {js_path.name} is missing data-fmt"
+            raw_fmt = fmt_m.group(1)
+            if raw_fmt.startswith("${"):
+                # Dynamic ternary: verify every quoted literal format inside ${...} is supported
+                dyn_fmts = re.findall(r"'([^']+)'", raw_fmt)
+                assert dyn_fmts, f"Empty dynamic data-fmt on {slider_key!r} in {js_path.name}"
+                for df in dyn_fmts:
+                    assert df in supported_fmts, f"Unsupported dynamic data-fmt {df!r} on {slider_key!r} in {js_path.name}"
+            else:
+                assert raw_fmt in supported_fmts, f"Unsupported data-fmt {raw_fmt!r} on {slider_key!r} in {js_path.name}"
