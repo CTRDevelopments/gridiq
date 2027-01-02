@@ -618,12 +618,12 @@ GridIQ is engineered so it never leaves your hardware or settings in an unexpect
 
 ---
 
-## 11b. Execution Cadence & Forward-Scheduled Deferrable Appliances
+## 11b. Update Schedule & Forward-Scheduled Deferrable Appliances
 
-### How Often GridIQ Updates (Execution Cadence)
+### How Often GridIQ Updates
 GridIQ separates **48-hour planning resolution** (exact 30-minute UK or 15-minute EU billing slots) from **live control responsiveness**:
 
-| Loop / Trigger | Cadence | What It Does |
+| Loop / Trigger | Frequency | What It Does |
 | :--- | :--- | :--- |
 | **Safety & Event Listeners** | Sub-second | Utility grid outage protection, `PhaseAssist` main-fuse overload protection, EV plug/power state changes, Miele/Home Connect `Remote-Start Ready` triggers, and tariff/SoC drift replans |
 | **EV Solar & Amp Modulation** | Every 30 seconds | Smoothly adjusts wallbox amps to track live solar surplus and phase headroom |

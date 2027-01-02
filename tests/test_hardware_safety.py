@@ -29354,7 +29354,7 @@ def test_v090_beta12_native_appliance_css_agenda_strip_cadence_docs_and_badge_pa
     assert "clock-aligned 5-minute dispatch tick" in cmp_md
     assert "runs its 48-hour Stochastic DP optimizer every 5 minutes" not in mig_md
     assert "5-minute clock-aligned tick" in mig_md
-    assert "How Often GridIQ Updates (Execution Cadence)" in ug_md
+    assert "### How Often GridIQ Updates" in ug_md
 
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_md
