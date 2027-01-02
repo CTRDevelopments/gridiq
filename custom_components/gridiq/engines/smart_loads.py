@@ -42,7 +42,12 @@ from ..const import (
     CONF_SMART_LOAD1_POWER_KW,
     CONF_SMART_LOAD1_PRIORITY,
     CONF_SMART_LOAD1_ROLE,
+    CONF_SMART_LOAD1_STAGE2_POWER_KW,
+    CONF_SMART_LOAD1_STAGE2_SWITCH,
+    CONF_SMART_LOAD1_STAGE3_POWER_KW,
+    CONF_SMART_LOAD1_STAGE3_SWITCH,
     CONF_SMART_LOAD1_SWITCH,
+    SMART_LOAD_STAGED_STEP_DWELL_S,
     CONF_SMART_LOAD2_NAME,
     CONF_SMART_LOAD2_PHASE,
     CONF_SMART_LOAD2_POWER_ENTITY,
@@ -100,6 +105,50 @@ class SmartLoadSlot:
     phase: str  # "L1", "L2", "L3", or "all"
     role: str  # "shed_only", "dump_only", or "both"
     priority: int  # 1 (shed/dump first) .. 3
+    stages: tuple[tuple[str, float], ...] = ()  # ((switch_eid, kw), ...) for 1–3 staged relays
+
+    @property
+    def is_staged(self) -> bool:
+        return len(self.stages) > 1
+
+    @property
+    def total_staged_kw(self) -> float:
+        return round(sum(kw for _, kw in self.stages), 2) if self.stages else self.nominal_kw
+
+
+def select_staged_relay_mask(
+    stage_kws: list[float] | tuple[float, ...],
+    available_kw: float,
+    current_mask: tuple[bool, ...] | None = None,
+    *,
+    force_full: bool = False,
+) -> tuple[bool, ...]:
+    """Select the optimal binary-weighted relay combination (<= available_kw, max kW, min transitions).
+
+    Example: stages [1.0, 2.0] kW -> 0.0 / 1.0 / 2.0 / 3.0 kW; [1.0, 2.0, 4.0] -> 0..7 kW in 1 kW steps.
+    """
+    n = len(stage_kws)
+    if n == 0:
+        return ()
+    if force_full:
+        return tuple(True for _ in range(n))
+    avail = max(0.0, float(available_kw))
+    cur = current_mask if (current_mask is not None and len(current_mask) == n) else tuple(False for _ in range(n))
+    best_mask = tuple(False for _ in range(n))
+    best_kw = 0.0
+    best_flips = sum(1 for c in cur if c)
+
+    for bits in range(1 << n):
+        mask = tuple(bool((bits >> idx) & 1) for idx in range(n))
+        tot_kw = sum(float(stage_kws[idx]) for idx in range(n) if mask[idx])
+        if tot_kw > avail + 0.05:
+            continue
+        flips = sum(1 for idx in range(n) if mask[idx] != cur[idx])
+        if tot_kw > best_kw + 0.05 or (abs(tot_kw - best_kw) <= 0.05 and flips < best_flips):
+            best_mask = mask
+            best_kw = tot_kw
+            best_flips = flips
+    return best_mask
 
 
 def _get_runtime(coordinator: GridIQCoordinator) -> dict[str, Any]:
@@ -174,16 +223,30 @@ def get_configured_smart_loads(config: dict[str, Any]) -> list[SmartLoadSlot]:
             pri = max(1, min(3, int(round(float(config.get(k_pri) or def_pri)))))
         except (TypeError, ValueError):
             pri = def_pri
+        stages_list: list[tuple[str, float]] = [(sw, round(nom_kw, 2))]
+        if sid == "load1":
+            for stg_sw_k, stg_kw_k in (
+                (CONF_SMART_LOAD1_STAGE2_SWITCH, CONF_SMART_LOAD1_STAGE2_POWER_KW),
+                (CONF_SMART_LOAD1_STAGE3_SWITCH, CONF_SMART_LOAD1_STAGE3_POWER_KW),
+            ):
+                s_eid = str(config.get(stg_sw_k) or "").strip()
+                if s_eid and s_eid not in {x[0] for x in stages_list}:
+                    try:
+                        s_kw = max(0.1, float(config.get(stg_kw_k) or nom_kw))
+                    except (TypeError, ValueError):
+                        s_kw = nom_kw
+                    stages_list.append((s_eid, round(s_kw, 2)))
         slots.append(
             SmartLoadSlot(
                 slot_id=sid,
                 name=name,
                 switch_entity=sw,
-                nominal_kw=round(nom_kw, 2),
+                nominal_kw=round(sum(x[1] for x in stages_list), 2),
                 power_entity=peid,
                 phase=phase,
                 role=role,
                 priority=pri,
+                stages=tuple(stages_list),
             )
         )
     slots.sort(key=lambda s: (s.priority, s.slot_id))
@@ -522,6 +585,118 @@ async def async_evaluate_smart_loads(
     load_rows: list[dict[str, Any]] = []
 
     for slot in slots:
+        if slot.is_staged:
+            cur_mask = tuple(bool(_read_switch_on(coordinator, eid) is True) for eid, _ in slot.stages)
+            stage_kws = [kw for _, kw in slot.stages]
+            active_staged_kw = round(sum(kw for (_, kw), on in zip(slot.stages, cur_mask) if on), 2)
+            live_kw = _read_load_power_kw(coordinator, slot) if any(cur_mask) else 0.0
+            can_shed = slot.role in (SMART_LOAD_ROLE_SHED, SMART_LOAD_ROLE_BOTH)
+            can_dump = slot.role in (SMART_LOAD_ROLE_DUMP, SMART_LOAD_ROLE_BOTH)
+            is_owned_dump = slot.slot_id in rt["owned_dump"]
+            phase_overloaded = _slot_matches_phases(slot, overloaded_phases)
+            phase_unsafe_restore = _slot_matches_phases(slot, unsafe_restore_phases)
+            last_tog = float(rt["last_toggle_mono"].get(slot.slot_id, -1e9))
+            step_dwell_ok = (now_m - last_tog) >= SMART_LOAD_STAGED_STEP_DWELL_S
+            state_label = "Idle"
+            detail_note = ""
+
+            # Staged Priority A: PhaseAssist single-step shedding (drops highest active stage first!)
+            if phase_overloaded and (can_shed or is_owned_dump) and any(cur_mask):
+                if can_write:
+                    active_idxs = [idx for idx, on in enumerate(cur_mask) if on]
+                    drop_idx = max(active_idxs, key=lambda idx: stage_kws[idx])
+                    drop_eid, drop_kw = slot.stages[drop_idx]
+                    if await _async_call_switch(coordinator, drop_eid, False):
+                        new_mask = tuple(False if idx == drop_idx else on for idx, on in enumerate(cur_mask))
+                        cur_mask = new_mask
+                        active_staged_kw = round(sum(kw for (_, kw), on in zip(slot.stages, cur_mask) if on), 2)
+                        rt["last_toggle_mono"][slot.slot_id] = now_m
+                        if not any(cur_mask):
+                            rt["owned_dump"].pop(slot.slot_id, None)
+                        shed_count += 1
+                        shed_power_kw += drop_kw
+                        state_label = f"Shed Step ({sum(cur_mask)}/{len(slot.stages)} ON)"
+                        detail_note = f"Shed stage {drop_idx + 1} ({drop_kw:.1f} kW) on {slot.name} under PhaseAssist."
+                else:
+                    shed_count += 1
+                    state_label = "Would Shed Stage (Shadow/Stopped)"
+            # Staged Priority C: Binary-weighted solar / negative-price stepping (0..total_staged_kw)
+            elif can_dump and not phase_unsafe_restore:
+                solar_only_dump = (not is_plunge) and (not free_energy_active)
+                budget_kw = (avail_solar_dump_kw + active_staged_kw) if (solar_only_dump and is_owned_dump) else (avail_solar_dump_kw if solar_only_dump else slot.total_staged_kw)
+                if dump_trigger_reason:
+                    want_mask = select_staged_relay_mask(
+                        stage_kws,
+                        budget_kw,
+                        cur_mask,
+                        force_full=(not solar_only_dump),
+                    )
+                else:
+                    want_mask = tuple(False for _ in slot.stages)
+
+                want_any = any(want_mask)
+                if want_mask != cur_mask and (is_owned_dump or want_any):
+                    if step_dwell_ok and can_write:
+                        changed_any = False
+                        for idx, ((eid, _), want_on, was_on) in enumerate(zip(slot.stages, want_mask, cur_mask)):
+                            if want_on != was_on:
+                                if await _async_call_switch(coordinator, eid, want_on):
+                                    changed_any = True
+                        if changed_any:
+                            cur_mask = want_mask
+                            active_staged_kw = round(sum(kw for (_, kw), on in zip(slot.stages, cur_mask) if on), 2)
+                            rt["last_toggle_mono"][slot.slot_id] = now_m
+                            if any(cur_mask):
+                                rt["owned_dump"][slot.slot_id] = now_m
+                                dump_count += 1
+                                if solar_only_dump:
+                                    avail_solar_dump_kw = max(0.0, avail_solar_dump_kw - active_staged_kw)
+                                state_label = f"Staged Dump ({active_staged_kw:.1f}/{slot.total_staged_kw:.1f} kW)"
+                                detail_note = f"Stepped {slot.name} to {active_staged_kw:.1f} kW ({sum(cur_mask)}/{len(slot.stages)} relays ON)."
+                            else:
+                                rt["owned_dump"].pop(slot.slot_id, None)
+                                state_label = "Idle"
+                                detail_note = f"Stepped all stages OFF on {slot.name}."
+                    elif not can_write and want_any:
+                        state_label = f"Would Step ({sum(kw for kw, on in zip(stage_kws, want_mask) if on):.1f} kW)"
+                    else:
+                        if any(cur_mask):
+                            dump_count += 1
+                            state_label = f"Staged Dump ({active_staged_kw:.1f} kW · Dwell)"
+                        else:
+                            state_label = "Idle (2m Step Dwell)"
+                elif any(cur_mask):
+                    if is_owned_dump:
+                        dump_count += 1
+                        state_label = f"Staged Dump ({active_staged_kw:.1f}/{slot.total_staged_kw:.1f} kW)"
+                    else:
+                        state_label = f"Manual ON ({active_staged_kw:.1f} kW)"
+            else:
+                state_label = f"Manual ON ({active_staged_kw:.1f} kW)" if any(cur_mask) else "Idle"
+
+            load_rows.append(
+                {
+                    "slot_id": slot.slot_id,
+                    "name": slot.name,
+                    "switch_entity": slot.switch_entity,
+                    "phase": slot.phase,
+                    "role": slot.role,
+                    "priority": slot.priority,
+                    "nominal_kw": slot.total_staged_kw,
+                    "live_kw": live_kw if any(cur_mask) else 0.0,
+                    "is_on": any(cur_mask),
+                    "is_staged": True,
+                    "staged_active_kw": active_staged_kw,
+                    "staged_relays_on": sum(1 for x in cur_mask if x),
+                    "staged_relays_total": len(slot.stages),
+                    "gridiq_owned_dump": slot.slot_id in rt["owned_dump"],
+                    "gridiq_owned_shed": slot.slot_id in rt["owned_shed"],
+                    "state": state_label,
+                    "detail": detail_note,
+                }
+            )
+            continue
+
         sw_on = _read_switch_on(coordinator, slot.switch_entity)
         live_kw = _read_load_power_kw(coordinator, slot)
         can_shed = slot.role in (SMART_LOAD_ROLE_SHED, SMART_LOAD_ROLE_BOTH)
@@ -768,9 +943,12 @@ async def async_handback_smart_loads(
     for sid in list(rt["owned_dump"].keys()):
         slot = slots.get(sid)
         rt["owned_dump"].pop(sid, None)
-        if slot and _read_switch_on(coordinator, slot.switch_entity) is True:
-            if await _async_call_switch(coordinator, slot.switch_entity, False):
-                changed += 1
+        if slot:
+            for eid, _ in (slot.stages or ((slot.switch_entity, slot.nominal_kw),)):
+                if _read_switch_on(coordinator, eid) is True:
+                    if await _async_call_switch(coordinator, eid, False):
+                        changed += 1
+            if changed > 0:
                 record_decision_event(
                     coordinator,
                     category="loads",

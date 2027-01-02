@@ -49,6 +49,9 @@ from ..const import (
     EV_BACKEND_VICTRON_GX,
     HEATPUMP_BACKEND_GENERIC,
     HEATPUMP_BACKEND_MONITOR,
+    HEATPUMP_BACKEND_PANASONIC_HEISHAMON,
+    HEATPUMP_BACKEND_SAMSUNG_EHS,
+    HEATPUMP_BACKEND_SG_READY,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     INVERTER_BACKEND_GENERIC,
     INVERTER_BACKEND_ANKER_SOLIX,
@@ -96,6 +99,9 @@ from .chargers.ohme import OhmeChargerAdapter
 from .chargers.victron_evcs import VictronEVCSChargerAdapter
 from .discovery import get_entity_platform
 from .heatpumps.generic_ha import GenericHAHeatPumpAdapter, MonitorHeatPumpAdapter
+from .heatpumps.panasonic_heishamon import PanasonicHeishaMonHeatPumpAdapter
+from .heatpumps.samsung_ehs import SamsungEHSHeatPumpAdapter
+from .heatpumps.sg_ready import SGReadyHeatPumpAdapter
 from .heatpumps.vaillant_ebusd import (
     VaillantEBUSDHeatPumpAdapter,
     has_vaillant_ebusd_readonly_sensors,
@@ -209,6 +215,9 @@ _VEHICLE_ADAPTERS: tuple[BaseVehicleAdapter, ...] = (
 
 _HEATPUMP_ADAPTERS: tuple[BaseHeatPumpAdapter, ...] = (
     VaillantEBUSDHeatPumpAdapter(),
+    PanasonicHeishaMonHeatPumpAdapter(),
+    SamsungEHSHeatPumpAdapter(),
+    SGReadyHeatPumpAdapter(),
     GenericHAHeatPumpAdapter(),
     MonitorHeatPumpAdapter(),
 )

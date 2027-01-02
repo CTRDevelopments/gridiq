@@ -92,6 +92,13 @@ If a step below is marked **Omitted**, GridIQ intentionally leaves it out of you
 | **go-e Charger (`goecharger_api2` / MQTT)** | ✅ Auto | ✅ `allow_charging` / `frc` | ✅ `6–32 A` *(10 s local · 1P/3P)* | ✅ `allow_charging` / `frc` |
 | **Generic HA EV Charger** | ✅ Auto | ✅ Switch / Mode | Optional *(if amp slider mapped)* | ✅ Switch / Mode |
 
+### Local Heat Pump Control Adapters (6 Adapters) & Staged Immersion Relays
+* **Vaillant Direct Local (`vaillant_ebusd`):** eBUSd over MQTT with sensoCOMFORT (`z1OpMode`) & VRC 700 (`Hc1ManualOPMode`) space-heating control and DHW boost.
+* **Panasonic HeishaMon / Aquarea Local (`panasonic_heishamon`):** Auto-discovers `heishamon` / MQTT entities, automatically scales `SetZ1HeatRequestTemperature` between weather-curve shift (`-5..+5 °C`) and direct flow target (`20–55 °C`), supports `SetForceDHW`, and always sends `retain=false` MQTT commands.
+* **Samsung EHS Local (`samsung_ehs`):** Works with `ha-samsungehs`, `HeatSync`, `esphome-samsung-nasa`, and Intesis Modbus bridges with decoupled space-heating (`climate.*` / flow `number.*`) and DHW (`water_heater.*`) control.
+* **Universal 2-Relay SG Ready (`sg_ready`):** BWP SG Ready v1.1 compliant (`State 2 ↔ State 3` Boost-only default, opt-in `State 1` Block & classic v1.0 `State 4`, optional NC inversion, mandatory 10-min compressor dwell, instant Normal `(0, 0)` handback).
+* **Binary-Weighted Staged Immersion Relays:** Configure 1–3 relays on Smart Load 1 (e.g., `1 kW + 2 kW` → `0 / 1 / 2 / 3 kW` or `1 + 2 + 4 kW` → `0..7 kW`) with a 2-minute minimum step hold to prevent rapid relay switching on passing clouds and single-step PhaseAssist shedding.
+
 ### EV Vehicle Telemetry Adapters (12 Brands + Generic EV)
 GridIQ auto-discovers live SoC, plug/charging state, location tracker, and optional refresh/wake controls for **Tesla**, **Porsche**, **MINI / BMW**, **Audi**, **Škoda**, **Kia / Hyundai / Genesis (`kia_uvo`)**, **Volkswagen ID (`volkswagen_we_connect_id`)**, **Renault (`renault`)**, **Volvo (`volvo` / `volvo2mqtt`)**, **Polestar (`polestar` / `polestar_api`)**, **MG / SAIC (`saic_mqtt` / MQTT Gateway)**, and **Generic EV**.
 | **Monitor / Advisory Only** | ✅ Read-Only | ❌ No Writes | ❌ No Writes | ❌ No Writes |

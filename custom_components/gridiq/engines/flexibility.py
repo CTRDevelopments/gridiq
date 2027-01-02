@@ -511,10 +511,20 @@ def _parse_axle_payload(
     if st is None or et is None or st >= et:
         return None
 
-    raw_dir = str(
-        payload.get("import_export") or payload.get("direction") or "export"
+    raw_dir_explicit = str(
+        payload.get("import_export") or payload.get("direction") or ""
     ).strip().lower()
-    is_import = raw_dir in ("import", "charge", "power_up", "turn_up")
+    if raw_dir_explicit:
+        is_import = raw_dir_explicit in ("import", "charge", "power_up", "turn_up")
+    else:
+        # Calendar fallback: inspect message/summary/description for import/charge keywords before defaulting to export
+        cal_text = " ".join(
+            str(payload.get(k) or "") for k in ("message", "summary", "description")
+        ).strip().lower()
+        is_import = any(
+            tok in cal_text
+            for tok in ("import", "charge", "power up", "power_up", "turn up", "turn_up", "free electricity")
+        )
     direction = "power_up" if is_import else "power_down"
 
     updated_at = parse_local_naive(payload.get("updated_at"))
@@ -1051,18 +1061,27 @@ def collect_all_flexibility_events(
             if ev is not None and ev.end > now - datetime.timedelta(hours=1):
                 axle_events.append(ev)
 
+        # Token-first precedence: when a live Axle API token is active and polling cleanly,
+        # treat the API response as authoritative and skip any optional fallback entity/calendar.
+        has_live_api_token = bool(
+            str(coordinator.config.get(CONF_AXLE_API_TOKEN) or "").strip()
+            and str(coordinator.data.get("axle_vpp_status") or "")
+            in ("connected_idle", "event_scheduled")
+        )
         axle_eid = coordinator.get_entity_id(CONF_AXLE_EVENT_ENTITY)
-        if axle_eid:
+        if axle_eid and not has_live_api_token:
             st_obj = coordinator.hass.states.get(axle_eid)
-            if st_obj is not None and str(st_obj.state).strip().lower() not in (
-                "",
-                "unknown",
-                "unavailable",
-                "none",
-                "off",
-            ):
+            is_calendar = str(axle_eid).lower().startswith("calendar.")
+            raw_st = str(st_obj.state).strip().lower() if st_obj is not None else ""
+            # HA calendar.* entities stay state="off" before the event starts while holding next start_time/end_time in attributes!
+            state_ok = (
+                st_obj is not None
+                and raw_st not in ("", "unknown", "unavailable", "none")
+                and (is_calendar or raw_st != "off")
+            )
+            if state_ok:
                 attrs = dict(st_obj.attributes or {})
-                if "start_time" not in attrs and "start" not in attrs:
+                if not is_calendar and "start_time" not in attrs and "start" not in attrs:
                     attrs["start_time"] = st_obj.state
                 ev = _parse_axle_payload(
                     attrs, dispatch_mode=mode, default_bonus_p=default_bonus_p, now=now

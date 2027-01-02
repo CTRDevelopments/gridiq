@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 DOMAIN = "gridiq"
-VERSION = "0.9.0-beta.8"
+VERSION = "0.9.0-beta.9"
 FRONTEND_SCRIPT_URL = "/gridiq/gridiq-card.js"
 
 STORAGE_KEY = "gridiq.storage"
@@ -150,6 +150,9 @@ EV_BACKEND_ADVISORY = "advisory"
 
 # Heat Pump Control Backends
 HEATPUMP_BACKEND_VAILLANT_EBUSD = "vaillant_ebusd"
+HEATPUMP_BACKEND_PANASONIC_HEISHAMON = "panasonic_heishamon"
+HEATPUMP_BACKEND_SAMSUNG_EHS = "samsung_ehs"
+HEATPUMP_BACKEND_SG_READY = "sg_ready"
 HEATPUMP_BACKEND_GENERIC = "generic_ha"
 HEATPUMP_BACKEND_MONITOR = "monitor"
 
@@ -514,6 +517,13 @@ DEFAULT_DHW_CUSTOM_START_HOUR = 4.5
 CONF_EBUSD_PREFIX = "ebusd_prefix"
 CONF_EBUSD_OPERATING_MODE_ENTITY = "ebusd_operating_mode_entity"
 CONF_EBUSD_ROOM_SETPOINT_ENTITY = "ebusd_room_setpoint_entity"
+CONF_HEISHAMON_PREFIX = "heishamon_prefix"
+CONF_SG_READY_SG1_SWITCH = "sg_ready_sg1_switch"
+CONF_SG_READY_SG2_SWITCH = "sg_ready_sg2_switch"
+CONF_SG_READY_ALLOW_BLOCK = "sg_ready_allow_block"
+CONF_SG_READY_ALLOW_STATE4 = "sg_ready_allow_state4"
+CONF_SG_READY_INVERT_LOGIC = "sg_ready_invert_logic"
+DEFAULT_SG_READY_MIN_DWELL_S = 600.0  # BWP SG Ready v1.1 mandatory 10-minute compressor protection
 CONF_HP_CLIMATE_ENTITY = "hp_climate_entity"
 CONF_HP_FLOW_SETPOINT_ENTITY = "hp_flow_setpoint_entity"
 CONF_HP_HEATING_CURVE_ENTITY = "hp_heating_curve_entity"
@@ -677,6 +687,11 @@ CONF_SMART_LOAD1_POWER_ENTITY = "smart_load1_power_entity"
 CONF_SMART_LOAD1_PHASE = "smart_load1_phase"
 CONF_SMART_LOAD1_ROLE = "smart_load1_role"
 CONF_SMART_LOAD1_PRIORITY = "smart_load1_priority"
+CONF_SMART_LOAD1_STAGE2_SWITCH = "smart_load1_stage2_switch"
+CONF_SMART_LOAD1_STAGE2_POWER_KW = "smart_load1_stage2_power_kw"
+CONF_SMART_LOAD1_STAGE3_SWITCH = "smart_load1_stage3_switch"
+CONF_SMART_LOAD1_STAGE3_POWER_KW = "smart_load1_stage3_power_kw"
+SMART_LOAD_STAGED_STEP_DWELL_S = 120.0
 CONF_SMART_LOAD2_NAME = "smart_load2_name"
 CONF_SMART_LOAD2_SWITCH = "smart_load2_switch"
 CONF_SMART_LOAD2_POWER_KW = "smart_load2_power_kw"

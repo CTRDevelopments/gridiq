@@ -2,7 +2,7 @@
 
 > **Docs Navigation:** [Overview](../README.md) · [Quick-Start Guide](QUICK_START.md) · **Comparing GridIQ (this page)** · [Migrating to GridIQ](MIGRATING_TO_GRIDIQ.md) · [Full User Guide](USER_GUIDE.md) · [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md)
 
-Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.8`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
+Every home energy optimization tool makes real engineering trade-offs. Below is an honest side-by-side matrix of what **GridIQ (`v0.9.0-beta.9`)** does today — including areas where **Predbat**, **EMHASS**, or **evcc** currently have capabilities GridIQ has not yet built.
 
 ---
 
@@ -22,7 +22,7 @@ Every home energy optimization tool makes real engineering trade-offs. Below is 
 | **Dual Simultaneous EV Wallboxes & Fleet Profiles** | ✅ 2 wallboxes, `Separate Supply`, `1P → 3P` cascade, unlimited EVs | ✅ Multi-car / multi-charger planning | ⚠️ Modeled as deferrable loads | ✅ Native multi-loadpoint leader |
 | **EV Charger & Vehicle Brand Breadth** | ✅ 13 charger adapters *(incl. Easee, Zaptec, Wallbox, go-e)* & 12 vehicle brands *(incl. Kia/Hyundai, VW ID, Renault, Volvo, Polestar, MG)* | ⚠️ Medium *(Octopus/Ohme/Zappi/Wallbox/etc.)* | ⚠️ Via user HA automations | ✅ Huge native catalog *(100+ chargers & EVs)* |
 | **Coupled 48h Thermal Heat Pump Physics & Learning** | ✅ 20 EN 14511 profiles, learned Tau/HTC + coupled DP | ⚠️ Load forecast + PredHeat | ⚠️ Basic thermal battery model | ⚠️ SG Ready / EEBus / staged heating rods |
-| **Direct Local Heat Pump Write Control (Non-Vaillant)** | ⚠️ Deep local writes for **Vaillant eBUSd** + Generic HA *(Samsung/Panasonic/SG Ready planned)* | ⚠️ Via HA entities / PredHeat | ⚠️ Via user HA automations | ✅ SG Ready + EEBus + staged relays |
+| **Direct Local Heat Pump Write Control & Staged Immersion** | ✅ **Vaillant eBUSd**, **Panasonic HeishaMon**, **Samsung EHS (NASA/Modbus)**, **Universal 2-Relay SG Ready (BWP v1.1)** + **Binary-Weighted 3-Relay Staged Immersion** | ⚠️ Via HA entities / PredHeat | ⚠️ Via user HA automations | ✅ SG Ready + EEBus + staged relays |
 | **Forward-Scheduled Flexible Appliances (Dishwasher / Dryer)** | ❌ *Planned* *(Smart Loads is currently reactive shed & dump only)* | ✅ Flexible load time-window scheduling | ✅ Full deferrable load MILP scheduling | ⚠️ Smart switch sockets |
 | **Built-In Natural-Language Plan Explainer (HA Assist)** | ✅ Zero-LLM chips + local/cloud HA Conversation Agent | ✅ Native Chat page + MCP server | ❌ Not built-in | ❌ Not built-in |
 | **PV Clipping Loss Plot & Battery CO₂ / Autarky Provenance** | ❌ *Planned* *(solar damping + clipping dump exist; chart/CO₂ provenance pending)* | ✅ Plots PV forecast after clipping | ⚠️ Self-discharge & CO₂ cost optional | ✅ True solar share / Autarky + CO₂ intensity |
@@ -35,6 +35,6 @@ Every home energy optimization tool makes real engineering trade-offs. Below is 
 * **Time-Step Resolution:** Predbat simulates at 5-minute steps with a C++ heuristic search kernel; GridIQ solves an exact backwards-induction Dynamic Programming (DP) policy at **30-minute** (UK) or **15-minute** (EU) tariff settlement resolution (lightweight enough to run smoothly on a Raspberry Pi), paired with a real-time dispatcher and sub-second listeners for grid outages, phase overloads, and rate arrivals.
 * **Local-First Hardware Coverage:** GridIQ covers **25 inverter & battery adapters** through local Home Assistant integrations (Modbus/GX/LAN/MQTT), **13 EV wallbox adapters**, **12 EV vehicle brand adapters**, and **20 audited heat pump profiles**. See the [Hardware Setup & Quirks Guide](HARDWARE_GUIDE.md) for per-brand setup details.
 * **Zero-YAML & Hardware Safety:** Every setup step, dual-battery pairing, dual-wallbox layout, and safety commissioning check lives inside native Home Assistant UI flows — backed by Shadow Mode paper-trading, 3-way user-edit reconciliation, and clean Stop/Unload baseline restore.
-* **Active Roadmap Priorities:** Forward-scheduled deferrable appliances (dishwasher/washer/dryer time windows inside the 48h plan), non-Vaillant local heat pump writers (Samsung EHS, Panasonic HeishaMon, SG Ready), and PV clipping / solar-provenance charts.
+* **Active Roadmap Priorities:** Forward-scheduled deferrable appliances (dishwasher/washer/dryer time windows inside the 48h plan), PV clipping / solar-provenance charts, and expiring hardware hold timers on supported inverters.
 
 Ready to trial GridIQ safely alongside your existing setup? Continue to the **[Migrating to GridIQ Guide](MIGRATING_TO_GRIDIQ.md)**.

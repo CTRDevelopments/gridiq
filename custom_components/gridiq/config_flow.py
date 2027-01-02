@@ -178,6 +178,12 @@ from .const import (
     CONF_EBUSD_OPERATING_MODE_ENTITY,
     CONF_EBUSD_PREFIX,
     CONF_EBUSD_ROOM_SETPOINT_ENTITY,
+    CONF_HEISHAMON_PREFIX,
+    CONF_SG_READY_ALLOW_BLOCK,
+    CONF_SG_READY_ALLOW_STATE4,
+    CONF_SG_READY_INVERT_LOGIC,
+    CONF_SG_READY_SG1_SWITCH,
+    CONF_SG_READY_SG2_SWITCH,
     CONF_HP_COMPRESSOR_SPEED,
     CONF_HP_COMPRESSOR_UTIL,
     CONF_HP_COP_HC,
@@ -391,6 +397,10 @@ from .const import (
     CONF_SMART_LOAD1_POWER_KW,
     CONF_SMART_LOAD1_PRIORITY,
     CONF_SMART_LOAD1_ROLE,
+    CONF_SMART_LOAD1_STAGE2_POWER_KW,
+    CONF_SMART_LOAD1_STAGE2_SWITCH,
+    CONF_SMART_LOAD1_STAGE3_POWER_KW,
+    CONF_SMART_LOAD1_STAGE3_SWITCH,
     CONF_SMART_LOAD1_SWITCH,
     CONF_SMART_LOAD2_NAME,
     CONF_SMART_LOAD2_PHASE,
@@ -531,6 +541,9 @@ from .const import (
     EV_WIRING_SEPARATE_SUPPLY,
     HEATPUMP_BACKEND_GENERIC,
     HEATPUMP_BACKEND_MONITOR,
+    HEATPUMP_BACKEND_PANASONIC_HEISHAMON,
+    HEATPUMP_BACKEND_SAMSUNG_EHS,
+    HEATPUMP_BACKEND_SG_READY,
     HEATPUMP_BACKEND_VAILLANT_EBUSD,
     GOODWE_CTRL_AUTO,
     GOODWE_CTRL_ECO,
@@ -634,6 +647,7 @@ _SMART_LOAD_PRIORITY_OPTIONS = [
 
 _SMART_LOAD_OPTIONAL_KEYS: tuple[str, ...] = (
     CONF_SMART_LOAD1_NAME, CONF_SMART_LOAD1_SWITCH, CONF_SMART_LOAD1_POWER_ENTITY,
+    CONF_SMART_LOAD1_STAGE2_SWITCH, CONF_SMART_LOAD1_STAGE3_SWITCH,
     CONF_SMART_LOAD2_NAME, CONF_SMART_LOAD2_SWITCH, CONF_SMART_LOAD2_POWER_ENTITY,
     CONF_SMART_LOAD3_NAME, CONF_SMART_LOAD3_SWITCH, CONF_SMART_LOAD3_POWER_ENTITY,
 )
@@ -2702,6 +2716,72 @@ def _thermal_schema(
                 ): _entity_sel(["number", "input_number", "sensor"]),
             }
         )
+    elif hp_backend == HEATPUMP_BACKEND_PANASONIC_HEISHAMON:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_HEISHAMON_PREFIX, default=defaults.get(CONF_HEISHAMON_PREFIX, "panasonic_heat_pump")
+                ): selector.TextSelector(),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_HP_WATER_HEATER_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_WATER_HEATER_ENTITY),
+                ): _entity_sel("water_heater"),
+                vol.Optional(
+                    CONF_HP_DHW_BOOST_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_DHW_BOOST_ENTITY),
+                ): _entity_sel(["switch", "button"]),
+            }
+        )
+    elif hp_backend == HEATPUMP_BACKEND_SAMSUNG_EHS:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_HP_CLIMATE_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_CLIMATE_ENTITY),
+                ): _entity_sel("climate"),
+                vol.Optional(
+                    CONF_HP_FLOW_SETPOINT_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_FLOW_SETPOINT_ENTITY),
+                ): _entity_sel(["number", "input_number"]),
+                vol.Optional(
+                    CONF_HP_WATER_HEATER_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_WATER_HEATER_ENTITY),
+                ): _entity_sel("water_heater"),
+                vol.Optional(
+                    CONF_HP_DHW_BOOST_ENTITY,
+                    description=_opt_suggested(defaults, CONF_HP_DHW_BOOST_ENTITY),
+                ): _entity_sel(["switch", "button"]),
+            }
+        )
+    elif hp_backend == HEATPUMP_BACKEND_SG_READY:
+        schema.update(
+            {
+                vol.Optional(
+                    CONF_SG_READY_SG1_SWITCH,
+                    description=_opt_suggested(defaults, CONF_SG_READY_SG1_SWITCH),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_SG_READY_SG2_SWITCH,
+                    description=_opt_suggested(defaults, CONF_SG_READY_SG2_SWITCH),
+                ): _entity_sel(["switch", "input_boolean"]),
+                vol.Optional(
+                    CONF_SG_READY_ALLOW_BLOCK,
+                    default=bool(defaults.get(CONF_SG_READY_ALLOW_BLOCK, False)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_SG_READY_ALLOW_STATE4,
+                    default=bool(defaults.get(CONF_SG_READY_ALLOW_STATE4, False)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    CONF_SG_READY_INVERT_LOGIC,
+                    default=bool(defaults.get(CONF_SG_READY_INVERT_LOGIC, False)),
+                ): selector.BooleanSelector(),
+            }
+        )
     elif hp_backend == HEATPUMP_BACKEND_GENERIC:
         schema.update(
             {
@@ -3786,6 +3866,30 @@ def _smart_loads_schema(defaults: dict[str, Any]) -> vol.Schema:
                 ),
             }
         )
+    schema.update(
+        {
+            vol.Optional(
+                CONF_SMART_LOAD1_STAGE2_SWITCH,
+                description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE2_SWITCH),
+            ): _entity_sel(["switch", "input_boolean"]),
+            vol.Optional(
+                CONF_SMART_LOAD1_STAGE2_POWER_KW,
+                default=float(defaults.get(CONF_SMART_LOAD1_STAGE2_POWER_KW) or 2.0),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+            ),
+            vol.Optional(
+                CONF_SMART_LOAD1_STAGE3_SWITCH,
+                description=_opt_suggested(defaults, CONF_SMART_LOAD1_STAGE3_SWITCH),
+            ): _entity_sel(["switch", "input_boolean"]),
+            vol.Optional(
+                CONF_SMART_LOAD1_STAGE3_POWER_KW,
+                default=float(defaults.get(CONF_SMART_LOAD1_STAGE3_POWER_KW) or 1.0),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0.1, max=15.0, step=0.1, unit_of_measurement="kW", mode=selector.NumberSelectorMode.BOX)
+            ),
+        }
+    )
     return vol.Schema(schema)
 
 
@@ -5213,6 +5317,31 @@ class GridIQOptionsFlowHandler(config_entries.OptionsFlow):
                         CONF_EBUSD_ROOM_SETPOINT_ENTITY,
                         CONF_HP_FLOW_SETPOINT_ENTITY,
                         CONF_HP_HEATING_CURVE_ENTITY,
+                    )
+                )
+            elif prev_backend == HEATPUMP_BACKEND_PANASONIC_HEISHAMON:
+                visible_optional.extend(
+                    (
+                        CONF_HEISHAMON_PREFIX,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_WATER_HEATER_ENTITY,
+                        CONF_HP_DHW_BOOST_ENTITY,
+                    )
+                )
+            elif prev_backend == HEATPUMP_BACKEND_SAMSUNG_EHS:
+                visible_optional.extend(
+                    (
+                        CONF_HP_CLIMATE_ENTITY,
+                        CONF_HP_FLOW_SETPOINT_ENTITY,
+                        CONF_HP_WATER_HEATER_ENTITY,
+                        CONF_HP_DHW_BOOST_ENTITY,
+                    )
+                )
+            elif prev_backend == HEATPUMP_BACKEND_SG_READY:
+                visible_optional.extend(
+                    (
+                        CONF_SG_READY_SG1_SWITCH,
+                        CONF_SG_READY_SG2_SWITCH,
                     )
                 )
             elif prev_backend == HEATPUMP_BACKEND_GENERIC:

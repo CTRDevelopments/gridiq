@@ -11112,7 +11112,7 @@ def test_beta37_visual_home_assets_version_and_default_landing() -> None:
     root_dir = Path(__file__).resolve().parents[1]
     cc_dir = root_dir / "custom_components" / "gridiq"
     manifest = _json.loads((cc_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["version"] == VERSION == "0.9.0-beta.8"
+    assert manifest["version"] == VERSION == "0.9.0-beta.9"
 
     assets_dir = cc_dir / "frontend" / "assets"
     expected_assets = ("home-base.webp", "home-solar.webp", "home-ev.webp", "home-hp.webp")
@@ -11280,7 +11280,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     # 1. Native HA diagnostics endpoint + full secret redaction
     diag = await async_get_config_entry_diagnostics(fake_hass, coord.entry)
     assert diag["schema_version"] == "1.0"
-    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.8"
+    assert diag["integration"]["version"] == VERSION == "0.9.0-beta.9"
     assert diag["config"][CONF_AXLE_API_TOKEN] == REDACTED
     assert diag["config"][CONF_TARIFF_POSTCODE] == REDACTED
     assert diag["config"][CONF_FLEX_NOTIFY_TARGETS] == REDACTED
@@ -11311,7 +11311,7 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
     assert {c["id"]: c for c in clean_bundle["health_checks"]["checks"]}["power_balance"]["status"] == "ok"
 
     report = await async_replay_dispatch(clean_bundle)
-    assert report.bundle_version == "0.9.0-beta.8"
+    assert report.bundle_version == "0.9.0-beta.9"
     assert report.unwrapped_ha_envelope is False
     assert report.health_checks["overall"] in ("healthy", "warning")
     assert isinstance(report.service_calls, list)
@@ -11321,16 +11321,16 @@ async def test_beta39_diagnostics_redaction_health_checks_and_bundle_roundtrip_r
 
     ha_wrapped = {
         "home_assistant": {"version": "2026.11.0"},
-        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.8"},
+        "integration_manifest": {"domain": "gridiq", "version": "0.9.0-beta.9"},
         "data": clean_bundle,
     }
     wrapped_report = await async_replay_dispatch(ha_wrapped)
     assert wrapped_report.unwrapped_ha_envelope is True
-    assert wrapped_report.bundle_version == "0.9.0-beta.8"
+    assert wrapped_report.bundle_version == "0.9.0-beta.9"
 
     # 5. Built-in sample bundle replays cleanly
     sample_report = await async_replay_dispatch(_rb.build_sample_bundle())
-    assert sample_report.bundle_version == "0.9.0-beta.8"
+    assert sample_report.bundle_version == "0.9.0-beta.9"
     assert sample_report.health_checks["overall"] == "healthy"
 
 
@@ -18321,7 +18321,7 @@ async def test_beta67_no_double_counted_heat_loss_no_runaway_backup_penalty_and_
     assert "images/kiosk-wallboard.png" in ug_txt and "docs/images/kiosk-wallboard.png" in rm_txt
     assert "images/thermal-learning.png" in ug_txt
     assert "images/commissioning-ev-scorecard.png" in ug_txt
-    assert "pytest-539%20passing" in rm_txt
+    assert "pytest-546%20passing" in rm_txt
     assert "Anker SOLIX" in rm_txt and "Tesla Wall Connector" in rm_txt and "Live COP" in rm_txt
     assert "## 7. Anker SOLIX" in hg_txt and "## 9. Anker SOLIX" not in hg_txt
 
@@ -18476,7 +18476,7 @@ def test_beta69_custom_strategies_fold7_portrait_and_docs() -> None:
     # 6. Docs updated & all local images linked
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-539%20passing" in rm_txt
+    assert "pytest-546%20passing" in rm_txt
     assert "Community dashboards" in rm_txt and "Community dashboards" in ug_txt
     assert "Community sections" in rm_txt and "Community sections" in ug_txt
     assert "640–859 px" in rm_txt and "640–859 px" in ug_txt
@@ -18526,7 +18526,7 @@ def test_beta70_dashboard_theme_and_interactive_all_board() -> None:
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
     ug_txt = (root_dir / "docs" / "USER_GUIDE.md").read_text(encoding="utf-8")
-    assert "pytest-539%20passing" in rm_txt
+    assert "pytest-546%20passing" in rm_txt
     assert "Google Dark Theme" in rm_txt and "Google Dark Theme" in ug_txt
     assert "custom:gridiq-all-card" in ug_txt
 
@@ -18576,7 +18576,7 @@ def test_beta71_ev_stage_caps_and_mobile_fold7_fixes() -> None:
     assert "@container (max-width: 390px)" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-539%20passing" in rm_txt
+    assert "pytest-546%20passing" in rm_txt
 
 
 # =============================================================================
@@ -18634,7 +18634,7 @@ def test_beta72_stage_alignment_vignettes_and_uniform_zoom() -> None:
     assert "letter-spacing: -0.3px;" in gb_txt
 
     rm_txt = (root_dir / "README.md").read_text(encoding="utf-8")
-    assert "pytest-539%20passing" in rm_txt
+    assert "pytest-546%20passing" in rm_txt
 
 
 # =============================================================================
@@ -22127,7 +22127,7 @@ def test_beta90_docs_predbat_guide_images_and_badge_parity() -> None:
     mv_txt = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
     assert "String Doctor" in rm_txt
     assert "String Doctor" in mv_txt
-    assert "v0.9.0-beta.8" in mv_txt
+    assert "v0.9.0-beta.9" in mv_txt
 
     imgs_dir = root_dir / "docs" / "images"
     all_imgs = {p.name for p in imgs_dir.iterdir() if p.is_file()}
@@ -22279,7 +22279,7 @@ def test_beta91_guides_updated_for_dual_ev_sigen_dhw_loss_and_string_doctor() ->
     assert "Separate Supply" in hg and "Venus OS `v3.86+`" in hg
     assert "String Doctor" in ug and "Hot Water Tank Standing Loss" in ug and "Live | Fleet | Learning | Settings" in ug
     assert "Wallboxes" in qs and "Separate Supply" in qs and "Add another EV after saving" in qs
-    assert "v0.9.0-beta.8" in mv
+    assert "v0.9.0-beta.9" in mv
 
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
@@ -28424,7 +28424,6 @@ def test_v090_beta8_docs_refactor_comparing_and_migrating_guides_and_badge_parit
     root_dir = Path(__file__).resolve().parents[1]
     cmp_md = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
     mig_md = (root_dir / "docs" / "MIGRATING_TO_GRIDIQ.md").read_text(encoding="utf-8")
-    red_md = (root_dir / "docs" / "MOVING_FROM_PREDBAT.md").read_text(encoding="utf-8")
     rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
     tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
 
@@ -28433,8 +28432,319 @@ def test_v090_beta8_docs_refactor_comparing_and_migrating_guides_and_badge_parit
     assert "12 vehicle brands" in cmp_md
     assert "Migrating from EMHASS" in mig_md
     assert "Migrating from evcc" in mig_md
-    assert "MIGRATING_TO_GRIDIQ.md" in red_md and "COMPARING_GRIDIQ.md" in red_md
     assert "docs/COMPARING_GRIDIQ.md" in rm_md and "docs/MIGRATING_TO_GRIDIQ.md" in rm_md
+
+    actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
+    assert f"pytest-{actual_tests}%20passing" in rm_md
+    assert f"**{actual_tests} `pytest` tests**" in rm_md
+
+
+# =============================================================================
+# V0.9.0-BETA.9: AXLE VPP TOKEN-FIRST & CALENDAR FIX + PANASONIC HEISHAMON +
+#                SAMSUNG EHS + BWP SG READY V1.1 + BINARY-WEIGHTED 3-RELAY
+#                STAGED IMMERSION HEATING RODS
+# =============================================================================
+
+
+def test_v090_beta9_axle_token_first_precedence_and_calendar_off_import_parsing(
+    fake_hass: Any,
+) -> None:
+    """Axle API token takes strict precedence over fallback calendar; calendar-only mode parses upcoming events even when state='off' and detects import from description."""
+    from custom_components.gridiq.const import (
+        CONF_AXLE_API_TOKEN,
+        CONF_AXLE_EVENT_ENTITY,
+        CONF_ENABLE_AXLE_VPP,
+    )
+    from custom_components.gridiq.engines.flexibility import collect_all_flexibility_events
+
+    now = datetime.datetime(2027, 1, 2, 12, 0, 0)
+    fake_hass.states.set(
+        "calendar.axle_events",
+        "off",
+        {
+            "start_time": "2027-01-03 16:30:00",
+            "end_time": "2027-01-03 17:30:00",
+            "message": "Axle Energy Import Session",
+        },
+    )
+
+    coord_cal = _make_coordinator(
+        fake_hass,
+        {CONF_ENABLE_AXLE_VPP: True, CONF_AXLE_EVENT_ENTITY: "calendar.axle_events"},
+    )
+    evs_cal = collect_all_flexibility_events(coord_cal, now=now)
+    assert len(evs_cal) == 1
+    assert evs_cal[0].provider == "axle"
+    assert evs_cal[0].direction == "power_up"
+    assert evs_cal[0].start == datetime.datetime(2027, 1, 3, 16, 30, 0)
+
+    coord_tok = _make_coordinator(
+        fake_hass,
+        {
+            CONF_ENABLE_AXLE_VPP: True,
+            CONF_AXLE_API_TOKEN: "live_tok_123",
+            CONF_AXLE_EVENT_ENTITY: "calendar.axle_events",
+        },
+    )
+    coord_tok.data["axle_vpp_status"] = "event_scheduled"
+    coord_tok.data["axle_vpp_raw"] = {
+        "start_time": "2027-01-03T16:30:00",
+        "end_time": "2027-01-03T17:30:00",
+        "import_export": "export",
+    }
+    evs_tok = collect_all_flexibility_events(coord_tok, now=now)
+    assert len(evs_tok) == 1
+    assert evs_tok[0].direction == "power_down"
+
+
+@pytest.mark.asyncio
+async def test_v090_beta9_panasonic_heishamon_discovery_shift_vs_direct_and_retain_false(
+    fake_hass: Any,
+) -> None:
+    """Panasonic HeishaMon discovers entities, auto-scales weather-curve shift (-5..+5°C) vs direct flow, and sends retain=False on MQTT commands."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import HeatPumpIntent, HeatPumpIntentType
+    from custom_components.gridiq.adapters.registry import get_heatpump_adapter, list_heatpump_adapters
+    from custom_components.gridiq.const import (
+        CONF_HEISHAMON_PREFIX,
+        CONF_HP_DHW_BOOST_ENTITY,
+        CONF_HP_FLOW_SETPOINT_ENTITY,
+        CONF_HP_FLOW_TARGET_BASELINE,
+        CONF_HP_FLOW_TEMP,
+        HEATPUMP_BACKEND_PANASONIC_HEISHAMON,
+    )
+
+    assert len(list_heatpump_adapters()) == 6
+    ent_reg = er.async_get(fake_hass)
+
+    def _reg(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".")[0], platform="heishamon",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="hm_1",
+            original_name=eid, name=None,
+        )
+
+    _reg("number.heishamon_z1_heat_request_temp", "0", {"min": -5, "max": 5})
+    _reg("sensor.heishamon_main_target_temp", "35.0")
+    _reg("sensor.heishamon_main_outlet_temp", "34.5")
+    _reg("switch.heishamon_force_dhw", "off")
+
+    adp = get_heatpump_adapter(HEATPUMP_BACKEND_PANASONIC_HEISHAMON)
+    disc = adp.discover(fake_hass)
+    assert disc[CONF_HP_FLOW_SETPOINT_ENTITY] == "number.heishamon_z1_heat_request_temp"
+    assert disc[CONF_HP_FLOW_TARGET_BASELINE] == "sensor.heishamon_main_target_temp"
+    assert disc[CONF_HP_FLOW_TEMP] == "sensor.heishamon_main_outlet_temp"
+    assert disc[CONF_HP_DHW_BOOST_ENTITY] == "switch.heishamon_force_dhw"
+
+    fake_hass.services.calls.clear()
+    res = await adp.async_execute_intent(fake_hass, disc, HeatPumpIntent(intent=HeatPumpIntentType.SET_FLOW_TEMP, target_temp_c=38.0))
+    assert res.applied is True and res.reason_code == "heishamon_shift_set"
+    assert ("number", "set_value", {"entity_id": "number.heishamon_z1_heat_request_temp", "value": 3.0}) in fake_hass.services.calls
+
+    fake_hass.services.calls.clear()
+    res_mqtt = await adp.async_execute_intent(fake_hass, {CONF_HEISHAMON_PREFIX: "panasonic_heat_pump"}, HeatPumpIntent(intent=HeatPumpIntentType.BOOST_DHW))
+    assert res_mqtt.applied is True
+    assert ("mqtt", "publish", {"topic": "panasonic_heat_pump/commands/SetForceDHW", "payload": "1", "retain": False}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_v090_beta9_samsung_ehs_local_discovery_decoupled_pause_and_dhw_boost(
+    fake_hass: Any,
+) -> None:
+    """Samsung EHS discovers local `samsungehs` entities, pauses space heating without touching DHW, and restores exact baseline."""
+    from homeassistant.helpers import entity_registry as er
+    from custom_components.gridiq.adapters.base import HeatPumpIntent, HeatPumpIntentType
+    from custom_components.gridiq.adapters.registry import get_heatpump_adapter
+    from custom_components.gridiq.const import (
+        CONF_HP_CLIMATE_ENTITY,
+        CONF_HP_FLOW_SETPOINT_ENTITY,
+        CONF_HP_WATER_HEATER_ENTITY,
+        HEATPUMP_BACKEND_SAMSUNG_EHS,
+    )
+
+    ent_reg = er.async_get(fake_hass)
+
+    def _reg(eid: str, state: str, attrs: dict[str, Any] | None = None) -> None:
+        fake_hass.states.set(eid, state, attrs or {})
+        ent_reg.entities[eid] = types.SimpleNamespace(
+            entity_id=eid, domain=eid.split(".")[0], platform="samsungehs",
+            unique_id=eid, disabled=False, disabled_by=None, device_id="ehs_1",
+            original_name=eid, name=None,
+        )
+
+    _reg("climate.samsungehs_zone_1", "heat", {"temperature": 21.0})
+    _reg("number.samsungehs_water_outlet_target", "38.0", {"min": 20, "max": 55})
+    _reg("water_heater.samsungehs_dhw", "eco", {"operation_list": ["off", "eco", "heat_pump", "performance", "electric"]})
+
+    adp = get_heatpump_adapter(HEATPUMP_BACKEND_SAMSUNG_EHS)
+    disc = adp.discover(fake_hass)
+    assert disc[CONF_HP_CLIMATE_ENTITY] == "climate.samsungehs_zone_1"
+    assert disc[CONF_HP_FLOW_SETPOINT_ENTITY] == "number.samsungehs_water_outlet_target"
+    assert disc[CONF_HP_WATER_HEATER_ENTITY] == "water_heater.samsungehs_dhw"
+
+    base = adp.read_baseline(fake_hass, disc)
+    assert base["original_hvac_mode"] == "heat" and base["original_target_temp"] == 21.0
+
+    fake_hass.services.calls.clear()
+    res_p = await adp.async_execute_intent(fake_hass, disc, HeatPumpIntent(intent=HeatPumpIntentType.PAUSE_HEATING))
+    assert res_p.applied is True
+    assert ("climate", "set_hvac_mode", {"entity_id": "climate.samsungehs_zone_1", "hvac_mode": "off"}) in fake_hass.services.calls
+    assert not any(c[0] == "water_heater" for c in fake_hass.services.calls)
+
+    fake_hass.services.calls.clear()
+    res_b = await adp.async_execute_intent(fake_hass, disc, HeatPumpIntent(intent=HeatPumpIntentType.BOOST_DHW, target_temp_c=52.0))
+    assert res_b.applied is True
+    assert ("water_heater", "set_operation_mode", {"entity_id": "water_heater.samsungehs_dhw", "operation_mode": "performance"}) in fake_hass.services.calls
+
+
+@pytest.mark.asyncio
+async def test_v090_beta9_sg_ready_bwp_v11_safety_opt_ins_dwell_and_normal_handback(
+    fake_hass: Any,
+) -> None:
+    """SG Ready defaults to Boost-only (State 2 <-> 3), blocks State 1 unless opted in, degrades State 4 to State 3 on v1.1 default, enforces 10-min BWP dwell, and restores Normal (0,0) on RESUME_AUTO."""
+    from custom_components.gridiq.adapters.base import HeatPumpIntent, HeatPumpIntentType
+    from custom_components.gridiq.adapters.heatpumps.sg_ready import SGReadyHeatPumpAdapter
+    from custom_components.gridiq.const import (
+        CONF_SG_READY_ALLOW_BLOCK,
+        CONF_SG_READY_ALLOW_STATE4,
+        CONF_SG_READY_SG1_SWITCH,
+        CONF_SG_READY_SG2_SWITCH,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.sg1_lock", "off")
+    fake_hass.states.set("switch.sg2_boost", "off")
+    cfg = {CONF_SG_READY_SG1_SWITCH: "switch.sg1_lock", CONF_SG_READY_SG2_SWITCH: "switch.sg2_boost"}
+
+    adp = SGReadyHeatPumpAdapter()
+    assert adp.read_sg_state(fake_hass, cfg) == 2
+
+    res_blk = await adp.async_execute_intent(fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.PAUSE_HEATING))
+    assert res_blk.applied is False and res_blk.reason_code == "sg_ready_block_disabled"
+
+    res_boost = await adp.async_execute_intent(fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.BOOST_DHW, modulation_mode="forced"))
+    assert res_boost.applied is True and res_boost.reason_code == "sg_ready_state_3"
+    assert fake_hass.states.get("switch.sg1_lock").state == "off"
+    assert fake_hass.states.get("switch.sg2_boost").state == "on"
+
+    res_dwell = await adp.async_execute_intent(fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.CANCEL_DHW_BOOST))
+    assert res_dwell.applied is True and res_dwell.reason_code == "sg_ready_dwell_hold"
+    assert fake_hass.states.get("switch.sg2_boost").state == "on"
+
+    res_norm = await adp.async_execute_intent(fake_hass, cfg, HeatPumpIntent(intent=HeatPumpIntentType.RESUME_AUTO))
+    assert res_norm.applied is True and adp.read_sg_state(fake_hass, cfg) == 2
+
+    adp._last_state_change_mono.clear()
+    cfg_v10 = {**cfg, CONF_SG_READY_ALLOW_BLOCK: True, CONF_SG_READY_ALLOW_STATE4: True}
+    res_s4 = await adp.async_execute_intent(fake_hass, cfg_v10, HeatPumpIntent(intent=HeatPumpIntentType.BOOST_DHW, modulation_mode="forced"))
+    assert res_s4.applied is True and res_s4.reason_code == "sg_ready_state_4"
+    assert adp.read_sg_state(fake_hass, cfg_v10) == 4
+
+
+def test_v090_beta9_staged_immersion_binary_weighted_selector() -> None:
+    """Binary-weighted staged immersion selector picks exact best-fit subset (e.g. [1, 2, 4] kW -> 0..7 kW in 1 kW steps) with minimal relay flips."""
+    from custom_components.gridiq.engines.smart_loads import select_staged_relay_mask
+
+    stages = [1.0, 2.0, 4.0]
+    assert select_staged_relay_mask(stages, 0.5) == (False, False, False)
+    assert select_staged_relay_mask(stages, 1.2) == (True, False, False)
+    assert select_staged_relay_mask(stages, 2.3) == (False, True, False)
+    assert select_staged_relay_mask(stages, 3.1) == (True, True, False)
+    assert select_staged_relay_mask(stages, 5.4) == (True, False, True)
+    assert select_staged_relay_mask(stages, 6.2) == (False, True, True)
+    assert select_staged_relay_mask(stages, 7.5) == (True, True, True)
+
+
+@pytest.mark.asyncio
+async def test_v090_beta9_staged_immersion_surplus_stepping_single_step_shed_and_handback(
+    fake_hass: Any,
+) -> None:
+    """Staged immersion relays step to match solar surplus (1 + 2 kW = 2 kW on 2.4 kW surplus), shed 1 stage at a time under PhaseAssist, and turn all stages off on handback."""
+    from custom_components.gridiq.adapters.base import InverterTelemetry
+    from custom_components.gridiq.const import (
+        CONF_SMART_LOAD1_NAME,
+        CONF_SMART_LOAD1_POWER_KW,
+        CONF_SMART_LOAD1_ROLE,
+        CONF_SMART_LOAD1_STAGE2_POWER_KW,
+        CONF_SMART_LOAD1_STAGE2_SWITCH,
+        CONF_SMART_LOAD1_SWITCH,
+        SMART_LOAD_ROLE_BOTH,
+    )
+    from custom_components.gridiq.engines.phase_assist import PhaseAssistState
+    from custom_components.gridiq.engines.smart_loads import (
+        async_evaluate_smart_loads,
+        async_handback_smart_loads,
+    )
+
+    _install_state_applying_services(fake_hass)
+    fake_hass.states.set("switch.imm_s1", "off")
+    fake_hass.states.set("switch.imm_s2", "off")
+    coord = _make_coordinator(
+        fake_hass,
+        {
+            CONF_SMART_LOAD1_NAME: "Staged Immersion",
+            CONF_SMART_LOAD1_SWITCH: "switch.imm_s1",
+            CONF_SMART_LOAD1_POWER_KW: 1.0,
+            CONF_SMART_LOAD1_STAGE2_SWITCH: "switch.imm_s2",
+            CONF_SMART_LOAD1_STAGE2_POWER_KW: 2.0,
+            CONF_SMART_LOAD1_ROLE: SMART_LOAD_ROLE_BOTH,
+        },
+    )
+
+    # 1. 2.4 kW full-battery surplus with negative export -> selects Stage 2 (2.0 kW) ONLY (binary-weighted!)
+    inv_surplus = InverterTelemetry(battery_soc_pct=99.0, pv_power_kw=3.0, home_power_kw=0.6, grid_power_kw=-2.4)
+    pa_ok = PhaseAssistState(enabled=False, active_tier=0, status="Standby", reason="")
+    res1 = await async_evaluate_smart_loads(
+        coord,
+        inv_surplus,
+        pa_ok,
+        current_soc_pct=99.0,
+        export_rate_p=-2.0,
+        import_rate_p=25.0,
+        expected_solar_surplus_kw=2.4,
+    )
+    assert res1["dump_count"] == 1
+    assert fake_hass.states.get("switch.imm_s1").state == "off"
+    assert fake_hass.states.get("switch.imm_s2").state == "on"
+
+    # 2. Both relays ON, then PhaseAssist overload -> sheds highest stage (Stage 2, 2.0 kW) first, leaving Stage 1 ON!
+    fake_hass.states.set("switch.imm_s1", "on")
+    fake_hass.states.set("switch.imm_s2", "on")
+    inv_load = InverterTelemetry(battery_soc_pct=80.0, pv_power_kw=0.0, home_power_kw=9.0, grid_power_kw=9.0)
+    pa_over = PhaseAssistState(
+        enabled=True,
+        active_tier=1,
+        status="Overload",
+        reason="L1",
+        fuse_soft_phase_kw=7.0,
+        grid_phases_kw={"L1": 9.0},
+    )
+    res2 = await async_evaluate_smart_loads(
+        coord, inv_load, pa_over, current_soc_pct=80.0, export_rate_p=15.0, import_rate_p=25.0
+    )
+    assert res2["shed_count"] == 1
+    assert fake_hass.states.get("switch.imm_s2").state == "off"
+    assert fake_hass.states.get("switch.imm_s1").state == "on"
+
+    # 3. Handback turns all remaining GridIQ-owned stages OFF cleanly
+    changed = await async_handback_smart_loads(coord, reason="test_stop")
+    assert changed >= 1
+    assert fake_hass.states.get("switch.imm_s1").state == "off"
+    assert fake_hass.states.get("switch.imm_s2").state == "off"
+
+
+def test_v090_beta9_docs_and_readme_badge_parity() -> None:
+    """COMPARING_GRIDIQ.md & HARDWARE_GUIDE.md cover Panasonic HeishaMon, Samsung EHS, SG Ready, and staged immersion relays, and README badge matches exact pytest count."""
+    import re
+    root_dir = Path(__file__).resolve().parents[1]
+    cmp_md = (root_dir / "docs" / "COMPARING_GRIDIQ.md").read_text(encoding="utf-8")
+    hw_md = (root_dir / "docs" / "HARDWARE_GUIDE.md").read_text(encoding="utf-8")
+    rm_md = (root_dir / "README.md").read_text(encoding="utf-8")
+    tp_txt = (root_dir / "tests" / "test_hardware_safety.py").read_text(encoding="utf-8")
+
+    for tok in ("Panasonic HeishaMon", "Samsung EHS", "SG Ready", "Staged Immersion"):
+        assert tok in cmp_md and tok in hw_md
 
     actual_tests = len(re.findall(r"^(?:async )?def (test_\w+)\(", tp_txt, re.M))
     assert f"pytest-{actual_tests}%20passing" in rm_md

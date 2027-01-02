@@ -300,7 +300,7 @@
           "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
-          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing.",
+          "axle_event_entity": "Leave BLANK when using an Axle API token above (the token provides full advance notice and explicit import/export direction). Only map an entity or calendar if you are not using an API token.",
           "market_region": "Choose United Kingdom (default) for UK Kraken/Octopus/EDF/E.ON tariffs, or Europe / International for Nord Pool, EPEX Spot, ENTSO-e, and Tibber spot feeds (skips UK Kraken API calls).",
           "currency_code": "Leave on Auto to follow Home Assistant's system currency (GBP, EUR, SEK, NOK, DKK, PLN, CHF, AUD, USD).",
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
@@ -397,7 +397,13 @@
           "rediscover_heatpump": "Auto-detect heat pump & solar diverter entities on submit",
           "dhw_schedule_entity": "Hot Water Schedule / Timer Entity (Optional — HA Schedule or Controller Timer)",
           "hp_control_mode": "Heat Pump Control Mode",
-          "heatpump_manufacturer": "Heat Pump Manufacturer"
+          "heatpump_manufacturer": "Heat Pump Manufacturer",
+          "heishamon_prefix": "HeishaMon MQTT Base Topic Prefix",
+          "sg_ready_sg1_switch": "SG Ready Contact 1 — SG1 Lock / Load-Shed Relay (Optional)",
+          "sg_ready_sg2_switch": "SG Ready Contact 2 — SG2 Boost / Recommended ON Relay",
+          "sg_ready_allow_block": "Allow Peak-Rate Blocking (SG Ready State 1 — Opt-In)",
+          "sg_ready_allow_state4": "Allow Classic v1.0 Forced ON (SG Ready State 4 — Opt-In)",
+          "sg_ready_invert_logic": "Invert Relay Logic (Normally-Closed Contacts)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
@@ -434,7 +440,13 @@
           "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated.",
           "dhw_schedule_entity": "Optional Home Assistant Schedule Helper (schedule.*) or controller hot water timer sensor so GridIQ simulates your exact hot water run time in advance. Vaillant eBUSd HwcTimer sensors are also queried automatically (read-only) if MQTT is active.",
           "hp_control_mode": "Choose Shadow / Autonomous to keep GridIQ strictly read-only (forecasting, passive learning, battery reserve, and solar diverter guard with zero heat pump writes), or GridIQ Control to allow GridIQ to manage heating and hot water setpoints.",
-          "heatpump_manufacturer": "Choose your heat pump manufacturer first, then submit or pick your specific model below."
+          "heatpump_manufacturer": "Choose your heat pump manufacturer first, then submit or pick your specific model below.",
+          "heishamon_prefix": "Default 'panasonic_heat_pump'. Used for retain=false MQTT command fallback when HA entities are not mapped.",
+          "sg_ready_sg1_switch": "Potential-free relay wired to SG1 (input 1). Only activated if Allow Peak Blocking or State 4 is enabled.",
+          "sg_ready_sg2_switch": "Potential-free relay wired to SG2 (input 2) for cheap off-peak and solar surplus Boost (State 3).",
+          "sg_ready_allow_block": "Off by default (Boost-only State 2 ↔ State 3). Enable to allow peak-rate blocking or Overnight Decay Tests via SG1 with BWP 10-min compressor protection.",
+          "sg_ready_allow_state4": "Off by default for BWP SG Ready v1.1 safety (newer v1.1 units treat SG1+SG2=ON as Lock). Enable only on classic v1.0 units.",
+          "sg_ready_invert_logic": "Enable if your relays are wired Normally Closed (NC) so OFF = closed contact."
         }
       },
       "ev": {
@@ -803,7 +815,7 @@
           "flex_notify_lead_min": "How many minutes before an event starts to send the reminder so you have time to load or pause heavy appliances (default 30 min).",
           "axle_api_token": "Generate in Axle Account -> Settings -> Home Assistant. GridIQ polls every 10 minutes (including short-notice events).",
           "axle_dispatch_mode": "Choose Self-Dispatch if GridIQ controls your inverter during Axle events, or Events Only if Axle's cloud dispatches (GridIQ pre-charges beforehand and pauses writes during the window).",
-          "axle_event_entity": "Optional alternative to the API token: select an official Home Assistant Axle entity or a local Template Sensor for testing.",
+          "axle_event_entity": "Leave BLANK when using an Axle API token above (the token provides full advance notice and explicit import/export direction). Only map an entity or calendar if you are not using an API token.",
           "market_region": "Choose United Kingdom (default) for UK Kraken/Octopus/EDF/E.ON tariffs, or Europe / International for Nord Pool, EPEX Spot, ENTSO-e, and Tibber spot feeds (skips UK Kraken API calls).",
           "currency_code": "Leave on Auto to follow Home Assistant's system currency (GBP, EUR, SEK, NOK, DKK, PLN, CHF, AUD, USD).",
           "eu_spot_is_all_in": "Leave ON for all-in sensors (e.g. Tibber or pre-configured EPEX/Nord Pool retail sensors). Turn OFF if your sensor publishes bare wholesale spot prices so GridIQ adds VAT, surcharge, and hourly DSO fees.",
@@ -901,7 +913,13 @@
           "diverter_status_entity": "Solar Diverter Text Status Sensor (Optional — Preserves Manual Boosts)",
           "dhw_schedule_entity": "Hot Water Schedule / Timer Entity (Optional — HA Schedule or Controller Timer)",
           "hp_control_mode": "Heat Pump Control Mode",
-          "heatpump_manufacturer": "Heat Pump Manufacturer"
+          "heatpump_manufacturer": "Heat Pump Manufacturer",
+          "heishamon_prefix": "HeishaMon MQTT Base Topic Prefix",
+          "sg_ready_sg1_switch": "SG Ready Contact 1 — SG1 Lock / Load-Shed Relay (Optional)",
+          "sg_ready_sg2_switch": "SG Ready Contact 2 — SG2 Boost / Recommended ON Relay",
+          "sg_ready_allow_block": "Allow Peak-Rate Blocking (SG Ready State 1 — Opt-In)",
+          "sg_ready_allow_state4": "Allow Classic v1.0 Forced ON (SG Ready State 4 — Opt-In)",
+          "sg_ready_invert_logic": "Invert Relay Logic (Normally-Closed Contacts)"
         },
         "data_description": {
           "heatpump_backend": "How GridIQ communicates with your heat pump: choose Vaillant Direct Local (eBUSd / MQTT) for direct local bus control, Home Assistant Entities for myVAILLANT / MELCloud / Daikin / NIBE / Samsung / Panasonic / Grant HA entities, or Autonomous / Monitor-Only if your heat pump runs on its own controller (zero writes — forecasts daily kWh & protects battery runway).",
@@ -938,7 +956,13 @@
           "rediscover_heatpump": "Scans your Home Assistant entities (including Vaillant eBUSd, known heat pump integrations, and myenergi Eddi) and fills in matching sensors and diverter controls. In Autonomous / Monitor-Only mode, heat pump write controls are never populated.",
           "dhw_schedule_entity": "Optional Home Assistant Schedule Helper (schedule.*) or controller hot water timer sensor so GridIQ simulates your exact hot water run time in advance. Vaillant eBUSd HwcTimer sensors are also queried automatically (read-only) if MQTT is active.",
           "hp_control_mode": "Choose Shadow / Autonomous to keep GridIQ strictly read-only (forecasting, passive learning, battery reserve, and solar diverter guard with zero heat pump writes), or GridIQ Control to allow GridIQ to manage heating and hot water setpoints.",
-          "heatpump_manufacturer": "Choose your heat pump manufacturer first, then submit or pick your specific model below."
+          "heatpump_manufacturer": "Choose your heat pump manufacturer first, then submit or pick your specific model below.",
+          "heishamon_prefix": "Default 'panasonic_heat_pump'. Used for retain=false MQTT command fallback when HA entities are not mapped.",
+          "sg_ready_sg1_switch": "Potential-free relay wired to SG1 (input 1). Only activated if Allow Peak Blocking or State 4 is enabled.",
+          "sg_ready_sg2_switch": "Potential-free relay wired to SG2 (input 2) for cheap off-peak and solar surplus Boost (State 3).",
+          "sg_ready_allow_block": "Off by default (Boost-only State 2 ↔ State 3). Enable to allow peak-rate blocking or Overnight Decay Tests via SG1 with BWP 10-min compressor protection.",
+          "sg_ready_allow_state4": "Off by default for BWP SG Ready v1.1 safety (newer v1.1 units treat SG1+SG2=ON as Lock). Enable only on classic v1.0 units.",
+          "sg_ready_invert_logic": "Enable if your relays are wired Normally Closed (NC) so OFF = closed contact."
         }
       },
       "ev": {
@@ -1044,12 +1068,18 @@
           "smart_load3_power_entity": "Load 3 — Live Power Sensor (Optional)",
           "smart_load3_phase": "Load 3 — Supply Phase",
           "smart_load3_role": "Load 3 — Coordination Role",
-          "smart_load3_priority": "Load 3 — Priority"
+          "smart_load3_priority": "Load 3 — Priority",
+          "smart_load1_stage2_switch": "Load 1 — Staged Immersion Relay 2 (Optional)",
+          "smart_load1_stage2_power_kw": "Load 1 — Stage 2 Element Power (kW)",
+          "smart_load1_stage3_switch": "Load 1 — Staged Immersion Relay 3 (Optional)",
+          "smart_load1_stage3_power_kw": "Load 1 — Stage 3 Element Power (kW)"
         },
         "data_description": {
           "smart_load1_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding.",
           "smart_load2_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding.",
-          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding."
+          "smart_load3_switch": "Accepts switch.*, input_boolean.*, or select.* (e.g. myenergi Eddi operating_mode Normal/Stopped). GridIQ only turns off loads it turned on and cancels active Eddi boosts during overload shedding.",
+          "smart_load1_stage2_switch": "Optional 2nd relay for a multi-element immersion / heating rod (binary-weighted combinations, e.g. 1 kW + 2 kW → 1 / 2 / 3 kW).",
+          "smart_load1_stage3_switch": "Optional 3rd relay for a 3-stage or 3-phase heating rod (e.g. 1 + 1 + 1 kW or 1 + 2 + 4 kW with 2-min minimum step hold)."
         }
       },
       "ai_assist": {
